@@ -365,6 +365,29 @@ def test_hysteresis_enters_at_enter_and_leaves_below_exit():
     assert m.GPU_OVERFLOW_ACTIVE.labels(priority='fresh')._value.get() == 0
 
 
+@pytest.mark.parametrize(
+    'enter,answers',
+    [
+        # Backlog age at each 30 s sample: 500, 700, 1200, 500, 350, 299.
+        (None, [False, False, True, False, False, False]),  # default 1200: on at 1200, off below 600
+        ('600', [False, True, True, True, True, False]),  # served 600: on at 600, off below 300
+    ],
+    ids=['default-1200', 'served-600'],
+)
+def test_the_served_ten_minutes_also_moves_the_saturation_sampler(monkeypatch, enter, answers):
+    """The sampler behind the backend-sync FRESH-lane upload gate and the legacy capacity fallback
+    reads the same setting: at 600 a class reads saturated from a 10-minute backlog (20 before) and
+    stays so until the backlog is under 5 minutes (10 before). The 300-unit gate is unchanged."""
+    if enter is not None:
+        monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', enter)
+    clock = Clock()
+    ages = [500.0, 700.0, 1200.0, 500.0, 350.0, 299.0]
+    overflow, _ = _overflow([(age, BUSY) for age in ages], clock)
+    assert _answers(overflow, clock, 6) == answers
+    quiet, _ = _overflow([(5000.0, 299)], Clock())  # fewer than 300 waiting: never saturated
+    assert quiet.saturated() is False
+
+
 def test_stuck_heads_are_not_a_backlog():
     # 11-01 18:01Z shape: 111 admissible fresh units, the oldest 42 h old, an idle ring.
     clock = Clock()

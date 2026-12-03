@@ -211,11 +211,13 @@ from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
 from utils.conversations.v3 import audio as v3_audio, client_capability as v3_client_capability, summary as v3_summary
 from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
+from utils.conversations.v3 import end_requests as v3_end_requests
 from utils.conversations.v3 import end_title as v3_end_title
 from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_summary_wake
 from utils.conversations.v3 import end_answer as v3_end_answer
+from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
-from utils.conversations.v3 import finish_home_sli
+from utils.conversations.v3 import finish_home_sli, pending_audio as v3_pending_audio
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
 from utils.conversations import list_page_headers
@@ -732,8 +734,10 @@ async def end_conversation_with_checkpoint(
     lane: Optional[str] = Header(None, alias='X-Omi-End-Lane', include_in_schema=False),
     barrier: Optional[str] = Header(None, alias='X-Omi-End-Barrier', include_in_schema=False),
     response: Response = None,  # type: ignore[assignment]
+    tapped_at: Optional[str] = Header(None, alias=v3_end_requests.TAPPED_AT_HEADER, include_in_schema=False),
     http_request: Request = None,  # type: ignore[assignment]
 ):
+    arrived_at = datetime.now(timezone.utc)  # before any wait below: the End request series start here
     checkpoint = None
     checkpoint_id = end_checkpoint.identifier(end_id)
     if checkpoint_id:
@@ -747,7 +751,7 @@ async def end_conversation_with_checkpoint(
     elif checkpoint_id and lane == 'pending':
         checkpoint = end_checkpoint.receipt('missing', None, None, 0)
     return await run_in_threadpool(
-        process_in_progress_conversation, request, uid, ended_at, response, checkpoint, http_request
+        process_in_progress_conversation, request, uid, ended_at, response, checkpoint, arrived_at, tapped_at, http_request
     )
 
 
@@ -757,8 +761,14 @@ def process_in_progress_conversation(
     ended_at: Optional[str] = None,
     response: Response = None,  # type: ignore[assignment]
     checkpoint: Optional[dict] = None,
+    arrived_at: Optional[datetime] = None,
+    tapped_at: Optional[str] = None,
     http_request: Optional[Request] = None,
 ):
+    # Every account, whatever the experiments: the instant this End request arrived and the tap instant the app
+    # sent with it, stored for the End series (utils/conversations/v3/end_requests.py): one bounded database write
+    # before the rest of the End. Best effort; nothing below reads either.
+    v3_end_requests.note(uid, arrived_at, v3_end_requests.tap(uid, tapped_at, arrived_at))
     finish = finish_home_sli.from_request(uid, http_request)
     # Experiment end_open_conversation: End also cuts the owner's v3 conversation, at the End time the app
     # sent in this header (else now), and wakes the builder at once, so it closes whatever the listening
@@ -780,6 +790,10 @@ def process_in_progress_conversation(
         if owner
         else retrieve_in_progress_conversation(uid)
     )
+    # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
+    # built with, so the builder can write the ended conversation before any stored text lands
+    # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
+    v3_end_record.note_recording(uid, cut_id, conversation, live_tail)
     named = request.live_conversation_id if request else None
     if (
         conversation
@@ -966,6 +980,9 @@ def finalize_conversation(
     "current in-progress" pointer, so desktop retry/rotation cannot accidentally
     finalize a newer recording.
     """
+    if http_request is not None:
+        # A client's own finalize request (the End route's inner call passes no request and noted already).
+        v3_end_requests.note(uid)
     conversation = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
     conversation = deserialize_conversation(conversation)
 
@@ -1400,6 +1417,16 @@ def _log_abandoned_list_page_failure(future: Future) -> None:
         )
 
 
+def _pending_audio_served(uid: str, request: Optional[Request]) -> bool:
+    """Experiment pending_audio_card: the phone app on a v3 Home, for the list and the read by id alike."""
+    return (
+        request is not None
+        and v3_pending_audio.serves(uid, request.headers.get('X-App-Platform'))
+        and conversations_v3_enabled(uid)
+        and not v3_intake_held_out(uid)
+    )
+
+
 def _within_list_page_deadline(fn, deadline, *, executor):
     if time.monotonic() >= deadline:
         raise ListReadBudgetExhausted('deadline')
@@ -1667,6 +1694,12 @@ def get_conversations(
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
 
+    if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
+        # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
+        # not a storage row, so the page headers (offset advance, cursor, has-more) are computed without it.
+        pending_card = v3_pending_audio.card(uid)
+        if pending_card is not None:
+            conversations = [pending_card, *conversations]
     if (
         v3_home_read
         and request is not None
@@ -1799,6 +1832,12 @@ def get_conversation_by_id(
     request: Request = None,
 ):
     logger.info(f'get_conversation_by_id {uid} {conversation_id}')
+    if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
+        # Experiment pending_audio_card: the unstored Home row, read back by the app that listed it.
+        pending_card = v3_pending_audio.card(uid)
+        if pending_card is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        return pending_card
     conversation = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
     if source is not None:
         if source != 'omi':

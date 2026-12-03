@@ -120,8 +120,10 @@ class ReliabilityExperiments {
         'conversation cuts the live words at the End instant (the X-Omi-Ended-At time), per word: Home\'s Listening '
         'row, the Listening page and the open conversation\'s grey lines show only words spoken after it, and the '
         'display connection is told, so the vendor line in progress is broken there. (3) The End request carries '
-        'the live words shown for the conversation being ended (live_tail: plain words with times, newest 600 '
-        'words), for its first summary. (4) A grey word stays until a stored line covers its moment of audio '
+        'the vendor\'s live words for the conversation being ended (live_tail: plain words with times, newest 600 '
+        'words; never the phone\'s own recogniser\'s), for its first summary and, when no stored text has landed '
+        'yet, for the server to write the ended conversation at once (end_open_conversation). '
+        '(4) A grey word stays until a stored line covers its moment of audio '
         '(within 2 s) or, where stored text exists to compare with, until it is five minutes old; this replaces '
         'the rule that dropped every live line older than the last stored line minus 10 s. A conversation that '
         'has ended keeps the live words of its own time range on its page by the same rule, and a silence as long '
@@ -129,17 +131,6 @@ class ReliabilityExperiments {
         'phone\'s recogniser\'s phrases are joined into one paragraph of the draft (a new one after a 3 s pause or '
         '600 characters) instead of one line per phrase. Off: the phone\'s recogniser comes first and the vendor fills its holes, an '
         'End leaves the live words as they are, and the End request carries no words.',
-    'one_capture_transport': 'One transport per listening connection, against a server running the same '
-        'experiment. When the server says it only keeps the connection\'s audio for batch (server_batch_only on '
-        'ready, repeated on each grant renewal), pendant audio is not sent on the connection: a packet goes into '
-        'a phone file, or stays in the safety copy when the phone-file journal declines it, and both upload as '
-        'usual. Packets are held until the first answer so none reaches a batch-only connection first, and the '
-        'safety copies of such a stretch are not tagged with the server\'s recording row. A packet the safety '
-        'copy refused is still sent. A batch session keeps journaling across screen changes. A live session '
-        'streams even with an older phone-file grant and uses the main transcript for display. Off: every packet '
-        'the journal does not take is sent on the connection as well. Does nothing unless end_open_conversation '
-        'is also on for the account: without it End does not close a conversation whose audio arrived only as '
-        'files.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};

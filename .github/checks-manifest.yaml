@@ -9,6 +9,11 @@ checks:
     triggers: ["backend/scripts/notifications_job_image_only*.py", "backend/scripts/render_backend_runtime_env.py", "backend/scripts/verify-llm-gateway-serving.py", "backend/deploy/runtime_env.yaml", "backend/deploy/runtime_env/**", ".github/scripts/test_notifications_job_image_only.py", ".github/workflows/gcp_notifications_job.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-4008: prove the prod notifications image-only path rejects stale writes and preserves the rest of the job"
+  - id: notifications-job-env-only-tests
+    command: ["python3", ".github/scripts/test_notifications_job_env_only.py"]
+    triggers: ["backend/scripts/notifications_job_env_only.py", "backend/scripts/notifications_job_image_only.py", ".github/scripts/test_notifications_job_env_only.py", ".github/scripts/test_notifications_job_image_only.py", ".github/workflows/gcp_notifications_job.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-5350: prove the prod notifications env-only path changes exactly the two mode keys, fails closed on a stale etag or moved generation, and emits a terminal receipt"
   - id: worker-image-only-tests
     command: ["python3", ".github/scripts/test_worker_image_only.py"]
     triggers: [".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
@@ -147,11 +152,6 @@ checks:
     triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the hive chat tools read the caller limit with a raw body.get('limit', 10); dict.get returns None - not the default - when the backend sends an explicit null for an omitted optional parameter, and items[:None] silently returned every row instead of the documented page size, while a string limit raised TypeError and surfaced as a tool error; all three handlers must coerce the limit to a bounded int"
-  - id: iq-rating-score-parsing-tests
-    command: ["python3", "plugins/iq_rating/test_main.py"]
-    triggers: ["plugins/iq_rating/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "a non-object element or non-integer iq in the AI score array must skip only that element, not discard the whole batch's scores"
   - id: notion-id-sanitization-tests
     command: ["python3", "plugins/omi-notion-app/test_notion_id_sanitization.py"]
     triggers: ["plugins/omi-notion-app/**", ".github/checks-manifest.yaml"]
@@ -172,11 +172,6 @@ checks:
     triggers: ["plugins/omi-frankfurter-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Frankfurter currency conversion, latest rates, and supported currencies must safely handle unmanaged HTTP client contexts, non-dict API responses, and non-finite numbers without 500s or AttributeErrors"
-  - id: iq-rating-app-tests
-    command: ["python3", "plugins/iq_rating/test_main.py"]
-    triggers: ["plugins/iq_rating/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#13980: IQ rating plugin must filter human names, guard OpenAI API exceptions, retain batches on anomalous 200 responses, and run hermetic stdlib-only unit tests"
   - id: open-meteo-app-tests
     command: ["python3", "plugins/omi-open-meteo-app/test_main.py"]
     triggers: ["plugins/omi-open-meteo-app/**", ".github/checks-manifest.yaml"]
@@ -242,11 +237,6 @@ checks:
     triggers: ["plugins/omi-hacker-news-app/**"]
     lanes: ["local", "ci"]
     reason: "#13211: escaped literal angle-bracket text must survive Hacker News provider markup cleaning"
-  - id: composio-memory-route-tests
-    command: ["python3", "plugins/composio/test_omi_api_route.py"]
-    triggers: ["plugins/composio/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#14384: Composio memory sync must post to the documented /user/memories integration route instead of the nonexistent /user/facts route"
   - id: usgs-earthquake-tests
     command: ["python3", "plugins/omi-usgs-earthquake-app/test_main.py"]
     triggers: ["plugins/omi-usgs-earthquake-app/**"]
@@ -399,6 +389,11 @@ checks:
     triggers: ["scripts/worktree_env_doctor.py", ".github/scripts/test_worktree_env_doctor.py", "scripts/pre-push", "backend/scripts/needs-typecheck.sh", ".gitignore", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "One episodes-branch push took four attempts, each failing minutes into preflight on a missing local prerequisite (app package_config.json, backend/.venv, a SwiftPM .build recording absent binary artifacts); the doctor must stay the first phase and keep its triggers in step with the hook"
+  - id: workflow-template-guards
+    command: ["python3", ".github/scripts/test_check_workflow_template_guards.py"]
+    triggers: [".github/workflows/**", ".github/scripts/check_workflow_template_guards.py", ".github/scripts/test_check_workflow_template_guards.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "2026-11-25 to 12-02: an unguarded fromJSON(inputs.evidence_request) in a Listen step env failed every deploy and rollback dispatch at template load for a week, unseen because nothing dispatched them (release delay audit); an optional dispatch input parsed by fromJSON must sit behind a short-circuit guard"
   - id: workflow-apt-network-bounds
     command: ["bash", "scripts/run-workflow-apt-network-bounds.sh"]
     triggers: [".github/workflows/**", ".github/actions/**", ".github/scripts/check_workflow_apt_network_bounds.py", ".github/scripts/test_check_workflow_apt_network_bounds.py", "scripts/run-workflow-apt-network-bounds.sh", ".github/checks-manifest.yaml"]
@@ -863,7 +858,7 @@ checks:
     reason: "Ray-Ban DAT builds must strip mcumgr before CocoaPods and restore the exact default graph even after interruption"
   - id: watch-recording-presentation
     command: ["ruby", "app/ios/test/watch_recording_presentation_test.rb"]
-    triggers: ["app/ios/omiWatchApp/ContentView.swift", "app/ios/omiWatchApp/Localizable.xcstrings", "app/ios/omiWatchApp/RecordingPresentation.swift", "app/ios/omiWatchApp/WatchAudioRecorderViewModel.swift", "app/ios/omiWatchApp/WatchRecorderControlling.swift", "app/ios/omiWatchApp/omiwatchApp.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/test/watch_recording_presentation_test.rb", ".github/checks-manifest.yaml"]
+    triggers: ["app/ios/omiWatchApp-Info.plist", "app/ios/omiWatchApp/ContentView.swift", "app/ios/omiWatchApp/Localizable.xcstrings", "app/ios/omiWatchApp/RecordingPresentation.swift", "app/ios/omiWatchApp/WatchAudioRecorderViewModel.swift", "app/ios/omiWatchApp/WatchRecorderControlling.swift", "app/ios/omiWatchApp/omiwatchApp.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/test/watch_recording_presentation_test.rb", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "SCA-273: the real watch presentation contract must stop its ripple after five seconds, preserve elapsed time, and localize accessibility labels for every native locale"
@@ -1865,7 +1860,7 @@ checks:
     command: ["python3", "plugins/oauth/test_oauth_state_signing.py"]
     triggers: ["plugins/oauth/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "oauth notion-crm callback used the raw uid as OAuth state, letting an attacker bind their own Notion grant under a victim uid (login CSRF); state must be HMAC-signed at issuance and verified before the token exchange, mirroring the merged composio fix in #14689"
+    reason: "oauth notion-crm callback used the raw uid as OAuth state, letting an attacker bind their own Notion grant under a victim uid (login CSRF); state must be HMAC-signed at issuance and verified before the token exchange"
   - id: hive-update-task-status-tests
     command: ["python3", "plugins/omi-hive-app/test_update_task_status.py"]
     triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
@@ -2001,11 +1996,6 @@ checks:
     triggers: ["backend/**", "contracts/client-compat/**", "docs/api-reference/app-client-openapi.json", "scripts/check_client_compat.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#12661 changed client display projection wire models; adopted released decoder inputs must remain immutable and used request/response shapes compatible"
-  - id: composio-backend-route-auth-tests
-    command: ["python3", "plugins/composio/test_tools_auth.py"]
-    triggers: ["plugins/composio/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "Composio's backend routes (/api/omi/facts, /api/omi/facts/batch, /api/notion/blocks, /api/notion/page) take uid from the request and create memories in Omi with the app's integration key or read the user's Notion workspace with their stored OAuth token; the shared-secret guard must fail closed when unconfigured and reject missing/wrong tokens"
   - id: openfoodfacts-app-tests
     command: ["python3", "plugins/omi-openfoodfacts-app/test_main.py"]
     triggers: ["plugins/omi-openfoodfacts-app/**", ".github/checks-manifest.yaml"]

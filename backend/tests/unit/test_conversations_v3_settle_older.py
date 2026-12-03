@@ -32,8 +32,11 @@ ARRIVAL = T0 + timedelta(hours=2)  # the phone uploads the older talk two hours 
 
 @pytest.fixture(autouse=True)
 def settle_older_owners(monkeypatch):
-    """Every owner is on the allowlist here (CONVERSATIONS_V3_SETTLE_OLDER_OWNERS); the flag-off tests clear it."""
+    """Every owner is on the allowlist here (CONVERSATIONS_V3_SETTLE_OLDER_OWNERS); the flag-off tests clear it. The
+    hold mechanics are replayed with the sync window at the lock delay (#26771's wait); the 10-minute window is covered
+    in test_conversations_v3_settle_sync_window.py."""
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '*')
+    monkeypatch.setattr(policy, 'SETTLE_OLDER_SYNC_WINDOW', LOCK)
 
 
 DEVICE, OTHER_DEVICE = 'ios_0123abcd', 'android_89abcdef'
@@ -120,7 +123,6 @@ def test_a_file_landing_inside_the_wait_joins_the_stretch_and_moves_its_deadline
         'manual_end',
         'settled',
         'recent_speech',
-        'recorded_silence',
         'live_capture',
         'live_target',
         'other_device',
@@ -146,9 +148,6 @@ def test_main_plans_the_older_stretch_whenever_it_is_not_an_unplaced_settling_on
         first['transcript_segments'].append({'id': 'late', 'text': 'word ' * 12, 'start': 3000.0, 'end': 3010.0})
     elif case == 'manual_end':
         first['v3_manual_end'] = True
-    elif case == 'recorded_silence':
-        # Its audio runs on past a whole silence gap with no speech: it ended, and nothing more of it can land.
-        first['recorded_end'] = T0 + timedelta(minutes=15)
     elif case == 'live_capture':
         # A capture whose transcript lands late (a batch or rotation) is not device sync's backlog.
         first.pop('sync_content_revision')
@@ -185,6 +184,34 @@ def test_stretches_a_manual_end_or_the_window_cap_bounds_are_planned_as_on_main(
     assert [outline.group_rids(group) for group in groups] == [{'f1'}, {'f2'}, {'live'}]
     assert groups[0]['finished'] and groups[1]['finished']
     assert outline.SETTLE_UNTIL not in first and outline.SETTLE_UNTIL not in second
+
+
+def test_its_own_recording_growing_before_its_lines_keeps_the_hold():
+    # Prod Dec 2 2026: a talk synced as two abutting files into one recording. F1 was held; F2 then landed, growing
+    # the recording's capture end to F2's end before F2's lines were planned. That own extent counted as recorded
+    # silence after F1's lines, so F1 alone became a finished card and F2 a second one. A two-minute silence gap
+    # (the owner's timing): F2's two minutes reach F1's lines' end plus the gap.
+    gap = timedelta(seconds=120)
+    first = synced('f1', T0, 120, ARRIVAL)
+    newer = talk('live', ARRIVAL - timedelta(minutes=10), 590, ARRIVAL, status='in_progress')
+    (group,) = stretches([first, newer], ARRIVAL + timedelta(seconds=5), settle_older=True, silence_gap=gap)
+    assert outline.group_rids(group) == {'live'} and first[outline.SETTLE_UNTIL] == ARRIVAL + LOCK
+    del first[outline.SETTLE_UNTIL]
+    f2_landed = ARRIVAL + timedelta(minutes=4)
+    first.update(sync_recorded_end_at=T0 + timedelta(seconds=240), v3_speech_landed_at=f2_landed)
+    (group,) = stretches([first, newer], f2_landed + timedelta(seconds=2), settle_older=True, silence_gap=gap)
+    assert outline.group_rids(group) == {'live'}
+    assert first[outline.SETTLE_UNTIL] == f2_landed + LOCK
+    # F2's lines join; at the deadline the talk is planned as one finished stretch.
+    first['transcript_segments'] += [
+        {'id': f'f2-{i}', 'text': 'word ' * 12, 'start': 121 + i * 20.0, 'end': 139 + i * 20.0, 'is_user': True}
+        for i in range(6)
+    ]
+    del first[outline.SETTLE_UNTIL]
+    older, latest = stretches([first, newer], f2_landed + LOCK, settle_older=True, silence_gap=gap)
+    assert outline.group_rids(older) == {'f1'} and older['finished']
+    assert older['lines'][-1]['end'] == T0 + timedelta(seconds=239)
+    assert outline.SETTLE_UNTIL not in first
 
 
 def test_the_newest_stretch_is_never_left_out():

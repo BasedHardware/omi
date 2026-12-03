@@ -223,7 +223,7 @@ def test_checkpoint_finalizes_pinned_owner_after_rollover(route, monkeypatch, st
 
 @pytest.mark.asyncio
 async def test_pending_end_passes_tail_repair_receipt_without_waiting(route, monkeypatch):
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import ANY, AsyncMock, Mock
     from uuid import uuid4
 
     from starlette.requests import Request
@@ -237,10 +237,11 @@ async def test_pending_end_passes_tail_repair_receipt_without_waiting(route, mon
     http_request = Request({'type': 'http', 'headers': [(b'x-omi-finish-cut', b'none')]})
     assert (
         await mod.end_conversation_with_checkpoint(
-            None, 'u', '0', str(uuid4()), 'pending', 'estimate', out, http_request
+            None, 'u', '0', str(uuid4()), 'pending', 'estimate', out, '7.5', http_request
         )
         == 'finished'
     )
     finalize.assert_called_once_with(
-        None, 'u', '0', out, mod.end_checkpoint.receipt('missing', None, None, 0), http_request
+        None, 'u', '0', out, mod.end_checkpoint.receipt('missing', None, None, 0), ANY, '7.5', http_request
     )
+    assert isinstance(finalize.call_args.args[5], datetime)

@@ -13,6 +13,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:omi/backend/http/api/conversation_detail_intent.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
@@ -36,6 +37,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'sync_job_fetch.dart';
 part 'conversation_home_list.dart';
@@ -86,8 +88,23 @@ Future<CreateConversationResponse?> processInProgressConversation() async {
 /// seconds since the epoch on this phone's clock (the clock that stamps its recordings).
 const endedAtHeader = 'X-Omi-Ended-At';
 
-Map<String, String> endedAtHeaders(DateTime? endedAt) =>
-    endedAt == null ? const {} : {endedAtHeader: (endedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3)};
+Map<String, String> endedAtHeaders(DateTime? endedAt) => endedAt == null
+    ? const {}
+    : {
+        endedAtHeader: (endedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3),
+      };
+
+/// Every End, whatever the experiments: the instant the person asked for it, as seconds since the epoch
+/// on this phone's clock, taken before the request waits for anything. Measurement only: the server times
+/// the wait from this instant to the request's arrival. Nothing in the app reads it, and it is not the
+/// End time above, which only some experiments send and which decides where the conversation is cut.
+const endTappedAtHeader = 'X-Omi-End-Tapped-At';
+
+Map<String, String> endTappedAtHeaders(DateTime? tappedAt) => tappedAt == null
+    ? const {}
+    : {
+        endTappedAtHeader: (tappedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3),
+      };
 
 /// Reliability experiment `end_checkpoint`: the End's id and the lane that carried its last audio.
 /// The server waits (bounded) until that audio is transcribed before finalizing.
@@ -95,8 +112,12 @@ const endIdHeader = 'X-Omi-End-Id';
 const endLaneHeader = 'X-Omi-End-Lane';
 const endBarrierHeader = 'X-Omi-End-Barrier';
 
-Map<String, String> endCheckpointHeaders(
-        {DateTime? endedAt, String? endId, EndLane? endLane, EndBarrier? endBarrier}) =>
+Map<String, String> endCheckpointHeaders({
+  DateTime? endedAt,
+  String? endId,
+  EndLane? endLane,
+  EndBarrier? endBarrier,
+}) =>
     {
       ...endedAtHeaders(endedAt),
       if (endId != null) endIdHeader: endId,
@@ -107,6 +128,8 @@ Map<String, String> endCheckpointHeaders(
 Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   String? liveConversationId,
   DateTime? endedAt,
+  // When the person asked for this End ([endTappedAtHeader]); sent whatever the experiments.
+  DateTime? endTappedAt,
   String? finishCut,
   // Reliability experiment `live_words_cascade`: the live words the phone was showing for the
   // conversation being ended (LiveTail.payload). The server keeps them with the stored End for that
@@ -122,10 +145,17 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   final request = ApiRequest(
     url: '${Env.apiBaseUrl}v1/conversations',
     headers: {
-      ...endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
+      ...endCheckpointHeaders(
+        endedAt: endedAt,
+        endId: endId,
+        endLane: endLane,
+        endBarrier: endBarrier,
+      ),
+      ...endTappedAtHeaders(endTappedAt),
       if (Env.isTestFlight && !Env.hasApiBaseUrlOverride) 'X-Omi-Finish-Cut': finishCut ?? 'none',
     },
     method: 'POST',
+    // omi-perf-allow: history-json-on-ui -- live_tail is capped at 6,000 chars and 600 words
     body: jsonEncode({
       if (liveConversationId != null) 'live_conversation_id': liveConversationId,
       if (liveTail != null) 'live_tail': liveTail,
@@ -144,7 +174,9 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   var response = await send(request);
   if (isRetryableConversationProcessingResponse(response)) {
     final delay = parseApiRetryAfter(response!, DateTime.now) ?? const Duration(seconds: 2);
-    await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(delay);
+    await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(
+      delay,
+    );
     // This typed failure rolls back admission, so replay the same request once.
     // Other 5xx responses may have left work in flight.
     response = await send(request);
@@ -153,19 +185,37 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   Logger.debug('createConversationServer: ${response.body}');
   if (response.statusCode == 200) {
     if (endAcceptedWithNoConversationYet(response)) {
-      Logger.debug('processInProgressConversation: End stored; its conversation has not landed yet');
-      return InProgressProcessOutcome(absence: ProcessAbsence.notFound, endStoredAt: endedAt);
+      Logger.debug(
+        'processInProgressConversation: End stored; its conversation has not landed yet',
+      );
+      return InProgressProcessOutcome(
+        absence: ProcessAbsence.notFound,
+        endStoredAt: endedAt,
+      );
     }
-    final parsed = CreateConversationResponse.fromGeneratedWireJson(jsonDecode(response.body) as Map<String, dynamic>);
+    final parsed = await ConversationApi.decodeOffUi(
+      response.body,
+      (body) => CreateConversationResponse.fromGeneratedWireJson(
+        // omi-perf-allow: history-json-on-ui -- executed inside decodeOffUi above
+        jsonDecode(body) as Map<String, dynamic>,
+      ),
+    );
     if (parsed.conversation == null) {
-      return InProgressProcessOutcome(response: parsed, absence: ProcessAbsence.emptyBody);
+      return InProgressProcessOutcome(
+        response: parsed,
+        absence: ProcessAbsence.emptyBody,
+      );
     }
     return InProgressProcessOutcome(response: parsed);
   } else if (isBenignInProgressConversationCreateStatus(response.statusCode)) {
-    Logger.debug('processInProgressConversation: no in-progress conversation (already finalized), skipping');
+    Logger.debug(
+      'processInProgressConversation: no in-progress conversation (already finalized), skipping',
+    );
     return const InProgressProcessOutcome(absence: ProcessAbsence.notFound);
   } else if (isRetryableConversationProcessingResponse(response)) {
-    Logger.debug('processInProgressConversation: bounded retry exhausted; conversation remains recoverable');
+    Logger.debug(
+      'processInProgressConversation: bounded retry exhausted; conversation remains recoverable',
+    );
     return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
   }
   final report = reportUnexpectedResponse;
@@ -247,30 +297,39 @@ Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversat
     if (pairs.length == 50) break;
   }
   var response = await makeApiCall(
-      url: url,
-      headers: {
-        'X-Omi-Home-Ownership': '1',
-        if (pairs.isNotEmpty) 'X-Omi-Home-Episode-Ids': pairs.join(','),
-        if (homeMode != null) ConversationPageHeaders.homeModeHeader: homeMode,
-      },
-      method: 'GET',
-      body: '');
+    url: url,
+    headers: {
+      'X-Omi-Home-Ownership': '1',
+      if (pairs.isNotEmpty) 'X-Omi-Home-Episode-Ids': pairs.join(','),
+      if (homeMode != null) ConversationPageHeaders.homeModeHeader: homeMode,
+    },
+    method: 'GET',
+    body: '',
+  );
   if (response == null) return (items: <ServerConversation>[], ok: false, truncated: false);
   if (response.statusCode == 200) {
     final bodyBytes = response.bodyBytes;
     // Unlocked rows carry full transcripts, so a page can be megabytes; parse
     // it off the UI isolate (this runs on resume, right as the user scrolls).
     final memories = await offUiIsolate(
-        () => parseConversationListBody(jsonDecode(utf8.decode(bodyBytes)) as List<dynamic>),
-        size: bodyBytes.length,
-        threshold: conversationListBackgroundParseBytes,
-        debugName: 'conversation_list_parse');
-    onStorageCount?.call(int.tryParse(response.headers['x-omi-conversation-page-size'] ?? '') ?? memories.length);
+      () => parseConversationListBody(
+        jsonDecode(utf8.decode(bodyBytes)) as List<dynamic>,
+      ),
+      size: bodyBytes.length,
+      threshold: conversationListBackgroundParseBytes,
+      debugName: 'conversation_list_parse',
+    );
+    onStorageCount?.call(
+      int.tryParse(response.headers['x-omi-conversation-page-size'] ?? '') ?? memories.length,
+    );
     onPageHeaders?.call(ConversationPageHeaders.parse(response.headers));
     // Preserve an exact local fallback for each server omission. If a later
     // overlay refresh drops this episode, its members can still render on Home.
-    final retained =
-        retainSuppressedHomeMembers(memories, held, (response.headers['x-omi-home-suppressed-ids'] ?? '').split(','));
+    final retained = retainSuppressedHomeMembers(
+      memories,
+      held,
+      (response.headers['x-omi-home-suppressed-ids'] ?? '').split(','),
+    );
     Logger.debug('getConversations length: ${retained.length}');
     return (items: retained, ok: true, truncated: isOmiListTruncated(response));
   }
@@ -285,7 +344,11 @@ int conversationListBackgroundParseBytes = 64 * 1024;
 /// Maps a decoded list body (decode the UTF-8 bytes first so multi-byte
 /// characters survive) into conversations.
 List<ServerConversation> parseConversationListBody(List<dynamic> decoded) {
-  return decoded.map((conversation) => ServerConversation.fromJson(conversation as Map<String, dynamic>)).toList();
+  return decoded
+      .map(
+        (conversation) => ServerConversation.fromJson(conversation as Map<String, dynamic>),
+      )
+      .toList();
 }
 
 bool hasSpeakerReceiptSummaryCapability(Map<String, String> headers) => headers['x-omi-speaker-receipt-summary'] == '1';
@@ -396,12 +459,17 @@ Future<ReprocessResult> reProcessConversationServer(
   if (response == null) return const ReprocessFailed();
   if (isRetryableConversationProcessingResponse(response)) {
     final delay = reprocessRetryDelay(response, DateTime.now);
-    await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(delay);
+    await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(
+      delay,
+    );
     response = await sendRequest(url);
     if (response == null) return const ReprocessFailed();
   }
   Logger.debug('reProcessConversationServer: ${response.statusCode}');
-  final result = reprocessResultFromResponse(response, requireSpeakerReceipt: requireSpeakerReceipt);
+  final result = reprocessResultFromResponse(
+    response,
+    requireSpeakerReceipt: requireSpeakerReceipt,
+  );
   // Only the 409 has no copy to carry the answer; a returned copy speaks for itself.
   if (result is ReprocessTranscriptionPending && result.conversation == null) {
     TranscriptionPendingConversations.mark(conversationId);
@@ -433,9 +501,13 @@ ReprocessResult reprocessResultFromResponse(
     case 200:
       final ServerConversation conversation;
       try {
-        conversation = ServerConversation.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+        conversation = ServerConversation.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        );
       } catch (e) {
-        Logger.debug('reProcessConversationServer decode failed: ${e.runtimeType}');
+        Logger.debug(
+          'reProcessConversationServer decode failed: ${e.runtimeType}',
+        );
         return const ReprocessFailed(statusCode: 200);
       }
       // Audio still inside its transcription window: the server ran nothing and answered with the
@@ -470,7 +542,9 @@ ReprocessResult reprocessResultFromResponse(
       if (message != null && message.trim().isNotEmpty) {
         return ReprocessProviderAccountFailure(gatewayMessage: message);
       }
-      return ReprocessRateLimited(retryAfter: parseApiRetryAfter(response, now));
+      return ReprocessRateLimited(
+        retryAfter: parseApiRetryAfter(response, now),
+      );
     default:
       return ReprocessFailed(statusCode: response.statusCode);
   }
@@ -480,11 +554,16 @@ ReprocessResult reprocessResultFromResponse(
 ({String? code, String? message})? _errorDetail(String body) {
   try {
     // omi-perf-allow: history-json-on-ui -- a small error body, never a conversation list
-    final detail = misc_wire.GeneratedErrorResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).detail;
+    final detail = misc_wire.GeneratedErrorResponse.fromJson(
+      jsonDecode(body) as Map<String, dynamic>,
+    ).detail;
     if (detail is! Map<String, dynamic>) return null;
     final code = detail['code'];
     final message = detail['message'];
-    return (code: code is String ? code : null, message: message is String ? message : null);
+    return (
+      code: code is String ? code : null,
+      message: message is String ? message : null,
+    );
   } catch (_) {
     return null;
   }
@@ -497,7 +576,10 @@ const conversationDeleteRetryBudget = Duration(seconds: 30);
 /// The pause before retrying a busy delete: the server's `Retry-After`, kept within 1–10 s, or 2 s
 /// when it is missing or unreadable.
 @visibleForTesting
-Duration conversationDeleteRetryDelay(http.Response response, DateTime Function() now) {
+Duration conversationDeleteRetryDelay(
+  http.Response response,
+  DateTime Function() now,
+) {
   final delay = parseApiRetryAfter(response, now) ?? const Duration(seconds: 2);
   if (delay < const Duration(seconds: 1)) return const Duration(seconds: 1);
   if (delay > const Duration(seconds: 10)) return const Duration(seconds: 10);
@@ -545,7 +627,10 @@ Future<bool> unlinkCalendarEvent(String conversationId) async {
 
 /// Link a specific Google Calendar event to a conversation.
 /// Returns the linked CalendarEventLink if successful, null otherwise.
-Future<CalendarEventLink?> linkCalendarEvent(String conversationId, String eventId) async {
+Future<CalendarEventLink?> linkCalendarEvent(
+  String conversationId,
+  String eventId,
+) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/calendar-event',
     headers: {},
@@ -555,10 +640,14 @@ Future<CalendarEventLink?> linkCalendarEvent(String conversationId, String event
   if (response == null) return null;
   if (response.statusCode == 200) {
     return CalendarEventLink.fromGenerated(
-      wire.GeneratedCalendarEventLink.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+      wire.GeneratedCalendarEventLink.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      ),
     );
   }
-  debugPrint('linkCalendarEvent error: ${response.statusCode} - ${response.body}');
+  debugPrint(
+    'linkCalendarEvent error: ${response.statusCode} - ${response.body}',
+  );
   return null;
 }
 
@@ -574,7 +663,9 @@ Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
   if (response == null) return null;
   if (response.statusCode == 200) {
     return CalendarEventLink.fromGenerated(
-      wire.GeneratedCalendarEventLink.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+      wire.GeneratedCalendarEventLink.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      ),
     );
   }
   // 404 means no overlapping event found - not an error, just no match
@@ -582,7 +673,9 @@ Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
     debugPrint('autoLinkCalendarEvent: No overlapping calendar event found');
     return null;
   }
-  debugPrint('autoLinkCalendarEvent error: ${response.statusCode} - ${response.body}');
+  debugPrint(
+    'autoLinkCalendarEvent error: ${response.statusCode} - ${response.body}',
+  );
   return null;
 }
 
@@ -607,45 +700,65 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
     url += '&q=${Uri.encodeComponent(query)}';
   }
 
-  var response = await makeApiCall(url: url, headers: {}, method: 'GET', body: '');
+  var response = await makeApiCall(
+    url: url,
+    headers: {},
+    method: 'GET',
+    body: '',
+  );
   if (response == null) return [];
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     final events = (jsonDecode(body) as List<dynamic>)
         .map(
-          (event) =>
-              CalendarEventLink.fromGenerated(wire.GeneratedCalendarEventLink.fromJson(event as Map<String, dynamic>)),
+          (event) => CalendarEventLink.fromGenerated(
+            wire.GeneratedCalendarEventLink.fromJson(
+              event as Map<String, dynamic>,
+            ),
+          ),
         )
         .toList();
     if (cacheOwner == GoogleCalendarService.meetingCacheOwner) {
       GoogleCalendarService.rememberMeetings(
         cacheOwner,
-        events.map((e) => CalendarCaptureWindow(e.eventId, e.startTime, e.endTime)),
+        events.map(
+          (e) => CalendarCaptureWindow(e.eventId, e.startTime, e.endTime),
+        ),
         now: DateTime.now(),
       );
     }
     return events;
   }
-  debugPrint('listGoogleCalendarEvents error: ${response.statusCode} - ${response.body}');
+  debugPrint(
+    'listGoogleCalendarEvents error: ${response.statusCode} - ${response.body}',
+  );
   return [];
 }
 
-typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible});
+typedef ConversationByIdResult = ({
+  ServerConversation? item,
+  bool ok,
+  bool inaccessible,
+});
 
-Future<ConversationByIdResult> getConversationDetailReadResult(String conversationId,
-    {bool userInitiated = false}) async {
+Future<ConversationByIdResult> getConversationDetailReadResult(
+  String conversationId, {
+  bool userInitiated = false,
+}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId',
-    headers: {if (userInitiated) 'X-Omi-Recording-Detail': '1'},
+    headers: conversationDetailHeaders(userOpen: userInitiated),
     method: 'GET',
     body: '',
   );
   if (response == null) return (item: null, ok: false, inaccessible: false);
   if (response.statusCode == 200) {
     return (
-      item: ServerConversation.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+      item: ServerConversation.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      ),
       ok: true,
-      inaccessible: false
+      inaccessible: false,
     );
   } else if (response.statusCode == 402) {
     // Locked conversations are still returned by the list endpoint as a
@@ -657,7 +770,11 @@ Future<ConversationByIdResult> getConversationDetailReadResult(String conversati
   } else if (response.statusCode == 404) {
     return (item: null, ok: true, inaccessible: true);
   }
-  return (item: null, ok: false, inaccessible: response.statusCode == 401 || response.statusCode == 403);
+  return (
+    item: null,
+    ok: false,
+    inaccessible: response.statusCode == 401 || response.statusCode == 403,
+  );
 }
 
 /// Reliability experiment `fast_end_feedback`: a request that the server holds until the ended
@@ -689,33 +806,54 @@ Future<({ConversationByIdResult result, bool settled})> waitForConversationSumma
     return (
       result: (
         // omi-perf-allow: history-json-on-ui -- one conversation, the same body the detail read decodes
-        item: ServerConversation.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+        item: ServerConversation.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        ),
         ok: true,
         inaccessible: false,
       ),
       settled: response.headers['x-omi-summary-wait'] == 'ready',
     );
   }
-  return (result: await (detailRead ?? getConversationDetailReadResult)(conversationId), settled: false);
+  return (
+    result: await (detailRead ?? getConversationDetailReadResult)(
+      conversationId,
+    ),
+    settled: false,
+  );
 }
 
-Future<({ServerConversation? item, bool ok})> getConversationByIdResult(String conversationId,
-    {bool userInitiated = false}) async {
-  final result = await getConversationDetailReadResult(conversationId, userInitiated: userInitiated);
+Future<({ServerConversation? item, bool ok})> getConversationByIdResult(
+  String conversationId, {
+  bool userInitiated = false,
+}) async {
+  final result = await getConversationDetailReadResult(
+    conversationId,
+    userInitiated: userInitiated,
+  );
   return (item: result.item, ok: result.ok);
 }
 
 /// Per local day in [tz], how many noise/media clips the server folded away from Home
 /// (`GET /v1/conversations/hidden-noise-counts`). Null when the request failed: the caller keeps
 /// what it showed, never reading a failure as "nothing hidden".
-Future<Map<DateTime, int>?> getHiddenNoiseCounts({required DateTime start, required DateTime end, String? tz}) async {
+Future<Map<DateTime, int>?> getHiddenNoiseCounts({
+  required DateTime start,
+  required DateTime end,
+  String? tz,
+}) async {
   final base = Env.apiBaseUrl ?? '';
   final root = base.endsWith('/') ? base : '$base/';
   var url = '${root}v1/conversations/hidden-noise-counts'
       '?start_date=${Uri.encodeQueryComponent(start.toUtc().toIso8601String())}'
       '&end_date=${Uri.encodeQueryComponent(end.toUtc().toIso8601String())}';
   if (tz != null && tz.isNotEmpty) url += '&tz=${Uri.encodeQueryComponent(tz)}';
-  final response = await makeApiCall(url: url, headers: {}, method: 'GET', body: '');
+  final response = await makeApiCall(
+    url: url,
+    headers: {},
+    method: 'GET',
+    body: '',
+  );
   if (response == null || response.statusCode != 200) return null;
   try {
     // omi-perf-allow: history-json-on-ui -- at most 31 day rows, independent of history size
@@ -732,7 +870,9 @@ Map<DateTime, int> parseHiddenNoiseCounts(Object? body) {
     if (days is List)
       for (final day in days)
         if (day is Map && day['date'] is String && day['count'] is int && (day['count'] as int) > 0)
-          DateTime.parse(day['date'] as String).let((d) => DateTime(d.year, d.month, d.day)): day['count'] as int,
+          DateTime.parse(
+            day['date'] as String,
+          ).let((d) => DateTime(d.year, d.month, d.day)): day['count'] as int,
   };
 }
 
@@ -740,8 +880,15 @@ extension _Let<T> on T {
   R let<R>(R Function(T) f) => f(this);
 }
 
-Future<ServerConversation?> getConversationById(String conversationId, {bool userInitiated = false}) async {
-  return (await getConversationByIdResult(conversationId, userInitiated: userInitiated)).item;
+Future<ServerConversation?> getConversationById(
+  String conversationId, {
+  bool userInitiated = false,
+}) async {
+  return (await getConversationByIdResult(
+    conversationId,
+    userInitiated: userInitiated,
+  ))
+      .item;
 }
 
 String conversationCollectionUrl(
@@ -802,26 +949,35 @@ class ConversationApi {
     String? cursor,
     String? homeMode,
   }) =>
-      _listHomeConversations(this,
-          limit: limit,
-          offset: offset,
-          cursor: cursor,
-          homeMode: homeMode,
-          onPageHeaders: onPageHeaders,
-          statuses: statuses,
-          includeDiscarded: includeDiscarded,
-          startDate: startDate,
-          endDate: endDate,
-          folderId: folderId,
-          starred: starred,
-          heldHomeEpisodes: heldHomeEpisodes,
-          onStorageCount: onStorageCount);
+      _listHomeConversations(
+        this,
+        limit: limit,
+        offset: offset,
+        cursor: cursor,
+        homeMode: homeMode,
+        onPageHeaders: onPageHeaders,
+        statuses: statuses,
+        includeDiscarded: includeDiscarded,
+        startDate: startDate,
+        endDate: endDate,
+        folderId: folderId,
+        starred: starred,
+        heldHomeEpisodes: heldHomeEpisodes,
+        onStorageCount: onStorageCount,
+      );
 
-  static ApiResult<List<ServerConversation>> _rows(List<ServerConversation> rows, int rejectedRows, bool truncated) {
+  static ApiResult<List<ServerConversation>> _rows(
+    List<ServerConversation> rows,
+    int rejectedRows,
+    bool truncated,
+  ) {
     // decodeApiRows' partial-decode report, raised here because the decode may run on another isolate.
     if (rejectedRows > 0) {
       recordFallback(
-        const ApiFallbackEvent(reason: ApiFallbackReason.partialDecode, outcome: ApiFallbackOutcome.degraded),
+        const ApiFallbackEvent(
+          reason: ApiFallbackReason.partialDecode,
+          outcome: ApiFallbackOutcome.degraded,
+        ),
       );
     }
     return ApiSuccess(rows, rejectedRows: rejectedRows, truncated: truncated);
@@ -839,12 +995,16 @@ class ConversationApi {
         debugName: 'conversation_parse',
       );
 
-  Future<ApiResult<ServerConversation>> byId(String id, {bool userInitiated = false}) async {
+  Future<ApiResult<ServerConversation>> byId(
+    String id, {
+    bool userInitiated = false,
+  }) async {
     final sent = await executeApi<String>(
       request: ApiRequest(
-          url: '${_baseUrl}v1/conversations/$id',
-          method: 'GET',
-          headers: {if (userInitiated) 'X-Omi-Recording-Detail': '1'}),
+        url: '${_baseUrl}v1/conversations/$id',
+        method: 'GET',
+        headers: conversationDetailHeaders(userOpen: userInitiated),
+      ),
       send: _send,
       decode: (body) => body,
     );
@@ -853,7 +1013,10 @@ class ConversationApi {
         return ApiFailure(problem);
       case ApiSuccess(:final data, :final truncated):
         try {
-          return ApiSuccess(await decodeOffUi(data, conversationDetailDecoder), truncated: truncated);
+          return ApiSuccess(
+            await decodeOffUi(data, conversationDetailDecoder),
+            truncated: truncated,
+          );
         } on FormatException {
           return const ApiFailure(ApiProblem(ApiProblemKind.decode));
         }
@@ -881,7 +1044,10 @@ ServerConversation decodeConversationDetail(String body) {
 
 /// Fetches conversation-lifetime photo bytes for storage-backed photos. Legacy
 /// inline base64 photos continue to render without a network round trip.
-Future<Uint8List?> getConversationPhotoImage(String conversationId, String photoId) async {
+Future<Uint8List?> getConversationPhotoImage(
+  String conversationId,
+  String photoId,
+) async {
   final response = await makeApiCall(
     url:
         '${Env.apiBaseUrl}v1/conversations/${Uri.encodeComponent(conversationId)}/photos/${Uri.encodeComponent(photoId)}/image',
@@ -897,7 +1063,10 @@ Future<Uint8List?> getConversationPhotoImage(String conversationId, String photo
 String conversationTitlePath(String conversationId, String title) =>
     'v1/conversations/$conversationId/title?title=${Uri.encodeQueryComponent(title)}';
 
-Future<bool> updateConversationTitle(String conversationId, String title) async {
+Future<bool> updateConversationTitle(
+  String conversationId,
+  String title,
+) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}${conversationTitlePath(conversationId, title)}',
     headers: {},
@@ -909,7 +1078,11 @@ Future<bool> updateConversationTitle(String conversationId, String title) async 
   return response.statusCode == 200;
 }
 
-Future<bool> updateConversationSegmentText(String conversationId, String segmentId, String text) async {
+Future<bool> updateConversationSegmentText(
+  String conversationId,
+  String segmentId,
+  String text,
+) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/segments/text',
     headers: {'Content-Type': 'application/json'},
@@ -920,7 +1093,11 @@ Future<bool> updateConversationSegmentText(String conversationId, String segment
   return response.statusCode == 200;
 }
 
-Future<bool> updateConversationSummary(String conversationId, String? appId, String content) async {
+Future<bool> updateConversationSummary(
+  String conversationId,
+  String? appId,
+  String content,
+) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/summary',
     headers: {'Content-Type': 'application/json'},
@@ -957,7 +1134,9 @@ class TranscriptsResponse {
       return segments
           .map(
             (segment) => TranscriptSegment.fromGenerated(
-              wire.GeneratedTranscriptSegment.fromJson(segment as Map<String, dynamic>),
+              wire.GeneratedTranscriptSegment.fromJson(
+                segment as Map<String, dynamic>,
+              ),
             ),
           )
           .toList();
@@ -973,7 +1152,9 @@ class TranscriptsResponse {
   }
 }
 
-Future<TranscriptsResponse> getConversationTranscripts(String conversationId) async {
+Future<TranscriptsResponse> getConversationTranscripts(
+  String conversationId,
+) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/transcripts',
     headers: {},
@@ -983,7 +1164,9 @@ Future<TranscriptsResponse> getConversationTranscripts(String conversationId) as
   if (response == null) return TranscriptsResponse();
   Logger.debug('getConversationTranscripts: ${response.body}');
   if (response.statusCode == 200) {
-    return TranscriptsResponse.fromGeneratedWireJson(jsonDecode(response.body) as Map<String, dynamic>);
+    return TranscriptsResponse.fromGeneratedWireJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
   }
   return TranscriptsResponse();
 }
@@ -1014,13 +1197,20 @@ Future<bool> assignBulkConversationTranscriptSegments(
               }).query}',
     headers: {},
     method: 'PATCH',
-    body: jsonEncode({'segment_ids': segmentIds, 'assign_type': assignType, 'value': value}),
+    body: jsonEncode({
+      'segment_ids': segmentIds,
+      'assign_type': assignType,
+      'value': value,
+    }),
   );
   if (response == null) return false;
   return response.statusCode == 200;
 }
 
-Future<bool> setConversationVisibility(String conversationId, {String visibility = 'shared'}) async {
+Future<bool> setConversationVisibility(
+  String conversationId, {
+  String visibility = 'shared',
+}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/visibility?value=$visibility',
     headers: {},
@@ -1049,7 +1239,9 @@ enum CaptureGroupSeparationResult { separated, unchanged, failed }
 /// Separates [conversationId] from the capture group (one event recorded by
 /// several devices) it belongs to. Sticky on the server: the recording is never
 /// regrouped with the members it left. `unchanged` means it was not grouped.
-Future<CaptureGroupSeparationResult> separateConversationFromCaptureGroup(String conversationId) async {
+Future<CaptureGroupSeparationResult> separateConversationFromCaptureGroup(
+  String conversationId,
+) async {
   final response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/capture-group/separate',
     headers: {},
@@ -1058,14 +1250,20 @@ Future<CaptureGroupSeparationResult> separateConversationFromCaptureGroup(String
   );
   if (response == null || response.statusCode != 200) return CaptureGroupSeparationResult.failed;
   try {
-    final status = misc_wire.GeneratedStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>).status;
+    final status = misc_wire.GeneratedStatusResponse.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    ).status;
     return status == 'unchanged' ? CaptureGroupSeparationResult.unchanged : CaptureGroupSeparationResult.separated;
   } catch (_) {
     return CaptureGroupSeparationResult.separated;
   }
 }
 
-Future<bool> setConversationActionItemState(String conversationId, List<int> actionItemsIdx, List<bool> values) async {
+Future<bool> setConversationActionItemState(
+  String conversationId,
+  List<int> actionItemsIdx,
+  List<bool> values,
+) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/action-items',
     headers: {},
@@ -1095,12 +1293,18 @@ Future<bool> updateActionItemDescription(
   return response.statusCode == 200;
 }
 
-Future<bool> deleteConversationActionItem(String conversationId, ActionItem item) async {
+Future<bool> deleteConversationActionItem(
+  String conversationId,
+  ActionItem item,
+) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/action-items',
     headers: {},
     method: 'DELETE',
-    body: jsonEncode({'completed': item.completed, 'description': item.description}),
+    body: jsonEncode({
+      'completed': item.completed,
+      'description': item.description,
+    }),
   );
   if (response == null) return false;
   Logger.debug('deleteConversationActionItem: ${response.body}');
@@ -1116,10 +1320,19 @@ class UploadFilesResult {
   final SyncLocalFilesResponse? completed;
   final int pollAfterMs;
 
-  const UploadFilesResult._(this.jobId, this.completed, this.pollAfterMs);
+  /// Phone-first (SCA-6157 C): over the monthly allowance, the server kept nothing; the phone does.
+  final bool keptOnDevice;
+
+  const UploadFilesResult._(
+    this.jobId,
+    this.completed,
+    this.pollAfterMs, {
+    this.keptOnDevice = false,
+  });
   factory UploadFilesResult.queued(String jobId, {int pollAfterMs = 20000}) =>
       UploadFilesResult._(jobId, null, pollAfterMs);
   factory UploadFilesResult.done(SyncLocalFilesResponse result) => UploadFilesResult._(null, result, 0);
+  factory UploadFilesResult.kept() => const UploadFilesResult._(null, null, 0, keptOnDevice: true);
 
   bool get isQueued => jobId != null;
 }
@@ -1138,8 +1351,13 @@ class SyncUploadHttpException implements Exception {
   /// Body pacing for one recording's wait; never an account cooldown.
   final int? recordingWaitSeconds;
 
-  const SyncUploadHttpException(this.statusCode, this.message,
-      {this.retryAfterSeconds, this.reasonCode, this.recordingWaitSeconds});
+  const SyncUploadHttpException(
+    this.statusCode,
+    this.message, {
+    this.retryAfterSeconds,
+    this.reasonCode,
+    this.recordingWaitSeconds,
+  });
 
   @override
   String toString() => 'SyncUploadHttpException(status=$statusCode): $message';
@@ -1152,7 +1370,10 @@ class SyncUploadHttpException implements Exception {
 enum SyncRateLimitKind { fairUse, backendCapacity, edgeThrottle }
 
 @visibleForTesting
-bool shouldRequestSyncCaptureManifest(String? conversationId, bool claimLiveCapture) =>
+bool shouldRequestSyncCaptureManifest(
+  String? conversationId,
+  bool claimLiveCapture,
+) =>
     conversationId != null && claimLiveCapture;
 
 final _walRetryManifests = WalRetryManifests(DateTime.now);
@@ -1165,23 +1386,35 @@ final _walCoverageWaits = WalCoverageWaits(
 bool syncWalHasUnresolvedCoverage(String? filePath) =>
     filePath != null &&
     filePath.isNotEmpty &&
-    _walCoverageWaits.hasTrackedName(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.hasTrackedName(
+      SharedPreferencesUtil().uid,
+      Uri.file(filePath).pathSegments.last,
+    );
 
 bool syncWalCoverageRecoveryDue(String? filePath) =>
     filePath != null &&
     filePath.isNotEmpty &&
-    _walCoverageWaits.recoveryDue(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.recoveryDue(
+      SharedPreferencesUtil().uid,
+      Uri.file(filePath).pathSegments.last,
+    );
 
 bool syncWalCoverageIsPaced(String? filePath) =>
     filePath != null &&
     filePath.isNotEmpty &&
-    _walCoverageWaits.isPaced(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.isPaced(
+      SharedPreferencesUtil().uid,
+      Uri.file(filePath).pathSegments.last,
+    );
 
 Future<List<Map<String, String>>> _syncFileClaims(List<File> files) async {
   final claims = <Map<String, String>>[];
   for (final file in files) {
     final digest = await sha256.bind(file.openRead()).first;
-    claims.add({'name': file.uri.pathSegments.last, 'sha256': digest.toString()});
+    claims.add({
+      'name': file.uri.pathSegments.last,
+      'sha256': digest.toString(),
+    });
   }
   return claims;
 }
@@ -1191,21 +1424,35 @@ String _syncProbeBody(String target, List<Map<String, String>> claims) => jsonEn
         conversationId: target,
         files: [
           for (final claim in claims)
-            wire.GeneratedSyncCaptureManifestFile(name: claim['name']!, sha256: claim['sha256']!),
+            wire.GeneratedSyncCaptureManifestFile(
+              name: claim['name']!,
+              sha256: claim['sha256']!,
+            ),
         ],
       ).toJson(),
     );
 
 Future<String?> _probeWalCoverage(
-    String owner, String target, List<Map<String, String>> claims, String bundleKey, String? recordingSessionId) async {
+  String owner,
+  String target,
+  List<Map<String, String>> claims,
+  String bundleKey,
+  String? recordingSessionId,
+) async {
   final nowMs = DateTime.now().millisecondsSinceEpoch;
   var retryAt = nowMs;
   var recoveryAt = nowMs + WalCoverageWaits.recoveryAfter.inMilliseconds;
   for (final claim in claims) {
     final wait = _walCoverageWaits.waitFor(owner, claim);
     if (wait == null) continue;
-    retryAt = max(retryAt, min(wait.dueMs, nowMs + WalCoverageWaits.maxWait.inMilliseconds));
-    recoveryAt = min(recoveryAt, WalCoverageWaits.recoveryAt(claim['name']!, wait.firstMs));
+    retryAt = max(
+      retryAt,
+      min(wait.dueMs, nowMs + WalCoverageWaits.maxWait.inMilliseconds),
+    );
+    recoveryAt = min(
+      recoveryAt,
+      WalCoverageWaits.recoveryAt(claim['name']!, wait.firstMs),
+    );
   }
   if (retryAt > nowMs && recoveryAt > nowMs) {
     throw SyncUploadHttpException(
@@ -1217,8 +1464,12 @@ Future<String?> _probeWalCoverage(
   }
   final recovering = recoveryAt <= nowMs;
   if (recovering && (claims.length != 1 || !await _walCoverageWaits.reserveRecovery(owner, claims.single))) {
-    throw const SyncUploadHttpException(503, 'Recording recovery is pending',
-        reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+    throw const SyncUploadHttpException(
+      503,
+      'Recording recovery is pending',
+      reasonCode: recordCapturePending,
+      recordingWaitSeconds: 30,
+    );
   }
   final ticket = _walCoverageWaits.ticketFor(owner, bundleKey);
   if (!recovering && ticket == null) return null;
@@ -1238,7 +1489,10 @@ Future<String?> _probeWalCoverage(
     canSend: () => SharedPreferencesUtil().uid == owner && elapsed.elapsed < deadline,
   ).timeout(deadline, onTimeout: () => null);
   if (SharedPreferencesUtil().uid != owner || probe?.statusCode == 401 || probe?.statusCode == 403) {
-    throw SyncUploadHttpException(probe?.statusCode == 403 ? 403 : 401, 'Upload authentication failed');
+    throw SyncUploadHttpException(
+      probe?.statusCode == 403 ? 403 : 401,
+      'Upload authentication failed',
+    );
   }
   if (recovering) {
     final grant = probe?.headers[WalCoverageWaits.recoveryHeader];
@@ -1275,7 +1529,12 @@ Future<({String? manifest, String key})> _createSyncCaptureManifest(
 ) async {
   final owner = SharedPreferencesUtil().uid;
   final claims = await _syncFileClaims(files);
-  final key = WalRetryManifests.key(owner, PlatformManager.instance.deviceIdHash, uploadUrl, claims);
+  final key = WalRetryManifests.key(
+    owner,
+    PlatformManager.instance.deviceIdHash,
+    uploadUrl,
+    claims,
+  );
   final body = _syncProbeBody(conversationId, claims);
   final handle = owner.isEmpty ? null : _walRetryManifests.take(key);
   final response = await makeApiCall(
@@ -1289,7 +1548,9 @@ Future<({String? manifest, String key})> _createSyncCaptureManifest(
     throw const SyncUploadHttpException(401, 'Upload account changed');
   }
   if (response?.statusCode != 200) return (manifest: null, key: key);
-  final result = wire.GeneratedSyncCaptureManifestResponse.fromJson(jsonDecode(response!.body) as Map<String, dynamic>);
+  final result = wire.GeneratedSyncCaptureManifestResponse.fromJson(
+    jsonDecode(response!.body) as Map<String, dynamic>,
+  );
   if (handle != null && response.headers['x-omi-wal-retry'] == 'check') {
     const deadline = Duration(seconds: 3);
     final elapsed = Stopwatch()..start();
@@ -1304,7 +1565,10 @@ Future<({String? manifest, String key})> _createSyncCaptureManifest(
       canSend: () => SharedPreferencesUtil().uid == owner && elapsed.elapsed < deadline,
     ).timeout(deadline, onTimeout: () => null);
     if (SharedPreferencesUtil().uid != owner || probe?.statusCode == 401 || probe?.statusCode == 403) {
-      throw SyncUploadHttpException(probe?.statusCode == 403 ? 403 : 401, 'Upload authentication failed');
+      throw SyncUploadHttpException(
+        probe?.statusCode == 403 ? 403 : 401,
+        'Upload authentication failed',
+      );
     }
     if (_walRetryManifests.confirmsWait(handle, probe)) {
       throw SyncUploadHttpException(
@@ -1326,7 +1590,12 @@ class SyncRateLimitedException implements Exception {
   final int? retryAfterSeconds;
   final String? reasonCode;
   final int? statusCode;
-  SyncRateLimitedException({required this.kind, this.retryAfterSeconds, this.reasonCode, this.statusCode});
+  SyncRateLimitedException({
+    required this.kind,
+    this.retryAfterSeconds,
+    this.reasonCode,
+    this.statusCode,
+  });
 
   @override
   String toString() => 'SyncRateLimitedException(kind=$kind, retryAfter=$retryAfterSeconds, reason=$reasonCode)';
@@ -1389,7 +1658,9 @@ class SyncUploadIncompleteException implements Exception {
 }
 
 @visibleForTesting
-SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response) {
+SyncLocalFilesResponse requireCompleteSyncUpload(
+  SyncLocalFilesResponse response,
+) {
   if (response.hasPartialFailure) {
     throw SyncUploadIncompleteException(response.failedSegments);
   }
@@ -1473,8 +1744,13 @@ UploadFilesResult? syncContentInProgressResult(http.Response response) {
   final id = body.jobId;
   if (id == null || id.trim().isEmpty) return null;
   final pollAfterMs = body.pollAfterMs ?? 20000;
-  return UploadFilesResult.queued(id,
-      pollAfterMs: max(20000, max(pollAfterMs, (_parseRetryAfterSeconds(response) ?? 10) * 1000)));
+  return UploadFilesResult.queued(
+    id,
+    pollAfterMs: max(
+      20000,
+      max(pollAfterMs, (_parseRetryAfterSeconds(response) ?? 10) * 1000),
+    ),
+  );
 }
 
 /// Upload-only: POST files and return as soon as the server acknowledges
@@ -1516,11 +1792,22 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     final target = query['conversation_id'] ?? '-';
     List<Map<String, String>>? coverageClaims;
     String? coverageKey, recoveryGrant;
-    if (owner.isNotEmpty && files.any((file) => _walCoverageWaits.hasTrackedName(owner, file.uri.pathSegments.last))) {
+    if (owner.isNotEmpty &&
+        files.any(
+          (file) => _walCoverageWaits.hasTrackedName(
+            owner,
+            file.uri.pathSegments.last,
+          ),
+        )) {
       coverageClaims = await _syncFileClaims(files);
       coverageKey = WalCoverageWaits.bundleKey(device, url, coverageClaims);
-      recoveryGrant =
-          await _probeWalCoverage(owner, target, coverageClaims, coverageKey, query['recording_session_id']);
+      recoveryGrant = await _probeWalCoverage(
+        owner,
+        target,
+        coverageClaims,
+        coverageKey,
+        query['recording_session_id'],
+      );
     }
     if (SharedPreferencesUtil().uid != owner) {
       throw const SyncUploadHttpException(401, 'Upload account changed');
@@ -1545,12 +1832,19 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
         if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
         if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
+        ...PhoneFirst.headers(),
       },
       headersAtSend: () {
         if (SharedPreferencesUtil().uid != owner) {
           throw const SyncUploadHttpException(401, 'Upload account changed');
         }
-        return UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: MobileBatchUploadHoldGate.enabled());
+        return {
+          ...UploadTrace.instance.holdHeadersAtSend(
+            uploadTrace,
+            holdEnabled: MobileBatchUploadHoldGate.enabled(),
+          ),
+          ...UploadTrace.instance.measurementHeadersAtSend(uploadTrace),
+        };
       },
       onUploadProgress: onUploadProgress,
     );
@@ -1580,13 +1874,24 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       }
     }
 
+    if (response.statusCode == 200 || response.statusCode == 202) {
+      // Phone-first: over this month's cloud minutes, the server kept nothing (contract §2).
+      if (PhoneFirst.isKeptOnDeviceBody(response.body)) {
+        if (coverageClaims != null && coverageKey != null) {
+          await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);
+        }
+        return UploadFilesResult.kept();
+      }
+    }
     if (response.statusCode == 200) {
       // Fast-path: server processed synchronously and returned the result. A
       // legacy server can still encode partial work in a 200, which must follow
       // the retry path rather than acknowledging/deleting the local WAL.
       final completed = requireCompleteSyncUpload(
         SyncLocalFilesResponse.fromGenerated(
-          wire.GeneratedSyncLocalFilesResultResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+          wire.GeneratedSyncLocalFilesResultResponse.fromJson(
+            jsonDecode(response.body) as Map<String, dynamic>,
+          ),
         ),
       );
       if (coverageClaims != null && coverageKey != null) {
@@ -1596,12 +1901,17 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     }
     if (response.statusCode == 202) {
       final start = SyncJobStartResponse.fromGenerated(
-        wire.GeneratedSyncJobStartResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+        wire.GeneratedSyncJobStartResponse.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        ),
       );
       if (start.jobId.isEmpty) {
         throw Exception('Upload accepted but no job id returned');
       }
-      return UploadFilesResult.queued(start.jobId, pollAfterMs: start.pollAfterMs);
+      return UploadFilesResult.queued(
+        start.jobId,
+        pollAfterMs: start.pollAfterMs,
+      );
     }
     if (response.statusCode == 400) {
       final refusal = switch (decodeSyncUploadRefusal(response)) {
@@ -1609,7 +1919,9 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         ApiFailure() => const SyncUploadRefusalBody(),
       };
       if (refusal.invalidCaptureTime) {
-        throw const SyncInvalidCaptureTimeException(serverReason: 'invalid_capture_time');
+        throw const SyncInvalidCaptureTimeException(
+          serverReason: 'invalid_capture_time',
+        );
       }
       // Other 400s stay terminal, but the server's own reason travels with the
       // refusal instead of being dropped at the HTTP boundary.
@@ -1619,9 +1931,16 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         reasonCode: refusal.reasonCode,
       );
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw SyncUploadHttpException(response.statusCode, 'Upload authentication failed');
+      throw SyncUploadHttpException(
+        response.statusCode,
+        'Upload authentication failed',
+      );
     } else if (response.statusCode == 413) {
-      throw SyncUploadHttpException(response.statusCode, 'Audio file is too large to upload', reasonCode: 'too_large');
+      throw SyncUploadHttpException(
+        response.statusCode,
+        'Audio file is too large to upload',
+        reasonCode: 'too_large',
+      );
     } else if (isSyncContentInProgressResponse(response)) {
       final existingJob = syncContentInProgressResult(response);
       if (existingJob != null) return existingJob;
@@ -1651,7 +1970,10 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         recordingWaitSeconds: syncUploadServerWaitSeconds(response),
       );
     }
-    throw SyncUploadHttpException(response.statusCode, 'Upload failed unexpectedly');
+    throw SyncUploadHttpException(
+      response.statusCode,
+      'Upload failed unexpectedly',
+    );
   } finally {
     lagWork.end(work);
   }
@@ -1693,16 +2015,22 @@ Future<SyncJobFetch> fetchSyncJobStatus(String jobId) async {
       body: '',
     );
     if (response == null) {
-      DebugLogManager.logEvent('fetch_sync_job_status', {'jobId': jobId, 'httpStatus': null, 'outcome': 'transient'});
+      DebugLogManager.logEvent('fetch_sync_job_status', {
+        'jobId': jobId,
+        'httpStatus': null,
+        'outcome': 'transient',
+      });
       return const SyncJobFetch(SyncJobFetchOutcome.transient);
     }
     final outcome = syncJobFetchOutcomeForStatusCode(response.statusCode);
     if (outcome == SyncJobFetchOutcome.throttled) {
-      return SyncJobFetch.throttled(SyncRateLimitedException(
-        kind: syncRateLimitKindForResponse(response),
-        retryAfterSeconds: _parseRetryAfterSeconds(response),
-        reasonCode: syncRateLimitReasonCode(response),
-      ));
+      return SyncJobFetch.throttled(
+        SyncRateLimitedException(
+          kind: syncRateLimitKindForResponse(response),
+          retryAfterSeconds: _parseRetryAfterSeconds(response),
+          reasonCode: syncRateLimitReasonCode(response),
+        ),
+      );
     }
     if (outcome == SyncJobFetchOutcome.notFound) {
       DebugLogManager.logEvent('fetch_sync_job_status', {
@@ -1723,7 +2051,9 @@ Future<SyncJobFetch> fetchSyncJobStatus(String jobId) async {
     try {
       return SyncJobFetch(
         SyncJobFetchOutcome.ok,
-        SyncJobStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+        SyncJobStatusResponse.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        ),
       );
     } catch (e) {
       Logger.debug('fetchSyncJobStatus parse error: $e');
@@ -1740,21 +2070,35 @@ class SyncReceiptBatch {
   const SyncReceiptBatch(this.receipts, this.fallback);
 }
 
-Future<SyncReceiptBatch> waitForSyncReceipts(List<String> jobs, Future<void> abort) async {
+Future<SyncReceiptBatch> waitForSyncReceipts(
+  List<String> jobs,
+  Future<void> abort,
+) async {
   // The endpoint exists only with the experiment; off, nothing may reach it.
   if (!ReliabilityExperiments.enabled('receipt_long_poll')) throw StateError('receipt_long_poll is off');
   final url = '${Env.apiBaseUrl}v2/sync-local-files/receipts/wait';
-  final headers = await buildHeaders(requireAuthCheck: true, url: url, method: 'POST');
+  final headers = await buildHeaders(
+    requireAuthCheck: true,
+    url: url,
+    method: 'POST',
+  );
   final request = http.AbortableRequest('POST', Uri.parse(url), abortTrigger: abort)
     ..headers.addAll(headers)
     ..headers['Content-Type'] = 'application/json'
     // omi-perf-allow: history-json-on-ui -- the job ids being waited on, a handful per request
     ..body = jsonEncode({'job_ids': jobs});
-  final stream = await HttpPoolManager.instance.sendStreaming(request, timeout: const Duration(seconds: 28));
-  final response = await http.Response.fromStream(stream).timeout(const Duration(seconds: 5));
+  final stream = await HttpPoolManager.instance.sendStreaming(
+    request,
+    timeout: const Duration(seconds: 28),
+  );
+  final response = await http.Response.fromStream(
+    stream,
+  ).timeout(const Duration(seconds: 5));
   if (response.statusCode == 429) {
     throw SyncRateLimitedException(
-        kind: syncRateLimitKindForResponse(response), retryAfterSeconds: _parseRetryAfterSeconds(response));
+      kind: syncRateLimitKindForResponse(response),
+      retryAfterSeconds: _parseRetryAfterSeconds(response),
+    );
   }
   if (response.statusCode != 200) throw HttpException('Receipt wait HTTP ${response.statusCode}');
   // omi-perf-allow: history-json-on-ui -- receipts of at most the job ids asked for, independent of history size
@@ -1762,10 +2106,13 @@ Future<SyncReceiptBatch> waitForSyncReceipts(List<String> jobs, Future<void> abo
   final receipts = <String, SyncJobFetch>{};
   for (final item in body['receipts'] as List) {
     final job = SyncJobStatusResponse.fromJson(item as Map<String, dynamic>);
-    if (!jobs.contains(job.jobId) || !job.isTerminal) throw const FormatException('Unexpected receipt');
+    if (!jobs.contains(job.jobId) || !job.isSettled) throw const FormatException('Unexpected receipt');
     receipts[job.jobId] = SyncJobFetch(SyncJobFetchOutcome.ok, job);
   }
-  return SyncReceiptBatch(receipts, (body['fallback'] as List).cast<String>().where(jobs.contains).toSet());
+  return SyncReceiptBatch(
+    receipts,
+    (body['fallback'] as List).cast<String>().where(jobs.contains).toSet(),
+  );
 }
 
 /// Serialize a local calendar-day bound for conversation search.
@@ -1834,8 +2181,14 @@ Future<ConversationSearchResult> searchConversationsServerResult(
   if (response.statusCode == 200) {
     try {
       final json = jsonDecode(response.body) as Map<String, dynamic>;
-      final generated = wire.GeneratedSearchConversationsResponse.fromJson(json);
-      return decodeConversationSearchResponse(json, generated: generated, statusCode: response.statusCode);
+      final generated = wire.GeneratedSearchConversationsResponse.fromJson(
+        json,
+      );
+      return decodeConversationSearchResponse(
+        json,
+        generated: generated,
+        statusCode: response.statusCode,
+      );
     } catch (e) {
       Logger.debug('searchConversationsServer parse error: $e');
       return ConversationSearchResult.failure(statusCode: response.statusCode);
@@ -1867,7 +2220,10 @@ Future<(List<ServerConversation>, int, int)> searchConversationsServer(
   return (result.items, result.currentPage, result.totalPages);
 }
 
-Future<String> testConversationPrompt(String prompt, String conversationId) async {
+Future<String> testConversationPrompt(
+  String prompt,
+  String conversationId,
+) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/test-prompt',
     headers: {},
@@ -1904,13 +2260,20 @@ Future<ActionItemsResponse> getActionItems({
     url += '&end_date=${endDate.toIso8601String()}';
   }
 
-  var response = await makeApiCall(url: url, headers: {}, method: 'GET', body: '');
+  var response = await makeApiCall(
+    url: url,
+    headers: {},
+    method: 'GET',
+    body: '',
+  );
 
   if (response == null) return const ActionItemsResponse(actionItems: [], hasMore: false);
 
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
-    return action_items_wire.GeneratedActionItemsResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
+    return action_items_wire.GeneratedActionItemsResponse.fromJson(
+      jsonDecode(body) as Map<String, dynamic>,
+    );
   } else {
     Logger.debug('getActionItems error ${response.statusCode}');
     return const ActionItemsResponse(actionItems: [], hasMore: false);
@@ -1936,7 +2299,9 @@ Future<List<App>?> getConversationSuggestedApps(String conversationId) async {
     );
     return data.suggestedApps.map(App.fromGeneratedDetail).toList();
   } catch (e) {
-    Logger.debug('getConversationSuggestedApps decode failed: ${e.runtimeType}');
+    Logger.debug(
+      'getConversationSuggestedApps decode failed: ${e.runtimeType}',
+    );
     return null;
   }
 }
@@ -1962,10 +2327,14 @@ class MergeConversationsResponse {
   });
 
   factory MergeConversationsResponse.fromJson(Map<String, dynamic> json) {
-    return MergeConversationsResponse.fromGenerated(wire.GeneratedMergeConversationsResponse.fromJson(json));
+    return MergeConversationsResponse.fromGenerated(
+      wire.GeneratedMergeConversationsResponse.fromJson(json),
+    );
   }
 
-  factory MergeConversationsResponse.fromGenerated(wire.GeneratedMergeConversationsResponse generated) {
+  factory MergeConversationsResponse.fromGenerated(
+    wire.GeneratedMergeConversationsResponse generated,
+  ) {
     return MergeConversationsResponse(
       status: generated.status,
       message: generated.message,
@@ -1977,7 +2346,10 @@ class MergeConversationsResponse {
 }
 
 /// Initiate merging of multiple conversations
-Future<MergeConversationsResponse?> mergeConversations(List<String> conversationIds, {bool reprocess = true}) async {
+Future<MergeConversationsResponse?> mergeConversations(
+  List<String> conversationIds, {
+  bool reprocess = true,
+}) async {
   if (conversationIds.length < 2) {
     Logger.debug('mergeConversations: At least 2 conversations required');
     return null;
@@ -1987,7 +2359,10 @@ Future<MergeConversationsResponse?> mergeConversations(List<String> conversation
     url: '${Env.apiBaseUrl}v1/conversations/merge',
     headers: {},
     method: 'POST',
-    body: jsonEncode({'conversation_ids': conversationIds, 'reprocess': reprocess}),
+    body: jsonEncode({
+      'conversation_ids': conversationIds,
+      'reprocess': reprocess,
+    }),
   );
 
   if (response == null) return null;
@@ -1996,10 +2371,14 @@ Future<MergeConversationsResponse?> mergeConversations(List<String> conversation
 
   if (response.statusCode == 200) {
     return MergeConversationsResponse.fromGenerated(
-      wire.GeneratedMergeConversationsResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+      wire.GeneratedMergeConversationsResponse.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      ),
     );
   } else {
-    Logger.debug('mergeConversations error: ${response.statusCode} - ${response.body}');
+    Logger.debug(
+      'mergeConversations error: ${response.statusCode} - ${response.body}',
+    );
     return null;
   }
 }

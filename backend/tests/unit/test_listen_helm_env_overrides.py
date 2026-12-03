@@ -578,8 +578,9 @@ def test_secret_reaches_only_the_evidence_and_migrate_steps_via_env():
     assert text.count("secrets.LISTEN_PRIVATE_VALUES_YAML") == 2
     evidence = _step("Produce private-overlay effect receipt without mutation")
     assert evidence["if"] == "${{ inputs.mode == 'evidence' }}"
+    # Guarded: step env is evaluated even when the step is skipped, and fromJSON('') fails the template.
     assert evidence["env"]["LISTEN_PRIVATE_VALUES_YAML"] == (
-        "${{ fromJSON(inputs.evidence_request).overlay_state != 'references' "
+        "${{ inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).overlay_state != 'references' "
         "&& secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}"
     )
     assert "secrets." not in evidence["run"]

@@ -5,6 +5,7 @@
 #include <math.h> // For float conversion in logs
 #include <shell/shell_bt_nus.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/hci.h>
@@ -622,6 +623,22 @@ static const struct bt_data bt_ad[] = {
 
 /* BLE RX publishes only pending bytes. HCI calls consume a worker-local snapshot. */
 static char adv_device_name[MAX_DEVICE_NAME_LEN] = CONFIG_BT_DEVICE_NAME;
+/* Initialized once at boot, before advertising or accepting a rename. */
+#define SHORT_UNIT_ID_LEN 4
+static char default_device_name[sizeof(CONFIG_BT_DEVICE_NAME " 0000")] = CONFIG_BT_DEVICE_NAME;
+BUILD_ASSERT(sizeof(default_device_name) <= MAX_DEVICE_NAME_LEN, "Default name must fit alongside DIS");
+
+static void prepare_default_device_name(void)
+{
+    char unit_id[UNIT_ID_HEX_LEN + 1];
+    if (unit_id_get(unit_id, sizeof(unit_id)) == 0) {
+        snprintf(default_device_name,
+                 sizeof(default_device_name),
+                 CONFIG_BT_DEVICE_NAME " %.4s",
+                 &unit_id[UNIT_ID_HEX_LEN - SHORT_UNIT_ID_LEN]);
+    }
+}
+
 static struct k_spinlock adv_name_lock;
 static struct k_work_delayable adv_name_update_work;
 static uint32_t adv_name_generation;
@@ -689,7 +706,7 @@ static void adv_name_update_work_handler(struct k_work *work)
 
 static void stage_advertising_name(const char *name)
 {
-    const char *resolved = (name != NULL && name[0] != '\0') ? name : CONFIG_BT_DEVICE_NAME;
+    const char *resolved = (name != NULL && name[0] != '\0') ? name : default_device_name;
     k_spinlock_key_t key = k_spin_lock(&adv_name_lock);
     strncpy(adv_device_name, resolved, sizeof(adv_device_name) - 1);
     adv_device_name[sizeof(adv_device_name) - 1] = '\0';
@@ -1993,9 +2010,12 @@ int transport_start_safe(void)
     if (err) {
         return err;
     }
+    /* Recovery skips settings_load(), but the DIS runtime setter only updates RAM. */
+    (void) unit_id_publish();
+    prepare_default_device_name();
     const struct bt_data bt_sd[] = {
         BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(BT_UUID_DIS_VAL)),
-        BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
+        BT_DATA(BT_DATA_NAME_COMPLETE, default_device_name, strlen(default_device_name)),
     };
     err = bt_le_adv_start(BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONNECTABLE, 1600, 3200, NULL),
                           bt_ad,
@@ -2110,6 +2130,7 @@ int transport_start()
     bt_gatt_service_register(&storage_service);
 #endif
     bt_gatt_service_register(&diagnostics_service);
+    prepare_default_device_name();
     stage_advertising_name(app_settings_get_device_name());
     err = apply_advertising_name(true);
     if (err) {

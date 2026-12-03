@@ -526,11 +526,13 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        python3 "$DEPLOY_CONTROL_SCRIPTS/attach_cloud_run_gmp_sidecar.py" \
-          --prepare-config \
-          --config-env \
-          --project="${{ inputs.project_id }}" \
-          --config="$DEPLOY_CONTROL_SCRIPTS/../deploy/cloud_run_gmp_sync.yaml" >> "$GITHUB_OUTPUT"
+        for config in cloud_run_gmp_sync.yaml cloud_run_gmp_backend_sync.yaml; do
+          python3 "$DEPLOY_CONTROL_SCRIPTS/attach_cloud_run_gmp_sidecar.py" \
+            --prepare-config \
+            --config-env \
+            --project="${{ inputs.project_id }}" \
+            --config="$DEPLOY_CONTROL_SCRIPTS/../deploy/$config" >> "$GITHUB_OUTPUT"
+        done
 
     - name: Resolve production account-deletion task target
       if: ${{ inputs.runtime_env == 'prod' }}
@@ -1430,6 +1432,11 @@ runs:
           if [[ "$service" == backend-integration && "${{ inputs.integration_canary }}" == true ]]; then continue; fi
           ingress=backend-1
           if [[ "$service" == backend-integration ]]; then ingress=backend-integration; fi
+          # SCA-6161: backend-sync carries the trial telemetry profile (service + revision
+          # target labels and the aggregate worker RSS family). Backfill and integration keep
+          # the unchanged sync profile.
+          gmp_config=cloud_run_gmp_sync.yaml
+          if [[ "$service" == backend-sync ]]; then gmp_config=cloud_run_gmp_backend_sync.yaml; fi
           args=(
             --project="${{ inputs.project_id }}"
             --region="${{ inputs.region }}"
@@ -1437,7 +1444,7 @@ runs:
             --base-revision="$service-${{ steps.image-tag.outputs.revision_suffix }}-base"
             --final-revision="$service-${{ steps.image-tag.outputs.revision_suffix }}"
             --ingress-container="$ingress"
-            --config="$DEPLOY_CONTROL_SCRIPTS/../deploy/cloud_run_gmp_sync.yaml"
+            --config="$DEPLOY_CONTROL_SCRIPTS/../deploy/$gmp_config"
             --config-env
             --expected-env-state="$RUNNER_TEMP/backend-runtime-env-state.json"
           )

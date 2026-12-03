@@ -43,11 +43,13 @@ from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbi
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim
 from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics
+from utils.batch_pipeline.projection_closing_retry import OwnerHints
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE as PROJECTION_HEAD_BLOCK_TYPE
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCKED_SINCE
 from database.batch_pipeline_projection_protocol import normalized_binding
 from database.batch_pipeline_quarantine_recovery import held_candidates
 from database.batch_pipeline_store import PROJECTION_ASSIGNMENT_STATES, PROJECTION_FINISH_STATES, FirestoreStore
+from database.batch_pipeline_upload_metrics import observe_full_completion
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
@@ -449,6 +451,7 @@ class Projector:
         # behind work already queued, never ahead of it, so discovery's cursor
         # position cannot strand them and other owners are not starved.
         self.chain_followups: list[str] = []
+        self.followup_owners = OwnerHints()  # who owns the rows walks hand to the follow-up scheduler
         self.outbox_coverage: Callable[[], bool] | None = None
         self.outbox_followup_slots: Semaphore | None = None
         self.discovery = ProjectionDiscovery(store, outbox_coverage=self.has_outbox_coverage)
@@ -842,10 +845,16 @@ class Projector:
                 retained = self.store.ref('results', sibling).get().to_dict() or {}
                 if retained.get('projection_state') == 'erased':
                     continue
+                count_this_ack = sibling == binding.segment_ids[0]
                 with projection_phase('retention', policy, unit_key=sibling):
                     if not expire_completed_segment(self.store.store, binding.owner_id, sibling, self.clock()):
                         raise ProjectionBlocked('completion retention receipt unavailable')
-                    self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
+                    acknowledged = self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
+                if acknowledged and count_this_ack:
+                    # The binding order is stable across attempts. Only its first sibling can claim the
+                    # unit sample, so a retry that applies a later sibling after this ack committed
+                    # cannot count the same multipart unit again.
+                    observe_full_completion(binding, result)
         return result
 
     def complete_held(self, binding):
@@ -1470,6 +1479,9 @@ class Projector:
             True,
             canonical,
         )
+        from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
+
+        persist_sync_playback(binding.owner_id, canonical, row)
 
     def status(self, uid: str, content_id: str) -> dict | None:
         return self.store.status(uid, content_id)
@@ -1555,6 +1567,7 @@ class Projector:
         seed: tuple[str, ProjectionBinding] | None = None,
     ) -> tuple[list[str], list[str]]:
         """Returns (follow-ups, rows this walk advanced in chain order)."""
+        commit_to_text.found_by(step='chain')  # the sweep's own walk: what it writes was not on the page
         walk = self._walk(owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds, seed=seed)
         return walk.followups, walk.advanced
 
@@ -1795,6 +1808,7 @@ class Projector:
             stop = 'limit'
         ordered = [groups.pop(first)] if first is not None else []
         followups = list(dict.fromkeys(sid for group in ordered + list(groups.values()) for sid in group))
+        self.followup_owners.note(owner_id, followups)
         return Walk(followups, advanced, more, stop, blocked_head, tuple(eager_followups))
 
     # Every row this pass writes itself, on its page or on a chain it walks, is the scan's.
@@ -1834,6 +1848,7 @@ class Projector:
         for segment_id in discovery.next(limit=size) if page is None else page:
             if segment_id in chained:
                 continue
+            commit_to_text.found_by('newest' if segment_id in discovery.newest_rows else 'main')
             binding = None
             job = entry = None
             try:
@@ -1987,6 +2002,7 @@ class Projector:
         for segment_id in self.finish_page.page(size):
             if segment_id in touched:
                 continue
+            commit_to_text.found_by('finish')
             PROJECTION_FINISH_READS.inc()
             entry = None
             try:

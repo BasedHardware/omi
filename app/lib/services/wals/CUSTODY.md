@@ -44,6 +44,7 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 | `omibatchwatch` | Apple Watch recovery copy, one per minute | dropped when the live safety copy already covers it; otherwise auto |
 | `omibatchoverflow` | on-device overflow | admitted by `services/on_device/on_device_overflow_intake.dart` as `onDeviceOnly` custody |
 | pendant ring drain (on-device STT) | drained device audio while the user chose on-device transcription | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
+| server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left |
 
 Overflow discovery runs before native migration retires the legacy owners file, and also in
 `OnDeviceRunner` (foreground and background). This replaces the old dependency on the Home
@@ -119,11 +120,12 @@ Native batch directory and WAL documents directory must match. A mismatch (for e
 absolute path after an iOS update moves the app container) emits `Native Custody Observed /
 directory_mismatch`, repoints `batchAudioDir` at the documents directory, and scans there.
 
-Chunked on-device transcript exports freeze their prepared segments, language, duration and optional
-projection in the same owner-scoped WAL index before sending the first chunk. A restart reuses
-that immutable input instead of running speech recognition again and changing an accepted chunk.
-The outbox remains on failure and clears only with the durable conversation result. Flag:
-`clients_from_segments_chunks`; guard: `unit/on_device_runner_test.dart` restart test.
+On-device transcript exports send one from-segments request of at most 500 segments; a longer
+transcript keeps its audio and is not uploaded. The chunked continuation export (flag
+`clients_from_segments_chunks`, never served) is retired. A WAL that still carries its prepared
+snapshot (`on_device_prepared_upload`) is rejected once with `continuation_disabled`: the snapshot is
+dropped, the audio file stays, and no speech model or upload runs. Guard:
+`unit/on_device_runner_test.dart` prepared-snapshot test.
 
 ## Synced retention policy (new installs)
 
@@ -234,6 +236,23 @@ against the local length-prefixed frames before applying synced retention. S1 so
 `captureEvidenceUploadHeader` on both batch and single safety-WAL uploads; legacy/unpositioned
 WALs omit claims rather than deriving them from wall clock. Batch must apply L1 coverage before
 the legacy coverage trim is deleted (plan C, C11).
+
+## Owner delete of an uploaded recording
+
+When the owner deletes an `uploaded` row that has a job handle, the phone also cancels the server job
+(`DELETE /v2/sync-local-files/{job_id}`, `wal_server_cancel.dart`). Batch (`bp_`) and legacy handles
+both go there; the server erases a legacy upload's cap holds.
+
+- **Order.** The job id is written to a durable tombstone before the local file goes. If the
+  tombstone cannot be saved, the recording is kept.
+- **Retries.** A 409 (the job is being processed), an offline phone or a server error keeps the
+  tombstone. Later reconcile passes retry it, backing off from 5 min to 6 h, until the server settles the request.
+- **Siblings.** While a cancel is unanswered, the job is not polled. Rows that shared the upload
+  but were not deleted keep waiting. Once the server confirms the fence, they return to `miss`
+  and re-upload on their own.
+- **Already processed.** That answer clears the tombstone, and the normal poll acknowledges the
+  siblings.
+- **No re-upload.** A cancelled recording has no file or row left, so it is never re-uploaded.
 
 ## Guards
 
@@ -425,7 +444,7 @@ clocks older than 67 days (`orphanReclaimAgeSeconds`), under David’s explicit 
 The ledger's explicit foreground resume/15-minute recovery pass runs only after
 startup admission finishes; headless workers skip it. While live audio is arriving
 (a frame in the last minute) the pass runs at most every two hours instead, because
-its census walks every Documents file on the UI isolate (`orphanRecoveryDue`); it
+its census visits every Documents file (`orphanRecoveryDue`); it
 still runs, and the delay only defers adoption, never audio retention. The shared read-only
 inventory census runs outside the capture queue and includes active, retired,
 foreign, main, backup, temporary and quarantined rows, batch journals, native

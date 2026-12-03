@@ -1050,5 +1050,9 @@
   "backend/utils/conversations/end_checkpoint.py:get_conversation": {
     "policy": "both",
     "reason": "End checkpoint finalization metadata: reads only whether the in-progress conversation already holds transcript segments, to choose which conversation a batch End waits on; no model or derived work."
+  },
+  "backend/database/notifications.py:collection": {
+    "policy": "both",
+    "reason": "The silent-device push reads only created_at of an owner's newest row and whether any row has an Omi source: a recording and a conversation both mean the Omi was heard. No content, model or derived work."
   }
 }

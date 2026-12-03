@@ -264,9 +264,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "TWILIO_AUTH_TOKEN",
             "USE_VERTEX_AI",
             "VAD_GATE_MODE",
-            # Plan D D2 shadow: only listen's live sessions mirror frames to listen-edge
-            # (utils/stt/edge_shadow.py); pusher receives no live audio.
-            "EDGE_SHADOW_URL",
             "WAKE_WORD_ADJUDICATION_ENABLED",
             "X_OAUTH_CLIENT_SECRET",
         }
@@ -284,7 +281,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             # lead2 f9bdc4). They equal the code defaults, so pusher, which leaves them unset, behaves the same.
             "MEDIA_NOISE_MODE",
             "MEDIA_NOISE_MODE_SERVE_PERCENT",
-            "NOTES_SHORT_CLIP_FLOOR",
             # Prod holds CPU projection off; pusher never constructs Projector.
             "BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
@@ -396,11 +392,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "TWILIO_AUTH_TOKEN",
             "USE_VERTEX_AI",
             "VAD_GATE_MODE",
-            # Plan D D2 shadow: only listen's live sessions mirror frames to listen-edge
-            # (utils/stt/edge_shadow.py); pusher receives no live audio. The percent is
-            # the kill switch (0) and is declared in the prod values only.
-            "EDGE_SHADOW_PERCENT",
-            "EDGE_SHADOW_URL",
             "WAKE_WORD_ADJUDICATION_ENABLED",
             "X_OAUTH_CLIENT_SECRET",
         }
@@ -455,6 +446,9 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PUSHER_STORAGE_PCM_BUDGET_MB",
             # Late identity retries are scheduled only by prod pusher audio drain.
             "OWNER_IDENTITY_RETRY_COALESCE_ENABLED",
+            # Custody PCM compression stays off on pusher (1 vCPU) until requalified; listen keeps
+            # the code default on. 2026-11-15 pusher codec latency budget; folded back from a live edit.
+            "AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED",
             # Pusher alone writes PCM chunk batches (upload_audio_chunks_batch).
             "AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT",
             "REDIS_DB_HOST",
@@ -469,9 +463,14 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             # Manager references, not env literals); pusher keeps its public observe-only values.
             "STT_CAP_DISPATCH_ENFORCEMENT",
             "STT_CAP_DISPATCH_COHORT",
+            # Retired speaker-grouping shadow (#26828): Listen dropped the empty selector (SCA-5315);
+            # pusher still binds it empty until its own values are cleaned up.
+            "SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST",
         }
     )
-    | frozenset(PROD_FINAL_PASS_SHADOW_VALUES),
+    | frozenset(PROD_FINAL_PASS_SHADOW_VALUES)
+    # SCA-2304 rolled back pusher compression. Listen keeps the code default.
+    | frozenset({"AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED"}),
 }
 
 # Queue-age publishing is active only on backend-listen. Pusher may omit the

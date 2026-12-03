@@ -236,9 +236,6 @@ overlay:
         SPEAKER_GROUPING_SHADOW_PERCENT:
           value: '0'
           category: rollout
-        SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
           category: rollout
@@ -327,6 +324,9 @@ overlay:
           category: rollout
     pusher:
       env:
+        # SCA-2304: preserve the rollback after the pusher latency breaches.
+        AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED: {value: 'false', category: ops_kill}
+        NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
           category: rollout
@@ -365,6 +365,11 @@ overlay:
         PUSHER_MAX_CLOSED_RECORD_DRAINS: {value: '64', category: rollout}
         PUSHER_ABANDON_EVICTED_TOKENS: {value: 'on', category: ops_kill}
         PUSHER_MAX_ABANDON_RECORD_DRAINS: {value: '4', category: rollout}
+        # Fold-back of break-glass kubectl edits on prod-omi-pusher (2026-12-03 receipt failure,
+        # run 47001650092). Pusher compression stays off until requalified
+        # (listen_pusher_pipeline/changes/2026-11-15-pusher-codec-latency-budget.md).
+        AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED: {value: 'false', category: ops_kill}
+        NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
         HOSTED_LID_API_URL: {value: '', category: service_discovery}  # held empty until prod-omi-parakeet-lid passes acceptance (cpu-language-id.md step 4)
         # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
         # artifacts on open/play/download only. Kill switch: set false.
@@ -664,6 +669,7 @@ overlay:
           # Rollback: OMI_HOME_VISIBILITY_INDEX_ENABLED 'false' in one config train.
           OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
           OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
+          OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
@@ -674,6 +680,8 @@ overlay:
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
+          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
+          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
@@ -1129,7 +1137,11 @@ overlay:
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+          CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
+          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
+          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+          BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
@@ -1195,6 +1207,17 @@ overlay:
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
           BATCH_VENDOR_OVERFLOW_PRIORITIES: {value: 'fresh,recent', category: config}
+          # Vendor overflow, step 1 (2026-12-01). A stamped unit moves to a vendor after 10 min of GPU wait
+          # (default 20), and the vendors' fleet-wide in-flight slots rise from the code defaults 16/6 to 64
+          # Modulate and 20 Soniox: the slots sat at their limit for 30 h while ~1.5M ready units waited for
+          # the GPU. Admission here stamps each unit's overflow due time from the enter seconds. The same
+          # seconds are the backlog age at which this service's FRESH-lane upload gate (the priorities line
+          # above) and the legacy capacity fallback read a class saturated; they stop below half. Slots bind
+          # where vendor calls run (backend-integration); here the JSON keeps the health gauges on one limit.
+          # Pinned by tests/unit/test_batch_vendor_route_table_prod.py. Rollback: remove both lines on the
+          # three services (1200 s, 16/6). Kill switch: BATCH_VENDOR_OVERFLOW_ENABLED=false.
+          BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
+          BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -1617,6 +1640,7 @@ overlay:
           CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
           CONVERSATIONS_V3_BACKFILL: {value: 'on', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+          BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
@@ -1626,6 +1650,8 @@ overlay:
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
+          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
+          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -1678,6 +1704,10 @@ overlay:
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
+          # Vendor overflow, step 1 (2026-12-01; see backend-sync). Admission here stamps each unit's overflow
+          # due time from the enter seconds; the JSON keeps the health gauges on the serving slot limit.
+          BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
+          BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -2034,7 +2064,7 @@ overlay:
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
-          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
+          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '16', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
@@ -2042,6 +2072,8 @@ overlay:
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
+          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
+          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           # SCA-5555: widen long Finish on the record-admission carrier. The Redis reservation
@@ -2121,6 +2153,10 @@ overlay:
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
+          # Vendor overflow, step 1 (2026-12-01; see backend-sync). The overflow pump and every vendor call run
+          # here: the pump moves units past the enter seconds, and these are the slot limits that bind.
+          BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
+          BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
           # Allowance-exhausted provider-STT units park 24 h between admission re-checks on this service
           # (David 2026-11-13; interim until a plan change or renewal wakes held units). At 2 h, 83% of
           # provider-stt queue wakes were re-checks of units still refused. 86400 is the code's maximum;
@@ -2370,6 +2406,8 @@ overlay:
           BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED:
             value: 'true'
             category: rollout
+          BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
+          BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       # SCA-3120: dedicated projection pump, prod only (never dev, auto-dev or staging).
       # Deployed only by gcp_backend.yml cloud_run_service=backend-projection-pump through
@@ -2389,9 +2427,12 @@ overlay:
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
         env:
           # Keep the pump's existing pins when Integration preserves its serving settings.
+          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
           BATCH_VENDOR_ROUTE_TABLE: *soniox_unsupported_1127
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
+          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
+          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           # The pump derives from integration; keep its own fast finish at the code default (cohort).
           CONVERSATIONS_V3_FAST_FINISH: {value: 'cohort', category: ops_kill}
           # Retain the pump's pre-widening values independently of Integration.
@@ -2428,16 +2469,27 @@ overlay:
           # Bill this service's Firestore reads to itself, not to backend-integration.
           FIRESTORE_READ_LEDGER_SERVICE:
             value: backend-projection-pump
+          # Empty-ASR settlement runs on the integration recovery handler.
+          BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'false', category: rollout}
           # Independent language recovery stays on the recovery role (backend-integration) only.
           BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED: {value: 'false', category: ops_kill}
     jobs:
       notifications-job:
         flags:
           --service-account: backend-jobs-runtime@based-hardware.iam.gserviceaccount.com
+        secrets:
+          REDIS_DB_PASSWORD:
+            secret: REDIS_DB_PASSWORD
+            version: latest
         env:
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           PINECONE_INDEX_NAME:
             value: memories-backend
+          REDIS_DB_HOST:
+            value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
+          REDIS_DB_PORT:
+            value: '13151'
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
       x-connector-sync-job:

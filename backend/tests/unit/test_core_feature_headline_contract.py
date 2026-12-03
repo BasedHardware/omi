@@ -18,6 +18,11 @@ def _panels():
     return {panel['id']: panel for panel in walk(dashboard['panels'])}
 
 
+def _expr(target):
+    """PromQL of a Prometheus target, or of a Cloud Monitoring target (kept under promQLQuery)."""
+    return target.get('expr') or (target.get('promQLQuery') or {}).get('expr') or ''
+
+
 def _row(top, panel_id):
     return next(p for p in top if p['id'] == panel_id)
 
@@ -47,12 +52,14 @@ def test_capture_coverage_is_visible_without_redefining_settled_success():
     assert {'id': 'unit', 'value': 'percent'} in overrides[0]['properties']
 
 
-def test_dead_letter_tile_uses_one_durable_global_history_across_pod_churn():
-    panel = _panels()[31]
+def test_dead_letter_tile_and_trend_use_the_latest_durable_summary_across_pod_churn():
+    panels = _panels()
+    panel = panels[31]
     expr = panel['targets'][0]['expr']
-    # Collapse replica identity BEFORE computing the change. Per-process counters
-    # cannot recover events before first scrape or after a worker disappears.
-    assert 'delta((max(listen_finalization_jobs{status="dead_letter"}))[$__range:1m])' in expr
+    # Select the newest summary before collapsing replica identity and computing the change.
+    latest_stock = 'max(listen_finalization_jobs{status="dead_letter"}' + LATEST_SUMMARY + ')'
+    assert f'delta(({latest_stock})[$__range:1m])' in expr
+    assert f'delta(({latest_stock})[$__interval:1m])' in panels[122]['targets'][0]['expr']
     assert 'listen_finalization_dead_letter_total' not in expr
     assert 'sum(' not in expr and 'increase(' not in expr
     assert 'or vector(0)' not in expr
@@ -70,8 +77,25 @@ def test_client_breakdown_keeps_legacy_unlabeled_failures_visible():
     assert '"reason", "legacy_unlabeled"' in expr
 
 
+# Only the summary leader refreshes listen_finalization_*; the lease rotates and a former leader keeps exporting its
+# last values, so a plain max() across pods reports whichever pod saw the worst state (31.5 days for 40+ minutes after
+# the rows were closed, 2026-12-03). Stuck-state tiles and their trends read the newest refresh.
+LATEST_SUMMARY = (
+    ' and on(pod) (listen_finalization_summary_last_success_timestamp_seconds'
+    ' == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))'
+)
+
+
+def test_stuck_trend_reads_the_same_freshest_summary_as_its_tile():
+    tile, trend = _panels()[30], _panels()[121]
+    assert [t['expr'] for t in trend['targets']] == [t['expr'] for t in tile['targets']]
+
+
 def test_system_owned_age_stays_separate_from_byok_waits():
-    assert _panels()[30]['targets'][0]['expr'] == 'max(listen_finalization_oldest_nonterminal_age_seconds)'
+    assert (
+        _panels()[30]['targets'][0]['expr']
+        == 'max(listen_finalization_oldest_nonterminal_age_seconds' + LATEST_SUMMARY + ')'
+    )
     # The producer's split and its distinct BYOK age are exercised by
     # test_conversation_finalization_jobs.test_oldest_nonterminal_age_sees_jobs_that_carry_no_reconcile_after_at.
     assert 'blocked_byok is excluded' in _panels()[30]['description']
@@ -136,7 +160,7 @@ def test_first_screen_keeps_outcome_thresholds_and_a_trend_under_each_tile():
 def test_oldest_job_shows_the_queue_that_separates_stuck_from_backlog():
     panel = _panels()[30]
     assert [t['legendFormat'] for t in panel['targets']] == ['Oldest', 'Queued']
-    assert panel['targets'][1]['expr'] == 'max(listen_finalization_jobs{status="queued"})'
+    assert panel['targets'][1]['expr'] == 'max(listen_finalization_jobs{status="queued"}' + LATEST_SUMMARY + ')'
     assert panel['fieldConfig']['overrides'][0]['matcher']['options'] == 'Queued'
 
 
@@ -191,8 +215,16 @@ def test_headline_tiles_name_the_user_result_they_actually_count():
     assert 'dead-letter' in panels[2]['description'].lower()
     assert 'chat_response' in panels[4]['targets'][0]['expr']
     assert '4xx' in panels[4]['description'].lower() or 'upstream_rejected' in panels[4]['description'].lower()
-    gateway = panels[20]['targets'][0]['expr']
-    assert 'job="llm-gateway-metrics"' in gateway
+    # The raw llm-gateway-metrics counter timed out at 30 s in the dashboard batch; the tile and its sparkline read
+    # the recorded series, which matched the raw ratio to 0.001 points over 24 h (2026-12-03).
+    recorded = 'lane_outcome:llm_gateway_requests:rate5m_offset5m'
+    rules = (MONITORING / 'core-features/recording-rules.yaml').read_text()
+    assert f'record: {recorded}' in rules
+    for panel_id, window in ((20, '[$__range]'), (85, '[$__interval]')):
+        gateway = panels[panel_id]['targets'][0]['expr']
+        assert f'sum_over_time({recorded}' in gateway and window in gateway, panel_id
+        assert 'llm_gateway_requests_total' not in gateway, panel_id
+    assert recorded in panels[20]['description']
     assert panels[20]['fieldConfig']['defaults']['noValue'] == 'not measured'
     assert 'on-device' in panels[36]['description'].lower()
     assert 'last 3 hours' in panels[73]['description'].lower() or 'last 3h' in panels[73]['title'].lower()
@@ -276,7 +308,8 @@ def test_non_journey_metrics_match_the_observed_production_labels():
             },
         },
         'omi_subscription_events_total': {
-            'job': {'cloud-run-application-metrics'},
+            # In-cluster exporter copy, or the Cloud Run sidecar series read straight from Managed Prometheus.
+            'job': {'cloud-run-application-metrics', 'omi-cloud-run-application-metrics'},
             'event': {'cancellation_requested', 'cancellation_reverted', 'created', 'ended', 'payment_failed'},
         },
     }
@@ -284,13 +317,15 @@ def test_non_journey_metrics_match_the_observed_production_labels():
     for panel in _panels().values():
         for target in panel.get('targets', []):
             for metric, labels in allowed.items():
-                for selector in re.findall(r'\b' + metric + r'\{([^}]*)\}', target.get('expr', '')):
+                for selector in re.findall(r'\b' + metric + r'\{([^}]*)\}', _expr(target)):
                     assert 'journey' not in selector, (panel['id'], metric)
                     for label, _, value in re.findall(r'(\w+)(=~|!~|!=|=)"([^"]*)"', selector):
                         assert label in labels, (panel['id'], metric, label)
                         assert set(value.split('|')) <= labels[label], (panel['id'], metric, label, value)
                     seen.add(metric)
-    assert seen == set(allowed)
+    # The gateway tile and sparkline read the recorded lane_outcome series, so no panel may read the raw family
+    # today; one that reads it again must keep the scrape-job scope pinned above.
+    assert set(allowed) - seen <= {'llm_gateway_requests_total'}
 
 
 def test_scoped_stats_preserve_missing_telemetry_instead_of_fabricating_zero():
@@ -299,7 +334,7 @@ def test_scoped_stats_preserve_missing_telemetry_instead_of_fabricating_zero():
         panel = panels[panel_id]
         assert panel['fieldConfig']['defaults']['noValue'] == 'not measured', panel['title']
         for target in panel['targets']:
-            assert 'or vector(0)' not in target['expr'], panel['title']
+            assert 'or vector(0)' not in _expr(target), panel['title']
     # SCA-3881 wraps short-range stats as `(<expr>) and on() (vector(${__range_s}) >= 300)`
     # so the 135 s bridge scrape cannot paint a sub-5-minute range; the guard sits outside.
     range_guard = ') and on() (vector(${__range_s}) >= 300)'
@@ -311,7 +346,62 @@ def test_scoped_stats_preserve_missing_telemetry_instead_of_fabricating_zero():
         # A present but idle denominator must also leave the stat empty.
         assert expr.endswith(' > 0)'), panels[panel_id]['title']
     for panel_id in (12, 13, 14, 15):
-        expr = panels[panel_id]['targets'][0]['expr']
-        assert '0 * sum(increase(omi_subscription_events_total{job="cloud-run-application-metrics"}[$__range]))' in expr
+        expr = _expr(panels[panel_id]['targets'][0])
+        assert (
+            '0 * sum(increase(omi_subscription_events_total{job="omi-cloud-run-application-metrics"}[$__range]))'
+            in expr
+        )
+        # A Cloud Monitoring stat is a range query: one step per range evaluates the $__range window twice, not per point.
+        assert panels[panel_id]['targets'][0]['promQLQuery']['step'] == '$__range'
         # Unscoped, the query also scans the always-zero listen series and times out (2026-11-12).
         assert 'omi_subscription_events_total[' not in expr and 'omi_subscription_events_total{event' not in expr
+
+
+CLOUD_MONITORING = {'type': 'stackdriver', 'uid': 'beuxmaq8oxhq8e'}
+CLOUD_RUN_JOB = 'job="omi-cloud-run-application-metrics"'
+
+
+def test_cloud_run_only_families_read_managed_prometheus_with_the_emitter_job():
+    # The delivered-share gauges and the capture-to-text histogram are emitted only by Cloud Run batch services, which
+    # the in-cluster exporter does not import: on the in-cluster datasource these panels were silently empty.
+    panels = _panels()
+    for panel_id in (96, 97, 98, 119, 120, 13, 12, 15, 14):
+        panel = panels[panel_id]
+        assert panel['datasource'] == CLOUD_MONITORING, panel['title']
+        for target in panel['targets']:
+            assert target['datasource'] == CLOUD_MONITORING, panel['title']
+            assert target['promQLQuery']['projectName'] == 'based-hardware'
+            # Grafana's Cloud Monitoring PromQL query needs timeSeriesList.projectName or the request 500s.
+            assert target['timeSeriesList']['projectName'] == 'based-hardware'
+            assert CLOUD_RUN_JOB in target['promQLQuery']['expr'], (panel['title'], target['refId'])
+    for panel_id in (96, 97, 98):
+        for target in panels[panel_id]['targets']:
+            # One maintenance leader publishes; max by cell keeps a leader handoff from double counting.
+            assert 'max by (route, language) (omi_batch_pipeline_delivered_share_' in target['promQLQuery']['expr']
+
+
+def test_capture_to_text_panel_states_what_it_measures():
+    panel = _panels()[119]
+    top = json.loads((MONITORING / 'dashboards/general/omi-core-features.json').read_text())['panels']
+    # Visible with the transcript row it extends, not inside a collapsed row.
+    assert top.index(_row(top, 95)) < top.index(panel) < top.index(_row(top, 43))
+    exprs = ' '.join(_expr(t) for t in panel['targets'])
+    assert 'omi_batch_pipeline_capture_to_text_seconds_bucket' in exprs
+    # Only buckets the emitter has (capture_latency.TEXT_BUCKETS): no fabricated 12 h line.
+    for bucket in ('300', '3600', '21600', '86400'):
+        assert bucket in exprs
+    assert '43200' not in exprs
+    title = panel['title'].lower()
+    for words in ('transcript saved', 'by day saved', 'pieces', 'duplicates'):
+        assert words in title, words
+    description = panel['description'].lower()
+    for caveat in (
+        'not audio arrival',
+        'pieces of audio, not minutes',
+        'day the transcript was saved',
+        'only saved parts with words',
+        'duplicates count',
+        'arrival can be on time while saving is late',
+        'no 12 h line',
+    ):
+        assert caveat in description, caveat

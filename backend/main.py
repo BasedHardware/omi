@@ -10,7 +10,7 @@ from utils.firebase_admin_runtime import (
     install_firebase_auth_mutation_guard,
     install_google_adc_guard,
 )
-from config.backend_sync_workers import worker_budget, worker_directory
+from config.backend_sync_workers import staging_telemetry_enabled, worker_budget, worker_directory
 from config.chat_first_e2e_fixture import is_chat_first_e2e_harness_runtime
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
 
@@ -315,6 +315,12 @@ async def startup_event():
 
 
 def _start_maintenance() -> None:
+    if staging_telemetry_enabled():
+        # Trial telemetry (SCA-6161): one bounded staging-tree walk per instance, in the leader
+        # process only, so a two-worker instance and a replaced worker never double count.
+        from utils.sync.staging_bytes import start_staging_sampler
+
+        start_staging_sampler()
     if OMI_APP_ROLE in (AppRole.ALL, AppRole.API):
         if mcp_daily_rollup.enabled():
             start_background_task(mcp_daily_rollup.sweep_forever(), name='mcp_daily_rollup')

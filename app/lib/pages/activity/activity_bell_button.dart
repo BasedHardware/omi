@@ -8,8 +8,10 @@ import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/activity/on_this_phone_section.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
+import 'package:omi/pages/held_audio/processing_backlog_view.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/ui/ui.dart';
@@ -23,7 +25,8 @@ import 'package:omi/widgets/header_circle_button.dart';
 /// The dot announces new recaps, unseen capture problems, and other unseen attention items. Two more
 /// light its warning color, since Home no longer shows them (SCA-5226): a conversation that failed
 /// and that Activity has not shown yet, and, for as long as any is there, a recording kept only on
-/// this phone (it may be the only copy of the audio, so seeing it once is not enough).
+/// this phone (it may be the only copy of the audio, so seeing it once is not enough). The warning
+/// also stays lit while the server has waiting recordings the reader can choose to process.
 class ActivityBellButton extends StatelessWidget {
   const ActivityBellButton({super.key, this.seen, this.pendingWork, this.captureMonitor, this.fillColor});
 
@@ -49,6 +52,7 @@ class ActivityBellButton extends StatelessWidget {
             if (isFailedConversation(c) && !c.deleted && !c.discarded) c.id,
         ].join(','));
     final onPhone = context.select<LocalRecordingsProvider?, bool>(OnThisPhoneSection.hasContent);
+    final waitingOnServer = context.select<UsageProvider?, bool>(ProcessingBacklogChoiceCard.hasContent);
     return ListenableBuilder(
       listenable:
           Listenable.merge([state.hasNew, store, monitor.hasUnseenCaptureAttention, store.failedConversationsSeen]),
@@ -61,7 +65,8 @@ class ActivityBellButton extends StatelessWidget {
         final attention = store.attention.any((item) => !item.seen) ||
             monitor.hasUnseenCaptureAttention.value ||
             failedUnseen ||
-            onPhone;
+            onPhone ||
+            waitingOnServer;
         final hasNew = (state.hasNew.value && state.describesCurrentOwner) || attention;
         final button = HeaderCircleButton(
           key: const ValueKey('home_activity_button'),

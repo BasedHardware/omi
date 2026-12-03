@@ -1167,6 +1167,47 @@ class RegistryFixture(unittest.TestCase):
         self.assertIn("EXAMPLE_ENABLED: rollout row decided keep; relabel config_switch or ops_kill", warnings)
         self.assertIn("LEGACY_ENABLED: rollout row decided keep; relabel config_switch or ops_kill", warnings)
 
+    def test_flag_budget_review_dates_are_reported_and_never_fail(self) -> None:
+        # ADR 0009 rows: a passed review_by is listed for its owner on the tracking issue, not turned into an error.
+        self.write_flags([flag(review_by="2027-01-01")])
+        names = {
+            "SEEDED_NAME": {"seeded": "2026-10-25"},
+            "SLOT_NAME": {"replaces": "OLD_NAME", "owner": "lane", "review_by": "2026-01-01"},
+            "PAST_NAME": {"owner": "sync lane", "review_by": "2026-11-30"},
+            "TODAY_NAME": {"owner": "batch | lane", "review_by": "2026-12-01"},
+            "SOON_NAME": {"owner": "stt lane", "review_by": "2026-12-04"},
+            "LATER_NAME": {"owner": "stt lane", "review_by": "2026-12-05"},
+            "UNDATED_NAME": {"owner": "stt lane"},
+        }
+        self.write("backend/config/flag_budget.json", json.dumps({"budget": 2, "names": names}))
+        output = StringIO()
+        with redirect_stdout(output):
+            errors, _ = check(self.root, check_render=False, as_of=date(2026, 12, 1))
+        self.assertEqual([], errors)
+        lines = [line for line in output.getvalue().splitlines() if line.startswith("FLAG_BUDGET_")]
+        self.assertEqual(
+            [
+                'FLAG_BUDGET_DUE_SOON {"name": "SOON_NAME", "owner": "stt lane", "review_by": "2026-12-04"}',
+                'FLAG_BUDGET_DUE_SOON {"name": "TODAY_NAME", "owner": "batch | lane", "review_by": "2026-12-01"}',
+                'FLAG_BUDGET_PAST_DUE {"name": "PAST_NAME", "owner": "sync lane", "review_by": "2026-11-30"}',
+            ],
+            lines,
+        )
+        body, needs_tracking = render_deadlines(output.getvalue(), "https://example.org/registry")
+        self.assertTrue(needs_tracking)
+        self.assertIn("## Pipeline flag budget reviews", body)
+        self.assertIn("- ` PAST_NAME ` — owner ` sync lane `, review_by 2026-11-30 (passed).", body)
+        self.assertIn("- ` TODAY_NAME ` — owner ` batch | lane `, review_by 2026-12-01 (approaching).", body)
+        self.assertNotIn("LATER_NAME", body)
+        self.assertNotIn("SLOT_NAME", body)
+        self.assertNotIn("No feature flag deadlines", body)
+
+        (self.root / "backend/config/flag_budget.json").unlink()
+        output = StringIO()
+        with redirect_stdout(output):
+            self.assertEqual([], check(self.root, check_render=False, as_of=date(2026, 12, 1))[0])
+        self.assertNotIn("FLAG_BUDGET_", output.getvalue())
+
     def test_due_soon_tracking_issue_creates_then_updates_same_issue(self) -> None:
         self.write_flags([
             flag(owner="Owner | rollout & release", review_by="2026-11-02"),

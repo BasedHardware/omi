@@ -199,6 +199,59 @@ class ProductFileLineCountRatchetTests(unittest.TestCase):
         self.assertIn("grows 15 line(s)", failures[0])
         self.assertIn("(1605 -> 1620)", failures[0])
 
+    def test_growth_beyond_the_allowance_and_drift_tolerance_still_fails(self) -> None:
+        relative = "backend/routers/overrun.py"
+        self.write_source(relative, 1605)
+        base = self.commit_base()
+        self.write_source(relative, 1620)
+        body = f"Line-Count-Exception: {relative} | 1600 -> 1610 | Extracted helper keeps the owner readable."
+
+        failures = self.evaluate(base, {relative}, body)
+
+        self.assertEqual(len(failures), 1)
+        self.assertIn("declares growth of 10 line(s)", failures[0])
+        self.assertIn("grows 15 line(s)", failures[0])
+        self.assertIn("(1605 -> 1620)", failures[0])
+        self.assertIn(
+            f"'Line-Count-Exception: {relative} | 1605 -> 1620 | Extracted helper keeps the owner readable.'",
+            failures[0],
+        )
+
+    def test_target_branch_editing_the_same_file_keeps_a_correct_declaration_valid(self) -> None:
+        """A target-branch edit moves the signed delta by a line or two without changing the author's work.
+
+        Repo Checks failed three pull requests this way in the 24 hours to 2026-12-02 (#26700, #26332,
+        #26205): the author approved a growth allowance, the target branch edited the same file, and
+        the same hunks then read as a larger delta on the unchanged head.
+        """
+
+        relative = "backend/routers/churned.py"
+        self.write_source(relative, 1490)
+        base = self.commit_base()
+        self.write_source(relative, 1503)
+        body = f"Line-Count-Exception: {relative} | 1600 -> 1610 | Extracted helper keeps the owner readable."
+
+        failures, warnings = self.evaluate_with_warnings(base, {relative}, body)
+
+        self.assertEqual(failures, [])
+        self.assertIn("within the 4-line merge-drift tolerance", warnings)
+        self.assertIn(f"'Line-Count-Exception: {relative} | 1490 -> 1503 |", warnings)
+
+    def test_drift_beyond_the_tolerance_still_fails(self) -> None:
+        """Churn is bounded: five lines past the allowance is a stale approval, not drift."""
+
+        relative = "backend/routers/churn-overrun.py"
+        self.write_source(relative, 1490)
+        base = self.commit_base()
+        self.write_source(relative, 1505)
+        body = f"Line-Count-Exception: {relative} | 1600 -> 1610 | Extracted helper keeps the owner readable."
+
+        failures = self.evaluate(base, {relative}, body)
+
+        self.assertEqual(len(failures), 1)
+        self.assertIn("grows 15 line(s)", failures[0])
+        self.assertIn("past the 4-line merge-drift tolerance", failures[0])
+
     def test_actual_growth_below_the_declared_allowance_passes(self) -> None:
         relative = "backend/routers/shrunken.py"
         self.write_source(relative, 1600)

@@ -96,7 +96,12 @@ class ActiveCaptureSession {
   final DeviceType? deviceType;
   final String? accountId;
 
-  ActiveCaptureSession copyWith({String? recordingId, String? deviceId, DeviceType? deviceType, String? accountId}) =>
+  ActiveCaptureSession copyWith({
+    String? recordingId,
+    String? deviceId,
+    DeviceType? deviceType,
+    String? accountId,
+  }) =>
       ActiveCaptureSession(
         accountId: accountId ?? this.accountId,
         source: source,
@@ -204,10 +209,16 @@ class SuspendedCapture {
       source: _parseSource(json['source']),
       reason: _parseSuspendReason(json['reason']),
       accountId: json['accountId'] as String?,
-      reconnectResumePending: _parseBool(json['reconnectResumePending'] ?? false, 'reconnectResumePending'),
+      reconnectResumePending: _parseBool(
+        json['reconnectResumePending'] ?? false,
+        'reconnectResumePending',
+      ),
       reconnectDeadline: json['reconnectDeadlineMs'] == null
           ? null
-          : DateTime.fromMillisecondsSinceEpoch(json['reconnectDeadlineMs'] as int, isUtc: true),
+          : DateTime.fromMillisecondsSinceEpoch(
+              json['reconnectDeadlineMs'] as int,
+              isUtc: true,
+            ),
       wasPaused: _parseBool(json['wasPaused'], 'wasPaused'),
       mode: _parseTransport(json['mode']),
       sessionKey: json['sessionKey'] as String?,
@@ -228,8 +239,10 @@ class ConnectedDevice {
 
   Map<String, Object?> toJson() => {'id': id, 'type': type.name};
 
-  factory ConnectedDevice.fromJson(Map<String, dynamic> json) =>
-      ConnectedDevice(id: _parseString(json['id'], 'id'), type: _parseDeviceTypeRequired(json['type']));
+  factory ConnectedDevice.fromJson(Map<String, dynamic> json) => ConnectedDevice(
+        id: _parseString(json['id'], 'id'),
+        type: _parseDeviceTypeRequired(json['type']),
+      );
 }
 
 /// Immutable coordinator state. Every field needed to reason about ownership
@@ -416,7 +429,10 @@ class CaptureCoordinatorState {
     final micInterrupted = _parseBool(json['micInterrupted'], 'micInterrupted');
     final mutedBeforePhone = json['mutedBeforePhone'];
     if (mutedBeforePhone is! bool?) throw const FormatException('Malformed mutedBeforePhone');
-    final awaitingPhoneResume = _parseBool(json['awaitingPhoneResume'], 'awaitingPhoneResume');
+    final awaitingPhoneResume = _parseBool(
+      json['awaitingPhoneResume'],
+      'awaitingPhoneResume',
+    );
     final sessionSeq = json['sessionSeq'];
     if (sessionSeq is! int) throw const FormatException('Missing sessionSeq');
     final lastFailure = json['lastFailure'];
@@ -644,7 +660,11 @@ class PhoneStartRequested extends CaptureEvent {
 /// `stopStreamRecording`. [userStop] selects the user-stop policy restore;
 /// [resumeSuspendedPendant] maps resumeHandedOffPendant.
 class PhoneStopRequested extends CaptureEvent {
-  const PhoneStopRequested({required this.reason, required this.userStop, this.resumeSuspendedPendant = true});
+  const PhoneStopRequested({
+    required this.reason,
+    required this.userStop,
+    this.resumeSuspendedPendant = true,
+  });
   final String reason;
   final bool userStop;
   final bool resumeSuspendedPendant;
@@ -652,7 +672,10 @@ class PhoneStopRequested extends CaptureEvent {
 
 /// The recording and conversation a Live Activity card showed when it was tapped.
 class SystemSurfaceTarget {
-  const SystemSurfaceTarget({required this.recordingId, required this.conversationRevision});
+  const SystemSurfaceTarget({
+    required this.recordingId,
+    required this.conversationRevision,
+  });
   final String recordingId;
   final int conversationRevision;
 }
@@ -666,8 +689,11 @@ class StaleSystemSurfaceTarget {
 /// `finishCapture`: stop and process the phone conversation before a pendant
 /// it took over from resumes.
 class FinishRequested extends CaptureEvent {
-  const FinishRequested({this.target, this.liveConversationId});
+  const FinishRequested({this.target, this.liveConversationId, this.tappedAt});
   final String? liveConversationId;
+
+  /// When the person asked to finish, for the End request's measurement header. No transition reads it.
+  final DateTime? tappedAt;
 
   /// Set by a Live Activity tap; see [SystemSurfaceTarget].
   final SystemSurfaceTarget? target;
@@ -831,7 +857,10 @@ class OnboardingBatchChanged extends CaptureEvent {
 /// `_recoverPhoneRestoreMarker` — a phone recording left its policy intent
 /// persisted across a process boundary; restore it.
 class LaunchRecovery extends CaptureEvent {
-  const LaunchRecovery({required this.markerPending, required this.mutedBefore});
+  const LaunchRecovery({
+    required this.markerPending,
+    required this.mutedBefore,
+  });
   final bool markerPending;
   final bool mutedBefore;
 }
@@ -980,8 +1009,11 @@ class DeviceMuteResolved {
 /// reset and streaming init. [promptLocation] mirrors the old
 /// `promptIfDenied: device != null`.
 class StartDeviceSessionStage extends CaptureStage {
-  const StartDeviceSessionStage(
-      {required this.deviceRequested, this.promptLocation = false, this.deferForCall = false});
+  const StartDeviceSessionStage({
+    required this.deviceRequested,
+    this.promptLocation = false,
+    this.deferForCall = false,
+  });
   final bool deviceRequested;
   final bool promptLocation;
   final bool deferForCall;
@@ -1093,8 +1125,13 @@ class DeviceStopTelemetryStage extends CaptureStage {
 
 /// `forceProcessingCurrentConversation` plus the in-flight join.
 class ProcessConversationStage extends CaptureStage {
-  const ProcessConversationStage({this.liveConversationId, this.deliberateFinish = false});
+  const ProcessConversationStage({
+    this.liveConversationId,
+    this.tappedAt,
+    this.deliberateFinish = false,
+  });
   final String? liveConversationId;
+  final DateTime? tappedAt;
 
   /// The user asked for this Finish (live page, Home Wrap Up, record stop, Live Activity), so it
   /// records the Finish → Home SLI cut. Process Now the capture runs on its own does not.
@@ -1264,7 +1301,11 @@ class CaptureEffectPorts {
   /// Completes any open telemetry recording, then
   /// `_recordingTelemetry.prepare(source:)` and returns the fresh id.
   /// [requestOrigin] is `explicit_user`, `automatic_roll`, or `unknown`.
-  final String Function(String sessionKey, String telemetrySource, String requestOrigin) mintRecordingId;
+  final String Function(
+    String sessionKey,
+    String telemetrySource,
+    String requestOrigin,
+  ) mintRecordingId;
 
   /// Phone-start preflight — requests the OS mic permission once; `false`
   /// abandons the start without touching state or hardware.
@@ -1484,7 +1525,9 @@ class CaptureCoordinator {
   /// or after it failed closed with the error attached.
   Future<CaptureDispatchOutcome> dispatch(CaptureEvent event) {
     if (_disposed) {
-      return Future<CaptureDispatchOutcome>.value(CaptureDispatchOutcome.denied(_state));
+      return Future<CaptureDispatchOutcome>.value(
+        CaptureDispatchOutcome.denied(_state),
+      );
     }
     if (event is KeepAliveTick && event.testingProbe && _testingProbe != null) return _testingProbe!;
     final done = Completer<CaptureDispatchOutcome>();
@@ -1522,7 +1565,13 @@ class CaptureCoordinator {
             if (!item.done.isCompleted) item.done.complete(outcome);
           } catch (error, stack) {
             if (!item.done.isCompleted) {
-              item.done.complete(CaptureDispatchOutcome.completed(state: _state, error: error, stackTrace: stack));
+              item.done.complete(
+                CaptureDispatchOutcome.completed(
+                  state: _state,
+                  error: error,
+                  stackTrace: stack,
+                ),
+              );
             }
           } finally {
             if (item.event is KeepAliveTick && (item.event as KeepAliveTick).testingProbe) _testingProbe = null;
@@ -1557,7 +1606,11 @@ class CaptureCoordinator {
       transition = transitionCapture(_state, event, env);
     } catch (error, stack) {
       // Nothing physical could have started; keep the committed state.
-      return CaptureDispatchOutcome.completed(state: _state, error: error, stackTrace: stack);
+      return CaptureDispatchOutcome.completed(
+        state: _state,
+        error: error,
+        stackTrace: stack,
+      );
     }
     var working = transition.state;
     _staged = working;
@@ -1589,7 +1642,12 @@ class CaptureCoordinator {
       working = working.copyWith(
         phase: CapturePhase.callActive,
         active: () => null,
-        suspended: [...working.suspended.where((entry) => entry.source != CaptureSource.pendant), debt],
+        suspended: [
+          ...working.suspended.where(
+            (entry) => entry.source != CaptureSource.pendant,
+          ),
+          debt,
+        ],
         callActive: true,
       );
       _staged = working;
@@ -1597,7 +1655,12 @@ class CaptureCoordinator {
         if (debt.mode == CaptureTransport.batch) const PolicyWrite(true),
         const NativeWriterGate(source: CaptureSource.pendant, admitted: false),
         const BleStreamStop(disableNativeBackground: true),
-        RunStage(SuspendPendantStage(reason: SuspendReason.call, wasPaused: debt.wasPaused)),
+        RunStage(
+          SuspendPendantStage(
+            reason: SuspendReason.call,
+            wasPaused: debt.wasPaused,
+          ),
+        ),
       ]) {
         await _execute(effect);
       }
@@ -1628,7 +1691,10 @@ class CaptureCoordinator {
           if (restoringReconnect && value is! CaptureStageFailure && await deferReconnectForCall()) break;
           if (transition.effects[i] is CheckPhonePermission) {
             if (value != true) {
-              return CaptureDispatchOutcome.completed(state: _state, result: false);
+              return CaptureDispatchOutcome.completed(
+                state: _state,
+                result: false,
+              );
             }
           } else if (value is _MintedRecordingId) {
             working = _foldMintedId(working, value, env.accountId);
@@ -1636,7 +1702,9 @@ class CaptureCoordinator {
           } else if (value is DeviceMuteResolved) {
             final active = working.active;
             if (working.pendantOwns && active != null) {
-              working = working.copyWith(phase: _pendantResumePhase(active.mode, value.paused));
+              working = working.copyWith(
+                phase: _pendantResumePhase(active.mode, value.paused),
+              );
               _staged = working;
             }
           } else if (value is PolicyWriteOutcome) {
@@ -1665,19 +1733,30 @@ class CaptureCoordinator {
                 if (preparedDeviceMute && effectiveMuted != requested) {
                   // Keep the pendant aligned with the winning intent. If
                   // that intent cannot be read, leave the hardware muted.
-                  await _execute(RunStage(PersistDeviceMuteStage(effectiveMuted ?? true)));
+                  await _execute(
+                    RunStage(PersistDeviceMuteStage(effectiveMuted ?? true)),
+                  );
                 }
                 if (effectiveMuted == requested || (requested && effectiveMuted == null)) {
                   continue;
                 }
                 if (effectiveMuted == null) {
                   if (pausedBatch) {
-                    return CaptureDispatchOutcome.completed(state: _state, error: readError, stackTrace: readStack);
+                    return CaptureDispatchOutcome.completed(
+                      state: _state,
+                      error: readError,
+                      stackTrace: readStack,
+                    );
                   }
-                  return CaptureDispatchOutcome.completed(state: _state, result: false);
+                  return CaptureDispatchOutcome.completed(
+                    state: _state,
+                    result: false,
+                  );
                 }
                 if (pausedBatch && requested) {
-                  final error = StateError('capture transition superseded by a newer capture intent');
+                  final error = StateError(
+                    'capture transition superseded by a newer capture intent',
+                  );
                   final cleanupStages = transition.effects
                       .whereType<RunStage>()
                       .map((effect) => effect.stage)
@@ -1703,11 +1782,16 @@ class CaptureCoordinator {
                     safeState: working.callActive ? working.copyWith(lastFailure: () => error.toString()) : null,
                   );
                 }
-                return CaptureDispatchOutcome.completed(state: _state, result: false);
+                return CaptureDispatchOutcome.completed(
+                  state: _state,
+                  result: false,
+                );
               }
               return _failClosed(
                 working,
-                StateError('capture transition superseded by a newer capture intent'),
+                StateError(
+                  'capture transition superseded by a newer capture intent',
+                ),
                 recoverPendant: recoverPendant,
                 preserveDebt: preserveDebt,
                 restorePolicy: restoreHeldDebtPolicy,
@@ -1727,7 +1811,11 @@ class CaptureCoordinator {
           }
         } catch (error, stack) {
           if (transition.effects[i] is CheckPhonePermission) {
-            return CaptureDispatchOutcome.completed(state: _state, error: error, stackTrace: stack);
+            return CaptureDispatchOutcome.completed(
+              state: _state,
+              error: error,
+              stackTrace: stack,
+            );
           }
           return _failClosed(
             working,
@@ -1818,7 +1906,10 @@ class CaptureCoordinator {
     }
     var closed = safeState ?? working.failedClosed(error);
     if (preserveDebt != null) {
-      closed = closed.copyWith(suspended: [preserveDebt], awaitingPhoneResume: true);
+      closed = closed.copyWith(
+        suspended: [preserveDebt],
+        awaitingPhoneResume: true,
+      );
     }
     _staged = closed;
     _commit(closed);
@@ -1830,7 +1921,10 @@ class CaptureCoordinator {
     if (recoverPendant != null && _state.connectedDevice != null) {
       var restored = false;
       try {
-        restored = !(await _ports.writePolicy(recoverPendant.wasPaused)).superseded;
+        restored = !(await _ports.writePolicy(
+          recoverPendant.wasPaused,
+        ))
+            .superseded;
       } catch (_) {}
       if (restored) {
         try {
@@ -1838,7 +1932,12 @@ class CaptureCoordinator {
         } catch (_) {}
       }
     }
-    return CaptureDispatchOutcome.completed(state: _state, error: error, stackTrace: stackTrace, absorbed: absorbed);
+    return CaptureDispatchOutcome.completed(
+      state: _state,
+      error: error,
+      stackTrace: stackTrace,
+      absorbed: absorbed,
+    );
   }
 
   void _commit(CaptureCoordinatorState next) {
@@ -1846,10 +1945,19 @@ class CaptureCoordinator {
     _onCommit?.call(next);
   }
 
-  CaptureCoordinatorState _foldMintedId(CaptureCoordinatorState working, _MintedRecordingId minted, String? accountId) {
+  CaptureCoordinatorState _foldMintedId(
+    CaptureCoordinatorState working,
+    _MintedRecordingId minted,
+    String? accountId,
+  ) {
     final active = working.active;
     if (active == null || active.sessionKey != minted.sessionKey) return working;
-    return working.copyWith(active: () => active.copyWith(recordingId: minted.recordingId, accountId: accountId));
+    return working.copyWith(
+      active: () => active.copyWith(
+        recordingId: minted.recordingId,
+        accountId: accountId,
+      ),
+    );
   }
 
   Future<Object?> _execute(CaptureEffect effect) => switch (effect) {
@@ -1857,19 +1965,31 @@ class CaptureCoordinator {
         PolicyWrite() => effect.unlessCallActive && _readEnvironment().callActive
             ? Future<Object?>.value(null)
             : _ports.writePolicy(effect.muted),
-        BleStreamStop() => _ports.stopBleStream(disableNativeBackground: effect.disableNativeBackground),
+        BleStreamStop() => _ports.stopBleStream(
+            disableNativeBackground: effect.disableNativeBackground,
+          ),
         BleStreamStart() => _ports.startBleStream(),
         SocketOpen() => _ports.openSocket(effect),
-        SocketClose() => _ports.closeSocket(effect.reason, userStop: effect.userStop),
+        SocketClose() => _ports.closeSocket(
+            effect.reason,
+            userStop: effect.userStop,
+          ),
         NativeMicStart() => _ports.startNativeMic(effect.mode),
         NativeMicStop() => _ports.stopNativeMic(),
-        NativeWriterGate() => _ports.setNativeWriterGate(effect.source, effect.admitted),
+        NativeWriterGate() => _ports.setNativeWriterGate(
+            effect.source,
+            effect.admitted,
+          ),
         WalFinalize() => _ports.finalizeWal(),
         WalSessionRoll() => _ports.rollSession(effect.identity),
         MintRecording() => Future<_MintedRecordingId>.value(
             _MintedRecordingId(
               effect.sessionKey,
-              _ports.mintRecordingId(effect.sessionKey, effect.telemetrySource, effect.requestOrigin),
+              _ports.mintRecordingId(
+                effect.sessionKey,
+                effect.telemetrySource,
+                effect.requestOrigin,
+              ),
             ),
           ),
         RunStage() => _ports.runStage(effect.stage),
@@ -1880,7 +2000,11 @@ class CaptureCoordinator {
 // Reducer — pure: (state, event, env) -> (next state, ordered effects)
 // -------------------------------------------------------------------------
 
-CaptureTransition transitionCapture(CaptureCoordinatorState state, CaptureEvent event, CaptureEnvironment env) {
+CaptureTransition transitionCapture(
+  CaptureCoordinatorState state,
+  CaptureEvent event,
+  CaptureEnvironment env,
+) {
   final prefix = <CaptureEffect>[];
   var ignoreExpiredSilenceResume = false;
   final grace = state.pendantSuspension;
@@ -1896,7 +2020,11 @@ CaptureTransition transitionCapture(CaptureCoordinatorState state, CaptureEvent 
     // A refused batch handoff or muted no-resume request is not a takeover.
     final phoneTakingOver = awaitingLink &&
         event is PhoneStartRequested &&
-        _reducePhoneStart(state, event, env).effects.any((effect) => effect is CheckPhonePermission);
+        _reducePhoneStart(
+          state,
+          event,
+          env,
+        ).effects.any((effect) => effect is CheckPhonePermission);
     final invalidated = event is DeviceStopRequested ||
         (event is FinishRequested && _rejectStaleTarget(state, event.target, env) == null) ||
         event is CaptureIdentityChanged ||
@@ -1907,8 +2035,15 @@ CaptureTransition transitionCapture(CaptureCoordinatorState state, CaptureEvent 
         (event is DeviceUpdated && event.device == null && event.reconnectDeviceId == null) ||
         (nextDeviceId != null && nextDeviceId != grace.deviceId);
     if (expired || invalidated || !env.signedIn() || grace.accountId != env.accountId) {
-      state = state.copyWith(suspended: List.of(state.suspended)..remove(grace));
-      if (expired) prefix.add(const RunStage(ReconnectObservationStage('reconnect_grace_expired_fresh')));
+      state = state.copyWith(
+        suspended: List.of(state.suspended)..remove(grace),
+      );
+      if (expired)
+        prefix.add(
+          const RunStage(
+            ReconnectObservationStage('reconnect_grace_expired_fresh'),
+          ),
+        );
       if (expired && grace.wasPaused) {
         prefix.add(const RunStage(SilencePauseMarkerStage(false)));
         ignoreExpiredSilenceResume = event is ResumeSilencePaused;
@@ -1921,19 +2056,35 @@ CaptureTransition transitionCapture(CaptureCoordinatorState state, CaptureEvent 
   // A denied phone permission must leave the previous capture untouched.
   // Run the admission check before retiring its reconnect identity.
   if (prefix.isNotEmpty && transition.effects.isNotEmpty && transition.effects.first is CheckPhonePermission) {
-    return CaptureTransition(transition.state, [transition.effects.first, ...prefix, ...transition.effects.skip(1)],
+    return CaptureTransition(
+        transition.state,
+        [
+          transition.effects.first,
+          ...prefix,
+          ...transition.effects.skip(1),
+        ],
         result: transition.result);
   }
-  return CaptureTransition(transition.state, [...prefix, ...transition.effects], result: transition.result);
+  return CaptureTransition(
+      transition.state,
+      [
+        ...prefix,
+        ...transition.effects,
+      ],
+      result: transition.result);
 }
 
-CaptureTransition _transitionCapture(CaptureCoordinatorState state, CaptureEvent event, CaptureEnvironment env) =>
+CaptureTransition _transitionCapture(
+  CaptureCoordinatorState state,
+  CaptureEvent event,
+  CaptureEnvironment env,
+) =>
     switch (event) {
       PhoneStartRequested() => _reducePhoneStart(state, event, env),
       PhoneStopRequested() => _reducePhoneStop(state, event),
       PhoneDiscardRequested() => _reducePhoneDiscard(state),
       FinishRequested() =>
-        _rejectStaleTarget(state, event.target, env) ?? _reduceFinish(state, event.liveConversationId),
+        _rejectStaleTarget(state, event.target, env) ?? _reduceFinish(state, event.liveConversationId, event.tappedAt),
       PauseCaptureRequested() => _rejectStaleTarget(state, event.target, env) ?? _reducePause(state, env),
       ResumeCaptureRequested() => _rejectStaleTarget(state, event.target, env) ?? _reduceResume(state, env),
       OfflineMuteToggled() => _reduceOfflineMuteToggle(state, env),
@@ -1952,14 +2103,28 @@ CaptureTransition _transitionCapture(CaptureCoordinatorState state, CaptureEvent
       NativeMicStalled() => _reduceMicStalled(state),
       CaptureLivenessFailure() => _reduceLivenessFailure(state, event, env),
       AppForegrounded() => _reduceAppForegrounded(state),
-      SocketClosed() => CaptureTransition(
-          state, [RunStage(SocketClosedStage(closeCode: event.closeCode, generation: event.generation))]),
-      SocketConnected() => CaptureTransition(state, [RunStage(SocketConnectedStage(generation: event.generation))]),
-      SocketError() => CaptureTransition(state, [RunStage(SocketErrorStage(event.error))]),
+      SocketClosed() => CaptureTransition(state, [
+          RunStage(
+            SocketClosedStage(
+              closeCode: event.closeCode,
+              generation: event.generation,
+            ),
+          ),
+        ]),
+      SocketConnected() => CaptureTransition(state, [
+          RunStage(SocketConnectedStage(generation: event.generation)),
+        ]),
+      SocketError() => CaptureTransition(state, [
+          RunStage(SocketErrorStage(event.error)),
+        ]),
       KeepAliveTick() => _reduceKeepAlive(state, event, env),
       BatchModeSetRequested() => _reduceBatchMode(state, event, env),
-      TranscriptionSettingsChanged() => CaptureTransition(state, const [RunStage(TranscriptionSettingsStage())]),
-      RecordProfileChanged() => CaptureTransition(state, const [RunStage(RecordProfileStage())]),
+      TranscriptionSettingsChanged() => CaptureTransition(state, const [
+          RunStage(TranscriptionSettingsStage()),
+        ]),
+      RecordProfileChanged() => CaptureTransition(state, const [
+          RunStage(RecordProfileStage()),
+        ]),
       OnboardingBatchChanged() => _reduceOnboardingBatch(state, event, env),
       LaunchRecovery() => _reduceLaunchRecovery(state, event, env),
     };
@@ -1976,10 +2141,18 @@ CaptureTransition? _rejectStaleTarget(
           target.conversationRevision == env.systemSurfaceConversationRevision)) {
     return null;
   }
-  return CaptureTransition(state, const [], result: const StaleSystemSurfaceTarget());
+  return CaptureTransition(
+    state,
+    const [],
+    result: const StaleSystemSurfaceTarget(),
+  );
 }
 
-CaptureTransition _reducePhoneStart(CaptureCoordinatorState state, PhoneStartRequested event, CaptureEnvironment env) {
+CaptureTransition _reducePhoneStart(
+  CaptureCoordinatorState state,
+  PhoneStartRequested event,
+  CaptureEnvironment env,
+) {
   if (state.callActive && state.awaitingPhoneResume) {
     return CaptureTransition(state, const [], result: false);
   }
@@ -2031,20 +2204,33 @@ CaptureTransition _reducePhoneStart(CaptureCoordinatorState state, PhoneStartReq
       ),
     );
     effects
-      ..add(const NativeWriterGate(source: CaptureSource.pendant, admitted: false))
+      ..add(
+        const NativeWriterGate(source: CaptureSource.pendant, admitted: false),
+      )
       ..add(const BleStreamStop(disableNativeBackground: true))
-      ..add(RunStage(SuspendPendantStage(reason: SuspendReason.phone, wasPaused: wasPaused)));
+      ..add(
+        RunStage(
+          SuspendPendantStage(
+            reason: SuspendReason.phone,
+            wasPaused: wasPaused,
+          ),
+        ),
+      );
   } else if (!state.phoneOwns && state.pendantSuspension?.reason == SuspendReason.call) {
     // The phone takes over from a pendant already paused for a call: the
     // pendant's recording ends here and it comes back when the phone
     // finishes, not when the call ends.
-    final index = suspended.lastIndexWhere((e) => e.source == CaptureSource.pendant);
+    final index = suspended.lastIndexWhere(
+      (e) => e.source == CaptureSource.pendant,
+    );
     suspended[index] = suspended[index].withReason(SuspendReason.phone);
     effects.add(const RunStage(ConvertCallSuspensionStage()));
   }
 
   if (event.resumePolicy) {
-    effects.add(RunStage(WritePhoneRestoreMarkerStage(mutedBefore: mutedBefore ?? false)));
+    effects.add(
+      RunStage(WritePhoneRestoreMarkerStage(mutedBefore: mutedBefore ?? false)),
+    );
     effects.add(const PolicyWrite(false));
   }
   effects
@@ -2062,7 +2248,11 @@ CaptureTransition _reducePhoneStart(CaptureCoordinatorState state, PhoneStartReq
 
   final next = state.copyWith(
     phase: mode == CaptureTransport.live ? CapturePhase.phoneLive : CapturePhase.phoneBatchLive,
-    active: () => ActiveCaptureSession(source: CaptureSource.phone, mode: mode, sessionKey: key),
+    active: () => ActiveCaptureSession(
+      source: CaptureSource.phone,
+      mode: mode,
+      sessionKey: key,
+    ),
     suspended: suspended,
     mutedBeforePhone: () => mutedBefore,
     micInterrupted: false,
@@ -2080,7 +2270,10 @@ CapturePhase _pendantResumePhase(CaptureTransport mode, bool wasPaused) => switc
       (_, false) => CapturePhase.pendantLive,
     };
 
-CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopRequested event) {
+CaptureTransition _reducePhoneStop(
+  CaptureCoordinatorState state,
+  PhoneStopRequested event,
+) {
   if (!state.phoneOwns) {
     // An unowned phone stop must not tear down a pendant or a call's capture.
     final debt = state.pendantSuspension;
@@ -2092,7 +2285,9 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
     }
     if (state.callActive) {
       final suspended = List<SuspendedCapture>.of(state.suspended);
-      final index = suspended.lastIndexWhere((e) => e.source == CaptureSource.pendant);
+      final index = suspended.lastIndexWhere(
+        (e) => e.source == CaptureSource.pendant,
+      );
       suspended[index] = SuspendedCapture(
         source: CaptureSource.pendant,
         reason: SuspendReason.call,
@@ -2101,14 +2296,22 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
         deviceId: debt.deviceId ?? state.connectedDevice?.id,
         deviceType: debt.deviceType ?? state.connectedDevice?.type,
       );
-      return CaptureTransition(state.copyWith(suspended: suspended, awaitingPhoneResume: false), const []);
+      return CaptureTransition(
+        state.copyWith(suspended: suspended, awaitingPhoneResume: false),
+        const [],
+      );
     }
     final suspended = List<SuspendedCapture>.of(state.suspended)..remove(debt);
     if (!event.resumeSuspendedPendant || state.connectedDevice == null) {
       return CaptureTransition(
         state.copyWith(suspended: suspended, awaitingPhoneResume: false),
         event.resumeSuspendedPendant
-            ? [PolicyWrite(debt!.wasPaused), RunStage(ResumeSuspendedPendantStage(wasPaused: debt.wasPaused))]
+            ? [
+                PolicyWrite(debt!.wasPaused),
+                RunStage(
+                  ResumeSuspendedPendantStage(wasPaused: debt.wasPaused),
+                ),
+              ]
             : [PolicyWrite(debt!.wasPaused)],
       );
     }
@@ -2135,7 +2338,9 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
           telemetrySource: debt.mode == CaptureTransport.batch ? 'pendant_batch' : 'pendant_live',
         ),
         const RunStage(ResolveDeviceMuteStage()),
-        const RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: false)),
+        const RunStage(
+          StartDeviceSessionStage(deviceRequested: true, promptLocation: false),
+        ),
       ],
     );
   }
@@ -2190,7 +2395,11 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
     suspended.remove(pendantSuspension);
     if (state.connectedDevice == null) {
       effects.add(PolicyWrite(pendantSuspension!.wasPaused));
-      effects.add(RunStage(ResumeSuspendedPendantStage(wasPaused: pendantSuspension.wasPaused)));
+      effects.add(
+        RunStage(
+          ResumeSuspendedPendantStage(wasPaused: pendantSuspension.wasPaused),
+        ),
+      );
       return CaptureTransition(
         state.copyWith(
           phase: CapturePhase.idle,
@@ -2205,7 +2414,10 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
     }
     final seq = state.sessionSeq + 1;
     final key = 'pendant-$seq';
-    final nextPhase = _pendantResumePhase(pendantSuspension!.mode, pendantSuspension.wasPaused);
+    final nextPhase = _pendantResumePhase(
+      pendantSuspension!.mode,
+      pendantSuspension.wasPaused,
+    );
     final nextActive = ActiveCaptureSession(
       source: CaptureSource.pendant,
       mode: pendantSuspension.mode,
@@ -2222,7 +2434,11 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
         ),
       )
       ..add(const RunStage(ResolveDeviceMuteStage()))
-      ..add(const RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: false)));
+      ..add(
+        const RunStage(
+          StartDeviceSessionStage(deviceRequested: true, promptLocation: false),
+        ),
+      );
     return CaptureTransition(
       state.copyWith(
         phase: nextPhase,
@@ -2266,8 +2482,18 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
   );
 }
 
-CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConversationId) {
-  final process = RunStage(ProcessConversationStage(liveConversationId: liveConversationId, deliberateFinish: true));
+CaptureTransition _reduceFinish(
+  CaptureCoordinatorState state,
+  String? liveConversationId,
+  DateTime? tappedAt,
+) {
+  final process = RunStage(
+    ProcessConversationStage(
+      liveConversationId: liveConversationId,
+      tappedAt: tappedAt,
+      deliberateFinish: true,
+    ),
+  );
   if (!state.phoneOwns) {
     final debt = state.pendantSuspension;
     if (!state.awaitingPhoneResume || debt?.reason != SuspendReason.phone) {
@@ -2275,7 +2501,9 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
     }
     if (state.callActive) {
       final suspended = List<SuspendedCapture>.of(state.suspended);
-      final index = suspended.lastIndexWhere((e) => e.source == CaptureSource.pendant);
+      final index = suspended.lastIndexWhere(
+        (e) => e.source == CaptureSource.pendant,
+      );
       suspended[index] = SuspendedCapture(
         source: CaptureSource.pendant,
         reason: SuspendReason.call,
@@ -2284,7 +2512,10 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
         deviceId: debt.deviceId ?? state.connectedDevice?.id,
         deviceType: debt.deviceType ?? state.connectedDevice?.type,
       );
-      return CaptureTransition(state.copyWith(suspended: suspended, awaitingPhoneResume: false), [process]);
+      return CaptureTransition(
+        state.copyWith(suspended: suspended, awaitingPhoneResume: false),
+        [process],
+      );
     }
     final suspended = List<SuspendedCapture>.of(state.suspended)..remove(debt);
     final effects = <CaptureEffect>[process];
@@ -2292,7 +2523,10 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
       effects
         ..add(PolicyWrite(debt!.wasPaused))
         ..add(RunStage(ResumeSuspendedPendantStage(wasPaused: debt.wasPaused)));
-      return CaptureTransition(state.copyWith(suspended: suspended, awaitingPhoneResume: false), effects);
+      return CaptureTransition(
+        state.copyWith(suspended: suspended, awaitingPhoneResume: false),
+        effects,
+      );
     }
     final seq = state.sessionSeq + 1;
     final key = 'pendant-$seq';
@@ -2305,7 +2539,11 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
         ),
       )
       ..add(const RunStage(ResolveDeviceMuteStage()))
-      ..add(const RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: false)));
+      ..add(
+        const RunStage(
+          StartDeviceSessionStage(deviceRequested: true, promptLocation: false),
+        ),
+      );
     return CaptureTransition(
       state.copyWith(
         phase: _pendantResumePhase(debt.mode, debt.wasPaused),
@@ -2365,7 +2603,11 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
     }
     effects.add(PolicyWrite(pendantSuspension!.wasPaused));
     if (state.connectedDevice == null) {
-      effects.add(RunStage(ResumeSuspendedPendantStage(wasPaused: pendantSuspension.wasPaused)));
+      effects.add(
+        RunStage(
+          ResumeSuspendedPendantStage(wasPaused: pendantSuspension.wasPaused),
+        ),
+      );
       return CaptureTransition(
         state.copyWith(
           phase: CapturePhase.idle,
@@ -2380,7 +2622,10 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
     }
     final seq = state.sessionSeq + 1;
     final key = 'pendant-$seq';
-    final nextPhase = _pendantResumePhase(pendantSuspension.mode, pendantSuspension.wasPaused);
+    final nextPhase = _pendantResumePhase(
+      pendantSuspension.mode,
+      pendantSuspension.wasPaused,
+    );
     effects
       ..add(
         MintRecording(
@@ -2389,7 +2634,11 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
         ),
       )
       ..add(const RunStage(ResolveDeviceMuteStage()))
-      ..add(const RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: false)));
+      ..add(
+        const RunStage(
+          StartDeviceSessionStage(deviceRequested: true, promptLocation: false),
+        ),
+      );
     return CaptureTransition(
       state.copyWith(
         phase: nextPhase,
@@ -2424,7 +2673,13 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
     );
   }
   effects.add(
-    RunStage(StopPhonePolicyRestoreStage(mutedBefore: mutedBefore, pendantResumeFollows: false, userStop: true)),
+    RunStage(
+      StopPhonePolicyRestoreStage(
+        mutedBefore: mutedBefore,
+        pendantResumeFollows: false,
+        userStop: true,
+      ),
+    ),
   );
   return CaptureTransition(
     state.copyWith(
@@ -2439,12 +2694,18 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
   );
 }
 
-CaptureTransition _reducePause(CaptureCoordinatorState state, CaptureEnvironment env) {
+CaptureTransition _reducePause(
+  CaptureCoordinatorState state,
+  CaptureEnvironment env,
+) {
   if (state.pendantSuspension?.reason == SuspendReason.reconnect) {
-    return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, true)), [
-      if (env.silencePaused) const RunStage(SilencePauseMarkerStage(false)),
-      if (!state.callActive) const PolicyWrite(true, unlessCallActive: true),
-    ]);
+    return CaptureTransition(
+      state.copyWith(suspended: _withPendantWasPaused(state.suspended, true)),
+      [
+        if (env.silencePaused) const RunStage(SilencePauseMarkerStage(false)),
+        if (!state.callActive) const PolicyWrite(true, unlessCallActive: true),
+      ],
+    );
   }
   if (env.silencePaused) {
     return CaptureTransition(state, [
@@ -2461,27 +2722,40 @@ CaptureTransition _reducePause(CaptureCoordinatorState state, CaptureEnvironment
         RunStage(RecordingMarkStage(RecordingState.pause)),
       ]),
     CapturePhase.audioInterrupted => state.active?.mode == CaptureTransport.batch
-        ? CaptureTransition(state.copyWith(phase: CapturePhase.phoneBatchPaused), const [PolicyWrite(true)])
-        : CaptureTransition(state.copyWith(phase: CapturePhase.phonePaused), const [
-            PolicyWrite(true),
-            RunStage(FlushPhoneFramesStage()),
-            NativeMicStop(),
-            RunStage(RecordingMarkStage(RecordingState.pause)),
-          ]),
-    CapturePhase.phoneBatchLive => CaptureTransition(state.copyWith(phase: CapturePhase.phoneBatchPaused), const [
-        PolicyWrite(true),
-      ]),
-    CapturePhase.pendantLive => CaptureTransition(state.copyWith(phase: CapturePhase.pendantPaused), const [
-        RunStage(PersistDeviceMuteStage(true)),
-        PolicyWrite(true),
-        RunStage(PauseDeviceTailStage()),
-      ]),
-    CapturePhase.pendantBatchLive => CaptureTransition(state.copyWith(phase: CapturePhase.pendantBatchPaused), const [
-        RunStage(PersistDeviceMuteStage(true)),
-        PolicyWrite(true),
-        RunStage(RecordingMarkStage(RecordingState.pause)),
-        RunStage(PauseDeviceTailStage()),
-      ]),
+        ? CaptureTransition(
+            state.copyWith(phase: CapturePhase.phoneBatchPaused),
+            const [PolicyWrite(true)],
+          )
+        : CaptureTransition(
+            state.copyWith(phase: CapturePhase.phonePaused),
+            const [
+              PolicyWrite(true),
+              RunStage(FlushPhoneFramesStage()),
+              NativeMicStop(),
+              RunStage(RecordingMarkStage(RecordingState.pause)),
+            ],
+          ),
+    CapturePhase.phoneBatchLive => CaptureTransition(
+        state.copyWith(phase: CapturePhase.phoneBatchPaused),
+        const [PolicyWrite(true)],
+      ),
+    CapturePhase.pendantLive => CaptureTransition(
+        state.copyWith(phase: CapturePhase.pendantPaused),
+        const [
+          RunStage(PersistDeviceMuteStage(true)),
+          PolicyWrite(true),
+          RunStage(PauseDeviceTailStage()),
+        ],
+      ),
+    CapturePhase.pendantBatchLive => CaptureTransition(
+        state.copyWith(phase: CapturePhase.pendantBatchPaused),
+        const [
+          RunStage(PersistDeviceMuteStage(true)),
+          PolicyWrite(true),
+          RunStage(RecordingMarkStage(RecordingState.pause)),
+          RunStage(PauseDeviceTailStage()),
+        ],
+      ),
     // A suspended pendant only records wasPaused — pausing must never write
     // the shared policy under another owner or under a call.
     _ when state.pendantSuspension != null => CaptureTransition(
@@ -2497,46 +2771,70 @@ CaptureTransition _reducePause(CaptureCoordinatorState state, CaptureEnvironment
   };
 }
 
-CaptureTransition _reduceResume(CaptureCoordinatorState state, CaptureEnvironment env) {
+CaptureTransition _reduceResume(
+  CaptureCoordinatorState state,
+  CaptureEnvironment env,
+) {
   if (state.pendantSuspension?.reason == SuspendReason.reconnect) {
-    return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)),
-        [if (!state.callActive) const PolicyWrite(false, unlessCallActive: true)]);
+    return CaptureTransition(
+      state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)),
+      [if (!state.callActive) const PolicyWrite(false, unlessCallActive: true)],
+    );
   }
   if (env.silencePaused) return _reduceSilenceResume(state, env);
   return switch (state.phase) {
-    CapturePhase.phonePaused => CaptureTransition(state.copyWith(phase: CapturePhase.phoneLive), const [
-        PolicyWrite(false),
-        // The socket may have closed during a long pause; reopen it for the
-        // same recording (narrow phone-paused socket exception: the pause
-        // keeps socket and recording id, it only stops audio).
-        SocketOpen(codec: BleAudioCodec.pcm16, sampleRate: 16000, ensureOnly: true),
-        NativeMicStart(PhoneMicSessionMode.live),
-      ]),
-    CapturePhase.phoneBatchPaused => CaptureTransition(state.copyWith(phase: CapturePhase.phoneBatchLive), const [
-        PolicyWrite(false),
-      ]),
+    CapturePhase.phonePaused => CaptureTransition(
+        state.copyWith(phase: CapturePhase.phoneLive),
+        const [
+          PolicyWrite(false),
+          // The socket may have closed during a long pause; reopen it for the
+          // same recording (narrow phone-paused socket exception: the pause
+          // keeps socket and recording id, it only stops audio).
+          SocketOpen(
+            codec: BleAudioCodec.pcm16,
+            sampleRate: 16000,
+            ensureOnly: true,
+          ),
+          NativeMicStart(PhoneMicSessionMode.live),
+        ],
+      ),
+    CapturePhase.phoneBatchPaused => CaptureTransition(
+        state.copyWith(phase: CapturePhase.phoneBatchLive),
+        const [PolicyWrite(false)],
+      ),
     CapturePhase.pendantPaused => CaptureTransition(state.copyWith(phase: CapturePhase.pendantLive), const [
         RunStage(PersistDeviceMuteStage(false)),
         PolicyWrite(false),
         RunStage(ResumeDeviceTailStage()),
       ]),
-    CapturePhase.pendantBatchPaused => CaptureTransition(state.copyWith(phase: CapturePhase.pendantBatchLive), const [
-        RunStage(PersistDeviceMuteStage(false)),
-        PolicyWrite(false),
-        RunStage(ResumeDeviceTailStage()),
-      ]),
+    CapturePhase.pendantBatchPaused => CaptureTransition(
+        state.copyWith(phase: CapturePhase.pendantBatchLive),
+        const [
+          RunStage(PersistDeviceMuteStage(false)),
+          PolicyWrite(false),
+          RunStage(ResumeDeviceTailStage()),
+        ],
+      ),
     _ when state.pendantSuspension != null => CaptureTransition(
         state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)),
         const [],
       ),
     _ when env.policyMuted && state.connectedDevice != null && !state.phoneOwns && !state.callActive =>
-      CaptureTransition(state, const [RunStage(PersistDeviceMuteStage(false)), PolicyWrite(false)]),
+      CaptureTransition(state, const [
+        RunStage(PersistDeviceMuteStage(false)),
+        PolicyWrite(false),
+      ]),
     _ => CaptureTransition(state, const []),
   };
 }
 
-void _refreshPendantSuspensionDevice(List<SuspendedCapture> suspended, ConnectedDevice connected) {
-  final index = suspended.lastIndexWhere((e) => e.source == CaptureSource.pendant);
+void _refreshPendantSuspensionDevice(
+  List<SuspendedCapture> suspended,
+  ConnectedDevice connected,
+) {
+  final index = suspended.lastIndexWhere(
+    (e) => e.source == CaptureSource.pendant,
+  );
   if (index < 0) return;
   final entry = suspended[index];
   if (entry.reason == SuspendReason.reconnect) return;
@@ -2554,7 +2852,10 @@ void _refreshPendantSuspensionDevice(List<SuspendedCapture> suspended, Connected
   );
 }
 
-List<SuspendedCapture> _withPendantWasPaused(List<SuspendedCapture> suspended, bool wasPaused) {
+List<SuspendedCapture> _withPendantWasPaused(
+  List<SuspendedCapture> suspended,
+  bool wasPaused,
+) {
   final next = List<SuspendedCapture>.of(suspended);
   for (var i = next.length - 1; i >= 0; i--) {
     final entry = next[i];
@@ -2578,7 +2879,10 @@ List<SuspendedCapture> _withPendantWasPaused(List<SuspendedCapture> suspended, b
   return next;
 }
 
-CaptureTransition _reduceOfflineMuteToggle(CaptureCoordinatorState state, CaptureEnvironment env) {
+CaptureTransition _reduceOfflineMuteToggle(
+  CaptureCoordinatorState state,
+  CaptureEnvironment env,
+) {
   if (env.paused) {
     // Unmuting routes through the phase-correct resume: a paused owner really
     // resumes, a suspended pendant only records its resume intent, and the
@@ -2634,18 +2938,26 @@ CaptureTransition _reduceDeviceStart(
         // to the device the user actually asked for.
         final entry = state.pendantSuspension!;
         if (entry.reason == SuspendReason.reconnect && state.callActive) {
-          suspended[suspended.indexOf(entry)] = entry.withReason(SuspendReason.call);
+          suspended[suspended.indexOf(entry)] = entry.withReason(
+            SuspendReason.call,
+          );
         } else {
           _refreshPendantSuspensionDevice(suspended, connected);
         }
       }
     }
-    return CaptureTransition(state.copyWith(suspended: suspended, connectedDevice: () => connected), effects);
+    return CaptureTransition(
+      state.copyWith(suspended: suspended, connectedDevice: () => connected),
+      effects,
+    );
   }
 
   if (state.awaitingPhoneResume && state.pendantSuspension?.reason == SuspendReason.phone) {
     if (connected != null) _refreshPendantSuspensionDevice(suspended, connected);
-    return CaptureTransition(state.copyWith(suspended: suspended, connectedDevice: () => connected), effects);
+    return CaptureTransition(
+      state.copyWith(suspended: suspended, connectedDevice: () => connected),
+      effects,
+    );
   }
 
   if (connected == null) {
@@ -2654,7 +2966,14 @@ CaptureTransition _reduceDeviceStart(
       state,
       effects
         ..add(const RunStage(ResolveDeviceMuteStage()))
-        ..add(const RunStage(StartDeviceSessionStage(deviceRequested: false, promptLocation: false))),
+        ..add(
+          const RunStage(
+            StartDeviceSessionStage(
+              deviceRequested: false,
+              promptLocation: false,
+            ),
+          ),
+        ),
     );
   }
 
@@ -2662,7 +2981,9 @@ CaptureTransition _reduceDeviceStart(
     // No owner holds the channel (phone and call were both excluded above), so
     // the debt has no taker: a preserved call session resumes as-is, anything
     // else is dropped and the start below opens a fresh session.
-    final index = suspended.lastIndexWhere((e) => e.source == CaptureSource.pendant);
+    final index = suspended.lastIndexWhere(
+      (e) => e.source == CaptureSource.pendant,
+    );
     final entry = suspended[index];
     suspended.removeAt(index);
     // A call suspension preserves its conversation; a phone suspension's
@@ -2673,33 +2994,47 @@ CaptureTransition _reduceDeviceStart(
       effects
         ..add(RunStage(PersistDeviceMuteStage(entry.wasPaused)))
         ..add(PolicyWrite(entry.wasPaused, unlessCallActive: true))
-        ..add(const RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: false, deferForCall: true)))
+        ..add(
+          const RunStage(
+            StartDeviceSessionStage(
+              deviceRequested: true,
+              promptLocation: false,
+              deferForCall: true,
+            ),
+          ),
+        )
         ..add(const RunStage(ReconnectObservationStage('reconnect_resumed')));
       return CaptureTransition(
-          state.copyWith(
-            phase: _pendantResumePhase(entry.mode, entry.wasPaused),
-            active: () => ActiveCaptureSession(
-                source: CaptureSource.pendant,
-                mode: entry.mode,
-                sessionKey: entry.sessionKey!,
-                recordingId: entry.recordingId,
-                accountId: entry.accountId,
-                deviceId: connected.id,
-                deviceType: connected.type),
-            suspended: suspended,
-            connectedDevice: () => connected,
-            awaitingPhoneResume: false,
-            lastFailure: () => null,
+        state.copyWith(
+          phase: _pendantResumePhase(entry.mode, entry.wasPaused),
+          active: () => ActiveCaptureSession(
+            source: CaptureSource.pendant,
+            mode: entry.mode,
+            sessionKey: entry.sessionKey!,
+            recordingId: entry.recordingId,
+            accountId: entry.accountId,
+            deviceId: connected.id,
+            deviceType: connected.type,
           ),
-          effects);
+          suspended: suspended,
+          connectedDevice: () => connected,
+          awaitingPhoneResume: false,
+          lastFailure: () => null,
+        ),
+        effects,
+      );
     }
     if (entry.reason == SuspendReason.call && entry.sessionKey != null) {
       if (entry.wasPaused != env.policyMuted) {
         effects.add(PolicyWrite(entry.wasPaused));
       }
-      effects.add(RunStage(ResumeSuspendedPendantStage(wasPaused: entry.wasPaused)));
+      effects.add(
+        RunStage(ResumeSuspendedPendantStage(wasPaused: entry.wasPaused)),
+      );
       if (entry.reconnectResumePending) {
-        effects.add(const RunStage(ReconnectObservationStage('reconnect_resumed')));
+        effects.add(
+          const RunStage(ReconnectObservationStage('reconnect_resumed')),
+        );
       }
       return CaptureTransition(
         state.copyWith(
@@ -2731,10 +3066,20 @@ CaptureTransition _reduceDeviceStart(
       : (mode == CaptureTransport.batch ? CapturePhase.pendantBatchLive : CapturePhase.pendantLive);
 
   effects.add(
-    MintRecording(sessionKey: key, telemetrySource: mode == CaptureTransport.batch ? 'pendant_batch' : 'pendant_live'),
+    MintRecording(
+      sessionKey: key,
+      telemetrySource: mode == CaptureTransport.batch ? 'pendant_batch' : 'pendant_live',
+    ),
   );
   effects.add(const RunStage(ResolveDeviceMuteStage()));
-  effects.add(RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: device != null)));
+  effects.add(
+    RunStage(
+      StartDeviceSessionStage(
+        deviceRequested: true,
+        promptLocation: device != null,
+      ),
+    ),
+  );
 
   return CaptureTransition(
     state.copyWith(
@@ -2756,14 +3101,20 @@ CaptureTransition _reduceDeviceStart(
   );
 }
 
-CaptureTransition _reduceDeviceStop(CaptureCoordinatorState state, DeviceStopRequested event) {
+CaptureTransition _reduceDeviceStop(
+  CaptureCoordinatorState state,
+  DeviceStopRequested event,
+) {
   if (!state.pendantOwns) {
     // Another source owns capture: the stop only updates pendant identity
     // (cleanDevice clears _recordingDevice) and never touches the owner's
     // socket, WAL, recording state, or the suspension stack.
-    return CaptureTransition(state.copyWith(connectedDevice: () => event.cleanDevice ? null : state.connectedDevice), [
-      if (event.cleanDevice) const RunStage(UpdateRecordingDeviceStage(null)),
-    ]);
+    return CaptureTransition(
+      state.copyWith(
+        connectedDevice: () => event.cleanDevice ? null : state.connectedDevice,
+      ),
+      [if (event.cleanDevice) const RunStage(UpdateRecordingDeviceStage(null))],
+    );
   }
   return CaptureTransition(
     state.copyWith(
@@ -2779,7 +3130,11 @@ CaptureTransition _reduceDeviceStop(CaptureCoordinatorState state, DeviceStopReq
   );
 }
 
-CaptureTransition _reduceDeviceUpdated(CaptureCoordinatorState state, DeviceUpdated event, CaptureEnvironment env) {
+CaptureTransition _reduceDeviceUpdated(
+  CaptureCoordinatorState state,
+  DeviceUpdated event,
+  CaptureEnvironment env,
+) {
   final device = event.device;
   final connected = device == null ? null : ConnectedDevice(id: device.id, type: device.type);
   final suspended = List<SuspendedCapture>.of(state.suspended);
@@ -2789,7 +3144,9 @@ CaptureTransition _reduceDeviceUpdated(CaptureCoordinatorState state, DeviceUpda
 
   if (connected == null) {
     // A call's suspension outlives a BLE drop; a phone's does not.
-    final index = suspended.lastIndexWhere((e) => e.source == CaptureSource.pendant && e.reason == SuspendReason.phone);
+    final index = suspended.lastIndexWhere(
+      (e) => e.source == CaptureSource.pendant && e.reason == SuspendReason.phone,
+    );
     if (index >= 0) suspended.removeAt(index);
     if (state.pendantOwns) {
       final session = state.active!;
@@ -2799,7 +3156,8 @@ CaptureTransition _reduceDeviceUpdated(CaptureCoordinatorState state, DeviceUpda
           session.accountId == env.accountId &&
           env.signedIn();
       if (retain) {
-        suspended.add(SuspendedCapture(
+        suspended.add(
+          SuspendedCapture(
             source: CaptureSource.pendant,
             reason: SuspendReason.reconnect,
             wasPaused: state.phase == CapturePhase.pendantPaused || state.phase == CapturePhase.pendantBatchPaused,
@@ -2809,7 +3167,9 @@ CaptureTransition _reduceDeviceUpdated(CaptureCoordinatorState state, DeviceUpda
             deviceId: session.deviceId,
             deviceType: session.deviceType,
             accountId: session.accountId,
-            reconnectDeadline: env.now().add(const Duration(seconds: 120))));
+            reconnectDeadline: env.now().add(const Duration(seconds: 120)),
+          ),
+        );
       }
       phase = CapturePhase.idle;
       active = null;
@@ -2823,16 +3183,27 @@ CaptureTransition _reduceDeviceUpdated(CaptureCoordinatorState state, DeviceUpda
       // device identity, telemetry) runs in the stage; the socket close stays
       // an ordered effect so no stage duplicates it.
       effects
-        ..add(const NativeWriterGate(source: CaptureSource.pendant, admitted: false))
+        ..add(
+          const NativeWriterGate(
+            source: CaptureSource.pendant,
+            admitted: false,
+          ),
+        )
         ..add(const RunStage(StopDeviceSessionStage(cleanDevice: true)))
         ..add(const SocketClose('device disconnected'));
-      if (!retain) effects.add(const RunStage(DeviceStopTelemetryStage(cleanDevice: true)));
+      if (!retain)
+        effects.add(
+          const RunStage(DeviceStopTelemetryStage(cleanDevice: true)),
+        );
     } else {
       effects.add(RunStage(UpdateRecordingDeviceStage(device)));
     }
   } else {
     if (active != null && active.source == CaptureSource.pendant && active.deviceId == connected.id) {
-      active = active.copyWith(deviceId: connected.id, deviceType: connected.type);
+      active = active.copyWith(
+        deviceId: connected.id,
+        deviceType: connected.type,
+      );
     }
     _refreshPendantSuspensionDevice(suspended, connected);
     effects.add(RunStage(UpdateRecordingDeviceStage(device)));
@@ -2850,7 +3221,10 @@ CaptureTransition _reduceDeviceUpdated(CaptureCoordinatorState state, DeviceUpda
   );
 }
 
-CaptureTransition _reduceDeviceResume(CaptureCoordinatorState state, CaptureEnvironment env) {
+CaptureTransition _reduceDeviceResume(
+  CaptureCoordinatorState state,
+  CaptureEnvironment env,
+) {
   if (state.pendantSuspension?.reason == SuspendReason.reconnect) return _reduceResume(state, env);
   if (env.silencePaused) return _reduceSilenceResume(state, env);
   if (state.phase == CapturePhase.phonePaused || state.phase == CapturePhase.phoneBatchPaused) {
@@ -2870,12 +3244,21 @@ CaptureTransition _reduceDeviceResume(CaptureCoordinatorState state, CaptureEnvi
     ]);
   }
   if (state.pendantSuspension != null) {
-    return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)), const []);
+    return CaptureTransition(
+      state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)),
+      const [],
+    );
   }
-  return _reduceResume(state, env); // Idle muted pendant: unmute like the app's Resume, never a dead end.
+  return _reduceResume(
+    state,
+    env,
+  ); // Idle muted pendant: unmute like the app's Resume, never a dead end.
 }
 
-CaptureTransition _reduceCall(CaptureCoordinatorState state, CaptureEnvironment env) {
+CaptureTransition _reduceCall(
+  CaptureCoordinatorState state,
+  CaptureEnvironment env,
+) {
   if (env.callActive) {
     if (state.callActive) {
       // A repeated call-start or reconnect while the call already holds adds
@@ -2905,16 +3288,27 @@ CaptureTransition _reduceCall(CaptureCoordinatorState state, CaptureEnvironment 
       const NativeWriterGate(source: CaptureSource.pendant, admitted: false),
       const BleStreamStop(disableNativeBackground: true),
     ];
-    effects.add(RunStage(SuspendPendantStage(reason: SuspendReason.call, wasPaused: wasPaused)));
+    effects.add(
+      RunStage(
+        SuspendPendantStage(reason: SuspendReason.call, wasPaused: wasPaused),
+      ),
+    );
     return CaptureTransition(
-      state.copyWith(phase: CapturePhase.callActive, active: () => null, suspended: suspended, callActive: true),
+      state.copyWith(
+        phase: CapturePhase.callActive,
+        active: () => null,
+        suspended: suspended,
+        callActive: true,
+      ),
       effects,
     );
   }
 
   final suspended = List<SuspendedCapture>.of(state.suspended);
   final mutedBeforePhone = state.mutedBeforePhone;
-  final index = suspended.lastIndexWhere((e) => e.source == CaptureSource.pendant && e.reason == SuspendReason.call);
+  final index = suspended.lastIndexWhere(
+    (e) => e.source == CaptureSource.pendant && e.reason == SuspendReason.call,
+  );
   // A call that ends while the phone still owns capture releases nothing —
   // any suspension stays until the phone itself stops.
   if (index < 0 || state.phoneOwns) {
@@ -2925,20 +3319,26 @@ CaptureTransition _reduceCall(CaptureCoordinatorState state, CaptureEnvironment 
         // The phone's deferred policy restore is still owned by its stop.
         mutedBeforePhone: () => state.phoneOwns ? mutedBeforePhone : null,
       ),
-      [if (!state.phoneOwns && mutedBeforePhone != null) PolicyWrite(mutedBeforePhone)],
+      [
+        if (!state.phoneOwns && mutedBeforePhone != null) PolicyWrite(mutedBeforePhone),
+      ],
     );
   }
   final entry = suspended.removeAt(index);
   // A phone suspension only lives while the phone owns capture; clear any
   // straggler so an idle result never carries debt with no taker.
-  suspended.removeWhere((e) => e.source == CaptureSource.pendant && e.reason == SuspendReason.phone);
+  suspended.removeWhere(
+    (e) => e.source == CaptureSource.pendant && e.reason == SuspendReason.phone,
+  );
   final effects = <CaptureEffect>[];
   if (entry.wasPaused != env.policyMuted) {
     effects.add(PolicyWrite(entry.wasPaused));
   }
 
   if (state.connectedDevice == null) {
-    effects.add(RunStage(ResumeSuspendedPendantStage(wasPaused: entry.wasPaused)));
+    effects.add(
+      RunStage(ResumeSuspendedPendantStage(wasPaused: entry.wasPaused)),
+    );
     return CaptureTransition(
       state.copyWith(
         phase: CapturePhase.idle,
@@ -2965,7 +3365,11 @@ CaptureTransition _reduceCall(CaptureCoordinatorState state, CaptureEnvironment 
         ),
       )
       ..add(const RunStage(ResolveDeviceMuteStage()))
-      ..add(const RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: false)));
+      ..add(
+        const RunStage(
+          StartDeviceSessionStage(deviceRequested: true, promptLocation: false),
+        ),
+      );
     return CaptureTransition(
       state.copyWith(
         phase: _pendantResumePhase(entry.mode, entry.wasPaused),
@@ -2987,7 +3391,9 @@ CaptureTransition _reduceCall(CaptureCoordinatorState state, CaptureEnvironment 
     );
   }
 
-  effects.add(RunStage(ResumeSuspendedPendantStage(wasPaused: entry.wasPaused)));
+  effects.add(
+    RunStage(ResumeSuspendedPendantStage(wasPaused: entry.wasPaused)),
+  );
   if (entry.reconnectResumePending) {
     effects.add(const RunStage(ReconnectObservationStage('reconnect_resumed')));
   }
@@ -3013,7 +3419,10 @@ CaptureTransition _reduceCall(CaptureCoordinatorState state, CaptureEnvironment 
   );
 }
 
-CaptureTransition _reduceMicInterruption(CaptureCoordinatorState state, MicInterruptionChanged event) {
+CaptureTransition _reduceMicInterruption(
+  CaptureCoordinatorState state,
+  MicInterruptionChanged event,
+) {
   if (!state.phoneOwns) return CaptureTransition(state, const []);
   var phase = state.phase;
   if (event.began && (phase == CapturePhase.phoneLive || phase == CapturePhase.phoneBatchLive)) {
@@ -3021,12 +3430,17 @@ CaptureTransition _reduceMicInterruption(CaptureCoordinatorState state, MicInter
   } else if (!event.began && phase == CapturePhase.audioInterrupted) {
     phase = state.active?.mode == CaptureTransport.batch ? CapturePhase.phoneBatchLive : CapturePhase.phoneLive;
   }
-  return CaptureTransition(state.copyWith(phase: phase, micInterrupted: event.began), [
-    RunStage(MicInterruptionStage(began: event.began)),
-  ]);
+  return CaptureTransition(
+    state.copyWith(phase: phase, micInterrupted: event.began),
+    [RunStage(MicInterruptionStage(began: event.began))],
+  );
 }
 
-bool _livenessFailureIsCurrent(CaptureCoordinatorState state, CaptureLivenessFailure event, CaptureEnvironment env) {
+bool _livenessFailureIsCurrent(
+  CaptureCoordinatorState state,
+  CaptureLivenessFailure event,
+  CaptureEnvironment env,
+) {
   if (state.phase != CapturePhase.phoneLive ||
       state.micInterrupted ||
       state.active?.sessionKey != event.sessionKey ||
@@ -3054,7 +3468,10 @@ CaptureStage _livenessRecoveryStage(CaptureEnvironment env) =>
     env.socketConnected && env.transcriptReady ? const RestartLiveMicStage() : const ReconnectPhoneStage();
 
 CaptureTransition _reduceLivenessFailure(
-    CaptureCoordinatorState state, CaptureLivenessFailure event, CaptureEnvironment env) {
+  CaptureCoordinatorState state,
+  CaptureLivenessFailure event,
+  CaptureEnvironment env,
+) {
   if (!_livenessFailureIsCurrent(state, event, env)) {
     return CaptureTransition(state, const []);
   }
@@ -3072,9 +3489,10 @@ CaptureTransition _reduceMicStalled(CaptureCoordinatorState state) {
         WalFinalize(),
         RunStage(RestartLiveMicStage()),
       ]),
-    CapturePhase.phoneBatchLive when !state.micInterrupted => CaptureTransition(state, const [
-        RunStage(RestartBatchMicStage()),
-      ]),
+    CapturePhase.phoneBatchLive when !state.micInterrupted => CaptureTransition(
+        state,
+        const [RunStage(RestartBatchMicStage())],
+      ),
     _ => CaptureTransition(state, const []),
   };
 }
@@ -3084,12 +3502,21 @@ CaptureTransition _reduceAppForegrounded(CaptureCoordinatorState state) {
   return CaptureTransition(state, const [RunStage(ProbeStallStage())]);
 }
 
-CaptureTransition _reduceKeepAlive(CaptureCoordinatorState state, KeepAliveTick event, CaptureEnvironment env) {
+CaptureTransition _reduceKeepAlive(
+  CaptureCoordinatorState state,
+  KeepAliveTick event,
+  CaptureEnvironment env,
+) {
   if (event.testingProbe) {
     if (env.deviceRecording && state.connectedDevice != null && !env.paused) {
-      return CaptureTransition(state, const [RunStage(ReconnectDeviceStage(testingProbe: true))]);
+      return CaptureTransition(state, const [
+        RunStage(ReconnectDeviceStage(testingProbe: true)),
+      ]);
     }
-    if (env.systemAudioRecording) return CaptureTransition(state, const [RunStage(ReconnectSystemAudioStage())]);
+    if (env.systemAudioRecording)
+      return CaptureTransition(state, const [
+        RunStage(ReconnectSystemAudioStage()),
+      ]);
     if (env.micCapturing) return CaptureTransition(state, const [RunStage(ReconnectPhoneStage())]);
   }
   if (!env.deviceServiceReady || env.transcriptReady || !env.signedIn()) {
@@ -3099,7 +3526,9 @@ CaptureTransition _reduceKeepAlive(CaptureCoordinatorState state, KeepAliveTick 
     return CaptureTransition(state, const [RunStage(ReconnectDeviceStage())]);
   }
   if (env.systemAudioRecording) {
-    return CaptureTransition(state, const [RunStage(ReconnectSystemAudioStage())]);
+    return CaptureTransition(state, const [
+      RunStage(ReconnectSystemAudioStage()),
+    ]);
   }
   if (env.micCapturing && state.phoneOwns) {
     return CaptureTransition(state, const [RunStage(ReconnectPhoneStage())]);
@@ -3107,13 +3536,19 @@ CaptureTransition _reduceKeepAlive(CaptureCoordinatorState state, KeepAliveTick 
   return CaptureTransition(state, const []);
 }
 
-CaptureTransition _reduceBatchMode(CaptureCoordinatorState state, BatchModeSetRequested event, CaptureEnvironment env) {
+CaptureTransition _reduceBatchMode(
+  CaptureCoordinatorState state,
+  BatchModeSetRequested event,
+  CaptureEnvironment env,
+) {
   if (event.enabled == env.batchModeEnabled) {
     return CaptureTransition(state, const [], result: true);
   }
   if (state.connectedDevice != null && event.enabled && !env.deviceSupportsTranscribeLater) {
     // Refused: no batch capture path for this device.
-    return CaptureTransition(state, [RunStage(BatchModeStage(enabled: event.enabled))]);
+    return CaptureTransition(state, [
+      RunStage(BatchModeStage(enabled: event.enabled)),
+    ]);
   }
   var phase = state.phase;
   var active = state.active;
@@ -3163,7 +3598,11 @@ CaptureTransition _reduceBatchMode(CaptureCoordinatorState state, BatchModeSetRe
     default:
       break;
   }
-  effects.add(RunStage(BatchModeStage(enabled: event.enabled, rolledPhoneMode: rolledPhoneMode)));
+  effects.add(
+    RunStage(
+      BatchModeStage(enabled: event.enabled, rolledPhoneMode: rolledPhoneMode),
+    ),
+  );
   if (rolledTo != null) {
     effects
       ..add(
@@ -3177,7 +3616,10 @@ CaptureTransition _reduceBatchMode(CaptureCoordinatorState state, BatchModeSetRe
       )
       ..add(RunStage(StartPhoneSessionStage(mode: rolledTo)));
   }
-  return CaptureTransition(state.copyWith(phase: phase, active: () => active, sessionSeq: seq), effects);
+  return CaptureTransition(
+    state.copyWith(phase: phase, active: () => active, sessionSeq: seq),
+    effects,
+  );
 }
 
 CaptureTransition _reduceOnboardingBatch(
@@ -3233,7 +3675,10 @@ CaptureTransition _reduceOnboardingBatch(
   ]);
 }
 
-CaptureTransition _reducePhoneBatchStart(CaptureCoordinatorState state, PhoneBatchStartRequested event) {
+CaptureTransition _reducePhoneBatchStart(
+  CaptureCoordinatorState state,
+  PhoneBatchStartRequested event,
+) {
   // Repeated start while the phone owns is a no-op; any pendant-owned or
   // call-held channel is refused — no suspension/teardown path exists for a
   // direct batch start, and a native writer must never overlap another owner.
@@ -3245,7 +3690,11 @@ CaptureTransition _reducePhoneBatchStart(CaptureCoordinatorState state, PhoneBat
   return CaptureTransition(
     state.copyWith(
       phase: CapturePhase.phoneBatchLive,
-      active: () => ActiveCaptureSession(source: CaptureSource.phone, mode: CaptureTransport.batch, sessionKey: key),
+      active: () => ActiveCaptureSession(
+        source: CaptureSource.phone,
+        mode: CaptureTransport.batch,
+        sessionKey: key,
+      ),
       micInterrupted: false,
       awaitingPhoneResume: false,
       sessionSeq: seq,
@@ -3262,9 +3711,15 @@ CaptureTransition _reducePhoneBatchStart(CaptureCoordinatorState state, PhoneBat
   );
 }
 
-CaptureTransition _reduceLaunchRecovery(CaptureCoordinatorState state, LaunchRecovery event, CaptureEnvironment env) {
+CaptureTransition _reduceLaunchRecovery(
+  CaptureCoordinatorState state,
+  LaunchRecovery event,
+  CaptureEnvironment env,
+) {
   if (!event.markerPending) return CaptureTransition(state, const []);
-  final effects = <CaptureEffect>[const RunStage(ClearPhoneRestoreMarkerStage())];
+  final effects = <CaptureEffect>[
+    const RunStage(ClearPhoneRestoreMarkerStage()),
+  ];
   if (!state.phoneOwns && env.paused != event.mutedBefore) {
     effects.add(PolicyWrite(event.mutedBefore));
   }

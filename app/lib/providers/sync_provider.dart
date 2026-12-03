@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/http/api/sync_job_cancel.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/connectivity_service.dart';
@@ -792,6 +793,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       final wals = await _walService.getSyncs().getAllWals();
       if (!_isCurrent(generation)) return;
       _allWals = wals;
+      if (_isLegacySdReadError && _deviceSyncs?.hasLegacySdReadRejection == false) _syncState = _syncState.toIdle();
       Logger.debug('SyncProvider: Loaded ${_allWals.length} WALs (${missingWals.length} missing)');
       // Upload-stall attention counts recordings, not WAL fragments: capture
       // writes ~1-minute fragments and other UI paths collapse them with
@@ -890,10 +892,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     return await _walService.getSyncs().getWalStats();
   }
 
-  Future<void> deleteWal(Wal wal) async {
+  /// Deletes [wal]. For an uploaded recording the result is the server's answer to cancelling its
+  /// job; [SyncJobCancelOutcome.alreadyProcessed] means its conversation must be deleted instead.
+  Future<SyncJobCancelResult?> deleteWal(Wal wal) async {
     final generation = _sessionGeneration;
     try {
-      await _walService.getSyncs().deleteWal(wal);
+      final result = await _walService.getSyncs().deleteWal(wal);
+      return result is SyncJobCancelResult ? result : null;
     } finally {
       await _refreshWals(generation);
     }
@@ -994,7 +999,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
       final dynamic stores = _walService.getSyncs();
       final uploadedCount = targets.where((w) => storageClearScopeOf(w) == StorageClearScope.uploaded).length;
-      final pendingCount = targets.where((w) => storageClearScopeOf(w) == StorageClearScope.notUploaded).length;
+      final pendingCount = targets.where((w) => storageClearScopeOf(w)?.isNotUploaded ?? false).length;
       Future<void> run(String kind, WalDeleteProgress? progress) {
         if (syncs != null) {
           return switch (kind) {
@@ -1003,7 +1008,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
             'synced' => scope == StorageClearScope.uploaded
                 ? syncs.phone.deleteAllSyncedWals(onProgress: progress)
                 : syncs.deleteAllSyncedWals(onProgress: progress),
-            'pending' => syncs.deleteAllPendingWals(onProgress: progress, includeAccepted: false),
+            'pending' => syncs.deleteAllPendingWals(
+                onProgress: progress,
+                includeAccepted: false,
+                phone: scope != StorageClearScope.notUploadedOmi,
+                device: scope != StorageClearScope.notUploadedPhone,
+              ),
             _ => syncs.deleteAllCorruptedWals(onProgress: progress),
           };
         }
@@ -1014,7 +1024,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         };
       }
 
-      if (scope != StorageClearScope.notUploaded) await step((p) => run('synced', p), uploadedCount);
+      if (!scope.isNotUploaded) await step((p) => run('synced', p), uploadedCount);
       if (scope != StorageClearScope.uploaded) await step((p) => run('pending', p), pendingCount);
       if (scope == StorageClearScope.all) await step((p) => run('corrupted', p), total - base);
 
@@ -1070,8 +1080,17 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     await syncWals();
   }
 
+  /// "Use this month's minutes" (phone-first free tier, SCA-6157 C): recordings the server kept on
+  /// this phone go back to the ordinary cloud upload path and a sync starts. Returns how many moved.
+  Future<int> uploadPhoneKeptAudio() async {
+    final released = await _walService.getSyncs().phone.releaseKeptAudioForUpload();
+    if (released > 0) await syncWals();
+    return released;
+  }
+
   Future<void> syncWals({WakeTrigger trigger = WakeTrigger.userRetry}) async {
     if (_deviceSyncs?.transfersHeldForClear == true) return;
+    if (trigger == WakeTrigger.userRetry) _deviceSyncs?.prepareLegacySdRetry();
     final generation = _sessionGeneration;
     if (_startBackgroundSync) {
       await _wakeTransfer(trigger);
@@ -1117,7 +1136,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       // Coalescing this tap into the running drain must not silently drop it:
       // the drain skips recordings whose auto-upload budget is spent, so grant
       // the same fresh budget the direct path gives.
-      await _wakeTransfer(WakeTrigger.userRetry);
+      await syncWals();
       return;
     }
     await _uploadGate.prepareToUpload();
@@ -1348,8 +1367,10 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     return baseMessage;
   }
 
+  bool get _isLegacySdReadError =>
+      _syncState.errorMessage?.contains(SDCardWalSyncImpl.readRejectionMessagePrefix) ?? false;
+
   Future<void> retrySync() async {
-    final generation = _sessionGeneration;
     final failedWal = _syncState.failedWal;
     // A deterministic too_large refusal is the one failed upload a retry can
     // never fix — the same bytes are the same size — so the error card's
@@ -1365,11 +1386,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       await retryNeedsAttentionWals();
       return;
     }
-    if (_startBackgroundSync) {
-      await _wakeTransfer(WakeTrigger.userRetry);
-      return;
-    }
-    await _syncWalsDirect(generation);
+    await syncWals();
   }
 
   void clearSyncResult() {
@@ -1683,13 +1700,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   // Get the total WALs to process
   int get initialMissingWalsCount => _totalWalsToProcess;
 
-  /// Server-side processing progress after uploads returned 202 (uploaded WALs
-  /// still reconciling). Completed = recordings no longer waiting on a job.
-  ({int processed, int total}) get offlineServerProcessingCounts {
-    return OfflineProcessingDisplay.serverJobCounts(trackedUploadedWalIds: _trackedServerJobWalIds, wals: uploadedWals);
-  }
-
-  /// [offlineServerProcessingCounts] in seconds of audio, for the status card.
+  /// Seconds of audio in the current upload batch, for the status card.
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds {
     return OfflineProcessingDisplay.serverJobSeconds(
       trackedUploadedWalIds: _trackedServerJobWalIds,

@@ -74,7 +74,8 @@ Do not test notification delivery by notifying users.
 
 Rollback: restore the prior worker image and guard chart and restore the Grafana
 rule backup through the documented importer. Preserve the worker HPA
-min 12 / max 12 and baseline 12 (2026-12-01, superseding 6 of 2026-11-20; the ceiling matches the pool maximum); see
+min 12 and baseline 12 (2026-12-01, superseding 6 of 2026-11-20) and the HPA maximum in force
+(target 24, applied only once the pool's total maximum is 24; 12 until then, never above the pool maximum); see
 `batch-vendor-routing-capacity.md` for the node minimum and roll strategy.
 D4's conditional restore ("baseline/min 6 and max 12 if GPU queue depth or
 ready_units climbs back past 50k") is retired: the current bounds already meet

@@ -32,8 +32,12 @@ HeldCapture? holdCapture(CaptureProvider provider) => provider.segments.isEmpty 
     : (segments: List<TranscriptSegment>.of(provider.segments), photos: List<ConversationPhoto>.of(provider.photos));
 
 /// The account's live window is a valid Finish target only if this device captures it.
-String? ownedLiveFinishId(BuildContext context, CaptureProvider capture) {
-  final live = context.read<ConversationsV3Provider?>()?.live;
+String? ownedLiveFinishId(BuildContext context, CaptureProvider capture) =>
+    ownedLiveConversationId(context.read<ConversationsV3Provider?>(), capture);
+
+/// [ownedLiveFinishId] for a caller that holds the providers rather than a context.
+String? ownedLiveConversationId(ConversationsV3Provider? conversations, CaptureProvider capture) {
+  final live = conversations?.live;
   return live != null &&
           LiveConversationEndButton.phoneCaptures(live, capture,
               currentLiveId: live.id, liveCaptureDeviceId: live.v3?.captureDeviceId)

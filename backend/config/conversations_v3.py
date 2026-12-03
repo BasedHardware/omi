@@ -176,6 +176,11 @@ def uncertain_background_min_words() -> int:
         return 150
 
 
+def home_lists_short() -> bool:
+    """On: a finished automatic conversation under the Home word minimum stays listed on Home."""
+    return os.getenv('CONVERSATIONS_V3_HOME_LIST_SHORT', 'off').strip().lower() == 'on'
+
+
 def capture_continuity_enabled() -> bool:
     """Default on. A stream gap inside one capture origin is not silence, and a manual-end cut waits
     (bounded) for the batch transcript of its own or a preceding sealed recording. Off restores the

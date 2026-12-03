@@ -332,9 +332,10 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
             **({'v3_created_pending': True} if armed else {}),
             **clearing,
+            **metrics.first_title_stamp(current, patch, datetime.now(timezone.utc)),
         }
         tx.update(ref, update)
-        if settled and finish_home_sli.eligible_after(
+        if finish_home_sli.eligible_after(
             current, {**current, **update, 'structured': structured}, rewritten=True, visible=_home_visible
         ):
             eligible.append(cid)
@@ -371,9 +372,16 @@ def settle_processing(
     word_floor_outcomes: tuple[bool, bool] | None = None,
     tail_words: int | None = None,
     memory_hash: str | None = None,
+    end_requested_at: datetime | None = None,
+    end_tapped_at: datetime | None = None,
     firestore_client=None,
 ):
     """Settle one processing attempt; `notes` marks a completed notes write (arms the created delivery).
+
+    ``end_requested_at`` is the arrival of the End request that ended this conversation
+    (utils/conversations/v3/end_requests.py), for every account. It is stamped once, in this same write, on
+    a row that does not carry it yet; nothing but measurement reads it. None writes nothing.
+    ``end_tapped_at`` is the tap instant that request carried, stamped only together with it.
 
     ``memory_hash`` is set when this pass left memory extraction out for its own stage
     (utils/conversations/v3/handoff.py): the settle then arms ``v3_memory_pending`` for the content the
@@ -502,6 +510,14 @@ def settle_processing(
             **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
             # First settlement only: a late rewrite re-settles the same row and must not count again.
             **({'v3_manual_end_home_counted': True} if manual_visibility is not None else {}),
+            **(
+                {
+                    metrics.END_REQUESTED_FIELD: end_requested_at,
+                    **({metrics.END_TAPPED_FIELD: end_tapped_at} if end_tapped_at is not None else {}),
+                }
+                if end_requested_at is not None and not skipped and not row.get(metrics.END_REQUESTED_FIELD)
+                else {}
+            ),
         }
         tx.update(ref, update)
         if finish_home_sli.eligible_after(row, {**row, **update}, rewritten=written, visible=_home_visible):

@@ -63,6 +63,9 @@ KEEP = (
     'omi_batch_pipeline_merge_wait_timer',
     'omi_batch_pipeline_merge_gone_head_skips',
     'omi_batch_pipeline_projection_followup_outcomes',
+    'omi_batch_pipeline_projection_closing_retry',
+    'omi_batch_pipeline_text_to_closed_seconds',
+    'omi_batch_pipeline_sweep_writes',
     'omi_batch_projection_stock_passes',
     'omi_fallback',
 )
@@ -127,7 +130,9 @@ _network = ExitStack()
 
 
 def connect(world: dict) -> SimpleNamespace:
-    """Bind this process to one world. ``world``: project, redis_port, redis_db, rules, pace, settings."""
+    """Bind this process to one world.
+
+    ``world``: project, redis_port, redis_db, rules, pace, pace_seconds, settings."""
     host = os.environ.get('FIRESTORE_EMULATOR_HOST', '')
     if not host.startswith(('127.0.0.1:', 'localhost:')):
         raise RuntimeError('loopback Firestore emulator required')
@@ -157,10 +162,14 @@ def connect(world: dict) -> SimpleNamespace:
     if unknown:
         raise ValueError(f'not a push rule: {sorted(unknown)}')
     resolver = lambda name, uid: name in rules and cohort(uid)
-    # The scan-pace rule at 100 % (or absent): what the flag store answers for "every account".
+    # The scan-pace rule at 100 % (or absent): what the flag store answers for "every account". A world
+    # with a pace of its own carries it where an operator would put it: on the rule's payload.
     pace = world.get('pace') is True
     everyone = lambda name: pace and name == PACE
-    reliability_experiments.configure_resolver(resolver, None, everyone=everyone)
+    seconds = world.get('pace_seconds')
+    payload = json.dumps({'interval_seconds': float(seconds)}) if pace and seconds else None
+    everyone_payload = lambda name: payload if name == PACE else None
+    reliability_experiments.configure_resolver(resolver, None, everyone=everyone, everyone_payload=everyone_payload)
     store = FirestoreStore(NAMESPACE, firestore_client=client)
     return SimpleNamespace(client=client, store=store, redis=shared, resolver=resolver, rules=rules, pace=pace)
 

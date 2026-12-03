@@ -53,6 +53,10 @@ KNOWN_MISSING_ROUTES: Set[str] = {
     # fdcdc5f6bd3 (pocket onboarding arm) calls this from app/lib/backend/http/api/conversations.dart,
     # but no backend route exists yet. Owner: the pocket onboarding author; add the route or drop the call.
     '/v1/onboarding/seed-conversation',
+    # Phone-first held audio (SCA-6157 C) shipped the Flutter call site ahead of
+    # its backend half. Owner: PR #27005, which adds the route, its response
+    # model and the regenerated app-client spec; remove this entry when it lands.
+    '/v1/users/cloud-held-audio/process',
 }
 
 # Dart route literals: capture from `${Env.apiBaseUrl}` to the closing quote,

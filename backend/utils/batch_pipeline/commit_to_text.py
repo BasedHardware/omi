@@ -32,6 +32,14 @@ different copies of the rule. A newly admitted owner's earlier results then coun
 ``drain`` although no wake was ever sent for them, so compare the cohorts over a window that starts after the
 edit has settled.
 
+``omi_batch_pipeline_sweep_writes_total`` counts the same writes of path ``sweep`` by the read that found
+the row: ``read`` is ``newest`` (the newest-commits read, never paced), ``main`` (the main cursor over
+every pending row) or ``finish`` (the finish page); ``step`` is ``page`` for a row that read offered and
+``chain`` for a row the sweep wrote while walking on along that row's owner. ``main`` and ``finish``
+are the reads rule batch_scan_pace makes rarer, so their share of the counter is the share of the
+sweep's writes that would wait for a paced read. With the owner drain on, the sweep hands the rest
+of an owner's chain to the drain: those rows are on path ``drain`` and not in this counter.
+
 Silence, replays, holds and quarantines are not observed. Observation never fails the write it follows.
 """
 
@@ -43,7 +51,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Iterator
 
-from prometheus_client import Histogram
+from prometheus_client import Counter, Histogram
 
 from utils.batch_pipeline.commit_wake_sender import enabled as wake_enabled
 
@@ -72,17 +80,43 @@ for _path in PATHS:
         COMMIT_TO_TEXT.labels(_path, _cohort)
         READY_TO_TEXT.labels(_path, _cohort)
 
+READS = ('newest', 'main', 'finish')
+STEPS = ('page', 'chain')
+SWEEP_WRITES = Counter(
+    'omi_batch_pipeline_sweep_writes_total',
+    'Batch results the projection sweep wrote, by the read that found the row and by whether the read '
+    'offered the row itself or the sweep reached it walking on along its owner',
+    ['read', 'step'],
+)
+for _read in READS:
+    for _step in STEPS:
+        SWEEP_WRITES.labels(_read, _step)
+
 _origin: ContextVar[str] = ContextVar('batch_projection_walk_origin', default='other')
+# (read, step) of the row the sweep is on; None outside a sweep's rows.
+_found: ContextVar[tuple[str, str] | None] = ContextVar('batch_projection_sweep_read', default=None)
 
 
 @contextmanager
 def walk_origin(path: str) -> Iterator[None]:
     """Name what started the walk for every write made inside the block (same thread, nested calls)."""
     token = _origin.set(path if path in PATHS else 'other')
+    # What ``found_by`` says inside the block ends with it.
+    found = _found.set(None)
     try:
         yield
     finally:
+        _found.reset(found)
         _origin.reset(token)
+
+
+def found_by(read: str | None = None, step: str = 'page') -> None:
+    """The sweep names the read that found the row it is on; ``read=None`` keeps the read and changes the step.
+
+    Holds for the writes that follow in this ``walk_origin`` block, until the next call."""
+    current = _found.get()
+    kept = read if read is not None else (current[0] if current is not None else None)
+    _found.set((kept, step) if kept in READS and step in STEPS else None)
 
 
 def current_origin() -> str:
@@ -117,6 +151,9 @@ def observe(entry: dict | None, job: dict | None, uid: str | None, now: float) -
         committed = _seconds(now, (entry or {}).get('committed_at'))
         if committed is not None:
             COMMIT_TO_TEXT.labels(path, cohort).observe(committed)
+        found = _found.get()
+        if path == 'sweep' and found is not None:
+            SWEEP_WRITES.labels(*found).inc()
         ready = _seconds(now, _ready_since(job or {}))
         if ready is not None:
             READY_TO_TEXT.labels(path, cohort).observe(ready)

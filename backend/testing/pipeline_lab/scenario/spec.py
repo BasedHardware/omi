@@ -18,10 +18,13 @@ A scenario is one JSON object. Times are seconds from ``t0`` (a synthetic UTC in
                      {"fill": [4, 40], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]} ]}
       ],
       "gaps": [{"origin": "O", "between": ["A", "B"], "reason": "reconnect"}],   # stream gaps (checked)
-      "sync": [{"id": "F", "origin": "O", "audio": [1.5, 2.7], "arrives_at": 162, "speech": [...]}],
+      "sync": [{"id": "F", "origin": "O", "audio": [1.5, 2.7], "arrives_at": 162, "speech": [...]},
+               {"id": "F2", ..., "appends_to": "F"}],    # optional: lands on F's recording, as sync appends a file
       "stt": {"provider": "...", "model": "...", "language": "en", "vocabulary": []},   # audio_file only
       "finish": {"at": 38, "fast_finish": true, "provisional_latency": 15,
                  "again_at": [38.4]},                    # optional: more taps of the same Finish button
+      "end": {"at": 10,                                  # optional: the owner's End (POST /v1/conversations with
+              "live_words": {"from": 1, "to": 9, "words": 20}},   # its End time), and the live words it carries
       "account": {"private_cloud_sync_enabled": true,    # optional; false = cloud audio off (live lane)
                   "sync_off_at": 45},                    # optional: the owner turns sync off at this instant
       "seed": [{"kind": "visible", "count": 60}, {"kind": "below_word_minimum", "count": 80}],
@@ -193,9 +196,13 @@ from typing import Any, Mapping, Optional, Sequence
 DEFAULT_T0 = '2026-03-14T09:00:00+00:00'
 DEFAULT_TAIL_SECONDS = 1800.0
 DEFAULT_ADMISSION_LAG = 5.0
-EVENT_ORDER = ('env', 'capture_start', 'finish', 'seal', 'sync', 'account', 'admission', 'transcript', 'checkpoint')
+EVENT_ORDER = (
+    'env', 'capture_start', 'finish', 'end', 'seal', 'sync', 'account', 'admission', 'transcript', 'checkpoint',
+)  # fmt: skip
 SOURCES = ('omi', 'phone')
 FINISH_ALIAS = '@finish'
+# ``conversation_of``: the conversation the scenario's ``end`` closed (the row that carries its instant).
+END_ALIAS = '@end'
 # A neutral, obviously synthetic vocabulary for ``fill`` lines.
 FILL_WORDS = (
     'lantern', 'harbor', 'maple', 'pebble', 'orchard', 'canvas', 'meadow', 'copper', 'willow', 'saffron',
@@ -268,11 +275,12 @@ class Recording:
     sealed_at: Optional[float] = None  # batch
     transcript_at: Optional[float] = None  # batch; None = never lands
     arrives_at: Optional[float] = None  # sync
+    appends_to: Optional[str] = None  # sync: the earlier fragment whose recording this file lands on
     audio_file: Optional[str] = None  # absolute path; ``lines`` are filled from its cassette at run time
 
     @property
     def doc_id(self) -> str:
-        return 'scn-' + self.label.lower()
+        return 'scn-' + (self.appends_to or self.label).lower()
 
     @property
     def sealed(self) -> float:
@@ -295,6 +303,28 @@ class Finish:
     def taps(self) -> tuple[float, ...]:
         """Every tap, the first one (``at``) first."""
         return (self.at, *self.again_at)
+
+
+@dataclass(frozen=True)
+class End:
+    """The owner's End at ``at``, with ``words`` live words spread over [``words_from``, ``words_to``]."""
+
+    at: float
+    words_from: float = 0.0
+    words_to: float = 0.0
+    words: int = 0
+
+    def live_tail(self, scenario: 'Scenario') -> Optional[dict[str, Any]]:
+        """The request field as the phone sends it (words with epoch times), or None without words."""
+        if not self.words:
+            return None
+        step = (self.words_to - self.words_from) / self.words
+        entries = []
+        for index in range(self.words):
+            start = scenario.at(self.words_from + index * step).timestamp()
+            entries.append([FILL_WORDS[index % len(FILL_WORDS)], round(start, 3), round(start + step * 0.8, 3)])
+        lines = [entries[i : i + 8] for i in range(0, len(entries), 8)]
+        return {'v': 1, 'ended_at': scenario.at(self.at).timestamp(), 'lines': lines}
 
 
 @dataclass(frozen=True)
@@ -417,6 +447,7 @@ class Scenario:
     switches: tuple[Switch, ...] = ()
     llm_failures: tuple[LlmFailure, ...] = ()
     memory_faults: int = 0  # ``faults.memory_extraction``
+    end: Optional[End] = None
 
     @property
     def batch_lane(self) -> bool:
@@ -441,9 +472,17 @@ class Scenario:
 
     def label_of(self, doc_id: str) -> str:
         for rec in self.recordings:
-            if rec.doc_id == doc_id:
+            if rec.doc_id == doc_id and rec.appends_to is None:  # named after the fragment that made the recording
                 return rec.label
         return '?' + doc_id[:8]
+
+    def landed_on(self, rec: Recording) -> tuple[Recording, ...]:
+        """The sync fragments on ``rec``'s recording once ``rec`` has landed, in landing order (``plan_events``):
+        the fragment that made it, then every file appended to it up to and including ``rec``."""
+        order = {r.label: (r.arrives_at, index) for index, r in enumerate(self.recordings)}
+        made = self.recording(rec.appends_to) if rec.appends_to else rec
+        appended = [r for r in self.recordings if r.appends_to == made.label and order[r.label] <= order[rec.label]]
+        return (made, *sorted(appended, key=lambda r: order[r.label]))
 
     def open_at(self, seconds: float) -> list[Recording]:
         """Batch recordings still ``in_progress`` at a Finish tap at ``seconds``: from their first audio
@@ -597,7 +636,7 @@ def _recording(
     if not isinstance(raw, Mapping):
         raise ScenarioError(f'{where}: expected an object')
     allowed = ('id', 'origin', 'audio', 'speech', 'audio_file', 'session')
-    allowed += ('sealed_at', 'transcript_at') if lane == 'batch' else ('arrives_at',)
+    allowed += ('sealed_at', 'transcript_at') if lane == 'batch' else ('arrives_at', 'appends_to')
     _keys(raw, allowed, where)
     label = _label(raw.get('id'), where + '.id')
     origin = raw.get('origin')
@@ -627,7 +666,15 @@ def _recording(
         if arrives < audio[1]:
             raise ScenarioError(f'{where}: a sync fragment arrives after its audio ends')
         return Recording(
-            label, origin, lane, audio, lines, session=raw.get('session'), arrives_at=arrives, audio_file=audio_file
+            label,
+            origin,
+            lane,
+            audio,
+            lines,
+            session=raw.get('session'),
+            arrives_at=arrives,
+            audio_file=audio_file,
+            appends_to=raw.get('appends_to'),
         )
     sealed = _number(raw['sealed_at'], where + '.sealed_at') if raw.get('sealed_at') is not None else audio[1]
     if sealed < audio[1]:
@@ -709,6 +756,8 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
         if value == FINISH_ALIAS and target_key != 'recording':
             if not has_finish:
                 raise ScenarioError(f'{where}: {FINISH_ALIAS} needs a finish')
+        elif value == END_ALIAS and target_key == 'conversation_of':
+            pass  # the conversation the scenario's ``end`` closed; without an ``end`` the check fails when run
         elif value not in labels:
             raise ScenarioError(f'{where}: unknown recording {value!r}')
         kwargs[target_key] = value
@@ -1028,7 +1077,7 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
     _keys(
         raw,
         (
-            'name', 'description', 't0', 'env', 'origins', 'recordings', 'gaps', 'sync', 'finish', 'expect',
+            'name', 'description', 't0', 'env', 'origins', 'recordings', 'gaps', 'sync', 'finish', 'end', 'expect',
             'expected_failure', 'tail_seconds', 'admission_lag', 'stt', 'budget', 'account', 'seed', 'speakers',
             'queues', 'switches', 'llm', 'faults',
         ),
@@ -1074,8 +1123,23 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
     if not any(r.lane == 'batch' for r in recordings):
         raise ScenarioError('recordings: at least one')
     labels = [r.label for r in recordings]
-    if len({r.doc_id for r in recordings}) != len(recordings):
+    if len({r.label.lower() for r in recordings}) != len(recordings):
         raise ScenarioError('recording ids must be unique across recordings and sync, ignoring case')
+    for rec in recordings:
+        target = next((r for r in recordings if r.label == rec.appends_to), None)
+        if rec.appends_to is not None and not (
+            target is not None
+            and target.lane == 'sync'
+            and target.appends_to is None
+            and target.origin == rec.origin
+            and not (target.audio_file or rec.audio_file)
+            and target.arrives_at < rec.arrives_at  # its recording exists before anything is appended to it
+            and target.audio[0] <= rec.audio[0]
+        ):
+            raise ScenarioError(
+                f'sync {rec.label}: appends_to names a scripted sync fragment of the same origin that arrives '
+                'earlier and appends to nothing itself'
+            )
     finish = None
     if raw.get('finish') is not None:
         item = raw['finish']
@@ -1129,6 +1193,26 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
             raise ScenarioError(f'expected_failure.checks: unknown check label in {named}')
         if len(set(named)) == len(checks):
             raise ScenarioError('expected_failure.checks: leave at least one check that must pass')
+    end = None
+    if raw.get('end') is not None:
+        item = raw['end']
+        if not isinstance(item, Mapping):
+            raise ScenarioError('end: expected an object')
+        _keys(item, ('at', 'live_words'), 'end')
+        said = item.get('live_words') or {}
+        if not isinstance(said, Mapping):
+            raise ScenarioError('end.live_words: {"from": seconds, "to": seconds, "words": count}')
+        _keys(said, ('from', 'to', 'words'), 'end.live_words')
+        end = End(at=_number(item.get('at'), 'end.at'))
+        if said:
+            end = End(
+                at=end.at,
+                words_from=_number(said.get('from'), 'end.live_words.from'),
+                words_to=_number(said.get('to'), 'end.live_words.to'),
+                words=_count(said.get('words'), 'end.live_words.words'),
+            )
+            if not end.words_from < end.words_to <= end.at:
+                raise ScenarioError('end.live_words: from before to, and to at or before end.at')
     scenario = Scenario(
         name=name,
         description=str(raw.get('description') or ''),
@@ -1136,6 +1220,7 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
         origins=origins,
         recordings=tuple(recordings),
         finish=finish,
+        end=end,
         checks=checks,
         env=dict(env),
         gaps=gaps,
@@ -1255,6 +1340,8 @@ def plan_events(scenario: Scenario) -> list[ScenarioEvent]:
     if scenario.finish is not None:
         for tap, at in enumerate(scenario.finish.taps, start=1):
             add(at, 'finish', 'finish' if tap == 1 else f'finish#{tap}')
+    if scenario.end is not None:
+        add(scenario.end.at, 'end', 'end')
     if scenario.account.sync_off_at is not None:
         add(scenario.account.sync_off_at, 'account', 'sync_off')
     for index, switch in enumerate(scenario.switches):

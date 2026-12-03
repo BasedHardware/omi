@@ -50,7 +50,11 @@ class _PhoneSync {
   int getInFlightSeconds() => 0;
   List<dynamic> getSessionUnsyncedWals(int start) => const [];
   Future<void> finalizeCurrentSession() async {}
-  Future<void> stampConversationId(int start, String id, {String? recordingSessionId}) async {}
+  Future<void> stampConversationId(
+    int start,
+    String id, {
+    String? recordingSessionId,
+  }) async {}
 }
 
 class _Wal implements IWalService {
@@ -83,11 +87,13 @@ class _TrackingCaptureProvider extends CaptureProvider {
   var forceProcessingCalls = 0;
 
   @override
-  Future<void> forceProcessingCurrentConversation(
-      {bool manualFinish = false,
-      FinishCutSource? finishSource,
-      String? liveConversationId,
-      int? pendantEndPacket}) async {
+  Future<void> forceProcessingCurrentConversation({
+    bool manualFinish = false,
+    FinishCutSource? finishSource,
+    String? liveConversationId,
+    int? pendantEndPacket,
+    DateTime? tappedAt,
+  }) async {
     forceProcessingCalls++;
   }
 }
@@ -117,7 +123,9 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
-  testWidgets('Finish processes and lands on Home, where conversations live', (tester) async {
+  testWidgets('Finish processes and lands on Home, where conversations live', (
+    tester,
+  ) async {
     final harness = await _pumpCapturingPage(tester);
 
     expect(find.byKey(const Key('process_now_button')), findsOneWidget);
@@ -134,55 +142,68 @@ void main() {
 
   // David, 2026-09-25: Finish is the only stop and is explicit, so the "Finished Conversation?"
   // confirmation is gone, even for users who had left it switched on.
-  testWidgets('Finish never asks for confirmation, whatever the old preference says', (tester) async {
-    await SharedPreferencesUtil().saveBool('showSummarizeConfirmation', true);
-    final harness = await _pumpCapturingPage(tester);
+  testWidgets(
+    'Finish never asks for confirmation, whatever the old preference says',
+    (tester) async {
+      await SharedPreferencesUtil().saveBool('showSummarizeConfirmation', true);
+      final harness = await _pumpCapturingPage(tester);
 
-    await _stopFromPage(tester, harness.capture);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+      await _stopFromPage(tester, harness.capture);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('Finished Conversation?'), findsNothing);
-    expect(harness.capture.forceProcessingCalls, 1);
-    expect(harness.home.selectedIndex, HomeProvider.homeTab);
-    await tester.pump(const Duration(seconds: 1));
-  });
+      expect(find.text('Finished Conversation?'), findsNothing);
+      expect(harness.capture.forceProcessingCalls, 1);
+      expect(harness.home.selectedIndex, HomeProvider.homeTab);
+      await tester.pump(const Duration(seconds: 1));
+    },
+  );
 
-  testWidgets('with nothing heard, Finish saves nothing and stays on current Home tab', (tester) async {
-    final harness = await _pumpCapturingPage(tester, heard: false);
-    harness.home.setIndex(HomeProvider.tasksTab);
+  testWidgets(
+    'with nothing heard, Finish saves nothing and stays on current Home tab',
+    (tester) async {
+      final harness = await _pumpCapturingPage(tester, heard: false);
+      harness.home.setIndex(HomeProvider.tasksTab);
 
-    await _stopFromPage(tester, harness.capture);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+      await _stopFromPage(tester, harness.capture);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
-    expect(harness.capture.forceProcessingCalls, 0, reason: 'no empty Processing row');
-    expect(harness.home.selectedIndex, HomeProvider.tasksTab);
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.byType(LiveEpisodePage), findsNothing);
-  });
+      expect(
+        harness.capture.forceProcessingCalls,
+        0,
+        reason: 'no empty Processing row',
+      );
+      expect(harness.home.selectedIndex, HomeProvider.tasksTab);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(LiveEpisodePage), findsNothing);
+    },
+  );
 
-  testWidgets('switchHomeToConversationsTab returns to Home, where conversations live', (tester) async {
-    final home = HomeProvider()..setIndex(HomeProvider.tasksTab);
-    addTearDown(home.dispose);
-    await tester.pumpWidget(
-      ChangeNotifierProvider<HomeProvider>.value(
-        value: home,
-        child: MaterialApp(
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => switchHomeToConversationsTab(context),
-              child: const Text('go'),
+  testWidgets(
+    'switchHomeToConversationsTab returns to Home, where conversations live',
+    (tester) async {
+      final home = HomeProvider()..setIndex(HomeProvider.tasksTab);
+      addTearDown(home.dispose);
+      await tester.pumpWidget(
+        ChangeNotifierProvider<HomeProvider>.value(
+          value: home,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => switchHomeToConversationsTab(context),
+                child: const Text('go'),
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
 
-    await tester.tap(find.text('go'));
-    await tester.pump();
-    expect(home.selectedIndex, HomeProvider.homeTab);
-  });
+      await tester.tap(find.text('go'));
+      await tester.pump();
+      expect(home.selectedIndex, HomeProvider.homeTab);
+    },
+  );
 }
 
 Future<void> _stopFromPage(WidgetTester tester, CaptureProvider capture) async {
@@ -192,7 +213,10 @@ Future<void> _stopFromPage(WidgetTester tester, CaptureProvider capture) async {
   await tester.pump();
 }
 
-Future<_Harness> _pumpCapturingPage(WidgetTester tester, {bool heard = true}) async {
+Future<_Harness> _pumpCapturingPage(
+  WidgetTester tester, {
+  bool heard = true,
+}) async {
   tester.view.physicalSize = const Size(800, 1600);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
@@ -236,7 +260,9 @@ Future<_Harness> _pumpCapturingPage(WidgetTester tester, {bool heard = true}) as
               child: TextButton(
                 onPressed: () {
                   Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const LiveEpisodePage()),
+                    MaterialPageRoute<void>(
+                      builder: (_) => const LiveEpisodePage(),
+                    ),
                   );
                 },
                 child: const Text('open-capture'),

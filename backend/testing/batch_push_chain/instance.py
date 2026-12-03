@@ -11,21 +11,27 @@ Harness-only additions, none of them in the product's path:
 
 - ``tick``: the pause between serving passes when a test compresses time (the product clamps the setting
   to 10 s or more, so a shorter pause is set on the loop's own reference to it);
-- ``pace_seconds``: the scan pace of rule batch_scan_pace when a test compresses time (a constant in the
-  product, 300 s);
+- ``backoff_base``: the first step of the follow-up scan's per-process row backoff when a test compresses
+  time (a constant in the product, 60 s);
 - ``GET /harness/state`` and ``/harness/metrics`` for the driver;
 - faults, each switched by the presence of a file: ``newest_fail`` raises inside the newest-commits read,
   ``stall_followups`` keeps follow-ups this process started from running, ``pause_passes`` holds the next
-  serving pass (the HTTP route still answers); and ``wake_settle`` lengthens the wake's settle delay so
-  accepted wakes stay in memory.
+  serving pass (the HTTP route still answers), ``fail_first_close`` makes the closing step of each planned
+  upload fail the first time anything in the world tries it; and ``wake_settle`` lengthens the wake's
+  settle delay so accepted wakes stay in memory.
+
+The scan pace of a world (rule batch_scan_pace) is not set here: ``common.connect`` answers it as the
+rule's payload, the way the flag store would.
 
 Usage: python -m testing.batch_push_chain.instance <config.json>   (or forked by ``zygote``)
 """
 
 import asyncio
+from contextvars import ContextVar
 import json
 import logging
 import os
+from pathlib import Path
 import signal
 import sys
 import threading
@@ -38,7 +44,7 @@ import uvicorn
 from config import reliability_experiments
 from routers import batch_pipeline as routes
 from testing.batch_push_chain.common import PAYLOAD, connect, metrics_snapshot, write_json
-from utils.batch_pipeline import commit_wake, push_pace, serving as serving_module
+from utils.batch_pipeline import commit_wake, projection_followup, serving as serving_module
 from utils.batch_pipeline.leader import QUEUE_METRICS, SERVING_LEGACY_METRICS, SERVING_MAINTENANCE, LeaderLease
 from utils.batch_pipeline.projection import Projector
 from utils.batch_pipeline.projection_followup import ProjectionFollowups
@@ -101,6 +107,61 @@ def _stall_followups(config: dict) -> dict:
     return held
 
 
+def _fail_first_close(config: dict, projector) -> dict:
+    """While the fault file exists, the closing step of each planned upload fails once in this world.
+
+    Once per upload, not per process: the first caller creates a marker in the world's directory
+    (shared by its instances; ``stack.world`` clears it at the start of a run), so a second instance,
+    or the same one again, runs the real step. Old stock is left alone."""
+    faults = config.get('faults') or {}
+    counts = {'first_failures': {}, 'closed_by': {}}
+    if not _fault(config, 'fail_first_close'):
+        return counts
+
+    real = projector.complete_content
+    marks = Path(faults['fail_first_close']).parent / 'fail_first_close.d'
+    attempt_source = ContextVar('first_close_attempt_source', default='inline')
+    run_attempt = ProjectionFollowups.run_attempt
+    schedule = ProjectionFollowups.schedule
+    discovery_unit = faults.get('discover_first_close')
+
+    async def record_attempt(self, segment, *, track_backoff, source=None):
+        label = source or ('discovered' if track_backoff else 'targeted')
+        token = attempt_source.set(label)
+        try:
+            return await run_attempt(self, segment, track_backoff=track_backoff, source=source)
+        finally:
+            attempt_source.reset(token)
+
+    async def omit_one_hint(self, priority=(), *, tail=(), discover=True):
+        # Losing these in-process hints leaves the real discovery read to find
+        # the persisted receipt. The real retry timer is untouched.
+        priority = tuple(segment for segment in priority if segment != discovery_unit)
+        tail = tuple(segment for segment in tail if segment != discovery_unit)
+        return await schedule(self, priority, tail=tail, discover=discover)
+
+    ProjectionFollowups.run_attempt = record_attempt
+    ProjectionFollowups.schedule = omit_one_hint
+
+    def complete_content(segment_id, binding, **options):
+        if segment_id.startswith('u-') and _fault(config, 'fail_first_close'):
+            marks.mkdir(exist_ok=True)
+            try:
+                os.close(os.open(marks / segment_id, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            except FileExistsError:
+                pass
+            else:
+                counts['first_failures'][segment_id] = {'source': attempt_source.get(), 'at': time.time()}
+                raise ServiceUnavailable('injected: closing step')
+        result = real(segment_id, binding, **options)
+        if result is not None and segment_id.startswith('u-'):
+            counts['closed_by'].setdefault(segment_id, attempt_source.get())
+        return result
+
+    projector.complete_content = complete_content
+    return counts
+
+
 def build(config: dict):
     env = connect(config['world'])
     projector = Projector(env.store, lambda item, uri: PAYLOAD)
@@ -118,17 +179,18 @@ def build(config: dict):
     if config.get('tick'):
         tick = float(config['tick'])
         serving_module.serving_tick_seconds = lambda: tick
-    if config['world'].get('pace_seconds'):
-        # Compressed time: the product's one scan pace (300 s) has no setting, so it is set here.
-        push_pace.SCAN_PACE_SECONDS = float(config['world']['pace_seconds'])
     faults = config.get('faults') or {}
     if faults.get('wake_settle'):
         commit_wake.SETTLE_SECONDS = float(faults['wake_settle'])
+    if faults.get('backoff_base'):
+        # Compressed time: the follow-up scan's first backoff step (60 s) has no setting, so it is set here.
+        projection_followup.BACKOFF_BASE_SECONDS = float(faults['backoff_base'])
     return env, service, projector
 
 
-def state(service, projector, passes: dict, newest: dict, held: dict) -> dict:
+def state(service, projector, passes: dict, newest: dict, held: dict, closings: dict) -> dict:
     followups = projector.followups
+    retries = None if followups is None else followups.retries
     outcomes = {name: int(commit_wake.COMMIT_WAKE.labels(name)._value.get()) for name in commit_wake.OUTCOMES}
     coalescer = commit_wake._wakes
     return {
@@ -143,6 +205,11 @@ def state(service, projector, passes: dict, newest: dict, held: dict) -> dict:
         ),
         'followups_owed_by_walks': len(projector.chain_followups),
         'followups_stalled': len(held),
+        # A waiting row has an entry and, while it waits, a timer: count the rows once.
+        'closing_retries': 0 if retries is None else len(set(retries.rows) | set(retries.timers)),
+        'closings_failed': len(closings['first_failures']),
+        'first_close_failures': dict(closings['first_failures']),
+        'closed_by': dict(closings['closed_by']),
         'drain_requests': len(projector.drain_requests),
         'draining': len(projector.draining),
         'newest_read_failures': newest['failed'],
@@ -161,6 +228,7 @@ async def serve(config: dict) -> None:
     env, service, projector = build(config)
     newest = _inject_newest_failure(config, projector.assignment_discovery)
     held = _stall_followups(config)
+    closings = _fail_first_close(config, projector)
     passes = {'count': 0, 'errors': 0, 'seconds': 0.0, 'running': False}
     reconcile = service.reconcile_async
 
@@ -189,11 +257,11 @@ async def serve(config: dict) -> None:
 
     @app.get('/harness/state')
     async def harness_state():
-        return state(service, projector, passes, newest, held)
+        return state(service, projector, passes, newest, held, closings)
 
     @app.get('/harness/metrics')
     async def harness_metrics():
-        return metrics_snapshot({'state': state(service, projector, passes, newest, held)})
+        return metrics_snapshot({'state': state(service, projector, passes, newest, held, closings)})
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -220,7 +288,7 @@ async def serve(config: dict) -> None:
     server.should_exit = True
     await asyncio.gather(serving, return_exceptions=True)
     await asyncio.sleep(0.1)
-    final = state(service, projector, passes, newest, held)
+    final = state(service, projector, passes, newest, held, closings)
     final['resolver_intact'] = env.resolver is reliability_experiments._resolver
     write_json(config['out'], metrics_snapshot({'state': final, 'name': config.get('name')}))
 

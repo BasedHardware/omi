@@ -11,6 +11,7 @@ import 'receipt_waiter.dart';
 import 'native_custody_diagnostics.dart';
 import 'ring_custody_diagnostics.dart';
 import 'recording_inventory.dart';
+import 'orphan_dry_run_report.dart';
 import 'live_wal_receipt.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -36,13 +37,14 @@ import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/wal_ring_position.dart';
 import 'wal_index_inventory.dart';
 import 'package:omi/utils/wal_index_worker.dart';
-
 import 'package:disk_space_2/disk_space_2.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/http/api/sync_job_cancel.dart';
+import 'package:omi/services/wals/server_cancel_pause.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -87,6 +89,7 @@ import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'capture_committed_custody.dart';
 part 'on_device_prepared_upload.dart';
@@ -99,8 +102,10 @@ part 'wal_account_purge.dart';
 part 'wal_discard.dart';
 part 'wal_orphan_recovery.dart';
 part 'wal_orphan_reclaim.dart';
+part 'wal_server_cancel.dart';
 part 'conversation_wal_snapshot.dart';
 part 'pendant_playback_copy.dart';
+part 'wal_phone_first_custody.dart';
 
 class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   MobileBatchUploadHold? mobileBatchUploadHold;
@@ -257,6 +262,27 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   // Snapshot the presence of the persisted hold at load, independently of
   // the mutable recovery label used to group and report uploads.
   final _journalRecoveredHolds = Expando<bool>();
+  final _reopenedWals = Expando<bool>();
+
+  String? _uploadProvenance(List<Wal> wals) {
+    final sources = wals.map((wal) {
+      if (wal.storage == WalStorage.sdcard ||
+          wal.storage == WalStorage.flashPage ||
+          wal.originalStorage == WalStorage.sdcard ||
+          wal.originalStorage == WalStorage.flashPage) {
+        return 'device_storage';
+      }
+      if (isMobileStandardBatchWal(wal)) return 'batch_journal';
+      if (wal.deviceType == DeviceType.omi || _isPendantWal(wal)) return 'safety_wal';
+      return null;
+    }).toSet();
+    if (sources.length != 1 || sources.single == null) return null;
+    final source = sources.single!;
+    final reopened = wals.where((wal) => _reopenedWals[wal] == true || wal.recoveredMobileBatchHold).length;
+    if (source == 'device_storage' || reopened == wals.length) return '${source}:recovery';
+    if (reopened == 0) return '${source}:fresh';
+    return '${source}:mixed';
+  }
 
   WalJournalRecovery _journalRecoveryForUpload(List<Wal> wals) {
     final recovered = _journalRecoveredHolds[wals.first] == true;
@@ -333,6 +359,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     final admitted = <Wal>[];
     final foreign = <Wal>[];
     for (final wal in loaded) {
+      _reopenedWals[wal] = true;
       if (wal.mobileBatchHold != null) _journalRecoveredHolds[wal] = true;
       wal.recoveredMobileBatchHold = MobileBatchUploadHold.indexedLabel(wal) != 'none';
       if (_walAdmittedAtLoad(wal)) {
@@ -430,6 +457,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   final DateTime Function()? _nowOverride;
   final Timer Function(Duration, void Function(Timer))? _periodicOverride;
   final Future<SyncJobFetch> Function(String jobId)? _jobStatusFetcherOverride;
+  final Future<SyncJobCancelResult> Function(String jobId)? _serverCancelOverride;
+  final WalServerCancelStore _serverCancelStore;
+  Completer<void>? _serverCancelBusy;
   final ReceiptWaitFetcher? _receiptWaitFetcherOverride;
   final Future<void> Function(List<Wal> wals)? _persistWalsOverride;
   final Future<bool> Function()? _deltaIndexAllowedOverride;
@@ -566,6 +596,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     DateTime Function()? now,
     Timer Function(Duration, void Function(Timer))? periodic,
     Future<SyncJobFetch> Function(String jobId)? jobStatusFetcher,
+    Future<SyncJobCancelResult> Function(String jobId)? serverCancel,
+    WalServerCancelStore? serverCancelStore,
     ReceiptWaitFetcher? receiptWaitFetcher,
     Future<void> Function(List<Wal> wals)? persistWals,
     Future<bool> Function()? deltaIndexAllowed,
@@ -596,6 +628,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _nowOverride = now,
         _periodicOverride = periodic,
         _jobStatusFetcherOverride = jobStatusFetcher,
+        _serverCancelOverride = serverCancel,
+        _serverCancelStore = serverCancelStore ?? PreferencesWalServerCancelStore(),
         _receiptWaitFetcherOverride = receiptWaitFetcher,
         _persistWalsOverride = persistWals,
         _deltaIndexAllowedOverride = deltaIndexAllowed,
@@ -2348,8 +2382,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     return removed;
   }
 
+  /// Deletes the recording. An uploaded, unprocessed one also cancels its server job (see
+  /// `wal_server_cancel.dart`); the result is that server's answer, null when none was needed.
   @override
-  Future deleteWal(Wal wal) async {
+  Future<SyncJobCancelResult?> deleteWal(Wal wal) async {
     final generation = _sessionGeneration;
     Wal? target;
     for (final candidate in _wals) {
@@ -2374,7 +2410,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         .singleOrNull;
     if (target == null) {
       _notifyUpdated(generation);
-      return;
+      return null;
     }
     // Re-checked here, at the moment of deletion: a caller's row can be stale
     // by the time its confirmation resolves, and audio that is mid-upload is
@@ -2382,12 +2418,19 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     if (target.isSyncing) {
       Logger.debug('deleteWal skipped ${target.id}: still uploading');
       _notifyUpdated(generation);
-      return;
+      return null;
     }
-    if (await _deleteWal(target, generation: generation)) {
-      await _saveWalsToFile(generation);
+    final serverJob = target.status == WalStatus.uploaded ? target.jobId : null;
+    if (serverJob == null || serverJob.isEmpty) {
+      if (await _deleteWal(target, generation: generation)) await _saveWalsToFile(generation);
+      _notifyUpdated(generation);
+      return null;
     }
+    final deleted = await _deleteWalWithServerCancel(target, serverJob, generation);
     _notifyUpdated(generation);
+    if (!deleted) return const SyncJobCancelResult(SyncJobCancelOutcome.retryLater);
+    final pass = await _drainServerCancels(generation, only: serverJob);
+    return pass.answered[serverJob] ?? const SyncJobCancelResult(SyncJobCancelOutcome.retryLater);
   }
 
   @override
@@ -2397,18 +2440,29 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   /// Returns unsynced WALs whose timerStart falls within [sessionStartSeconds, now].
   /// Used by the live capture screen to show inline audio safety indicators.
+  ///
+  /// The live screen reads this on every capture notify, inside a frame build; walking 14k+
+  /// WALs took ~8 ms there. The rows matching everything but the `now` bound are cached on the
+  /// list's identity and revision and on every WAL field change; the `now` bound is applied
+  /// to them on each call.
   List<Wal> getSessionUnsyncedWals(int sessionStartSeconds) {
     final now = _now().millisecondsSinceEpoch ~/ 1000;
-    return _wals
-        .where(
-          (w) =>
-              w.status == WalStatus.miss &&
-              w.storage == WalStorage.disk &&
-              w.timerStart >= sessionStartSeconds &&
-              w.timerStart <= now,
-        )
-        .toList();
+    final key = (_activeWals, _activeWals.revision, _indexInventory.changes, sessionStartSeconds);
+    if (_sessionUnsyncedKey != key) {
+      _sessionUnsyncedKey = key;
+      _sessionUnsyncedCandidates = [
+        for (final w in _activeWals)
+          if (w.status == WalStatus.miss && w.storage == WalStorage.disk && w.timerStart >= sessionStartSeconds) w
+      ];
+    }
+    return [
+      for (final w in _sessionUnsyncedCandidates)
+        if (w.timerStart <= now) w
+    ];
   }
+
+  Object? _sessionUnsyncedKey;
+  List<Wal> _sessionUnsyncedCandidates = const [];
 
   /// All disk WALs of the session window — synced ones included — so callers
   /// can render a pending/total backlog count that drains as uploads finish.
@@ -3232,6 +3286,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         Logger.debug("Files are empty");
         continue;
       }
+      if (await keepIfKnownOutOfMinutes(batchWals, generation)) continue;
 
       void reportUploadProgress() {
         if (!_isCurrent(generation)) return;
@@ -3285,6 +3340,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           sealedAtMs: pairedSeal ? oldest.sealedAtMs : null,
           recovered: oldest.recoveredMobileBatchHold,
           journalRecovery: journalRecovery,
+          provenance: _uploadProvenance(batchWals),
         );
         clearEndTagForUncommittedPrefix(batchWals.first, _wals);
         final result = await _uploadGate.upload(
@@ -3303,7 +3359,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _observeNativeUpload(batchWals);
         UploadTrace.instance.accepted(oldest.id);
         UploadHealth.instance.recordAccepted();
-        if (result.completed != null) {
+        if (result.keptOnDevice) {
+          // Phone-first: over this month's cloud minutes. The server kept nothing; the phone does.
+          await keepOnPhoneForAllowance(batchWals, generation);
+        } else if (result.completed != null) {
           // 200 fast-path: server processed synchronously and returned a result.
           final r = result.completed!;
           final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
@@ -3615,6 +3674,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       _notifyUpdated(generation);
       return resp;
     }
+    if (await keepIfKnownOutOfMinutes([walToSync], generation)) return resp;
 
     try {
       // Upload only — no poll-to-terminal. Reconciler resolves the job later.
@@ -3640,6 +3700,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         sealedAtMs: mobileBatch ? walToSync.sealedAtMs : null,
         recovered: walToSync.recoveredMobileBatchHold,
         journalRecovery: mobileBatch ? _journalRecoveryForUpload([walToSync]) : null,
+        provenance: _uploadProvenance([walToSync]),
       );
       clearEndTagForUncommittedPrefix(walToSync, _wals);
       final result = await _uploadGate.upload(
@@ -3660,7 +3721,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       mobileBatchUploadHold?.forget(walToSync);
 
       _observeNativeUpload([walToSync]);
-      if (result.completed != null) {
+      if (result.keptOnDevice) {
+        walToSync.holdForUser = false;
+        await keepOnPhoneForAllowance([walToSync], generation);
+      } else if (result.completed != null) {
         walToSync.holdForUser = false;
         final r = result.completed!;
         resp.newConversationIds.addAll(r.newConversationIds.where((id) => !resp.newConversationIds.contains(id)));

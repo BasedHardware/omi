@@ -2,13 +2,26 @@
 
 import os
 
+from utils.staging_fence import is_staging
+
+STAGING_SYNC_SERVICE = 'backend-sync-staging'
+
+
+def is_staging_sync_service() -> bool:
+    return os.environ.get('K_SERVICE') == STAGING_SYNC_SERVICE and is_staging()
+
 
 def opted_in() -> bool:
-    return os.environ.get('K_SERVICE') == 'backend-sync' and os.environ.get('OMI_BACKEND_SYNC_WORKERS') == '2'
+    return os.environ.get('OMI_BACKEND_SYNC_WORKERS') == '2' and staging_telemetry_enabled()
 
 
 def worker_directory() -> str | None:
     return os.environ.get('OMI_SYNC_WORKER_DIRECTORY') if opted_in() else None
+
+
+def staging_telemetry_enabled() -> bool:
+    """Sample the local ``syncing/`` tree on both worker shapes of backend-sync and its isolated staging service."""
+    return os.environ.get('K_SERVICE') == 'backend-sync' or is_staging_sync_service()
 
 
 def worker_budget(total: int) -> int:

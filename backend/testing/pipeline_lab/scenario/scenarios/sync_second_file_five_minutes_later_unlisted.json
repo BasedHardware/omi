@@ -1,0 +1,126 @@
+{
+  "name": "sync_second_file_five_minutes_later_unlisted",
+  "description": "Same timeline as sync_second_file_five_minutes_later for an owner off CONVERSATIONS_V3_SETTLE_OLDER_OWNERS: nothing is held, F1 is published on arrival, and F2, landing on F1's recording 5 min 4 s later, becomes a conversation of its own, as on main.",
+  "env": {
+    "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": ""
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "L",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        2402,
+        2492
+      ],
+      "sealed_at": 2492,
+      "transcript_at": 2519,
+      "speech": [
+        {
+          "fill": [
+            2403,
+            2491
+          ],
+          "every": 4,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F1",
+      "origin": "O",
+      "audio": [
+        0,
+        120
+      ],
+      "arrives_at": 2712,
+      "speech": [
+        {
+          "fill": [
+            1,
+            119
+          ],
+          "every": 4,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2",
+      "origin": "O",
+      "audio": [
+        121,
+        240
+      ],
+      "arrives_at": 3016,
+      "speech": [
+        {
+          "fill": [
+            122,
+            239
+          ],
+          "every": 4,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ],
+      "appends_to": "F1"
+    }
+  ],
+  "expect": [
+    {
+      "at": 2800,
+      "label": "first_file_published_on_arrival",
+      "conversation_of": "F1",
+      "recordings": [
+        "F1"
+      ],
+      "lines": 30,
+      "holders": 1
+    },
+    {
+      "label": "second_file_is_a_second_conversation",
+      "conversation_of": "F1",
+      "holders": 2
+    },
+    {
+      "label": "newer_talk_apart",
+      "conversation_of": "L",
+      "recordings": [
+        "L"
+      ],
+      "visible": true,
+      "holders": 1
+    }
+  ],
+  "budget": {
+    "reads": 494,
+    "writes": 133,
+    "deletes": 3,
+    "noop_writes": 13,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 18
+    },
+    "note": "Measured 2026-12-01 with F2 appended to F1's recording (449 reads, 121 writes, 3 deletes, 11 no-op, 0 STT, 16 LLM; caps about +10%)."
+  }
+}

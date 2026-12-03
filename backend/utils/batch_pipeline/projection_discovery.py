@@ -30,11 +30,17 @@ class ProjectionDiscovery:
         self.on_page = on_page
         self.outbox_coverage = outbox_coverage
         self.after = None
+        # A random phase can interrupt the chronological scan without discarding its progress.
+        self.head_after = None
+        self.head_pass = False
         # Assignment discovery opts in to a second, stateless read of the newest commits.
         # It shares each page with the main cursor, so the page holds no more rows.
         self.recent = recent
         # segment -> time offered by the recent read; one offer per row per process.
         self.offered: dict[str, float] = {}
+        # Rows of the last page that the newest-commits read offered (the rest came from the main
+        # cursor). Observation only: the sweep labels what it writes with the read that found it.
+        self.newest_rows: frozenset[str] = frozenset()
         self.random = random.random
         self.pass_started = time.time()
         # None keeps the store's default drain states and its exact legacy call.
@@ -61,9 +67,12 @@ class ProjectionDiscovery:
         clock_mode = 'followup' if followup_due_before is not None else 'finish' if due_before is not None else None
         due_mode = clock_mode is not None
         cutoff = followup_due_before if followup_due_before is not None else due_before
+        # Whatever this call returns, no row of an earlier page is still "found by the newest read".
+        self.newest_rows = frozenset()
         if clock_mode != self.clock_mode:
             # A cursor from one ordering is meaningless in the other.
             self.clock_mode, self.due_mode, self.after, self.seeded = clock_mode, due_mode, None, False
+            self.head_after, self.head_pass = None, False
         scope: dict[str, Any] = {} if self.states is None else {'states': self.states}
         if due_mode:
             scope['followup_due_before' if clock_mode == 'followup' else 'due_before'] = cutoff
@@ -72,6 +81,7 @@ class ProjectionDiscovery:
         if not projection_pagination_enabled():
             self.after = None
             self.seeded = True
+            self.head_after, self.head_pass = None, False
             if scope:
                 return self.read_page(limit=limit, after=None, snapshots=snapshots, **scope)[0]
             options = {} if snapshots is None else {'snapshots': snapshots}
@@ -87,12 +97,22 @@ class ProjectionDiscovery:
                 # cursor. Once that filter is unavailable, restart at the head
                 # so legacy discovery does not wait for a complete wrap.
                 self.after, self.seeded, self.pass_started = None, True, time.time()
+                self.head_after = None
             if covered:
                 scope['include_outbox'] = True
         striped = projection_striping_enabled()
+        recent_on = self.recent and not due_mode and projection_recent_discovery_seconds() > 0
+        retain_head = recent_on and striped
+        if not retain_head:
+            self.head_after, self.head_pass = None, False
         after = self.after
         seeding = not self.seeded and after is None and striped
-        if seeding:
+        head_pass = self.head_pass
+        if after is None:
+            head_pass = retain_head and (not seeding or self.stripe == 0)
+        if head_pass and after is None and self.head_after is not None:
+            after = self.head_after
+        elif seeding:
             _, head, _ = self.read_page(limit=1, after=None, **scope)
             if head is not None:
                 oldest = float(head[0])
@@ -102,13 +122,12 @@ class ProjectionDiscovery:
                     ceiling = min(ceiling, time.time())
                 offset = oldest + max(0.0, ceiling - oldest) * self.stripe / PROJECTION_DISCOVERY_STRIPES
                 after = (offset,) if due_mode else (offset, '')
-        recent_on = self.recent and not due_mode and projection_recent_discovery_seconds() > 0
-        if recent_on and striped and self.seeded and time.time() - self.pass_started > MAIN_PASS_SECONDS:
+        if retain_head and self.seeded and time.time() - self.pass_started > MAIN_PASS_SECONDS:
             # The main cursor has not reached the newest row for a whole pass period: rows
             # arrive as fast as it reads. Rows before every process's start point would
             # then wait for a wrap that never comes, so start again at a new random point.
-            # One restart in eight begins at the oldest row: a random point almost never
-            # lands on the head of the log, so without this its first rows could stay unread.
+            # One restart in eight selects the chronological scan. Resume its cursor so an
+            # old prefix that fills the entire pass cannot hide the rest of the log.
             # The others use a continuous point, not one of the 4096 buckets.
             head = self.random() < MAIN_RESTART_HEAD_SHARE
             self.stripe = 0 if head else self.random() * PROJECTION_DISCOVERY_STRIPES
@@ -126,12 +145,20 @@ class ProjectionDiscovery:
         segments, after, read = self.read_page(limit=limit, after=after, snapshots=snapshots, **scope)
         if not read and seeding:
             # Sparse/short collections or clock skew: do not waste a sweep tick.
-            segments, after, _ = self.read_page(limit=limit, after=None, snapshots=snapshots, **scope)
+            # An empty random phase falls back to the saved chronological pass. An
+            # empty chronological page reached the end and can start a fresh pass.
+            fallback = self.head_after if retain_head and not head_pass else None
+            segments, after, _ = self.read_page(limit=limit, after=fallback, snapshots=snapshots, **scope)
+            head_pass = retain_head
         # Commit the hint only after a successful query. Errors retry this page.
         self.after = after
+        self.head_pass = head_pass
+        if head_pass:
+            self.head_after = after
         self.seeded = True
         if after is None or seeding:
             self.pass_started = time.time()
+        self.newest_rows = frozenset(newest)
         if newest:
             now = time.time()
             for segment in newest:
@@ -165,6 +192,7 @@ class ProjectionDiscovery:
         now = time.time()
         for segment in rows:
             self.offered[segment] = now
+        self.newest_rows = frozenset(rows)
         return rows
 
     def observe(self, rows: list[str], scope: dict) -> None:
