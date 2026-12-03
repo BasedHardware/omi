@@ -48,8 +48,8 @@ func compareObservationsForRun(python, goRun *observation, pythonTokens, goToken
 		if python.Derived != nil && goRun.Derived != nil {
 			reviewClearedSummarySeenBy(preWipe, pythonFinalization, goFinalization, python.Derived, goRun.Derived)
 		}
-		validateTimestampEvidence(&preWipe, "python", pythonFinalization)
-		validateTimestampEvidence(&preWipe, "go", goFinalization)
+		validateActiveTimestampEvidence(&preWipe, "python", pythonFinalization)
+		validateActiveTimestampEvidence(&preWipe, "go", goFinalization)
 		validateHomeTokenEvidence(&preWipe, "python", pythonFinalization, pyPreTokens)
 		validateHomeTokenEvidence(&preWipe, "go", goFinalization, goPreTokens)
 		validateBinding(&preWipe, "/python", pythonFinalization, false)
@@ -60,8 +60,8 @@ func compareObservationsForRun(python, goRun *observation, pythonTokens, goToken
 			diffs = append(diffs, diff)
 		}
 	}
-	validateTimestampEvidence(&diffs, "python", python)
-	validateTimestampEvidence(&diffs, "go", goRun)
+	validateActiveTimestampEvidence(&diffs, "python", python)
+	validateActiveTimestampEvidence(&diffs, "go", goRun)
 	validateBatchPrivacyEvidence(&diffs, "python", pythonFinalization)
 	validateBatchPrivacyEvidence(&diffs, "go", goFinalization)
 	validateBatchPrivacyPair(&diffs, pythonFinalization, goFinalization)
@@ -74,8 +74,9 @@ func compareObservationsForRun(python, goRun *observation, pythonTokens, goToken
 }
 
 func compareDocuments(diffs *[]difference, python, goRun *observation) {
-	compareValue(diffs, "/conversation", python.Document, goConversation(goRun))
-	compareDerivedDocuments(diffs, python, goRun)
+	pyView, goView := withoutRetiredEpisodes(python), withoutRetiredEpisodes(goRun)
+	compareValue(diffs, "/conversation", pyView.Document, goConversation(&goView))
+	compareDerivedDocuments(diffs, &pyView, &goView)
 }
 
 func applyComparisonRules(diffs []difference, python, goRun *observation, pythonTokens, goTokens map[string]int) {

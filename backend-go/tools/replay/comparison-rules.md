@@ -17,8 +17,6 @@ malformed compression, or different plaintext leaves the row unexplained.
 | `conversation.transcript_segments` | Decrypt both sides and inflate the marked payload. Compare `text`, `start`, `end`, `speaker`, and `is_user`; absent `speaker` uses the model default `SPEAKER_00`. Normalize matching explicit and implicit model defaults, including derived `speaker_id` and `speaker_identity_status`. Compare non-default stored fields from either side. The value-free `$bytes` wrapper is decoded before comparison, and an already-decoded Go segment list is compared as plaintext. |
 | `conversation.user_corrections` | Require a true compression marker and storage consistent with each side's protection level; decrypt/inflate both blobs and compare correction lists. |
 | `conversation.home_display` | Decrypt both envelopes and compare card content. |
-| `episodes/{id}.content` | Decrypt both envelopes and compare episode content. |
-| `episodes/{id}.home_display` | Decrypt both envelopes and compare card content. |
 
 ## Profile refresh clocks
 
@@ -79,7 +77,6 @@ from the side’s seed snapshot compares literally. Clock allowances require a w
 | --- | --- |
 | Conversation `updated_at`, `notes_written_at`, `terminal_family_at`, `title_changed_at` | Firestore timestamp; own replay window. |
 | Conversation `summary_completed_at` | Numeric Unix seconds; own replay window. |
-| `episodes/{id}.compose_deferred_at`, `created_at`, `title_changed_at` | Firestore timestamp; `created_at` alone permits up to 5 seconds after finish for the scheduled episode write. |
 | `goals/{id}.updated_at` | Firestore timestamp; own replay window. |
 | `goals/{id}/goal_history/{day}.recorded_at` | Firestore timestamp; `date` and document day must match the timestamp's UTC day. |
 | `llm_usage/{day}.last_updated` | Firestore timestamp; bucket day must match the timestamp's UTC day. |
@@ -89,12 +86,10 @@ from the side’s seed snapshot compares literally. Clock allowances require a w
 | `memory_items/{id}.captured_at`, `.updated_at`, `.valid_from` | Firestore timestamp; own replay window. |
 | `memory_items/{id}.expires_at` | Exact 48-hour source TTL from that side's own `captured_at`, with zero tolerance, and after the item's write. When both sides satisfy their own TTL, differences in absolute expiry timestamps receive `by_design:replay_clock`. |
 | `memory_source_replacements/{id}.committed_at`, `.control_state.updated_at` | Firestore timestamp; own replay window. |
-| `episode_links/{id}.updated_at` | Firestore timestamp; up to 5 seconds after finish for the scheduled link write. |
-| `episode_segment_receipts/{id}.updated_at`, `conversations/{id}/analytics_markers/{marker}.created_at` | Firestore timestamp; own replay window. |
+| `conversations/{id}/analytics_markers/{marker}.created_at` | Firestore timestamp; own replay window. |
 
 Malformed, missing, or out-of-window values add `invalid_clock` evidence and cannot justify a
-timestamp difference. The five-second allowance is limited to episode creation and episode-link
-writes; it is not applied to conversation or memory clocks.
+timestamp difference. The five-second allowance applies to scheduled hourly usage writes.
 
 The paired ordinary-sync diagnostic pins only hourly bucket selection to the invocation's UTC day
 at 12:30, shared by both sides. Stored write timestamps remain real and are checked against their
@@ -139,6 +134,44 @@ a present Go conversation without a resolver result produce a pre-wipe
 `missing_in_go` difference. Captured resolver results and speaker envelopes must
 pass their own witness checks. Post-erase documents and effects are compared as usual.
 
+## Stock comparison rules for the serving handback
+
+R-20261203-08 requires a pinned 42-case cost replay with no normal-path
+overage and a saved M5 stock comparison with zero unexplained differences
+before requesting panel or Luna review. Publisher checks run for every bundle.
+
+- **Go-written bookkeeping.** Qualify an exact document field only after a
+  reader search on Python main and a passing rollback test for that document
+  type. The test must write the Go document, hand it back to Python, and
+  compare the Python serving result with its Python-written control. At main
+  `9eddb8a95ff270c5a0ce8c9b7a34127ae7772705`, run
+  `git grep -n -E 'claim_attempts|attempt_count|lease_epoch|finalization_job_id|go_finalization_custody|CUSTODY_FIELD' <sha> -- backend`.
+  Outbox claim decoding and retry increment read `claim_attempts`
+  (`database/outbox_firestore.py`). Finalization jobs read attempt counters,
+  epochs and job bindings (`database/conversation_finalization_jobs.py`).
+  Batch summary debt reads the job binding (`database/batch_summary_debt.py`).
+  The serving successor also reads custody through `CUSTODY_FIELD` in
+  `models/finalization_owner.py`. Keep these differences visible. Per-phase
+  observer counts are Go transaction diagnostics. They provide no evidence
+  for suppressing similarly named stored fields. Existing named timestamp
+  rules continue to check their own replay windows. A window alone authorizes
+  no additional write timestamp.
+- **Python bookkeeping replaced by Go.** A recorded disposition must cover
+  the class and the document type must pass the same rollback guard.
+  `summary_processing_owner` participates in Python summary lease and donor
+  checks (`database/summary_processing.py` and `database/smart_merge.py`).
+  The recorded folded custody disposition depended on verified terminal
+  ownership. Keep this field visible pending a rollback guard and an executable
+  predicate covering that disposition.
+- **Retired Episodes engine.** The deletion in #26698 and #26679 removes
+  legacy conversation `episode_id`, user `episodes` and
+  `episode_segment_receipts` documents, and the legacy attach and membership
+  payload in `episode_links`, including the version-only `recorded_timeline`
+  fence written by the retired Episode transaction. Apply the projection on each side at final and
+  pre-erasure comparison. Preserve Home control, dirty receipts, unknown
+  fields, and the live pipeline ledger clocks. Raw capture data still feeds
+  erasure and Home evidence checks.
+
 ## R7 custody evidence index
 
 The custody ruling for serving head `81fbdab3efeb813430f48b3b3e6c85875cb5c182`
@@ -146,8 +179,7 @@ and frozen Python `b6f42614d538a82016f16ced72c73bc0aef81100` applies to the
 152 row IDs in the saved M5 ledger, 76 per run. Each run has 70 rows for
 completed folded bindings and their Python owner fields, five Python owner
 value differences on BYOK refusals, and one Go unreadable-ciphertext dead
-letter. Reconcile by row ID for these captures. Other custody differences
-remain open. [Platform ruling](https://multica.ai/issues/SCA-6041#comment-01a23b09-66a3-7bc8-adbf-846ca3c36c7e) ·
+letter. This is historical ruling evidence. Stock scoring requires the class predicate and rollback guard above. [Platform ruling](https://multica.ai/issues/SCA-6041#comment-01a23b09-66a3-7bc8-adbf-846ca3c36c7e) ·
 [Row ledger and coverage](https://multica.ai/issues/SCA-6042#comment-01a23afe-1d56-77b4-a9da-b714b25174a8).
 
 The focused Go emulator tests ran on the serving head:

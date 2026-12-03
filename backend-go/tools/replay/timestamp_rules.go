@@ -25,15 +25,11 @@ type timestampRule struct {
 }
 
 var approvedTimestampRules = []timestampRule{
-	{collection: "episodes", document: "*", field: "compose_deferred_at", kind: firestoreTimestamp},
-	{collection: "episodes", document: "*", field: "created_at", kind: firestoreTimestamp, grace: postFinishWriteGrace},
-	{collection: "episodes", document: "*", field: "title_changed_at", kind: firestoreTimestamp},
 	{collection: "goals", document: "*", field: "updated_at", kind: firestoreTimestamp},
 	{collection: "goals", document: "*/goal_history/*", field: "recorded_at", kind: firestoreTimestamp},
 	{collection: "llm_usage", document: "*", field: "last_updated", kind: firestoreTimestamp},
 	{collection: "memory_state", document: "apply_control", field: "updated_at", kind: firestoreTimestamp},
 	{collection: "memory_state", document: "head", field: "updated_at", kind: firestoreTimestamp},
-	{collection: "episode_links", document: "*", field: "updated_at", kind: firestoreTimestamp, grace: postFinishWriteGrace},
 	{collection: "memory_outbox", document: "*", field: "available_at", kind: firestoreTimestamp},
 	{collection: "memory_commits", document: "*", field: "updated_at", kind: firestoreTimestamp},
 	{collection: "memory_operations", document: "*", field: "created_at", kind: firestoreTimestamp},
@@ -43,7 +39,6 @@ var approvedTimestampRules = []timestampRule{
 	{collection: "memory_items", document: "*", field: "valid_from", kind: firestoreTimestamp},
 	{collection: "memory_source_replacements", document: "*", field: "committed_at", kind: firestoreTimestamp},
 	{collection: "memory_source_replacements", document: "*", field: "control_state/updated_at", kind: firestoreTimestamp},
-	{collection: "episode_segment_receipts", document: "*", field: "updated_at", kind: firestoreTimestamp},
 	{collection: "conversations", document: "*/analytics_markers/*", field: "created_at", kind: firestoreTimestamp},
 	{collection: "hourly_usage", document: "*", field: "last_updated", kind: firestoreTimestamp, grace: postFinishWriteGrace},
 }
