@@ -165,6 +165,14 @@ env:
     value: "true"
   - name: CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED
     value: "off"
+  - name: LIVE_PRIVACY_LEASE
+    value: "shadow"
+  - name: LIVE_PRIVACY_LEASE_SERVE_PERCENT
+    value: "0"
+  - name: LIVE_PRIVACY_LEASE_TOMBSTONES
+    value: "false"
+  - name: DELETION_MARKER_FOUND_CACHE
+    value: "false"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE

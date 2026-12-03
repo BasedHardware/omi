@@ -44,6 +44,7 @@ from config.batch_pipeline_vendor_failover import (
     held_redrive_seconds,
     min_speech_seconds,
 )
+from database import batch_privacy_cert
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -989,6 +990,9 @@ class ProviderSttStage:
             return RecoveryFailure(failure['stage'], failure['reason'])
         if plan.skip_vendor or not plan.inspected[2]:
             return silence_payload(plan.inspected[1])
+        # SCA-3508 (c'): privacy check before the vendor call; a refusal raises BatchPrivacyBlocked. Inside the
+        # scope each vendor request rechecks once the permit is 5 s old; the drain count holds until it ends.
+        permit = batch_privacy_cert.precall_for_item(self.protocol.store, plan.item)
         from utils.stt.allowance_session import Operation, current
 
         scope = Operation(
@@ -1000,12 +1004,15 @@ class ProviderSttStage:
         )
         scope_token = current.set(scope)
         try:
-            return self.stt(plan.item, plan.route.language, plan.inspected, service=plan.service)
+            with permit:
+                return self.stt(plan.item, plan.route.language, plan.inspected, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:
             return error
-        except Exception:
+        except Exception as error:
+            if error is permit.denied:
+                raise  # authority could not be verified at dispatch: as at the pre-call
             return RecoveryFailure('provider', 'operation_failed')
         finally:
             scope.closed = True
@@ -1020,6 +1027,10 @@ class ProviderSttStage:
             or not plan.inspected[2]
         ):
             return self._call_sync(plan)
+        from utils.executors import db_executor, run_blocking
+
+        # Off the event loop; each vendor request rechecks once the permit is 5 s old.
+        permit = await run_blocking(db_executor, batch_privacy_cert.precall_for_item, self.protocol.store, plan.item)
         from utils.stt.allowance_session import Operation, current
 
         scope = Operation(
@@ -1031,12 +1042,17 @@ class ProviderSttStage:
         )
         scope_token = current.set(scope)
         try:
-            return await self.stt_async(plan.item, plan.route.language, plan.inspected, service=plan.service)
+            # The vendor call runs on this event loop (no executor thread), so the
+            # permit's drain count ends only when the call itself has ended.
+            with permit:
+                return await self.stt_async(plan.item, plan.route.language, plan.inspected, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:
             return error
-        except Exception:
+        except Exception as error:
+            if error is permit.denied:
+                raise  # authority could not be verified at dispatch: as at the pre-call
             return RecoveryFailure('provider', 'operation_failed')
         finally:
             scope.closed = True
