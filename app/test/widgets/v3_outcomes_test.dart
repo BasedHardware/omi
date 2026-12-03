@@ -465,10 +465,16 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a step past its deadline says it is taking longer, never failed', (tester) async {
-      await pumpRow(tester, _decoded('transcribing'));
-      expect(find.text('Taking longer than usual'), findsOneWidget);
-      expect(find.text('Transcribing…'), findsNothing);
+    testWidgets('a long-running step on Home still says its step, never a warning', (tester) async {
+      // A rewrite that begins an hour after the conversation ended (late batch audio) is not late.
+      final hourAgo = {'finished_at': DateTime.now().toUtc().subtract(const Duration(hours: 1)).toIso8601String()};
+      await pumpRow(tester, _decoded('transcribing', extra: hourAgo));
+      expect(find.text('Transcribing…'), findsOneWidget);
+      expect(find.text('Taking longer than usual'), findsNothing);
+      await pumpRow(tester, _decoded('writing', extra: hourAgo));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Writing summary…'), findsOneWidget);
+      expect(find.text('Taking longer than usual'), findsNothing);
       expect(find.textContaining('Failed'), findsNothing);
       expect(find.byType(OmiButton), findsNothing);
       await tester.pumpWidget(const SizedBox());

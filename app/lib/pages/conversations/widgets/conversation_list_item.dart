@@ -21,7 +21,7 @@ import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
 import 'package:omi/pages/conversations/conversation_actions.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:clock/clock.dart';
-import 'package:omi/pages/conversations/home/home_model.dart' show conversationStepOverdue, homeTileState;
+import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
@@ -776,13 +776,9 @@ class _ConversationListItemState extends State<ConversationListItem> {
             }
             return line(context, _getConversationDuration(context));
           }),
-      // Past its deadline a step stops claiming all is well (HomeDeadlines).
-      ConversationTileState.transcribing ||
-      ConversationTileState.writing when conversationStepOverdue(widget.conversation, clock.now()) =>
-        Text(l10n.homeTakingLonger,
-            key: const ValueKey('conversation_row_status_overdue'),
-            style: style.copyWith(color: OmiColors.warning),
-            maxLines: 1),
+      // Home never warns about a step that is still running: a slow step has nothing for the reader
+      // to do, and a rewrite of a conversation that already has notes is not late (David, 2026-12-02).
+      // A step that fails leaves Home for Activity, with Try Again.
       ConversationTileState.transcribing => Text(l10n.homeStepTranscribing,
           key: const ValueKey('conversation_row_status_transcribing'), style: style, maxLines: 1),
       ConversationTileState.writing => Text(l10n.writingSummaryStatus,

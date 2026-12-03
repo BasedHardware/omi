@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 
-import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/local_recording.dart';
-import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
@@ -44,8 +42,6 @@ class _RecordingListItemState extends State<RecordingListItem> {
       case LocalRecordingState.uploading:
         return (null, l.syncStatusBackingUp);
       case LocalRecordingState.processing:
-        // Past its deadline the row stops claiming all is well.
-        if (savedProcessingOverdue(recording, clock.now())) return (OmiColors.warning, l.homeTakingLonger);
         return (null, l.syncStatusUploaded);
       case LocalRecordingState.failed:
         return (OmiColors.danger, l.failedStatus);

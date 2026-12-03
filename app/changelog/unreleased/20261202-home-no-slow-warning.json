@@ -1,0 +1,1 @@
+{"change": "Home no longer marks conversations as \"Taking longer than usual\" while they are still being transcribed or summarized, including when late audio updates a conversation that already has notes"}

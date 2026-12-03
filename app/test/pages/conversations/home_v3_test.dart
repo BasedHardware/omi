@@ -3145,7 +3145,7 @@ void main() {
         await withClock(Clock.fixed(_now), () async {
           final home = await pumpGallery(tester, brightness);
           expect(_rowIds(tester).first, 'live-1', reason: 'the live row leads Today');
-          expect(find.text('Taking longer than usual'), findsOneWidget);
+          expect(find.text('Taking longer than usual'), findsNothing, reason: 'Home never warns about a running step');
           expect(find.text('2 recordings waiting'), findsOneWidget);
           // Anything that needs the reader is in Activity (SCA-5226).
           expect(find.text('Vendor call'), findsNothing);

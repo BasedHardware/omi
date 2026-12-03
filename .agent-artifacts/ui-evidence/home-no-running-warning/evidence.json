@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-every-row-dark.png",
+      "platform": "mobile-ios",
+      "description": "Every Home row kind after the change: the step that ran past 15 minutes (Budget walkthrough) and the saved recording still say Transcribing / Uploaded, with no amber warning",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
