@@ -107,6 +107,32 @@ class BudgetTests(unittest.TestCase):
         data["jobs"]["dispatcher.yml/call"] = call
         self.assertEqual(totals(data)[0], expected)
 
+    def test_dispatcher_sample_and_critical_path_include_called_jobs(self):
+        self.path.write_text(WORKFLOW.replace("pull_request:", "workflow_call:").replace("    branches: main\n", ""))
+        dispatcher = self.path.parent / "dispatcher.yml"
+        dispatcher.write_text("""name: Dispatcher
+on: pull_request
+jobs:
+  route:
+    runs-on: ubuntu-slim
+    steps: []
+  call:
+    name: Priority
+    needs: route
+    uses: BasedHardware/omi/.github/workflows/fixture.yml@main
+  gate:
+    runs-on: ubuntu-slim
+    needs: call
+    steps: []
+""")
+        runs, jobs = self.root / "runs", self.root / "jobs"
+        runs.write_text("1\tDispatcher\n2\tDispatcher\n")
+        jobs.write_text("".join(f"{run}\tPriority / test\tsuccess\t2026-01-01T00:00:00Z\t2026-01-01T00:04:00Z\n"
+                                for run in (1, 2)))
+        data = refresh(self.root, (runs, jobs), reseed=True)
+        self.assertEqual(data["jobs"]["fixture.yml/test"]["expected_runs_per_day"], 2)
+        self.assertEqual(totals(data)[1], 15)
+
     def test_refresh_preserves_human_fields(self):
         data = copy.deepcopy(self.base)
         data["jobs"]["fixture.yml/test"]["rationale"] = "Human reason"

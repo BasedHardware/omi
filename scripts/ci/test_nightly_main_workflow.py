@@ -25,15 +25,11 @@ def jobs(text):
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 
-# Only the PR dispatcher calls the protected mobile workflow for priority PRs.
-MOBILE_PR_RUNNER = (
-    "${{ github.event_name == 'pull_request' && !inputs.standard_runner "
-    "&& github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 "
-    "&& contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id) "
-    "&& 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
-)
+MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
 INTENTIONAL_BUDGET_CHANGES = {
+    ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
+    ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
     ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): MOBILE_PR_RUNNER,
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
@@ -135,6 +131,19 @@ class WorkflowTests(unittest.TestCase):
                     expected.add(path.name)
         self.assertEqual(set(self.calls.values()), expected)
 
+    def test_priority_author_policy_stays_aligned_and_candidate_has_read_only_access(self):
+        dispatcher = jobs((WORKFLOWS / "mobile-pr-checks.yml").read_text())
+        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
+        ui = jobs((WORKFLOWS / "ui-author-approval.yml").read_text())
+        policies = [re.findall(r"fromJSON\('\[([0-9,]+)\]'\)", job) for job in
+                    (dispatcher["route"], worker["admit"], ui["priority"])]
+        self.assertEqual(policies, [["20745917,43514161,9387252"]] * 3)
+        self.assertNotIn(": write", dispatcher["standard"])
+        self.assertIn("issues: read", dispatcher["standard"])
+        self.assertNotIn("issues: write", (WORKFLOWS / "mobile-app-checks.yml").read_text())
+        for name in ("changes", "mobile-release-eligibility"):
+            self.assertIn("needs.admit.outputs.priority", worker[name])
+
     def test_pr_schema_writers_stay_outside_the_offline_nightly_graph(self):
         self.assertTrue(PR_SCHEMA_WRITERS.isdisjoint(self.calls.values()))
         for filename in PR_SCHEMA_WRITERS:
@@ -164,6 +173,11 @@ class WorkflowTests(unittest.TestCase):
                     # event-specific. Only the reusable check job participates
                     # in the pinned nightly checkout contract.
                     checkout_scope = jobs(text)["check"]
+                if filename == "mobile-app-checks.yml":
+                    admit = jobs(text)["admit"]
+                    self.assertIn("github.event_name == 'pull_request'", admit)
+                    self.assertIn("ref: ${{ job.workflow_sha }}", admit)
+                    checkout_scope = checkout_scope.replace(admit, "")
                 self.assertEqual(len(re.findall(r"uses: actions/checkout@", checkout_scope)),
                                  checkout_scope.count("ref: ${{ inputs.nightly_main_sha || github.sha }}"))
                 # Scripts that read GITHUB_SHA see the workflow-file commit, not the checkout.

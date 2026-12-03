@@ -154,18 +154,45 @@ def observed(values: dict, workflow: str, display_name: str) -> list:
     return [item for (wf, name), group in values.items() if wf == workflow and pattern.match(name) for item in (group if isinstance(group, list) else [group])]
 
 
+def reusable_target(job: dict) -> str | None:
+    uses = job.get("reusable") or ""
+    for prefix in ("./.github/workflows/", "BasedHardware/omi/.github/workflows/"):
+        if uses.startswith(prefix):
+            return uses[len(prefix):].split("@", 1)[0]
+    return None
+
+
 def pr_workflows(data: dict) -> set[str]:
-    """Include local reusable workflows reached from a pull request dispatcher."""
     reached = {name for name, workflow in data["workflows"].items() if PR_EVENTS.intersection(workflow["triggers"])}
     pending = list(reached)
     while pending:
         caller = pending.pop()
         for key, job in data["jobs"].items():
-            target = (job.get("reusable") or "").removeprefix("./.github/workflows/")
+            target = reusable_target(job)
             if key.split("/", 1)[0] == caller and target in data["workflows"] and target not in reached:
                 reached.add(target)
                 pending.append(target)
     return reached
+
+
+def sample_names(data: dict) -> dict:
+    """Jobs API nests reusable jobs under the calling run and call-job display name."""
+    names = defaultdict(set)
+    jobs = defaultdict(list)
+    for key, job in data["jobs"].items():
+        jobs[key.split("/", 1)[0]].append((key, job))
+
+    def collect(root, workflow, prefix, ancestors):
+        for key, job in jobs[workflow]:
+            display = prefix + job["display_name"]
+            names[key].add((root, display))
+            child = reusable_target(job)
+            if child in data["workflows"] and child not in ancestors:
+                collect(root, child, display + " / ", ancestors | {child})
+
+    for filename, workflow in data["workflows"].items():
+        collect(workflow["name"], filename, "", {filename})
+    return names
 
 
 def refresh(root: Path, sample_paths: tuple[Path, Path] | None = None, reseed: bool = False) -> dict:
@@ -175,6 +202,7 @@ def refresh(root: Path, sample_paths: tuple[Path, Path] | None = None, reseed: b
     old_jobs = prior.get("jobs", {})
     old_workflows = prior.get("workflows", {})
     pr_names = pr_workflows(data)
+    aliases = sample_names(data) if sample_paths else {}
     counts, durations = sample(*sample_paths) if sample_paths else ({}, {})
     for name, wf in data["workflows"].items():
         wf["owner"] = old_workflows.get(name, {}).get("owner", "CI maintainers")
@@ -182,9 +210,8 @@ def refresh(root: Path, sample_paths: tuple[Path, Path] | None = None, reseed: b
     for key, job in data["jobs"].items():
         old = old_jobs.get(key, {})
         workflow = key.split("/", 1)[0]
-        wf_name = data["workflows"][workflow]["name"]
-        minutes = observed(durations, wf_name, job["display_name"])
-        executions = sum(observed(counts, wf_name, job["display_name"]))
+        minutes = [value for wf, name in aliases.get(key, ()) for value in observed(durations, wf, name)]
+        executions = sum(value for wf, name in aliases.get(key, ()) for value in observed(counts, wf, name))
         seeded = max(1, math.ceil(statistics.median(minutes) * 1.25)) if minutes else DEFAULT_BUDGET
         job["budget_p50_minutes"] = seeded if reseed else old.get("budget_p50_minutes", seeded)
         triggers = data["workflows"][workflow]["triggers"]
@@ -277,7 +304,13 @@ def totals(data: dict) -> tuple[dict, float]:
             needs = [needs]
         parents = [f"{workflow}/{need}" for need in needs if f"{workflow}/{need}" in data["jobs"]]
         parent = max((path_minutes(parent, visiting | {key}) for parent in parents), default=0)
-        signal[key] = parent + job["budget_p50_minutes"] * job["matrix_size"]
+        target = reusable_target(job)
+        if target in data["workflows"]:
+            duration = max((path_minutes(child, visiting | {key}) for child in data["jobs"]
+                            if child.split("/", 1)[0] == target), default=0)
+        else:
+            duration = job["budget_p50_minutes"]
+        signal[key] = parent + duration * job["matrix_size"]
         return signal[key]
 
     pr_keys = [key for key in data["jobs"] if key.split("/", 1)[0] in pr_names

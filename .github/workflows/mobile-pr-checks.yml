@@ -13,7 +13,7 @@ jobs:
   route:
     name: Select mobile workflow revision
     if: >-
-      github.repository_id == '776121034'
+      vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.repository_id == '776121034'
       && github.event.pull_request.head.repo.id == 776121034
       && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)
     runs-on: ubuntu-slim
@@ -68,7 +68,8 @@ jobs:
     uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main
     permissions:
       contents: read
-      # The callee declares issues: write only on its push/schedule reporter.
+      # GitHub validates the previous main worker's reporter permission during rollout.
+      # Its write job only runs on push/schedule. PR test jobs have read access.
       issues: write
 
   standard:
@@ -80,8 +81,7 @@ jobs:
       standard_runner: true
     permissions:
       contents: read
-      # The callee declares issues: write only on its push/schedule reporter.
-      issues: write
+      issues: read
 
   eligibility:
     name: Mobile Release Eligibility

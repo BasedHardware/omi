@@ -52,9 +52,50 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
+  admit:
+    name: Verify priority runner admission
+    # Only the main-pinned worker is permitted by the runner group. Validate
+    # its caller and every repository code directory used by Detect Changes
+    # before either short job can select the paid label.
+    if: >-
+      github.event_name == 'pull_request' && !inputs.standard_runner && inputs.nightly_main_sha == ''
+      && vars.OMI_PR_PRIORITY_DISABLED != 'true'
+      && github.workflow_ref == format('BasedHardware/omi/.github/workflows/mobile-pr-checks.yml@{0}', github.ref)
+      && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034
+      && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      priority: ${{ steps.verify.outputs.priority }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: .github/workflows
+      - name: Check immutable workflow and classifier revisions
+        id: verify
+        env:
+          WORKER_REF: ${{ job.workflow_ref }}
+          CANDIDATE: ${{ github.sha }}
+          CALLER: ${{ github.workflow_sha }}
+        run: |
+          set -eu
+          [[ "$WORKER_REF" == 'BasedHardware/omi/.github/workflows/mobile-app-checks.yml@refs/heads/main' ]] || exit 0
+          [[ "$CANDIDATE" == "$CALLER" ]] || exit 0
+          git fetch --no-tags --filter=blob:none --depth=1 origin "$CANDIDATE"
+          if git diff --quiet --no-renames HEAD "$CANDIDATE" -- .github/workflows/mobile-{pr,app}-checks.yml .github/actions .github/scripts scripts desktop/macos/scripts; then
+            echo 'priority=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Mobile CI definitions or classifier inputs differ from main. Using standard runners.'
+          fi
+
   changes:
     name: Detect Changes
-    runs-on: ${{ github.event_name == 'pull_request' && !inputs.standard_runner && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id) && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
+    needs: admit
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       diff_base: ${{ steps.changes.outputs.diff_base }}
@@ -1088,8 +1129,9 @@ jobs:
     name: Mobile Release Eligibility
     outputs:
       eligibility: ${{ steps.aggregate.outcome }}
-    runs-on: ${{ github.event_name == 'pull_request' && !inputs.standard_runner && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id) && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
     needs:
+      - admit
       - changes
       - generated-files
       - analyze-and-test
@@ -1211,15 +1253,10 @@ jobs:
     needs: [changes, analyze-and-test, journeys-hermetic, android-compile-smoke, android-unit-tests, android-emulator-checks, dart-tests-kiritimati, dart-tests-pago-pago]
     if: ${{ always() && inputs.nightly_main_sha == '' && (github.event_name == 'push' || github.event_name == 'schedule') }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
+    permissions: {}
     steps:
-      - name: Reconcile one issue per mobile suite
+      - name: Record suite outcomes for the main issue reporter
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DART: ${{ needs.analyze-and-test.result }}
           JOURNEYS: ${{ needs.journeys-hermetic.result }}
           ANDROID_COMPILE: ${{ needs.android-compile-smoke.result }}
@@ -1233,28 +1270,11 @@ jobs:
           ANDROID_EXPECTED: ${{ needs.changes.outputs.has_app_compile_smoke }}
           TIMEZONES_EXPECTED: ${{ needs.changes.outputs.has_app_dart }}
         run: |
-          set -euo pipefail
-          failed=0
-          for spec in "Dart Analyze & Tests:$DART:$DART_EXPECTED" "Seeded Journeys:$JOURNEYS:$JOURNEYS_EXPECTED" "Android Compile Smoke:$ANDROID_COMPILE:$ANDROID_EXPECTED" "Android JVM Unit Tests:$ANDROID_JVM:$ANDROID_EXPECTED" "Android Emulator Acceptance:$ANDROID_EMULATOR:$ANDROID_EXPECTED" "Dart Far Timezones (Pacific/Kiritimati):$TIMEZONES_KIRITIMATI:$TIMEZONES_EXPECTED" "Dart Far Timezones (Pacific/Pago_Pago):$TIMEZONES_PAGO_PAGO:$TIMEZONES_EXPECTED"; do
-            suite="${spec%%:*}"
-            rest="${spec#*:}"
-            result="${rest%%:*}"
-            expected="${rest#*:}"
-            [[ "$EVENT" == push && "$expected" != true && "$result" == skipped ]] && continue
-            title="CI post-merge failure: $suite"
-            issue_number="$(gh api --method GET "repos/$REPO/issues?state=open&per_page=100" --paginate --slurp | jq -r --arg title "$title" '[.[][] | select(.title == $title and .pull_request == null)][0].number // empty')"
-            if [[ "$result" == success ]]; then
-              if [[ -n "$issue_number" ]]; then
-                gh issue close "$issue_number" --repo "$REPO" --reason completed
-              fi
-              continue
-            fi
-            failed=1
-            printf 'The %s suite was %s on a main or nightly run.\n\nEvidence: %s\n' "$suite" "$result" "$RUN_URL" > /tmp/ci-suite-issue.md
-            if [[ -n "$issue_number" ]]; then
-              gh issue edit "$issue_number" --repo "$REPO" --body-file /tmp/ci-suite-issue.md
-            else
-              gh issue create --repo "$REPO" --title "$title" --body-file /tmp/ci-suite-issue.md
-            fi
-          done
-          exit "$failed"
+          jq -n '$ENV | with_entries(select(.key as $k | $ARGS.positional | index($k)))' \
+            --args DART JOURNEYS ANDROID_COMPILE ANDROID_JVM ANDROID_EMULATOR TIMEZONES_KIRITIMATI TIMEZONES_PAGO_PAGO EVENT DART_EXPECTED JOURNEYS_EXPECTED ANDROID_EXPECTED TIMEZONES_EXPECTED > "$RUNNER_TEMP/mobile-outcomes.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mobile-outcomes
+          overwrite: true
+          path: ${{ runner.temp }}/mobile-outcomes.json
+          retention-days: 7
