@@ -4739,6 +4739,11 @@
     "firmwareNewestSupportedForDevice": "El vostre dispositiu ja té la versió més recent de firmware compatible",
     "firmwareSyncRecordingsFirstTitle": "Primer sincronitzeu els enregistraments",
     "firmwareSyncRecordingsFirstMessage": "Alguns enregistraments encara són al vostre dispositiu. Deixeu que acabin de sincronitzar-se al telèfon i, després, inicieu l'actualització.",
+    "deleteFromServerTitle": "Vols eliminar-ho a tot arreu?",
+    "deleteFromServerMessage": "Aquesta gravació s'ha pujat però encara no s'ha transcrit. Eliminar-la també esborra permanentment la còpia als servidors d'Omi, de manera que mai no es transcriurà. Això no es pot desfer.",
+    "deletedRecordingAlreadyTranscribed": "Ja s'ha transcrit. Elimina'n la conversa per treure-la.",
+    "deletedRecordingWillBeProcessed": "Aquesta gravació es continuarà processant. Pots suprimir la conversa quan aparegui.",
+    "deleteRecordingKeepsConversation": "Si suprimeixes aquí, s’elimina la còpia del telèfon. Es conserven les converses de les gravacions ja transcrites.",
     "batteryRestartToRefresh": "Reinicieu Omi per actualitzar el valor",
     "onTheWayAllowanceHeldTitle": "Es processaran el {date} quan es renovin els vostres minuts",
     "onTheWayAllowanceHeldUpgrade": "O processa'ls de seguida amb una actualització del pla",
@@ -4985,5 +4990,6 @@
     "onDeviceModelLowMemory": "Aquest telèfon té menys de 6 GB de memòria, per això fa servir Whisper base en lloc dels models més grans.",
     "onDeviceModelSwitchTitle": "Vols canviar el model de reconeixement de veu?",
     "onDeviceModelSwitchMessage": "S'eliminarà el model actual d'aquest telèfon i es baixarà {model} ({size}).",
-    "onDeviceModelSwitch": "Canvia"
+    "onDeviceModelSwitch": "Canvia",
+    "firmwareBatteryNeedsCharger": "Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada."
 }
