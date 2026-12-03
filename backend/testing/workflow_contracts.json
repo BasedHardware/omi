@@ -876,6 +876,7 @@
       "sources": [
         ".gitignore",
         ".github/actions/detect-changes/**",
+        ".github/actions/ci-tier/**",
         ".github/workflows/backend-checks.yml",
         ".github/workflows/backend-unit-tests.yml",
         ".github/workflows/desktop-checks.yml",
@@ -886,11 +887,13 @@
         "scripts/pre-push",
         "scripts/pre-push-singleflight",
         "backend/runtime_images.json",
+        "backend/scripts/prepare_backend_unit_shards.sh",
         "backend/scripts/select_backend_unit_tests.py"
       ],
       "tests": [
         "tests/unit/test_changed_files_script.py",
-        "tests/unit/test_workflow_contracts.py"
+        "tests/unit/test_workflow_contracts.py",
+        "tests/unit/test_backend_unit_sharding.py"
       ],
       "checks": [],
       "invariants": [
