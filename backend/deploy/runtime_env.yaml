@@ -6962,6 +6962,12 @@ environments:
             PINECONE_API_KEY:
               secret: PINECONE_API_KEY
               version: latest
+            GOOGLE_MAPS_API_KEY:
+              secret: GOOGLE_MAPS_API_KEY
+              version: latest
+            LANGCHAIN_API_KEY:
+              secret: LANGCHAIN_API_KEY
+              version: latest
             REDIS_DB_PASSWORD:
               secret: REDIS_DB_PASSWORD
               version: latest
@@ -7007,6 +7013,13 @@ environments:
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
+            LANGCHAIN_ENDPOINT:
+              value: https://api.smith.langchain.com
+              category: integrations
+            LANGCHAIN_PROJECT:
+              value: production
+              category: integrations
+            LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
             REDIS_DB_HOST:
               value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
             REDIS_DB_PORT:
