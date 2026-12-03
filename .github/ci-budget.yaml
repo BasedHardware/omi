@@ -2817,13 +2817,13 @@
       "expected_merge_group_runs_per_day": 8.32,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 30.1,
+      "expected_runs_per_day": 31.1,
       "if": "github.event_name == 'schedule' || needs.changes.outputs.has_app_dart == 'true'",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-10-13 contributor audit: 59 fork app PRs in 15 days, about four/day. Run secret-free analyzer and Flutter tests without ci:full; retain 17-minute p50, add four PR runs/day (68 Linux minutes/day; 120 at the 30-minute timeout). Nightly adds one regular suite run/day outside PR caps. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 8.32 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (30.10/217.10) across 60 main merges/day.",
+      "rationale": "2026-10-13 contributor audit: 59 fork app PRs in 15 days, about four/day. Run secret-free analyzer and Flutter tests without ci:full; retain 17-minute p50, add four PR runs/day (68 Linux minutes/day; 120 at the 30-minute timeout). Nightly adds one regular suite run/day outside PR caps. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 8.32 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (30.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2837,13 +2837,13 @@
       "expected_merge_group_runs_per_day": 3.59,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 13,
+      "expected_runs_per_day": 14,
       "if": "github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day.",
+      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2857,13 +2857,13 @@
       "expected_merge_group_runs_per_day": 3.59,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "forecast-selected-pr",
-      "expected_runs_per_day": 13,
+      "expected_runs_per_day": 14,
       "if": "github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "Mobile maintainers",
-      "rationale": "PR #20437 reproduced a native Android 16 startup cancellation race missed by host tests. Add native stress plus one-ABI minified AOT startup acceptance on Linux; forecast 12 selected full-tier PR runs/day including startup/WAL inputs. Re-seed after first weekly sample.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day.",
+      "rationale": "PR #20437 reproduced a native Android 16 startup cancellation race missed by host tests. Add native stress plus one-ABI minified AOT startup acceptance on Linux; forecast 12 selected full-tier PR runs/day including startup/WAL inputs. Re-seed after first weekly sample.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2877,13 +2877,13 @@
       "expected_merge_group_runs_per_day": 3.59,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 13,
+      "expected_runs_per_day": 14,
       "if": "github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day.",
+      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2897,19 +2897,19 @@
       "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 217.1,
+      "expected_runs_per_day": 218.1,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ github.event_name == 'pull_request' && !inputs.standard_runner && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id) && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
     },
     "mobile-app-checks.yml/dart-tests-kiritimati": {
       "budget_p50_minutes": 35,
@@ -2917,13 +2917,13 @@
       "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 2.1,
+      "expected_runs_per_day": 3.1,
       "if": "inputs.nightly_main_sha != '' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_dart == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "SCA-3899 split the sequential two-zone job into one job per zone. Measured on the 2026-11-23 scheduled run (45113684750): Kiritimati step 32m04s on a 2m36s prelude, so the split job's wall is ~35 min; the old 25-minute p50 described a job that actually ran 62 min and was cancelled at its ceiling. Pago Pago is budgeted separately at 31. Both jobs run in parallel, so the critical path is unchanged. Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
+      "rationale": "SCA-3899 split the sequential two-zone job into one job per zone. Measured on the 2026-11-23 scheduled run (45113684750): Kiritimati step 32m04s on a 2m36s prelude, so the split job's wall is ~35 min; the old 25-minute p50 described a job that actually ran 62 min and was cancelled at its ceiling. Pago Pago is budgeted separately at 31. Both jobs run in parallel, so the critical path is unchanged. Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2937,13 +2937,13 @@
       "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 2.1,
+      "expected_runs_per_day": 3.1,
       "if": "inputs.nightly_main_sha != '' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_dart == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "SCA-3899: new job carrying the Pacific/Pago_Pago pass that used to run second inside dart-tests-kiritimati. Measured step 27m47s on a 2m36s prelude in the 2026-11-23 scheduled run (45113684750), so ~31 min. Same selection and frequency as the Kiritimati job; the two run in parallel and neither is on the critical path. Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
+      "rationale": "SCA-3899: new job carrying the Pacific/Pago_Pago pass that used to run second inside dart-tests-kiritimati. Measured step 27m47s on a 2m36s prelude in the 2026-11-23 scheduled run (45113684750), so ~31 min. Same selection and frequency as the Kiritimati job; the two run in parallel and neither is on the critical path. Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2957,13 +2957,13 @@
       "expected_merge_group_runs_per_day": 6.11,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 22.1,
+      "expected_runs_per_day": 23.1,
       "if": "needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_flutter_generated == 'true'",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.11 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (22.10/217.10) across 60 main merges/day.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.11 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (22.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2977,13 +2977,13 @@
       "expected_merge_group_runs_per_day": 6.94,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 25.1,
+      "expected_runs_per_day": 26.1,
       "if": "needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_ios_compile == 'true'",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.94 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (25.10/217.10) across 60 main merges/day.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.94 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (25.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
       "reusable": null,
       "runner": "macos",
       "runner_counts": {
@@ -2997,13 +2997,13 @@
       "expected_merge_group_runs_per_day": 1.69,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 6.1,
+      "expected_runs_per_day": 7.1,
       "if": "github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_journeys == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_journeys_pr == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 1.69 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (6.10/217.10) across 60 main merges/day.",
+      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 1.69 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (6.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3017,7 +3017,7 @@
       "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 217.1,
+      "expected_runs_per_day": 218.1,
       "if": "${{ always() }}",
       "matrix": {},
       "matrix_size": 1,
@@ -3034,13 +3034,13 @@
         "dart-tests-pago-pago"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ github.event_name == 'pull_request' && !inputs.standard_runner && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id) && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
     },
     "mobile-app-checks.yml/post-merge-failure-issues": {
       "budget_p50_minutes": 5,
@@ -3048,7 +3048,7 @@
       "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 2.1,
+      "expected_runs_per_day": 3.1,
       "if": "${{ always() && inputs.nightly_main_sha == '' && (github.event_name == 'push' || github.event_name == 'schedule') }}",
       "matrix": {},
       "matrix_size": 1,
@@ -3063,13 +3063,88 @@
         "dart-tests-pago-pago"
       ],
       "owner": "CI maintainers",
-      "rationale": "Reconcile regular Dart analyzer/tests alongside existing main/nightly suites, closing each matching failure issue on success. SCA-3899 tracks the two far-timezone jobs as separate suites (Pacific/Kiritimati and Pacific/Pago_Pago) so a cancelled zone opens its own issue. Existing five-minute budget and non-PR execution frequency remain sufficient; PR sentinel retained for inventory accounting. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
+      "rationale": "Reconcile regular Dart analyzer/tests alongside existing main/nightly suites, closing each matching failure issue on success. SCA-3899 tracks the two far-timezone jobs as separate suites (Pacific/Kiritimati and Pacific/Pago_Pago) so a cancelled zone opens its own issue. Existing five-minute budget and non-PR execution frequency remain sufficient; PR sentinel retained for inventory accounting. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
       "runs_on": "ubuntu-latest"
+    },
+    "mobile-pr-checks.yml/eligibility": {
+      "budget_p50_minutes": 0.25,
+      "display_name": "Mobile Release Eligibility",
+      "expected_runs_class": "priority-routing-forecast",
+      "expected_runs_per_day": 3,
+      "if": "always() && !(\n  (needs.priority.result == 'success' && needs.priority.outputs.eligibility == 'success' && needs.standard.result == 'skipped')\n  || (needs.standard.result == 'success' && needs.standard.outputs.eligibility == 'success' && needs.priority.result == 'skipped'))",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [
+        "priority",
+        "standard"
+      ],
+      "owner": "CI maintainers",
+      "rationale": "Failure-only required status, healthy worker completion allocates no runner.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-slim"
+    },
+    "mobile-pr-checks.yml/priority": {
+      "budget_p50_minutes": 0.25,
+      "display_name": "Priority",
+      "expected_runs_class": "priority-routing-forecast",
+      "expected_runs_per_day": 150,
+      "if": "needs.route.outputs.matches_main == 'true'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "route",
+      "owner": "CI maintainers",
+      "rationale": "Reusable call, no VM allocation in the dispatcher.",
+      "reusable": "BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main",
+      "runner": "reusable",
+      "runner_counts": {
+        "reusable": 1
+      },
+      "runs_on": null
+    },
+    "mobile-pr-checks.yml/route": {
+      "budget_p50_minutes": 0.25,
+      "display_name": "Select mobile workflow revision",
+      "expected_runs_class": "priority-routing-forecast",
+      "expected_runs_per_day": 150,
+      "if": "github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Read the run attempt and candidate blob in parallel on slim, then compare the protected revision's blob for priority authors.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-slim"
+    },
+    "mobile-pr-checks.yml/standard": {
+      "budget_p50_minutes": 0.25,
+      "display_name": "Standard",
+      "expected_runs_class": "priority-routing-forecast",
+      "expected_runs_per_day": 67,
+      "if": "${{ !cancelled() && needs.route.outputs.matches_main != 'true' }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "route",
+      "owner": "CI maintainers",
+      "rationale": "Local reusable call for remaining authors and changed workflows.",
+      "reusable": "./.github/workflows/mobile-app-checks.yml",
+      "runner": "reusable",
+      "runner_counts": {
+        "reusable": 1
+      },
+      "runs_on": null
     },
     "mobile_daily_train.yml/dispatch": {
       "budget_p50_minutes": 5,
@@ -3731,19 +3806,19 @@
       "display_name": "Request UI approval evaluation",
       "expected_merge_group_runs_per_day": 60,
       "expected_runs_class": "measured-pr-day-plus-lifecycle",
-      "expected_runs_per_day": 450,
+      "expected_runs_per_day": 451,
       "if": "github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || (github.event.issue.pull_request && github.event.comment.user.type != 'Bot'\n    && (github.event.action != 'edited'\n        || contains(github.event.comment.body, '-ui ')\n        || contains(github.event.changes.body.from, '-ui ')))",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Forecast lowered from 530 to 450 requests per day (SCA-6325, 2026-12-03): bot comments and command-free comment edits no longer request an evaluation; 77 of the day's issue_comment runs came from chatgpt-codex-connector[bot] alone. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval.",
+      "rationale": "Forecast lowered from 530 to 450 requests per day (SCA-6325, 2026-12-03): bot comments and command-free comment edits no longer request an evaluation; 77 of the day's issue_comment runs came from chatgpt-codex-connector[bot] alone. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ github.event_name == 'pull_request_target'\n    && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main'\n    && github.repository_id == '776121034'\n    && github.event.pull_request.head.repo.id == 776121034\n    && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)\n    && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
     },
     "web-checks.yml/build": {
       "budget_p50_minutes": 1,
@@ -6672,14 +6747,13 @@
     "mobile-app-checks.yml": {
       "name": "Mobile App Checks",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory Add manual exact-source Android acceptance before tags when path selection skipped it; emulator only is forced, other jobs retain their path conditions. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. Merge-group forecast is recorded separately from PR events: one queue group per observed main merge/day as the conservative baseline.",
+      "rationale": "PR entry now delegates to this workflow. Every push, merge group and nightly continues on standard runners.",
       "triggers": {
         "merge_group": {
           "types": [
             "checks_requested"
           ]
         },
-        "pull_request": "",
         "push": {
           "branches": "main"
         },
@@ -6695,10 +6769,29 @@
               "description": "Main SHA pinned by the unfiltered nightly caller",
               "required": "false",
               "type": "string"
+            },
+            "standard_runner": {
+              "default": "false",
+              "description": "Use standard runners for candidate workflow definitions",
+              "type": "boolean"
+            }
+          },
+          "outputs": {
+            "eligibility": {
+              "description": "Conclusion of the required aggregate",
+              "value": "${{ jobs.mobile-release-eligibility.outputs.eligibility }}"
             }
           }
         },
         "workflow_dispatch": ""
+      }
+    },
+    "mobile-pr-checks.yml": {
+      "name": "Mobile PR Checks",
+      "owner": "CI maintainers",
+      "rationale": "Select the protected workflow or the candidate revision and preserve the existing required status.",
+      "triggers": {
+        "pull_request": ""
       }
     },
     "mobile_daily_train.yml": {

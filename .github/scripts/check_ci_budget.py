@@ -154,12 +154,27 @@ def observed(values: dict, workflow: str, display_name: str) -> list:
     return [item for (wf, name), group in values.items() if wf == workflow and pattern.match(name) for item in (group if isinstance(group, list) else [group])]
 
 
+def pr_workflows(data: dict) -> set[str]:
+    """Include local reusable workflows reached from a pull request dispatcher."""
+    reached = {name for name, workflow in data["workflows"].items() if PR_EVENTS.intersection(workflow["triggers"])}
+    pending = list(reached)
+    while pending:
+        caller = pending.pop()
+        for key, job in data["jobs"].items():
+            target = (job.get("reusable") or "").removeprefix("./.github/workflows/")
+            if key.split("/", 1)[0] == caller and target in data["workflows"] and target not in reached:
+                reached.add(target)
+                pending.append(target)
+    return reached
+
+
 def refresh(root: Path, sample_paths: tuple[Path, Path] | None = None, reseed: bool = False) -> dict:
     path = root / INVENTORY
     prior = json.loads(path.read_text()) if path.exists() else {}
     data = inventory(root)
     old_jobs = prior.get("jobs", {})
     old_workflows = prior.get("workflows", {})
+    pr_names = pr_workflows(data)
     counts, durations = sample(*sample_paths) if sample_paths else ({}, {})
     for name, wf in data["workflows"].items():
         wf["owner"] = old_workflows.get(name, {}).get("owner", "CI maintainers")
@@ -173,7 +188,7 @@ def refresh(root: Path, sample_paths: tuple[Path, Path] | None = None, reseed: b
         seeded = max(1, math.ceil(statistics.median(minutes) * 1.25)) if minutes else DEFAULT_BUDGET
         job["budget_p50_minutes"] = seeded if reseed else old.get("budget_p50_minutes", seeded)
         triggers = data["workflows"][workflow]["triggers"]
-        pr = bool(PR_EVENTS.intersection(triggers))
+        pr = workflow in pr_names
         expected = math.ceil(executions / max(1, job["matrix_size"])) if executions else (1 if pr else 0)
         # The sample is a PR day; explicit nightly calls remain additional when
         # re-seeding rather than subtracting from the new PR sample below.
@@ -233,10 +248,11 @@ def trigger_widened(before: dict, after: dict) -> bool:
 def totals(data: dict) -> tuple[dict, float]:
     daily = {"linux": 0, "macos": 0}
     signal = {}
+    pr_names = pr_workflows(data)
     for key, job in data["jobs"].items():
         workflow = key.split("/", 1)[0]
         triggers = data["workflows"][workflow]["triggers"]
-        if PR_EVENTS.intersection(triggers):
+        if workflow in pr_names:
             for runner, count in job["runner_counts"].items():
                 if runner in daily:
                     # Reusable nightly calls increase total frequency without
@@ -264,7 +280,7 @@ def totals(data: dict) -> tuple[dict, float]:
         signal[key] = parent + job["budget_p50_minutes"] * job["matrix_size"]
         return signal[key]
 
-    pr_keys = [key for key in data["jobs"] if PR_EVENTS.intersection(data["workflows"][key.split("/", 1)[0]]["triggers"])
+    pr_keys = [key for key in data["jobs"] if key.split("/", 1)[0] in pr_names
                or "merge_group" in data["workflows"][key.split("/", 1)[0]]["triggers"]]
     return daily, max((path_minutes(key, set()) for key in pr_keys), default=0)
 
@@ -286,6 +302,7 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                     errors.append(f"{key}: stale {field}; run --refresh")
             if not row.get("owner") or not row.get("rationale"):
                 errors.append(f"{key}: owner and rationale are required")
+    pr_names = pr_workflows(actual)
     for key, job in data.get("jobs", {}).items():
         if not isinstance(job.get("budget_p50_minutes"), (int, float)) or job["budget_p50_minutes"] <= 0:
             errors.append(f"{key}: positive p50 budget required")
@@ -297,7 +314,7 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
         if not job.get("expected_runs_class"):
             errors.append(f"{key}: expected runs/day class required")
         workflow = key.split("/", 1)[0]
-        if PR_EVENTS.intersection(actual["workflows"].get(workflow, {}).get("triggers", {})) and job.get("expected_runs_per_day", 0) == 0:
+        if workflow in pr_names and job.get("expected_runs_per_day", 0) == 0:
             errors.append(f"{key}: PR job needs nonzero expected runs/day")
         if "merge_group" in actual["workflows"].get(workflow, {}).get("triggers", {}):
             group_runs = job.get("expected_merge_group_runs_per_day")

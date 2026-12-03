@@ -97,6 +97,16 @@ class BudgetTests(unittest.TestCase):
         self.save(data)
         self.assertIn("exceeds cap", " ".join(validate(self.root, self.base)))
 
+    def test_pr_dispatcher_preserves_reusable_worker_cost(self):
+        data = copy.deepcopy(self.base)
+        expected = totals(data)[0]
+        data["workflows"]["fixture.yml"]["triggers"] = {"workflow_call": {}}
+        data["workflows"]["dispatcher.yml"] = {"triggers": {"pull_request": {}}}
+        call = dict(data["jobs"]["fixture.yml/test"], reusable="./.github/workflows/fixture.yml",
+                    runner_counts={"reusable": 1})
+        data["jobs"]["dispatcher.yml/call"] = call
+        self.assertEqual(totals(data)[0], expected)
+
     def test_refresh_preserves_human_fields(self):
         data = copy.deepcopy(self.base)
         data["jobs"]["fixture.yml/test"]["rationale"] = "Human reason"

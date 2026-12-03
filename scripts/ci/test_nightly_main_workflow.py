@@ -25,7 +25,17 @@ def jobs(text):
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 
+# Only the PR dispatcher calls the protected mobile workflow for priority PRs.
+MOBILE_PR_RUNNER = (
+    "${{ github.event_name == 'pull_request' && !inputs.standard_runner "
+    "&& github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 "
+    "&& contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id) "
+    "&& 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
+)
+
 INTENTIONAL_BUDGET_CHANGES = {
+    ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
+    ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): MOBILE_PR_RUNNER,
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "runs-on"): "ubuntu-latest",
@@ -118,7 +128,11 @@ class WorkflowTests(unittest.TestCase):
             text = path.read_text()
             triggers = text.split("\njobs:\n", 1)[0]
             if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS:
-                expected.add(path.name)
+                if path.name == "mobile-pr-checks.yml":
+                    self.assertIn("uses: ./.github/workflows/mobile-app-checks.yml", text)
+                    expected.add("mobile-app-checks.yml")
+                else:
+                    expected.add(path.name)
         self.assertEqual(set(self.calls.values()), expected)
 
     def test_pr_schema_writers_stay_outside_the_offline_nightly_graph(self):

@@ -3,7 +3,15 @@ name: Mobile App Checks
 on:
   # Nightly calls run these same jobs against one immutable main snapshot.
   workflow_call:
+    outputs:
+      eligibility:
+        description: Conclusion of the required aggregate
+        value: ${{ jobs.mobile-release-eligibility.outputs.eligibility }}
     inputs:
+      standard_runner:
+        description: Use standard runners for candidate workflow definitions
+        type: boolean
+        default: false
       nightly_main_sha:
         description: Main SHA pinned by the unfiltered nightly caller
         type: string
@@ -11,10 +19,6 @@ on:
         default: ''
   push:
     branches: main
-  # Stacked PRs (V6 on V5, #14358) must run this workflow. `branches: main`
-  # made GitHub skip the entire workflow — the iOS job never existed, which
-  # reads as "green" and proves nothing.
-  pull_request:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -50,7 +54,7 @@ env:
 jobs:
   changes:
     name: Detect Changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && !inputs.standard_runner && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id) && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       diff_base: ${{ steps.changes.outputs.diff_base }}
@@ -1082,7 +1086,9 @@ jobs:
   # Changes itself must succeed; failures and cancellations remain ineligible.
   mobile-release-eligibility:
     name: Mobile Release Eligibility
-    runs-on: ubuntu-latest
+    outputs:
+      eligibility: ${{ steps.aggregate.outcome }}
+    runs-on: ${{ github.event_name == 'pull_request' && !inputs.standard_runner && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id) && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
     needs:
       - changes
       - generated-files
@@ -1098,6 +1104,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Aggregate conditional mobile checks
+        id: aggregate
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           DART_EXPECTED: ${{ github.event_name == 'schedule' || needs.changes.outputs.has_app_dart == 'true' }}

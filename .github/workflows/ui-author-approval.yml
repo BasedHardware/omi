@@ -38,7 +38,13 @@ jobs:
       issues: write
       pull-requests: read
       statuses: write
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ github.event_name == 'pull_request_target'
+          && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main'
+          && github.repository_id == '776121034'
+          && github.event.pull_request.head.repo.id == 776121034
+          && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)
+          && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
     timeout-minutes: 2
     steps:
       # Both jobs need trusted code and write access to the per-head lock ref.
