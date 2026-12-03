@@ -30,8 +30,12 @@ JOIN_GAP_SECONDS = 300.0
 # A stretch shorter than this, or one that has waited less, usually lands before a card would be read.
 MIN_AUDIO_SECONDS = 60.0
 MIN_WAIT_SECONDS = 60.0
+# Audio whose last unit ended less than this ago may still be arriving: the app draws its own capture row.
+QUIET_SECONDS = 120.0
 READ_LIMIT = 160
 READ_TIMEOUT_SECONDS = 1.5
+# Conversations that ended since the stretch began; a stretch is at most WINDOW old, so these are few.
+WINDOW_READ_LIMIT = 100
 # The phone app renders a processing row with this tile; other clients keep their list as it is.
 PLATFORMS = frozenset({'ios', 'android'})
 _WAITING_STATES = frozenset({'ready', 'leased', 'retry', 'result_ready'})
@@ -77,7 +81,7 @@ def newest_stretch(units: Sequence[Mapping[str, Any]], now: float) -> Optional[t
         else:
             stretches.append([start, end, length, queued])
     for start, end, audio, queued in reversed(stretches):
-        if audio >= MIN_AUDIO_SECONDS and now - queued >= MIN_WAIT_SECONDS:
+        if audio >= MIN_AUDIO_SECONDS and now - queued >= MIN_WAIT_SECONDS and now - end >= QUIET_SECONDS:
             return start, end
     return None
 
@@ -88,16 +92,23 @@ def _aware(value: Any) -> Optional[datetime]:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def represented(stretch: tuple[float, float], rows: Sequence[Mapping[str, Any]], live: Optional[Mapping]) -> bool:
-    """True when Home already shows this audio: a listed row covers part of it, or the open conversation
-    ended less than the conversation gap before it, so the builder will add it to that conversation."""
+def represented(stretch: tuple[float, float], windows: Sequence[Mapping[str, Any]]) -> bool:
+    """True when the owner already has a conversation for this audio: one that covers part of its time, or
+    an open one whose last speech is within the conversation gap of it, which the builder will extend.
+
+    A hidden conversation counts: audio the builder files as media or background never gets a card.
+    """
     start, end = stretch
-    for row in rows:
-        began, finished = _aware(row.get('started_at')), _aware(row.get('finished_at'))
-        if began and finished and began.timestamp() < end and finished.timestamp() > start:
+    for window in windows:
+        if window.get('recording') or window.get('deleted') or window.get('discarded'):
+            continue
+        began, finished = _aware(window.get('started_at')), _aware(window.get('finished_at'))
+        if not began or not finished:
+            continue
+        reach = JOIN_GAP_SECONDS if window.get('status') == 'in_progress' else 0.0
+        if began.timestamp() < end + reach and finished.timestamp() > start - reach:
             return True
-    last = _aware((live or {}).get('finished_at'))
-    return bool(last and last.timestamp() >= start - JOIN_GAP_SECONDS)
+    return False
 
 
 def row(uid: str, stretch: tuple[float, float]) -> dict[str, Any]:
@@ -140,32 +151,34 @@ def _read_units(uid: str, now: datetime) -> list[dict]:
     )
 
 
-def _read_live(uid: str, now: datetime) -> Optional[Mapping[str, Any]]:
+def _read_windows(uid: str, now: datetime, since: datetime) -> list[Mapping[str, Any]]:
     from database import conversations_v3_live
-    from utils.conversations.v3 import live as v3_live
 
-    return conversations_v3_live.live_window(uid, now=now, max_idle=v3_live.MAX_IDLE, pick=v3_live.active)
+    return conversations_v3_live.recent_windows(uid, now=now, max_idle=now - since, max_rows=WINDOW_READ_LIMIT)[0]
 
 
 def card(
     uid: str,
-    rows: Sequence[Mapping[str, Any]] = (),
     *,
     now: Optional[datetime] = None,
     read_units=_read_units,
-    read_live=_read_live,
+    read_windows=_read_windows,
 ) -> Optional[dict[str, Any]]:
-    """The owner's pending-audio row, or None: no waiting stretch, Home already shows it, or a read failed.
+    """The owner's pending-audio row, or None: no waiting stretch, a conversation already has that audio,
+    or a read failed.
 
-    A failed read serves the list without the row; it never fails the request.
+    The list and the read by id both answer from this, so a row the app listed is dropped by its next
+    read by id as soon as the list would no longer carry it. A failed read serves no row; it never fails
+    the request.
     """
     now = now or datetime.now(timezone.utc)
     try:
         stretch = newest_stretch(read_units(uid, now), now.timestamp())
-        if stretch is None or represented(stretch, rows, None):
+        if stretch is None:
             return None
-        # The open conversation is read only once there is a stretch to place.
-        if represented(stretch, (), read_live(uid, now)):
+        # The owner's conversations are read only once there is a stretch to place.
+        since = datetime.fromtimestamp(stretch[0] - JOIN_GAP_SECONDS, timezone.utc)
+        if represented(stretch, read_windows(uid, now, since)):
             return None
     except Exception as error:
         record_fallback(

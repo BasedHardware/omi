@@ -67,7 +67,8 @@ def test_the_newest_stretch_that_qualifies_is_the_card():
     [
         [],
         [unit(600, 59.0)],  # under a minute of audio
-        [unit(100, 90.0, queued_ago=30)],  # uploaded 30 s ago: it usually lands before a card is read
+        [unit(400, 90.0, queued_ago=30)],  # uploaded 30 s ago: it usually lands before a card is read
+        [unit(200, 90.0, queued_ago=150)],  # ended 110 s ago: it may still be arriving
         [unit(600, 90.0, state='allowance_held')],
         [unit(600, 90.0, state='dead')],
         [unit(600, 90.0, state='committed')],
@@ -89,39 +90,50 @@ def at(ago):
     return NOW - timedelta(seconds=ago)
 
 
-def test_a_listed_row_over_the_same_time_represents_the_audio():
+def window(began, finished, status='completed', **extra):
+    return {'started_at': at(began), 'finished_at': at(finished), 'status': status, **extra}
+
+
+def test_a_conversation_over_the_same_time_has_the_audio():
     stretch = (T - 900, T - 600)
-    covering = {'started_at': at(1000), 'finished_at': at(700)}
-    earlier = {'started_at': at(2000), 'finished_at': at(1000)}
-    assert pending_audio.represented(stretch, [earlier, covering], None)
-    assert not pending_audio.represented(stretch, [earlier, {'started_at': None, 'finished_at': at(700)}], None)
+    assert pending_audio.represented(stretch, [window(2000, 1000), window(1000, 700)])
+    assert pending_audio.represented(stretch, [window(1000, 700, home_hidden=True)])  # media or background
+    assert not pending_audio.represented(stretch, [window(2000, 1000), {'started_at': None, 'finished_at': at(700)}])
+    assert not pending_audio.represented(stretch, [])
 
 
-def test_the_open_conversation_represents_audio_that_continues_it():
+@pytest.mark.parametrize('field', ['recording', 'deleted', 'discarded'])
+def test_a_row_that_is_not_a_conversation_on_home_does_not_have_it(field):
+    assert not pending_audio.represented((T - 900, T - 600), [window(1000, 700, **{field: True})])
+
+
+def test_an_open_conversation_has_audio_within_the_gap_of_it():
     stretch = (T - 900, T - 600)
-    assert pending_audio.represented(stretch, [], {'finished_at': at(1100)})  # 200 s before the audio
-    assert not pending_audio.represented(stretch, [], {'finished_at': at(1300)})  # more than the gap before it
-    assert not pending_audio.represented(stretch, [], None)
+    assert pending_audio.represented(stretch, [window(2000, 1100, 'in_progress')])  # 200 s before the audio
+    assert not pending_audio.represented(stretch, [window(2000, 1300, 'in_progress')])  # more than the gap
+    assert not pending_audio.represented(stretch, [window(2000, 1100)])  # a closed one is not extended
+    assert pending_audio.represented(stretch, [window(400, 100, 'in_progress')])  # 200 s after the audio
+    assert not pending_audio.represented(stretch, [window(200, 100, 'in_progress')])
 
 
-def readers(units, live=None, calls=None):
+def readers(units, windows=(), calls=None):
     calls = calls if calls is not None else []
 
     def read_units(uid, now):
         calls.append('units')
         return units
 
-    def read_live(uid, now):
-        calls.append('live')
-        return live
+    def read_windows(uid, now, since):
+        calls.append(('windows', since))
+        return list(windows)
 
-    return {'read_units': read_units, 'read_live': read_live}, calls
+    return {'read_units': read_units, 'read_windows': read_windows}, calls
 
 
 def test_the_card_is_a_processing_row_the_wire_model_accepts():
     kwargs, calls = readers([unit(900, 200.0)])
     row = pending_audio.card(UID, now=NOW, **kwargs)
-    assert calls == ['units', 'live']
+    assert calls == ['units', ('windows', at(900 + 300))]  # conversations since the gap before the audio
     assert row['id'] == pending_audio.card_id(UID) == pending_audio.card_id(UID)
     assert pending_audio.card_id('someone-else') != row['id']
     assert (row['started_at'], row['finished_at']) == (at(900), at(700))
@@ -130,16 +142,13 @@ def test_the_card_is_a_processing_row_the_wire_model_accepts():
     assert wire['transcript_segments'] == [] and 'recording' not in wire and wire['discarded'] is False
 
 
-def test_the_open_conversation_is_read_only_when_a_stretch_qualifies():
+def test_conversations_are_read_only_when_a_stretch_qualifies():
     kwargs, calls = readers([unit(600, 20.0)])
     assert pending_audio.card(UID, now=NOW, **kwargs) is None
     assert calls == ['units']
-    kwargs, calls = readers([unit(900, 200.0)])
-    assert pending_audio.card(UID, [{'started_at': at(1000), 'finished_at': at(800)}], now=NOW, **kwargs) is None
-    assert calls == ['units']
-    kwargs, calls = readers([unit(900, 200.0)], live={'finished_at': at(1000)})
+    kwargs, calls = readers([unit(900, 200.0)], [window(1000, 800)])
     assert pending_audio.card(UID, now=NOW, **kwargs) is None
-    assert calls == ['units', 'live']
+    assert len(calls) == 2
 
 
 def test_a_failed_read_serves_no_card_and_is_counted(monkeypatch):
@@ -149,7 +158,7 @@ def test_a_failed_read_serves_no_card_and_is_counted(monkeypatch):
     def broken(uid, now):
         raise TimeoutError('store')
 
-    assert pending_audio.card(UID, now=NOW, read_units=broken, read_live=broken) is None
+    assert pending_audio.card(UID, now=NOW, read_units=broken) is None
     assert seen == [
         {
             'component': 'other',
@@ -159,6 +168,30 @@ def test_a_failed_read_serves_no_card_and_is_counted(monkeypatch):
             'outcome': 'degraded',
         }
     ]
+
+
+def test_a_failed_conversation_read_serves_no_card(monkeypatch):
+    monkeypatch.setattr(pending_audio, 'record_fallback', lambda **labels: None)
+
+    def broken(uid, now, since):
+        raise TimeoutError('conversations')
+
+    kwargs, _ = readers([unit(900, 200.0)])
+    assert pending_audio.card(UID, now=NOW, **{**kwargs, 'read_windows': broken}) is None
+
+
+def test_the_conversation_read_is_the_bounded_window_read(monkeypatch):
+    from database import conversations_v3_live
+
+    seen = {}
+
+    def recent_windows(uid, **kwargs):
+        seen.update(kwargs, uid=uid)
+        return [window(1000, 700)], 1
+
+    monkeypatch.setattr(conversations_v3_live, 'recent_windows', recent_windows)
+    assert pending_audio._read_windows(UID, NOW, at(1200)) == [window(1000, 700)]
+    assert seen == {'uid': UID, 'now': NOW, 'max_idle': timedelta(seconds=1200), 'max_rows': 100}
 
 
 @pytest.mark.parametrize('platform', [None, '', 'macos', 'web'])
@@ -188,8 +221,8 @@ def home(monkeypatch):
     """The default v3 Home list over one stored row, and the card reads this page makes."""
     reads = []
 
-    def card(uid, rows=()):
-        reads.append([row['id'] for row in rows])
+    def card(uid):
+        reads.append(uid)
         return dict(CARD)
 
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'off')
@@ -230,7 +263,7 @@ def listing(platform='ios', **overrides):
 def test_on_the_first_home_page_starts_with_the_card(on, home):
     ids, response = listing()
     assert ids == ['card', 'listed']
-    assert home == [['listed']]  # the page's rows are what the card is checked against
+    assert home == [UID]
     plain, plain_response = listing(platform='macos')
     assert plain == ['listed']
     # The card is not a storage row: the paging headers are the ones of the page without it.

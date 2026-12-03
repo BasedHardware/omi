@@ -1660,7 +1660,7 @@ def get_conversations(
     ):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
         # not a storage row, so the page headers (offset advance, cursor, has-more) are computed without it.
-        pending_card = v3_pending_audio.card(uid, conversations)
+        pending_card = v3_pending_audio.card(uid)
         if pending_card is not None:
             conversations = [pending_card, *conversations]
     if response is not None:

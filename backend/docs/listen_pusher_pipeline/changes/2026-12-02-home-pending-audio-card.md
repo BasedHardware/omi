@@ -24,17 +24,22 @@ row while the owner has waiting audio (`utils/conversations/v3/pending_audio.py`
   (`database/batch_pipeline_store.recent_pending`). Both lanes put their units there: a sync upload at
   admission, a live recording at its seal.
 - **Stretch.** Units less than 5 minutes apart (the builder's conversation gap) are one stretch. The
-  newest stretch with at least 60 s of audio whose oldest unit has waited at least 60 s is the card.
-  Units held by the allowance, dead units and units parked by recovery are not waiting and do not count.
-- **Not shown twice.** No card when a listed conversation covers part of that time, or when the open
-  conversation (the live-window read, made only when a stretch qualifies) ended less than 5 minutes
-  before it: the builder will add that audio to the conversation the app already shows.
+  newest stretch with at least 60 s of audio, whose oldest unit has waited at least 60 s and whose last
+  unit ended at least 120 s ago, is the card. Audio that ended later may still be arriving, and the app
+  draws its own capture row for it. Units held by the allowance, dead units and units parked by recovery
+  are not waiting and do not count.
+- **Not shown twice.** No card when one of the owner's conversations covers part of that time, or when
+  an open conversation's last speech is within 5 minutes of it: the builder will add that audio to the
+  conversation the app already shows. A hidden conversation counts, so audio filed as media or
+  background gets no card. This is one bounded read of the owner's conversations that ended since the
+  stretch began (`conversations_v3_live.recent_windows`), made only when a stretch qualifies.
 - **Row.** `status: processing`, `tile_state: transcribing`, empty title, the stretch's start and end,
   no transcript. The released app lists a processing row with a spinner and "Transcribing…" and titles
   it with its time. The id is one per owner (`uuid5` of the account), so the row stays the same row
   while units land and new ones arrive.
-- **Read by id.** The app re-reads a processing row with `GET /v1/conversations/{id}` and drops it on a
-  404. That route answers the card for its id while the stretch waits, then 404.
+- **Read by id.** The app re-reads a processing row with `GET /v1/conversations/{id}`, keeps it while
+  that read answers a processing row, and drops it on a 404. That route answers the card for its id from
+  the same decision as the list, so the row leaves Home as soon as the list would no longer carry it.
 - **Clients.** Only requests with `X-App-Platform: ios` or `android` get the row. Desktop, web and
   integrations read the list as before. Legacy (non-v3) Homes are unchanged.
 - **Paging.** The row is added after the page headers are computed from the stored page, so the offset
@@ -52,7 +57,7 @@ Nothing is stored, and the builder, the queue and the recording rows are not tou
 ## Cost
 
 One read of at most 160 small rows per first default Home page from a phone on an admitted account,
-plus the live-window read when a stretch qualifies. No model call, no write.
+plus the conversation read when a stretch qualifies. No model call, no write.
 
 ## Rollout and rollback
 
