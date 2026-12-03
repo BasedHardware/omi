@@ -18,6 +18,7 @@ void main() {
     ValueNotifier<bool>? cutover,
     bool opensHome = true,
     bool Function()? active,
+    Future<void>? disposed,
     required List<String> connects,
   }) {
     final gate = cutover ?? ValueNotifier(true);
@@ -29,6 +30,7 @@ void main() {
       cutoverAllows: () => gate.value,
       opensHome: () => opensHome,
       active: active ?? () => true,
+      disposed: disposed ?? Completer<void>().future,
       connect: () async => connects.add('connect'),
     );
   }
@@ -56,6 +58,22 @@ void main() {
     cutover.value = true;
     await pumpEventQueue();
     expect(connects, ['connect']);
+  });
+
+  test('a disposed shell stops waiting on a fence that never lifts', () async {
+    final connects = <String>[];
+    final cutover = ValueNotifier(false);
+    final disposed = Completer<void>();
+    var mounted = true;
+    final done = launch(cutover: cutover, active: () => mounted, disposed: disposed.future, connects: connects);
+    await pumpEventQueue();
+    mounted = false;
+    disposed.complete();
+    expect(await done, isFalse);
+    // Nothing is left listening: lifting the fence later connects nothing.
+    cutover.value = true;
+    await pumpEventQueue();
+    expect(connects, isEmpty);
   });
 
   test('launch connects only where Home would have', () async {
@@ -87,6 +105,7 @@ void main() {
       cutoverAllows: () => gate.value,
       opensHome: () => true,
       active: () => true,
+      disposed: Completer<void>().future,
       connect: () async => connects.add('connect'),
     );
     owner = 'second';

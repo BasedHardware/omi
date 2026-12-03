@@ -1817,8 +1817,10 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
     private func endAdoptionHold(adopted uuid: String?) {
         let ended = uuid.map { adoptionHold.adopted($0) ? [$0] : [] } ?? adoptionHold.expire()
-        guard let pendant = ended.first else { return }
-        logBle(uuid: pendant, event: "headless_hold", detail: uuid == nil ? "expired" : "adopted")
+        guard !ended.isEmpty else { return }
+        for pendant in ended {
+            logBle(uuid: pendant, event: "headless_hold", detail: uuid == nil ? "expired" : "adopted")
+        }
         let task = adoptionHoldTask
         adoptionHoldTask = .invalid
         if task != .invalid { UIApplication.shared.endBackgroundTask(task) }

@@ -109,9 +109,11 @@ struct TestApplication {
     static let shared = TestApplication()
     static var began = 0
     static var ended = 0
+    static var expirationHandler: (() -> Void)?
     let applicationState = State.background
     func beginBackgroundTask(withName: String, expirationHandler: @escaping () -> Void) -> Task {
         Self.began += 1
+        Self.expirationHandler = expirationHandler
         return .held
     }
     func endBackgroundTask(_ task: Task) { Self.ended += 1 }
@@ -295,6 +297,13 @@ final class ManagerHarness {
         precondition(TestApplication.ended == 0, "the hold ended before its limit")
         idle.queue.advance(1)
         precondition(TestApplication.began == 1 && TestApplication.ended == 1, "the hold has no limit when Dart never starts")
+
+        // iOS can call time first; its handler must release the task, once.
+        let (expiring, _) = relaunch(managedByDart: false)
+        TestApplication.expirationHandler?()
+        precondition(TestApplication.ended == 1, "the iOS expiration handler left the task held")
+        expiring.queue.advance(OmiHeadlessAdoptionHold.limit)
+        precondition(TestApplication.ended == 1, "the limit released an expired hold again")
 
         let (managed, _) = relaunch(managedByDart: true)
         precondition(managed.testCentral.disconnects == 0 && TestApplication.began == 0,

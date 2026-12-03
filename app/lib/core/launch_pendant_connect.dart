@@ -19,6 +19,7 @@ Future<bool> connectSavedPendantAtLaunch({
   required bool Function() cutoverAllows,
   required bool Function() opensHome,
   required bool Function() active,
+  required Future<void> disposed,
   required Future<void> Function() connect,
 }) async {
   if (!signedIn) return false;
@@ -36,7 +37,8 @@ Future<bool> connectSavedPendantAtLaunch({
 
     cutover.addListener(check);
     try {
-      await allowed.future;
+      // The caller going away ends the wait even if the fence never changes again.
+      await Future.any([allowed.future, disposed]);
     } finally {
       cutover.removeListener(check);
     }

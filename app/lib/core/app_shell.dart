@@ -58,6 +58,7 @@ class _AppShellState extends State<AppShell> {
   late AppLinks _appLinks;
   StreamSubscription<Uri>? _linkSubscription;
   Future<void>? _subscriptionReady;
+  final Completer<void> _disposed = Completer<void>();
   Future<void> initDeepLinks() async {
     _appLinks = AppLinks();
 
@@ -436,6 +437,7 @@ class _AppShellState extends State<AppShell> {
         cutoverAllows: () => cutover.decision == AccountCutoverGateDecision.allowProductTraffic,
         opensHome: MobileApp.opensHome,
         active: () => mounted,
+        disposed: _disposed.future,
         connect: () => context.read<DeviceProvider>().initiateConnection('AppLaunch', boundDeviceOnly: true),
       );
     } catch (e) {
@@ -488,6 +490,7 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    _disposed.complete();
     _linkSubscription?.cancel();
     super.dispose();
   }
