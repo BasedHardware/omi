@@ -368,6 +368,29 @@ def test_a_check_after_the_reuse_window_reads_the_token_again(_env):
     assert live.calls == 2  # The retry saw the rotation and read live.
 
 
+def test_a_token_read_slower_than_the_reuse_window_never_serves_or_mints(_env, monkeypatch):
+    # Panel F1: the read may have observed the token before a revocation committed mid-flight.
+    client, live, lease = Client(), Live(), SocketLease(UID)
+    check(lease, client, live)  # Mints the entry.
+    assert live.calls == 1
+    slow = [True]
+    real_get = Ref.get
+
+    def get(self, **kwargs):
+        if slow[0] and self.path.startswith(PRIVACY_COLLECTION + '/'):
+            _env[0] += lease_mod.CERTIFICATE_REUSE_SECONDS + 1
+        return real_get(self, **kwargs)
+
+    monkeypatch.setattr(Ref, 'get', get)
+    before = count('external_write_fence', 'miss_unavailable')
+    check(lease, client, live)
+    assert live.calls == 2  # Read live, not served from the matching entry.
+    assert count('external_write_fence', 'miss_unavailable') == before + 1
+    slow[0] = False
+    check(lease, client, live)
+    assert live.calls == 2  # A prompt token read serves again: the slow read minted nothing new.
+
+
 def test_shadow_scope_is_per_operation_and_exact_conversation(monkeypatch):
     monkeypatch.setenv('LIVE_PRIVACY_LEASE', 'shadow')
     client, live, lease = Client(), Live(), SocketLease(UID)
@@ -565,3 +588,46 @@ def test_deploy_manifests_pin_shadow_and_ship_reuse_off():
         'dev_omi_pusher_values.yaml',
         'prod_omi_pusher_values.yaml',
     }
+
+
+def test_every_env_that_enables_the_marker_cache_declares_found_status_caching_off():
+    # Panel F3: the parser is a kill switch (unset is on), so each process that enables
+    # deletion_marker_cache must declare DELETION_MARKER_FOUND_CACHE=false explicitly.
+    import json
+    from pathlib import Path
+
+    import yaml
+
+    backend = Path(__file__).resolve().parents[2]
+    checked, missing = [], []
+
+    def value_of(entry):
+        return entry.get('value') if isinstance(entry, dict) else entry
+
+    def check_env(env, where):
+        levers = value_of(env.get('FIRESTORE_READ_LEVERS'))
+        if not isinstance(levers, str) or not json.loads(levers).get('deletion_marker_cache'):
+            return
+        checked.append(where)
+        if value_of(env.get('DELETION_MARKER_FOUND_CACHE')) != 'false':
+            missing.append(where)
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            if 'FIRESTORE_READ_LEVERS' in node:
+                check_env(node, path)
+            for key, value in node.items():
+                walk(value, path + (key,))
+        elif isinstance(node, list):
+            named = {item['name']: item for item in node if isinstance(item, dict) and 'name' in item}
+            if 'FIRESTORE_READ_LEVERS' in named:
+                check_env(named, path)
+            for item in node:
+                walk(item, path)
+
+    walk(yaml.safe_load((backend / 'deploy/runtime_env.yaml').read_text()), ('runtime_env',))
+    for chart in sorted((backend / 'charts').glob('*/*_values.yaml')):
+        walk(yaml.safe_load(chart.read_text()), (chart.name,))
+
+    assert len(checked) >= 10, checked
+    assert missing == []

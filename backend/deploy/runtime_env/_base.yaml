@@ -794,6 +794,7 @@ environment_shared:
   region: us-central1
   desktop_backend:
     env:
+      DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
       STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
       STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
       STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}

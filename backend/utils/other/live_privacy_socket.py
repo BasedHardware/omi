@@ -144,6 +144,10 @@ class _Operation:
                 from database.live_privacy_lease import certify
 
                 cached = certify(self.lease.uid, client, plane, self.operation)
+                if cached[0] is not None and clock() - cached[1] > CERTIFICATE_REUSE_SECONDS:
+                    # A token read slower than the reuse window may predate a revocation that
+                    # committed while it was in flight: no accept and no mint (panel F1).
+                    cached = (None, cached[1])
                 self._certificates[plane] = cached
             return cached
 
