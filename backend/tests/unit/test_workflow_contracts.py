@@ -2534,7 +2534,8 @@ def test_listen_dry_run_builds_the_helm_argv_from_one_full_reference(tmp_path, r
     env = {k: v for k, v in os.environ.items() if not k.startswith('BACKEND_LISTEN_')}
     env |= {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}", 'RUNNER_TEMP': str(tmp_path)}
     env |= {'LISTEN_HELM_ENV_OVERRIDES_ARGV': str(overrides)} | resolved
-    proc = subprocess.run(['bash', '-c', rendered], cwd=BACKEND_DIR.parent, env=env, capture_output=True, text=True)
+    bash = shutil.which('bash', path=os.pathsep.join(('/opt/homebrew/bin', os.environ.get('PATH', '')))) or 'bash'
+    proc = subprocess.run([bash, '-c', rendered], cwd=BACKEND_DIR.parent, env=env, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     argv = (tmp_path / 'listen-deploy.argv').read_text(encoding='utf-8').splitlines()
     assert argv[-2:] == ['--set-string', pin]
