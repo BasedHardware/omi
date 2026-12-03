@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-phone-mic-start.png",
+      "platform": "mobile-ios",
+      "description": "Home's Record with Phone Mic row with Start, shown while nothing else captures",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-phone-mic-starting.png",
+      "platform": "mobile-ios",
+      "description": "Start busy on itself while the phone mic starts; a second tap is ignored",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-home-phone-mic-live-row.png",
+      "platform": "mobile-ios",
+      "description": "The one live Home row replaces Start once the phone mic listens; it opens the Listening page whose Finish is the phone's one stop",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-home-phone-mic-start-failed.png",
+      "platform": "mobile-ios",
+      "description": "A Start that fails says so with Try Again and keeps the Start row",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-home-phone-mic-permission-denied.png",
+      "platform": "mobile-ios",
+      "description": "A denied microphone says Allow the microphone to record, with Open Settings; Start stays",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
