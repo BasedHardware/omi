@@ -6,6 +6,11 @@ interface ImportMetaEnv {
   /** Omi backend base URL (shared VITE_ prefix — visible to all processes).
    *  Main uses it for the sign-in authorize/token endpoints. */
   readonly VITE_OMI_API_BASE?: string
+  /** Self-hosted builds: disables the auto-updater (MAIN_VITE_OMI_UPDATER_DISABLED=1), so a
+   *  feed update cannot replace a private build with the stock app. */
+  readonly MAIN_VITE_OMI_UPDATER_DISABLED?: string
+  /** Self-hosted builds: WebSocket base for the STT lane (omiListen.ts). */
+  readonly VITE_OMI_LISTEN_WS_BASE?: string
   /** Firebase project id (shared VITE_ prefix — frozen into the main bundle at
    *  build time). Main verifies the relayed Firebase ID token's aud/iss against
    *  it (auth/firebaseIdToken.ts); it must come from here, never the renderer. */

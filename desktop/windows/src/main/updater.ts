@@ -145,6 +145,10 @@ export function initAutoUpdater(
   platform: NodeJS.Platform = process.platform
 ): void {
   if (started || platform !== 'win32') return
+  // Private/self-hosted builds point VITE_OMI_DESKTOP_API_BASE at their own
+  // inference router; an auto-update from Omi's feed would replace that build
+  // with the stock app. Setting MAIN_VITE_OMI_UPDATER_DISABLED=1 at build time opts out.
+  if (import.meta.env.MAIN_VITE_OMI_UPDATER_DISABLED === '1') return
   const devForced = process.env.OMI_UPDATER_DEV === '1'
   if (!app.isPackaged && !devForced) return
   started = true
