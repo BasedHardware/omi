@@ -33,7 +33,7 @@ def enabled() -> bool:
     return default_on(KILL_SWITCH_ENV)
 
 
-def above(threshold: float) -> int:
+def above(threshold: object) -> int:
     """The smallest integer cap strictly above ``threshold``: every comparison against it stays exact."""
     if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not math.isfinite(threshold):
         raise ValueError('finite numeric threshold required')
