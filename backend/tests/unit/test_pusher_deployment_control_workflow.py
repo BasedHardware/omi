@@ -416,20 +416,25 @@ def test_prod_rechecks_live_finalization_alerts_after_rollout_before_final_pass(
 
     steps = {step["name"]: step for step in yaml.safe_load(MANUAL)["jobs"]["deploy"]["steps"] if "name" in step}
     deploy = steps["Deploy Pusher to GKE cluster using Helm"]
+    receipt = steps["Record exact live production Pusher deployment receipt"]
     alert = steps["Reverify live finalization alert route after production rollout"]
     final = steps["Verify final production Pusher matches the canary-qualified candidate"]
-    marker = 'echo "pusher_helm_applied=true" >> "$GITHUB_OUTPUT"'
-    assert deploy["run"].index("upgrade --install") < deploy["run"].index(marker)
-    assert deploy["run"].index(marker) < deploy["run"].index("rollout status")
-    for step in (alert, final):
+    marker = 'echo "pusher_helm_attempted=true" >> "$GITHUB_OUTPUT"'
+    assert deploy["run"].index(marker) < deploy["run"].index("upgrade --install")
+    for step in (receipt, alert, final):
         assert "!cancelled()" in step["if"]
-        assert f"steps.{deploy['id']}.outputs.pusher_helm_applied == 'true'" in step["if"]
+        assert f"steps.{deploy['id']}.outputs.pusher_helm_attempted == 'true'" in step["if"]
         assert "success()" not in step["if"]
 
-    command = final["run"].replace("${{ steps.pusher-prod-receipt.outcome }}", "failure")
-    result = subprocess.run(["bash", "-e", "-c", command], capture_output=True, text=True)
-    assert result.returncode == 1
-    assert "::error::Pusher Helm upgrade applied, but the live receipt failed" in result.stdout
+    for deploy_outcome, receipt_outcome, error in (
+        ("failure", "success", "Pusher Helm deploy or rollout check failed"),
+        ("success", "failure", "Pusher Helm upgrade applied, but the live receipt failed"),
+    ):
+        command = final["run"].replace("${{ steps.deploy-gke.outcome }}", deploy_outcome)
+        command = command.replace("${{ steps.pusher-prod-receipt.outcome }}", receipt_outcome)
+        result = subprocess.run(["bash", "-e", "-c", command], capture_output=True, text=True)
+        assert result.returncode == 1
+        assert f"::error::{error}" in result.stdout
 
 
 def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_identical() -> None:
