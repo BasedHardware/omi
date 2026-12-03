@@ -2166,13 +2166,13 @@
       "budget_p50_minutes": 5,
       "display_name": "apply",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
+      "expected_runs_per_day": 1,
       "if": "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Budget up to one additional manual regional lifecycle apply or rollback per day during rollout. No PR runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6454,9 +6454,9 @@
       }
     },
     "gcp_storage_lifecycle.yml": {
-      "name": "Apply Cloud Storage lifecycle (private-cloud-sync)",
+      "name": "Apply Cloud Storage lifecycle (audio buckets)",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Add a manually dispatched regional audio target. The development push triggers and production environment approval still apply.",
       "triggers": {
         "push": {
           "branches": [
@@ -6472,7 +6472,7 @@
           "inputs": {
             "confirmation": {
               "default": "",
-              "description": "Type APPLY_STORAGE_LIFECYCLE_PROD for prod",
+              "description": "Type APPLY_STORAGE_LIFECYCLE_PROD or APPLY_STORAGE_LIFECYCLE_PROD_REGIONAL for the selected prod target",
               "required": "false",
               "type": "string"
             },
@@ -6481,7 +6481,8 @@
               "description": "Bucket environment to reconcile",
               "options": [
                 "development",
-                "prod"
+                "prod",
+                "prod-regional"
               ],
               "required": "true",
               "type": "choice"
