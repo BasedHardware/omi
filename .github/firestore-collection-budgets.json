@@ -223,12 +223,13 @@
     {
       "collection": "pendant_journal_work",
       "owner": "Goal: Pipeline / SCA-6380",
-      "unit": "one accepted 60-second journal pack processed through claim and pinned readback",
-      "reads_per_unit_budget": 4,
-      "reads_per_day_budget": 24000,
-      "basis": "planning-bound",
-      "source": "backend/database/pendant_journal_intake.py: one point read to claim and one to rehydrate, plus one takeover and one retry. A 100 capture-hour hypothetical cohort produces 6000 packs/day. No serving route or scan. Re-budget fan-out and retries before enrollment.",
-      "reviewed": "2026-12-03"
+      "unit": "one capture hour at 50 frames/s through Offer, Put, worker claim and original readback on 60 full pages",
+      "reads_per_unit_budget": 2280,
+      "reads_per_day_budget": 228000,
+      "basis": "measured",
+      "source": "Same complete flow counted once across both registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 600
     }
   ],
   "dynamic": [
@@ -585,12 +586,13 @@
       "expression": "'pendant_journal_' + self.stage",
       "collection_pattern": "pendant_journal_*",
       "owner": "Goal: Pipeline / SCA-6380",
-      "unit": "one new one-page pack including an offer, two intake transactions and one worker claim and readback",
-      "reads_per_unit_budget": 8,
-      "reads_per_day_budget": 48000,
-      "basis": "planning-bound",
-      "source": "backend/tests/integration/test_pendant_journal_intake_emulator.py counts actual emulator RPCs. The root owner fence costs one document read per transaction. Allow eight such operations per pack including retry headroom at 6000 packs/day. Nested point reads, full privacy, processing and erasure are separate. No mounted production route.",
-      "reviewed": "2026-12-03"
+      "unit": "one capture hour at 50 frames/s through Offer, Put, worker claim and original readback on 60 full pages",
+      "reads_per_unit_budget": 2280,
+      "reads_per_day_budget": 228000,
+      "basis": "measured",
+      "source": "Same complete flow counted once across both registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 600
     }
   ],
   "exempt": [

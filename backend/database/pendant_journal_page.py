@@ -43,6 +43,10 @@ def identity(fields) -> str:
     return hashlib.sha256(json.dumps(fields, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
 
 
+class IntakeDenied(ValueError):
+    pass
+
+
 class PageConflict(ValueError):
     pass
 

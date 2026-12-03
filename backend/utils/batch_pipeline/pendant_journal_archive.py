@@ -120,6 +120,26 @@ def store_pack(bucket, uid: str, intent: Intent, source: Source, leaves: tuple[t
     return Original(intent, bucket.name, int(blob.generation or 0), digest)
 
 
+def close_abandoned_upload(bucket, intent: Intent):
+    """Prevent a late create without overwriting an original that won the race."""
+    blob = bucket.blob(intent.path)
+    try:
+        blob.upload_from_string(_MARKER, if_generation_match=0, retry=None, timeout=10)
+        kind = 'empty_sealed'
+    except PreconditionFailed:
+        blob.reload(retry=None, timeout=10)
+        kind = 'retained_object'
+        if (
+            blob.size == len(_MARKER)
+            and blob.download_as_bytes(if_generation_match=blob.generation, retry=None, timeout=10) == _MARKER
+        ):
+            kind = 'empty_sealed'
+    generation = int(blob.generation or 0)
+    if generation <= 0:
+        raise ValueError('unconfirmed abandoned upload generation')
+    return {'bucket': bucket.name, 'generation': generation, 'kind': kind}
+
+
 def fence_late_creation(bucket, intent: Intent):
     """Fence the exact locator before version enumeration. Never delete the live marker.
 

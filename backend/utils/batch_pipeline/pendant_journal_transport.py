@@ -105,7 +105,7 @@ def handle(intake, bucket, uid, body):
     else:
         leaves = tuple(zip(req.extents, req.packets, strict=True))
         body_size = len(pack(req.source, leaves))
-        states, intent = intake.prepare(key, req.extents, body_size)
+        states, intent = intake.prepare(key, req.extents, body_size, bucket)
         if intent is not None:
             original = store_pack(bucket, uid, intent, req.source, leaves)
             states = intake.stored(key, req.extents, original)

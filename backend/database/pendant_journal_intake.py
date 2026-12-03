@@ -12,13 +12,12 @@ from typing import Callable
 from google.cloud import firestore
 
 from database._client import run_transactional
+from database import pendant_journal_reads
+from database.pendant_journal_page import IntakeDenied as IntakeDenied
+from database.pendant_journal_reservations import active_reservations, prepare_upload
 from database.pendant_journal_page import Key, PageConflict, admit, decisions, identity
-from utils.batch_pipeline.pendant_journal_archive import Intent, Original
-from utils.batch_pipeline.pendant_journal_wire import MAX_BODY, Extent, manifest
-
-
-class IntakeDenied(ValueError):
-    pass
+from utils.batch_pipeline.pendant_journal_archive import Original
+from utils.batch_pipeline.pendant_journal_wire import Extent, manifest
 
 
 class Intake:
@@ -53,9 +52,11 @@ class Intake:
         # Owner erasure installs a durable fence here before walking attempted
         # objects. A delayed writer cannot recreate an absent parent authority.
         self.authorize(tx, key)
-        row = self._owner(key).get(transaction=tx).to_dict() or {}
+        snapshot = self._owner(key).get(transaction=tx)
+        row = snapshot.to_dict() or {}
         if row.get('generation') != key.generation or row.get('state') != 'open':
             raise IntakeDenied('journal generation is not open')
+        return snapshot
 
     def _bounds(self, tx, key, offered):
         ref = self._owner(key).collection('epochs').document(identity(key.payload[:-1]))
@@ -77,44 +78,12 @@ class Intake:
 
         return self._tx(lookup)
 
-    def prepare(self, key: Key, offered: tuple[Extent, ...], size: int):
-        if type(size) is not int or not 0 < size <= MAX_BODY:
-            raise IntakeDenied('invalid pack size')
-        page, intent, mid = self._refs(key, offered)
-        owner = self._owner(key)
-        immutable = {
-            'schema': 1,
-            'key': key.payload,
-            'manifest': mid,
-            'bytes': size,
-            'extents': [asdict(e) for e in offered],
-        }
-
-        def prepare(tx):
-            self._check(tx, key)
-            self._bounds(tx, key, offered)
-            states = decisions(key, page.get(transaction=tx).to_dict(), offered)
-            if 'missing' not in states:
-                return states, None
-            prior = intent.get(transaction=tx).to_dict()
-            if prior:
-                if prior.get('state') != 'pending' or any(prior.get(k) != v for k, v in immutable.items()):
-                    raise IntakeDenied('attempt changed or retired')
-            else:
-                budget = owner.collection('quota').document('pending')
-                row = budget.get(transaction=tx).to_dict() or {}
-                n, b = row.get('objects', 0), row.get('bytes', 0)
-                if type(n) is not int or type(b) is not int or n < 0 or b < 0 or n >= 64 or b + size > 16 * MAX_BODY:
-                    raise IntakeDenied('pending-object quota')
-                tx.set(budget, {'objects': n + 1, 'bytes': b + size})
-                tx.create(intent, {**immutable, 'state': 'pending'})
-            return states, Intent(key.owner_key, intent.id)
-
-        return self._tx(prepare)
+    def prepare(self, key: Key, offered: tuple[Extent, ...], size: int, bucket):
+        return prepare_upload(self, key, offered, size, bucket)
 
     def stored(self, key: Key, offered: tuple[Extent, ...], original: Original):
         page, intent, mid = self._refs(key, offered)
-        if original.intent != Intent(key.owner_key, intent.id):
+        if original.intent.owner_key != key.owner_key:
             raise PageConflict('original from another intent')
         owner = self._owner(key)
 
@@ -123,7 +92,9 @@ class Intake:
             epoch_ref, epoch = self._bounds(tx, key, offered)
             row = intent.get(transaction=tx).to_dict() or {}
             if (
-                row.get('key') != key.payload
+                row.get('object') != original.intent.attempt
+                or row.get('bucket') != original.bucket
+                or row.get('key') != key.payload
                 or row.get('manifest') != mid
                 or row.get('extents') != [asdict(e) for e in offered]
             ):
@@ -138,9 +109,9 @@ class Intake:
                 raise IntakeDenied('attempt retired')
             next_page, obligation, states = admit(key, previous, offered, intent.id)
             budget = owner.collection('quota').document('pending')
-            quota = budget.get(transaction=tx).to_dict() or {}
-            n, b = quota.get('objects'), quota.get('bytes')
-            if type(n) is not int or type(b) is not int or n < 1 or b < row['bytes']:
+            active = active_reservations(budget.get(transaction=tx))
+            slot = active.pop(intent.id, {})
+            if slot.get('object') != original.intent.attempt or slot.get('size') != row['bytes']:
                 raise IntakeDenied('reservation missing')
             # Even a losing race still has a real original: retain its intent,
             # exact generation and cleanup obligation until erasure completes.
@@ -153,7 +124,7 @@ class Intake:
                 tx.set(page, next_page)
                 tx.create(owner.collection('pendant_journal_work').document(obligation['id']), obligation)
             tx.update(intent, {'state': 'stored', 'original': evidence, 'unreferenced': next_page is None})
-            tx.set(budget, {'objects': n - 1, 'bytes': b - row['bytes']})
+            tx.set(budget, {'active': active})
             return states
 
         return self._tx(commit)
@@ -173,19 +144,18 @@ class Intake:
 
         return self._tx(record_end)
 
-    def claim_work(self, key: Key, work_id: str, token: str, now: float, lease: int = 45):
+    def claim_work(self, key: Key, work_id: str, token: str, lease: int = 45):
         """Keyed recovery. No release authority, even for an already claimed job."""
-        import math
         import re
 
         if not re.fullmatch('[a-f0-9]{64}', work_id) or not re.fullmatch('[a-f0-9]{32}', token):
             raise IntakeDenied('invalid work identity')
-        if not math.isfinite(now) or not 1 <= lease <= 120:
+        if type(lease) is not int or not 1 <= lease <= 120:
             raise IntakeDenied('invalid work lease')
         ref = self._owner(key).collection('pendant_journal_work').document(work_id)
 
         def claim(tx):
-            self._check(tx, key)
+            now = self._check(tx, key).read_time.timestamp()
             data = ref.get(transaction=tx).to_dict() or {}
             if data.get('key') != key.payload or data.get('id') != work_id:
                 raise IntakeDenied('unknown work')
@@ -200,48 +170,7 @@ class Intake:
         return self._tx(claim)
 
     def read_for_processing(self, bucket, uid, key: Key, claimed: dict):
-        """A process restart can recover raw packets solely from the durable work and pack."""
-        from database.batch_pipeline_privacy import privacy_owner_key
-        from utils.batch_pipeline.pendant_journal_archive import read_pack
+        return pendant_journal_reads.read_for_processing(self, bucket, uid, key, claimed)
 
-        if key.owner_key != privacy_owner_key(uid):
-            raise IntakeDenied('foreign processing owner')
-        owner = self._owner(key)
-
-        def lookup(tx):
-            self._check(tx, key)
-            row = owner.collection('pendant_journal_work').document(claimed['id']).get(transaction=tx).to_dict() or {}
-            if row != claimed or row.get('state') != 'claimed' or row.get('key') != key.payload:
-                raise IntakeDenied('superseded work')
-            record = owner.collection('intents').document(row['pack']).get(transaction=tx).to_dict() or {}
-            if record.get('state') != 'stored' or record.get('key') != key.payload:
-                raise IntakeDenied('original unavailable')
-            return record, row
-
-        record, row = self._tx(lookup)
-        original = Original(intent=Intent(key.owner_key, row['pack']), **record['original'])
-        inventory = tuple(Extent(**e) for e in record['extents'])
-        bodies = read_pack(bucket, uid, original, key.source, inventory)
-        wanted = tuple(Extent(**e) for e in row['extents'])
-        index = dict(zip(inventory, bodies, strict=True))
-        return [(e, index[e]) for e in wanted]
-
-    def fence_owner(self, key: Key, verify_erasure: Callable):
-        """Verify the trusted erasure authority in the SAME transaction as disabling writes.
-
-        Keep this marker until the successor generation is explicitly reopened.
-        No generic client request is permitted to supply a deletion scope.
-        """
-        ref = self._owner(key)
-
-        def close(tx):
-            verify_erasure(tx, key)
-            current = ref.get(transaction=tx).to_dict() or {}
-            if current.get('generation') != key.generation:
-                raise IntakeDenied('stale erasure')
-            if current.get('state') == 'open':
-                tx.update(ref, {'state': 'erasing'})
-            elif current.get('state') != 'erasing':
-                raise IntakeDenied('unknown erasure state')
-
-        return self._tx(close)
+    def fence_owner(self, key: Key, verify_erasure: Callable) -> bool:
+        return pendant_journal_reads.fence_owner(self, key, verify_erasure)
