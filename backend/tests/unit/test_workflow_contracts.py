@@ -480,9 +480,7 @@ def test_deployment_inventory_and_selector_changes_select_coverage_guard(selecto
         selected, _ = selector.tests_for_changed_paths([path], all_tests)
         assert 'tests/unit/test_workflow_contracts.py' in selected
 
-    selected, _ = selector.tests_for_changed_paths(
-        ['.github/actions/ci-tier/prepare_backend_unit_shards.sh'], all_tests
-    )
+    selected, _ = selector.tests_for_changed_paths(['backend/scripts/prepare_backend_unit_shards.sh'], all_tests)
     assert 'tests/unit/test_workflow_contracts.py' in selected
     assert 'tests/unit/test_backend_unit_sharding.py' in selected
 
@@ -584,7 +582,7 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     # (measured weights) to the least loaded shard (PR #23767: round-robin left
     # walls 433-754s); ties use file count, then one-based shard index.
     sharding = (BACKEND_DIR / "scripts/backend_unit_sharding.py").read_text(encoding="utf-8")
-    prepare = (repo / ".github/actions/ci-tier/prepare_backend_unit_shards.sh").read_text(encoding="utf-8")
+    prepare = (repo / "backend/scripts/prepare_backend_unit_shards.sh").read_text(encoding="utf-8")
     assert "backend_unit_sharding.py" in runner
     assert "backend_unit_shard_weights.tsv" in sharding
     assert (BACKEND_DIR / "scripts/backend_unit_shard_weights.tsv").is_file()
@@ -629,7 +627,7 @@ def test_backend_unit_tier_sizes_fork_selection_and_retains_full_ci(
     runner_temp = tmp_path / "runner"
     output = tmp_path / "github-output"
     result = subprocess.run(
-        ["bash", str(BACKEND_DIR.parent / ".github/actions/ci-tier/prepare_backend_unit_shards.sh")],
+        ["bash", str(BACKEND_DIR / "scripts/prepare_backend_unit_shards.sh")],
         cwd=repo,
         env={
             **os.environ,

@@ -887,6 +887,7 @@
         "scripts/pre-push",
         "scripts/pre-push-singleflight",
         "backend/runtime_images.json",
+        "backend/scripts/prepare_backend_unit_shards.sh",
         "backend/scripts/select_backend_unit_tests.py"
       ],
       "tests": [
