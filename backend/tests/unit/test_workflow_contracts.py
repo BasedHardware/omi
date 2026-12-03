@@ -707,8 +707,10 @@ def test_mobile_generated_files_only_run_for_codegen_or_localization_changes():
     assert asset_outputs["has_flutter_generated"] == "true"
 
     assert "needs.changes.outputs.has_flutter_generated == 'true'" in generated
-    assert "if: needs.changes.outputs.has_app_codegen == 'true'" in generated
-    assert "if: needs.changes.outputs.has_app_l10n == 'true'" in generated
+    assert "HAS_APP_CODEGEN: ${{ needs.changes.outputs.has_app_codegen }}" in generated
+    assert "HAS_APP_L10N: ${{ needs.changes.outputs.has_app_l10n }}" in generated
+    assert "steps.merge_group_scope.outputs.has_app_codegen == 'true'" in generated
+    assert "steps.merge_group_scope.outputs.has_app_l10n == 'true'" in generated
     assert 'fetch-depth: 1' in generated
     assert 'fetch-depth: 1' in android
     assert 'fetch-depth: 0' in changes
@@ -744,6 +746,69 @@ def test_backend_hermetic_fork_deferral_stays_neutral_and_requires_skipped_jobs(
     assert '[[ "$HERMETIC_E2E_RESULT" == "$required_result" ]]' in gate
     assert '[[ "$LISTEN_PUSHER_RESULT" == "$listen_required" ]]' in gate
     assert '[[ "$SYNC_CLOUD_TASKS_RESULT" == "$sync_required" ]]' in gate
+
+
+def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
+    repo = BACKEND_DIR.parent
+    workflow_path = repo / ".github/workflows/backend-hermetic-e2e.yml"
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    if "on" not in workflow and True in workflow:
+        workflow["on"] = workflow.pop(True)
+    jobs = workflow["jobs"]
+    assert jobs["scope"]["if"] == "github.event_name != 'merge_group'"
+
+    merge_group_jobs = (
+        "hermetic-e2e-merge-group",
+        "listen-pusher-stack-gauntlet-merge-group",
+        "sync-cloud-tasks-stack-gauntlet-merge-group",
+    )
+    for job_id in merge_group_jobs:
+        job = jobs[job_id]
+        assert job["if"] == "github.event_name == 'merge_group'"
+        assert "needs" not in job
+        checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
+        scope = next(
+            i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/backend-hermetic-scope"
+        )
+        assert scope == checkout + 1
+        assert job["steps"][scope].get("continue-on-error") is True
+        assert any(
+            "steps.merge_group_scope.outputs.applies != 'false'" in str(step.get("if", ""))
+            for step in job["steps"][scope + 1 :]
+        )
+
+    gate = jobs["merge-gate"]
+    assert set(merge_group_jobs) <= set(gate["needs"])
+    gate_text = (
+        workflow_path.read_text(encoding="utf-8")
+        .split("  merge-gate:\n", 1)[1]
+        .split("  post-merge-failure-issues:\n", 1)[0]
+    )
+    assert 'if [[ "$SCOPE_RESULT" != \'skipped\' ]]' in gate_text
+    assert 'if [[ "$scope_ready" != true ]]' in gate_text
+    assert 'if [[ "$result" != success ]]' in gate_text
+    assert 'if [[ "$selected" != true && "$selected" != false ]]' in gate_text
+    assert (
+        "steps.merge_group_scope.outputs.run_listen == 'true'"
+        in jobs["listen-pusher-stack-gauntlet-merge-group"]["outputs"]["scope_ready"]
+    )
+    assert (
+        "steps.merge_group_scope.outputs.run_sync == 'true'"
+        in jobs["sync-cloud-tasks-stack-gauntlet-merge-group"]["outputs"]["scope_ready"]
+    )
+
+    # PR jobs retain the shared scope dependency and applicability expression.
+    for job_id in ("hermetic-e2e", "listen-pusher-stack-gauntlet", "sync-cloud-tasks-stack-gauntlet"):
+        assert jobs[job_id]["needs"] == "scope"
+        assert "needs.scope.outputs.applies" in jobs[job_id]["if"]
+
+    pipeline_lab = jobs["pipeline-lab-scenarios"]
+    assert pipeline_lab["needs"] == "scope"
+    assert any(
+        step.get("uses") == "./.github/actions/backend-hermetic-scope"
+        and step.get("if") == "github.event_name == 'merge_group'"
+        for step in pipeline_lab["steps"]
+    )
 
 
 def test_python_cli_fork_deferral_uses_the_standard_notice():
@@ -877,6 +942,7 @@ def test_mobile_far_timezone_suites_are_independent_parallel_jobs():
 
 def _mobile_eligibility_env(**overrides: str) -> dict[str, str]:
     env = {
+        "EVENT_NAME": "pull_request",
         "CHANGES_RESULT": "success",
         "DART_EXPECTED": "false",
         "FULL_CI": "true",
@@ -988,7 +1054,10 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     assert "has_app_ios_compile" in changes
     assert "has_app_ios_compile:" in detect_changes
     assert "timeout-minutes: 50" in ios
-    assert "fetch-depth: 0" in ios
+    assert "fetch-depth: ${{ github.event_name == 'merge_group' && '1' || '0' }}" in ios
+    assert 'BASE_SHA: ${{ needs.changes.outputs.diff_base }}' in ios
+    assert 'echo "BASE_SHA=${{ steps.merge_group_scope.outputs.diff_base }}"' in ios
+    assert '--exclusive-platform --base "$BASE_SHA"' in ios
     assert "run-swift-ci.sh --select-toolchain" in ios
     assert "Prove stable iOS compiler emits no Siri metadata" in ios
     assert "hashFiles('app/ios/Podfile.lock')" in ios
