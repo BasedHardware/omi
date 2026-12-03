@@ -4085,6 +4085,135 @@
       "correlation": null
     },
     {
+      "id": "checkoutOpened",
+      "wire_name": "Checkout Opened",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "plan": {
+          "type": "enum",
+          "wire_name": "plan",
+          "values": [
+            "basic",
+            "plus",
+            "unlimited",
+            "unlimited_v2",
+            "operator",
+            "architect",
+            "unknown"
+          ]
+        },
+        "billingInterval": {
+          "type": "enum",
+          "wire_name": "billing_interval",
+          "values": [
+            "month",
+            "year",
+            "unknown"
+          ]
+        },
+        "source": {
+          "type": "enum",
+          "wire_name": "source",
+          "values": [
+            "chat_quota_exceeded",
+            "freemium_switch",
+            "locked_conversation",
+            "locked_memory",
+            "chat_apps",
+            "usage_page",
+            "transcription_settings",
+            "unlimited_deeplink",
+            "macos_billing",
+            "macos_usage_limit",
+            "macos_chat_quota_banner",
+            "windows_billing",
+            "windows_usage_limit",
+            "web_plans",
+            "macos_settings_view",
+            "windows_settings_view",
+            "unknown",
+            "budget_100_percent",
+            "proactive_agent_gate",
+            "screen_context_gate",
+            "mcp_daily_cap",
+            "budget_80",
+            "onboarding",
+            "aha_first_summary",
+            "free_cap",
+            "on_phone_banner",
+            "held_recording",
+            "held_recording_detail",
+            "held_audio",
+            "on_device_at_cap",
+            "macos_chat",
+            "mobile_mcp_cap",
+            "free_minutes_warning"
+          ]
+        },
+        "provider": {
+          "type": "enum",
+          "wire_name": "provider",
+          "values": [
+            "stripe",
+            "play"
+          ]
+        }
+      },
+      "consumers": [
+        "subscription-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "allowanceBlockShown",
+      "wire_name": "Allowance Block Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "source": {
+          "type": "enum",
+          "wire_name": "source",
+          "values": [
+            "free_cap",
+            "held_recording",
+            "held_recording_detail",
+            "on_device_at_cap",
+            "held_audio"
+          ]
+        },
+        "currentPlan": {
+          "type": "enum",
+          "wire_name": "current_plan",
+          "values": [
+            "basic",
+            "plus",
+            "unlimited",
+            "unlimited_v2",
+            "operator",
+            "architect",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "plan_allowance_exhausted",
+            "usage_budget_exhausted"
+          ]
+        }
+      },
+      "consumers": [
+        "eligible-allowance-blocks"
+      ],
+      "correlation": null
+    },
+    {
       "id": "upgradeSucceededAttributed",
       "wire_name": "Upgrade Succeeded Attributed",
       "status": "active",
@@ -6242,6 +6371,76 @@
         "type": "random_attempt_id",
         "field": "correlation_id"
       }
+    },
+    {
+      "id": "pendantStopQuestionShown",
+      "wire_name": "Pendant Stop Question Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "pendant-stop-question"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pendantStopQuestionAnswered",
+      "wire_name": "Pendant Stop Question Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "uncomfortable_to_wear",
+            "forgot_or_no_habit",
+            "charging_is_a_hassle",
+            "not_useful_enough",
+            "device_problem",
+            "other",
+            "note_only"
+          ]
+        },
+        "daysWithoutConnection": {
+          "type": "int",
+          "wire_name": "days_without_connection"
+        },
+        "noteProvided": {
+          "type": "bool",
+          "wire_name": "note_provided"
+        },
+        "plan": {
+          "type": "enum",
+          "wire_name": "plan",
+          "values": [
+            "paid",
+            "free",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "pendant-stop-question"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pendantStopQuestionDismissed",
+      "wire_name": "Pendant Stop Question Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "pendant-stop-question"
+      ],
+      "correlation": null
     }
   ],
   "transport_dispositions": {

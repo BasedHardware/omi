@@ -218,6 +218,36 @@ class AppLocalizationsDa extends AppLocalizations {
   String get tapSyncToStart => 'Tryk på Synkroniser for at starte';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Vedhæng ikke tilsluttet. Tilslut for at synkronisere.';
 
   @override
@@ -13336,7 +13366,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Lydfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobs (færdige / i alt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uploadede filer, der afventer resultater';
 
   @override
   String get syncDetailsCopy => 'Kopiér detaljer til support';
@@ -15660,6 +15690,24 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Nogle optagelser er stadig på din enhed. Lad dem blive færdige med at synkronisere til din telefon, og start derefter opdateringen.';
+
+  @override
+  String get deleteFromServerTitle => 'Slet overalt?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Denne optagelse er uploadet, men endnu ikke transskriberet. Når du sletter den, slettes kopien på Omis servere også permanent, så den aldrig bliver transskriberet. Dette kan ikke fortrydes.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Allerede transskriberet. Slet samtalen for at fjerne den.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Optagelsen bliver stadig behandlet. Du kan slette samtalen, når den vises.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Hvis du sletter her, fjernes kopien fra telefonen. Samtaler for optagelser, der allerede er transskriberet, bevares.';
 
   @override
   String get batteryRestartToRefresh => 'Genstart Omi for at opdatere værdien';

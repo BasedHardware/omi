@@ -218,6 +218,36 @@ class AppLocalizationsEs extends AppLocalizations {
   String get tapSyncToStart => 'Toca Sinc para empezar';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Pendant no conectado. Conecta para sincronizar.';
 
   @override
@@ -13392,7 +13422,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Archivos de audio';
 
   @override
-  String get syncDetailsServerJobs => 'Tareas del servidor (hechas / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Archivos subidos pendientes de resultados';
 
   @override
   String get syncDetailsCopy => 'Copiar detalles para soporte';
@@ -15718,6 +15748,24 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Algunas grabaciones siguen en tu dispositivo. Deja que terminen de sincronizarse con tu teléfono y luego inicia la actualización.';
+
+  @override
+  String get deleteFromServerTitle => '¿Eliminar en todas partes?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Esta grabación se subió pero aún no se ha transcrito. Al eliminarla también se borra de forma permanente la copia en los servidores de Omi, así que nunca se transcribirá. Esto no se puede deshacer.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Ya se transcribió. Elimina su conversación para quitarla.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Esta grabación se seguirá procesando. Puedes eliminar la conversación cuando aparezca.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Al eliminar aquí, se borra la copia del teléfono. Se conservan las conversaciones de las grabaciones ya transcritas.';
 
   @override
   String get batteryRestartToRefresh => 'Reinicia Omi para actualizar';

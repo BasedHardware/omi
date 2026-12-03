@@ -597,6 +597,66 @@ abstract class AppLocalizations {
   /// **'Tap Sync to start'**
   String get tapSyncToStart;
 
+  /// Title of a one-time survey for someone who stopped wearing their Omi pendant. A pendant is the wearable device.
+  ///
+  /// In en, this message translates to:
+  /// **'Why did you stop wearing your pendant?'**
+  String get pendantStopQuestionTitle;
+
+  /// Survey answer. The pendant was physically uncomfortable to wear.
+  ///
+  /// In en, this message translates to:
+  /// **'Uncomfortable to wear'**
+  String get pendantStopReasonUncomfortable;
+
+  /// Survey answer. The person forgot to wear the pendant or never made it a habit.
+  ///
+  /// In en, this message translates to:
+  /// **'I forgot or never got into the habit'**
+  String get pendantStopReasonHabit;
+
+  /// Survey answer. The person found charging the pendant inconvenient.
+  ///
+  /// In en, this message translates to:
+  /// **'Charging is a hassle'**
+  String get pendantStopReasonCharging;
+
+  /// Survey answer. The person did not find the pendant useful enough to keep wearing it.
+  ///
+  /// In en, this message translates to:
+  /// **'Not useful enough'**
+  String get pendantStopReasonValue;
+
+  /// Survey answer. There was a problem with the pendant device.
+  ///
+  /// In en, this message translates to:
+  /// **'A device problem'**
+  String get pendantStopReasonDevice;
+
+  /// Survey answer. The person stopped wearing the pendant for another reason.
+  ///
+  /// In en, this message translates to:
+  /// **'Other'**
+  String get pendantStopReasonOther;
+
+  /// Placeholder in the optional free-text feedback field after the survey answer.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a note (optional)'**
+  String get pendantStopOptionalNote;
+
+  /// Button that sends the optional written survey feedback.
+  ///
+  /// In en, this message translates to:
+  /// **'Send note'**
+  String get pendantStopSendNote;
+
+  /// Confirmation text after the person selects an answer to the survey.
+  ///
+  /// In en, this message translates to:
+  /// **'Thanks for sharing your feedback'**
+  String get pendantStopQuestionThanks;
+
   /// Warning when pendant is not connected
   ///
   /// In en, this message translates to:
@@ -16851,7 +16911,7 @@ abstract class AppLocalizations {
   /// **'Still Processing'**
   String get deleteWhileProcessingTitle;
 
-  /// Delete confirmation for a recording already uploaded whose server job has not finished. Deleting removes the phone copy; the server keeps processing, but if that job fails the app has no local file to re-upload from.
+  /// Delete confirmation for an uploaded recording whose server job has not finished, shown only while the server's owner-cancel switch is off (otherwise deleteFromServerMessage applies). Deleting removes the phone copy; the server keeps processing for now, and if that job fails the app has no local file to re-upload from.
   ///
   /// In en, this message translates to:
   /// **'This recording is already uploaded and Omi is processing it. Deleting it here removes the phone\'s copy. If processing fails, Omi can\'t retry from this phone.'**
@@ -23871,11 +23931,11 @@ abstract class AppLocalizations {
   /// **'Audio files'**
   String get syncDetailsAudioFiles;
 
-  /// Sync details row label: server processing jobs, shown as done / total.
+  /// Copied Sync Details diagnostics label. Counts uploaded audio files in the current phone inventory that still await a server result. Multiple files can share one server job.
   ///
   /// In en, this message translates to:
-  /// **'Server jobs (done / total)'**
-  String get syncDetailsServerJobs;
+  /// **'Uploaded files awaiting results'**
+  String get syncDetailsUploadedFilesAwaitingResults;
 
   /// Sync details button that copies the diagnostics text to the clipboard.
   ///
@@ -27621,6 +27681,36 @@ abstract class AppLocalizations {
   /// **'Some recordings are still on your device. Let them finish syncing to your phone, then start the update.'**
   String get firmwareSyncRecordingsFirstMessage;
 
+  /// Confirmation title when deleting an uploaded recording that the server has not transcribed yet; the server copy is erased too
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Everywhere?'**
+  String get deleteFromServerTitle;
+
+  /// Confirmation body: deleting an uploaded, untranscribed recording also permanently erases it from Omi's servers
+  ///
+  /// In en, this message translates to:
+  /// **'This recording is uploaded but not transcribed yet. Deleting it also permanently erases the copy on Omi\'s servers, so it will never be transcribed. This can\'t be undone.'**
+  String get deleteFromServerMessage;
+
+  /// Shown after deleting a recording the server had already transcribed; the conversation must be deleted separately
+  ///
+  /// In en, this message translates to:
+  /// **'Already transcribed. Delete its conversation to remove it.'**
+  String get deletedRecordingAlreadyTranscribed;
+
+  /// Notice after deletion when the server cannot cancel an uploaded recording.
+  ///
+  /// In en, this message translates to:
+  /// **'This recording will still be processed. You can delete the conversation once it appears.'**
+  String get deletedRecordingWillBeProcessed;
+
+  /// Delete confirmation when the selection contains a transcribed recording.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleting here removes the phone copy. Conversations for recordings that have already been transcribed will stay.'**
+  String get deleteRecordingKeepsConversation;
+
   /// Short caption under the Battery value (shown as a dash) in Omi device settings when the pendant's near-empty battery reading looks stuck after charging. Tells the user that restarting the Omi pendant refreshes the reading. Omi is the product name; keep it untranslated.
   ///
   /// In en, this message translates to:
@@ -27840,7 +27930,7 @@ abstract class AppLocalizations {
   /// Button on the first-run notifications screen that opens the system permission prompt.
   ///
   /// In en, this message translates to:
-  /// **'Allow notifications'**
+  /// **'Allow Notifications'**
   String get permissionPrimingNotificationsCta;
 
   /// Example notification text shown in an illustration of a phone notification. Sam is a sample first name.
