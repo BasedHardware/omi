@@ -47,6 +47,7 @@ VIOLATIONS: dict[str, str] = {
     "json-in-build": "Widget build(BuildContext context) => Text(jsonDecode(raw));",
     "sort-in-build": "Widget build(BuildContext context) {\n final rows = items..sort(compare);\n return list;\n}",
     "list-item-layer": "ListView.builder(itemBuilder: (c, i) => Opacity(opacity: .5, child: row));",
+    "wal-index-sha256": "written = crypto.sha256.convert(bytes);",
     "sync-file-io": "for (final entity in dir.listSync().whereType<File>()) {",
     "json-in-provider": "SharedPreferencesUtil().cache = jsonEncode(conversations);",
     "history-json-on-ui": "final jsonString = jsonEncode(jsonData);",
@@ -65,6 +66,8 @@ class RuleTests(unittest.TestCase):
 
     @staticmethod
     def _path(rule_id: str) -> str:
+        if rule_id == "wal-index-sha256":
+            return "app/lib/utils/wal_index_worker.dart"
         return WAL_INDEX if rule_id == "history-json-on-ui" else PROVIDER
 
     def test_each_rule_fires_on_its_defect(self) -> None:
@@ -101,6 +104,9 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(count_hits("final s = 'raw: ${file.readAsStringSync()}';", PROVIDER)["sync-file-io"], 1)
         self.assertEqual(count_hits("log('index ${jsonEncode(history)}');", WAL_INDEX)["history-json-on-ui"], 1)
         self.assertEqual(count_hits("final s = 'call file.existsSync() later';", PROVIDER)["sync-file-io"], 0)
+
+    def test_sha256_outside_wal_worker_is_clean(self) -> None:
+        self.assertEqual(count_hits(VIOLATIONS["wal-index-sha256"], PROVIDER)["wal-index-sha256"], 0)
 
     def test_async_io_is_clean(self) -> None:
         clean = "final files = await dir.list().toList(); if (await file.exists()) await file.readAsString();"
