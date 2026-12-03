@@ -98,6 +98,17 @@ def test_second_destination_loses_the_same_owner_revision(owner, store):
     assert store.rows[('users', other)]['subscription'] == BASIC
 
 
+def test_disabling_new_links_keeps_existing_purchase_ownership(owner, store, monkeypatch):
+    monkeypatch.setenv('BILLING_RECOVERY_ACCEPT_LINKS', 'true')
+    enroll(owner)
+    records.transfer(KEYS, owner, DEST, DIGEST, PAID, BASIC)
+    monkeypatch.delenv('BILLING_RECOVERY_ACCEPT_LINKS')
+
+    assert not records.accepting_links()
+    assert records.stripe_owner_matches(DEST, PURCHASE)
+    assert not records.stripe_owner_matches(UID, PURCHASE)
+
+
 def test_play_restore_moves_the_bound_purchase_and_keeps_its_provider_anchor(store):
     key = 'synthetic-play-purchase'
     original_account = 'synthetic-google-obfuscated-account'
