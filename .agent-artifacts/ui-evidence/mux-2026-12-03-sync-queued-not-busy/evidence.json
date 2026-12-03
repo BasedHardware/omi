@@ -4,35 +4,42 @@
     {
       "file": "001-mobile-ios-sync-card-before-after.png",
       "platform": "mobile-ios",
-      "description": "Offline Sync card during a server pacing cooldown, light: main (left) says Omi servers are busy, this change (right) says Recordings queued, safe on your phone, with Keep wearing Omi. They'll upload on their own.",
+      "description": "Classic Offline Sync card, light, 2 recordings pending on the phone and a paced-upload cooldown: main (left) says Omi servers are busy; this change (right) says Uploads paused for now and that 2 recordings are safe on this phone.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "002-mobile-ios-sync-auto-before-after.png",
       "platform": "mobile-ios",
-      "description": "Same state on the multi-file Offline Sync page, light: main left, this change right.",
+      "description": "Multi-file Offline Sync card, light, same state: main (left) busy line; this change (right) pause title and phone-copy line.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "003-mobile-ios-sync-card-dark-before-after.png",
       "platform": "mobile-ios",
-      "description": "Classic Offline Sync card in dark mode: main left, this change right.",
+      "description": "Classic card in dark mode, main (left) vs this change (right).",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
-      "file": "004-mobile-ios-sync-card-max-text.png",
+      "file": "004-mobile-ios-sync-card-max-text-before-after.png",
       "platform": "mobile-ios",
-      "description": "Largest accessibility text: main left, this change right. The title clips to two lines on both; the keep-wearing line shows in full.",
+      "description": "Largest text size: main (left) clips the title with an ellipsis; this change (right) wraps the title and shows the whole line.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
-      "file": "005-mobile-ios-sync-card-de-ja-es.png",
+      "file": "005-mobile-ios-sync-card-states.png",
       "platform": "mobile-ios",
-      "description": "This change in German, Japanese and Spanish.",
+      "description": "This change: nothing pending (title alone), Auto Sync off on the classic and multi-file cards (Tap Sync when the pause ends), and after relaunch (cooldown gone, 2m ready to sync with Sync).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-sync-card-de-ar.png",
+      "platform": "mobile-ios",
+      "description": "This change in German (classic card), Arabic RTL (multi-file card) and Arabic at the largest text size.",
       "captured_by": "agent",
       "source": "screencapture"
     }
