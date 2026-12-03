@@ -31,7 +31,7 @@ func wireFinalizationDocuments(service *finalization.Service, store finalization
 	service.Summaries = store
 	service.Documents = finalizationDocuments{
 		jobs:        store,
-		store:       conversations.Store{Docs: store.Docs, Codec: store.Codec, Offload: offload},
+		store:       conversations.Store{Docs: store.Docs, Codec: store.Codec, Offload: offload, Clock: store.Clock},
 		notesDedupe: notesDedupe,
 		syncOnly:    store.SyncOnly,
 		clock:       store.Clock,

@@ -228,6 +228,11 @@ def _observe_go_result(state, process, firestore_proxy, original):
             state.go_evidence['ciphertext_kept'] = True
             return result[1]
         raise UnexpectedGoOutcome
+    trace = re.search(r'^ORDINARY_SYNC_SPEAKER_TRACE=(.+)$', process.stdout, re.MULTILINE)
+    if trace is not None:
+        speaker_trace = json.loads(trace[1])
+        if speaker_trace['exits']:
+            state.speaker_trace = speaker_trace
     status = 'discarded' if final.get('discarded') else final['status']
     if state.replay_erase:
         receipt = re.search(r'^ORDINARY_SYNC_ERASED=(\d+),(\d+)$', process.stdout, re.MULTILINE)

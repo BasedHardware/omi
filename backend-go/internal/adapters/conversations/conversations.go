@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/objectlake"
@@ -113,9 +114,11 @@ type TranscriptReader interface {
 // Store implements guarded Load and ApplyFinalization ports. A consumer defines the
 // interface alongside its other ports.
 type Store struct {
-	Docs    *docstore.Store
-	Codec   crypt.Codec
-	Offload TranscriptReader
+	Docs                *docstore.Store
+	Codec               crypt.Codec
+	Offload             TranscriptReader
+	Clock               clock.Clock
+	ObserveSyncResolver func(SyncResolverExit)
 }
 
 // Load reads an existing, readable conversation for the guarded owner.
@@ -254,6 +257,9 @@ func (s Store) StageFinalization(tx *docstore.Tx, ref Ref, revision Revision, ro
 		}
 		if maskErr := s.stageSyncFields(ref.Owner, fields, row, patch); maskErr != nil {
 			return false, maskErr
+		}
+		if speakerErr := s.stageSyncSpeakers(ref, fields, row); speakerErr != nil {
+			return false, speakerErr
 		}
 		// The notes replace the structured content for the checked sync
 		// revision even when the existing corrections blob is reused.

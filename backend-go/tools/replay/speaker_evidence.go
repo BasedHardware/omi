@@ -32,8 +32,10 @@ func measuredResolver(run *observation) map[string]any {
 		return nil
 	}
 	resolution := documentField(run, "speaker_resolution")
-	if (current["reason"] == "empty_transcript" && (current["status"] != "absent" || resolution != nil)) ||
-		(current["reason"] == "private_cloud_disabled" && (current["status"] != "capture" || objectField(resolution, "status") != "capture")) {
+	status := current["status"]
+	if (current["reason"] == "empty_transcript" && (status != "absent" || resolution != nil)) ||
+		(current["reason"] == "private_cloud_disabled" &&
+			((status != "capture" && status != "unavailable") || objectField(resolution, "status") != status)) {
 		return nil
 	}
 	seconds, ok := current["elapsed_seconds"].(json.Number)

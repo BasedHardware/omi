@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/api/idtoken"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
@@ -98,6 +99,18 @@ func TestOrdinarySyncReplay(t *testing.T) {
 			attempts[phase] = append(attempts[phase], count)
 		},
 	}, nil, true)
+	// Export independent resolver attempts from the worker, not from the stored document.
+	documents := runtime.family.Documents.(finalizationDocuments)
+	var resolverMu sync.Mutex
+	var resolverExits []map[string]any
+	var resolverClock []float64
+	documents.store.ObserveSyncResolver = func(exit conversations.SyncResolverExit) {
+		resolverMu.Lock()
+		defer resolverMu.Unlock()
+		resolverExits = append(resolverExits, exit.Summary)
+		resolverClock = append(resolverClock, float64(exit.Begin.UnixNano())/1e9, float64(exit.End.UnixNano())/1e9)
+	}
+	runtime.family.Documents = documents
 	wireSyncFinalizationReference(runtime.family, syncfinalization.Reference{
 		Client: transport, Bearer: func(context.Context) (string, error) { return "replay-only", nil },
 	})
@@ -152,6 +165,14 @@ func TestOrdinarySyncReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Printf("ORDINARY_SYNC_ATTEMPTS=%s\n", attemptReport)
+	resolverMu.Lock()
+	trace, err := json.Marshal(map[string]any{"exits": resolverExits, "resolver_clock_seconds": resolverClock})
+	resolverMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Printf("ORDINARY_SYNC_SPEAKER_TRACE=%s\n", trace)
+
 }
 
 func replayHeldAdmission(t *testing.T, control *json.Decoder, runtime finalizationRuntime, input ordinaryReplayInput) (finalization.Intent, bool) {

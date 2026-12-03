@@ -69,6 +69,14 @@ func (s Store) snapshotTranscript(ctx context.Context, g queue.Guarded, ref Ref,
 }
 
 func (s Store) transcript(owner string, value any, compressed bool) ([]json.RawMessage, error) {
+	segments, err := s.decodeTranscript(owner, value, compressed)
+	if err != nil {
+		return nil, err
+	}
+	return stripIdentitySidecars(segments)
+}
+
+func (s Store) decodeTranscript(owner string, value any, compressed bool) ([]json.RawMessage, error) {
 	switch raw := value.(type) {
 	case nil:
 		// Python's v3 reader defaults a missing or null field to an empty list.
@@ -92,11 +100,7 @@ func (s Store) transcript(owner string, value any, compressed bool) ([]json.RawM
 	if err != nil {
 		return nil, crypt.ErrUnreadable
 	}
-	segments, err := s.Codec.Decode(owner, crypt.Transcript{Segments: wire, Compressed: compressed})
-	if err != nil {
-		return nil, err
-	}
-	return stripIdentitySidecars(segments)
+	return s.Codec.Decode(owner, crypt.Transcript{Segments: wire, Compressed: compressed})
 }
 
 func stripIdentitySidecars(segments []json.RawMessage) ([]json.RawMessage, error) {
