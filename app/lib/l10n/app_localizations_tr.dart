@@ -9189,7 +9189,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Senkronizasyon kısa süreliğine duraklatıldı — otomatik olarak devam edecek';
 
   @override
-  String get syncCardBackendBusy => 'Omi sunucuları yoğun — kapasite boşaldığında kayıtlarınız eşitlenecek';
+  String get syncCardBackendBusy => 'Yüklemeler şimdilik duraklatıldı';
+
+  @override
+  String get syncCardPausedOnPhone => 'Sesiniz bu telefonda kayıtlı.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Mevcut donanım yazılımı sürümü belirlenemiyor';
@@ -13394,7 +13397,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Ses dosyaları';
 
   @override
-  String get syncDetailsServerJobs => 'Sunucu işleri (biten / toplam)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Yüklenmiş ve sonuç bekleyen dosyalar';
 
   @override
   String get syncDetailsCopy => 'Destek için ayrıntıları kopyala';

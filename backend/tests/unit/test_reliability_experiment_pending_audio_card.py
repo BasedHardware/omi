@@ -152,6 +152,16 @@ def test_the_card_is_a_processing_row_the_wire_model_accepts():
     assert wire['transcript_segments'] == [] and 'recording' not in wire and wire['discarded'] is False
 
 
+def test_audio_that_arrived_late_has_only_now_begun_to_wait():
+    # Recorded an hour ago, uploaded 30 s ago: the app counts its "taking longer" deadline from finished_at.
+    kwargs, _ = readers([unit(3600, 200.0, queued_ago=40), unit(3390, 90.0, queued_ago=30)])
+    row = pending_audio.card(UID, now=NOW, **kwargs)
+    assert (row['started_at'], row['finished_at']) == (at(3600), at(30))
+    # A unit that is no longer waiting, or one outside the stretch, does not move it.
+    late = [unit(3600, 200.0, queued_ago=40), unit(3390, 90.0, queued_ago=5, state='result_ready')]
+    assert pending_audio.arrived_at(late + [unit(100, 30.0, queued_ago=1)], (T - 3600, T - 3300)) == T - 40
+
+
 def test_conversations_are_read_only_when_a_stretch_qualifies():
     kwargs, calls = readers([unit(600, 20.0)])
     assert pending_audio.card(UID, now=NOW, **kwargs) is None

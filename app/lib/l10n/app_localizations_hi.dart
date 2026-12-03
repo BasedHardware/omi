@@ -9160,7 +9160,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get syncCardThrottlePaused => 'सिंक थोड़ी देर के लिए रुका है — यह अपने आप फिर शुरू होगा';
 
   @override
-  String get syncCardBackendBusy => 'Omi के सर्वर व्यस्त हैं — क्षमता उपलब्ध होते ही आपकी रिकॉर्डिंग सिंक हो जाएंगी';
+  String get syncCardBackendBusy => 'अपलोड अभी रुके हैं';
+
+  @override
+  String get syncCardPausedOnPhone => 'आपका ऑडियो इस फ़ोन पर सेव है।';
 
   @override
   String get unableToDetermineFirmwareVersion => 'वर्तमान फ़र्मवेयर संस्करण निर्धारित नहीं किया जा सका';
@@ -13363,7 +13366,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ऑडियो फ़ाइलें';
 
   @override
-  String get syncDetailsServerJobs => 'सर्वर जॉब (पूर्ण / कुल)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'नतीजों की प्रतीक्षा में अपलोड की गई फ़ाइलें';
 
   @override
   String get syncDetailsCopy => 'सपोर्ट के लिए विवरण कॉपी करें';

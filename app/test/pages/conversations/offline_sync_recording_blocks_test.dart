@@ -291,6 +291,44 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
+  testWidgets('Offline Sync shows a single No date group and opens the grouped files', (tester) async {
+    Wal recording(DateTime start, int seconds) => Wal(
+          timerStart: start.millisecondsSinceEpoch ~/ 1000,
+          codec: BleAudioCodec.opus,
+          seconds: seconds,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'pendant',
+          filePath: 'fixture.pcm',
+        );
+    final future = DateTime(2050, 1, 15, 11, 59);
+    final wals = [
+      recording(future.add(const Duration(seconds: 90)), 90),
+      recording(future, 90),
+      recording(DateTime(2029, 1, 3, 9, 41), 120),
+      recording(DateTime.now().subtract(const Duration(hours: 1)), 60),
+    ];
+    final timestamps = wals.map((wal) => wal.timerStart).toList();
+    final sync = await _pump(tester, wals, render: true, textScale: 1.5);
+    final groupedRow = find.text('3m');
+    await tester.scrollUntilVisible(groupedRow, 120, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    expect(find.text('No date'), findsOneWidget);
+    expect(find.text('2m'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'2050|2029|11:59|9:41')), findsNothing);
+    await _frame(tester, '003-mobile-offline-sync-no-date');
+
+    await tester.tap(groupedRow);
+    await tester.pumpAndSettle();
+    expect(find.text('No date · 3m'), findsOneWidget);
+    expect(find.text('No date · 1m 30s'), findsNWidgets(2));
+    expect(find.text('Share Recording'), findsOneWidget);
+    expect(sync.deleted, isEmpty);
+    expect(sync.manuallyRetried, isEmpty);
+    expect(sync.wals.map((wal) => wal.timerStart), timestamps);
+    await _frame(tester, '004-mobile-offline-sync-no-date-files');
+  });
+
   testWidgets('one continuous recording is one row with one Delete, not one per file', (tester) async {
     await _pump(tester, _tooOldAfternoon());
 

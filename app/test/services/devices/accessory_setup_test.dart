@@ -134,6 +134,21 @@ void main() {
       expect(pick.device, isNull);
     });
 
+    test('picker analytics retain only bounded reasons including cancelled requests', () {
+      for (final (outcome, reason) in [
+        ('unavailable', 'busy_migrating'),
+        ('unavailable', 'session_inactive'),
+        ('cancelled', 'stale'),
+        ('cancelled', 'superseded'),
+        ('failed', 'ASErrorDomain:150'),
+      ]) {
+        final pick = AccessoryPick.fromNative({'outcome': outcome, 'error': reason, 'name': 'private'});
+        expect(pick.analyticsProperties, {'outcome': outcome, 'known': false, 'error': reason});
+      }
+      expect(AccessoryPick.fromNative({'outcome': 'cancelled'}).analyticsProperties.containsKey('error'), isFalse);
+      expect(AccessoryPick.fromNative({'error': 'free form details'}).analyticsProperties['error'], 'unknown_error');
+    });
+
     test('other outcomes', () {
       expect(AccessoryPick.fromNative({'outcome': 'cancelled'}).outcome, AccessoryPickOutcome.cancelled);
       expect(AccessoryPick.fromNative({'outcome': 'failed', 'error': 'ASErrorDomain:150'}).error, 'ASErrorDomain:150');

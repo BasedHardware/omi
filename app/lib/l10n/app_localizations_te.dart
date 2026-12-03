@@ -9227,8 +9227,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncCardThrottlePaused => 'సింక్ కొద్దిసేపు నిలిపివేయబడింది — ఇది స్వయంచాలకంగా తిరిగి ప్రారంభమవుతుంది';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi సర్వర్‌లు బిజీగా ఉన్నాయి — సామర్థ్యం అందుబాటులోకి వచ్చిన వెంటనే మీ రికార్డింగ్‌లు సింక్ అవుతాయి';
+  String get syncCardBackendBusy => 'అప్‌లోడ్‌లు ప్రస్తుతానికి నిలిచిపోయాయి';
+
+  @override
+  String get syncCardPausedOnPhone => 'మీ ఆడియో ఈ ఫోన్‌లో సేవ్ అయి ఉంది.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'ప్రస్తుత ఫర్మ్‌వేర్ సంస్కరణను నిర్ధారించలేకపోయాము';
@@ -13434,7 +13436,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ఆడియో ఫైళ్లు';
 
   @override
-  String get syncDetailsServerJobs => 'సర్వర్ జాబ్‌లు (పూర్తైనవి / మొత్తం)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'ఫలితాల కోసం వేచి ఉన్న అప్‌లోడ్ చేసిన ఫైళ్లు';
 
   @override
   String get syncDetailsCopy => 'సపోర్ట్ కోసం వివరాలను కాపీ చేయండి';

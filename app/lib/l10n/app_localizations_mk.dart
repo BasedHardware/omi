@@ -9222,8 +9222,10 @@ class AppLocalizationsMk extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронизацијата е накратко паузирана — ќе продолжи автоматски';
 
   @override
-  String get syncCardBackendBusy =>
-      'Серверите на Omi се преоптоварени — вашите снимки ќе се синхронизираат штом ќе се ослободи капацитет';
+  String get syncCardBackendBusy => 'Качувањата засега се паузирани';
+
+  @override
+  String get syncCardPausedOnPhone => 'Вашиот звук е зачуван на овој телефон.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не може да се одреди тековната верзија на фирмверот';
@@ -13441,7 +13443,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудио датотеки';
 
   @override
-  String get syncDetailsServerJobs => 'Задачи на серверот (завршени / вкупно)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Поставени датотеки што чекаат резултати';
 
   @override
   String get syncDetailsCopy => 'Копирај ги деталите за поддршка';

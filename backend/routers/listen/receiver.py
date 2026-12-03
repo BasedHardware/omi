@@ -167,6 +167,7 @@ from utils.transcribe_decisions import (
 )
 from utils.log_sanitizer import sanitize
 from utils.listen_audio import ChannelConfig, mix_n_channel_buffers, resample_pcm
+from utils.observability.background_transport import observe_client_report as observe_background_transport
 from utils.observability.fallback import record_fallback
 from utils.observability.listen_close import note_ws_close
 from utils.observability.listen_loop import FrameTimer
@@ -2429,6 +2430,8 @@ class ListenReceiver(ReplayFilterMixin):
                 attach_watched_stream(self)
         elif kind == 'speaker_assigned':
             await self._handle_speaker_assigned(payload)
+        elif kind == 'background_socket_health':
+            observe_background_transport(self, payload)
         elif kind == 'client_state':
             from config.demand_processing import enabled as demand_enabled, surface_reporting_enabled
 
