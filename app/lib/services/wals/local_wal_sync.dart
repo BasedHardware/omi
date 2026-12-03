@@ -1303,7 +1303,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
               micStart != null &&
               runFrames.indexed.every((item) =>
                   item.$2.micEpoch == first.micEpoch &&
-                  item.$2.payload.length == 320 &&
+                  (_codec == BleAudioCodec.pcm16
+                      ? item.$2.payload.length == 320
+                      : _deviceId == 'phone-mic' && _codec == BleAudioCodec.opus) &&
                   item.$2.micSampleStart == micStart + 160 * item.$1)
           ? micStart
           : null;
@@ -2450,6 +2452,35 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Future<void> finalizeCurrentSession() async {
     final generation = _sessionGeneration;
     await _enqueueBuffer(() => _finalizeCurrentSession(generation));
+  }
+
+  /// A clean manual End requires both the payload and its owner-scoped index.
+  Future<void> finishRecording(String recording, String owner) {
+    final generation = _sessionGeneration;
+    return _enqueueBuffer(() async {
+      if (!_isCurrent(generation) || owner != SharedPreferencesUtil().uid || recording != _activeRecordingSessionId) {
+        throw StateError('Recording owner changed');
+      }
+      _sealCurrentSession(generation, retainUnconfirmed: true);
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          await _flush(generation);
+        } catch (_) {
+          if (attempt == 1) rethrow;
+          continue;
+        }
+        if (!_isCurrent(generation) || owner != SharedPreferencesUtil().uid) {
+          throw StateError('Recording owner changed');
+        }
+        if (!_wals.any((w) =>
+            w.ownerUid == owner &&
+            w.recordingSessionId == recording &&
+            (w.storage == WalStorage.mem || w.data.isNotEmpty))) {
+          return;
+        }
+      }
+      throw StateError('Recording audio is still waiting for durable storage');
+    });
   }
 
   /// Seal this conversation's admitted frames before yielding, then persist

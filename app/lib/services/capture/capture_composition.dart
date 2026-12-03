@@ -189,6 +189,7 @@ CaptureProvider composeProductionCaptureProvider({
         await ForegroundUtil.initializeForegroundService();
         await ForegroundUtil.startForegroundTask();
       },
+      startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,
       stopForeground: ForegroundUtil.stopForegroundTask,
     ),
     localSegmentStore: localSegmentStore ?? LocalSegmentStore.appSupport(),

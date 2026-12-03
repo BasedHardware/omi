@@ -1,9 +1,7 @@
 # Capture Coordinator Architecture
 
-`capture_coordinator.dart` owns conversation capture in the mobile app. The
-wearable streams live; Transcribe Later is retired (SCA-4440), so no user path
-enables batch capture and startup turns the old preference off. An Omi call can suspend wearable capture. Home and onboarding
-send people without a wearable to pairing. Siri Start Listening uses that
+`capture_coordinator.dart` owns conversation capture in the mobile app. Explicit phone microphone capture and wearable capture share live and recovery routing; Transcribe Later is retired (SCA-4440), so no user path
+enables batch capture and startup turns the old preference off. An Omi call can suspend wearable capture. Home also offers a manual microphone start while the coordinator is idle. Onboarding offers pairing. Siri Start Listening uses that
 same device capture path.
 
 Related documents:
@@ -38,12 +36,17 @@ the registered reconciliation opens transport after the pass. Native ingress
 health can defer started telemetry until verification. Without a connected device, idle mute and unmute change policy
 without opening a socket or BLE subscription.
 
-Historical phone phases, events, and ports remain in the coordinator for
-compatibility with protected capture contracts and old snapshots. Launch
-sanitization restores idle ownership and preserves the session sequence.
-The legacy phone pause marker and pending discard recovery still handle
-previous builds. Historical audio still uses the WAL recovery and upload paths.
-Chat dictation and voice enrollment use their own microphone paths.
+A user tap admits a phone recording only from idle, with microphone permission and a free input.
+A disconnect never starts it automatically. The tap supplies 16 kHz mono samples; each 10 ms
+frame is Opus-encoded once for the shared journal/WAL and socket consumer. A final short frame
+is padded for decoding and carries no sample-position claim. Android holds a microphone-type
+foreground service until the input closes. Interruptions end the input epoch. Stop drains the
+input and awaits durable custody before Finish succeeds. Reconstructed clients recover existing
+WALs and start idle. Legacy Transcribe Later holds still require user action.
+
+Set `mobile-phone-mic-disabled` to true to refuse starts and end active phone input on the next
+health check after the cached flag updates. Socket connection and reconnect use `source=phone`;
+the shared upload filenames retain a phone source marker.
 
 ## Dispatch and I/O
 

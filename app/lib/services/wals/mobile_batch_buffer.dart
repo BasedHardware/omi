@@ -211,6 +211,7 @@ class MobileBatchBuffer {
     String? recordingSessionId,
     BatchLiveContext? liveContext,
     int? Function()? observeLiveOrdinal,
+    bool microphone = false,
     bool preserveAccountChangeFrames = false,
   }) {
     final enforceBudget = !preserveAccountChangeFrames || _pendingRescans == 0;
@@ -228,6 +229,7 @@ class MobileBatchBuffer {
       if (_wal != null &&
           (_wal!.ownerUid != uid ||
               _wal!.codec != codec ||
+              (_wal!.deviceModel == 'Phone Microphone') != microphone ||
               _wal!.recordingSessionId != recordingSessionId ||
               _liveContext != liveContext)) {
         seal();
@@ -240,7 +242,8 @@ class MobileBatchBuffer {
         }
         final token = const Uuid().v4().replaceAll('-', '');
         final start = now.microsecondsSinceEpoch / 1000000;
-        final name = 'audio_omimobilebatch${token}_${codec}_16000_1_fs${codec.getFrameSize()}_$start.bin';
+        final origin = microphone ? 'omimobilebatchphonemic' : 'omimobilebatch';
+        final name = 'audio_$origin${token}_${codec}_16000_1_fs${codec.getFrameSize()}_$start.bin';
         final wal = Wal(
           timerStart: start.floor(),
           seconds: 0,
@@ -250,8 +253,8 @@ class MobileBatchBuffer {
           storage: WalStorage.disk,
           status: WalStatus.miss,
           filePath: name,
-          device: 'omimobilebatch$token',
-          deviceModel: 'Omi',
+          device: '$origin$token',
+          deviceModel: microphone ? 'Phone Microphone' : 'Omi',
           ownerUid: uid,
           geolocation: geolocation,
           recordingSessionId: recordingSessionId,

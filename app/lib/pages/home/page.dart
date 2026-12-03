@@ -523,7 +523,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       } else if (Platform.isIOS) {
         // Stop a headless foreground-task engine persisted by an older build.
         // Native BLE/audio background modes continue to own active capture.
-        await ForegroundUtil.stopForegroundTask();
+        await ForegroundUtil.releaseHomeHold();
       }
       if (mounted) {
         final owner = SharedPreferencesUtil().uid;
@@ -1288,7 +1288,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     // Remove foreground task callback to prevent memory leak
     FlutterForegroundTask.removeTaskDataCallback(_onReceiveTaskData);
     if (Platform.isAndroid) {
-      ForegroundUtil.stopForegroundTask();
+      ForegroundUtil.releaseHomeHold();
     }
     super.dispose();
   }

@@ -1,7 +1,7 @@
 # Mobile Standard pendant batch lane
 
-Default off. Scope: Omi pendant Opus on the ordinary Omi STT path. Explicit
-Transcribe Later, phone microphones, OpenGlass, custom/on-device STT, onboarding,
+Default off. Scope: Omi pendant Opus and explicit phone microphone Opus on the ordinary Omi STT path. Explicit
+Transcribe Later, OpenGlass, custom/on-device STT, onboarding,
 voice commands and installations with realtime integrations keep existing routing.
 No UI or localization changes. ONNX Runtime requires iOS 15.1, so the deployment
 minimum advances from 15.0 to 15.1; flag rollback does not undo that binary minimum.

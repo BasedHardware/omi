@@ -223,10 +223,12 @@ class LocalPreviewAdmission {
   }
 
   /// Account cleanup must preserve suppressed, not-yet-durable frames for the old owner.
-  bool preserveForAccountChange(List<HeldPendantFrame> frames, MobileStandardBatch? lane, String? recordingSessionId) =>
+  bool preserveForAccountChange(List<HeldPendantFrame> frames, MobileStandardBatch? lane, String? recordingSessionId,
+          {bool microphone = false}) =>
       lane?.preserveForOwner(
         [for (final frame in frames) (frame.payload, frame.capturedAt ?? now())],
-        codec: pendantCodec,
+        codec: microphone ? BleAudioCodec.opus : pendantCodec,
+        microphone: microphone,
         recordingSessionId: recordingSessionId,
       ) ??
       false;

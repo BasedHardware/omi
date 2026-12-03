@@ -636,6 +636,10 @@ sealed class CaptureEvent {
 
 /// `streamRecording`. [resumePolicy] mirrors the resumeCapture argument: an
 /// explicit start unmutes and captures the pre-start policy for restore.
+class MicrophoneStartRequested extends CaptureEvent {
+  const MicrophoneStartRequested();
+}
+
 class PhoneStartRequested extends CaptureEvent {
   const PhoneStartRequested({this.resumePolicy = true});
   final bool resumePolicy;
@@ -644,7 +648,9 @@ class PhoneStartRequested extends CaptureEvent {
 /// `stopStreamRecording`. [userStop] selects the user-stop policy restore;
 /// [resumeSuspendedPendant] maps resumeHandedOffPendant.
 class PhoneStopRequested extends CaptureEvent {
-  const PhoneStopRequested({required this.reason, required this.userStop, this.resumeSuspendedPendant = true});
+  const PhoneStopRequested(
+      {required this.reason, required this.userStop, this.resumeSuspendedPendant = true, this.sessionKey});
+  final String? sessionKey;
   final String reason;
   final bool userStop;
   final bool resumeSuspendedPendant;
@@ -831,7 +837,8 @@ class OnboardingBatchChanged extends CaptureEvent {
 /// `_recoverPhoneRestoreMarker` — a phone recording left its policy intent
 /// persisted across a process boundary; restore it.
 class LaunchRecovery extends CaptureEvent {
-  const LaunchRecovery({required this.markerPending, required this.mutedBefore});
+  const LaunchRecovery({required this.markerPending, required this.mutedBefore, this.owner});
+  final String? owner;
   final bool markerPending;
   final bool mutedBefore;
 }
@@ -1044,7 +1051,8 @@ class WritePhoneRestoreMarkerStage extends CaptureStage {
 }
 
 class ClearPhoneRestoreMarkerStage extends CaptureStage {
-  const ClearPhoneRestoreMarkerStage();
+  const ClearPhoneRestoreMarkerStage({this.owner});
+  final String? owner;
 }
 
 /// Live phone teardown (`stopStreamRecording` non-batch tail).
@@ -1570,7 +1578,7 @@ class CaptureCoordinator {
             priorDebt?.reason == SuspendReason.phone
         ? priorDebt
         : null;
-    final restoreHeldDebtPolicy = preserveDebt != null ? env.policyMuted : null;
+    final restoreHeldDebtPolicy = preserveDebt != null || event is MicrophoneStartRequested ? env.policyMuted : null;
 
     final restoringReconnect = priorDebt != null &&
         (priorDebt.reason == SuspendReason.reconnect || priorDebt.reconnectResumePending) &&
@@ -1877,6 +1885,23 @@ class CaptureCoordinator {
 // -------------------------------------------------------------------------
 
 CaptureTransition transitionCapture(CaptureCoordinatorState state, CaptureEvent event, CaptureEnvironment env) {
+  if (state.active?.deviceId == 'phone-mic') {
+    if (event is CaptureIdentityChanged || state.active?.accountId != env.accountId) {
+      return CaptureTransition(CaptureCoordinatorState.idle(sessionSeq: state.sessionSeq), const [
+        NativeMicStop(),
+        SocketClose('account changed'),
+        RunStage(RecordingMarkStage(RecordingState.stop)),
+      ]);
+    }
+    if (event is NativeMicStalled ||
+        event is MicInterruptionChanged && event.began ||
+        event is CaptureLivenessFailure &&
+            event.sessionKey == state.active?.sessionKey &&
+            event.reason == CaptureLivenessReason.noFrames &&
+            _livenessFailureIsCurrent(state, event, env)) {
+      return _reducePhoneStop(state, const PhoneStopRequested(reason: 'interrupted', userStop: true));
+    }
+  }
   final prefix = <CaptureEffect>[];
   var ignoreExpiredSilenceResume = false;
   final grace = state.pendantSuspension;
@@ -1925,8 +1950,11 @@ CaptureTransition transitionCapture(CaptureCoordinatorState state, CaptureEvent 
 
 CaptureTransition _transitionCapture(CaptureCoordinatorState state, CaptureEvent event, CaptureEnvironment env) =>
     switch (event) {
+      MicrophoneStartRequested() => _startIdleMicrophone(state, env),
       PhoneStartRequested() => _reducePhoneStart(state, event, env),
-      PhoneStopRequested() => _reducePhoneStop(state, event),
+      PhoneStopRequested() => event.sessionKey != null && event.sessionKey != state.active?.sessionKey
+          ? CaptureTransition(state, const [])
+          : _reducePhoneStop(state, event),
       PhoneDiscardRequested() => _reducePhoneDiscard(state),
       FinishRequested() =>
         _rejectStaleTarget(state, event.target, env) ?? _reduceFinish(state, event.liveConversationId),
@@ -1973,6 +2001,41 @@ CaptureTransition? _rejectStaleTarget(
     return null;
   }
   return CaptureTransition(state, const [], result: const StaleSystemSurfaceTarget());
+}
+
+CaptureTransition _startIdleMicrophone(CaptureCoordinatorState state, CaptureEnvironment env) {
+  if (state.phase != CapturePhase.idle ||
+      state.suspended.isNotEmpty ||
+      env.callActive ||
+      env.systemAudioRecording ||
+      env.batchModeEnabled ||
+      !env.signedIn() ||
+      (env.accountId ?? '').isEmpty) {
+    return CaptureTransition(state, const [], result: false);
+  }
+  final sequence = state.sessionSeq + 1;
+  final key = 'mic-$sequence';
+  return CaptureTransition(
+    state.copyWith(
+      phase: CapturePhase.phoneLive,
+      sessionSeq: sequence,
+      mutedBeforePhone: () => env.policyMuted,
+      active: () => ActiveCaptureSession(
+          source: CaptureSource.phone,
+          mode: CaptureTransport.live,
+          sessionKey: key,
+          accountId: env.accountId,
+          deviceId: 'phone-mic'),
+    ),
+    [
+      const CheckPhonePermission(),
+      RunStage(WritePhoneRestoreMarkerStage(mutedBefore: env.policyMuted)),
+      if (env.policyMuted) const PolicyWrite(false),
+      MintRecording(sessionKey: key, telemetrySource: 'phone_mic_live', requestOrigin: 'explicit_user'),
+      const RunStage(StartPhoneSessionStage(mode: CaptureTransport.live)),
+    ],
+    result: true,
+  );
 }
 
 CaptureTransition _reducePhoneStart(CaptureCoordinatorState state, PhoneStartRequested event, CaptureEnvironment env) {
@@ -2076,6 +2139,11 @@ CapturePhase _pendantResumePhase(CaptureTransport mode, bool wasPaused) => switc
       (_, false) => CapturePhase.pendantLive,
     };
 
+// The next owner restores its policy after the previous socket and telemetry close.
+const _closeMicrophoneForHandoff = RunStage(
+  StopPhonePolicyRestoreStage(mutedBefore: null, pendantResumeFollows: true, userStop: true),
+);
+
 CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopRequested event) {
   if (!state.phoneOwns) {
     // An unowned phone stop must not tear down a pendant or a call's capture.
@@ -2149,6 +2217,11 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
     effects.add(RunStage(StopPhoneLiveStage(reason: event.reason)));
   }
 
+  if (state.active?.deviceId == 'phone-mic' &&
+      (state.callActive ||
+          event.userStop && event.resumeSuspendedPendant && pendantSuspension?.reason == SuspendReason.phone)) {
+    effects.add(_closeMicrophoneForHandoff);
+  }
   if (state.callActive) {
     // The call keeps the channel: no pendant resume and no shared-policy
     // restore until the call ends. A phone-suspended pendant becomes a call
@@ -2334,6 +2407,7 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
   if (pendantSuspension?.reason == SuspendReason.phone) {
     suspended.remove(pendantSuspension);
     if (!wasBatch) effects.add(process);
+    if (state.active?.deviceId == 'phone-mic') effects.add(_closeMicrophoneForHandoff);
     if (state.callActive) {
       // Same rule as a phone stop mid-call: the call keeps the channel, the
       // pendant's conversation already ended, so only its pre-handoff identity
@@ -2408,6 +2482,7 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
 
   if (!wasBatch) effects.add(process);
   if (state.callActive) {
+    if (state.active?.deviceId == 'phone-mic') effects.add(_closeMicrophoneForHandoff);
     return CaptureTransition(
       state.copyWith(
         phase: CapturePhase.callActive,
@@ -2500,13 +2575,15 @@ CaptureTransition _reduceResume(CaptureCoordinatorState state, CaptureEnvironmen
   }
   if (env.silencePaused) return _reduceSilenceResume(state, env);
   return switch (state.phase) {
-    CapturePhase.phonePaused => CaptureTransition(state.copyWith(phase: CapturePhase.phoneLive), const [
-        PolicyWrite(false),
+    CapturePhase.phonePaused => CaptureTransition(state.copyWith(phase: CapturePhase.phoneLive), [
+        const PolicyWrite(false),
         // The socket may have closed during a long pause; reopen it for the
         // same recording (narrow phone-paused socket exception: the pause
         // keeps socket and recording id, it only stops audio).
-        SocketOpen(codec: BleAudioCodec.pcm16, sampleRate: 16000, ensureOnly: true),
-        NativeMicStart(PhoneMicSessionMode.live),
+        state.active?.deviceId == 'phone-mic'
+            ? const SocketOpen(codec: BleAudioCodec.opus, sampleRate: 16000, source: 'phone', ensureOnly: true)
+            : const SocketOpen(codec: BleAudioCodec.pcm16, sampleRate: 16000, ensureOnly: true),
+        const NativeMicStart(PhoneMicSessionMode.live),
       ]),
     CapturePhase.phoneBatchPaused => CaptureTransition(state.copyWith(phase: CapturePhase.phoneBatchLive), const [
         PolicyWrite(false),
@@ -3259,11 +3336,14 @@ CaptureTransition _reducePhoneBatchStart(CaptureCoordinatorState state, PhoneBat
 }
 
 CaptureTransition _reduceLaunchRecovery(CaptureCoordinatorState state, LaunchRecovery event, CaptureEnvironment env) {
-  if (!event.markerPending) return CaptureTransition(state, const []);
-  final effects = <CaptureEffect>[const RunStage(ClearPhoneRestoreMarkerStage())];
+  if (!event.markerPending || event.owner != null && (event.owner != env.accountId || state.phoneOwns)) {
+    return CaptureTransition(state, const []);
+  }
+  final effects = <CaptureEffect>[];
   if (!state.phoneOwns && env.paused != event.mutedBefore) {
     effects.add(PolicyWrite(event.mutedBefore));
   }
+  effects.add(RunStage(ClearPhoneRestoreMarkerStage(owner: event.owner)));
   return CaptureTransition(state, effects);
 }
 

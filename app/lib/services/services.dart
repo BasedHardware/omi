@@ -13,6 +13,7 @@ import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/sockets.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart';
 
 class ServiceManager {
   late IMicRecorderService _mic;
@@ -230,7 +231,7 @@ class BackgroundService {
         if (onInitializing != null) {
           onInitializing();
         }
-      } else if (event['state'] == 'stopped') {
+      } else if (event['state'] == 'stopped' || event['state'] == 'error') {
         // Close streams
         recordAudioByteStream.cancel();
         recordStalledStream?.cancel();
@@ -248,7 +249,6 @@ class BackgroundService {
   }
 
   void stopRecorder() {
-    if (_status == null) return;
     _service.invoke("recorder.stop");
   }
 }
@@ -283,6 +283,8 @@ abstract class IMicRecorderService {
 
 class MicRecorderBackgroundService implements IMicRecorderService {
   late BackgroundService _runner;
+  Object? _lease;
+  bool _sentStart = false;
 
   MicRecorderBackgroundService({required BackgroundService runner}) {
     _runner = runner;
@@ -297,17 +299,32 @@ class MicRecorderBackgroundService implements IMicRecorderService {
     Function()? onStalled,
     Function(bool began)? onInterruption,
   }) async {
-    await _runner.ensureRunning();
+    final lease = MicrophoneAccess.acquire();
+    _lease = lease;
+    try {
+      await _runner.ensureRunning();
+      if (!identical(_lease, lease)) return;
+      _sentStart = true;
 
-    _runner.startRecorder(
-      onByteReceived: onByteReceived,
-      onRecording: onRecording,
-      onStop: onStop,
-      onInitializing: onInitializing,
-      onStalled: onStalled,
-    );
-
-    return;
+      _runner.startRecorder(
+        onByteReceived: onByteReceived,
+        onRecording: onRecording,
+        onStop: () {
+          MicrophoneAccess.release(lease);
+          if (identical(_lease, lease)) {
+            _lease = null;
+            _sentStart = false;
+          }
+          onStop?.call();
+        },
+        onInitializing: onInitializing,
+        onStalled: onStalled,
+      );
+    } catch (_) {
+      MicrophoneAccess.release(lease);
+      if (identical(_lease, lease)) _lease = null;
+      rethrow;
+    }
   }
 
   @override
@@ -322,7 +339,13 @@ class MicRecorderBackgroundService implements IMicRecorderService {
 
   @override
   void stop() {
-    _runner.stopRecorder();
+    if (_lease == null) return;
+    if (_sentStart) {
+      _runner.stopRecorder();
+    } else {
+      MicrophoneAccess.release(_lease);
+      _lease = null;
+    }
   }
 
   @override

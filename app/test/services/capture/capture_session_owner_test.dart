@@ -22,6 +22,20 @@ CaptureSessionOwner _owner({RecordingTransferCoordinator? coordinator}) => Captu
     );
 
 void main() {
+  test('a microphone hold replaces the location service and releases exactly once', () async {
+    final events = <String>[];
+    final owner = CaptureSessionOwner(
+      coordinator: _coordinator(),
+      startForeground: () async => events.add('location'),
+      startMicrophoneForeground: () async => events.add('microphone'),
+      stopForeground: () async => events.add('stop'),
+    );
+    await owner.setForegroundRequired(true);
+    await owner.setForegroundRequired(true, microphone: true);
+    await owner.setForegroundRequired(true, microphone: true);
+    await owner.close();
+    expect(events, ['location', 'stop', 'microphone', 'stop']);
+  });
   test('reusing the published socket does not close its live transport', () async {
     final owner = _owner();
     owner.replaceSession('user-a/device-a');

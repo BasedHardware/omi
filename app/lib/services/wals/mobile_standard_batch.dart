@@ -84,6 +84,7 @@ class MobileStandardBatch {
     List<(List<int>, DateTime)> frames, {
     required BleAudioCodec codec,
     String? recordingSessionId,
+    bool microphone = false,
   }) {
     // Only the journal files are needed, not the VAD: works during warm-up.
     if (_closed || !_bufferReady || buffer.failed || frames.isEmpty) return false;
@@ -95,11 +96,19 @@ class MobileStandardBatch {
               codec: codec,
               now: capturedAt,
               recordingSessionId: recordingSessionId,
+              microphone: microphone,
               preserveAccountChangeFrames: true) &&
           all;
     }
     buffer.seal();
     return all;
+  }
+
+  /// Wait for all accepted journal frames to reach the on-disk index for manual Finish.
+  Future<void> finishRecording() async {
+    buffer.seal();
+    await buffer.pending;
+    if (buffer.failed) throw StateError('Recording batch is still waiting for durable storage');
   }
 
   /// Reliability experiment `end_open_conversation`: the person ended the conversation. Seal the speech
@@ -192,6 +201,7 @@ class MobileStandardBatch {
     String? deviceId,
     int? packetCounter,
     int? fragmentIndex,
+    bool microphone = false,
   }) {
     if (!_eligible(sessionBatchOnly) || realtimeConsumer || !codec.isOpusSupported()) {
       buffer.seal();
@@ -211,6 +221,7 @@ class MobileStandardBatch {
         now: clock,
         geolocation: geolocation,
         recordingSessionId: recordingSessionId,
+        microphone: microphone,
         liveContext: context,
         observeLiveOrdinal:
             context == null ? null : () => custody.observeBatchFrame(context, packetCounter!, fragmentIndex!));
