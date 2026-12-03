@@ -22,6 +22,10 @@ notes, and every one read on the owner's account held a title.
 - `policy.created_eligible`: a row whose reason is one of the two (`word_floor.BELOW_MINIMUM_REASONS`) owes no
   conversation-created delivery, listed or not. Before, `home_hidden` alone kept it out.
 - `config.conversations_v3.home_lists_short()` reads the switch; `planner.build` passes it.
+- `database.conversations_v3_context.earlier_titles`: a row with one of the two reasons is left out of the
+  day's titles in the outline prompt, listed or not. The prompt and its cache key stay what they were, so a
+  listed short row causes no repeated outline call
+  (`tests/integration/test_conversations_v3_outline_keep_stored_firestore.py`).
 
 Media and recognized background stay hidden. No model call is added, because notes are decided by word count
 and never by Home visibility (`process_conversation._get_structured`, `summary.summary_eligible`): a row
