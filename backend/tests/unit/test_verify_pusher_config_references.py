@@ -211,6 +211,8 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "PUSHER_STORAGE_PCM_BUDGET_MB": "512",
         "CONVERSATION_TERMINAL_FAMILY_MODE": "on",
         "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED": "true",
+        "BPP_FENCE_PRECONDITION_EXEMPT": "true",
+        "BATCH_READY_COUNT_CAP_ENABLED": "true",
         "SYNC_RECORD_COVERAGE_WAIT_MEMO": "true",
         "SYNC_RECORD_WAIT_MEMO_FIRST": "true",
         "SYNC_RECORD_DECODE_FAILURE_MEMO": "true",
