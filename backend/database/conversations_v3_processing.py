@@ -262,6 +262,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             return False
         if snapshot.update_time != revision:
             raise Conflict('summary_source_changed')
+        if current.get(policy.END_RECORD):
+            raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         if current.get('title_locked'):
@@ -1074,6 +1076,8 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         ):
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
+            return False
+        if current.get(policy.END_RECORD):
             return False
         if (
             policy.NATIVE_MANUAL_BINDING in row

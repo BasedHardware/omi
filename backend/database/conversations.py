@@ -16,7 +16,7 @@ from database import home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
-from utils.conversations.v3 import metrics as v3_metrics
+from utils.conversations.v3 import metrics as v3_metrics, policy as v3_policy
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
@@ -2006,6 +2006,11 @@ def persist_processing_result_with_lifecycle(
         ):
             stale_sync_revision = True
             return 'fenced'
+
+        # Only the builder can clear this marker, in the commit that attaches
+        # the first stored speech to this conversation.
+        if existing.get(v3_policy.END_RECORD) and write_data.get('status') == ConversationStatus.completed:
+            return declined('summary_transcript_pending', transient=True)
 
         if not _batch_identity_membership_current(uid, write_data, existing):
             stale_sync_revision = True
@@ -4165,6 +4170,8 @@ def claim_conversation_status_in_txn(
     keeps clock reads outside the core as well.
     """
     if not _conversation_claim_matches(current, expected_status, expected_fields, allow_discarded=allow_discarded):
+        return None
+    if claimed_status == ConversationStatus.completed and current.get(v3_policy.END_RECORD):
         return None
     updates = {'status': claimed_status}
     if extra_updates:

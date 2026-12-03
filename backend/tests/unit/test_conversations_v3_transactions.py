@@ -29,7 +29,7 @@ from database import conversations_v3 as store
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from utils import cloud_tasks
 from utils.other import storage
-from utils.conversations.v3 import bind_request_log_trace, metrics, service, summary
+from utils.conversations.v3 import bind_request_log_trace, metrics, policy, service, summary
 from utils.conversations import (
     lifecycle,
 )  # noqa: F401 -- the commit path's import graph is paid at collection, not in a test's CPU budget
@@ -78,6 +78,30 @@ def speaker_evidence_import():
     # Hydration's real lazy dependency is setup work; import failures still
     # fail this suite and its cost stays inside the whole-file wall limit.
     return importlib.import_module('utils.speakers.evidence')
+
+
+def test_end_record_cannot_publish_notes_or_claim_completion_without_stored_speech(strict, monkeypatch):
+    uid, cid = 'synthetic', 'end'
+    path = ('users', uid, 'conversations', cid)
+    row = {
+        'id': cid,
+        'status': 'processing',
+        'v3_derived': True,
+        'manual_end': True,
+        'v3_process_pending': True,
+        policy.END_RECORD: True,
+        'transcript_segments': [],
+    }
+    strict.rows[path] = row.copy()
+    token = leases.acquire(uid, 'summary-' + cid, firestore_client=strict)
+    monkeypatch.setattr(store.conversations, 'db', strict)
+
+    assert not summary.summary_eligible(row)
+    assert not writers.begin_processing(uid, row, token, force=True, firestore_client=strict)
+    with pytest.raises(service.Conflict, match='summary_transcript_pending'):
+        writers.store_summary(uid, cid, token, 1, {'overview': 'Draft notes'}, AT, firestore_client=strict)
+    assert not lifecycle.complete(uid, cid)
+    assert strict.rows[path] == row
 
 
 def test_two_workers_get_one_lease(strict):

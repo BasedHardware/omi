@@ -1096,8 +1096,8 @@ async def _plan_projection(
             # it. Off, or with no such credit on the conversation, the count is unchanged.
             unseen_words, tail_credit = live_tail.rewrite_words(prior, row, new_words, uid)
             # Experiment end_open_conversation: a conversation written from its End's live words alone
-            # (end_record) gets its first stored speech. Its notes read no stored text, so every landed
-            # word is new to them, and the pass this owes is not the row's one late rewrite.
+            # (end_record) gets its first stored speech. Schedule notes without spending the late
+            # rewrite, including when replacing a legacy summary based on the live tail alone.
             tail_only = end_record.first_stored_words(prior, before, new_words)
             if tail_only:
                 unseen_words = new_words
@@ -2019,7 +2019,7 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
         # this lease. Use its latest input and coverage to reuse the notes
         # while still running the remaining processing and derived effects.
         current = await run_blocking(db_executor, _load_processing_row, uid, cid)
-        if current and current.get('v3_process_pending'):
+        if current and current.get('v3_process_pending') and not current.get(policy.END_RECORD):
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
             result = await _process_leased(uid, current, token, **lane_args)

@@ -402,4 +402,4 @@ def memory_eligible(row):
 
 def processing_due(row, now):
     retry_at = row.get('v3_process_retry_after')
-    return not isinstance(retry_at, datetime) or retry_at <= now
+    return not row.get(END_RECORD) and (not isinstance(retry_at, datetime) or retry_at <= now)
