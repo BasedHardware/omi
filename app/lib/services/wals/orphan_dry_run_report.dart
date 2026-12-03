@@ -13,6 +13,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 class OrphanDryRunReporter {
   static const enabled = bool.fromEnvironment('OMI_ORPHAN_RECLAIM_DRY_RUN', defaultValue: true);
   static const filename = 'orphan_reclaim_dry_run.json';
+  static const incompleteFilename = 'orphan_reclaim_dry_run.incomplete.json';
   static const _lastReport = 'orphanReclaimDryRun.lastReportMs';
   static const _pending = 'orphanReclaimDryRun.pending';
   // A capturing phone may rarely finish a clean census, so incomplete passes are written too,
@@ -34,32 +35,45 @@ class OrphanDryRunReporter {
         _busy = false;
         return false;
       }
-      final report = File('${dir.path}/$filename');
-      final type = await FileSystemEntity.type(report.path, followLinks: false);
-      if (type != FileSystemEntityType.notFound) {
-        if (type != FileSystemEntityType.file || await report.length() > 128 * 1024) {
-          _busy = false;
-          return false;
-        }
-        final previous = jsonDecode(await report.readAsString());
-        if (previous is! Map || previous['schema_version'] != 1 || previous['observed_at_ms'] is! int) {
-          _busy = false;
-          return false;
-        }
+      final previous = await _read(File('${dir.path}/$filename'));
+      if (previous == false) {
+        _busy = false;
+        return false;
+      }
+      if (previous is Map && previous['census_complete'] == true) {
         final observed = previous['observed_at_ms'] as int;
-        if (previous['census_complete'] == true) {
-          if (last == null || observed > last) last = observed;
-          if (nowMs - last < interval) {
-            _busy = false;
-            return false;
-          }
-        } else if (nowMs - observed < incompleteInterval.inMilliseconds) {
+        if (last == null || observed > last) last = observed;
+      }
+      if (last != null && nowMs - last < interval) {
+        _busy = false;
+        return false;
+      }
+      // Incomplete passes live in their own file so they never replace the last clean report.
+      final incomplete = await _read(File('${dir.path}/$incompleteFilename'));
+      if (incomplete == false) {
+        _busy = false;
+        return false;
+      }
+      if (incomplete is Map) {
+        final observed = incomplete['observed_at_ms'] as int;
+        if (nowMs - observed < incompleteInterval.inMilliseconds) {
           _busy = false;
           return false;
+        }
+        // Restore the history a relaunch dropped, unless a clean report has superseded it.
+        if (!_seen && (last == null || observed > last)) {
+          final passes = incomplete['prior_incomplete_passes'];
+          _incomplete = (passes is int ? passes : 0) + 1;
+          _lastIncomplete = {
+            'census_evidence': incomplete['census_evidence'],
+            'blocking_gates': incomplete['blocking_gates'],
+            'files_observed': incomplete['files_observed']
+          };
+          if (incomplete['prior_interrupted'] == true || incomplete['completed'] == false) _priorInterrupted = true;
         }
       }
       final pendingSince = prefs.getInt(_pending);
-      if (!_seen) _priorInterrupted = pendingSince != null && (last == null || pendingSince > last);
+      if (!_seen) _priorInterrupted |= pendingSince != null && (last == null || pendingSince > last);
       _seen = true;
       if (!await prefs.setInt(_pending, nowMs)) throw StateError('marker unavailable');
       return true;
@@ -67,6 +81,16 @@ class OrphanDryRunReporter {
       _busy = false;
       return false;
     }
+  }
+
+  /// The parsed report, null when absent, or false when it is not a readable small v1 report.
+  static Future<Object?> _read(File report) async {
+    final type = await FileSystemEntity.type(report.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return null;
+    if (type != FileSystemEntityType.file || await report.length() > 128 * 1024) return false;
+    final previous = jsonDecode(await report.readAsString());
+    if (previous is! Map || previous['schema_version'] != 1 || previous['observed_at_ms'] is! int) return false;
+    return previous;
   }
 
   Future<void> finish(Directory dir, SharedPreferences prefs, DateTime now, Map<String, Object?>? counts,
@@ -97,7 +121,7 @@ class OrphanDryRunReporter {
       final tmp = File('${dir.path}/.$filename.${const Uuid().v4()}.tmp');
       await tmp.create(exclusive: true);
       await tmp.writeAsString(jsonEncode(report), flush: true);
-      await tmp.rename('${dir.path}/$filename');
+      await tmp.rename('${dir.path}/${complete ? filename : incompleteFilename}');
       if (!complete) {
         // Counts only, on the device. The daily report and its event wait for a clean census.
         _incomplete++;

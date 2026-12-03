@@ -146,7 +146,9 @@ void main() {
     var emitted = 0;
     await reporter.finish(docs, prefs, now, incomplete, interrupted: false, emit: (_) async => emitted++);
     final file = File('${docs.path}/${OrphanDryRunReporter.filename}');
-    final written = jsonDecode(await file.readAsString()) as Map;
+    final incompleteFile = File('${docs.path}/${OrphanDryRunReporter.incompleteFilename}');
+    expect(await file.exists(), false, reason: 'incomplete passes never take the clean report\'s place');
+    final written = jsonDecode(await incompleteFile.readAsString()) as Map;
     expect(written['census_complete'], false);
     expect(written['would_pass_snapshot']['files'], 0, reason: 'an incomplete census admits nothing');
     expect(emitted, 0, reason: 'only a complete census emits the daily event');
@@ -156,19 +158,29 @@ void main() {
         reason: 'incomplete passes are throttled');
     await write('wals.json', '{"wals":[]}');
     final complete = await scan();
-    expect(await reporter.begin(docs, prefs, later, allowed: true), true);
-    await reporter.finish(docs, prefs, later, complete, interrupted: true, interruptionReason: 'generation_changed',
+    // A relaunch between passes keeps the incomplete-pass history.
+    final restarted = OrphanDryRunReporter();
+    expect(await restarted.begin(docs, prefs, later, allowed: true), true);
+    await restarted.finish(docs, prefs, later, complete, interrupted: true, interruptionReason: 'generation_changed',
         emit: (value) async {
       emitted++;
       expect(value['prior_incomplete_passes'], 1);
+      expect((value['last_incomplete'] as Map)['census_evidence'], isNotNull);
       expect(value['completed'], false);
       expect(value['lifecycle_result'], 'generation_changed');
     });
     expect(emitted, 1);
-    expect(await reporter.begin(docs, prefs, later.add(const Duration(days: 2)), allowed: true), false);
+    expect(await restarted.begin(docs, prefs, later.add(const Duration(days: 2)), allowed: true), false);
     final relaunched = OrphanDryRunReporter();
     expect(await relaunched.begin(docs, prefs, later.add(const Duration(hours: 23)), allowed: true), false);
-    expect(await relaunched.begin(docs, prefs, later.add(const Duration(hours: 24)), allowed: true), true);
+    final nextDay = later.add(const Duration(hours: 24));
+    expect(await relaunched.begin(docs, prefs, nextDay, allowed: true), true);
+    await relaunched.finish(docs, prefs, nextDay, incomplete, interrupted: false, emit: (_) async => emitted++);
+    expect((jsonDecode(await file.readAsString()) as Map)['census_complete'], true,
+        reason: 'a later incomplete pass leaves the last clean report on disk');
+    final second = jsonDecode(await incompleteFile.readAsString()) as Map;
+    expect(second['prior_incomplete_passes'], 0, reason: 'history older than the clean report is not carried');
+    expect(emitted, 1);
   });
 
   test('partial census records each observed failure without attempting a destructive pass', () async {
