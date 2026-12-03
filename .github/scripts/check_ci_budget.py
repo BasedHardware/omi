@@ -364,6 +364,7 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                         errors.append(f"{key}: new entry needs reviewed rationale")
                     continue
                 generated = actual[section][key]
+                workflow = key.split("/", 1)[0]
                 group_runs = row.get("expected_merge_group_runs_per_day", 0)
                 previous_group_runs = previous.get("expected_merge_group_runs_per_day", 0)
                 noop_runs = row.get("expected_merge_group_noop_runs_per_day", 0)
@@ -394,7 +395,20 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                         errors.append(f"{key}: structural or budget change needs rationale change")
                     if section == "jobs" and changed and row["budget_p50_minutes"] == previous["budget_p50_minutes"] and row["expected_runs_per_day"] == previous["expected_runs_per_day"] and group_runs == previous_group_runs and noop_runs == previous_noop_runs and noop_p50 == previous_noop_p50 and group_p50 == previous_group_p50:
                         # Pure narrowing is allowed without a number change.
-                        widening = row["matrix_size"] > previous.get("matrix_size", 1) or row["runner"] != previous.get("runner") or row["if"] != previous.get("if") or row["runs_on"] != previous.get("runs_on")
+                        merge_group_fail_fast_gate = (
+                            previous.get("if") == "${{ !cancelled() }}"
+                            and row["if"] == "${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}"
+                            and "merge_group" in actual["workflows"][workflow]["triggers"]
+                        )
+                        # This condition change keeps the existing required-gate
+                        # invocation alive after merge-group work jobs are cancelled.
+                        # It adds no workflow event or daily run forecast.
+                        widening = (
+                            row["matrix_size"] > previous.get("matrix_size", 1)
+                            or row["runner"] != previous.get("runner")
+                            or (row["if"] != previous.get("if") and not merge_group_fail_fast_gate)
+                            or row["runs_on"] != previous.get("runs_on")
+                        )
                         if widening:
                             errors.append(f"{key}: expanded job needs explicit budget or expected-runs change")
         for workflow, row in data["workflows"].items():

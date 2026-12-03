@@ -143,6 +143,12 @@ jobs:
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
         run: bash backend/testing/e2e/run.sh -q --tb=short
 
+      - name: Cancel failed merge-group run
+        if: ${{ failure() && github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   listen-pusher-stack-gauntlet:
     name: Listen Pusher Stack Gauntlet
     runs-on: ubuntu-latest
@@ -253,6 +259,12 @@ jobs:
             echo "Listen gauntlet state directory was not retained."
           fi
 
+      - name: Cancel failed merge-group run
+        if: ${{ failure() && github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   sync-cloud-tasks-stack-gauntlet:
     name: Sync Cloud Tasks Stack Gauntlet
     runs-on: ubuntu-latest
@@ -352,6 +364,12 @@ jobs:
       - name: Run Sync Cloud Tasks stack gauntlet
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
         run: npm run test:sync-cloud-tasks-stack:emulator
+
+      - name: Cancel failed merge-group run
+        if: ${{ failure() && github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
 
   # Advisory (not in the merge gate, branch protection or any ruleset): the pipeline lab's committed
   # capture -> Finish -> Home scenarios on a local Firestore emulator and Redis, STT from committed
@@ -644,6 +662,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: github.event_name == 'merge_group'
+    permissions:
+      actions: write
+      contents: read
+      issues: read
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.applies == 'true' || steps.merge_group_scope.outputs.applies == 'false') && (steps.merge_group_scope.outputs.full_ci == 'true' || steps.merge_group_scope.outputs.full_ci == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.applies == 'false' && steps.merge_group_scope.outputs.full_ci == 'true' && 'false' || 'true' }}
@@ -654,6 +676,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     if: github.event_name == 'merge_group'
+    permissions:
+      actions: write
+      contents: read
+      issues: read
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.applies == 'true' || steps.merge_group_scope.outputs.applies == 'false') && (steps.merge_group_scope.outputs.full_ci == 'true' || steps.merge_group_scope.outputs.full_ci == 'false') && (steps.merge_group_scope.outputs.run_listen == 'true' || steps.merge_group_scope.outputs.run_listen == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.applies == 'false' && steps.merge_group_scope.outputs.full_ci == 'true' && steps.merge_group_scope.outputs.run_listen == 'false' && 'false' || 'true' }}
@@ -664,6 +690,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     if: github.event_name == 'merge_group'
+    permissions:
+      actions: write
+      contents: read
+      issues: read
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.applies == 'true' || steps.merge_group_scope.outputs.applies == 'false') && (steps.merge_group_scope.outputs.full_ci == 'true' || steps.merge_group_scope.outputs.full_ci == 'false') && (steps.merge_group_scope.outputs.run_sync == 'true' || steps.merge_group_scope.outputs.run_sync == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.applies == 'false' && steps.merge_group_scope.outputs.full_ci == 'true' && steps.merge_group_scope.outputs.run_sync == 'false' && 'false' || 'true' }}
@@ -673,16 +703,13 @@ jobs:
     name: Backend Hermetic Merge Gate
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    # `!cancelled()` rather than `always()`: with cancel-in-progress above, a
-    # superseding push cancels this run mid-flight, and under `always()` the
-    # gate still executed against `cancelled` upstream results and reported a
-    # hard red with no code cause (3 of the last 4 re-run-to-green cycles on
-    # this workflow were exactly that). A cancelled run's verdict belongs to
-    # the superseding run, so the gate must go neutral, not red.
-    if: ${{ !cancelled() }}
+    # Queue cancellation must still leave a non-successful required gate.
+    # PR superseded runs stay neutral, as their verdict belongs to the newer run.
+    if: ${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}
     needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet, hermetic-e2e-merge-group, listen-pusher-stack-gauntlet-merge-group, sync-cloud-tasks-stack-gauntlet-merge-group]
     steps:
       - name: Fail closed on selected hermetic checks
+        if: ${{ always() }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           SCOPE_RESULT: ${{ needs.scope.result }}

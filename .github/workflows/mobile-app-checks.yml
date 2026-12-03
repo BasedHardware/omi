@@ -175,6 +175,12 @@ jobs:
             exit 1
           fi
 
+      - name: Cancel failed merge-group run
+        if: ${{ failure() && github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   analyze-and-test:
     name: Dart Analyze & Tests
     runs-on: ubuntu-latest
@@ -345,6 +351,12 @@ jobs:
             flutter-test-output.log
           if-no-files-found: warn
 
+      - name: Cancel failed merge-group run
+        if: ${{ failure() && github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   journeys-hermetic:
     name: Seeded Journeys (hermetic)
     runs-on: ubuntu-latest
@@ -426,6 +438,12 @@ jobs:
           name: journey-evidence
           path: journey-evidence
           if-no-files-found: warn
+
+      - name: Cancel failed merge-group run
+        if: ${{ failure() && github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
 
   android-compile-smoke:
     name: Android Compile Smoke
@@ -597,6 +615,12 @@ jobs:
           retention-days: 5
           compression-level: 0
 
+      - name: Cancel failed merge-group run
+        if: ${{ failure() && github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   android-unit-tests:
     name: Android JVM Unit Tests
     runs-on: ubuntu-latest
@@ -729,6 +753,12 @@ jobs:
         # does not rebuild every ABI. This job does not wait for the APK.
         run: ./gradlew :app:testDevDebugUnitTest -Ptarget-platform=android-arm64
 
+      - name: Cancel failed merge-group run
+        if: ${{ failure() && github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   android-emulator-checks:
     name: Android Emulator Acceptance
     runs-on: ubuntu-latest
@@ -855,6 +885,12 @@ jobs:
           path: android-acceptance/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Cancel failed merge-group run
+        if: ${{ failure() && github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
 
   ios-compile-check:
     name: iOS Compile Check
@@ -1073,6 +1109,12 @@ jobs:
           print('Xcode 26.6 Runner metadata: no Siri actions or entities')
           PY
 
+      - name: Cancel failed merge-group run
+        if: ${{ failure() && github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   # The two far-timezone passes are separate jobs so each suite owns a full
   # 60-minute ceiling. They used to run sequentially inside one job: on the
   # 2026-11-23 scheduled run (45113684750) Kiritimati took 32m04s and Pago
@@ -1206,6 +1248,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: github.event_name == 'merge_group'
+    permissions:
+      actions: write
+      contents: read
+      issues: read
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1216,6 +1262,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     if: github.event_name == 'merge_group'
+    permissions:
+      actions: write
+      contents: read
+      issues: read
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1226,6 +1276,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: github.event_name == 'merge_group'
+    permissions:
+      actions: write
+      contents: read
+      issues: read
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1241,6 +1295,10 @@ jobs:
       # build.gradle's fallback pin.
       NDK_VERSION: "28.2.13676358"
     if: github.event_name == 'merge_group'
+    permissions:
+      actions: write
+      contents: read
+      issues: read
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1256,6 +1314,10 @@ jobs:
       # build.gradle's fallback pin.
       NDK_VERSION: "28.2.13676358"
     if: github.event_name == 'merge_group'
+    permissions:
+      actions: write
+      contents: read
+      issues: read
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1271,6 +1333,10 @@ jobs:
       # build.gradle's fallback pin.
       NDK_VERSION: "28.2.13676358"
     if: github.event_name == 'merge_group'
+    permissions:
+      actions: write
+      contents: read
+      issues: read
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1281,6 +1347,10 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 50
     if: github.event_name == 'merge_group'
+    permissions:
+      actions: write
+      contents: read
+      issues: read
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1326,6 +1396,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Aggregate conditional mobile checks
+        if: ${{ always() }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           MG_GENERATED_FILES_RESULT: ${{ needs.generated-files-merge-group.result }}

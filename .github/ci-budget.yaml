@@ -229,7 +229,7 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 207,
-      "if": "${{ !cancelled() }}",
+      "if": "${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -242,7 +242,7 @@
         "sync-cloud-tasks-stack-gauntlet-merge-group"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-03: required gate now includes independent merge-group work variants; the unchanged display/check name remains the required result.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-03: required gate now includes independent merge-group work variants; the unchanged display/check name remains the required result. Fail-fast cancellation keeps the same per-group invocation forecast and PR runs neutral.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
