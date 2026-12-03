@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from typing import Annotated, Any, Dict, List, Literal, Optional, cast
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
+from google.api_core.exceptions import Aborted, InvalidArgument
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -30,6 +31,7 @@ import database.hidden_noise_counts as hidden_noise_counts_db
 import database._client as db_client_module
 import database.action_items as action_items_db
 import database.redis_db as redis_db
+from database.firestore_transaction_retry import FirestoreContentionExhausted
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
@@ -2170,6 +2172,12 @@ def delete_conversation(
         LegalHoldActive,
         LegalHoldAuthorityUnavailable,
     ) as error:
+        raise account_gate_busy_http_exception() from error
+    # Raw Firestore transaction decorators report these two retryable failures
+    # outside the typed gate refusals. Keep unrelated ValueErrors unchanged.
+    except (Aborted, InvalidArgument, FirestoreContentionExhausted, ValueError) as error:
+        if db_client_module.firestore_failure_reason(error) not in {'contention', 'expired_transaction'}:
+            raise
         raise account_gate_busy_http_exception() from error
 
 
