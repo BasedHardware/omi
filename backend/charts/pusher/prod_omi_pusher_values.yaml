@@ -243,6 +243,14 @@ env:
     value: "100"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
     value: "0"
+  - name: BUCKET_AUDIO_CANONICAL_REGIONAL
+    value: "omi-audio-canonical-uc1"
+  - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
+    value: "0"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
+    value: "0"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
+    value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT
     value: "0"
   - name: BUCKET_AUDIO_DERIVED
