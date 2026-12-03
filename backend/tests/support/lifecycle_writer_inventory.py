@@ -10,6 +10,31 @@ FIELD_SITES = {
     'utils/conversations/v3/end_answer.py': [
         ('ended_conversation', 'status', 'ConversationStatus.processing', ('status',)),
     ],
+    # The unstored Home row for audio that is not a conversation yet (flag pending_audio_card). It is
+    # answered in the HTTP response only. Nothing is stored.
+    'utils/conversations/v3/pending_audio.py': [
+        (
+            'row',
+            'status',
+            "'processing'",
+            (
+                'audio_files',
+                'created_at',
+                'discarded',
+                'finished_at',
+                'id',
+                'source',
+                'started_at',
+                'status',
+                'structured',
+                'summary_retryable',
+                'tile_state',
+                'title_locked',
+                'transcript_segments',
+                'v3_derived',
+            ),
+        ),
+    ],
     # A per-frame verdict (text or empty) in an upload's status result (flag batch_frame_outcomes). Not a
     # lifecycle state: the key is a range's own label.
     'utils/batch_pipeline/frame_outcomes.py': [
@@ -3659,7 +3684,6 @@ FIELD_SITES = {
             ),
         ),
         ('run_session', 'status', "'failed'", ('error_code', 'error_type', 'status')),
-        ('run_session', 'status', "'intake_deferred'", ('key', 'kind', 'status')),
         ('run_session', 'status', "'verifier_' + decision", ('key', 'kind', 'status')),
         ('run_session', 'status', "'verifier_unverified'", ('key', 'kind', 'status')),
         ('run_session', 'status', "'waiting'", ('reason', 'status', 'wait_cause')),
@@ -3724,14 +3748,6 @@ FIELD_SITES = {
                 'trigger',
                 'vocabulary',
             ),
-        )
-    ],
-    'utils/dream_required_intake.py': [
-        (
-            '_apply',
-            'status',
-            "'completed_duplicate'",
-            ('processing_status', 'rationale', 'route', 'status', 'target_memory_id'),
         )
     ],
     'utils/dream_telemetry.py': [
@@ -3864,14 +3880,6 @@ FIELD_SITES = {
                 'retryable',
                 'status',
             ),
-        )
-    ],
-    'utils/llm/action_item_v2.py': [
-        (
-            'contradicted_capture',
-            'status',
-            "'cancelled'",
-            ('stale', 'stale_evidence_conversation_id', 'stale_reason', 'status'),
         )
     ],
     'utils/llm/goals.py': [

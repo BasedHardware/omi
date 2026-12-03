@@ -308,16 +308,21 @@ def _wake_held_finish(uid, cid, landed_at):
     return created
 
 
-def changed(uid, cid, *, manual_end=False, batch_landed_at=None):
+def changed(uid, cid, *, manual_end=False, batch_landed_at=None, wake_key=None):
+    """``wake_key`` names a wake that must not share this minute's task name with an earlier one."""
     if store.mark_pending(uid, cid, manual_end=manual_end):
         if batch_landed_at is not None and _wake_held_finish(uid, cid, batch_landed_at):
             return
-        enqueue_pending(uid, manual_end_id=cid if manual_end else None)
+        enqueue_pending(uid, manual_end_id=cid if manual_end else None, **({'wake_key': wake_key} if wake_key else {}))
 
 
-def enqueue_pending(uid, *, manual_end_id=None):
+def enqueue_pending(uid, *, manual_end_id=None, wake_key=None):
     try:
-        enqueue(uid, **({'manual_end_id': manual_end_id} if manual_end_id else {}))
+        enqueue(
+            uid,
+            **({'manual_end_id': manual_end_id} if manual_end_id else {}),
+            **({'wake_key': wake_key} if wake_key else {}),
+        )
     except Exception as error:
         metrics.RECONCILES.labels('dispatch_error').inc()
         logger.warning('v3 dispatch deferred exception_type=%s', type(error).__name__)
