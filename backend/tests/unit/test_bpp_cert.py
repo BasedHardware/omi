@@ -563,3 +563,17 @@ def test_cloud_run_scrapes_keep_the_certificate_metrics(config):
         'bpp_cert_mode',
     ):
         assert re.fullmatch(pattern, name), (config, name)
+
+
+def test_epoch_operator_script_requires_a_reason_and_dry_runs_by_default():
+    from unittest.mock import MagicMock
+
+    from scripts import bpp_cert_epoch as ops
+
+    client = MagicMock()
+    with pytest.raises(SystemExit):
+        ops.run(client, 'freeze', ' ', apply=True)
+    plan = ops.run(client, 'restore', 'drill', apply=False)
+    assert plan == {'action': 'restore', 'fields': ['frozen', 'reason', 'value'], 'applied': False}
+    reference = client.collection.return_value.document.return_value
+    assert not reference.create.called and not reference.update.called and not reference.get.called

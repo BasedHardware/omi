@@ -222,3 +222,43 @@ def test_postgres_store_check_never_consults_a_certificate(w, monkeypatch):
     except ValueError:
         pass  # an unbegun customer transaction may be refused; either way no certificate
     assert reads == []
+
+
+def test_epoch_operator_script_provisions_freezes_and_restores(w):
+    from scripts import bpp_cert_epoch as ops
+
+    w.epoch.delete()
+    w.cert._epochs.clear()
+    assert ops.run(w.client, 'provision', 'activation', apply=False)['applied'] is False
+    assert not w.epoch.get().exists, 'dry run writes nothing'
+    w.check()
+    assert w.entry() is None, 'no epoch: the walk does not mint'
+
+    assert ops.run(w.client, 'provision', 'activation', apply=True)['applied'] is True
+    with pytest.raises(SystemExit):
+        ops.run(w.client, 'provision', 'again', apply=True)
+    with pytest.raises(SystemExit):
+        ops.run(w.client, 'restore', 'not frozen', apply=True)
+    w.cert._epochs.clear()
+    w.walks.clear()
+    w.check()
+    w.check()
+    assert len(w.walks) == 1, 'provisioned epoch: mint, then a hit'
+
+    ops.run(w.client, 'freeze', 'console edit', apply=True)
+    assert ops.status(w.client)['frozen'] is True
+    w.cert._epochs.clear()
+    w.walks.clear()
+    w.check()
+    assert len(w.walks) == 1, 'frozen: the certificate is not accepted'
+
+    ops.run(w.client, 'restore', 'edit verified', apply=True)
+    w.cert._epochs.clear()
+    w.walks.clear()
+    w.check()
+    assert len(w.walks) == 1, 'restored with a new value: the old certificate is never accepted'
+    w.redis.flushall()
+    w.walks.clear()
+    w.check()
+    w.check()
+    assert len(w.walks) == 1, 'and a fresh walk under the new value mints, then serves'
