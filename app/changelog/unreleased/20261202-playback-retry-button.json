@@ -1,4 +1,0 @@
-{
-  "change": "When a conversation's audio can't be played, the Try Again button sits on its own surface above the player instead of over the transcript, and tapping it checks again for audio saved on your phone",
-  "platforms": ["ios", "android"]
-}
