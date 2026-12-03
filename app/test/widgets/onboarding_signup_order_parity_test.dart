@@ -8,7 +8,7 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
+import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/pages/onboarding/wrapper.dart';
@@ -286,6 +286,7 @@ void main() {
   const resume = 'onboarding/pocket/v3/resumeStep/$_uid';
   const paywall = 'onboarding/signupPaywall/$_uid';
   const downsell = 'onboarding/trialUpsell/$_uid';
+  const bypassed = 'onboarding/pocket/v3/voiceStepBypassed/$_uid';
   const consent = ['Onboarding Step AI Consent Completed', 'Onboarding Step Completed'];
   const opened = ['Paywall Variant Shown', 'Paywall Opened'];
 
@@ -319,12 +320,13 @@ void main() {
     expect(await world.stored(), {resume: _pairingStep, paywall: 'closed', downsell: true});
     expect(await world.events(tester), offered);
 
-    // Leaving Connect goes straight to the next step.
+    // Leaving Connect goes straight to the next step. No Omi connected, so that is past the
+    // first-memory step, which could only ask to pair again.
     await _skipPairing(tester);
     expect(find.byType(TrialPaywallPage), findsNothing);
     expect(find.byType(TrialUpsellContent), findsNothing);
-    expect(find.byType(FirstMemoryStep), findsOneWidget);
-    expect(await world.stored(), {resume: _pairingStep + 1, paywall: 'closed', downsell: true});
+    expect(find.byType(FoundOmiWidget), findsOneWidget);
+    expect(await world.stored(), {resume: _pairingStep + 2, paywall: 'closed', downsell: true, bypassed: true});
     expect(await world.events(tester), [...offered, 'Onboarding Step Pairing Completed']);
     // The rule was never asked.
     expect(world.flags.reloads, 0);

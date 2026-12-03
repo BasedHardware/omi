@@ -19495,7 +19495,7 @@
     "@permissionPrimingNotificationsBody": {
         "description": "Body of the first-run notifications permission screen: what notifications Omi sends."
     },
-    "permissionPrimingNotificationsCta": "Allow notifications",
+    "permissionPrimingNotificationsCta": "Allow Notifications",
     "@permissionPrimingNotificationsCta": {
         "description": "Button on the first-run notifications screen that opens the system permission prompt."
     },
