@@ -13,6 +13,7 @@ from utils.conversations import phase_shadow
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import home_visibility_index, pipeline_ledger
+from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
 from utils.conversations.v3 import metrics as v3_metrics
@@ -1654,6 +1655,7 @@ def _drop_summary_memo(uid: str) -> None:
 )
 @after_write('conversations')
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
+    from database.conversation_processing_result import privacy_neutral_update
     from database.recurring_voice_privacy import filter_processing_write
 
     # `updated_at` is Firestore document metadata exposed by reads, never an
@@ -1763,7 +1765,13 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             )
             terminal_settled.stamp(existing, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
             _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
-            transaction.set(conversation_ref, home_visibility_index.stamp(write_data, existing), merge=True)
+            stamped = home_visibility_index.stamp(write_data, existing)
+            if masked_writes_enabled():
+                # The row exists in this transaction's read; a masked update of
+                # unchanged authority fields keeps the privacy token (SCA-3508).
+                transaction.update(conversation_ref, privacy_neutral_update(stamped, existing))
+            else:
+                transaction.set(conversation_ref, stamped, merge=True)
             return
 
         write_data.setdefault('has_photos', False)
@@ -1874,7 +1882,7 @@ def persist_processing_result_with_lifecycle(
     independent of observers.
     """
     from database.conversations_v3_fence import permits, wake_repairs
-    from database.conversation_processing_result import stamp_native_visibility, update_fields
+    from database.conversation_processing_result import privacy_neutral_update, stamp_native_visibility, update_fields
     from database.recurring_voice_privacy import filter_processing_write
 
     conversation_data.pop('updated_at', None)
@@ -2185,7 +2193,10 @@ def persist_processing_result_with_lifecycle(
         ):
             home_visibility_index.stamp(write_data, existing)
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
-        if family_enabled:
+        if masked_writes_enabled():
+            # Existence was checked above in this transaction (SCA-3508 step a).
+            transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
+        elif family_enabled:
             transaction.update(conversation_ref, update_fields(write_data))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
