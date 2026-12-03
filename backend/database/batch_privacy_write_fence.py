@@ -249,13 +249,15 @@ def token_write(path: str) -> Write:
 
 
 def augment_commit(request: Any, *, invalidations: set[str] | None = None) -> tuple[Any, int]:
-    writes = (request.get('writes') if isinstance(request, dict) else request.writes) or ()
+    # Normalize dictionary requests before comparing with the protobuf writes
+    # produced by the Home hook. The unchanged path still returns the original.
+    writes = [Write(write) for write in request.get('writes') or ()] if isinstance(request, dict) else request.writes
     count = len(writes)
     home_writes = augment_home_writes(writes)
     tokens = authority_tokens(writes)
     if invalidations is not None:
         invalidations.update(tokens)
-    if not tokens and len(home_writes) == count:
+    if not tokens and len(home_writes) == count and all(a == b for a, b in zip(writes, home_writes)):
         return request, count
     prepared = CommitRequest(request)
     del prepared.writes[:]

@@ -540,6 +540,9 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # persisted separately from Conversation.external_data.calendar_meeting_context.
         DumpSite('utils/conversations/process_conversation.py', '_enrich_meeting_context', 'model_dump'),
         DumpSite('utils/conversations/process_conversation.py', 'derived_effects_steps', 'dict'),
+        # Authenticated app-only list response after list redaction. The
+        # negotiated serializer feeds the HTTP response, never an intelligence sink.
+        DumpSite('routers/conversations.py', 'get_conversations', 'model_dump'),
         DumpSite('routers/conversations.py', 'process_in_progress_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'finalize_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'link_calendar_event', 'model_dump'),
