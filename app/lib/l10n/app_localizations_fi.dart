@@ -217,6 +217,36 @@ class AppLocalizationsFi extends AppLocalizations {
   String get tapSyncToStart => 'Aloita napauttamalla Synkronoi';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Riipus ei ole yhdistetty. Yhdistä synkronoidaksesi.';
 
   @override
@@ -13355,7 +13385,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Äänitiedostot';
 
   @override
-  String get syncDetailsServerJobs => 'Palvelintyöt (valmis / yhteensä)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Lähetetyt tiedostot, joiden tuloksia odotetaan';
 
   @override
   String get syncDetailsCopy => 'Kopioi tiedot tukea varten';
@@ -15674,6 +15704,24 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Osaa nauhoituksista on vielä laitteella. Anna niiden synkronoitua puhelimeen loppuun ja käynnistä sitten päivitys.';
+
+  @override
+  String get deleteFromServerTitle => 'Poistetaanko kaikkialta?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Tämä tallenne on ladattu, mutta sitä ei ole vielä litteroitu. Poistaminen poistaa pysyvästi myös kopion Omin palvelimilta, joten sitä ei koskaan litteroida. Tätä ei voi kumota.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Jo litteroitu. Poista sen keskustelu poistaaksesi sen.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Tallenteen käsittely jatkuu. Voit poistaa keskustelun, kun se tulee näkyviin.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Poistaminen tässä poistaa kopion puhelimesta. Jo litteroitujen tallenteiden keskustelut säilyvät.';
 
   @override
   String get batteryRestartToRefresh => 'Käynnistä Omi uudelleen päivittämiseksi';

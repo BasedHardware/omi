@@ -218,6 +218,38 @@ def _bootloader_is_eligible(kv: Dict, bootloader_sha256: Optional[str]) -> bool:
     )
 
 
+def _rollout_percent(kv: Dict) -> Optional[int]:
+    """The release's rollout_percent (default 100), or None when it is malformed."""
+    raw_percent = str(kv.get('rollout_percent', '100')).strip()
+    if not re.fullmatch(r'[0-9]+', raw_percent):
+        return None
+    percent = int(raw_percent)
+    return percent if 0 <= percent <= 100 else None
+
+
+def _has_device_id(device_id: Optional[str]) -> bool:
+    return bool(device_id and device_id.strip())
+
+
+# The account bucket hashes a prefixed identifier, so an account and a pendant
+# serial never share a bucket input: device_id values are bare 64-hex digests.
+_ACCOUNT_BUCKET_PREFIX = 'account:'
+
+
+def _rollout_identifier(device_id: Optional[str], audience: Optional[ReleaseAudience]) -> Optional[str]:
+    """Who a partial rollout buckets: the pendant when it reports a serial, else the verified account.
+
+    CV1 firmware 3.0.21 and older reports no DIS serial, so those pendants send no device_id;
+    they are bucketed by the caller's verified account instead. device_id stays first so
+    existing device cohorts never move.
+    """
+    if _has_device_id(device_id):
+        return device_id
+    if audience and audience.uid_sha256:
+        return _ACCOUNT_BUCKET_PREFIX + audience.uid_sha256
+    return None
+
+
 def _release_is_eligible(
     kv: Dict,
     device_id: Optional[str],
@@ -228,7 +260,8 @@ def _release_is_eligible(
 ) -> bool:
     """Stable nested cohorts. Missing policy preserves published-release behavior.
 
-    Unidentified clients can receive legacy or 100% releases, never partial cohorts.
+    Partial cohorts bucket by device_id, or by the verified account when there is no
+    device_id. Clients with neither can receive legacy or 100% releases, never partial cohorts.
     Invalid explicit policies fail closed so a typo cannot expand a rollout.
     Explicit version requests ignore rollout_percent, but always honor blocked.
     """
@@ -247,19 +280,17 @@ def _release_is_eligible(
             return True
         if AUDIENCE_CHANNELS_KEY in kv:
             return False
-    raw_percent = str(kv.get('rollout_percent', '100')).strip()
-    if not re.fullmatch(r'[0-9]+', raw_percent):
-        return False
-    percent = int(raw_percent)
-    if not 0 <= percent <= 100:
+    percent = _rollout_percent(kv)
+    if percent is None:
         return False
     if percent == 100:
         return True
-    if percent == 0 or not device_id or not device_id.strip():
+    identifier = _rollout_identifier(device_id, audience)
+    if percent == 0 or identifier is None:
         return False
     # Hash only the identifier, not the release, so expanding the percentage
     # retains existing members and successive releases share the same cohort.
-    bucket = int.from_bytes(hashlib.sha256(device_id.encode('utf-8')).digest()[:8], 'big') % 100
+    bucket = int.from_bytes(hashlib.sha256(identifier.encode('utf-8')).digest()[:8], 'big') % 100
     return bucket < percent
 
 
@@ -403,8 +434,32 @@ def _extract_firmware_response(device: DeviceModel, release: Dict) -> Dict:
     }
 
 
-async def _request_audience(request: Optional[Request], releases: List[Dict]) -> ReleaseAudience:
-    """The caller's audience. The token is verified only when some release has a uid allowlist.
+def _needs_uid(releases: List[Dict], release_prefix: Optional[str], device_id: Optional[str]) -> bool:
+    """Whether any release could use the caller's uid: a uid allowlist, or a partial
+    rollout of this device's firmware when the request has no device_id to bucket by."""
+    tag_pattern = re.compile(f"^{release_prefix}_v", re.IGNORECASE) if release_prefix else None
+    for release in releases:
+        kv = extract_key_value_pairs(release.get("body"))
+        if AUDIENCE_UIDS_KEY in kv:
+            return True
+        if _has_device_id(device_id) or tag_pattern is None:
+            continue
+        if not tag_pattern.match(release.get("tag_name") or ""):
+            continue
+        percent = _rollout_percent(kv)
+        if percent is not None and 0 < percent < 100:
+            return True
+    return False
+
+
+async def _request_audience(
+    request: Optional[Request],
+    releases: List[Dict],
+    release_prefix: Optional[str] = None,
+    device_id: Optional[str] = None,
+) -> ReleaseAudience:
+    """The caller's audience. The token is verified only when some release has a uid allowlist,
+    or when a partial rollout of this device's firmware must bucket a request without a device_id.
 
     An absent or invalid token just means no uid: the update check stays anonymous-safe.
     """
@@ -412,7 +467,7 @@ async def _request_audience(request: Optional[Request], releases: List[Dict]) ->
         return ReleaseAudience()
     channel = app_channel(request.headers.get(APP_CHANNEL_HEADER))
     uid_sha256 = None
-    if any(AUDIENCE_UIDS_KEY in extract_key_value_pairs(r.get("body")) for r in releases):
+    if _needs_uid(releases, release_prefix, device_id):
         uid = await run_in_threadpool(_verified_uid, request.headers.get("authorization"))
         if uid:
             uid_sha256 = hashlib.sha256(uid.encode("utf-8")).hexdigest()
@@ -445,9 +500,10 @@ async def get_latest_version(
     """Return the newest eligible update using stable device rollout cohorts.
 
     device_id is the hex SHA-256 of the device's normalized DIS serial, never the
-    raw serial. Omit it when no serial is available; unidentified clients cannot
-    receive partial rollouts. Blocked releases are never offered. Releases with an
-    audience (allow_uid_sha256, channels) also read the caller's token and app channel.
+    raw serial. Omit it when no serial is available; partial rollouts then bucket by
+    the caller's verified account, and a caller with neither cannot receive them.
+    Blocked releases are never offered. Releases with an audience (allow_uid_sha256,
+    channels) also read the caller's token and app channel.
     """
     device = _get_device_by_model_number(device_model)
     if not device:
@@ -469,7 +525,7 @@ async def get_latest_version(
         raise HTTPException(status_code=404, detail="No releases found for the repository")
 
     release_prefix = _get_release_prefix(device)
-    audience = await _request_audience(request, releases)
+    audience = await _request_audience(request, releases, release_prefix, device_id)
     candidates = _find_candidate_releases(
         releases,
         release_prefix,
