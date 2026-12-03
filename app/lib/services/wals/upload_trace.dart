@@ -7,6 +7,7 @@ typedef UploadTraceSnapshot = ({
   int? sealedAtMs,
   bool recovered,
   WalJournalRecovery? journalRecovery,
+  String? provenance,
 });
 
 /// Measures how long a sealed recording file waits on the phone before the
@@ -35,6 +36,7 @@ class UploadTrace {
   };
   static const int _maxTracked = 256;
   static const int _maxAgeMs = 86400000;
+  static const int _maxMeasurementAgeMs = 30 * _maxAgeMs;
 
   final DateTime Function() _now;
   String? _lastGate;
@@ -59,6 +61,7 @@ class UploadTrace {
     int? sealedAtMs,
     bool recovered = false,
     WalJournalRecovery? journalRecovery,
+    String? provenance,
   }) {
     if (sealedAtSeconds <= 0) return;
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
@@ -78,11 +81,25 @@ class UploadTrace {
       sealedAtMs: sealedAtMs,
       recovered: recovered,
       journalRecovery: journalRecovery,
+      provenance: provenance,
     );
   }
 
   /// The header parked for the upload that starts with [firstFilePath], once.
   UploadTraceSnapshot? take(String firstFilePath) => _pending.remove(firstFilePath);
+
+  /// Provenance and the journal clock are independent of the upload-hold experiment.
+  Map<String, String> measurementHeadersAtSend(UploadTraceSnapshot? upload) {
+    final provenance = upload?.provenance;
+    if (provenance == null) return const {};
+    final sealedAt = upload?.sealedAtMs;
+    final age = sealedAt == null || sealedAt <= 0 ? null : _now().millisecondsSinceEpoch - sealedAt;
+    return {
+      'X-Omi-Upload-Provenance': provenance,
+      if (age != null && age >= 0 && age <= _maxMeasurementAgeMs)
+        'X-Omi-Upload-Measurement-Seal-Age-Ms': age.toString(),
+    };
+  }
 
   /// Evaluate at each HTTP send, including a replay after authentication.
   Map<String, String> holdHeadersAtSend(UploadTraceSnapshot? upload, {required bool holdEnabled}) {

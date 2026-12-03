@@ -100,6 +100,30 @@ class AccessoryPick {
   final bool known;
   final String? error;
 
+  // Keep channel exception descriptions and any future free-form reasons out of analytics.
+  static final _askError = RegExp(r'^ASErrorDomain:-?[0-9]{1,10}$');
+  static const _reasons = {
+    'busy_migrating',
+    'session_inactive',
+    'stale',
+    'superseded',
+    'no_id',
+    'unknown_descriptor',
+    'unsupported',
+    'channel_error',
+    'native_error',
+  };
+
+  Map<String, Object> get analyticsProperties {
+    final reason = error;
+    return {
+      'outcome': outcome.name,
+      if (device != null) 'device_type': device!.type.name,
+      'known': known,
+      if (reason != null) 'error': _reasons.contains(reason) || _askError.hasMatch(reason) ? reason : 'unknown_error',
+    };
+  }
+
   String? get bluetoothId => device?.id;
 
   /// Parses the native `pick` result. A picked accessory whose descriptor maps to no device type
@@ -129,7 +153,7 @@ class AccessoryPick {
           ),
         );
       case 'cancelled':
-        return const AccessoryPick(AccessoryPickOutcome.cancelled);
+        return AccessoryPick(AccessoryPickOutcome.cancelled, error: error);
       case 'failed':
         return AccessoryPick(AccessoryPickOutcome.failed, error: error);
       default:
@@ -296,7 +320,7 @@ class AccessorySetup {
   ///
   /// Every matching device in normal Bluetooth range is offered, not only the one touching the phone.
   Future<AccessoryPick> pick({List<String>? preferKnownExcluding}) async {
-    if (!await isActive()) return const AccessoryPick(AccessoryPickOutcome.unavailable);
+    if (!await isActive()) return const AccessoryPick(AccessoryPickOutcome.unavailable, error: 'unsupported');
     try {
       final result = await _invoke('pick', {
         if (preferKnownExcluding != null) 'preferKnownExcluding': preferKnownExcluding,
@@ -304,7 +328,7 @@ class AccessorySetup {
       return AccessoryPick.fromNative(result is Map ? result : null);
     } catch (e) {
       Logger.debug('AccessorySetup.pick failed: $e');
-      return AccessoryPick(AccessoryPickOutcome.unavailable, error: '$e');
+      return const AccessoryPick(AccessoryPickOutcome.unavailable, error: 'channel_error');
     }
   }
 

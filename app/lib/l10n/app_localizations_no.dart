@@ -9,6 +9,13 @@ class AppLocalizationsNo extends AppLocalizations {
   AppLocalizationsNo([String locale = 'no']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Del rapporter om opptakspålitelighet';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Del nøyaktige opptakstider for hvert segment, status for opplasting og bekreftelse samt enhetens tilstand med Omi-brukerstøtte omtrent hver 12. time. Rapportene knyttes til kontoen din, lagres i 30 dager og inneholder verken lyd eller samtaletekst. Det sendes også en rapport når du åpner denne skjermen, høyst én gang i minuttet.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Økten er utløpt — logg på igjen.';
 
   @override
@@ -9176,8 +9183,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkronisering er satt kort på pause — den fortsetter automatisk';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omis servere er travle — opptakene dine synkroniseres så snart kapasiteten er tilbake';
+  String get syncCardBackendBusy => 'Opplastinger er satt på pause inntil videre';
+
+  @override
+  String get syncCardPausedOnPhone => 'Lyden din er lagret på denne telefonen.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Kan ikke bestemme gjeldende fastvareversjon';
@@ -13382,7 +13391,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Lydfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobber (ferdig / totalt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Opplastede filer som venter på resultater';
 
   @override
   String get syncDetailsCopy => 'Kopier detaljer til kundestøtte';
@@ -16612,4 +16621,18 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Legg Omi på laderen for å oppdatere. Batteriavlesningen kan være utdatert.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Kobler fortsatt · hold enheten nær telefonen din';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Trykk for å prøve igjen';
+
+  @override
+  String get pairingStopConnecting => 'Stopp tilkoblingen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ikke i nærheten ($count)';
+  }
 }

@@ -9,6 +9,13 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Share recording reliability reports';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'About every 12 hours, share exact chunk recording times, upload and confirmation status, and device health with Omi support. Reports are kept for 30 days, are linked to your account and exclude audio and conversation text. Opening this screen also sends a report, at most once per minute.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Session expired — sign in again.';
 
   @override
@@ -9170,7 +9177,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncCardThrottlePaused => 'Syncing paused briefly — it will resume automatically';
 
   @override
-  String get syncCardBackendBusy => 'Omi servers are busy — your recordings will sync once capacity returns';
+  String get syncCardBackendBusy => 'Uploads paused for now';
+
+  @override
+  String get syncCardPausedOnPhone => 'Your audio is saved on this phone.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Unable to determine current firmware version';
@@ -13364,7 +13374,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audio files';
 
   @override
-  String get syncDetailsServerJobs => 'Server jobs (done / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uploaded files awaiting results';
 
   @override
   String get syncDetailsCopy => 'Copy details for support';
@@ -15830,7 +15840,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
 
   @override
-  String get permissionPrimingNotificationsCta => 'Allow notifications';
+  String get permissionPrimingNotificationsCta => 'Allow Notifications';
 
   @override
   String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';
@@ -16583,4 +16593,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Put Omi on its charger to update. Its battery reading may be out of date.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tap to try again';
+
+  @override
+  String get pairingStopConnecting => 'Stop connecting';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Not nearby ($count)';
+  }
 }

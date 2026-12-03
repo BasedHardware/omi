@@ -110,6 +110,9 @@ and not transcribed yet: batch units without a result, captured in the last 2 ho
 in one stretch whose last unit ended 120 s ago, from the moment it is queued. The row is left out
 when one of the account's conversations covers that time or an open one's last speech is within 5 minutes
 of it, and `GET /v1/conversations/{id}` answers it for its id from the same decision.
+The row's `finished_at` is when that audio was queued if that is later than its recorded end: the app
+counts its "Taking longer than usual" deadline from `finished_at`, and audio that arrived late has only
+then begun to wait.
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 
@@ -175,6 +178,33 @@ summary once, measured from the conversation's end: the End a person pressed (`m
 speech (`auto`, so the silence that closed it is included). Rewrites and backfilled rows are not observed.
 It leaves backend-sync with the other builder metrics; `finish_to_visible` above covers only a Finish that
 named a live window, this one covers every way a conversation ends.
+
+`omi_conversations_v3_end_request_to_summary_seconds` and `omi_conversations_v3_end_request_to_title_seconds`
+measure a user-ended conversation from the arrival of its End request at the server, by one rule for every
+account whatever its experiments: `POST /v1/conversations` and a client's finalize by id store the arrival as
+one small document in `users/{uid}/conversation_v3_end_requests` (`at`, `tapped_at` when a tap was accepted,
+`expires_at` seven days later; `utils/conversations/v3/end_requests.py`,
+`database/conversations_v3_end_requests.py`), one write with a 1 s deadline and no retry before the rest of the
+End, and the summary pass that stores the first summary takes, in one one-row range read on `at` with the same
+bound, the earliest request no earlier than 60 s before the last speech, no earlier than the first speech and no
+later than 10 min after the last speech. A failed write or read leaves that conversation unmeasured and changes
+nothing else. `deploy/conversations-v3-end-requests-retention.json` declares the TTL on `expires_at`; an operator
+applies it with `scripts/batch_pipeline_ttl.py --policy`, and until then the documents stay.
+`omi_conversations_v3_end_request_matches_total{result=matched|missing}` is the coverage of the two series.
+The `_by_arm` twins carry an experiment arm as a label only. The row keeps both instants
+(`v3_end_requested_at`, `v3_first_title_at`); each is written once, in a write that happens anyway, and is read
+by nothing but measurement.
+
+The app sends the instant the person asked for the End with every `POST /v1/conversations`, whatever its
+experiments, as `X-Omi-End-Tapped-At` (seconds since the epoch on the phone's clock; hidden from the schema,
+measurement only, and not the End time of `X-Omi-Ended-At`). The route reads it for every account and stores it
+in the request's document when it is no more than 5 s after the arrival and no more than 10 min before it;
+`omi_conversations_v3_end_request_taps_total{result=accepted|absent|malformed|ahead|stale}` counts every End
+request. `omi_conversations_v3_end_tap_to_request_seconds` is the wait from an accepted tap to the arrival;
+`omi_conversations_v3_end_tap_to_summary_seconds` and `omi_conversations_v3_end_tap_to_title_seconds` are
+observed where the End request series are, only when the matched request carried a tap, and the same settle
+write stamps the tap (`v3_end_tapped_at`). An app build from before the header sends none: its requests are
+`absent` and only the End request series cover it.
 
 `omi_batch_pipeline_capture_to_text_seconds{rollout=all|some|none}` observes each batch unit part whose
 transcript was just committed into a conversation, measured from the end of its captured audio, so it spans
@@ -10526,18 +10556,36 @@ recovered speech.
 `RECORD_WAL_HANDOFF_SETTLE_ENABLED` defaults **on** in code (`ops_kill`); false/0/off/no
 holds every admitted original exactly as phase 1. Production pins both
 `RECORD_WAL_HANDOFF_ENABLED` and this switch to `false` until Release approves
-activation. Before handoff, the sync route
-decodes the upload and compares 10 ms RMS envelopes with the record's committed
-units (`utils/batch_pipeline/record_wal_settle.py`), on a closed record only.
-Each decoded unit gets one clock offset within 0.3 s; at that offset every
-100 ms upload window above -45 dBFS needs the record's median level over the
-same 100 ms to be above -45 dBFS or within 15 dB of the window. Quiet windows
-need no record audio.
-Outcomes: `covered`, `speech_outside_record`, `record_quiet_where_wal_speech`,
-`no_record_units`, `check_failed` (never memoized; uncovered outcomes are
-memoized under the coverage-wait key with an `envelope_v1:` prefix).
+activation; activation also waits on phase 2b (durable recovery of uncovered
+audio). On a closed record whose units have all committed, phase 1 first
+commits the exact originals (contract B29), then the route decodes the upload
+and runs the `record_envelope_v2` proof against the record's units
+(`utils/batch_pipeline/record_wal_settle.py`). Each decoded unit gets one clock
+offset within 0.3 s; at that offset:
 
-- **Covered:** phase 1 commits every exact original first, then one transaction
+- **Level:** in every 100 ms upload window above -45 dBFS (the final partial
+  window included), at least 80% of the upload's loud 10 ms hops need record
+  sound at the same hop, above -45 dBFS or within 15 dB of the upload.
+- **Shape:** every 500 ms sliding block (every 100 ms) with speech needs the
+  record's 10-band log-mel pattern, each band's block mean removed, to
+  correlate at 0.5 or more. Unrelated audio, another voice, babble or steady
+  noise does not.
+- A unit under 250 ms with speech, or whose speech is too sparse for any shape
+  block, holds (`speech_too_short_to_prove`).
+
+Decode, features and record reads share one budget per upload (256 MiB, 8
+objects, 30 s of wall clock); running out is `check_failed`. Calibration on public LibriSpeech pairs through real Opus
+(`backend/testing/record_wal_settle_calibration.py`): no false rejects on 176
+true pairs, no false accepts on 279 unrelated pairs, 1 of 44 replaced
+one-second stretches accepted; a 60-150 ms tail replaced at the very end of an
+otherwise matching unit passes (known limit). Quiet windows need no record
+audio.
+Outcomes: `covered`, `speech_outside_record`, `record_quiet_where_wal_speech`,
+`record_audio_differs`, `speech_too_short_to_prove`, `no_record_units`,
+`check_failed` (never memoized; uncovered outcomes are memoized under the
+coverage-wait key with an `envelope_v2:` prefix).
+
+- **Covered:** with every exact original already committed, one transaction
   re-checks owner authority, the privacy generation and data protection level,
   marks each pending obligation `settled`, drops its outbox and pending-since
   fields, releases its capacity reservation and stamps the bundle `settled_at`.
@@ -10552,9 +10600,10 @@ memoized under the coverage-wait key with an `envelope_v1:` prefix).
   aliases, anything else gets the 503 that keeps phone custody. With one, the
   route answers that 503 directly. Either way the phone's retry settles once
   the record is closed and committed.
-- **Source positions present:** when the upload carries source positions
-  (`RECORD_WAL_SOURCE_POSITIONS_ENABLED`) and that proof is in settle mode or
-  found a conflicting span, the envelope check never runs and never settles
+- **Source positions present:** a positioned upload whose proof settles is
+  answered by that proof before this check. When the proof is in settle mode
+  but did not settle, or found a conflicting span, the envelope check never
+  runs and never settles
   (`position_proof_required`). With a prior handoff the route answers the
   pending 503. Without one the upload takes the existing strict path,
   unchanged: only a byte-identical match against committed record audio can
@@ -10570,6 +10619,14 @@ Uncovered held originals are recovered by the phone, not the server: the 202
 receipt settles, and until then nothing is released. Server-side transcription
 of uncovered spans (phase 2b) is not built; until it is, the switches stay off
 in production.
+
+**Shadow.** `RECORD_WAL_SETTLE_SHADOW_PERCENT` (default 0; 1/10/50/100 on
+backend-sync only, anything else 0) runs the v2 proof read-only on uploads the
+strict path refused for a closed, committed record, and counts
+`omi_record_wal_settle_shadow_total{v1,v2}` (v1 is the level rule alone) with
+fetch bytes and seconds. It writes nothing and changes no answer; percent 0
+performs no fetch or decode; one shadow runs per process at a time (others
+count `omi_record_wal_settle_shadow_skipped_total`) with a 10 s wall clock.
 
 `omi_record_wal_handoff_settlements_total{outcome}` counts settlement outcomes
 (plus `memo_uncovered`, `deferred_open_record`, `record_jobs_pending`, `position_proof_required` and `write_failed`), and
@@ -10660,3 +10717,9 @@ The authenticated live conversation row may include `v3_recording_ids`. The phon
 Opening Summary requests the first eligible recap. Each subsequent five-minute interval of uninterrupted viewing can update the recap when there is new speech. Switching tabs, covering the detail or backgrounding the app resets the interval. An unchanged transcript reuses the displayed result.
 
 A `GET /v1/conversations/{conversation_id}/summary/live-catchup/stream` requests a recap of the current projected speech. The server checks the exact live conversation, the caller's compute policy and the summary lease. The detail response may include `live_summary.structured` and `live_summary.summary_covers_through`. The timestamp identifies the last speech included in that recap. A strictly later append preserves the earlier preview. Correcting covered speech invalidates it. Final processing uses its own summary and coverage fields.
+
+## Mobile recording reliability reports
+
+Opted-in mobile installations post allowlisted recording intervals and phone acknowledgment times to `POST /v1/mobile/chunk-diagnostics` under the authenticated account. The mobile flag is `mobile-private-chunk-diagnostics`. Ingestion requires `MOBILE_CHUNK_DIAGNOSTICS_ENABLED=true` after the serving database TTL is active. Each report covers at most 30 days and contains up to 64 pages of 200 chunks. Account deletion and the serving deletion fence apply. Opening Diagnostics requests the full eligible retained timeline with a one-minute cooldown. The 12-hour report includes newly completed and outstanding chunks.
+
+Named support operators can post `uid`, a 12-hour UTC `window` and the optional `after` cursor to `/v1/admin/chunk-diagnostics/lookup`. Follow `next` for additional pages. Distinguish capture intervals, server acceptance, server completion and mobile confirmation. Missing evidence is unknown. See the [report fields, retention setup and cost examples](listen_pusher_pipeline/changes/2026-12-02-private-chunk-timeline.md).

@@ -9,6 +9,13 @@ class AppLocalizationsRo extends AppLocalizations {
   AppLocalizationsRo([String locale = 'ro']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Distribuie rapoarte despre fiabilitatea înregistrării';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Aproximativ la fiecare 12 ore, trimite echipei de asistență Omi orele exacte de înregistrare a segmentelor, starea încărcării și confirmării și starea dispozitivului. Rapoartele sunt asociate contului tău, se păstrează 30 de zile și nu includ sunet sau text din conversații. Un raport este trimis și când deschizi acest ecran, cel mult o dată pe minut.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesiunea a expirat — autentifică-te din nou.';
 
   @override
@@ -9223,8 +9230,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sincronizarea este întreruptă pentru scurt timp — va fi reluată automat';
 
   @override
-  String get syncCardBackendBusy =>
-      'Serverele Omi sunt aglomerate — înregistrările tale se vor sincroniza imediat ce se eliberează capacitate';
+  String get syncCardBackendBusy => 'Încărcările sunt în pauză deocamdată';
+
+  @override
+  String get syncCardPausedOnPhone => 'Audio-ul tău este salvat pe acest telefon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nu se poate determina versiunea curentă a firmware-ului';
@@ -13437,7 +13446,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Fișiere audio';
 
   @override
-  String get syncDetailsServerJobs => 'Joburi pe server (finalizate / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Fișiere încărcate în așteptarea rezultatelor';
 
   @override
   String get syncDetailsCopy => 'Copiază detaliile pentru asistență';
@@ -16683,4 +16692,18 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Încă se conectează · ține-l lângă telefonul tău';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Apasă pentru a încerca din nou';
+
+  @override
+  String get pairingStopConnecting => 'Oprește conectarea';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nu sunt în apropiere ($count)';
+  }
 }

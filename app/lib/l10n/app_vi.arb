@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Chia sẻ báo cáo độ tin cậy của bản ghi âm",
+    "chunkTimelineSharingDescription": "Khoảng 12 giờ một lần, chia sẻ thời gian ghi chính xác của từng đoạn, trạng thái tải lên và xác nhận, cùng tình trạng thiết bị với bộ phận hỗ trợ Omi. Báo cáo được liên kết với tài khoản của bạn và lưu trong 30 ngày, không chứa âm thanh hay văn bản hội thoại. Báo cáo cũng được gửi khi bạn mở màn hình này, tối đa một lần mỗi phút.",
     "@@locale": "vi",
     "sessionExpiredSignInAgain": "Phiên đã hết hạn — hãy đăng nhập lại.",
     "appTitle": "Omi",
@@ -2946,7 +2948,8 @@
     "syncProcessingBackgroundHint": "Quá trình này tiếp tục chạy nền — bạn có thể rời khỏi màn hình này.",
     "syncCardRateLimited": "Đã đạt giới hạn sử dụng hợp lý — quá trình đồng bộ sẽ tự động tiếp tục",
     "syncCardThrottlePaused": "Đồng bộ hóa tạm dừng trong giây lát — sẽ tự động tiếp tục",
-    "syncCardBackendBusy": "Máy chủ Omi đang quá tải — bản ghi của bạn sẽ được đồng bộ khi dung lượng được khôi phục",
+    "syncCardBackendBusy": "Tải lên đang tạm dừng",
+    "syncCardPausedOnPhone": "Âm thanh của bạn được lưu trên điện thoại này.",
     "unableToDetermineFirmwareVersion": "Không thể xác định phiên bản firmware hiện tại",
     "applyCodeToCurrentPlan": "Áp dụng cho gói hiện tại",
     "subscriptionCodeResult": "{result, select, applied{Đã áp dụng mã cho gói hiện tại của bạn.} refused{Không thể áp dụng mã này. Kiểm tra mã và gói được yêu cầu.} conflict{Mã đã được dùng hoặc gói của bạn đã có ưu đãi giảm giá.} rateLimited{Thử quá nhiều lần. Vui lòng chờ rồi thử lại sau.} other{Không thể áp dụng mã. Vui lòng thử lại.}}",
@@ -4114,7 +4117,7 @@
     "syncDetailsWaitingOnPhone": "Đang chờ trên điện thoại này",
     "syncDetailsTranscribing": "Đang phiên âm",
     "syncDetailsAudioFiles": "Tệp âm thanh",
-    "syncDetailsServerJobs": "Tác vụ máy chủ (xong / tổng)",
+    "syncDetailsUploadedFilesAwaitingResults": "Tệp đã tải lên đang chờ kết quả",
     "syncDetailsCopy": "Sao chép chi tiết cho bộ phận hỗ trợ",
     "chatAppsChannelPlanRequired": "Có trên gói Omi Pro",
     "chatAppsAtCapacity": "{app} đã hết chỗ",
@@ -4991,5 +4994,9 @@
     "onDeviceModelSwitchTitle": "Chuyển mô hình nhận dạng giọng nói?",
     "onDeviceModelSwitchMessage": "Mô hình hiện tại sẽ bị xóa khỏi điện thoại này và {model} ({size}) sẽ được tải xuống.",
     "onDeviceModelSwitch": "Chuyển",
-    "firmwareBatteryNeedsCharger": "Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ."
+    "firmwareBatteryNeedsCharger": "Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.",
+    "pairingDeviceStillConnecting": "Vẫn đang kết nối · hãy giữ thiết bị cạnh điện thoại của bạn",
+    "pairingDeviceTapToRetry": "Nhấn để thử lại",
+    "pairingStopConnecting": "Dừng kết nối",
+    "pairingNotNearbyCount": "Không ở gần ({count})"
 }
