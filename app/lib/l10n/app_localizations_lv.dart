@@ -218,6 +218,36 @@ class AppLocalizationsLv extends AppLocalizations {
   String get tapSyncToStart => 'Piespiediet Sinhronizēt, lai sāktu';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Kulons nav savienots. Savienojiet, lai sinhronizētu.';
 
   @override
@@ -9173,8 +9203,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizācija īslaicīgi apturēta — tā atsāksies automātiski';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi serveri ir noslogoti — jūsu ieraksti tiks sinhronizēti, tiklīdz atbrīvosies jauda';
+  String get syncCardBackendBusy => 'Augšupielādes pagaidām ir pauzētas';
+
+  @override
+  String get syncCardPausedOnPhone => 'Jūsu audio ir saglabāts šajā tālrunī.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nevar noteikt pašreizējo programmaparatūras versiju';
@@ -13383,7 +13415,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audio faili';
 
   @override
-  String get syncDetailsServerJobs => 'Servera uzdevumi (pabeigti / kopā)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Augšupielādētie faili, kas gaida rezultātus';
 
   @override
   String get syncDetailsCopy => 'Kopēt informāciju atbalstam';
@@ -15706,6 +15738,24 @@ class AppLocalizationsLv extends AppLocalizations {
       'Daži ieraksti vēl atrodas jūsu ierīcē. Ļaujiet tiem pabeigt sinhronizēšanu ar tālruni, pēc tam sāciet atjaunināšanu.';
 
   @override
+  String get deleteFromServerTitle => 'Dzēst visur?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Šis ieraksts ir augšupielādēts, bet vēl nav transkribēts. Dzēšot to, neatgriezeniski tiek izdzēsta arī kopija Omi serveros, tāpēc tas nekad netiks transkribēts. Šo darbību nevar atsaukt.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Jau transkribēts. Lai to noņemtu, izdzēsiet tā sarunu.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Šī ieraksta apstrāde turpināsies. Kad saruna parādīsies, to varēsi dzēst.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Dzēšot šeit, tiek noņemta kopija no tālruņa. Jau transkribēto ierakstu sarunas saglabājas.';
+
+  @override
   String get batteryRestartToRefresh => 'Restartējiet Omi, lai atsvaidzinātu';
 
   @override
@@ -16593,4 +16643,8 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Pārslēgt';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Lai atjauninātu, novietojiet Omi uz lādētāja. Akumulatora rādījums var būt novecojis.';
 }

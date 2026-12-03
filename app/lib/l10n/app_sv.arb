@@ -2946,7 +2946,8 @@
     "syncProcessingBackgroundHint": "Detta fortsätter i bakgrunden — du kan lämna den här skärmen.",
     "syncCardRateLimited": "Gränsen för skälig användning har nåtts — synkroniseringen återupptas automatiskt",
     "syncCardThrottlePaused": "Synkroniseringen har pausats kort — den återupptas automatiskt",
-    "syncCardBackendBusy": "Omis servrar är hårt belastade — dina inspelningar synkroniseras så snart kapacitet frigörs",
+    "syncCardBackendBusy": "Uppladdningar pausade tills vidare",
+    "syncCardPausedOnPhone": "Ditt ljud är sparat på den här telefonen.",
     "unableToDetermineFirmwareVersion": "Det gick inte att fastställa aktuell firmwareversion",
     "applyCodeToCurrentPlan": "Tillämpa på nuvarande abonnemang",
     "subscriptionCodeResult": "{result, select, applied{Koden har tillämpats på ditt nuvarande abonnemang.} refused{Koden kan inte tillämpas. Kontrollera koden och det abonnemang som krävs.} conflict{Koden har redan använts, eller ditt abonnemang har redan rabatt.} rateLimited{För många försök. Vänta och försök igen senare.} other{Koden kunde inte tillämpas. Försök igen.}}",
@@ -4114,7 +4115,7 @@
     "syncDetailsWaitingOnPhone": "Väntar på den här telefonen",
     "syncDetailsTranscribing": "Transkriberar",
     "syncDetailsAudioFiles": "Ljudfiler",
-    "syncDetailsServerJobs": "Serverjobb (klara / totalt)",
+    "syncDetailsUploadedFilesAwaitingResults": "Uppladdade filer som väntar på resultat",
     "syncDetailsCopy": "Kopiera information för support",
     "chatAppsChannelPlanRequired": "Tillgängligt med Omi Pro",
     "chatAppsAtCapacity": "{app} är fullt",
@@ -4739,6 +4740,11 @@
     "firmwareNewestSupportedForDevice": "Din enhet har redan den senaste firmwareversionen som stöds",
     "firmwareSyncRecordingsFirstTitle": "Synkronisera dina inspelningar först",
     "firmwareSyncRecordingsFirstMessage": "Vissa inspelningar finns fortfarande på din enhet. Låt dem slutföra synkroniseringen till telefonen och starta sedan uppdateringen.",
+    "deleteFromServerTitle": "Radera överallt?",
+    "deleteFromServerMessage": "Den här inspelningen är uppladdad men har inte transkriberats än. Om du raderar den tas även kopian på Omis servrar bort permanent, så den transkriberas aldrig. Detta kan inte ångras.",
+    "deletedRecordingAlreadyTranscribed": "Redan transkriberad. Radera dess konversation för att ta bort den.",
+    "deletedRecordingWillBeProcessed": "Inspelningen kommer fortfarande att bearbetas. Du kan radera konversationen när den visas.",
+    "deleteRecordingKeepsConversation": "Om du raderar här tas kopian bort från telefonen. Konversationer från inspelningar som redan har transkriberats finns kvar.",
     "batteryRestartToRefresh": "Starta om Omi för att uppdatera",
     "onTheWayAllowanceHeldTitle": "Bearbetas {date} när dina minuter förnyas",
     "onTheWayAllowanceHeldUpgrade": "Eller bearbeta dem direkt med en planuppgradering",
@@ -4985,5 +4991,6 @@
     "onDeviceModelLowMemory": "Den här telefonen har mindre än 6 GB minne och använder därför Whisper base i stället för de större modellerna.",
     "onDeviceModelSwitchTitle": "Byta talmodell?",
     "onDeviceModelSwitchMessage": "Den nuvarande modellen tas bort från den här telefonen och {model} ({size}) laddas ner.",
-    "onDeviceModelSwitch": "Byt"
+    "onDeviceModelSwitch": "Byt",
+    "firmwareBatteryNeedsCharger": "Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell."
 }

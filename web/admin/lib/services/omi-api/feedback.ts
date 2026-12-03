@@ -133,13 +133,6 @@ export type FeedbackContextHydrated = {
   unavailable: string[];
 };
 
-export function listReportDates(
-  adminUid: string,
-  limit = 30
-): Promise<{ dates: string[] }> {
-  return feedbackApi(`/v1/admin/feedback/reports?limit=${limit}`, adminUid);
-}
-
 export function getReport(
   adminUid: string,
   date: string

@@ -2946,7 +2946,8 @@
     "syncProcessingBackgroundHint": "Tämä jatkuu taustalla — voit poistua tästä näkymästä.",
     "syncCardRateLimited": "Kohtuullisen käytön raja saavutettu — synkronointi jatkuu automaattisesti",
     "syncCardThrottlePaused": "Synkronointi on keskeytetty hetkeksi — se jatkuu automaattisesti",
-    "syncCardBackendBusy": "Omin palvelimet ovat ruuhkautuneet — tallenteesi synkronoidaan, kun kapasiteettia vapautuu",
+    "syncCardBackendBusy": "Lähetys Omiin on toistaiseksi keskeytetty",
+    "syncCardPausedOnPhone": "Äänesi on tallennettu tähän puhelimeen.",
     "unableToDetermineFirmwareVersion": "Nykyistä laiteohjelmistoversiota ei voida määrittää",
     "applyCodeToCurrentPlan": "Käytä nykyiseen tilaukseen",
     "subscriptionCodeResult": "{result, select, applied{Koodi käytettiin nykyiseen tilaukseesi.} refused{Koodia ei voi käyttää. Tarkista koodi ja vaadittu tilaus.} conflict{Koodi on jo käytetty tai tilauksessasi on jo alennus.} rateLimited{Liian monta yritystä. Odota ja yritä myöhemmin uudelleen.} other{Koodia ei voitu käyttää. Yritä uudelleen.}}",
@@ -4114,7 +4115,7 @@
     "syncDetailsWaitingOnPhone": "Odottaa tässä puhelimessa",
     "syncDetailsTranscribing": "Muunnetaan tekstiksi",
     "syncDetailsAudioFiles": "Äänitiedostot",
-    "syncDetailsServerJobs": "Palvelintyöt (valmis / yhteensä)",
+    "syncDetailsUploadedFilesAwaitingResults": "Lähetetyt tiedostot, joiden tuloksia odotetaan",
     "syncDetailsCopy": "Kopioi tiedot tukea varten",
     "chatAppsChannelPlanRequired": "Saatavilla Omi Pro -tilauksessa",
     "chatAppsAtCapacity": "{app} on täynnä",
@@ -4739,6 +4740,11 @@
     "firmwareNewestSupportedForDevice": "Laiteellasi on jo uusin tuettu laiteohjelmistoversio",
     "firmwareSyncRecordingsFirstTitle": "Synkronoi nauhoituksesi ensin",
     "firmwareSyncRecordingsFirstMessage": "Osaa nauhoituksista on vielä laitteella. Anna niiden synkronoitua puhelimeen loppuun ja käynnistä sitten päivitys.",
+    "deleteFromServerTitle": "Poistetaanko kaikkialta?",
+    "deleteFromServerMessage": "Tämä tallenne on ladattu, mutta sitä ei ole vielä litteroitu. Poistaminen poistaa pysyvästi myös kopion Omin palvelimilta, joten sitä ei koskaan litteroida. Tätä ei voi kumota.",
+    "deletedRecordingAlreadyTranscribed": "Jo litteroitu. Poista sen keskustelu poistaaksesi sen.",
+    "deletedRecordingWillBeProcessed": "Tallenteen käsittely jatkuu. Voit poistaa keskustelun, kun se tulee näkyviin.",
+    "deleteRecordingKeepsConversation": "Poistaminen tässä poistaa kopion puhelimesta. Jo litteroitujen tallenteiden keskustelut säilyvät.",
     "batteryRestartToRefresh": "Käynnistä Omi uudelleen päivittämiseksi",
     "onTheWayAllowanceHeldTitle": "Käsitellään {date}, kun minuittisi uudistuvat",
     "onTheWayAllowanceHeldUpgrade": "Tai käsittele ne heti tilauksen päivityksellä",
@@ -4985,5 +4991,6 @@
     "onDeviceModelLowMemory": "Puhelimessa on alle 6 Gt muistia, joten se käyttää Whisper base -mallia suurempien mallien sijaan.",
     "onDeviceModelSwitchTitle": "Vaihdetaanko puhemalli?",
     "onDeviceModelSwitchMessage": "Nykyinen malli poistetaan tästä puhelimesta, ja {model} ({size}) ladataan tilalle.",
-    "onDeviceModelSwitch": "Vaihda"
+    "onDeviceModelSwitch": "Vaihda",
+    "firmwareBatteryNeedsCharger": "Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut."
 }

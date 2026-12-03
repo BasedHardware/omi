@@ -30,6 +30,7 @@ import hashlib
 from typing import Any, Callable, TypeVar
 
 from config import batch_pipeline_packing as batch_packing
+from config import batch_pipeline_protected_share as protected_share
 from config.batch_ready_count_cap import effective as ready_count_cap
 from database import batch_pipeline_projection_outbox as outbox
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
@@ -130,6 +131,7 @@ class CustomerData:
 
 
 def protected_page(rows, state, now, limit, *, owner_key=None, priority=None, after=None):
+    capture_start_floor = protected_share.lower_bound(now) - protected_share.MAX_DURATION_SECONDS
     selected = [
         row
         for (table, _), row in rows.items()
@@ -139,7 +141,7 @@ def protected_page(rows, state, now, limit, *, owner_key=None, priority=None, af
         and (owner_key is None or row.get('owner_key') == owner_key)
         and (priority is None or row.get('priority') == priority)
         and type(row.get('capture_at')) in (int, float)
-        and now - 14400 <= row['capture_at'] <= now
+        and capture_start_floor <= row['capture_at'] <= now
         and (after is None or (row['capture_at'], row['segment_id']) < tuple(after))
     ]
     return deepcopy(sorted(selected, key=lambda row: (row['capture_at'], row['segment_id']), reverse=True)[:limit])
