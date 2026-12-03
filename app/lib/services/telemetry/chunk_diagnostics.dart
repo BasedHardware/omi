@@ -41,10 +41,12 @@ Map<String, Object>? chunkDiagnosticRow(Wal wal,
   if (!interval.start.isFinite || !interval.end.isFinite || interval.end < interval.start) return null;
   final start = (interval.start * 1000).round();
   final end = (interval.end * 1000).round();
-  if (start < consentMs || start > observedMs || end >= 4102444800000) return null;
+  if (start < consentMs || end > observedMs) return null;
   final empty = wal.status == WalStatus.synced && wal.uploadRejectionReason == WalUploadRejection.emptyClip;
-  final confirmed = wal.status == WalStatus.synced && !empty ? wal.syncedAt * 1000 : 0;
-  final accepted = wal.uploadedAt * 1000;
+  int observedStamp(int stamp) => stamp >= consentMs && stamp <= observedMs ? stamp : 0;
+  final confirmed = wal.status == WalStatus.synced && !empty ? observedStamp(wal.syncedAt * 1000) : 0;
+  final accepted = observedStamp(wal.uploadedAt * 1000);
+  final sealed = observedStamp(wal.sealedAtMs ?? 0);
   if (wal.status == WalStatus.synced && max(end, max(confirmed, accepted)) < sinceMs) return null;
   final handle = wal.jobId ?? wal.lastDiagnosticReceipt;
   return {
@@ -53,9 +55,9 @@ Map<String, Object>? chunkDiagnosticRow(Wal wal,
     'end_ms': end,
     'estimated': wal.clockRun != null,
     'state': empty ? 'empty_local' : wal.status.name,
-    if (wal.sealedAtMs case final stamp? when stamp > 0 && stamp < 4102444800000) 'sealed_ms': stamp,
-    if (accepted > 0 && accepted < 4102444800000) 'phone_accepted_ms': accepted,
-    if (confirmed > 0 && confirmed < 4102444800000) 'phone_confirmed_ms': confirmed,
+    if (sealed > 0) 'sealed_ms': sealed,
+    if (accepted > 0) 'phone_accepted_ms': accepted,
+    if (confirmed > 0) 'phone_confirmed_ms': confirmed,
     if (handle != null && _receipt.hasMatch(handle)) 'receipt': handle,
   };
 }
@@ -108,9 +110,12 @@ class ChunkDiagnostics with WidgetsBindingObserver {
   }
 
   Future<bool> setEnabled(String uid, bool value) async {
-    if (AuthService.instance.captureSessionSnapshot(expectedUid: uid) == null) return false;
+    final session = AuthService.instance.captureSessionSnapshot(expectedUid: uid);
+    if (session == null) return false;
     _cancel();
     final base = _prefix(uid);
+    final requestedAt = DateTime.now().millisecondsSinceEpoch;
+    final revision = _revision;
     if (value) {
       if (enabledSince(uid) > 0) return true;
       if (!AnalyticsManager.trackingEnabled) return false;
@@ -119,7 +124,8 @@ class ChunkDiagnostics with WidgetsBindingObserver {
         return false;
       }
     }
-    return _prefs.saveInt('${base}_since', value ? DateTime.now().millisecondsSinceEpoch : 0);
+    if (revision != _revision || !AuthService.instance.isSessionSnapshotCurrent(session)) return false;
+    return _prefs.saveInt('${base}_since', value ? requestedAt : 0);
   }
 
   void start(LocalWalSyncImpl phone) {

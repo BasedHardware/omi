@@ -9,7 +9,7 @@ class AppLocalizationsVi extends AppLocalizations {
   AppLocalizationsVi([String locale = 'vi']) : super(locale);
 
   @override
-  String get chunkTimelineSharing => 'Chia sẻ báo cáo độ tin cậy của bản ghi';
+  String get chunkTimelineSharing => 'Chia sẻ báo cáo độ tin cậy của bản ghi âm';
 
   @override
   String get chunkTimelineSharingDescription =>

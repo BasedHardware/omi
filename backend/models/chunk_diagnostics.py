@@ -117,8 +117,21 @@ class ChunkReport(StrictReport):
             if interval.start_ms < previous or interval.end_ms > self.observed_ms:
                 raise ValueError('overlapping or out-of-window resources')
             previous = interval.end_ms
-        if self.phone_storage and self.phone_storage.observed_ms > self.observed_ms:
-            raise ValueError('future storage sample')
+        floor = self.observed_ms - 30 * 86_400_000
+        if self.phone_storage and not floor <= self.phone_storage.observed_ms <= self.observed_ms:
+            raise ValueError('storage outside report retention window')
+        if self.since_ms < floor or any(
+            stamp is not None and not floor <= stamp <= self.observed_ms
+            for chunk in self.chunks
+            for stamp in (
+                chunk.start_ms,
+                chunk.end_ms,
+                chunk.sealed_ms,
+                chunk.phone_accepted_ms,
+                chunk.phone_confirmed_ms,
+            )
+        ):
+            raise ValueError('timestamp outside report retention window')
         return self
 
 
