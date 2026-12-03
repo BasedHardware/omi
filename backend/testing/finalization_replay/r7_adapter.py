@@ -205,6 +205,7 @@ def write_stock_observations(path, observations, commit, corpus_digest):
         'gateway_r7',
         'replay_entrypoints',
         'held_assignment',
+        'scope_witness',
         'firestore_read_sources',
         'batch_privacy_operation_sources',
         'privacy_memo_witness',
@@ -222,6 +223,12 @@ def write_stock_observations(path, observations, commit, corpus_digest):
             view = {key: value for key, value in case[side].items() if key not in diagnostic_fields}
             if before := view.get('before_erasure'):
                 view['before_erasure'] = {key: value for key, value in before.items() if key not in diagnostic_fields}
+            if side == 'python':
+                assignment = case.get('assignment', {}).get(side) or {}
+            else:
+                assignment = case[side].get('held_assignment') or {}
+            if (checkpoint := assignment.get('assignment_index')) is not None:
+                view['assignment_index_checkpoint'] = checkpoint
             stock[side] = view
         cases.append(stock)
 

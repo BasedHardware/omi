@@ -172,7 +172,17 @@ def test_stock_export_keeps_comparator_evidence_and_drops_frozen_diagnostics(tmp
         'gateway_r7': {'own_key_fixture': False},
         'status': 'completed',
     }
-    observations = [{'name': 'synthetic', 'errors': {}, 'python': python, 'go': {'status': 'completed'}}]
+    checkpoint = {'recent': [{'id': 'synthetic'}], '2026-12-03': [{'id': 'synthetic'}]}
+    python['scope_witness'] = {'seed': {}}
+    observations = [
+        {
+            'name': 'synthetic',
+            'errors': {},
+            'assignment': {'python': {'assignment_index': checkpoint}},
+            'python': python,
+            'go': {'status': 'completed', 'held_assignment': {'assignment_index': checkpoint}},
+        }
+    ]
     path = tmp_path / 'stock.json'
     write_stock_observations(path, observations, 'a' * 40, 'b' * 64)
 
@@ -184,8 +194,12 @@ def test_stock_export_keeps_comparator_evidence_and_drops_frozen_diagnostics(tmp
             {
                 'name': 'synthetic',
                 'errors': {},
-                'python': {'before_erasure': pre_wipe, 'status': 'completed'},
-                'go': {'status': 'completed'},
+                'python': {
+                    'before_erasure': pre_wipe,
+                    'status': 'completed',
+                    'assignment_index_checkpoint': checkpoint,
+                },
+                'go': {'status': 'completed', 'assignment_index_checkpoint': checkpoint},
             },
         ],
     }

@@ -28,6 +28,9 @@ func compareObservationsForRun(python, goRun *observation, pythonTokens, goToken
 	pythonFinalization, goFinalization := finalizationBeforeErasure(&diffs, python, goRun)
 	pairedErasure := pythonFinalization != python && goFinalization != goRun
 	if !pairedErasure {
+		if python.BeforeErasure == nil && goRun.BeforeErasure == nil && python.Effects["erasure"] == nil && goRun.Effects["erasure"] == nil {
+			reviewAssignmentIndexPresence(diffs, python, goRun)
+		}
 		reviewSpeakerDifferences(&diffs, pythonFinalization, goFinalization)
 		reviewClearedSummarySeenBy(diffs, python, goRun, nil, nil)
 	}
@@ -40,6 +43,7 @@ func compareObservationsForRun(python, goRun *observation, pythonTokens, goToken
 		}
 		preWipe := []difference{}
 		compareDocuments(&preWipe, pythonFinalization, goFinalization)
+		reviewAssignmentIndexPresence(preWipe, pythonFinalization, goFinalization)
 		reviewSpeakerDifferences(&preWipe, pythonFinalization, goFinalization)
 		reviewRuledSyncWrites(&preWipe, pythonFinalization, goFinalization)
 		pyPreTokens := homeTokenCountsForView(pythonTokens, python, pythonFinalization)

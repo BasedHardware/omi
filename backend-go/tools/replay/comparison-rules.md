@@ -285,3 +285,14 @@ result after the worker fences a deleted row or erasure removes the owner and qu
 records. The oracle requires the corresponding Go departure evidence and retains the
 literal conversation difference. Python still needs its witness. A present Go
 conversation or an unproved departure still needs a Go witness.
+
+### Assignment index
+
+R-20261203-08 allows a lifecycle-end presence difference for a whole
+`users/{owner}/sync_assignment/recent` or UTC-day index document when
+the same case's paired post-assignment checkpoint has the exact same
+keys and ordered entries on both sides. The document must belong to the
+paired owner, have the index document shape, and appear in that checkpoint.
+For a proved erasure, the rule applies only to the before-erasure lifecycle
+view. Field differences and captures with missing or mismatched checkpoints
+remain unexplained. Keep the checkpoint in the private stock input.
