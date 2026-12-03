@@ -185,11 +185,12 @@ def test_effects_only_work_uses_the_trailing_settle_window(outbox):
 # 2. Coalescing -----------------------------------------------------------------------
 
 
-def test_repeated_marks_coalesce_into_one_obligation_and_one_wake(outbox):
+@pytest.mark.parametrize('fresh_assignment', [False, True])
+def test_repeated_marks_coalesce_into_one_obligation_and_one_wake(outbox, fresh_assignment):
     client, uid, tasks = outbox
     settle_first_summary(client, uid, tasks)
     for offset in range(5):
-        reprocess.mark(uid, 'c', 'en', now=1_000 + offset)
+        reprocess.mark(uid, 'c', 'en', now=1_000 + offset, fresh_assignment=fresh_assignment)
     stored = row(client, uid, 'c')
     assert stored['version'] == 6  # The initial summary and five refresh marks.
     assert stored['due_at'] == 1_604  # Trailing edge of the latest update.
@@ -403,7 +404,8 @@ def test_invalid_redirect_topology_keeps_the_debt(outbox):
         conversation.delete()
 
 
-def test_delayed_mark_cannot_recreate_a_purged_outbox_binding(outbox, monkeypatch):
+@pytest.mark.parametrize('fresh_assignment', [False, True])
+def test_delayed_mark_cannot_recreate_a_purged_outbox_binding(outbox, monkeypatch, fresh_assignment):
     from utils.enrichment import row_cas
 
     client, uid, tasks = outbox
@@ -415,7 +417,7 @@ def test_delayed_mark_cannot_recreate_a_purged_outbox_binding(outbox, monkeypatc
         return write_live_binding(*args)
 
     monkeypatch.setattr(row_cas, '_write_live_binding', wipe_before_commit)
-    reprocess.mark(uid, 'c', 'en', now=600)
+    reprocess.mark(uid, 'c', 'en', now=600, fresh_assignment=fresh_assignment)
     assert not client.collection(reprocess.COLLECTION).document(key).get().exists
     assert not owned(tasks, uid, 'c')
 

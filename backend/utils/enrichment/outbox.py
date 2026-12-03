@@ -215,11 +215,17 @@ def _ownership_released(row: Row, client: Any) -> bool:
 
 
 def _mutate(
-    document_id: str, operation: Callable[[Row | None], tuple[Row | None, ResultT]], *, guard_deletion: bool = False
+    document_id: str,
+    operation: Callable[[Row | None], tuple[Row | None, ResultT]],
+    *,
+    guard_deletion: bool = False,
+    prefer_create: bool = False,
 ) -> ResultT:
     if not owns_runtime():
         raise RuntimeError('sync reprocess outbox requires production or a Firestore emulator')
-    return _cas(get_firestore_client(), document_id, operation, guard_deletion=guard_deletion)
+    return _cas(
+        get_firestore_client(), document_id, operation, guard_deletion=guard_deletion, prefer_create=prefer_create
+    )
 
 
 def mutate_row(
@@ -454,12 +460,16 @@ def mark(
     snapshot_summary: bool = False,
     sync_hold: bool = False,
     merge_hold: bool = False,
+    fresh_assignment: bool = False,
 ) -> None:
     """Record one enrichment obligation.
 
     Projection may inject a transactional mutation to commit its replay receipt
     and privacy fences with this obligation. The default retains the normal
     CAS path; both paths enqueue only after durable persistence.
+
+    A caller that just created the conversation can try a guarded outbox
+    create first. An existing obligation is still coalesced under its version.
     """
     if mutate is not None and not owns_runtime():
         raise RuntimeError('sync reprocess projection requires production or a Firestore emulator')
@@ -501,7 +511,9 @@ def mark(
     )
     document_id = key(uid, conversation_id + ('\0effects' if effects_only else ''))
     try:
-        if mutate is None:
+        if mutate is None and fresh_assignment and not snapshot_summary:
+            row, coalesced = _mutate(document_id, update, guard_deletion=True, prefer_create=True)
+        elif mutate is None:
             row, coalesced = _mutate(document_id, update, guard_deletion=True)
         else:
             row, coalesced = mutate(document_id, update)

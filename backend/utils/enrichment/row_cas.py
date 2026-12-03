@@ -23,8 +23,20 @@ def compare_and_swap(
     *,
     guard_deletion: bool = False,
     scanned: firestore.DocumentSnapshot | None = None,
+    prefer_create: bool = False,
 ) -> ResultT:
     ref = client.collection(COLLECTION).document(document_id)
+
+    if prefer_create:
+        new, result = operation(None)
+        if new is not None:
+            try:
+                _write_live_binding(client, ref, new['uid'], new, None)
+                return result
+            except AlreadyExists:
+                # Assignment can be fresh while the deterministic outbox key
+                # already has debt. Read it and apply the normal coalescing rules.
+                pass
 
     # All state for one obligation is in one document. Optimistic conditional
     # writes avoid read-lock upgrade deadlocks under simultaneous appends while
