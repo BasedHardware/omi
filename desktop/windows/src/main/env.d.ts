@@ -16,6 +16,9 @@ interface ImportMetaEnv {
   readonly MAIN_VITE_OMI_AUTH_EMULATOR?: string
   /** Self-hosted builds: Firebase Auth Emulator URL the renderer SDK connects to. */
   readonly VITE_FIREBASE_AUTH_EMULATOR_URL?: string
+  /** Self-hosted builds: extra connect-src origins for the renderer CSP
+   *  (index.html). Space-separated origins; unset in production. */
+  readonly VITE_CONNECT_SRC_EXTRA?: string
   /** Firebase project id (shared VITE_ prefix — frozen into the main bundle at
    *  build time). Main verifies the relayed Firebase ID token's aud/iss against
    *  it (auth/firebaseIdToken.ts); it must come from here, never the renderer. */
