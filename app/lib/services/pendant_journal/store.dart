@@ -175,6 +175,12 @@ class PendantJournalStore {
         }
       });
 
+  // An unproven trailing fragment is kept for inspection. It cannot be sent.
+  // A durable End can still need replay after every corresponding frame is STORED.
+  bool hasReplayWork(String owner) => _db.select('''SELECT EXISTS(SELECT 1 FROM sources s
+    WHERE owner=? AND (end_state=1 OR EXISTS(SELECT 1 FROM frames f
+    WHERE f.source=s.id AND f.stored=0 AND f.seq<s.next))) AS pending''', [owner]).single['pending'] == 1;
+
   int pendingFrames(String owner) => _db.select('''SELECT count(*) AS n FROM sources
     JOIN frames ON sources.id=frames.source WHERE owner=? AND stored=0''', [owner]).single['n'] as int;
 

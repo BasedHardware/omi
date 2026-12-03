@@ -95,6 +95,20 @@ void main() {
     expect(store.pendingFrames(other.owner), 1);
     expect(() => store.start(key), throwsStateError);
   });
+  test('restart discovers an End even when every data receipt was committed', () {
+    final source = store.start(key);
+    store.append(source, 4, 0, packet);
+    store.endAt(source, 4);
+    store.markStored(store.nextPage(key.owner, 1, live: false));
+    store.dispose();
+    store = PendantJournalStore.open('${dir.path}/audio.sqlite');
+    expect(store.pendingFrames(key.owner), 0);
+    expect(store.hasReplayWork('other'), isFalse);
+    expect(store.hasReplayWork(key.owner), isTrue);
+    final end = store.nextEnd(key.owner, 1)!;
+    store.endStored(key.owner, end, {...end});
+    expect(store.hasReplayWork(key.owner), isFalse);
+  });
   test('gaps keep ambiguous original without promising a completed frame', () {
     final source = store.start(key);
     expect(store.append(source, 1, 0, [0xf8, ...List.filled(17, 0)]), isTrue);
