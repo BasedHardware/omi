@@ -819,7 +819,6 @@ class LocalPreviewOutcome(StrEnum):
     PHONE_CALL = 'phone_call'
     PRIVATE_SYNC_OFF = 'private_sync_off'
     NOT_BATCH_LANE = 'not_batch_lane'
-    LIVE_SESSION = 'live_session'
     POLICY_ERROR = 'policy_error'
 
 
