@@ -706,6 +706,7 @@ def test_short_automatic_conversation_stays_listed_when_switched_on(monkeypatch,
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]
     window = planner.windows([group], [[entry(kind=kind)]])[0]
     monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv('CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS', raising=False)
     hidden = planner.build('u', window, {'r': row})
     assert hidden['home_hidden'] is True and hidden['home_hidden_reason'] == reason
     monkeypatch.setenv(key, 'on')

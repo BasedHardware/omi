@@ -1,5 +1,8 @@
 # Short automatic conversations stay on Home (`CONVERSATIONS_V3_HOME_LIST_SHORT`, default off, on in prod)
 
+Contract: [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3)
+(the `CONVERSATIONS_V3_HOME_LIST_SHORT` paragraph).
+
 ## Why
 
 A conversation is listed as the live row from its first stored words. When it ended by silence under the Home
@@ -20,16 +23,22 @@ notes, and every one read on the owner's account held a title.
   conversation-created delivery, listed or not. Before, `home_hidden` alone kept it out.
 - `config.conversations_v3.home_lists_short()` reads the switch; `planner.build` passes it.
 
-Media and recognized background stay hidden. Summary eligibility is unchanged (`summary.summary_eligible`
-still needs 150 words or a manual end), so no model call is added: a listed short row shows the title and
-line it already had.
+Media and recognized background stay hidden. No model call is added, because notes are decided by word count
+and never by Home visibility (`process_conversation._get_structured`, `summary.summary_eligible`): a row
+under 20 words is discarded as before, a row under 150 words keeps the short notes it already got, and an
+uncertain-background row with 150 words in total but fewer than 150 of its own keeps the full notes it
+already got while hidden. A listed row shows what it already held.
 
 ## Rollout and rollback
 
 On for `backend`, `backend-sync`, `backend-sync-backfill`, `backend-integration` and
 `backend-projection-pump` in `deploy/runtime_env/prod.overlay.yaml`. Rows hidden before the deploy stay hidden
-until their stretch is rebuilt. Remove the overlay lines to restore hiding for rows finished afterwards; rows
-listed in between stay listed.
+until their stretch is rebuilt.
+
+Rollback: set the five overlay entries to `value: 'off'`. Deleting them is not enough, Cloud Run keeps an
+omitted env entry. With the switch off, rows finished afterwards are hidden again, and a row listed in
+between is hidden again the next time its stretch is rebuilt (only `conversation` and
+`wearer_recognition_uncertain` rows keep their visibility across a rebuild).
 
 Check: share of finished automatic `v3_derived` rows with `home_hidden=true` and a word-minimum reason falls
 to zero for rows finished after the deploy; `omi_conversations_v3_created_deliveries_total` per day does not rise.
