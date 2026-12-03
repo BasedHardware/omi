@@ -366,25 +366,22 @@ class AccessoryPairingFlow extends ChangeNotifier {
       notifyListeners();
     });
     bool connected;
-    var timedOut = false;
     try {
       // A fresh Future<bool>: a connect typed narrower at runtime (Future<Never> from a throwing
       // closure) would make onTimeout's `false` a type error.
       Future<bool> connecting() async => await _connect(device);
-      connected = await connecting().timeout(connectTimeout, onTimeout: () {
-        timedOut = true;
-        return false;
-      });
+      connected = await connecting().timeout(connectTimeout, onTimeout: () => false);
     } catch (_) {
       connected = false;
     }
     // A stopped attempt ends here: the timer may already belong to the next one.
     if (_disposed || attempt != _attempt) return;
     _slowTimer?.cancel();
-    if (timedOut) {
-      // Stop the attempt still running underneath, so it cannot connect this device later or keep
-      // the next one waiting. A device set up before keeps its setup; a fresh pick is given back
-      // below ([_forget] via the skip list and [pairNew]/[dispose]).
+    if (!connected) {
+      // Any failure, ours ([connectTimeout]) or one underneath (the transport's own ready timeout):
+      // stop the attempt still running natively, so it cannot connect this device later or keep the
+      // next one waiting. A device set up before keeps its setup; a fresh pick is given back below
+      // ([_forget] via the skip list and [pairNew]/[dispose]).
       // Bounded too: the row must not outlast its own deadline waiting on a native teardown.
       try {
         await _stop?.call(device).timeout(stopWait, onTimeout: () {});

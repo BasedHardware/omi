@@ -77,9 +77,13 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   Timer? _connectSettleTimer;
   Completer<void>? _connectSettle;
 
-  /// Bumped by each tap-to-connect and by [cancelConnect]; an attempt that no longer matches stops at
-  /// its next step instead of connecting or saving a device the person has moved on from.
-  int _connectGeneration = 0;
+  /// Per device (upper-case id), bumped only by [cancelConnect]: an attempt whose device was stopped
+  /// ends at its next step instead of connecting or saving it. A newer tap never cancels an attempt,
+  /// so a connect already in its settle still finishes when another device is tapped.
+  final Map<String, int> _cancelEpochs = {};
+
+  /// The device whose tap-to-connect is in its 2 s settle, so stopping another device leaves it alone.
+  String? _settlingDeviceId;
 
   /// A tap-to-connect is connected and in its settle, before it persists the device and calls
   /// goNext. [isConnected] stays true afterwards, so it cannot tell a settling attempt apart.
@@ -392,8 +396,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   // Method to handle taps on devices
   Future<void> handleTap({required BtDevice device, required bool isFromOnboarding, VoidCallback? goNext}) async {
     VoidCallback? finishFirstChargePreparation;
-    var generation = -1;
-    bool cancelled() => _isDisposed || generation != _connectGeneration;
+    final cancelKey = device.id.toUpperCase();
+    int? epoch;
+    bool cancelled() => _isDisposed || (epoch != null && (_cancelEpochs[cancelKey] ?? 0) != epoch);
     try {
       if (isClicked) return;
       pairingFailureReason = null;
@@ -401,7 +406,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
 
       connectingToDeviceId = device.id;
       notifyListeners();
-      generation = ++_connectGeneration;
+      epoch = _cancelEpochs[cancelKey] ?? 0;
       _logConnectStep(device.id, 'start');
 
       // On Android, associate via CompanionDeviceManager BEFORE GATT connection.
@@ -456,6 +461,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       // pending forever.
       _endConnectSettle();
       final settle = _connectSettle = Completer<void>();
+      _settlingDeviceId = cancelKey;
       _connectSettleTimer = Timer(const Duration(seconds: 2), () {
         if (!settle.isCompleted) settle.complete();
       });
@@ -463,6 +469,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       if (identical(_connectSettle, settle)) {
         _connectSettleTimer = null;
         _connectSettle = null;
+        _settlingDeviceId = null;
       }
       if (cancelled()) return _logConnectStep(device.id, 'cancelled');
       _logConnectStep(device.id, 'settled');
@@ -480,7 +487,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     } catch (e) {
       Logger.debug('Error connecting to device: $e');
       // A stopped attempt fails as its link is dropped; the screen has already moved on.
-      if (generation != -1 && cancelled()) return _logConnectStep(device.id, 'cancelled');
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
       _logConnectStep(device.id, 'failed', error: e.runtimeType.toString());
       isClicked = false; // Allow clicks again after finishing the operation
       connectingToDeviceId = null; // Reset the connecting device
@@ -508,28 +515,35 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     return connected;
   }
 
-  /// Stops a tap-to-connect that is still running (the pairing screen gave up on it, or the person
-  /// stopped it): the attempt stops at its next step, and the link it may have made is dropped so a
-  /// pendant left showing blue does not hold the next attempt. Saved reconnect is left as it was.
+  /// Stops [device]'s tap-to-connect (the pairing screen gave up on it, or the person stopped it): the
+  /// attempt ends at its next step. Another device's attempt is left alone. A device that is not the
+  /// app's current device also has the link it may have made dropped, so a pendant left showing blue
+  /// does not hold the next attempt; the current device keeps its link and reconnects on its own.
   Future<void> cancelConnect(BtDevice device) async {
-    _connectGeneration++;
-    _endConnectSettle();
+    final key = device.id.toUpperCase();
+    _cancelEpochs[key] = (_cancelEpochs[key] ?? 0) + 1;
+    if (_settlingDeviceId == key) _endConnectSettle();
     final wasConnecting = connectingToDeviceId == device.id;
-    isClicked = false;
-    connectingToDeviceId = null;
+    if (wasConnecting) {
+      isClicked = false;
+      connectingToDeviceId = null;
+    }
+    final current = SharedPreferencesUtil().btDevice.id.toUpperCase() == key;
     // Stopped in its final settle: the link is about to drop, so the page must not stay "connected".
-    if (isConnected && deviceId == device.id) {
+    if (!current && isConnected && deviceId == device.id) {
       isConnected = false;
       deviceProvider?.setIsConnected(false);
     }
     if (!_isDisposed) notifyListeners();
     _logConnectStep(device.id, 'stopped', error: wasConnecting ? null : 'not_connecting');
+    if (current) return;
     await ServiceManager.instance().device.disconnectDevice(device.id);
   }
 
   void _endConnectSettle() {
     _connectSettleTimer?.cancel();
     _connectSettleTimer = null;
+    _settlingDeviceId = null;
     final settle = _connectSettle;
     _connectSettle = null;
     if (settle != null && !settle.isCompleted) settle.complete();

@@ -72,6 +72,18 @@ void main() {
     expect(stopped, ['ID-1'], reason: 'the attempt underneath is stopped so it cannot connect later');
   });
 
+  test('a connect that fails underneath (its own ready timeout) is stopped too', () async {
+    final stopped = <String>[];
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => _picked('ID-1'),
+      connect: (_) async => false,
+      stop: (device) async => stopped.add(device.id),
+    );
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.failed);
+    expect(stopped, ['ID-1']);
+  });
+
   test('the current device leads the nearby devices; devices out of reach come last', () async {
     final flow = AccessoryPairingFlow(
       pick: (_) async => _picked('NEW'),
