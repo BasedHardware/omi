@@ -100,6 +100,7 @@ from utils.webhooks import (
     get_audio_bytes_webhook_seconds,
 )
 from utils.other.storage import AudioChunkContentConflict, upload_audio_chunks_batch
+from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_outbox import AudioReceipt, AudioProjection, commit_pcm_window, read_pcm
 from utils.other.audio_outbox_metrics import BACKPRESSURE, record_failure, record_would_drop
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind
@@ -502,6 +503,8 @@ async def _run_websocket_util_trigger(
     if audio_custody not in (None, 1):
         await websocket.close(code=1008, reason='Unsupported audio custody version')
         return
+    # One allow-only owner-check lease for this socket's storage operations (SCA-3508 L1).
+    privacy_lease = SocketLease(uid)
 
     # Audio-timeline v2 opt-in: only acknowledged connections get v2
     # continuity handling. The acknowledgment is sent before any other frame
@@ -650,7 +653,7 @@ async def _run_websocket_util_trigger(
                     # not capture positions. Preserve the old continuous batch
                     # and its first timestamp; jitter cannot create v2 spans.
                     chunks = [{'data': b''.join(chunk['data'] for chunk in chunks), 'timestamp': refs[0].start}]
-                with observe_work('drain_upload'):
+                with observe_work('drain_upload'), privacy_lease.operation('pusher_upload_batch'):
                     uploaded_paths = await run_blocking(
                         storage_executor,
                         upload_audio_chunks_batch,
@@ -1068,16 +1071,17 @@ async def _run_websocket_util_trigger(
                 reconcile_prefix = conv_id in v2_replay_seen or v2_reconcile_exempt.get(conv_id) != batch_generation
                 if not reconcile_prefix:
                     PUSHER_RECONCILE_LISTS_SKIPPED_TOTAL.inc()
-                uploaded_paths = await run_blocking(
-                    storage_executor,
-                    cast(Any, upload_audio_chunks_batch),
-                    chunks_to_upload,
-                    uid,
-                    conv_id,
-                    cast(str, cached_protection_level),
-                    sample_rate=sample_rate,
-                    reconcile_prefix=reconcile_prefix,
-                )
+                with privacy_lease.operation('pusher_upload_batch'):
+                    uploaded_paths = await run_blocking(
+                        storage_executor,
+                        cast(Any, upload_audio_chunks_batch),
+                        chunks_to_upload,
+                        uid,
+                        conv_id,
+                        cast(str, cached_protection_level),
+                        sample_rate=sample_rate,
+                        reconcile_prefix=reconcile_prefix,
+                    )
                 if uploaded_paths:
                     record_barrier.append_committed(conv_id, observed=late_append)
                 OMI_AUDIO_TIMELINE_CHUNKS_WRITTEN_TOTAL.labels(
@@ -1466,25 +1470,26 @@ async def _run_websocket_util_trigger(
                     return None  # Keep this window and its WAL unacknowledged.
                 late_append = window.conversation_id in record_barrier.late_appends
             try:
-                return await _commit_durable_audio_window(
-                    uid=uid,
-                    payload=bytes(window.payload),
-                    frames=list(window.frames),
-                    conversation_id=window.conversation_id,
-                    start=window.start,
-                    sample_rate=sample_rate,
-                    custody_root=custody_root,
-                    protection_level=cached_protection_level,
-                    audio_custody=audio_custody,
-                    timeline_v2=audio_timeline_v2,
-                    websocket=websocket,
-                    durable_queue=durable_queue,
-                    budget=audio_budget,
-                    queue_wait_timeout=queue_wait_timeout,
-                    on_committed=committed,
-                    framed=framed_audio,
-                    tail=tail,
-                )
+                with privacy_lease.operation('pusher_pcm_window'):
+                    return await _commit_durable_audio_window(
+                        uid=uid,
+                        payload=bytes(window.payload),
+                        frames=list(window.frames),
+                        conversation_id=window.conversation_id,
+                        start=window.start,
+                        sample_rate=sample_rate,
+                        custody_root=custody_root,
+                        protection_level=cached_protection_level,
+                        audio_custody=audio_custody,
+                        timeline_v2=audio_timeline_v2,
+                        websocket=websocket,
+                        durable_queue=durable_queue,
+                        budget=audio_budget,
+                        queue_wait_timeout=queue_wait_timeout,
+                        on_committed=committed,
+                        framed=framed_audio,
+                        tail=tail,
+                    )
             except BaseException as exc:
                 # A failed/cancelled dispatch can have committed remotely. The
                 # shutdown tail must never rerun that unknown storage operation:

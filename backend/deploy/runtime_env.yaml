@@ -18,8 +18,16 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          LIVE_PRIVACY_LEASE:
+            value: shadow
+            category: ops_kill
+          LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
+          LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
+            category: ops_kill
+          DELETION_MARKER_FOUND_CACHE:
+            value: 'true'
             category: ops_kill
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'true'
@@ -480,6 +488,14 @@ environments:
             category: config
           PUSHER_STORAGE_PCM_BUDGET_MB:
             value: '512'
+            category: ops_kill
+          LIVE_PRIVACY_LEASE:
+            value: shadow
+            category: ops_kill
+          LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
+          LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
+          DELETION_MARKER_FOUND_CACHE:
+            value: 'true'
             category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
@@ -995,6 +1011,9 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'true'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1408,6 +1427,9 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'true'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1810,6 +1832,9 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'true'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2201,6 +2226,9 @@ environments:
           env:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
+              category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'true'
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
@@ -2840,8 +2868,16 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          LIVE_PRIVACY_LEASE:
+            value: shadow
+            category: ops_kill
+          LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
+          LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
+            category: ops_kill
+          DELETION_MARKER_FOUND_CACHE:
+            value: 'true'
             category: ops_kill
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'false'
@@ -3427,6 +3463,14 @@ environments:
           PUSHER_STORAGE_PCM_BUDGET_MB:
             value: '0'
             category: ops_kill
+          LIVE_PRIVACY_LEASE:
+            value: shadow
+            category: ops_kill
+          LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
+          LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
+          DELETION_MARKER_FOUND_CACHE:
+            value: 'true'
+            category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
@@ -3999,6 +4043,9 @@ environments:
           env:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
+              category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'true'
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
@@ -4637,6 +4684,9 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'true'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5257,6 +5307,9 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'true'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
@@ -5859,6 +5912,9 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'true'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
@@ -6407,6 +6463,9 @@ environments:
           env:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
+              category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'true'
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'

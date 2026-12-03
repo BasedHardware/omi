@@ -767,7 +767,8 @@ def test_corrupt_cache_falls_back_to_current_firestore(env, monkeypatch, family)
         expected = PlanType.basic
     elif family == 'deletion_marker_cache':
         read = lambda: deletion.get_user_deletion_wipe_status('u')
-        corrupt = 'cancelled'
+        # Found statuses are cacheable (SCA-3508 L2); a wrongly typed payload is not.
+        corrupt = {'wipe_status': 'cancelled'}
         expected = None
     else:
         read = lambda: user_usage.get_monthly_usage_stats('u', now)['transcription_seconds']
@@ -976,3 +977,113 @@ def test_streaming_route_with_read_scope_returns_200(monkeypatch):
     with TestClient(app, raise_server_exceptions=True) as client:
         response = client.get('/stream')
     assert response.status_code == 200 and response.content == b'ab'
+
+
+@pytest.mark.parametrize('switch,expected', [('true', 1), ('false', 6)])
+def test_deletion_found_status_cache_follows_kill_switch(env, monkeypatch, switch, expected):
+    # SCA-3508 L2: found statuses (allow and deny) share the absent entry's 30 s cap and writer fence.
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', switch)
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': 'pending'}
+    for _ in range(6):
+        assert deletion.get_user_deletion_wipe_status('u') == 'pending'
+    assert env[0].reads.count('account_deletions/u') == expected
+
+
+def test_deletion_found_status_cache_is_fenced_by_writer_and_bypassed_by_fresh(env, monkeypatch):
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', 'true')
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': 'pending'}
+    assert deletion.account_deletion_blocks_user_work('u') is True
+    assert deletion.account_deletion_blocks_user_work('u') is True
+    reads = env[0].reads.count('account_deletions/u')
+
+    # A fresh read always goes to Firestore.
+    assert deletion.account_deletion_blocks_user_work('u', fresh=True) is True
+    assert env[0].reads.count('account_deletions/u') == reads + 1
+
+    # A fenced marker writer (deny -> allow) is visible on the next read, not after the TTL.
+    users.cancel_user_deletion_wipe('u')
+    assert deletion.get_user_deletion_wipe_status('u') == 'cancelled'
+    assert deletion.account_deletion_blocks_user_work('u') is False
+
+
+def test_deletion_found_status_entry_respects_the_30s_cap(env, monkeypatch):
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', 'true')
+    monkeypatch.setenv('FSR_DELETION_NEGATIVE_TTL_SECONDS', '999')
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': 'pending'}
+    assert deletion.get_user_deletion_wipe_status('u') == 'pending'
+    key = cache._root('deletion_marker_cache', 'u') + ':data:absent:' + cache.plane_id(env[0])
+    assert 0 < env[1].pttl(key) <= 30_000
+
+
+def _mark_pending_writer(monkeypatch):
+    monkeypatch.setattr(
+        users,
+        '_mark_user_deletion_wipe_intent_txn',
+        lambda transaction, ref, job_id: ref.set({'wipe_status': 'pending', 'wipe_job_id': job_id}, merge=True)
+        or {'wipe_job_id': job_id, 'dispatch_claimed': True},
+    )
+    return lambda: users.mark_user_deletion_wipe_intent('u')
+
+
+@pytest.mark.parametrize(
+    'before,writer,after',
+    [
+        ('pending', 'cancel', 'cancelled'),  # deny -> allow
+        ('cancelled', 'mark', 'pending'),  # allow -> deny
+    ],
+)
+def test_deletion_found_status_stale_refill_racing_a_marker_write_is_fenced(env, monkeypatch, before, writer, after):
+    # SCA-3508 L2 proof: a read that started before a fenced marker write cannot publish its
+    # stale status after the write, for both allow and deny.
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', 'true')
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': before}
+    write = _mark_pending_writer(monkeypatch) if writer == 'mark' else (lambda: users.cancel_user_deletion_wipe('u'))
+    real = deletion._s4_read_deletion_status
+    raced = []
+
+    def read_then_race(uid, *, firestore_client=None):
+        status = real(uid, firestore_client=firestore_client)
+        if not raced:
+            raced.append(status)
+            write()  # Commits after the durable read, before the cache publish.
+        return status
+
+    monkeypatch.setattr(deletion, '_s4_read_deletion_status', read_then_race)
+    assert deletion.get_user_deletion_wipe_status('u') == before  # The in-flight read itself.
+    assert raced == [before]
+    assert env[0].docs['account_deletions/u']['wipe_status'] == after
+    assert deletion.get_user_deletion_wipe_status('u') == after
+    assert deletion.get_user_deletion_wipe_status('u') == after
+
+
+@pytest.mark.parametrize('before,writer,after', [('pending', 'cancel', 'cancelled'), ('cancelled', 'mark', 'pending')])
+def test_deletion_found_status_warm_entry_is_fenced_by_the_next_write(env, monkeypatch, before, writer, after):
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', 'true')
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': before}
+    assert deletion.get_user_deletion_wipe_status('u') == before
+    assert deletion.get_user_deletion_wipe_status('u') == before  # Warm.
+    (_mark_pending_writer(monkeypatch) if writer == 'mark' else (lambda: users.cancel_user_deletion_wipe('u')))()
+    assert deletion.get_user_deletion_wipe_status('u') == after
+
+
+def test_deletion_found_status_redis_error_reads_firestore(env, monkeypatch):
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', 'true')
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': 'pending'}
+
+    class Down:
+        def eval(self, *args):
+            raise ConnectionError('unavailable')
+
+    monkeypatch.setattr(cache, '_redis', Down)
+    for _ in range(3):
+        assert deletion.get_user_deletion_wipe_status('u') == 'pending'
+    assert env[0].reads.count('account_deletions/u') == 3
