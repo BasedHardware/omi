@@ -219,6 +219,28 @@
       "basis": "planning-bound",
       "source": "backend/docs/runbooks/conversations-v3.md: one journal point read per transaction attempt, up to three attempts. No listing or scheduled reads. The daily planning envelope is twenty individually approved commands; the owner and source reads are bounded separately by the runbook.",
       "reviewed": "2026-11-20"
+    },
+    {
+      "collection": "pendant_journal_work",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour at 50 frames/s through Offer, Put, worker claim and original readback on 60 full pages",
+      "reads_per_unit_budget": 2280,
+      "reads_per_day_budget": 228000,
+      "basis": "measured",
+      "source": "Same complete flow counted once across all journal registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 600
+    },
+    {
+      "collection": "pendant_journal_prior_attempts",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour at 50 frames/s through Offer, Put, worker claim and original readback on 60 full pages",
+      "reads_per_unit_budget": 2280,
+      "reads_per_day_budget": 228000,
+      "basis": "measured",
+      "source": "Same complete flow counted once across all journal registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment. Reclaim writes a pinned historical locator without scanning this collection.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 600
     }
   ],
   "dynamic": [
@@ -593,6 +615,19 @@
       "basis": "planning-bound",
       "source": "Code bound: utils/batch_pipeline/language_decision_reuse.py reads one document by id (no query, no retry) at most once per upload, only when BATCH_LANGUAGE_DECISION_REUSE_ENABLED is on, the upload has a conversation id and its input language would be probed. At most one write attempt per upload, only after a fresh probe returns a confident unsupported-language audio_lid answer and no reusable decision was read: one batch store transaction (Store.run, contention-retried like other batch writes) that first runs the standard batch write fence (FirestoreTransaction.check_privacy; on a live walk the account_deletions marker, users/{uid}, the owner privacy authority row, and the deleted_conversations tombstone plus conversation row per source conversation, so 5 reads for one conversation and 7 with a capture-source conversation; the owner-memo levers can serve fewer), then re-reads this document and creates or replaces it only when it is absent, expired or no longer reusable. Unit worst case: 1 point read + 8 transactional reads = 9 per writing upload, 1 per reusing upload. Account and conversation erasure also page this collection through the existing owner_documents owner_key query (100-row pages; at most one row per conversation the owner uploaded in the last 7 days), only when a deletion runs. Planning envelope: the 2026-11-30 probe volume of about 1,167 audio-hours/day at up to 30 s per probe is about 140,000 probes/day, an upper bound on probing uploads (200,000 point reads/day rounded); write transactions are at most one per conversation per 7-day window once recorded, planned at up to 50,000/day x 8 = 400,000 reads. Total 600,000. Not a measurement; rebudget from the omi_batch_pipeline_language_decision_reuse_total readback (recorded + adopted + fenced + write_error = write transactions).",
       "reviewed": "2026-11-30"
+    },
+    {
+      "site": "backend/database/pendant_journal_intake.py",
+      "expression": "'pendant_journal_' + self.stage",
+      "collection_pattern": "pendant_journal_*",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour at 50 frames/s through Offer, Put, worker claim and original readback on 60 full pages",
+      "reads_per_unit_budget": 2280,
+      "reads_per_day_budget": 228000,
+      "basis": "measured",
+      "source": "Same complete flow counted once across all journal registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 600
     }
   ],
   "exempt": [
