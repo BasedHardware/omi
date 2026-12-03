@@ -24,6 +24,11 @@ enum PaywallCheckoutOutcome { purchased, cancelled, failed, pending, alreadyPaid
 /// webview the `PlansSheet` uses for a free user, with the same analytics. Variants only change
 /// what the reader sees before tapping; nothing about how money moves.
 abstract final class PaywallCheckout {
+  /// Sources that make one offer and no more. A checkout the reader left, or one that failed, closes
+  /// the plans back to where they opened, with nothing offered on top. A card is corrected inside
+  /// Stripe's page, which stays open until the reader leaves it.
+  static const singleOfferSources = {'free_minutes_warning'};
+
   static Future<PaywallCheckoutOutcome> start(
     BuildContext context, {
     required String priceId,

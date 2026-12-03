@@ -530,7 +530,6 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                     ? context.l10n.speakerLabelLinesLabeled(provider.lastSpeakerAppliedCount)
                     : context.l10n.speakerRecordingCoverage('saved', provider.lastSpeakerAppliedCount));
           }
-          PlatformManager.instance.analytics.taggedSegment(resolvedId == 'user' ? 'User' : 'User Person');
           if (mounted && resolvedId != 'user' && provider.conversationOrNull?.id == conversationId) {
             if (provider.speakerLabelingSessionActive) {
               _deferredOutcome = (personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
@@ -538,6 +537,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
               _outcome.follow(personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
             }
           }
+          // Last: the outcome card above must not depend on analytics succeeding.
+          PlatformManager.instance.analytics.taggedSegment(resolvedId == 'user' ? 'User' : 'User Person');
         }
       }),
     );
@@ -670,7 +671,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         final inset = headerInset ? ConversationScrollingHeader.insetOf(context) : 0.0;
         final leading = <(String, Widget)>[
           if (inset > 0) ('page-header-inset', SizedBox(height: inset)),
-          if (provider.isReprocessingOpenConversation || provider.loadingRecordingTranscript)
+          // A reprocess shows in the activity strip under the tabs; this row is only for the recording
+          // transcript load, which has no other indicator.
+          if (provider.loadingRecordingTranscript)
             (
               'speaker-summary-updating',
               const Padding(

@@ -202,21 +202,90 @@ async function latestStatus(github, repo, sha) {
 // Status creation is append-only, with no compare-and-set. Serialize the
 // read/write pair with request admission, without putting PR jobs in the
 // worker's cancellable queue. GitHub creates a named ref at most once.
+//
+// A holder's job is killed at its timeout-minutes (5 at most here), and the
+// lock is taken within 45 s of its tag being stamped, so a live lock is under
+// about 6 minutes old. A lock older than 10 minutes has no live holder. Its
+// age comes from the tagger date written into the lock's annotated tag object
+// at creation. GitHub exposes no server-side time for ref or tag creation, so
+// that stamp is the holder runner's clock, NTP-synced like the waiter's. A lock
+// without a readable stamp (for example a legacy commit-target ref) is never
+// broken: its age is unknown, so it keeps the 45 s wait and times out.
+const LOCK_WAIT_MS = 45_000;
+const LOCK_STALE_MS = 10 * 60_000;
+const LOCK_TAGGER = {name:'ui-author-approval',email:'ui-author-approval@users.noreply.github.com'};
+
+const createLockTag = async (github, context, sha) => (await github.rest.git.createTag({
+  ...context.repo,
+  tag:`ui-author-approval-lock-${sha}`,
+  message:`UI author approval lock for ${sha}`,
+  object:context.sha,
+  type:'commit',
+  tagger:{...LOCK_TAGGER,date:new Date().toISOString()},
+})).data.sha;
+
+// Missing ref is a normal outcome: a holder may have released since our create.
+const lockRef = async (github, repo, ref) => {
+  try {
+    return (await github.rest.git.getRef({...repo,ref})).data;
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+};
+
+// Deleting an already released or broken lock is success.
+const releaseLockRef = async (github, repo, ref) => {
+  try {
+    await github.rest.git.deleteRef({...repo,ref});
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+};
+
+// Break a lock only if it is a stale annotated tag. GitHub has no compare-and-
+// delete, so two waiters that both read the same stale tag could each delete
+// the other's fresh lock. Creating a claim ref named after that stale tag object
+// is atomic: only one waiter wins it and may delete the lock it inspected. Claim
+// refs are kept, one per broken lock, because deleting them could let a late
+// waiter claim again and remove a newer lock.
+async function breakStaleLock(github, context, sha, held) {
+  const repo = context.repo;
+  if (held.object?.type !== 'tag') return false;
+  const staleTag = held.object.sha;
+  const {data: tag} = await github.rest.git.getTag({...repo,tag_sha:staleTag});
+  const takenAt = Date.parse(tag.tagger?.date);
+  if (!Number.isFinite(takenAt)) return false;
+  const age = Date.now() - takenAt;
+  if (age <= LOCK_STALE_MS) return false;
+  try {
+    await github.rest.git.createRef({...repo,ref:`refs/tags/ui-author-approval-break/${staleTag}`,sha:staleTag});
+  } catch (error) {
+    if (![409,422].includes(error.status)) throw error;
+    return false;
+  }
+  // Another waiter may have broken and re-created the lock since our read.
+  if ((await lockRef(github,repo,`tags/ui-author-approval-lock/${sha}`))?.object?.sha !== staleTag) return false;
+  await releaseLockRef(github,repo,`tags/ui-author-approval-lock/${sha}`);
+  console.warn(`Broke stale UI approval status lock for ${sha}: age ${Math.round(age / 1000)} s, lock tag ${staleTag}`);
+  return true;
+}
+
 async function withStatusLock(github, context, sha, operation) {
   const ref = `tags/ui-author-approval-lock/${sha}`;
   const args = {...context.repo,ref};
-  const deadline = Date.now() + 45_000;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let lock = await createLockTag(github,context,sha);
   for (;;) {
     try {
-      await github.rest.git.createRef({...args,ref:`refs/${ref}`,sha:context.sha});
+      await github.rest.git.createRef({...args,ref:`refs/${ref}`,sha:lock});
       break;
     } catch (error) {
       if (![409,422].includes(error.status)) throw error;
-      try {
-        await github.rest.git.getRef(args);
-      } catch (lookupError) {
-        // A previous holder may have released between create and lookup.
-        if (lookupError.status !== 404) throw lookupError;
+      const held = await lockRef(github,context.repo,ref);
+      if (held && await breakStaleLock(github,context,sha,held)) {
+        lock = await createLockTag(github,context,sha);
+        continue;
       }
       if (Date.now() >= deadline) {
         await publishStatus(github,context.repo,sha,'failure','UI approval status lock timed out; see workflow logs');
@@ -228,7 +297,7 @@ async function withStatusLock(github, context, sha, operation) {
   try {
     return await operation();
   } finally {
-    await github.rest.git.deleteRef(args);
+    await releaseLockRef(github,context.repo,ref);
   }
 }
 
@@ -239,6 +308,116 @@ async function sameHeadCandidates(github, repo, sha) {
   const sameHead = open.filter(pr => pr.head.sha === sha);
   const mainTargets = sameHead.filter(pr => pr.base.ref === 'main');
   return mainTargets.length ? mainTargets : sameHead;
+}
+
+function mergeGroupTailPR(headRef) {
+  const match = String(headRef || '').match(/(?:^|\/)pr-([1-9][0-9]*)(?:-[a-f0-9]{7,40})?$/);
+  if (!match) throw new Error('Unable to identify the tail PR in the merge-group ref');
+  const number = Number(match[1]);
+  if (!Number.isSafeInteger(number)) throw new Error('Invalid tail PR number in the merge-group ref');
+  return number;
+}
+
+async function mergeGroupCommits(github, repo, baseSha, headSha) {
+  const basehead = `${baseSha}...${headSha}`;
+  const first = (await github.rest.repos.compareCommitsWithBasehead({
+    ...repo,basehead,per_page:100,page:1,
+  })).data;
+  if (first.status !== 'ahead' || !Number.isSafeInteger(first.total_commits) || first.total_commits < 1) {
+    throw new Error('Merge-group commit range is not a complete forward comparison');
+  }
+  const commits = [...(first.commits || [])];
+  for (let page = 2; commits.length < first.total_commits; page++) {
+    const next = (await github.rest.repos.compareCommitsWithBasehead({
+      ...repo,basehead,per_page:100,page,
+    })).data;
+    if (!next.commits?.length || next.total_commits !== first.total_commits) {
+      throw new Error('Incomplete merge-group commit evidence');
+    }
+    commits.push(...next.commits);
+  }
+  if (commits.length !== first.total_commits
+      || commits.some(commit => !/^[a-f0-9]{40}$/.test(commit.sha || ''))) {
+    throw new Error('Incomplete merge-group commit evidence');
+  }
+  return new Set(commits.map(commit => commit.sha));
+}
+
+async function mergeGroupCandidates(github, repo, group) {
+  const tailNumber = mergeGroupTailPR(group.head_ref);
+  const tail = (await github.rest.pulls.get({...repo,pull_number:tailNumber})).data;
+  if (tail?.state !== 'open' || tail.base?.ref !== 'main'
+      || !/^[a-f0-9]{40}$/.test(tail.head?.sha || '')) {
+    throw new Error('Merge-group tail PR is not an open main-target PR');
+  }
+  const includedCommits = await mergeGroupCommits(github,repo,group.base_sha,group.head_sha);
+  if (!includedCommits.has(tail.head.sha)) {
+    throw new Error('Merge-group comparison does not contain its tail PR head');
+  }
+  const openMainPRs = await github.paginate(github.rest.pulls.list, {
+    ...repo,state:'open',base:'main',per_page:100,
+  });
+  const candidates = openMainPRs.filter(pr => includedCommits.has(pr.head?.sha));
+  if (!candidates.some(pr => pr.number === tailNumber && pr.head.sha === tail.head.sha)) {
+    throw new Error('Unable to resolve every merge-group PR from its commit range');
+  }
+  return candidates;
+}
+
+async function evaluateMergeGroup({github, context}) {
+  const group = context.payload.merge_group || {};
+  const headSha = group.head_sha;
+  const baseSha = group.base_sha;
+  if (!/^[a-f0-9]{40}$/.test(headSha || '') || !/^[a-f0-9]{40}$/.test(baseSha || '')
+      || !['main','refs/heads/main'].includes(group.base_ref) || context.sha !== headSha) {
+    throw new Error('Invalid merge-group UI approval inputs');
+  }
+  return withStatusLock(github,context,headSha,async () => {
+    await publishStatus(github,context.repo,headSha,'pending','Checking UI approval for merge-group PRs');
+    try {
+      const candidates = await mergeGroupCandidates(github,context.repo,group);
+      let allowed = true;
+      for (const summary of candidates) {
+        const pr = (await github.rest.pulls.get({...context.repo,pull_number:summary.number})).data;
+        if (pr.state !== 'open' || pr.head.sha !== summary.head.sha || pr.base.ref !== 'main') {
+          throw new Error('A merge-group PR changed during UI approval verification');
+        }
+        const {files,commits} = await evidence(github,context.repo,pr);
+        const comments = await github.paginate(github.rest.issues.listComments, {
+          ...context.repo,issue_number:pr.number,per_page:100,
+        });
+        let result = decision(pr,files,commits,comments);
+        const candidate = result.allowed || result.incomplete ? null : carryCandidate(comments,pr.head.sha);
+        if (candidate && (await unchangedUI(github,context.repo,candidate,pr.head.sha)
+          || await sameUIChange(github,context.repo,pr.base.sha,candidate,pr.head.sha))) {
+          result = decision(pr,files,commits,comments,true);
+        }
+        allowed &&= result.allowed;
+        const marker = `${MARKER.slice(0,-4)}:${pr.head.sha} -->`;
+        if (result.required && !result.allowed
+            && !comments.some(comment => comment.user?.type === 'Bot' && comment.body.includes(marker))) {
+          await github.rest.issues.createComment({...context.repo,issue_number:pr.number,body:
+            `${marker}\n@kodjima33 UI changes involving Git-on-my-level require your approval. `
+            + `Review the current diff, then comment \`/approve-ui ${pr.head.sha}\`. `
+            + 'A later head keeps the approval while the PR\'s own UI changes stay the same, including after a rebase '
+            + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, comment `/reject-ui <full head SHA>`. '
+            + 'Non-UI work and unrelated access are unaffected.'});
+        }
+      }
+      for (const summary of candidates) {
+        const current = (await github.rest.pulls.get({...context.repo,pull_number:summary.number})).data;
+        if (current.state !== 'open' || current.head.sha !== summary.head.sha || current.base.ref !== 'main') {
+          throw new Error('A merge-group PR changed during UI approval verification');
+        }
+      }
+      await publishStatus(github,context.repo,headSha,allowed ? 'success' : 'failure',allowed
+        ? 'UI approval satisfied for every PR in the merge group'
+        : 'Waiting for UI approval on one or more merge-group PRs');
+    } catch (error) {
+      await publishStatus(github,context.repo,headSha,'failure','Unable to verify UI approval; see workflow logs');
+      throw error;
+    }
+  });
 }
 
 async function evaluateHead({github, context, headSha, requestId}) {
@@ -397,8 +576,10 @@ async function evaluateDispatch({github, context}) {
 module.exports = evaluateHead;
 module.exports.requestEvaluation = requestEvaluation;
 module.exports.evaluateDispatch = evaluateDispatch;
+module.exports.evaluateMergeGroup = evaluateMergeGroup;
 module.exports.decision = decision;
 module.exports.evidence = evidence;
 module.exports.carryCandidate = carryCandidate;
 module.exports.sameUIChange = sameUIChange;
 module.exports.swiftUI = swiftUI;
+module.exports.withStatusLock = withStatusLock;

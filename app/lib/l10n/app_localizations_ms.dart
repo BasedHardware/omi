@@ -11747,12 +11747,6 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Pilih orang';
-
-  @override
-  String get cleanUpEllipsis => 'Bersihkan…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -13293,6 +13287,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Model AI terkini';
 
   @override
+  String get paywallTrialProofLabel => 'Apa kata orang';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -13850,6 +13847,15 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get summaryFailedTitle => 'Tidak dapat meringkaskan';
+
+  @override
+  String get summaryProviderQuota => 'Tambah nilai akaun penyedia AI anda atau semak kuotanya.';
+
+  @override
+  String get summaryProviderRateLimit => 'Penyedia AI anda mengehadkan kekerapan permintaan. Cuba lagi kemudian.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Kemas kini kunci API penyedia AI anda dalam Tetapan.';
 
   @override
   String get summaryFailedBody => 'Sesuatu tidak kena semasa meringkaskan perbualan ini.';
@@ -15334,6 +15340,27 @@ class AppLocalizationsMs extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString minit percuma',
+      one: '$limitString minit percuma',
+    );
+    return '$usedString daripada $_temp0 digunakan';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Ditetapkan semula pada $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Anda telah menggunakan $minutes minit bulan ini';
   }
@@ -15723,17 +15750,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get storageNotUploadedTitle => 'Belum dimuat naik';
 
   @override
-  String get storageOnThisPhone => 'Pada telefon ini';
-
-  @override
-  String get storageOnYourOmi => 'Pada Omi anda';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Pada telefon ini $phone · Pada Omi anda $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Jika dipadam, audio ini hilang buat selamanya.';
 
   @override
@@ -15747,11 +15763,6 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Membuang salinan telefon bagi audio yang telah ditranskrip. Perbualan anda kekal.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Padam audio $duration?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16101,18 +16112,8 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Caj tahunan: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Jimat $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days hari percuma, kemudian $perMonth/bln., caj tahunan $price';
   }
 
   @override
@@ -16185,5 +16186,419 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Menggunakan peranti lain? Lihat semua peranti yang disokong';
 
   @override
+  String get connectAgentChatApps => 'Aplikasi sembang';
+
+  @override
+  String get connectClaudeTitle => 'Sambungkan Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Mengambil masa kira-kira seminit. Tambahkan Omi sekali sahaja dalam Claude, kemudian ia berfungsi pada telefon dan komputer anda.';
+
+  @override
+  String get connectClaudeStepCopy => 'Kami menyalin pautan pelayan Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Pautan itu sudah ada dalam papan klip apabila Claude dibuka.';
+
+  @override
+  String get connectClaudeStepAdd => 'Tampalkannya dalam penyambung tersuai';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude akan membuka borang Tambah penyambung tersuai. Namakannya Omi dan tampal pautan.';
+
+  @override
+  String get connectClaudeStepApprove => 'Ketik Tambah, kemudian Sambungkan dan log masuk ke Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Gunakan akaun yang sama seperti di sini, kemudian kembali. Kami akan menyemak sambungan secara automatik.';
+
+  @override
+  String get connectClaudeOpen => 'Salin Pautan dan Buka Claude';
+
+  @override
+  String get disconnectClaude => 'Putuskan sambungan Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Putuskan sambungan Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude tidak lagi dapat membaca memori, perbualan atau tugas Omi anda.';
+
+  @override
+  String get connectAiPromptTitle => 'Gunakan Omi dalam AI yang anda gunakan sekarang';
+
+  @override
+  String get connectAiPromptSubtitle => 'Sambungkan sekali, kemudian tanya tentang perbualan, memori dan tugas anda.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Satu ketikan';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Kira-kira seminit';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Saya Tidak Menggunakan Alat AI';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Jika Claude meminta ID Klien OAuth, masukkan $clientId dan biarkan rahsia klien kosong.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Anda boleh menyambung pada bila-bila masa di Tetapan › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor dan banyak lagi';
+
+  @override
+  String get connectAiPromptGearHint => 'Sambungkan ChatGPT, Claude atau ejen anda pada bila-bila masa di Tetapan.';
+
+  @override
+  String get recapNotifyTitle => 'Ringkasan harian anda sedia';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi merumuskan hari anda: sorotan, keputusan dan tugasan. Hidupkan pemberitahuan untuk menerima setiap ringkasan sebaik sahaja ia sedia.';
+
+  @override
+  String get recapNotifyAllow => 'Hidupkan Pemberitahuan';
+
+  @override
   String get livePreviewLiveTextReason => 'Lihat perkataan anda muncul semasa anda bercakap.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Jika mula hari ini, caj pertama sekitar $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Padam dari telefon ini';
+
+  @override
+  String get storageDeleteFromOmi => 'Padam dari Omi anda';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Padam $duration dari telefon ini?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Padam $duration dari Omi anda?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Peranti anda';
+
+  @override
+  String get pairingYourDevicesHint => 'Ketik peranti yang ingin anda sambungkan.';
+
+  @override
+  String get pairingDeviceNearby => 'Berdekatan';
+
+  @override
+  String get pairingDeviceNotNearby => 'Tidak berdekatan';
+
+  @override
+  String get pairingDeviceChecking => 'Menyemak…';
+
+  @override
+  String get pairingDeviceCurrent => 'Peranti semasa';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Tidak dapat disambungkan';
+
+  @override
+  String get pairingDeviceOptions => 'Pilihan peranti';
+
+  @override
+  String get pairingRemoveDevice => 'Alih Keluar daripada Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Tidak dapat mengalih keluar peranti ini. Cuba lagi atau alih keluarnya melalui Tetapan > Omi > Aksesori.';
+
+  @override
+  String get pairingPairNewDevice => 'Padankan Peranti Baharu';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Tiada dalam senarai? Hidupkan peranti, dekatkannya dengan telefon anda, kemudian padankan sebagai peranti baharu.';
+
+  @override
+  String get voiceSetupTitle => 'Ajar Omi mengenali suara';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total selesai';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Pengecaman suara dihidupkan';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Suara yang Omi kenali: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Suara anda';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi mengenali suara anda';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Supaya Omi tidak tersalah anggap anda sebagai orang lain';
+
+  @override
+  String get voiceSetupCloudAudio => 'Audio awan';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Rakaman disimpan supaya Omi boleh belajar daripadanya';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi mempelajari setiap suara daripada rakaman yang disimpan';
+
+  @override
+  String get voiceSetupRemember => 'Ingat suara orang yang anda namakan';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi menyimpan sampel suara ringkas bagi setiap orang yang anda namakan';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi menyimpan sampel suara ringkas apabila anda menamakan seseorang';
+
+  @override
+  String get voiceSetupTurnOn => 'Hidupkan';
+
+  @override
+  String get voiceSetupTeach => 'Ajar Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Hidupkannya supaya Omi dapat mengenali $name pada kali seterusnya.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Audio awan dimatikan';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi mempelajari suara daripada rakaman yang disimpan. Hidupkan audio awan supaya Omi dapat mengenali $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Suara tidak disimpan';
+
+  @override
+  String get personVoiceSection => 'Suara';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi mengenali suara $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi sedang mempelajari suara $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Belum ada sampel suara';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Labelkan $name dalam perbualan dan Omi akan menyimpan sampel suara ringkas.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Kira-kira $seconds s lagi pertuturan yang jelas daripada $name sudah mencukupi.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi juga memerlukan sampel suara $name. Selesaikan persediaan suara di Orang dahulu.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi juga memerlukan sampel suara $name. Labelkan orang itu dalam perbualan.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Tidak dapat memadam semua orang: $deleted/$total dipadam. Cuba lagi untuk yang selebihnya.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi sedang merakam perbualan sekarang. Tamatkannya dan Omi akan menyimpannya seperti biasa, kemudian mendengar suara anda.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Tamatkan Perbualan dan Ajar';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Tidak dapat menamatkan perbualan. Cuba lagi.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Namakan seseorang dalam perbualan dan Omi akan mempelajari suaranya';
+
+  @override
+  String get storageOnThisPhone => 'Pada telefon ini';
+
+  @override
+  String get storageOnYourOmi => 'Pada Omi anda';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Pada telefon ini $phone · Pada Omi anda $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Padam audio $duration?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration di telefon anda';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Melebihi minit awan bulan ini. Telefon anda akan mentranskripsikannya secara percuma semasa dicas.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Sedang mentranskripsikan pada telefon ini…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Menyediakan transkripsi pada telefon';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Sambung ke Wi-Fi untuk menyediakan transkripsi pada telefon';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Telefon ini tidak dapat mentranskripsikannya. Gunakan minit bulan ini atau naik taraf.';
+
+  @override
+  String get processOnPhoneNow => 'Transkripsikan pada Telefon Sekarang';
+
+  @override
+  String get useThisMonthsMinutes => 'Gunakan Minit Bulan Ini';
+
+  @override
+  String get phoneKeptUploadStarted => 'Memuat naik menggunakan minit bulan ini';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration menunggu';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Proses sekarang menggunakan minit bulan ini, bermula dengan rakaman terkini.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Sedang diproses';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Memproses $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Memproses $processed. $left tidak muat dalam minit bulan ini.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Tiada minit berbaki bulan ini';
+
+  @override
+  String get heldProcessNothingWaiting => 'Tiada apa-apa yang menunggu untuk diproses';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Menunggu minit anda diperbaharui';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Diproses secara percuma selepas minit anda diperbaharui pada $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Diproses secara percuma selepas $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Diproses secara percuma selepas minit anda diperbaharui pada $date. Proses sekarang menggunakan minit bulan ini atau naik taraf.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Diproses secara percuma selepas $date, atau naik taraf untuk memprosesnya sekarang';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Muat turun hanya semasa mengecas';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Setiap model menyokong bahasa yang berbeza. Hanya model yang anda gunakan akan dimuat turun.';
+
+  @override
+  String get onDeviceModelAuto => 'Automatik';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automatik ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Memilih model mengikut bahasa transkripsi anda. Model anda ialah $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 bahasa Eropah, termasuk bahasa Inggeris, Sepanyol, Perancis, Jerman, Itali, Portugis, Poland, Belanda, Rusia dan Ukraine.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Bahasa Cina, Kantonis, Jepun, Korea dan Inggeris.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Hampir 100 bahasa. Gunakannya apabila model lain tidak menyokong bahasa anda.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Hampir 100 bahasa. Lebih kecil dan pantas, tetapi kurang tepat.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Telefon ini mempunyai memori kurang daripada 6 GB, jadi Whisper base digunakan sebagai ganti model yang lebih besar.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Tukar model pertuturan?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Model semasa akan dipadamkan daripada telefon ini dan $model ($size) akan dimuat turun.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Tukar';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini.';
 }

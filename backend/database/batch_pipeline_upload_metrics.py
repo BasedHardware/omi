@@ -4,6 +4,8 @@ import math
 
 from prometheus_client import Counter, Histogram
 
+from utils.batch_pipeline.contracts import TAIL_PRIORITY_ARMS
+
 from config.request_clock import (
     MAX_UPLOAD_AGE_MS,
     CLASSES,
@@ -27,7 +29,41 @@ INTER_UPLOAD_GAP = Histogram(
     ['entitlement', 'freshness', 'boundary'],
     buckets=(1, 5, 10, 20, 30, 45, 55, 60, 65, 70, 75, 90, 120, 180, 240, 300, 600, 1800, 7200, 86400),
 )
-COLLECTORS = (CREATED, DELIVERED, INTER_UPLOAD_GAP)
+PRIORITY_ASSIGNED = Counter(
+    'omi_batch_pipeline_sync_priority_assigned_total',
+    'First durable sync GPU priority assignments, including allowance-parked units',
+    ['rule', 'priority'],
+)
+TAIL_PRIORITY_CANDIDATES = Counter(
+    'omi_batch_pipeline_sync_tail_priority_candidates_total',
+    'First durable sync GPU units eligible for tail promotion, by admission arm',
+    ['arm'],
+)
+# SCA-6161 trial telemetry: a full batch unit's completion, observed where the terminal
+# projection state is first applied after durable completion. Acceptances (HTTP 202) stay
+# in CREATED/DELIVERED and are never mixed into this count. Labels are closed enums; the
+# completing Cloud Run revision comes from the collector's scrape target, not a metric label.
+FULL_COMPLETIONS = Counter(
+    'omi_batch_pipeline_full_completions_total',
+    'First applied terminal projection acknowledgment per durably completed batch unit',
+    ['unit', 'outcome'],
+)
+COLLECTORS = (
+    CREATED,
+    DELIVERED,
+    INTER_UPLOAD_GAP,
+    PRIORITY_ASSIGNED,
+    TAIL_PRIORITY_CANDIDATES,
+    FULL_COMPLETIONS,
+)
+for _unit in ('single', 'multipart'):
+    for _outcome in ('text', 'silence'):
+        FULL_COMPLETIONS.labels(_unit, _outcome)
+for _priority in ('fresh', 'recent', 'deep'):
+    PRIORITY_ASSIGNED.labels('lane_start', _priority)
+PRIORITY_ASSIGNED.labels('unit_end', 'fresh')
+for _arm in TAIL_PRIORITY_ARMS:
+    TAIL_PRIORITY_CANDIDATES.labels(_arm)
 for _class in sorted(CLASSES):
     CREATED.labels(_class)
     DELIVERED.labels(_class, 'unknown', 'false', 'unknown', '')
@@ -91,3 +127,12 @@ def observe_completion(original, members, *, merged, changed, result, now, publi
         observe_delivery(member, now, published_at=published_at)
     if changed and not merged:
         observe_delivery(original, now, published_at=published_at)
+
+
+def observe_full_completion(binding, result) -> None:
+    """One unit-level sample at its first applied terminal projection acknowledgment."""
+    if result is None or result.get('reason_code') == 'source_deleted':
+        return
+    unit = 'multipart' if len(binding.segment_ids) > 1 else 'single'
+    outcome = 'silence' if result.get('outcome') == 'expected_silence' else 'text'
+    FULL_COMPLETIONS.labels(unit, outcome).inc()

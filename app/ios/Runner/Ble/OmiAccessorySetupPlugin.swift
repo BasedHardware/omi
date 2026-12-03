@@ -1,6 +1,7 @@
 import CoreBluetooth
 import Flutter
 import UIKit
+import os
 
 #if canImport(AccessorySetupKit)
 import AccessorySetupKit
@@ -22,6 +23,18 @@ enum OmiAccessoryCatalog {
         let serviceUuid: String?
         let companyId: UInt16?
         let manufacturerData: [UInt8]?
+    }
+
+    /// The name the app shows for an accessory: the picker's "Omi #2" or "Omi · 7A3F" (and an early
+    /// test build's "Omi 3 · Nearby") read back as plain "Omi". The app adds the identifier itself. Any
+    /// other name, such as one the firmware advertises or the person typed in Settings, is kept.
+    static func appName(_ displayName: String) -> String {
+        for entry in entries {
+            let base = NSRegularExpression.escapedPattern(for: entry.name)
+            let pattern = "^\(base)( #\\d+| · [0-9A-F]{4}| \\d+ · (Very close|Nearby|Farther))$"
+            if displayName.range(of: pattern, options: .regularExpression) != nil { return entry.name }
+        }
+        return displayName
     }
 
     static let entries: [Entry] = [
@@ -55,6 +68,18 @@ enum OmiAccessoryCatalog {
         return entries.first { $0.companyId == company }
     }
     #endif
+
+    /// The entry whose service a discovered device advertises, for a discovery that carries no usable
+    /// descriptor; falls back to the Omi pendant, the only Omi-service product.
+    static func entry(advertisement: [AnyHashable: Any]?) -> Entry {
+        let services = (advertisement?[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
+        for service in services {
+            if let match = entries.first(where: { $0.serviceUuid.map { CBUUID(string: $0) } == service }) {
+                return match
+            }
+        }
+        return entries[0]
+    }
 
     /// Migration needs one descriptor for a saved device type; OmiGlass is saved as `openglass`.
     static func entry(forDeviceType type: String) -> Entry? {
@@ -256,8 +281,16 @@ private final class OmiAccessorySessionCore {
     private var activationTimeout: DispatchWorkItem?
     private var migrationTimeout: DispatchWorkItem?
     private var foregroundObserver: NSObjectProtocol?
-    /// Whether a pick this run already used `.immediate` range (see `pick`).
-    private var immediateRangeTried = false
+    /// When the current pick asked for the sheet; a second pick this soon is the same tap arriving twice.
+    private var pickerRequestedAt: Date?
+    /// Public so pairing can be read from the device log (NSLog lines did not reach it).
+    private static let log = Logger(subsystem: "com.omi.accessorysetup", category: "picker")
+    /// Accessories the current pick's discovery found (`filterDiscoveryResults`), by key, in the order
+    /// the sheet lists them after sorting by signal; untyped so this class loads before iOS 26.1.
+    private var discoveredForPick: [(key: String, accessory: AnyObject, name: String, rssi: Int, number: Int?)] = []
+    /// A pick that asks while another sheet request is this fresh takes over that request instead of
+    /// opening a second sheet.
+    private static let supersedeWindow: TimeInterval = 1.5
 
     init(owner: OmiAccessorySession) {
         self.owner = owner
@@ -283,6 +316,14 @@ private final class OmiAccessorySessionCore {
     // MARK: Events
 
     private func handle(_ event: ASAccessoryEvent) {
+        let state: String
+        switch operation {
+        case .picking: state = "picking"
+        case .migrating: state = "migrating"
+        case nil: state = "idle"
+        }
+        let accessoryType = event.accessory.map { String(describing: type(of: $0)) } ?? "none"
+        Self.log.notice("event \(event.eventType.rawValue, privacy: .public) operation=\(state, privacy: .public) accessory=\(accessoryType, privacy: .public)")
         switch event.eventType {
         case .activated:
             active = true
@@ -299,6 +340,7 @@ private final class OmiAccessorySessionCore {
             rememberKnown()
             if case .migrating = operation { finishMigration(reason: "migration_complete") }
         case .accessoryAdded:
+            NSLog("[OmiAccessorySetup] accessory added: \(event.accessory?.bluetoothIdentifier?.uuidString ?? "<no id>")")
             if let accessory = event.accessory {
                 pickedAccessory = accessory
                 rememberKnown()
@@ -321,11 +363,15 @@ private final class OmiAccessorySessionCore {
             }
             owner?.emit(["event": "accessoryRemoved", "accessory": event.accessory.map(Self.describe) ?? [:]])
         case .accessoryDiscovered:
-            // Only sent with `filterDiscoveryResults`, which this app does not set (see `pick`).
-            break
+            // Sent while a pick runs with `filterDiscoveryResults` (iOS 26.1+, see `pick`).
+            if #available(iOS 26.1, *), case .picking = operation,
+               let found = event.accessory as? ASDiscoveredAccessory {
+                discovered(found)
+            }
         case .pickerDidPresent:
             NSLog("[OmiAccessorySetup] picker presented")
         case .pickerDidDismiss:
+            NSLog("[OmiAccessorySetup] picker dismissed: picked=\(pickedAccessory?.bluetoothIdentifier != nil) setupError=\(pickerError != nil)")
             switch operation {
             case .migrating: finishMigration(reason: "picker_dismissed")
             case .picking: finishOperation(error: nil)
@@ -392,7 +438,14 @@ private final class OmiAccessorySessionCore {
     }
 
     private func showMigration(_ devices: [OmiSavedPeripheral]) {
-        guard operation == nil else { return }
+        guard operation == nil else {
+            // A pick holds the session. Returning here used to leave the central uncreated until the
+            // app was killed, so nothing could connect; migrate on a later launch instead.
+            NSLog("[OmiAccessorySetup] migration deferred: a pick is in progress")
+            pendingMigration = []
+            owner?.allowCentral(reason: "migration_deferred_busy")
+            return
+        }
         let items: [ASPickerDisplayItem] = devices.compactMap { device in
             guard let entry = OmiAccessoryCatalog.entry(forDeviceType: device.deviceType),
                   let uuid = UUID(uuidString: device.id) else { return nil }
@@ -409,6 +462,7 @@ private final class OmiAccessorySessionCore {
             return
         }
         operation = .migrating(devices)
+        if #available(iOS 26.0, *) { session.pickerDisplaySettings = nil }
         OmiAccessoryMigrationStore.setAttempts(OmiAccessoryMigrationStore.attempts + 1)
         NSLog("[OmiAccessorySetup] migrating \(items.count) saved device(s)")
         session.showPicker(for: items) { [weak self] error in
@@ -458,9 +512,29 @@ private final class OmiAccessorySessionCore {
             completion(["outcome": "unavailable", "error": "session_inactive"])
             return
         }
-        guard operation == nil else {
-            completion(["outcome": "unavailable", "error": "busy"])
+        switch operation {
+        case .migrating:
+            NSLog("[OmiAccessorySetup] pick refused: migration in progress")
+            completion(["outcome": "unavailable", "error": "busy_migrating"])
             return
+        case .picking(let previous):
+            if let requested = pickerRequestedAt, Date().timeIntervalSince(requested) < Self.supersedeWindow {
+                // The sheet for the previous request is coming up (a double tap, a second screen):
+                // this request takes over its result; one sheet, not two.
+                NSLog("[OmiAccessorySetup] pick superseded the request from \(Date().timeIntervalSince(requested))s ago")
+                operation = .picking(completion)
+                previous(["outcome": "cancelled", "error": "superseded"])
+                return
+            }
+            // Someone can only ask again once the sheet is gone, so the previous pick never reported
+            // back. Ending it here is what used to take killing the app ("couldn't open", "busy").
+            NSLog("[OmiAccessorySetup] stale pick ended (requested \(pickerRequestedAt.map { Date().timeIntervalSince($0) } ?? -1)s ago)")
+            operation = nil
+            pickedAccessory = nil
+            pickerError = nil
+            previous(["outcome": "cancelled", "error": "stale"])
+        case nil:
+            break
         }
         if let exclude {
             // Already set up for this app (onboarding again, a reinstall restored from a backup): the
@@ -473,31 +547,41 @@ private final class OmiAccessorySessionCore {
                 var result = Self.describe(known)
                 result["outcome"] = "picked"
                 result["known"] = true
+                NSLog("[OmiAccessorySetup] handing back set-up accessory \(result["bluetoothId"] ?? "?") without the picker")
                 completion(result)
                 return
             }
         }
         // A migration item would fail here: the central already exists once Dart can ask.
-        // The first pick of a run only offers accessories right next to the phone, so the one being
-        // held is the one offered, not a nearby one that is not; a retry (it was not close enough)
-        // offers everything in range. Apple's own range filter asks nothing of the person.
-        // `filterDiscoveryResults`, which would let the app rank finds by RSSI, makes iOS first show
-        // a "wants to discover nearby accessories" consent sheet, so it is not used.
-        let range: ASDiscoveryDescriptor.Range = immediateRangeTried ? .default : .immediate
-        immediateRangeTried = true
+        // Every device in normal range is offered. An `.immediate`-only first pick hid every pendant
+        // but the one touching the phone, so several switched-on pendants looked like one (product
+        // decision, 2026-12-01). On iOS 26.1+ the app also filters the finds itself (below), so
+        // several bare-named pendants show as separate rows. iOS asks once for the app's permission
+        // to discover nearby accessories first; that consent was accepted on device (2026-12-01).
         let items = OmiAccessoryCatalog.entries.map { entry in
             let descriptor = Self.descriptor(for: entry)
-            descriptor.bluetoothRange = range
+            descriptor.bluetoothRange = .default
             return ASPickerDisplayItem(
                 name: entry.name,
                 productImage: OmiAccessoryCatalog.productImage(entry.asset),
                 descriptor: descriptor
             )
         }
-        NSLog("[OmiAccessorySetup] picker range \(range == .immediate ? "immediate" : "default")")
+        Self.log.notice("showPicker items=\(items.count, privacy: .public) filter=\(ProcessInfo().isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0)), privacy: .public)")
         operation = .picking(completion)
         pickedAccessory = nil
         pickerError = nil
+        pickerRequestedAt = Date()
+        discoveredForPick = []
+        if #available(iOS 26.1, *) {
+            // The app names each pendant it is shown ("Omi #1", "Omi #2", or the name it advertises),
+            // strongest signal first, instead of the sheet listing several identical "Omi" rows
+            // (`discovered`).
+            let settings = ASPickerDisplaySettings()
+            settings.options = .filterDiscoveryResults
+            settings.discoveryTimeout = .long
+            session.pickerDisplaySettings = settings
+        }
         session.showPicker(for: items) { [weak self] error in
             guard let self, let error else { return }
             NSLog("[OmiAccessorySetup] showPicker failed: \(error.localizedDescription)")
@@ -510,6 +594,8 @@ private final class OmiAccessorySessionCore {
         switch operation {
         case .picking(let completion):
             operation = nil
+            pickerRequestedAt = nil
+            discoveredForPick = []
             let picked = pickedAccessory
             pickedAccessory = nil
             let setupError = pickerError
@@ -579,9 +665,71 @@ private final class OmiAccessorySessionCore {
     }
 
     /// What Dart needs to connect and to map the accessory back to a device type.
+    /// Enough of an identifier to tell several devices of one name apart; the Dart device list
+    /// (`AccessoryDeviceList`) shows the same four characters for the same device.
+    static func shortId(_ id: UUID) -> String {
+        String(id.uuidString.replacingOccurrences(of: "-", with: "").suffix(4)).uppercased()
+    }
+
+    /// Adds a pendant the pick's discovery found to the sheet, named so it can be told apart: the name
+    /// it advertises when someone renamed it, else the product name and the end of its identifier
+    /// (when iOS provides one before setup), closest first.
+    @available(iOS 26.1, *)
+    private func discovered(_ accessory: ASDiscoveredAccessory) {
+        let entry = OmiAccessoryCatalog.entry(matching: accessory.descriptor)
+            ?? OmiAccessoryCatalog.entry(advertisement: accessory.bluetoothAdvertisementData)
+        let rssi = (accessory.value(forKey: "bluetoothRSSI") as? NSNumber)?.intValue ?? -127
+        let advertised = (accessory.bluetoothAdvertisementData?[CBAdvertisementDataLocalNameKey] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = accessory.bluetoothIdentifier
+        var name = entry.name
+        if let advertised, !advertised.isEmpty, advertised.caseInsensitiveCompare(entry.name) != .orderedSame {
+            name = advertised
+        }
+        // Before it is picked iOS gives no identifier, and current firmware advertises a bare "Omi", so
+        // several pendants would be identical rows. Those are told apart as "Omi #1", "Omi #2" in the
+        // order found (stable while the sheet is open), strongest signal first. iOS keeps the picked
+        // row's label as the accessory's name, so the label stays short, carries no signal words, and
+        // the app reads it back as the plain name (`OmiAccessoryCatalog.appName`).
+        let key = id?.uuidString ?? "obj-\(ObjectIdentifier(accessory).hashValue)"
+        let known = discoveredForPick.first(where: { $0.key == key })
+        if let id { name += " · \(Self.shortId(id))" }
+        Self.log.notice("discovered \(entry.name, privacy: .public): id=\(id.map { Self.shortId($0) } ?? "none", privacy: .public) advertised=\(advertised ?? "<none>", privacy: .public) rssi=\(rssi, privacy: .public) descriptorMatched=\(OmiAccessoryCatalog.entry(matching: accessory.descriptor) != nil, privacy: .public) adKeys=\(accessory.bluetoothAdvertisementData?.keys.map { "\($0)" }.sorted().joined(separator: ",") ?? "", privacy: .public)")
+        let number: Int? = id == nil
+            ? (known?.number ?? ((discoveredForPick.compactMap { $0.number }.max() ?? 0) + 1)) : nil
+        if let index = discoveredForPick.firstIndex(where: { $0.key == key }) {
+            discoveredForPick[index] = (key, accessory, name, max(rssi, discoveredForPick[index].rssi), number)
+        } else {
+            discoveredForPick.append((key, accessory, name, rssi, number))
+        }
+        discoveredForPick.sort { $0.rssi > $1.rssi }
+        let labels = discoveredForPick.map { found -> String in
+            guard let number = found.number,
+                  discoveredForPick.filter({ $0.number != nil && $0.name == found.name }).count > 1
+            else { return found.name }
+            return "\(found.name) #\(number)"
+        }
+        let items: [ASDiscoveredDisplayItem] = zip(discoveredForPick, labels).compactMap { found, label in
+            guard let discovered = found.accessory as? ASDiscoveredAccessory else { return nil }
+            let catalog = OmiAccessoryCatalog.entry(matching: discovered.descriptor)
+                ?? OmiAccessoryCatalog.entry(advertisement: discovered.bluetoothAdvertisementData)
+            return ASDiscoveredDisplayItem(
+                name: label,
+                productImage: OmiAccessoryCatalog.productImage(catalog.asset),
+                accessory: discovered
+            )
+        }
+        Self.log.notice("updatePicker items=\(items.count, privacy: .public) names=\(labels.joined(separator: " | "), privacy: .public)")
+        session.updatePicker(showing: items) { error in
+            if let error {
+                Self.log.error("updatePicker failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
     static func describe(_ accessory: ASAccessory) -> [String: Any] {
         var result: [String: Any] = [
-            "name": accessory.displayName,
+            "name": OmiAccessoryCatalog.appName(accessory.displayName),
             "state": accessory.state == .authorized ? "authorized"
                 : accessory.state == .awaitingAuthorization ? "awaitingAuthorization" : "unauthorized",
         ]
@@ -598,6 +746,7 @@ private final class OmiAccessorySessionCore {
 /// - `status` → `{supported, active, centralAllowed, accessories: [{bluetoothId, name, state, serviceUuid?, companyId?}]}`
 /// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?}`
 /// - `remove {bluetoothId}` → `{removed, found, error?}`
+/// - `nearby {ids: [id], seconds}` → `{id: rssi}` for those near the phone (0 = already linked to it)
 /// - native → Dart `onEvent {event: accessoryAdded|accessoryChanged|accessoryRemoved|migrationFinished, …}`
 final class OmiAccessorySetupPlugin: NSObject {
     static let channelName = "com.omi/accessory_setup"
@@ -625,6 +774,12 @@ final class OmiAccessorySetupPlugin: NSObject {
             result(session.status())
         case "pick":
             session.pick(preferKnownExcluding: args["preferKnownExcluding"] as? [String]) { result($0) }
+        case "nearby":
+            let ids = (args["ids"] as? [String]) ?? []
+            let seconds = (args["seconds"] as? Double) ?? 3
+            OmiBleManager.shared.probePresence(ids: Set(ids), duration: max(0.5, min(seconds, 10))) { seen in
+                result(seen)
+            }
         case "remove":
             guard let id = args["bluetoothId"] as? String else {
                 result(["removed": false, "found": false])

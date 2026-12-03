@@ -35,6 +35,9 @@ class ProjectionDiscovery:
         self.recent = recent
         # segment -> time offered by the recent read; one offer per row per process.
         self.offered: dict[str, float] = {}
+        # Rows of the last page that the newest-commits read offered (the rest came from the main
+        # cursor). Observation only: the sweep labels what it writes with the read that found it.
+        self.newest_rows: frozenset[str] = frozenset()
         self.random = random.random
         self.pass_started = time.time()
         # None keeps the store's default drain states and its exact legacy call.
@@ -45,6 +48,7 @@ class ProjectionDiscovery:
         # Clock-filtered pages use a different order and cursor shape.
         self.due_mode = False
         self.clock_mode = None
+        self.recent_failed = False
 
     def next(
         self,
@@ -60,6 +64,8 @@ class ProjectionDiscovery:
         clock_mode = 'followup' if followup_due_before is not None else 'finish' if due_before is not None else None
         due_mode = clock_mode is not None
         cutoff = followup_due_before if followup_due_before is not None else due_before
+        # Whatever this call returns, no row of an earlier page is still "found by the newest read".
+        self.newest_rows = frozenset()
         if clock_mode != self.clock_mode:
             # A cursor from one ordering is meaningless in the other.
             self.clock_mode, self.due_mode, self.after, self.seeded = clock_mode, due_mode, None, False
@@ -131,6 +137,7 @@ class ProjectionDiscovery:
         self.seeded = True
         if after is None or seeding:
             self.pass_started = time.time()
+        self.newest_rows = frozenset(newest)
         if newest:
             now = time.time()
             for segment in newest:
@@ -138,6 +145,34 @@ class ProjectionDiscovery:
             seen = set(newest)
             return newest + [segment for segment in segments if segment not in seen]
         return segments
+
+    def newest(self, limit: int = 100, *, snapshots: dict | None = None) -> list[str] | None:
+        """Only the newest-commits half of ``next``; the main cursor keeps its place.
+
+        For a pass whose read of the old stock is paced
+        (``push_pace.stock_interval_seconds``). ``None`` means that read is off
+        here or has just failed, and the caller must read a whole page instead: a paced pass
+        never reads nothing because of it."""
+        if (
+            limit < 2  # too small for a newest-commits half page: ``recent_page`` would read nothing
+            or not self.recent
+            or self.clock_mode is not None
+            or not projection_pagination_enabled()
+            or projection_recent_discovery_seconds() <= 0
+        ):
+            return None
+        scope: dict[str, Any] = {} if self.states is None else {'states': self.states}
+        if self.outbox_coverage is not None and self.outbox_coverage() is True:
+            scope['include_outbox'] = True
+        self.recent_failed = False
+        rows, _ = self.recent_page(limit, scope, snapshots=snapshots)
+        if self.recent_failed:
+            return None
+        now = time.time()
+        for segment in rows:
+            self.offered[segment] = now
+        self.newest_rows = frozenset(rows)
+        return rows
 
     def observe(self, rows: list[str], scope: dict) -> None:
         if self.on_page is not None:
@@ -182,6 +217,7 @@ class ProjectionDiscovery:
             segments, _, read = self.read_page(limit=limit // 2, after=(start, ''), snapshots=recent_snapshots, **scope)
         except Exception:
             # The main cursor still reads this tick; record that the newest-commits read did not.
+            self.recent_failed = True
             record_fallback(
                 component='firestore_read',
                 from_mode='recent_discovery',

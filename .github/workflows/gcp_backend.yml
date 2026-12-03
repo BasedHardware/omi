@@ -40,7 +40,8 @@ run-name: >-
       inputs.mode || github.event_name,
       inputs.cloud_run_service || 'all',
       inputs.release_sha || '',
-      github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
+      inputs.environment == 'prod' && inputs.mode == 'build-only' && 'build' ||
+        github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
       inputs.service_images == '' && 'default' || 'override',
       github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
       inputs.requested_by || github.actor) }}
@@ -195,8 +196,12 @@ on:
 # prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
 # ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
 # Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Build-only writes no prod surface (it only pushes an immutable <sha7> image), so it takes
+# no deploy lock: one group per source commit, which serializes only duplicate builds of
+# that commit (David, 2026-12-01 release delay audit: build-only runs held prod-train and
+# closed Listen slots). break_glass_lock therefore does not apply to prod build-only.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:

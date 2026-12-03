@@ -6,6 +6,7 @@ import { AuthProvider } from "@/components/auth-provider";
 import { SWRProvider } from "@/components/swr-provider";
 import { PublicBuildCanary } from "@/components/public-build-canary";
 import { Toaster } from "@/components/ui/toaster";
+import { Toaster as SonnerToaster } from "sonner";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -27,6 +28,8 @@ export default function RootLayout({
           <AuthProvider>
             <SWRProvider>{children}</SWRProvider>
             <Toaster />
+            {/* Several pages and drawers call toast() from sonner; this renders them. */}
+            <SonnerToaster position="bottom-right" richColors closeButton />
           </AuthProvider>
         </ThemeProvider>
       </body>

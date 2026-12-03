@@ -18,6 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     steps: []
 """
+MERGE_GROUP_WORKFLOW = WORKFLOW.replace(
+    "  pull_request:\n    branches: main\n",
+    "  pull_request:\n    branches: main\n  merge_group:\n    types: [checks_requested]\n",
+)
 
 
 class BudgetTests(unittest.TestCase):
@@ -116,6 +120,48 @@ class BudgetTests(unittest.TestCase):
         reseeded = refresh(self.root, reseed=True)
         self.assertEqual(reseeded["jobs"]["fixture.yml/test"]["expected_runs_per_day"], 2)
         self.assertEqual(totals(reseeded), before)
+
+    def test_merge_group_forecast_is_separate_from_pr_frequency(self):
+        self.path.write_text(MERGE_GROUP_WORKFLOW)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_merge_group_runs_per_day"] = 4
+        row["rationale"] = "Forecast four merge-group checks per day separately from PR events"
+        data["workflows"]["fixture.yml"]["rationale"] = "Fixture workflow with a reviewed merge-group forecast"
+        self.save(data)
+
+        self.assertEqual(validate(self.root, self.base), [])
+        self.assertEqual(totals(data)[0]["linux"], row["budget_p50_minutes"] * 5)
+        self.assertEqual(refresh(self.root)["jobs"]["fixture.yml/test"]["expected_merge_group_runs_per_day"], 4)
+
+    def test_queue_inactive_job_can_record_zero_merge_group_runs(self):
+        manual_workflow = WORKFLOW.replace(
+            "    steps: []", "    if: github.event_name == 'workflow_dispatch'\n    steps: []"
+        )
+        self.path.write_text(manual_workflow)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(manual_workflow.replace(
+            "  pull_request:\n    branches: main\n",
+            "  pull_request:\n    branches: main\n  merge_group:\n    types: [checks_requested]\n",
+        ))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_merge_group_runs_per_day"] = 0
+        row["rationale"] = "This manual-only job remains skipped on merge groups"
+        data["workflows"]["fixture.yml"]["rationale"] = "Fixture workflow with a reviewed merge-group forecast"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_merge_group_trigger_requires_a_forecast_or_explicit_rationale(self):
+        self.path.write_text(MERGE_GROUP_WORKFLOW)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["rationale"] = self.base["jobs"]["fixture.yml/test"]["rationale"]
+        self.save(data)
+        self.assertIn("merge_group trigger needs", " ".join(validate(self.root, self.base)))
 
     def test_nightly_attribution_cannot_hide_existing_pr_cost(self):
         data = copy.deepcopy(self.base)

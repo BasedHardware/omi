@@ -101,7 +101,7 @@ same read; those HPAs are bound by UID and spec hash, so removing or retargeting
 ### Dry-run mode (SCA-2944, David 2026-11-19)
 
 `worker_dry_run=true` runs the preserve-live path to its server dry-run and stops:
-- It takes the same `prod-train` concurrency group; break-glass is refused.
+- It takes the same concurrency group as a real worker deploy (`deploy-gke-batch-pipeline-worker-prod` since the 2026-12-02 per-surface prod locks, `prod-train` before); break-glass is refused.
 - It promotes an existing `image_digest`, so there is no build or push. The image-tree check still runs.
 - The step sets `WORKER_IMAGE_ONLY_DRY_RUN=1`. While that variable is set to any value, the helper refuses `deploy` outright and refuses any API call other than a read or a patch with exactly one dry-run option, `--dry-run=server`. The check runs in the API wrapper and again in `kubectl()`, the helper's only process boundary.
 - The Helm, preserve-live writer, rollout and post-roll verify steps all exclude the mode in their `if:`.
@@ -176,8 +176,9 @@ own config-diff admission and must not accidentally restore chart defaults.
 Use the canonical workflow with `mode=worker-t4-repin` to update just the
 fallback Deployment's `worker` image to the primary's existing qualified
 digest. This path is production-only on the merged `main` workflow and
-uses the shared prod-train lock and existing Release and environment
-approvals. It requires a merged runtime source SHA containing the v2
+shares `deploy-gke-batch-pipeline-worker-prod` with primary worker deploys
+and depth changes. The Release and environment approvals still apply.
+It requires a merged runtime source SHA containing the v2
 provider backlog gate from #25469 and verifies that digest's source tree.
 It refuses if T4 has autoscaling, nonzero desired or observed replicas, or
 any matching Pods, including terminating ones. Both worker Deployments must

@@ -39,6 +39,7 @@ from utils.batch_pipeline.held_terminal import retained_digest_changed_held
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
+from database.batch_pipeline_legacy_period import legacy_period
 from database.batch_pipeline_recovery_discovery import RecoveryCaller, RecoveryQuery
 
 QUANTUM_SECONDS = 30.0
@@ -279,6 +280,30 @@ def _prefer_merge_head(
     queue['head'] = head['segment_id']
     tx.put('jobs', head['segment_id'], head)
     return head
+
+
+def stage_ready_lease(tx: Transaction, queue_key: str, queue: dict, job: dict, now: float) -> str:
+    """Buffer the ready-to-leased transition after the caller selects and checks the job."""
+    token = uuid.uuid4().hex
+    if (
+        (job.get('projection_binding') or {}).get('native_record')
+        and job['attempt'] == 0
+        and not job.get('admission_refusals')
+    ):
+        job.setdefault('record_first_leased_at', wall_time())
+    job.update(
+        state='leased',
+        token=token,
+        attempt=job['attempt'] + 1,
+        lease_until=now + LEASE_SECONDS,
+    )
+    if not job.get('requires_compute_admission') and not cap_dispatch_enabled(job['owner_id'], 'batch'):
+        # The pump dispatches this lease without admission, so it
+        # is a real commitment: a parked hold must not hide it.
+        job.pop('last_policy_hold', None)
+    tx.put('queues', queue_key, queue)
+    tx.put('jobs', job['segment_id'], job)
+    return token
 
 
 def owns_lease(job: dict, token: str, now: float) -> bool:
@@ -902,30 +927,12 @@ class Scheduler:
                 if not queue['head']:
                     queue.update(tail='', deficit=0.0, continuing=False)
                     ring.pop(0)
-                token = uuid.uuid4().hex
-                if (
-                    (job.get('projection_binding') or {}).get('native_record')
-                    and job['attempt'] == 0
-                    and not job.get('admission_refusals')
-                ):
-                    job.setdefault('record_first_leased_at', wall_time())
                 cohort_age = (
                     lease_clock - protected_share.capture_end(job)
                     if service is not None and protected_share.eligible(job, lease_clock)
                     else None
                 )
-                job.update(
-                    state='leased',
-                    token=token,
-                    attempt=job['attempt'] + 1,
-                    lease_until=now + LEASE_SECONDS,
-                )
-                if not job.get('requires_compute_admission') and not cap_dispatch_enabled(job['owner_id'], 'batch'):
-                    # The pump dispatches this lease without admission, so it
-                    # is a real commitment: a parked hold must not hide it.
-                    job.pop('last_policy_hold', None)
-                tx.put('queues', queue_key, queue)
-                tx.put('jobs', job['segment_id'], job)
+                token = stage_ready_lease(tx, queue_key, queue, job, now)
                 control[field(int(priority), 'service')] += cost / owner_count
                 item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
                 # defer() refunds the attempt, so an admission-deferred re-lease
@@ -1253,7 +1260,7 @@ class Scheduler:
                     recover_page(query.primary('hint_ineligible'), query)
             elif protected:
                 size = max(1, min(limit, protected_share.RETRY_PAGE_SIZE))
-                reserved = max(1, size * protected_share.share_percent() // 100)
+                reserved = max(1, size * protected_share.retry_reserve_percent() // 100)
                 # Preserve at least one oldest-due discovery, even for limit=1.
                 ordinary = self.store.due(state, now, max(1, size - reserved))
                 with self._share_lock:
@@ -1273,8 +1280,16 @@ class Scheduler:
 
     @staticmethod
     def release_allowance_in_transaction(tx: Transaction, job: dict, now: float) -> None:
-        """Capture-ordered owner release rejoins DRR; current admission is still mandatory."""
+        """Capture-ordered owner release rejoins DRR; current admission is still mandatory.
+
+        Pre-rollover stock (SCA-6157) rejoins at DEEP at most, so released backlog never
+        outranks new or incident-window work. Like ``requeue_due_retry``, this only lowers
+        the service class; ``admitted_priority`` stays the row's identity.
+        """
         allowance_hold.restore_retry(job, now)
+        if legacy_period(job) is not None and job['priority'] < Priority.DEEP:
+            job.setdefault('admitted_priority', job['priority'])
+            job['priority'] = int(Priority.DEEP)
         job.update(state='ready', compute_decision={'outcome': 'unattempted'})
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         _append(tx, control, job)

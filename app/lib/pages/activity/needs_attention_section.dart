@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'package:provider/provider.dart';
@@ -10,6 +12,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/conversation_link_blocks.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -330,11 +333,16 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final held = c.isTranscriptionAllowanceHeld;
     final admitted = c.isAdmittedForTranscription;
     final pending = TranscriptionPendingConversations.contains(c.id);
-    final upgradeMinutes = held ? heldRecordingUpgradeLimitMinutes(c, context.watch<UsageProvider?>()) : null;
+    final usage = held ? context.watch<UsageProvider?>() : null;
+    final upgradeMinutes = held ? heldRecordingUpgradeLimitMinutes(c, usage) : null;
+    // SCA-6157 C: this month's minutes can process this conversation now.
+    // Contract v5: once its capture month has closed it processes free, so nothing is offered.
+    final freeStarted = held && heldFreeProcessingStarted(at, clock.now());
+    final canProcess = held && !freeStarted && (usage?.hasAllowanceLeft ?? false);
     final title = c.structured.title.trim();
     final hasTitle = !c.isLocked && title.isNotEmpty && !TranscriptionPendingConversations.replacesTitle(c);
     final status = switch ((held, admitted, pending)) {
-      (true, _, _) => upgradeMinutes == null ? l.waitingForTranscriptionAllowance : l.freeCapTitle(upgradeMinutes),
+      (true, _, _) => heldRecordingStatus(l, dates.localeName, at, clock.now()),
       (_, true, _) => l.homeStepTranscribing,
       (_, _, true) => l.summaryTranscriptionPendingTitle,
       _ => l.processingFailed,
@@ -346,15 +354,25 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
           : held
               ? l.summaryTranscriptionPendingTitle
               : status,
-      subtitle: [if (hasTitle || held) status, dates.dayHeader(at), dates.time(at)].join(' · '),
+      subtitle: [
+        if (hasTitle || held) status,
+        dates.dayHeader(at),
+        dates.time(at),
+      ].join(' · '),
       busy: _busy,
       waiting: held,
-      retryLabel: upgradeMinutes != null ? l.upgrade : null,
-      onRetry: upgradeMinutes != null
-          ? () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording')
-          : held || admitted || pending
-              ? null
-              : _retry,
+      retryLabel: canProcess
+          ? l.processNow
+          : upgradeMinutes != null && !freeStarted
+              ? l.upgrade
+              : null,
+      onRetry: canProcess
+          ? () => processHeldAudioWithMinutes(context, conversationId: c.id)
+          : upgradeMinutes != null && !freeStarted
+              ? () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording')
+              : held || admitted || pending
+                  ? null
+                  : _retry,
       onTap: () => widget.openConversation(context, c.id),
     );
   }

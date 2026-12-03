@@ -965,10 +965,6 @@ class SharedPreferencesUtil {
   bool get onboardingCompleted => getBool('onboardingCompleted');
   set onboardingCompleted(bool value) => saveBool('onboardingCompleted', value);
 
-  bool get permissionsCompleted => getBool('permissionsCompleted');
-
-  set permissionsCompleted(bool value) => saveBool('permissionsCompleted', value);
-
   bool get aiConsentGiven => getBool('aiConsentGiven');
 
   set aiConsentGiven(bool value) => saveBool('aiConsentGiven', value);
@@ -1258,6 +1254,23 @@ class SharedPreferencesUtil {
   static final _confirmedConversationDeletes = <String>{};
 
   int get conversationCacheSession => _conversationCacheReadSession;
+
+  /// Equal (`==`) between two reads only if [cachedConversations] would return the same rows: every
+  /// write stores a new list object, the counters cover clear and init, and the owner's persisted
+  /// evictions are the deletion filter's input.
+  Object get cachedConversationsRevision {
+    final ownerUid = uid;
+    final p = _preferences;
+    return (
+      _cachedConversationsGeneration,
+      _conversationCacheReadSession,
+      ownerUid,
+      p?.get(_conversationCacheEvictionKey(ownerUid)),
+      p?.get('cachedConversations'),
+      p?.get('cachedMemories'),
+      p?.get('migratedMemories'),
+    );
+  }
 
   bool isConversationDeleteConfirmed(String id) => _confirmedConversationDeletes.contains(id);
 

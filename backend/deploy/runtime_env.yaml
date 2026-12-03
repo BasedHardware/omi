@@ -24,6 +24,9 @@ environments:
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'true'
             category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -480,6 +483,9 @@ environments:
             category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
+            category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
@@ -992,6 +998,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1046,6 +1055,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -1399,6 +1411,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1433,6 +1448,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -1795,6 +1813,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1838,6 +1859,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -2181,6 +2205,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2214,6 +2241,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -2562,6 +2592,7 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
@@ -2814,6 +2845,9 @@ environments:
             category: ops_kill
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'false'
+            category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
             category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
@@ -3297,7 +3331,6 @@ environments:
           MENTOR_PIPELINE: {value: cohort, category: rollout}
           SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
           SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
-          SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST: {value: '', category: rollout}
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
           PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS:
             value: '12'
@@ -3396,6 +3429,9 @@ environments:
             category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
+            category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
@@ -3967,6 +4003,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4021,6 +4060,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -4266,6 +4308,7 @@ environments:
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
             OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
+            OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
@@ -4284,6 +4327,9 @@ environments:
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'on'
               category: ops_kill
+            CONVERSATIONS_V3_HOME_LIST_SHORT:
+              value: 'on'
+              category: config
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -4597,6 +4643,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4631,6 +4680,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -4889,6 +4941,9 @@ environments:
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
             CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+            CONVERSATIONS_V3_HOME_LIST_SHORT:
+              value: 'on'
+              category: config
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
@@ -4977,6 +5032,12 @@ environments:
               category: rollout}
             BATCH_VENDOR_OVERFLOW_PRIORITIES:
               value: fresh,recent
+              category: config
+            BATCH_VENDOR_OVERFLOW_ENTER_SECONDS:
+              value: '600'
+              category: config
+            BATCH_VENDOR_HEALTH_THRESHOLDS:
+              value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
@@ -5205,6 +5266,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5248,6 +5312,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -5515,6 +5582,9 @@ environments:
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'on'
               category: ops_kill
+            CONVERSATIONS_V3_HOME_LIST_SHORT:
+              value: 'on'
+              category: config
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
@@ -5586,6 +5656,12 @@ environments:
               category: ops_kill
             BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
+            BATCH_VENDOR_OVERFLOW_ENTER_SECONDS:
+              value: '600'
+              category: config
+            BATCH_VENDOR_HEALTH_THRESHOLDS:
+              value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
+              category: config
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -5795,6 +5871,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5828,6 +5907,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -6028,7 +6110,7 @@ environments:
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
-            BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
+            BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '16', category: rollout}
             CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
               value: '2048'
               category: config
@@ -6044,6 +6126,9 @@ environments:
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'off'
               category: ops_kill
+            CONVERSATIONS_V3_HOME_LIST_SHORT:
+              value: 'on'
+              category: config
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -6137,6 +6222,12 @@ environments:
               category: ops_kill
             BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
+            BATCH_VENDOR_OVERFLOW_ENTER_SECONDS:
+              value: '600'
+              category: config
+            BATCH_VENDOR_HEALTH_THRESHOLDS:
+              value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
+              category: config
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '86400'
               category: ops_kill
@@ -6204,6 +6295,9 @@ environments:
               category: reliability
             BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE:
               value: '64'
+              category: reliability
+            BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
+              value: '900'
               category: reliability
             BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS:
               value: '60'
@@ -6329,6 +6423,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6362,6 +6459,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -6578,6 +6678,9 @@ environments:
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'on'
               category: ops_kill
+            CONVERSATIONS_V3_HOME_LIST_SHORT:
+              value: 'on'
+              category: config
             CONVERSATIONS_V3_FAST_FINISH:
               value: cohort
               category: ops_kill
@@ -6671,6 +6774,12 @@ environments:
               category: ops_kill
             BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
+            BATCH_VENDOR_OVERFLOW_ENTER_SECONDS:
+              value: '600'
+              category: config
+            BATCH_VENDOR_HEALTH_THRESHOLDS:
+              value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
+              category: config
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '86400'
               category: ops_kill
@@ -6738,6 +6847,9 @@ environments:
               category: reliability
             BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE:
               value: '64'
+              category: reliability
+            BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
+              value: '900'
               category: reliability
             BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS:
               value: '60'
@@ -6888,6 +7000,7 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill

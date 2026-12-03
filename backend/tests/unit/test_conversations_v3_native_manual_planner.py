@@ -187,8 +187,12 @@ def test_committed_native_notes_keep_only_the_written_window_visible_without_man
     different_source = planner.build('owner', {**fallback, 'lines': [line('other', 7, 15)]}, recordings, retained)
     assert different_source['home_hidden'] and different_source[policy.NATIVE_MANUAL_NOTES_VISIBILITY] is None
 
-    media = planner.build('owner', {**fallback, 'kind': 'media'}, recordings, retained)
-    assert media['home_hidden']
+    # Reclassification preserves the original Finish row. A media split still needs its own proof.
+    media_window = {**fallback, 'kind': 'media'}
+    media = planner.build('owner', media_window, recordings, retained)
+    assert media['home_hidden'] is False and media['home_hidden_reason'] == 'media'
+    assert media[policy.NATIVE_MANUAL_NOTES_VISIBILITY] == receipt
+    assert planner.build('owner', media_window, recordings)['home_hidden'] is True
 
 
 def test_manual_finish_publishes_title_without_calling_the_outline_a_summary():

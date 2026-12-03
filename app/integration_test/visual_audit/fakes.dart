@@ -13,6 +13,8 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/backend/http/api/memories.dart';
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/capture_group.dart';
 import 'package:omi/backend/schema/schema.dart';
@@ -51,6 +53,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/devices/battery_display_policy.dart';
 
 /// A provider for every type a registered page reads, so any page pumps without a
 /// ProviderNotFoundException. A scenario seeds state by passing its own provider of the same type.
@@ -111,6 +114,33 @@ List<SingleChildWidget> defaultAuditProviders({UsageProvider Function()? usage})
       ChangeNotifierProvider(create: (_) => SpeakerTagPromptsProvider()),
     ];
 
+/// The three things voice learning needs (the owner's own voice, cloud audio, Remember voices), as
+/// the People card, the person page and the tag outcome card read them. Only the two settings
+/// fetchers and writers are local; the providers are the production ones.
+List<SingleChildWidget> auditVoiceSettings({bool ownVoice = true, bool cloudAudio = true, bool rememberVoices = true}) {
+  var remember = rememberVoices;
+  return [
+    ChangeNotifierProvider<UserProvider>(
+      create: (_) =>
+          UserProvider(privateCloudSyncFetcher: () async => cloudAudio, privateCloudSyncSetter: (_) async => true),
+    ),
+    ChangeNotifierProvider<SpeakerTagPromptsProvider>(
+      create: (_) => SpeakerTagPromptsProvider(
+        fetchSettings: () async => ApiSuccess(GeneratedVoiceProfileSettings(saveOtherVoiceProfiles: remember)),
+        updateSettings: ({saveOtherVoiceProfiles, speakerTagPromptsEnabled, required source}) async {
+          remember = saveOtherVoiceProfiles ?? remember;
+          return ApiSuccess(GeneratedVoiceProfileSettings(saveOtherVoiceProfiles: remember));
+        },
+        emit: (_) {},
+      ),
+    ),
+    ChangeNotifierProvider<HomeProvider>(
+        create: (_) => HomeProvider()
+          ..hasSpeakerProfile = ownVoice
+          ..speakerProfileKnown = true),
+  ];
+}
+
 /// A device provider with no BLE behind it.
 class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   AuditDeviceProvider({
@@ -146,6 +176,8 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   bool get batteryReadingStuck => false;
+  @override
+  BatteryHideReason? get batteryHideReason => null;
   @override
   int get settingsBatteryLevel => batteryLevel;
   @override
@@ -319,7 +351,7 @@ Future<void> primeNetworkImages(WidgetTester tester, Iterable<String> urls) asyn
 
 /// The voice step's capture (first run and the voice profile page) "hearing" what a scenario
 /// says, with no audio or network.
-class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress {
+class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress {
   AuditVoiceCapture({required this.device, this.startResult = ActivationStart.listening});
 
   final bool device;
@@ -343,10 +375,17 @@ class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress {
   @override
   ValueListenable<double> get voiceProgress => _voice;
   @override
-  Future<ActivationStart> start() async => startResult;
+  Future<ActivationStart> start() async => _ended ? ActivationStart.listening : startResult;
   @override
   Future<ActivationResult> finish({Duration timeout = const Duration(seconds: 30)}) async =>
       ActivationResult(transcript: _live.value);
   @override
   Future<void> cancel() async {}
+
+  /// Set by End Conversation and Teach: the next start listens.
+  bool _ended = false;
+  @override
+  bool get canEndRecordingInProgress => startResult == ActivationStart.busy && !_ended;
+  @override
+  Future<bool> endRecordingInProgress() async => _ended = true;
 }
