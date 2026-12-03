@@ -153,7 +153,7 @@ async def process(client, stage, snapshot, *, bucket=None, submit=admit):
 
 async def sweep(*, client=None, bucket=None, submit=admit):
     from database._client import get_data_plane_firestore_client
-    from utils.batch_pipeline.pendant_journal_service import stage_name
+    from config.batch_pipeline_pendant_journal import stage_name
 
     client = await run_blocking(db_executor, get_data_plane_firestore_client) if client is None else client
     stage = stage_name()

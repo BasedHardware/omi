@@ -1,8 +1,8 @@
 """Aggregate ingress/receipt comparisons without retaining payloads or granting custody."""
 
-import os
-
 from prometheus_client import Counter
+
+from config.batch_pipeline_pendant_journal import shadow_enabled as enabled
 
 OBSERVED = Counter(
     'omi_pendant_journal_shadow_bytes', 'Observed audio bytes by available custody proof.', ('transport', 'proof')
@@ -10,10 +10,6 @@ OBSERVED = Counter(
 RANGES = Counter(
     'omi_pendant_journal_shadow_frames', 'Verified v1 frame ordinals by comparison outcome.', ('transport', 'proof')
 )
-
-
-def enabled():
-    return os.getenv('PENDANT_JOURNAL_SHADOW', '1').lower() not in ('0', 'false', 'off', 'no')
 
 
 def legacy(transport, size, proof='unbound'):

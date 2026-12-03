@@ -17,9 +17,10 @@ from fastapi.responses import JSONResponse
 
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
 from config.batch_pipeline_language import (
+    MULTILINGUAL_PROFILE,
     admission_language_exclusion_enabled,
     admission_language_sample_enabled,
-    upload_admission_language as _batch_admission,
+    batch_admission_language,
     declared_language,
     profile_inherited_language,
     unsupported_declaration_kept,
@@ -137,17 +138,20 @@ def _speech_windows(wav: bytes) -> list[bytes] | None:
     return windows
 
 
+def _batch_admission(user: dict, target: dict) -> tuple[str | None, str | None]:
+    language, reason = batch_admission_language(user, target)
+    if reason != MULTILINGUAL_PROFILE:
+        return language, reason
+    logger.info('event=batch_admission_language outcome=reclassified reason=%s', reason)
+    return 'multi', 'unknown_multilingual_conversation'
+
+
 def _sampled_refusal(target: dict, user: dict, evidence, reason: str = 'unknown_multilingual_conversation') -> None:
     """An unsafe, silent, refused-to-legacy or unclassified sample (or an admission exclusion) keeps legacy."""
     record_admission_exclusion(target.get('language') or user.get('language'), reason, legacy_available=True)
     if evidence is not None:
         evidence.language_excluded = True
     return None
-
-
-def _next_unit(iterator):
-    # StopIteration cannot cross asyncio Future boundaries.
-    return next(iterator, None)
 
 
 def _private_sample_paths(paths: list[str]) -> tuple[str, list[str]]:
@@ -648,12 +652,6 @@ def _end_checkpoint_metadata(intake_context: dict | None) -> dict:
     }
 
 
-def _intake_store(admission_store):
-    return shadow_from_env(
-        admission_store if admission_store is not None else FirestoreStore(f'batch_pipeline_{current_stage()}')
-    )
-
-
 def _intake_mode(uid, admission_store):
     # Committed journal content cannot fall back to a legacy claimant.
     return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
@@ -702,8 +700,10 @@ async def accept_upload(
     phase = 'receipt_read'
     started = time.monotonic()
     try:
-        # A2 seam: the sync upload admission (intakes, jobs, owners, queues, control) is mirrored in shadow mode.
-        store = await run_blocking(db_executor, _intake_store, admission_store)
+        # A journal store is fenced per claim. Never cache it in the namespace-wide shadow store.
+        store = await run_blocking(
+            db_executor, lambda: admission_store or shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
+        )
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
         refused = await _repair_prior_upload(
@@ -1141,7 +1141,7 @@ async def accept_upload(
         packing = IntakePacking(upload_arguments, canonical_decode=decode is None)
         phase = 'decode'
         while unit := (
-            queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, _next_unit, iterator)
+            queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, next, iterator, None)
         ):
             if len(items) >= 128:
                 raise ValueError('capture bundle exceeds bounded conversation-unit limit')
@@ -1415,7 +1415,7 @@ async def _sample_language_units(
     queue, decisions, first = [], {}, None
     set_phase('sample_decode')
     speeches = []
-    while unit := await run_blocking(sync_executor, _next_unit, iterator):
+    while unit := await run_blocking(sync_executor, next, iterator, None):
         if len(queue) >= 128 or sum(u.duration_seconds for u in queue) + unit.duration_seconds > (SAMPLE_SCAN_SECONDS):
             return _sampled_refusal(target, user, evidence)
         queue.append(unit)

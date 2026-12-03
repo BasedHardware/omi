@@ -2652,7 +2652,7 @@ class ListenReceiver(ReplayFilterMixin):
                     with reservation as frame:
                         source_claim = self._pending_source_frame
                         self._pending_source_frame = None
-                        if request.source in ('omi', None):
+                        if getattr(request, 'source', None) in ('omi', None):
                             pendant_journal_shadow.socket(data, source_claim)
                         if len(data) <= 2:
                             if data:

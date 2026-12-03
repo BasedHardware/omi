@@ -2,11 +2,11 @@
 
 from database.pendant_journal_intake import dispatch_queue, erasure_queue, owners
 import logging
-import os
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from config.batch_pipeline_pendant_journal import batch_bucket_name
 from database.pendant_journal_queries import child_rows
 from database.legal_holds import journal_erasure_unit
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -29,21 +29,6 @@ def qualify_bucket(bucket):
         raise RuntimeError('journal bucket does not permit immediate physical erasure')
 
 
-def artifact_owner(store, transaction, item):
-    """Admitted batch items carry their original generation through worker reads and writes."""
-    from database.batch_pipeline_privacy import BatchPrivacyBlocked
-    from utils.batch_pipeline.pendant_journal_service import stage_name
-
-    generation = getattr(item, 'journal_generation', None)
-    if generation is None:
-        return None
-    root = owners(store.client, stage_name()).document(privacy_owner_key(item.owner_id))
-    state = root.get(transaction=transaction).to_dict() or {}
-    if state.get('generation') != generation or state.get('state') != 'open':
-        raise BatchPrivacyBlocked('recording_privacy_changed')
-    return root
-
-
 @dataclass(frozen=True)
 class BatchInput:
     path: str
@@ -54,7 +39,7 @@ def batch_input(uid, uri, stage):
     from utils.sync.stage import current_stage
 
     address = urlsplit(uri)
-    configured = os.environ.get('BUCKET_BATCH_PIPELINE', '')
+    configured = batch_bucket_name()
     namespace = 'batch_pipeline_' + stage
     if current_stage() in ('offline', 'local'):
         namespace = 'batch_pipeline_test_pendant_journal'

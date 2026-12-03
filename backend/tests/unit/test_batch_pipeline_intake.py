@@ -373,7 +373,8 @@ async def test_prior_legacy_receipt_uses_canonical_legacy_recovery_without_stagi
 
 
 @pytest.mark.asyncio
-async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monkeypatch):
+@pytest.mark.parametrize('journal', [False, True], ids=['legacy-store', 'claim-fenced-store'])
+async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monkeypatch, journal):
     from utils.batch_pipeline import intake
 
     store = MemoryStore()
@@ -393,6 +394,10 @@ async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monke
         client_device_id=None,
         client_platform='ios',
     )
+    if journal:
+        # A namespace-cached primary could belong to a different journal claim.
+        monkeypatch.setattr(intake, 'shadow_from_env', lambda _: pytest.fail('cached a claim-scoped store'))
+        arguments['admission_store'] = store
     response = await intake.accept_upload(**arguments)
     assert response is not None and response.status_code == 409
 

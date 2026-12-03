@@ -131,7 +131,7 @@ def _register_batch_artifact(
 
     @firestore.transactional
     def register(transaction):
-        from database.pendant_journal_erasure import artifact_owner
+        from database.pendant_journal_intake import artifact_owner
 
         journal = artifact_owner(store, transaction, item)
         table = 'shadow_jobs' if getattr(item, 'shadow', False) else 'jobs'
@@ -548,7 +548,7 @@ def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = 
     from utils.batch_pipeline.artifacts import ProtectionContext
 
     def authorize(transaction):
-        from database.pendant_journal_erasure import artifact_owner
+        from database.pendant_journal_intake import artifact_owner
 
         artifact_owner(store, transaction, item)
         loaded: dict[str, Any] = {}

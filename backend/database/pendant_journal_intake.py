@@ -32,6 +32,21 @@ def erasure_queue(client, stage):
     return client.collection('pendant_journal_erasures_' + stage)
 
 
+def artifact_owner(store, transaction, item):
+    """Admitted batch items carry their original generation through worker reads and writes."""
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
+    from config.batch_pipeline_pendant_journal import stage_name
+
+    generation = getattr(item, 'journal_generation', None)
+    if generation is None:
+        return None
+    root = owners(store.client, stage_name()).document(privacy_owner_key(item.owner_id))
+    state = root.get(transaction=transaction).to_dict() or {}
+    if state.get('generation') != generation or state.get('state') != 'open':
+        raise BatchPrivacyBlocked('recording_privacy_changed')
+    return root
+
+
 class Intake:
     """Operate within one explicit stage on the caller's current customer data plane.
 

@@ -5,11 +5,9 @@ can replay after enrollment stops. Every storage/worker transaction verifies
 the current paid period and private-recording consent on the live user row.
 """
 
-import hashlib
-import os
 import time
 
-
+from config.batch_pipeline_pendant_journal import batch_bucket_name, elected, stage_name
 from database.pendant_journal_intake import owners
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key, read_batch_owner_snapshot
@@ -17,27 +15,6 @@ from database.pendant_journal_intake import Intake, IntakeDenied
 from database.pendant_journal_page import Key, identity
 from models.users import Subscription, SubscriptionStatus
 from utils.batch_pipeline import pendant_journal_shadow as shadow
-from utils.sync.stage import current_stage
-
-
-def stage_name():
-    stage = current_stage()
-    if stage in ('offline', 'local') and os.environ.get('FIRESTORE_EMULATOR_HOST', '').split(':')[0] in (
-        '127.0.0.1',
-        'localhost',
-    ):
-        return 'dev'
-    if stage not in ('dev', 'prod'):
-        raise IntakeDenied('unknown serving stage')
-    return stage
-
-
-def elected(uid):
-    raw = os.getenv('PENDANT_JOURNAL_ENROLL_PERCENT', '0')
-    if raw not in {'1', '5', '10', '100'}:
-        return False
-    bucket = int.from_bytes(hashlib.sha256(('pendant-journal/v1:' + uid).encode()).digest()[:4], 'big') % 100
-    return bucket < int(raw)
 
 
 def authority(client, tx, uid, generation):
@@ -88,7 +65,7 @@ def capability(uid, source=None, *, client=None):
 
         from utils.other.local_storage import create_storage_client
 
-        batch_bucket = os.environ.get('BUCKET_BATCH_PIPELINE', '')
+        batch_bucket = batch_bucket_name()
         if not batch_bucket:
             raise IntakeDenied('batch staging unavailable')
         qualify_bucket(get_private_cloud_sync_bucket())
