@@ -75,7 +75,20 @@ func compareObservationsForRun(python, goRun *observation, pythonTokens, goToken
 
 func compareDocuments(diffs *[]difference, python, goRun *observation) {
 	pyView, goView := withoutRetiredEpisodes(python), withoutRetiredEpisodes(goRun)
-	compareValue(diffs, "/conversation", pyView.Document, goConversation(&goView))
+	pyDoc, goDoc := pyView.Document, goConversation(&goView)
+	pyEpisode, goEpisode := objectField(pyDoc, "episode_id"), objectField(goDoc, "episode_id")
+	if pyFields, ok := pyDoc.(map[string]any); ok && pyEpisode != nil && goEpisode == nil {
+		if goFields, ok := goDoc.(map[string]any); ok {
+			pyFields, goFields = maps.Clone(pyFields), maps.Clone(goFields)
+			delete(pyFields, "episode_id")
+			delete(goFields, "episode_id")
+			pyDoc, goDoc = pyFields, goFields
+		}
+	}
+	compareValue(diffs, "/conversation", pyDoc, goDoc)
+	if goEpisode != nil && equalReplayValue(pyEpisode, goEpisode) {
+		addDifference(diffs, "/conversation/episode_id", "unexpected_retired_field")
+	}
 	compareDerivedDocuments(diffs, &pyView, &goView)
 }
 

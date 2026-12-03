@@ -34,3 +34,20 @@ func TestRetiredEpisodeProjectionPreservesHomeAndUnknownFields(t *testing.T) {
 		}
 	}
 }
+
+func TestRetiredConversationEpisodeIDRequiresGoAbsentOrNull(t *testing.T) {
+	python, goRun := ruleRun(), ruleRun()
+	python.Document = map[string]any{"episode_id": "old"}
+	for _, doc := range []map[string]any{{}, {"episode_id": nil}} {
+		goRun.Document = doc
+		if diffs := compareObservations(python, goRun); len(diffs) != 0 {
+			t.Fatalf("retired Python episode ID generated findings: %+v", diffs)
+		}
+	}
+	for _, value := range []string{"old", "new", ""} {
+		goRun.Document = map[string]any{"episode_id": value}
+		if diffs := compareObservations(python, goRun); !hasUnexplainedAt(diffs, "/conversation/episode_id") {
+			t.Fatalf("Go episode ID %q was excused: %+v", value, diffs)
+		}
+	}
+}

@@ -9,11 +9,6 @@ import (
 // observation for custody, erasure, and Home receipt evidence.
 func withoutRetiredEpisodes(run *observation) observation {
 	view := *run
-	if doc, ok := run.Document.(map[string]any); ok {
-		active := maps.Clone(doc)
-		delete(active, "episode_id")
-		view.Document = active
-	}
 	view.Derived = make(map[string]any, len(run.Derived))
 	for path, raw := range run.Derived {
 		parts := strings.Split(path, "/")

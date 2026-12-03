@@ -164,13 +164,20 @@ before requesting panel or Luna review. Publisher checks run for every bundle.
   ownership. Keep this field visible pending a rollback guard and an executable
   predicate covering that disposition.
 - **Retired Episodes engine.** The deletion in #26698 and #26679 removes
-  legacy conversation `episode_id`, user `episodes` and
+  user `episodes` and
   `episode_segment_receipts` documents, and the legacy attach and membership
   payload in `episode_links`, including the version-only `recorded_timeline`
   fence written by the retired Episode transaction. Apply the projection on each side at final and
   pre-erasure comparison. Preserve Home control, dirty receipts, unknown
   fields, and the live pipeline ledger clocks. Raw capture data still feeds
-  erasure and Home evidence checks.
+  erasure and Home evidence checks. For the Home-facing conversation
+  `episode_id`, R-20261203-08 permits exclusion when frozen Python has a
+  non-null value and the paired Go conversation has an absent or null value.
+  On main `9977638e`, `conversation_recorded_time.py` omits this retired
+  write, and the Python Home readers only project it. The rollback guard
+  `test_rollback_home_read_preserves_feed_item_without_retired_episode_id`
+  compares the entire Python Home feed item after reading both source shapes.
+  A non-null Go value remains unexplained even when both lanes match.
 
 ## R7 custody evidence index
 
