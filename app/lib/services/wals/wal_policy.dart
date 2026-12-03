@@ -319,6 +319,9 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
   }
 }
 
+// Per ledger: its rows by file path, and the list revisions that index was built for.
+final _walsByFilePath = Expando<({(WalTrackedList, int, int, int, int) key, Map<String, Wal> byPath})>();
+
 /// Lookup/proof helpers shared by native custody producers.
 extension NativeCustodyInventory on LocalWalSyncImpl {
   /// The first row whose file path is [name], looking at active, then foreign, then retired rows. Native
@@ -332,19 +335,18 @@ extension NativeCustodyInventory on LocalWalSyncImpl {
       (_retiredWals as WalTrackedList).revision,
       _indexInventory.changes
     );
-    var byPath = _walsByFilePath;
-    if (byPath == null || _walsByFilePathKey != key) {
-      byPath = <String, Wal>{};
+    var cached = _walsByFilePath[this];
+    if (cached == null || cached.key != key) {
+      final byPath = <String, Wal>{};
       for (final list in [_wals, _foreignWals, _retiredWals]) {
         for (final wal in list) {
           final filePath = wal.filePath;
           if (filePath != null) byPath.putIfAbsent(filePath, () => wal);
         }
       }
-      _walsByFilePath = byPath;
-      _walsByFilePathKey = key;
+      _walsByFilePath[this] = cached = (key: key, byPath: byPath);
     }
-    return byPath[name];
+    return cached.byPath[name];
   }
 
   Future<bool> nativeWalIsDurable(Wal wal, int generation) async =>
