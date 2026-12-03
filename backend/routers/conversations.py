@@ -92,7 +92,10 @@ from models.conversation import (
     UpdateSummaryRequest,
     project_shared_conversation,
 )
-from utils.sync.bridge_pending import hidden_from_default_detail
+from routers.conversation_detail_visibility import (
+    assert_detail_visible as _assert_detail_visible,
+    validate_detail_source,
+)
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.processing_retry import ProcessingNotCompleted
@@ -358,16 +361,6 @@ def _emit_speaker_identity_confirmed(
         event='Speaker Identity Confirmed',
         properties=properties,
     )
-
-
-def _assert_detail_visible(conversation: dict, include_discarded: bool | None) -> None:
-    # Omitted keeps the historical detail default (show a stored discard).
-    # Noise and pending live bridges require explicit archive opt-in.
-    show_discarded = True if include_discarded is None else include_discarded
-    if hidden_from_default_detail(conversation) and include_discarded is not True:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if not conversations_db.is_visible_conversation(conversation, include_discarded=show_discarded, presentation=True):
-        raise HTTPException(status_code=404, detail="Conversation not found")
 
 
 def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_discarded: bool | None = None) -> dict:
@@ -1810,17 +1803,21 @@ def get_conversation_by_id(
             raise HTTPException(status_code=404, detail="Conversation not found")
         return pending_card
     conversation = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
-    if source is not None:
-        if source != 'omi':
-            raise HTTPException(
-                status_code=400, detail="Only source=omi is supported for provenance-constrained detail reads"
-            )
-        if conversation.get('source') != 'omi':
-            raise HTTPException(status_code=404, detail="Conversation not found")
+    validate_detail_source(conversation, source)
     _assert_detail_visible(conversation, include_discarded)
     # A desktop conversation stored raw (deferred) for a freemium/Neo user is
     # enriched on first detail read except for explicit status polling.
     polling = request is not None and request.query_params.get('status_poll') == '1'
+    if not polling and (cid := conversation.get('id')) and not conversation.get('audio_files'):
+        from utils.sync.playback_metadata import derive_on_open
+
+        outcome = derive_on_open(uid, cid, conversation, 'detail')
+        if outcome == 'gone':
+            raise HTTPException(404, "Conversation not found")
+        if outcome in {'filled', 'match', 'grew', 'card', 'held'}:
+            conversation = _get_valid_conversation_by_id(uid, cid)
+            _assert_detail_visible(conversation, include_discarded)
+            validate_detail_source(conversation, source)
     if not polling and conversation.get('deferred') and not conversation.get('processing_deferred'):
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
         if source is not None and conversation.get('source') != source:

@@ -294,3 +294,19 @@ def test_repair_outcome_labels_use_reason_enum_members(cron, monkeypatch):
         with pytest.raises(ValueError):
             export.record_repair_run_outcome(outcome, phase)
     assert label.call_count == 2
+
+
+def test_serve_skips_only_projection_prepass(cron, monkeypatch):
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
+    prepass = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(projection, 'run_job', prepass)
+
+    def run(*, before, **kw):
+        before()
+        return {'event': 'record_seal_repair', 'outcome': 'ok'}
+
+    seal = Mock(side_effect=run)
+    monkeypatch.setattr(cluster, 'run', seal)
+    assert job.main() == 0
+    seal.assert_called_once()
+    prepass.assert_not_called()

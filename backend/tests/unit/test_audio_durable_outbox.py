@@ -3056,3 +3056,16 @@ async def test_slow_playback_discovery_does_not_hold_ended_record_on_open_stream
             handler.cancel()
             await asyncio.gather(handler, return_exceptions=True)
             pytest.fail(f'pusher handler still running 5 s after release; parked at: {parked}\n{children}')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['off', 'shadow', 'serve'])
+async def test_read_derive_marker_mode_preserves_verified_pack_receipt(remote, monkeypatch, mode):
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', mode)
+    h = host()
+    archive = LiveAudioArchive(h)
+    pcm = b'\x01\x00'
+    await archive.append(pcm, 'conversation', 1000, 1)
+    await archive.close()
+    assert read_pcm('owner', AudioReceipt(**h.events[0].receipt)) == pcm
+    assert live_audio_archive.record_projection_rebuild.mark_due.call_count == int(mode != 'serve')

@@ -1257,6 +1257,7 @@ def list_audio_chunks(
     include_raw: bool = False,
     include_archive: bool = True,
     client: Any = None,
+    strict_frames: bool = False,
     source_metadata: bool = False,
     raw_memo: ReadMemo | None = None,
 ) -> List[Dict[str, Any]]:
@@ -1270,21 +1271,16 @@ def list_audio_chunks(
     client = _get_storage_client() if client is None else client
     bucket = client.bucket(private_cloud_sync_bucket)
     prefix = f'chunks/{uid}/{conversation_id}/'
-    blobs = (
-        bucket.list_blobs(prefix=prefix)
-        if timeout is None
-        else bucket.list_blobs(prefix=prefix, timeout=timeout, retry=retry, page_size=1000)
-    )
 
+    def list_bucket_chunks(source_bucket):
+        if timeout is None:
+            return source_bucket.list_blobs(prefix=prefix)
+        return source_bucket.list_blobs(prefix=prefix, timeout=timeout, retry=retry, page_size=1000)
+
+    blobs = list_bucket_chunks(bucket)
     regional = os.getenv('BUCKET_AUDIO_DERIVED', '').strip()
     if regional and regional != private_cloud_sync_bucket:
-        derived_bucket = client.bucket(regional)
-        derived_blobs = (
-            derived_bucket.list_blobs(prefix=prefix)
-            if timeout is None
-            else derived_bucket.list_blobs(prefix=prefix, timeout=timeout, retry=retry, page_size=1000)
-        )
-        blobs = chain(blobs, derived_blobs)
+        blobs = chain(blobs, list_bucket_chunks(client.bucket(regional)))
 
     chunks: List[Dict[str, Any]] = []
     memo = None if include_raw or require_archive or deadline is not None else raw_memo
@@ -1298,7 +1294,9 @@ def list_audio_chunks(
             if source_metadata and hasattr(blob, 'metadata'):
                 entry['metadata'] = blob.metadata or {}
                 entry['metageneration'] = getattr(blob, 'metageneration', None)
-            append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_count, include_raw, memo=memo)
+            append_projection_entries(
+                chunks, bucket, blob, uid, entry, deadline, max_count, include_raw or strict_frames, memo=memo
+            )
 
     if regional and regional != private_cloud_sync_bucket:
         chunks = list({(item['path'], item.get('raw_offset_samples')): item for item in chunks}.values())

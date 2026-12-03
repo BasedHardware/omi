@@ -26,6 +26,11 @@
   "seed_review_by": "2026-11-15",
   "budget": 155,
   "names": {
+    "PLAYBACK_INDEX_READ_DERIVE": {
+      "owner": "pipeline",
+      "review_by": "2026-12-10",
+      "registry": "config/feature-flags.yaml"
+    },
     "ENRICHMENT_AGE_GATE_UNPARK_ENABLED": {
       "owner": "refactor-lead",
       "review_by": "2026-12-10",

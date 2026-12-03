@@ -64,6 +64,7 @@ def test_independent_job_uses_worker_identity_and_has_separate_deadline():
     assert env['RECORD_SEAL_OVERLAP_TRIM_ENABLED'] == 'true'
     assert env['RECORD_SEAL_UPLOAD_FAILED_REPAIR_ENABLED'] == 'true'
     assert env['RECORD_SEAL_REPAIR_MODE'] == 'apply'
+    assert env['PLAYBACK_INDEX_READ_DERIVE'] == 'shadow'
     flags = json.loads(env['RECORD_SEAL_REPAIR_SERVER_FLAGS'])
     assert flags == {
         'K_SERVICE': 'backend',

@@ -569,3 +569,20 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
         ref.delete()
         peer_marker.delete()
         peer_ref.delete()
+
+
+def test_playback_open_without_any_projection_or_marker(lifecycle_sim, monkeypatch):
+    from database import record_projection_rebuild as jobs
+    from utils import audio_index
+    from utils.sync import playback_metadata
+
+    sim = lifecycle_sim
+    sim.seed()
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
+    monkeypatch.setattr(audio_index, 'create_audio_files_from_chunks', create_audio_files_from_chunks)
+    marker = sim.stack.firestore.collection(jobs.COLLECTION).document(jobs.marker_id(sim.uid, sim.cid))
+    assert not marker.get().exists and not sim.row().get('audio_files')
+    assert playback_metadata.derive_on_open(sim.uid, sim.cid, sim.row(), 'detail') == 'filled'
+    (part,) = sim.row()['audio_files']
+    assert part['duration'] == 2 and part['chunk_timestamps'] and part['source_fingerprint']
+    assert not marker.get().exists

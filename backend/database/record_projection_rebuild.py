@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from typing import Any
 from datetime import datetime, timezone
 
 from google.cloud import firestore
@@ -152,5 +153,92 @@ def apply_projection(uid, cid, payload, *, expected_audio_files, firestore_clien
         # A retained socket worker may still publish a later tail. Its existing
         # producer fence is read-only here: repair never clears or seals it.
         return None if row.get('record_upload_sessions') else True
+
+    return run_transactional(client, commit, transient=True)
+
+
+class IndexUnavailable(Exception):
+    def __init__(self, outcome):
+        super().__init__(outcome)
+        self.outcome = outcome
+
+
+def index_owner(uid, cid, *, client=None, tx=None, generation=None) -> tuple[dict[str, Any], int]:
+    """Export the privacy walk's owner snapshot and generation, including in the CAS."""
+    client = client if client is not None else get_firestore_client()
+    snapshots = {}
+    try:
+        generation = assert_batch_write_allowed(
+            client,
+            tx,
+            uid,
+            conversation_ids=(cid,),
+            snapshots=snapshots,
+            expected_generation=generation,
+            allow_token_mint=False,
+        )
+    except BatchPrivacyBlocked as error:
+        gone = error.reason in {
+            BatchPrivacyReason.ACCOUNT_DELETED,
+            BatchPrivacyReason.ACCOUNT_MISSING,
+            BatchPrivacyReason.CONVERSATION_DELETED,
+        }
+        raise IndexUnavailable('gone' if gone else 'held') from None
+    # A token-certified permission memo can omit row payloads. Fetch the
+    # missing payloads in this transaction to fence the index and account consent.
+    user = client.collection('users').document(uid)
+    account = snapshots.get('user')
+    if account is None:
+        account = user.get(transaction=tx).to_dict()
+    if account is None:
+        raise IndexUnavailable('gone')
+    row = snapshots.get('conversations', {}).get(cid)
+    if row is None:
+        row = user.collection('conversations').document(cid).get(transaction=tx).to_dict()
+    if not row or row.get('deleted') or row.get('discarded') or row.get('sync_merged_into'):
+        raise IndexUnavailable('gone')
+    if (
+        row.get('is_locked')
+        or row.get('v3_audio_erased')
+        or row.get('v3_audio_purge_pending')
+        or row.get('deleted_spans')
+        or not row.get('private_cloud_sync_enabled', True)
+        or (not account.get('private_cloud_sync_enabled', True))
+    ):
+        raise IndexUnavailable('held')
+    return row, generation
+
+
+def is_index_card(row):
+    return bool(
+        row.get('v3_derived')
+        or row.get('v3_recording_ids')
+        or row.get('recording_pieces') is not None
+        or any(part.get('recording_id') for part in row.get('audio_files') or ())
+    )
+
+
+def apply_index(uid, cid, before, generation, files, *, firestore_client=None):
+    """The same read set protects consent, source role, prior coverage and generation."""
+    from database.conversations import AudioFilesChanged, retain_aliases
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = client.collection('users').document(uid).collection('conversations').document(cid)
+
+    @firestore.transactional
+    def commit(tx):
+        row, _ = index_owner(uid, cid, client=client, tx=tx, generation=generation)
+        if (
+            is_index_card(row)
+            or row.get('recording') != before.get('recording')
+            or row.get('claims') != before.get('claims')
+        ):
+            raise IndexUnavailable('held')
+        prior = row.get('audio_files') or []
+        if prior != (before.get('audio_files') or []):
+            raise AudioFilesChanged('audio projection changed')
+        committed = retain_aliases(files, prior)
+        tx.update(ref, {'audio_files': committed})
+        return committed
 
     return run_transactional(client, commit, transient=True)

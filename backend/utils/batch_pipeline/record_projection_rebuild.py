@@ -6,6 +6,7 @@ from typing import Literal
 
 from prometheus_client import Counter
 
+from config.playback_index import read_mode as index_read_mode
 from config import audio_archive, sync_playback_audio_files
 from database import conversations as conversations_db, conversation_tombstones, record_projection_rebuild as jobs
 from database._client import get_firestore_client
@@ -125,6 +126,19 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool) -> str:
     any object is listed; a hold, a partial listing or a lost CAS leaves cold repair debt. Returns a
     closed outcome label.
     """
+    if index_read_mode() == 'serve':
+        from utils.audio_index import refresh
+
+        outcome, _ = refresh(uid, cid, 'serve', 'batch')
+        return {
+            'filled': 'applied',
+            'grew': 'applied',
+            'match': 'unchanged',
+            'no_objects': 'no_chunks',
+            'held': 'held',
+            'gone': 'gone',
+            'error': 'error',
+        }.get(outcome, 'deferred')
     from database.conversations import audio_files_revision
 
     if not jobs.preflight_projection(uid, cid):
@@ -145,7 +159,7 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool) -> str:
         payload = [af.model_dump() for af in files]
         if audio_files_revision(payload) == audio_files_revision(expected):
             if recording:
-                _wake_v3(uid, cid)  # A replay after a lost wake still owes the card its pieces.
+                wake_v3(uid, cid)  # A replay after a lost wake still owes the card its pieces.
             return 'unchanged'
         try:
             applied = jobs.apply_projection(uid, cid, {'audio_files': payload}, expected_audio_files=expected)
@@ -157,13 +171,13 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool) -> str:
             # A privacy hold wrote nothing, or the write committed while a live producer still holds the row.
             jobs.mark_due(uid, cid)
         if recording:
-            _wake_v3(uid, cid)
+            wake_v3(uid, cid)
         return 'applied' if applied else 'deferred'
     jobs.mark_due(uid, cid)
     return 'deferred'
 
 
-def _wake_v3(uid: str, cid: str, *, attempts: int = 3) -> None:
+def wake_v3(uid: str, cid: str, *, attempts: int = 3) -> None:
     """The audio_files write is committed: retry the wake as ``committed_sync_assignment`` does, then raise."""
     from utils.conversations.v3 import triggers as v3_triggers
 
@@ -186,10 +200,11 @@ def persist_sync_playback(uid: str, cid: str, row: dict) -> None:
     except Exception as error:
         outcome = 'error'
         logger.warning('event=sync_playback_audio_files outcome=error exception_type=%s', type(error).__name__)
-        try:
-            jobs.mark_due(uid, cid)
-        except Exception:
-            pass
+        if index_read_mode() != 'serve':
+            try:
+                jobs.mark_due(uid, cid)
+            except Exception:
+                pass
     SYNC_PLAYBACK_AUDIO_FILES.labels(
         outcome=reason_label(ReasonFamily.SYNC_PLAYBACK_AUDIO_FILES, outcome, SyncPlaybackAudioFilesOutcome)
     ).inc()

@@ -218,3 +218,12 @@ through the same four-worker `test.sh` runner. Added guards cover build-format
 bumps, file-order invariance (including equal-start assembly), malformed sidecar
 recovery on the final task attempt, generation-race protection, legacy sidecar
 publication, and v1/v2 supersession through FastAPI HTTP.
+
+## Index demand on conversation open
+
+Detail and precache can fill a missing index. URL demand also checks an existing index for
+late source objects in the background. Repeated opens join a bounded process-local check.
+An unchanged source manifest preserves part handles and creates no index write. Raw-pack
+validation can read media as well as metadata. Include both when comparing read costs.
+
+[Mode, rollback and production readback](../listen_pusher_pipeline/changes/2026-12-03-playback-index-on-open.md)

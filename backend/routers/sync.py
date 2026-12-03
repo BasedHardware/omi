@@ -679,11 +679,9 @@ def precache_conversation_audio_endpoint(
     Returns immediately - caching happens in background.
     """
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
-
+    conversation, pending = sync_playback.check_open_access(uid, conversation_id, conversation, 'precache')
+    if pending and not conversation.get('audio_files'):
+        return {'status': 'started', 'audio_file_count': 0}
     return sync_playback.precache_audio_files(
         uid,
         conversation_id,
@@ -710,11 +708,9 @@ def get_audio_signed_urls_endpoint(
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.SYNC_AUDIO_URLS_POLL
     )
-    if not conversation or conversation.get('deleted', False):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
-
+    conversation, pending = sync_playback.check_open_access(uid, conversation_id, conversation, 'urls')
+    if pending and not conversation.get('audio_files'):
+        return {'audio_files': [], 'poll_after_ms': 5000}
     return sync_playback.get_audio_signed_urls(
         uid, conversation_id, conversation.get('audio_files', []), conversation=conversation
     )

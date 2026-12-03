@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from utils.pusher_audio_projection import PusherAudioProjection
 
 from utils.executors import playback_metadata_executor, playback_debt_executor, run_blocking, start_background_task
+from config.playback_index import read_mode as index_read_mode
 from database import record_projection_rebuild
 from utils.pusher_receive_metrics import observe_work
 from utils.observability.fallback import record_fallback
@@ -102,7 +103,12 @@ class PlaybackCoordinator:
                 )
             if applied:
                 schedule_person_voice_learning_retry(job.uid, job.cid)
-            if applied is True and job.closing and job.observed_update_time is not None:
+            if (
+                applied is True
+                and job.closing
+                and job.observed_update_time is not None
+                and index_read_mode() != "serve"
+            ):
                 await run_blocking(
                     playback_debt_executor,
                     record_projection_rebuild.retire_observed,

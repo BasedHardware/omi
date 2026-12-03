@@ -2,6 +2,7 @@
 
 from collections import OrderedDict, deque
 from concurrent.futures import Future, TimeoutError
+from typing import Any
 import threading
 import time
 
@@ -28,23 +29,30 @@ class MetadataPending(TimeoutError):
 class DemandCoordinator:
     """Bound single-flight, retries and negative history across request threads."""
 
-    def __init__(self):
+    def __init__(self, *, index_mode: str | None = None):
+        self.index_mode = index_mode
         self.lock = threading.RLock()
         self.active: dict[tuple[str, str], Future] = {}
         self.cooldown: OrderedDict[tuple[str, str], tuple[float, int | None]] = OrderedDict()
         self.attempts: deque[tuple[float, str]] = deque()
 
-    def get(self, uid: str, cid: str) -> Future:
+    def get(self, uid: str, cid: str, caller: str = "urls", *, missing_pieces: bool = True) -> Future:
         key, now = (uid, cid), time.monotonic()
         with self.lock:
             while self.attempts and self.attempts[0][0] <= now - ATTEMPT_WINDOW_SECONDS:
                 self.attempts.popleft()
+            if self.index_mode and len(self.cooldown) >= MAX_HISTORY - MAX_ACTIVE:
+                self.cooldown = OrderedDict((k, v) for k, v in self.cooldown.items() if v[0] > now)
+            if key in self.cooldown and self.cooldown[key][0] <= now:
+                del self.cooldown[key]
             while self.cooldown and next(iter(self.cooldown.values()))[0] <= now:
                 self.cooldown.popitem(last=False)
             if key in self.active:
                 return self.active[key]
             if key in self.cooldown:
                 _, status = self.cooldown[key]
+                if self.index_mode and status == 503:
+                    raise MetadataPending('retry_later')
                 if status is not None:
                     raise HTTPException(status, 'Playback metadata access refused')
                 raise MetadataPending('circuit_open')
@@ -58,7 +66,15 @@ class DemandCoordinator:
                 raise MetadataPending('capacity_full')
             self.attempts.append((now, uid))
             try:
-                future = submit_with_context(playback_metadata_executor, _refresh_safely, uid, cid)
+                if self.index_mode:
+                    from utils.audio_index import check_open
+                    from utils.executors import playback_index_executor
+
+                    future = submit_with_context(
+                        playback_index_executor, check_open, uid, cid, self.index_mode, caller, missing_pieces
+                    )
+                else:
+                    future = submit_with_context(playback_metadata_executor, _refresh_safely, uid, cid)
             except ExecutorSaturatedError:
                 self.cooldown[key] = now + COOLDOWN_SECONDS, None
                 raise MetadataPending('capacity_full') from None
@@ -78,6 +94,12 @@ class DemandCoordinator:
             except Exception:
                 status = None
             else:
+                if self.index_mode:
+                    from utils.audio_index import RETRY
+
+                    seconds = COOLDOWN_SECONDS if row in RETRY else 900
+                    self.cooldown[key] = time.monotonic() + seconds, 503 if row in RETRY else None
+                    return
                 if row.get('audio_files'):
                     return
                 status = None
@@ -85,6 +107,46 @@ class DemandCoordinator:
 
 
 _coordinator = DemandCoordinator()
+_index_coordinators = {mode: DemandCoordinator(index_mode=mode) for mode in ('shadow', 'serve')}
+
+
+def derive_on_open(
+    uid: str, cid: str, row: dict[str, Any], caller: str, *, missing_pieces: bool | None = None
+) -> str | None:
+    """Return a disposition only. Never lend a cached row to a response."""
+    from config.playback_index import read_mode
+
+    mode = read_mode()
+    if (
+        mode == 'off'
+        or row.get('deleted')
+        or row.get('is_locked')
+        or row.get('discarded')
+        or (row.get('private_cloud_sync_enabled') is False)
+    ):
+        return None
+    files = row.get('audio_files')
+    if (
+        files
+        and missing_pieces is None
+        and (row.get('recording_pieces') is not None or any(f.get('recording_id') for f in files))
+    ):
+        return None
+    if caller != 'urls' and (files or not (row.get('finished_at') or row.get('status') == 'completed')):
+        return None
+    try:
+        future = _index_coordinators[mode].get(uid, cid, caller, missing_pieces=missing_pieces is not False)
+        if mode == 'serve' and not files:
+            return future.result(timeout=1.0 if caller == 'detail' else OPEN_TIMEOUT_SECONDS)
+    except MetadataPending as error:
+        from utils.audio_index import ADMISSION
+
+        ADMISSION.labels(mode, caller, error.reason).inc()
+        if mode == 'serve' and error.reason != 'circuit_open':
+            return 'pending'
+    except TimeoutError:
+        return 'pending'
+    return None
 
 
 def _refresh(uid: str, cid: str):

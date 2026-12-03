@@ -56,3 +56,26 @@ def test_lifecycle_families_are_registered_and_kept():
     relabels = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))['spec']['endpoints'][0]['metricRelabeling']
     missing = sorted(name for name in samples if not _kept(name, relabels))
     assert not missing, f'sync GMP keep rule drops {missing}'
+
+
+def test_playback_index_rollout_metrics_survive_every_reader_profile():
+    from utils import audio_index
+
+    audio_index.ATTEMPTS.labels('shadow', 'detail', 'match')
+    audio_index.ADMISSION.labels('shadow', 'detail', 'capacity_full')
+    audio_index.LATENCY.labels('detail')
+    names = (
+        'omi_playback_index_derive_total',
+        'omi_playback_index_admission_total',
+        'omi_playback_index_derive_seconds_bucket',
+        'omi_playback_index_derive_seconds_count',
+        'omi_playback_index_derive_seconds_sum',
+    )
+    for profile in (
+        'cloud_run_gmp_backend_sync.yaml',
+        'cloud_run_gmp_sidecar.yaml',
+        'cloud_run_gmp_projection_pump.yaml',
+        SYNC_PROFILE.name,
+    ):
+        rules = yaml.safe_load(SYNC_PROFILE.with_name(profile).read_text())['spec']['endpoints'][0]['metricRelabeling']
+        assert all(_kept(name, rules) for name in names)

@@ -948,3 +948,35 @@ async def test_all_day_stream_keeps_new_marker_versions_and_reproves_evicted_ack
     cache.debt_versions.pop('c-0', None)
     assert await cache.defer_close_refresh('c-0')
     assert queue.submit.call_args.kwargs['observed_update_time'] == 'version-c-0'
+
+
+@pytest.mark.asyncio
+async def test_read_derive_keeps_live_warming_without_marker_io(world, monkeypatch):
+    from utils import pusher_playback_coordinator as workers
+
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
+    monkeypatch.setattr(workers, '_owner', None)
+    write, retire = MagicMock(), MagicMock()
+    monkeypatch.setattr(projection.record_projection_rebuild, 'mark_many', write)
+    monkeypatch.setattr(projection.record_projection_rebuild, 'retire_observed', retire)
+    cache = projection.PusherAudioProjection('u')
+    assert await cache.defer_close_refresh('c', [world.add(100)])
+    await cache.persist_pending()
+    assert world.stored[0]['chunk_timestamps'] == [100]
+    write.assert_not_called()
+    retire.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_serve_disconnect_after_inline_refresh_drops_close_debt(world, monkeypatch):
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
+    write = MagicMock()
+    monkeypatch.setattr(projection.record_projection_rebuild, 'mark_many', write)
+    cache = projection.PusherAudioProjection('u')
+    cache.refresh('c', [world.add(100)])
+    assert 'c' in cache.close_debt
+
+    await cache.persist_pending()
+
+    assert not cache.close_debt
+    write.assert_not_called()

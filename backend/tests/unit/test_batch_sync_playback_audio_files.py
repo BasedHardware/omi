@@ -148,7 +148,7 @@ def test_a_failing_wake_is_retried_after_the_committed_write(world, monkeypatch)
 
     failures[:] = [OSError('down')] * 3
     with pytest.raises(OSError):
-        rebuild._wake_v3('u', 'rec')
+        rebuild.wake_v3('u', 'rec')
 
 
 def test_kill_switch_off_skips_everything(world, monkeypatch):

@@ -22,6 +22,7 @@ from omi_logging import configure_logging
 
 configure_logging('record-seal-repair', default_format='json')
 
+from config.playback_index import read_mode as index_read_mode
 from utils.batch_pipeline import record_seal_cluster_repair as repair
 from utils.observability.firestore_probe_export import (
     CHILD_FD_ENV,
@@ -229,7 +230,7 @@ def main():
 
                     def projection():
                         nonlocal phase
-                        if shard != PROJECTION_PREPASS_SHARD:
+                        if shard != PROJECTION_PREPASS_SHARD or index_read_mode() == "serve":
                             return
                         phase = 'prepass'
                         try:

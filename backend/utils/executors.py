@@ -391,6 +391,9 @@ playback_metadata_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="playback-metadata",
 )
+playback_index_executor = MonitoredThreadPoolExecutor(
+    name="playback_index", max_workers=2, max_queue_size=0, thread_name_prefix="playback-index"
+)
 playback_debt_executor = MonitoredThreadPoolExecutor(
     name="playback_debt",
     max_workers=2,
@@ -447,6 +450,7 @@ _ALL_EXECUTORS = [
     storage_executor,
     playback_metadata_executor,
     playback_debt_executor,
+    playback_index_executor,
     speaker_tag_verify_executor,
     cimd_executor,
     open_loops_executor,
