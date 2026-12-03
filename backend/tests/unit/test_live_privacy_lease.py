@@ -1,6 +1,7 @@
 """SCA-3508 L1: per-socket, allow-only live privacy lease certified by one token read per operation."""
 
 import asyncio
+import functools
 import os
 from datetime import datetime, timezone
 
@@ -554,10 +555,16 @@ PINNED_UNTIL_ACTIVATION = {
 }
 
 
+@functools.cache
+def _manifest(path):
+    """Parsed once per file and shared by the manifest tests; libyaml keeps them under the fast-unit CPU cap."""
+    import yaml
+
+    return yaml.load(path.read_text(), Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
+
+
 def test_deploy_manifests_pin_shadow_and_ship_reuse_off():
     from pathlib import Path
-
-    import yaml
 
     backend = Path(__file__).resolve().parents[2]
     seen: dict[str, list] = {name: [] for name in PINNED_UNTIL_ACTIVATION}
@@ -574,9 +581,9 @@ def test_deploy_manifests_pin_shadow_and_ship_reuse_off():
                     seen[item['name']].append((path, item.get('value')))
                 walk(item, path)
 
-    walk(yaml.safe_load((backend / 'deploy/runtime_env.yaml').read_text()), ('runtime_env',))
+    walk(_manifest(backend / 'deploy/runtime_env.yaml'), ('runtime_env',))
     for chart in sorted((backend / 'charts').glob('*/*_values.yaml')):
-        walk(yaml.safe_load(chart.read_text()), (chart.name,))
+        walk(_manifest(chart), (chart.name,))
 
     for name, expected in PINNED_UNTIL_ACTIVATION.items():
         assert seen[name], name
@@ -595,8 +602,6 @@ def test_every_env_that_enables_the_marker_cache_declares_found_status_caching_o
     # deletion_marker_cache must declare DELETION_MARKER_FOUND_CACHE=false explicitly.
     import json
     from pathlib import Path
-
-    import yaml
 
     backend = Path(__file__).resolve().parents[2]
     checked, missing = [], []
@@ -625,9 +630,9 @@ def test_every_env_that_enables_the_marker_cache_declares_found_status_caching_o
             for item in node:
                 walk(item, path)
 
-    walk(yaml.safe_load((backend / 'deploy/runtime_env.yaml').read_text()), ('runtime_env',))
+    walk(_manifest(backend / 'deploy/runtime_env.yaml'), ('runtime_env',))
     for chart in sorted((backend / 'charts').glob('*/*_values.yaml')):
-        walk(yaml.safe_load(chart.read_text()), (chart.name,))
+        walk(_manifest(chart), (chart.name,))
 
     assert len(checked) >= 10, checked
     assert missing == []
