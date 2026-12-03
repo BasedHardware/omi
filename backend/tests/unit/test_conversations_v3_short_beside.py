@@ -52,6 +52,9 @@ def test_only_listed_full_cards_count():
         card('n', 0, 600, discarded=True),
         short('n', 0, 600),
         card('n', 0, 600, reason='uncertain_background_below_word_minimum'),
+        card('n', 0, 600, dream_duplicate_of='other'),
+        card('n', 0, 600, status='failed'),
+        card('n', 0, 600, recording=True),
     ):
         rows = [short('s', 650, 680)]
         assert visibility.hide_short_beside(rows, {'n': neighbour}) == []

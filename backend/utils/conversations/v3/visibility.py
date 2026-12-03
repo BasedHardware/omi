@@ -68,11 +68,12 @@ def _span(row):
 
 
 def _listed_full(row):
+    """A full conversation Home shows: Home's own reader predicate, then not under a word minimum."""
+    from database.conversations import is_visible_conversation
+
     return (
-        row.get('v3_derived')
-        and not row.get('deleted')
-        and not row.get('discarded')
-        and row.get('home_hidden') is False
+        bool(row.get('v3_derived'))
+        and is_visible_conversation(row, presentation=True, hide_home=True)
         and row.get('home_hidden_reason') not in BELOW_MINIMUM_REASONS
         and _span(row) is not None
     )
@@ -88,7 +89,7 @@ def hide_short_beside(rows, existing, reach=SHORT_BESIDE_REACH):
     planned = {row.get('id') for row in rows}
     candidates = [row for row in rows if _listed_full(row)]
     candidates += [row for rid, row in (existing or {}).items() if rid not in planned and _listed_full(row)]
-    full = [(row.get('id'), span) for row in candidates if (span := _span(row)) is not None]
+    full = [(row.get('id'), span) for row in candidates if (span := _span(row)) is not None]  # narrows the type
     hidden = []
     for row in rows:
         span = _span(row)
