@@ -247,17 +247,22 @@ cannot cancel an existing Play review. A fresh 1% edit can fall back to held
 mode on Play's explicit held-required error. Approval and exposure are verified
 through Play's release lifecycle API outside the edit, matching the release
 name, track and full set of version codes. The first published observation of each
-new fraction starts its observation window at that fraction. Each increase
-requires that receipt, a published lifecycle, and the existing capture-health
-check and time window.
+new fraction starts its observation window at that fraction. The train checks
+for publication briefly after committing a new fraction, so prompt publication
+can start the window in the same run. If Play takes longer, the next run
+that confirms publication starts the window. Each increase requires that
+receipt, a published lifecycle, and the existing capture-health check and
+time window. A watch that starts within 30 seconds of its next window waits
+until the window has fully elapsed.
 The train parks operator-owned and legacy staged releases. Set
 `TRAIN_ANDROID_AUTO_SUBMIT=false` for both the daily and advance Codemagic
 lanes to restore held mode.
 
 Intraday exposure ladder (the agreed ~12-hour profile, 2026-10-17): Apple's
 phased release is fixed at 1% on day 1 and 100% on day 7, and Play hops the
-ladder one step per advancing run. To reach full exposure in about 12 hours
-without widening early exposure, the train advances the already-released
+ladder one step per advancing run. The automatic Android ladder takes about
+12 hours from first observed publication when Play publishes later steps
+promptly. The train advances the already-released
 rollouts itself between gate runs (Codemagic `mobile-rollout-advance`,
 dispatched every 4 hours by `.github/workflows/mobile_rollout_watch.yml` via
 `dispatch_mobile_rollout_watch.py`; the train runs with
@@ -275,9 +280,9 @@ stages a candidate):
   (`STAGED_ROLLOUT_LADDER`: 1% -> 10% -> 50% -> 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. A `halted` rollout always waits for a
   human.
-- Receipts make the windows real: every advancing Android action stamps a
-  minute-precision gate receipt into the Play release name
-  (`1.0.554 (gate 2026-10-17-1307)`; legacy date-only receipts still parse).
+- Publication observations stamp the time into the Play release name
+  (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
+  Older minute-precision and date-only receipts still parse.
   A retry inside the window reads the receipt and holds position instead of
   hopping twice; receipts live in server-side Play state and survive
   ephemeral build machines. A train-owned release awaiting its first published
@@ -297,9 +302,10 @@ An unset pin leaves the iOS dispatch unpinned. The default Android path parks
 when its pin is missing or `none`. The operator gate supplies the Android pin
 from the same successful candidate audit.
 
-Gate receipts: see "Intraday exposure ladder" above — every advancing Android
-action stamps a minute-precision receipt into the Play release name so a
-retry inside an observation window cannot hop twice.
+Gate receipts: see "Intraday exposure ladder" above. Automatic Android
+observation stamps a second-precision receipt into the Play release name so a
+retry inside an observation window cannot hop twice. The legacy Android path
+continues to use minute-precision receipts.
 
 ### Ladder liveness
 

@@ -49,7 +49,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
@@ -106,8 +106,9 @@ IOS_PHASED_JUMP_HOURS = 12.0
 # observation window between exposure steps; the operator gate audits every
 # ~4 hours, so each step is audited before the next one fires).
 ROLLOUT_HOP_MIN_HOURS = 4.0
-# Gate receipts: the train stamps the time of every advancing action (start or
-# ladder hop) into the Play release name ("1.0.554 (gate 2026-10-17-1307)") so
+# Gate receipts: once Play publishes a fraction, the automatic train stamps
+# the observed time into the Play release name. The legacy train stamps each
+# advancing action ("1.0.554 (gate 2026-10-17-1307)") so
 # a retry inside the ROLLOUT_HOP_MIN_HOURS observation window reads the
 # receipt and holds position instead of hopping twice. main() runs both
 # platforms before exiting nonzero, so a failed platform's retry would
@@ -115,10 +116,13 @@ ROLLOUT_HOP_MIN_HOURS = 4.0
 # ladder's observation window. The receipt is server-side Play state: it
 # survives ephemeral build machines, needs no repo-side storage, and
 # PRODUCTION_NAME_VERSION_RE already tolerates the "(...)" suffix on names.
-GATE_RECEIPT_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})-(\d{4})\)")
+GATE_RECEIPT_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})-(\d{4})(\d{2})?\)")
 ANDROID_AUTO_REVIEW = " (daily review)"
 ANDROID_AUTO_ROLLOUT = " (daily rollout)"
 PLAY_PUBLISHED = "RELEASE_LIFECYCLE_STATE_PUBLISHED"
+PLAY_PUBLISH_ATTEMPTS = 3
+PLAY_PUBLISH_POLL_SECONDS = 5
+PLAY_WINDOW_WAIT_SECONDS = 30
 GATE_RECEIPT_LEGACY_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})\)")
 
 
@@ -126,7 +130,10 @@ def _gate_receipt_dt(name: str) -> datetime | None:
     """Parse a release-name gate receipt into an aware UTC datetime (None if absent)."""
     match = GATE_RECEIPT_RE.search(name)
     if match:
-        return datetime.strptime(f"{match.group(1)}-{match.group(2)}", "%Y-%m-%d-%H%M").replace(tzinfo=timezone.utc)
+        seconds = match.group(3) or "00"
+        return datetime.strptime(f"{match.group(1)}-{match.group(2)}{seconds}", "%Y-%m-%d-%H%M%S").replace(
+            tzinfo=timezone.utc
+        )
     legacy = GATE_RECEIPT_LEGACY_RE.search(name)
     if legacy:
         return datetime.strptime(legacy.group(1), "%Y-%m-%d").replace(tzinfo=timezone.utc)
@@ -1106,9 +1113,67 @@ def _staged_release_notes(staged: dict[str, object]) -> str | None:
     return None
 
 
-def _staged_name_with_receipt(version: str) -> str:
-    """Play release name carrying the minute-precision gate receipt for this run."""
-    return f"{version} (gate {datetime.now(timezone.utc).strftime('%Y-%m-%d-%H%M')})"
+def _staged_name_with_receipt(version: str, *, observed: bool = False) -> str:
+    """Use second precision and round up for an observed publication."""
+    now = datetime.now(timezone.utc)
+    if observed:
+        now = now.replace(microsecond=0) + timedelta(seconds=bool(now.microsecond))
+        return f"{version} (gate {now:%Y-%m-%d-%H%M%S}){ANDROID_AUTO_ROLLOUT}"
+    return f"{version} (gate {now:%Y-%m-%d-%H%M})"
+
+
+def _observe_android_publication(
+    client: object, release_name: str, codes: list[str], fraction: float, version: str, notes: str
+) -> None:
+    """Stamp this fraction if Play publishes it promptly after the commit."""
+    try:
+        for attempt in range(PLAY_PUBLISH_ATTEMPTS):
+            if attempt:
+                time.sleep(PLAY_PUBLISH_POLL_SECONDS)
+            if promote.play_release_lifecycle(client, release_name, codes) == PLAY_PUBLISHED:
+                break
+        else:
+            return
+
+        edit_id = promote.open_play_edit(client)
+        try:
+            production = promote.play_track(client, edit_id, "production")
+            releases = _releases(production, "production")
+            staged = existing_production_staged(production)
+            if (
+                staged is None
+                or staged.get("status") != "inProgress"
+                or staged.get("name") != release_name
+                or promote.release_codes(staged) != codes
+                or staged.get("userFraction") != fraction
+                or any(release is not staged and release.get("status") != "completed" for release in releases)
+            ):
+                promote.discard_play_edit(client, edit_id)
+                return
+            retained = [release for release in releases if release is not staged]
+        except (promote.PromotionError, TrainError):
+            promote.discard_play_edit(client, edit_id)
+            raise
+
+        promote.submit_android(
+            client,
+            edit_id,
+            version,
+            codes[0],
+            notes,
+            status="inProgress",
+            user_fraction=fraction,
+            extra_codes=codes[1:],
+            base_release=staged,
+            release_name=_staged_name_with_receipt(version, observed=True),
+            retained_releases=retained,
+            automatic_review=True,
+        )
+        log(f"Android publication observed for {codes[0]} at {fraction:.0%}; started observation window")
+    except (promote.PromotionError, TrainError) as exc:
+        # The submission already committed. Leave its pending observation marker
+        # for the next run instead of attempting another exposure change.
+        log(f"Android publication observation deferred for build {codes[0]}: {exc}")
 
 
 def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False) -> str:
@@ -1311,8 +1376,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
                     user_fraction=current,
                     extra_codes=codes[1:],
                     base_release=staged,
-                    release_name=_staged_name_with_receipt(staged_version)
-                    + (ANDROID_AUTO_ROLLOUT if automatic_review else ""),
+                    release_name=_staged_name_with_receipt(staged_version, observed=automatic_review),
                     automatic_review=automatic_review,
                     retained_releases=retained_base,
                 )
@@ -1322,6 +1386,12 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
                 f"android=staged {staged_version} {codes[0]} @{current:.0%} "
                 f"({reason}; stamped, holding {ROLLOUT_HOP_MIN_HOURS:g}h)"
             )
+        remaining = (receipt + timedelta(hours=ROLLOUT_HOP_MIN_HOURS) - now).total_seconds()
+        if automatic_review and not dry_run and 0 < remaining <= PLAY_WINDOW_WAIT_SECONDS:
+            # The four-hour watch can start just before the previous run's
+            # publication receipt is due. Wait briefly without widening early.
+            time.sleep(remaining)
+            now = datetime.now(timezone.utc)
         age_hours = (now - receipt).total_seconds() / 3600
         if age_hours < ROLLOUT_HOP_MIN_HOURS:
             # This rollout was advanced inside its observation window
@@ -1391,6 +1461,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
                     automatic_review=automatic_review,
                 )
             else:
+                next_name = _staged_name_with_receipt(staged_version) + (ANDROID_AUTO_REVIEW if automatic_review else "")
                 promote.submit_android(
                     client,
                     edit_id,
@@ -1401,8 +1472,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
                     user_fraction=hop,
                     extra_codes=codes[1:],
                     base_release=staged,
-                    release_name=_staged_name_with_receipt(staged_version)
-                    + (ANDROID_AUTO_REVIEW if automatic_review else ""),
+                    release_name=next_name,
                     automatic_review=automatic_review,
                     retained_releases=retained_base,
                 )
@@ -1411,6 +1481,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
         if hop >= 1.0:
             log(f"Android production rollout completed: {staged_version} {codes[0]} at 100%")
             return f"android=completed {staged_version} {codes[0]} 100%"
+        if automatic_review:
+            _observe_android_publication(client, next_name, codes, hop, staged_version, notes)
         log(f"Android production staged now {staged_version} {codes[0]} at {hop:.0%}")
         return f"android=staged {staged_version} {codes[0]} @{hop:.0%}"
     if advance_only:
@@ -1480,6 +1552,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
             tracks[candidate.track], production, candidate.version, candidate.version_code, source_track=candidate.track
         )
         if STAGED_ROLLOUT_FRACTION is not None:
+            next_name = _staged_name_with_receipt(candidate.version) + (ANDROID_AUTO_REVIEW if automatic_review else "")
             held = promote.submit_android(
                 client,
                 edit_id,
@@ -1488,8 +1561,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
                 notes,
                 status="inProgress",
                 user_fraction=STAGED_ROLLOUT_FRACTION,
-                release_name=_staged_name_with_receipt(candidate.version)
-                + (ANDROID_AUTO_REVIEW if automatic_review else ""),
+                release_name=next_name,
                 automatic_review=automatic_review,
                 hold_if_required=automatic_review,
                 retained_releases=retained_base,
@@ -1514,6 +1586,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
             f"Android production staged rollout started: {candidate.version} ({candidate.version_code}) "
             f"at {STAGED_ROLLOUT_FRACTION:.0%}; haltable in Play Console"
         )
+        if automatic_review:
+            _observe_android_publication(
+                client, next_name, [candidate.version_code], STAGED_ROLLOUT_FRACTION, candidate.version, notes
+            )
         action = " (automatic review commit accepted)" if automatic_review else ""
         return f"android=staged {candidate.version} ({candidate.version_code}) @{STAGED_ROLLOUT_FRACTION:.0%}{action}"
     log(f"Android production draft now {candidate.version} ({candidate.version_code}); a human releases it in Play Console")

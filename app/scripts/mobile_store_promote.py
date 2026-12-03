@@ -450,13 +450,18 @@ def play_edit(*, release_lifecycle: bool = False) -> tuple[object, str]:
         )
     except Exception as exc:
         raise PromotionError("Google Play authentication failed") from exc
+    return client, open_play_edit(client)
+
+
+def open_play_edit(client: object) -> str:
+    """Create a fresh edit on an already authenticated client."""
     for attempt in range(PLAY_EDIT_CREATE_ATTEMPTS):
         try:
             response = client.edits().insert(packageName=PACKAGE_NAME, body={}).execute()
             edit_id = response.get("id") if isinstance(response, dict) else None
             if not isinstance(edit_id, str) or not edit_id:
                 raise PromotionError("Google Play edit creation returned an invalid response")
-            return client, edit_id
+            return edit_id
         except PromotionError:
             raise
         except Exception as exc:
