@@ -59,6 +59,7 @@ from models.transcript_segment import TranscriptSegment, legacy_conversation_seg
 from utils import encryption
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
 from config.firestore_read_levers import lever_enabled
+from database import conversation_list_bookmarks as list_bookmarks
 from config.recording_speakers import stamp_scope_index, with_creation_scope_index
 from config.record_audio import record_identity
 from utils.sync.stage import current_stage
@@ -1199,7 +1200,7 @@ class _PageFill:
     would charge every full page one more read to save that rare request.
     """
 
-    def __init__(self, conversations_ref, *, limit, budget, visible, scout=None, consume=None):
+    def __init__(self, conversations_ref, *, limit, budget, visible, scout=None, consume=None, scan=None):
         self.conversations_ref = conversations_ref
         self.limit = limit
         self.budget = budget
@@ -1213,14 +1214,28 @@ class _PageFill:
         self.rows: List[Dict[str, Any]] = []
         self.last_doc = None
         self.consumed = 0
+        # ``scan(doc)`` of every consumed row, in order, when a list bookmark records them.
+        self._scan = scan
+        self._trail: List[Any] = []
         self.skipped = 0
         self.has_more = False
         self._unconsumed_row_pending = False
         self.cap = _HIDDEN_ROW_PAGE_SKIP_CAP if budget is not None else _UNBUDGETED_HIDDEN_ROW_SKIP_CAP
 
-    def run(self, query, batch_limit):
+    def scanned(self) -> List[Any]:
+        """``scan`` of the storage rows this page consumed, in query order; rewound rows are trimmed."""
+        return self._trail[: self.consumed]
+
+    def _advance(self, doc) -> None:
+        self.consumed += 1
+        self.last_doc = doc
+        if self._scan is not None:
+            self._trail.append(self._scan(doc))
+
+    def run(self, query, batch_limit, *, transaction=None):
+        """``transaction`` reads only the first window (a read-only snapshot); refills read live."""
         try:
-            self._run(query, batch_limit)
+            self._run(query, batch_limit, transaction)
         except ListReadBudgetExhausted:
             # A fetched row whose preparation ran out of budget has not advanced
             # the checkpoint. Keep that row retryable even when it is the first
@@ -1228,11 +1243,13 @@ class _PageFill:
             self.has_more = self.consumed > 0 or self._unconsumed_row_pending
         return self
 
-    def _run(self, query, batch_limit):
+    def _run(self, query, batch_limit, transaction=None):
         refill = 0
         while True:
             fetched = 0
-            for doc in budgeted_stream_iter(query, self.budget):
+            stream = budgeted_stream_iter(query, self.budget, transaction=transaction)
+            transaction = None
+            for doc in stream:
                 fetched += 1
                 conversation = document_data_with_revision(doc)
                 visible = conversation is not None and self.visible(conversation)
@@ -1244,8 +1261,7 @@ class _PageFill:
                     except ListReadBudgetExhausted:
                         self._unconsumed_row_pending = True
                         raise
-                self.consumed += 1
-                self.last_doc = doc
+                self._advance(doc)
                 if not visible:
                     self.skipped += 1
                     if self.scout is not None and conversation is not None and self.scout.hidden(conversation):
@@ -1306,8 +1322,7 @@ class _PageFill:
                     if self.consume is not None:
                         self.budget.check()
                     if hidden:
-                        self.consumed += 1
-                        self.last_doc = doc
+                        self._advance(doc)
                         self.skipped += 1
                         if self.skipped >= self.cap:
                             stop = True
@@ -1316,8 +1331,7 @@ class _PageFill:
                     if rewind is None:
                         rewind = (self.consumed, self.last_doc)
                     pending.append((doc, self.consumed, self.last_doc))
-                    self.consumed += 1
-                    self.last_doc = doc
+                    self._advance(doc)
                     if len(self.rows) + len(pending) >= self.limit:
                         stop = True
                         break
@@ -1464,6 +1478,7 @@ def _collect_visible_conversation_page(
     on_prepared=None,
     strict_cursor: bool = False,
     first_page_ref: Any = None,
+    list_route: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Page visible rows.
 
@@ -1482,6 +1497,9 @@ def _collect_visible_conversation_page(
 
     ``strict_cursor`` raises :class:`HomeCursorInvalid` for a cursor this scope did not issue,
     and ``first_page_ref`` (a positioned query) replaces the offset query for a cursorless page.
+
+    ``list_route`` names an offset list route eligible for count-verified bookmarks
+    (:mod:`database.conversation_list_bookmarks`); other callers keep the plain offset query.
     """
     cursor_enabled = indexed_home or strict_cursor or _conversation_list_cursor_enabled(uid)
     scope = None
@@ -1621,23 +1639,56 @@ def _collect_visible_conversation_page(
         # This scan's offset counts visible rows, so the advance is the page size.
         return finish(conversations, last_doc, storage_rows=len(conversations), has_more=has_more)
 
+    def page_fill():
+        scan = list_bookmarks.scan_row(sort_field) if bookmarks is not None else None
+        return _PageFill(
+            conversations_ref, limit=limit, budget=budget, visible=visible, scout=scout, consume=consume_row, scan=scan
+        )
+
+    bookmarks = None
     if first_page_ref is not None:
         first_query = first_page_ref.limit(limit)
     else:
+        if list_route is not None:
+            bookmarks = list_bookmarks.plan_for(
+                uid=uid,
+                list_route=list_route,
+                scope_fields=dict(
+                    sort_field=sort_field,
+                    include_discarded=include_discarded,
+                    indexed_home=indexed_home,
+                    presentation=presentation,
+                    include_recordings=include_recordings,
+                    hide_home=hide_home,
+                    capture_only=capture_only,
+                    show_held=show_held,
+                    **(cursor_filters or {}),
+                ),
+            )
         if budget is not None and offset > 0:
+            # Charged in full on every path, bookmark or not, so the fill sees the
+            # same remaining allowance and truncates at the same row.
             try:
                 budget.charge(offset)
             except ListReadBudgetExhausted:
+                if bookmarks is not None:
+                    bookmarks.outcome('budget_skip')
                 # Nothing was read, so there is no position to resume from; a retry
                 # would pay the same charge and stop here again.
                 return finish([], None, storage_rows=0, has_more=False)
         first_query = conversations_ref.limit(limit).offset(offset)
-    fill = _PageFill(
-        conversations_ref, limit=limit, budget=budget, visible=visible, scout=scout, consume=consume_row
-    ).run(first_query, limit)
-    return finish(
+    if bookmarks is None or offset <= 0:
+        fill = page_fill().run(first_query, limit)
+    else:
+        fill = list_bookmarks.fill_offset_page(
+            conversations_ref, page_fill, bookmarks, offset=offset, limit=limit, sort_field=sort_field, budget=budget
+        )
+    rows = finish(
         fill.rows, fill.last_doc, storage_rows=fill.consumed, has_more=fill.has_more, hidden_rows=fill.skipped
     )
+    if bookmarks is not None:
+        bookmarks.record(offset, fill.scanned(), fill.has_more)
+    return rows
 
 
 def _drop_summary_memo(uid: str) -> None:
@@ -2803,6 +2854,7 @@ def get_conversations_without_photos(
     on_prepared=None,
     home_cutoff: Optional[datetime] = None,
     home_branch: Optional[str] = None,
+    list_route: Optional[str] = None,
 ):
     """
     Same as get_conversations but without loading photos.
@@ -2932,6 +2984,7 @@ def get_conversations_without_photos(
         ),
         strict_cursor=home_branch is not None,
         first_page_ref=first_page_ref,
+        list_route=list_route,
     )
 
     return rows

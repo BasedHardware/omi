@@ -53,9 +53,11 @@ KNOWN_LEVERS = frozenset(
         'tombstone_negative_cache',
         'sync_snapshot_resolve_cache',
         'conversation_list_cursor',  # conversations:_collect_visible_conversation_page
+        'conversation_list_bookmark_shadow',  # SCA-6364: count-verified offset bookmarks, measured only
+        'conversation_list_bookmark',  # SCA-6364: serve proven bookmarks; 0 restores the offset query
         'finjob_candidate_queries',  # conversation_finalization_jobs:{scan_in_progress,get_abandoned_byok,get_stale_processing}
-        'bpp_shared_owner_cache',  # Redis owner memo, certified by the transactional token
-        'bpp_shared_owner_shadow',  # sampled tokenless comparison; never authorizes
+        'bpp_shared_owner_cache',  # SCA-3508 (c'): uid cohort BPP_CERT_MODE=on serves; others shadow
+        'bpp_shared_owner_shadow',  # retired with D's v1 shadow; read only by the staging harness guard
         'bpp_tokenless_owner_shadow',  # sampled projection outcome comparison; never authorizes
         'bpp_tokenless_write_cache',  # opt in only after write-side shadow qualification
         'bpp_tokenless_write_audit',  # 0–100 basis points of enforced hits
@@ -86,9 +88,8 @@ DEFAULT_PERCENTAGES = {
     'projection_attempt_hint_reuse': 100,
     'projection_check_lazy_owner': 100,
     'bpp_owner_memo': 100,
-    # SCA-3508 phase 1 merges dark for the shared owner cache: Release ramps
-    # shadow, then enforcement, by config after per-route shadow evidence and
-    # revocation/account-deletion/erasure readbacks (privacy memo admission).
+    # SCA-3508 (c'): BPP_CERT_MODE=on serves the certificate only for this
+    # uid cohort; Release ramps it 1 -> 10 -> 50 -> 100 after the PR's gates.
     'bpp_shared_owner_cache': 0,
     'bpp_shared_owner_shadow': 0,
     'bpp_status_skip': 100,

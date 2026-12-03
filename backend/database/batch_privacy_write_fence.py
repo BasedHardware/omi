@@ -39,6 +39,11 @@ from database.batch_account_authority_schema import (
     USER_POLICY_FIELDS,
 )
 from database.batch_privacy_masked_writes import masked_writes_enabled
+from database.batch_privacy_cert import (
+    end_attempt as end_certificate_attempt,
+    enforce_commit as enforce_certificate_commit,
+    rollback_attempt as certificate_rollback_attempt,
+)
 from database.batch_privacy_write_cache import TOKENLESS, invalidate_tokenless
 from database.batch_privacy_late_intents import late_sweep_writes
 from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
@@ -297,10 +302,18 @@ def _wrap_commit(original: Any) -> Any:
         if request is not None and any(value is not None for value in fields.values()):
             raise ValueError('request and flattened commit fields cannot both be supplied')
         source = request if request is not None else fields
-        invalidations: set[str] = set()
-        sweeps = []
-        prepared, count = augment_commit(source, invalidations=invalidations, sweep_counts=sweeps)
-        return prepared, count, source, invalidations, sum(sweeps)
+        # SCA-3508 (c'): a transaction attempt that a privacy certificate
+        # authorized commits within its server-time budget or aborts here. The
+        # attempt stays in the drain count until this Commit's outcome is known.
+        attempt = enforce_certificate_commit(source, kwargs)
+        try:
+            invalidations: set[str] = set()
+            sweeps = []
+            prepared, count = augment_commit(source, invalidations=invalidations, sweep_counts=sweeps)
+        except BaseException:
+            end_certificate_attempt(attempt)  # nothing was sent
+            raise
+        return prepared, count, source, invalidations, attempt, sum(sweeps)
 
     def response(value, count):
         if len(value.write_results) == count:
@@ -313,8 +326,13 @@ def _wrap_commit(original: Any) -> Any:
 
         @functools.wraps(original)
         async def async_wrapped(client, request=None, **kwargs):
-            prepared, count, source, invalidations, sweeps = prepare(request, kwargs)
-            result = await original(client, request=prepared, **kwargs)
+            prepared, count, source, invalidations, attempt, sweeps = prepare(request, kwargs)
+            try:
+                result = await original(client, request=prepared, **kwargs)
+            except BaseException as error:
+                end_certificate_attempt(attempt, error)
+                raise
+            end_certificate_attempt(attempt)
             if invalidations and getattr(result, "commit_time", None):
                 try:
                     await run_blocking(db_executor, invalidate_tokenless, invalidations, result.commit_time)
@@ -331,8 +349,13 @@ def _wrap_commit(original: Any) -> Any:
 
         @functools.wraps(original)
         def sync_wrapped(client, request=None, **kwargs):
-            prepared, count, source, invalidations, sweeps = prepare(request, kwargs)
-            result = original(client, request=prepared, **kwargs)
+            prepared, count, source, invalidations, attempt, sweeps = prepare(request, kwargs)
+            try:
+                result = original(client, request=prepared, **kwargs)
+            except BaseException as error:
+                end_certificate_attempt(attempt, error)
+                raise
+            end_certificate_attempt(attempt)
             if invalidations and getattr(result, "commit_time", None):
                 try:
                     invalidate_tokenless(invalidations, result.commit_time)
@@ -448,7 +471,39 @@ def _wrap_bulk(original: Any) -> Any:
     return wrapped
 
 
+def _wrap_rollback(original: Any) -> Any:
+    """SCA-3508 (c'): a Rollback ends a certificate-accepted attempt that never sent its Commit."""
+    if getattr(original, '_omi_batch_privacy_fence', False):
+        return original
+
+    if inspect.iscoroutinefunction(original):
+
+        @functools.wraps(original)
+        async def async_wrapped(client, request=None, **kwargs):
+            attempt = certificate_rollback_attempt(request, kwargs)
+            try:
+                return await original(client, request=request, **kwargs)
+            finally:
+                end_certificate_attempt(attempt)
+
+        wrapped = async_wrapped
+    else:
+
+        @functools.wraps(original)
+        def sync_wrapped(client, request=None, **kwargs):
+            attempt = certificate_rollback_attempt(request, kwargs)
+            try:
+                return original(client, request=request, **kwargs)
+            finally:
+                end_certificate_attempt(attempt)
+
+        wrapped = sync_wrapped
+    setattr(wrapped, '_omi_batch_privacy_fence', True)
+    return wrapped
+
+
 def install_write_fence() -> None:
     for cls in (FirestoreClient, FirestoreAsyncClient):
         cls.commit = _wrap_commit(cls.commit)
         cls.batch_write = _wrap_bulk(cls.batch_write)
+        cls.rollback = _wrap_rollback(cls.rollback)
