@@ -164,9 +164,9 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
-    'database.conversation_list_bookmarks._fill_in_snapshot': '64c91ae6c24abe7a983a0e42e5878a6f2c8327b53e904a0ce02f57457a6936f5',
-    'database.conversation_list_bookmarks.fill_offset_page': '7dea01d0dc418f99bd9286e4359c5d3e7983f1e8a4356f3092fc0856e823df24',
-    'database.conversation_list_bookmarks._shadow': '533ab50a1db373715c723148452d640f70c5476ebcacb383afc00b737f63ced9',
+    'database.conversation_list_bookmarks._fill_in_snapshot': '2ce5b2dd12637a72dff4b80dee2e7b7b4e2b41f9f40bc6374b1e2f8ba2ced49e',
+    'database.conversation_list_bookmarks.fill_offset_page': '5d4565519006b6778a13da3378e5ab85d4452025349e9c88232c1eab70e9006a',
+    'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
     'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
     'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
     'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',

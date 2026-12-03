@@ -448,8 +448,23 @@ def test_bookmark_page_skips_the_billed_offset(env):
     with request_read_trace() as plain:
         env.page(300, 20)
     env.levers(serve=100, shadow=0)
+    saved, spent = _metered('served')
     with request_read_trace() as bookmark:
         env.page(300, 20)
     print(f'offset=300 limit=20: offset page {plain.reads:g} reads, bookmark page {bookmark.reads:g} reads')
     assert plain.reads >= 320
     assert bookmark.reads <= 20 + list_bookmarks.count_reads(300)
+    # Net saving is metered as gross skips avoided minus the proof's own reads.
+    after = _metered('served')
+    assert (after[0] - saved, after[1] - spent) == (300, 1)
+    assert plain.reads - bookmark.reads == (after[0] - saved) - (after[1] - spent)
+
+
+def _metered(mode):
+    saved = REGISTRY.get_sample_value(
+        'omi_conversation_list_bookmark_reads_saved_total', {'route': ROUTE, 'mode': mode}
+    )
+    spent = REGISTRY.get_sample_value(
+        'omi_conversation_list_bookmark_reads_spent_total', {'route': ROUTE, 'mode': mode, 'kind': 'count'}
+    )
+    return saved or 0, spent or 0

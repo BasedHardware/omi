@@ -75,10 +75,16 @@ SERVE = _counter(
     'Which first window an in-scope offset list page used',
     ('route', 'outcome'),
 )
+# Net saving (DESIGN: OK on SCA-6364) = saved - spent for the same route and mode.
 READS_SAVED = _counter(
     'omi_conversation_list_bookmark_reads_saved_total',
-    'Offset skip reads avoided (served) or that would be avoided (shadow_projected), net of count reads',
+    'Offset skip reads avoided (served) or that serving would avoid (shadow_projected), gross',
     ('route', 'mode'),
+)
+READS_SPENT = _counter(
+    'omi_conversation_list_bookmark_reads_spent_total',
+    'Reads the bookmark path adds: proof counts (served, shadow_projected), compare and fallback reads (served, shadow)',
+    ('route', 'mode', 'kind'),
 )
 
 
@@ -139,6 +145,10 @@ class Plan:
     def saved(self, mode: str, reads: int) -> None:
         if reads > 0:
             READS_SAVED.labels(route=self.route, mode=mode).inc(reads)
+
+    def spent(self, mode: str, kind: str, reads: int) -> None:
+        if reads > 0:
+            READS_SPENT.labels(route=self.route, mode=mode, kind=kind).inc(reads)
 
     # -- Redis page map -------------------------------------------------------
 
@@ -350,6 +360,8 @@ def fill_offset_page(conversations_ref, page_fill, bookmarks, *, offset, limit, 
             raise  # Rows already reached the caller (on_prepared); like the offset path, the error stands.
         logger.warning('conversation_list_bookmark: snapshot read failed; offset page', exc_info=True)
         bookmarks.outcome('error')
+        # The failed snapshot read is wasted; the offset page below is read again in full.
+        bookmarks.spent('served' if bookmarks.serve else 'shadow', 'fallback', max(fill.consumed, 1))
     finally:
         end_snapshot(snapshot, budget)
     return page_fill().run(offset_query, limit)
@@ -361,6 +373,7 @@ def _fill_in_snapshot(fill, bookmarks, snapshot, offset_query, ordered, position
         _shadow(bookmarks, fill, ordered, position, snapshot, offset=offset, limit=limit, budget=budget)
         return
     count = count_through(ordered.end_at(position), snapshot, budget)
+    bookmarks.spent('served', 'count', count_reads(count))
     if count == offset:
         outcome, gap, first = 'match', 0, ordered.start_after(position).limit(limit)
     elif worth_skipping(offset, count):
@@ -372,11 +385,12 @@ def _fill_in_snapshot(fill, bookmarks, snapshot, offset_query, ordered, position
         return
     bookmarks.outcome(outcome)
     fill.run(first, limit, transaction=snapshot)
-    bookmarks.saved('served', offset - gap - count_reads(count))
+    bookmarks.saved('served', offset - gap)
     if bookmarks.shadow and full_compare_sampled() and shadow_has_time(budget):
         # Live compare: the offset window at the same snapshot must be the served window.
         try:
             expected = ids_through(offset_query, snapshot, budget)
+            bookmarks.spent('served', 'compare', offset + max(len(expected), 1))
             same = _same_first_window(expected, fill, width=limit, budget=budget)
             bookmarks.compared('live_match' if same else 'live_divergent')
         except Exception:
@@ -397,22 +411,24 @@ def _shadow(bookmarks, fill, ordered, position, snapshot, *, offset, limit, budg
             bookmarks.outcome('deadline_skip')
             return
         count = count_through(ordered.end_at(position), snapshot, budget)
+        bookmarks.spent('shadow_projected', 'count', count_reads(count))
         if count > offset:
             bookmarks.outcome('shift_ahead')
             return
         if count < offset:
             bookmarks.outcome('shift_behind')
             if worth_skipping(offset, count):
-                bookmarks.saved('shadow_projected', count - count_reads(count))
+                bookmarks.saved('shadow_projected', count)
             return
         width = limit if full_compare_sampled() else 1
         expected = ids_through(ordered.start_after(position).limit(width), snapshot, budget)
+        bookmarks.spent('shadow', 'compare', max(len(expected), 1))
         if not _same_first_window(expected, fill, width=width, budget=budget):
             bookmarks.outcome('divergent')
             return
         cut_by_deadline = budget is not None and budget.exhaustion_reason == 'deadline'
         bookmarks.outcome('deadline_only' if cut_by_deadline and len(fill.scanned()) < width else 'match')
-        bookmarks.saved('shadow_projected', offset - count_reads(count))
+        bookmarks.saved('shadow_projected', offset)
     except Exception:
         logger.debug('conversation_list_bookmark: shadow failed', exc_info=True)
         bookmarks.outcome('error')
