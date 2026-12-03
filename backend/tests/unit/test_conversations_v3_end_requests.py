@@ -136,8 +136,24 @@ def strict(monkeypatch):
     return client
 
 
+_SNAPSHOT = None
+
+
 def sample(name, **labels):
+    if _SNAPSHOT is not None:
+        return _SNAPSHOT.get((name, frozenset(labels.items())), 0.0)
     return REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+def _registry_snapshot():
+    # One walk of the process registry per read: get_sample_value walks all of it on every call, and the
+    # registry grows with every series the backend declares (the guard's 1.0 s CPU limit on CI runners).
+    return {
+        (s.name, frozenset(s.labels.items())): s.value
+        for metric in REGISTRY.collect()
+        if metric.name.startswith('omi_conversations_v3_end_')
+        for s in metric.samples
+    }
 
 
 class Series:
@@ -148,6 +164,15 @@ class Series:
 
     @staticmethod
     def read():
+        global _SNAPSHOT
+        _SNAPSHOT = _registry_snapshot()
+        try:
+            return Series._values()
+        finally:
+            _SNAPSHOT = None
+
+    @staticmethod
+    def _values():
         return {
             'matched': sample('omi_conversations_v3_end_request_matches_total', result='matched'),
             'missing': sample('omi_conversations_v3_end_request_matches_total', result='missing'),
