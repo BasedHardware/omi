@@ -16550,6 +16550,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onDeviceModelSwitch => 'Vaheta';
 
   @override
+  String get firmwareBatteryNeedsCharger => 'Pane Omi uuendamiseks laadijale. Aku näit võib olla aegunud.';
+
+  @override
   String get omiPairingResetMessage =>
       'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.';
 

@@ -5021,6 +5021,7 @@
     "onDeviceModelSwitchTitle": "Changer de modèle vocal ?",
     "onDeviceModelSwitchMessage": "Le modèle actuel sera supprimé de ce téléphone et {model} ({size}) sera téléchargé.",
     "onDeviceModelSwitch": "Changer",
+    "firmwareBatteryNeedsCharger": "Placez Omi sur son chargeur pour le mettre à jour. Le niveau de batterie indiqué peut être obsolète.",
     "omiPairingResetMessage": "Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.",
     "omiPairingStaleMessage": "Omi was reset and needs to pair with this phone again.",
     "omiPairingCancelledMessage": "Pairing didn’t finish. Try again and tap Pair when your phone asks.",

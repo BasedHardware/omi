@@ -12492,6 +12492,7 @@
     "onDeviceModelSwitchTitle": "مدل گفتار عوض شود؟",
     "onDeviceModelSwitchMessage": "مدل فعلی از این تلفن حذف می‌شود و {model} ({size}) دانلود خواهد شد.",
     "onDeviceModelSwitch": "تعویض",
+    "firmwareBatteryNeedsCharger": "برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد.",
     "omiPairingResetMessage": "Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.",
     "omiPairingStaleMessage": "Omi was reset and needs to pair with this phone again.",
     "omiPairingCancelledMessage": "Pairing didn’t finish. Try again and tap Pair when your phone asks.",

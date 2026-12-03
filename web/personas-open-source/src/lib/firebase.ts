@@ -13,7 +13,11 @@ const firebaseConfig = {
 };
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-const db = getFirestore(app);
+// Unset keeps the default database; set it to the regional database at cutover (SCA-6184).
+const db = getFirestore(
+  app,
+  process.env.NEXT_PUBLIC_FIRESTORE_DATABASE_ID || '(default)',
+);
 const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 

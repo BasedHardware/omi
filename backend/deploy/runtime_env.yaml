@@ -24,6 +24,9 @@ environments:
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'true'
             category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -480,6 +483,9 @@ environments:
             category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
+            category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
@@ -992,6 +998,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1402,6 +1411,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1801,6 +1813,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2188,6 +2203,9 @@ environments:
               value: 'on'
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -2828,6 +2846,9 @@ environments:
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'false'
             category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -3409,6 +3430,9 @@ environments:
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -3977,6 +4001,9 @@ environments:
               value: 'on'
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -4613,6 +4640,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5230,6 +5260,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5829,6 +5862,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6374,6 +6410,9 @@ environments:
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
+              category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'

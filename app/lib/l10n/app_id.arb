@@ -5021,6 +5021,7 @@
     "onDeviceModelSwitchTitle": "Ganti model suara?",
     "onDeviceModelSwitchMessage": "Model saat ini akan dihapus dari ponsel ini, lalu {model} ({size}) akan diunduh.",
     "onDeviceModelSwitch": "Ganti",
+    "firmwareBatteryNeedsCharger": "Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru.",
     "omiPairingResetMessage": "Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.",
     "omiPairingStaleMessage": "Omi was reset and needs to pair with this phone again.",
     "omiPairingCancelledMessage": "Pairing didn’t finish. Try again and tap Pair when your phone asks.",

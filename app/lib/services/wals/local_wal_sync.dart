@@ -2399,18 +2399,29 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   /// Returns unsynced WALs whose timerStart falls within [sessionStartSeconds, now].
   /// Used by the live capture screen to show inline audio safety indicators.
+  ///
+  /// The live screen reads this on every capture notify, inside a frame build; walking 14k+
+  /// WALs took ~8 ms there. The rows matching everything but the `now` bound are cached on the
+  /// list's identity and revision and on every WAL field change; the `now` bound is applied
+  /// to them on each call.
   List<Wal> getSessionUnsyncedWals(int sessionStartSeconds) {
     final now = _now().millisecondsSinceEpoch ~/ 1000;
-    return _wals
-        .where(
-          (w) =>
-              w.status == WalStatus.miss &&
-              w.storage == WalStorage.disk &&
-              w.timerStart >= sessionStartSeconds &&
-              w.timerStart <= now,
-        )
-        .toList();
+    final key = (_activeWals, _activeWals.revision, _indexInventory.changes, sessionStartSeconds);
+    if (_sessionUnsyncedKey != key) {
+      _sessionUnsyncedKey = key;
+      _sessionUnsyncedCandidates = [
+        for (final w in _activeWals)
+          if (w.status == WalStatus.miss && w.storage == WalStorage.disk && w.timerStart >= sessionStartSeconds) w
+      ];
+    }
+    return [
+      for (final w in _sessionUnsyncedCandidates)
+        if (w.timerStart <= now) w
+    ];
   }
+
+  Object? _sessionUnsyncedKey;
+  List<Wal> _sessionUnsyncedCandidates = const [];
 
   /// All disk WALs of the session window — synced ones included — so callers
   /// can render a pending/total backlog count that drains as uploads finish.

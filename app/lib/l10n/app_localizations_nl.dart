@@ -16603,6 +16603,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onDeviceModelSwitch => 'Wijzigen';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Zet Omi op de oplader om bij te werken. De batterijstatus is mogelijk verouderd.';
+
+  @override
   String get omiPairingResetMessage =>
       'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.';
 

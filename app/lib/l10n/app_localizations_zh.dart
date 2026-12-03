@@ -16278,6 +16278,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onDeviceModelSwitch => '切换';
 
   @override
+  String get firmwareBatteryNeedsCharger => '请将 Omi 放到充电器上进行更新。其电量读数可能不是最新。';
+
+  @override
   String get omiPairingResetMessage =>
       'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.';
 

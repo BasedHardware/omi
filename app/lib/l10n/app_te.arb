@@ -12492,6 +12492,7 @@
     "onDeviceModelSwitchTitle": "స్పీచ్ మోడల్‌ను మార్చాలా?",
     "onDeviceModelSwitchMessage": "ప్రస్తుత మోడల్ ఈ ఫోన్ నుంచి తొలగించబడుతుంది, ఆపై {model} ({size}) డౌన్‌లోడ్ అవుతుంది.",
     "onDeviceModelSwitch": "మార్చు",
+    "firmwareBatteryNeedsCharger": "నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు.",
     "omiPairingResetMessage": "Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.",
     "omiPairingStaleMessage": "Omi was reset and needs to pair with this phone again.",
     "omiPairingCancelledMessage": "Pairing didn’t finish. Try again and tap Pair when your phone asks.",

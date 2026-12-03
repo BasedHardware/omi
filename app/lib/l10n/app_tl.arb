@@ -12492,6 +12492,7 @@
     "onDeviceModelSwitchTitle": "Palitan ang modelo ng speech?",
     "onDeviceModelSwitchMessage": "Mabubura sa teleponong ito ang kasalukuyang modelo, at ida-download ang {model} ({size}).",
     "onDeviceModelSwitch": "Palitan",
+    "firmwareBatteryNeedsCharger": "Ilagay ang Omi sa charger nito para i-update. Posibleng luma na ang battery reading nito.",
     "omiPairingResetMessage": "Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.",
     "omiPairingStaleMessage": "Omi was reset and needs to pair with this phone again.",
     "omiPairingCancelledMessage": "Pairing didn’t finish. Try again and tap Pair when your phone asks.",

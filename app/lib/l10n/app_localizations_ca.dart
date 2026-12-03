@@ -16643,6 +16643,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get onDeviceModelSwitch => 'Canvia';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada.';
+
+  @override
   String get omiPairingResetMessage =>
       'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.';
 

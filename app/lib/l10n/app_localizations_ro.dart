@@ -16633,6 +16633,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onDeviceModelSwitch => 'Schimbă';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit.';
+
+  @override
   String get omiPairingResetMessage =>
       'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.';
 

@@ -16562,6 +16562,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get onDeviceModelSwitch => 'Chuyển';
 
   @override
+  String get firmwareBatteryNeedsCharger => 'Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.';
+
+  @override
   String get omiPairingResetMessage =>
       'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.';
 

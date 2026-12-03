@@ -17,7 +17,13 @@ else:
 PROJECT = gcpauth.PROJECT
 TOKEN = gcpauth.TOKEN
 
-BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents"
+# Keep in step with backend/utils/staging_fence.PROD_FIRESTORE_DATABASES: any other value would
+# report an empty or non-prod database as production spend.
+PROD_DATABASES = ("(default)", "omi-uc1")
+DATABASE = os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
+if DATABASE not in PROD_DATABASES:
+    raise SystemExit(f"FIRESTORE_DATABASE_ID={DATABASE!r} is not a production database {PROD_DATABASES}")
+BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/{DATABASE}/documents"
 
 
 def token(force=False):

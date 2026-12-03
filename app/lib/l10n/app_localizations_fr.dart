@@ -16703,6 +16703,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get onDeviceModelSwitch => 'Changer';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Placez Omi sur son chargeur pour le mettre à jour. Le niveau de batterie indiqué peut être obsolète.';
+
+  @override
   String get omiPairingResetMessage =>
       'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.';
 

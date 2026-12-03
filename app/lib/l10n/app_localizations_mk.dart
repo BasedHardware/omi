@@ -16628,6 +16628,10 @@ class AppLocalizationsMk extends AppLocalizations {
   String get onDeviceModelSwitch => 'Смени';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'За ажурирање, стави го Omi на полначот. Отчитањето на батеријата можеби е застарено.';
+
+  @override
   String get omiPairingResetMessage =>
       'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.';
 

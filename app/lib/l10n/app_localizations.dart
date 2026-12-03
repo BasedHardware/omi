@@ -29103,6 +29103,12 @@ abstract class AppLocalizations {
   /// **'Switch'**
   String get onDeviceModelSwitch;
 
+  /// Firmware update blocked: the pendant's low battery reading is not believable (stuck or unconfirmed), so the app asks the user to charge it instead of quoting the number.
+  ///
+  /// In en, this message translates to:
+  /// **'Put Omi on its charger to update. Its battery reading may be out of date.'**
+  String get firmwareBatteryNeedsCharger;
+
   /// Shown when the pendant refused pairing because it already belongs to another phone. 'Unpair' refers to the Unpair setting in the Omi app on that other phone.
   ///
   /// In en, this message translates to:

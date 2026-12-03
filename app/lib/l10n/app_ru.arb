@@ -5021,6 +5021,7 @@
     "onDeviceModelSwitchTitle": "Сменить модель распознавания речи?",
     "onDeviceModelSwitchMessage": "Текущая модель будет удалена с этого телефона, а {model} ({size}) будет загружена.",
     "onDeviceModelSwitch": "Сменить",
+    "firmwareBatteryNeedsCharger": "Положите Omi на зарядное устройство для обновления. Показание батареи может быть устаревшим.",
     "omiPairingResetMessage": "Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.",
     "omiPairingStaleMessage": "Omi was reset and needs to pair with this phone again.",
     "omiPairingCancelledMessage": "Pairing didn’t finish. Try again and tap Pair when your phone asks.",
