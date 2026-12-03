@@ -54,6 +54,7 @@ TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PARALLEL_SPEAKER_EVIDENCE_FLAG_KEY = 'parallel_speaker_evidence'
 SUMMARY_AS_WRITTEN_FLAG_KEY = 'summary_as_written'
 BUSY_TASK_RETRY_ANSWER_FLAG_KEY = 'busy_task_retry_answer'
+END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -353,6 +354,19 @@ EXPERIMENTS = {
         'slows the whole queue down, so tasks of every other account on that queue wait as well; the 409 is '
         'retried with the task\'s own backoff and nothing else. The task, its retries and what it does when '
         'delivered again are unchanged. Off, the answer is 503.'
+    ),
+    END_LOCK_PRIORITY_FLAG_KEY: (
+        'A user\'s End goes first on the account\'s builder lock (utils/conversations/v3/end_priority.py). The '
+        'End\'s builder task (the user lane) that finds the lock held by another pass of the same account waits '
+        'for it, for at most 8 s with a claim attempt every 0.5 s, instead of answering busy at once and leaving '
+        'the retry to the queue\'s backoff; while it waits it keeps a short-lived Redis key that says an End is '
+        'waiting for this account. A background pass of the same account reads that key before each outline model '
+        'call and, when it is set, stops there the way a pass that lost a race does: it commits nothing, '
+        'schedules the next-minute wake and releases the lock; the outlines it already paid for stay stored, and '
+        'the End\'s pass, which plans the whole account, takes over. At most 4 passes of one account step aside '
+        'in any minute. A Redis fault means nobody is waiting for the background pass, and a wait without the key '
+        'for the End. The lock itself, what a pass writes and the busy answer after a wait that ran out are '
+        'unchanged. Off, the End\'s task answers busy at once and no pass reads the key.'
     ),
 }
 

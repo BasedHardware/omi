@@ -618,6 +618,20 @@ TASK_BUSY = Counter(
     ['task', 'answer'],
 )
 
+END_LOCK_WAIT_SECONDS = Histogram(
+    'omi_conversations_v3_end_lock_wait_seconds',
+    'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '
+    '(not held), busy (held, answered at once), got or gave_up (after waiting, end_priority.py), stopped',
+    ['outcome'],
+    buckets=(0.25, 0.5, 1, 2, 3, 5, 8, 12),
+)
+END_LOCK_YIELDS = Counter(
+    'omi_conversations_v3_end_lock_yields_total',
+    'Background builder passes that met a waiting End before an outline model call, by what they did: '
+    'yielded, capped (the account allowance of yields was spent) or redis_error',
+    ['outcome'],
+)
+
 
 ENDED_BACK_TO_TRANSCRIBING = Counter(
     'omi_conversations_v3_ended_back_to_transcribing_total',

@@ -140,6 +140,13 @@ run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker wri
 # holds the summary; the experiment's request gets the sections as written and the stored summary; same document.
 run_proof "v3 summary followed while the builder writes it, against the baseline (stream route, lease, feed)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_summary_as_written_firestore.py
+# Three accounts in one database, one admitted to end_lock_priority: a user's End arrives while a background
+# builder pass holds the account's lock in a row of outline model calls (a stand-in model, one second a call).
+# The baseline is answered busy and retried on the queue's backoff; the experiment's End waits, the background
+# pass stops before its next call, and the account ends with the documents main writes when the End's pass
+# plans the same recordings itself. No stretch is put to the model twice. About 25 s.
+run_proof "v3 user End against a background pass on the builder lock, with the baseline (lease, wait, yield, same documents)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_end_lock_priority_firestore.py
 run_proof "desktop screen sync frame request delivery, expiry and quota" \
   "$PYTHON" -m pytest -q tests/integration/test_screen_sync_frame_queue_emulator.py
 
