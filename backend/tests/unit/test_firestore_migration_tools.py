@@ -387,8 +387,10 @@ def test_copier_cli_guards(tmp_path):
         copy_docs.main(base + ['--source', 'omi-uc1', '--target', '(default)'])
     with pytest.raises(SystemExit):
         copy_docs.main(base + ['--source', 'x', '--target', 'x'])
+    with pytest.raises(SystemExit):  # deleting needs the report flag and a cap
+        copy_docs.main(base + ['--source', 'x', '--target', 'y', '--apply-deletes', '--max-deletes', '5'])
     with pytest.raises(SystemExit):
-        copy_docs.main(base + ['--source', 'x', '--target', 'y', '--delete-extras'])
+        copy_docs.main(base + ['--source', 'x', '--target', 'y', '--delete-extras', '--apply-deletes'])
     groups.write_text('conversations\n')
     with pytest.raises(SystemExit):  # a group without a count would be one unpartitioned segment
         copy_docs.main(base + ['--source', 'x', '--target', 'y'])
@@ -416,26 +418,36 @@ class _SegmentApi:
         return [{'document': {'name': n}} for n in self.target_names]
 
 
-def test_copier_segment_deletes_only_target_extras_inside_its_rebased_bounds():
+def test_copier_segment_reports_extras_and_deletes_only_when_applied():
     from scripts.firestore_migration import copy_docs
 
     start = {'values': [{'referenceValue': f'{SRC}/documents/c/1'}]}
     end = {'values': [{'referenceValue': f'{SRC}/documents/c/5'}]}
     docs = [{'name': f'{SRC}/documents/c/{i}', 'fields': {}} for i in (1, 2)]
-    api = _SegmentApi(docs, [f'{DST}/documents/c/1', f'{DST}/documents/c/2', f'{DST}/documents/c/3'])
     plan = copy_docs.Plan(SRC, DST, 'T1', ['c'], [['c', start, end]])
+    target = [f'{DST}/documents/c/1', f'{DST}/documents/c/2', f'{DST}/documents/c/3']
+
+    api = _SegmentApi(docs, target)
     stats = copy_docs.Stats()
-    copy_docs.copy_segment(api, plan, plan.segments[0], stats, copy_docs.Throttle(4, 4), copy_docs.DeleteBudget(5))
+    copy_docs.copy_segment(api, plan, plan.segments[0], stats, copy_docs.Throttle(4, 4), True, None)
+    assert all('delete' not in w for batch in api.writes for w in batch)  # report only
+    assert (stats.extras_found, stats.extras_sample, stats.deleted) == (1, [f'{DST}/documents/c/3'], 0)
+
+    api = _SegmentApi(docs, target)
+    stats = copy_docs.Stats()
+    copy_docs.copy_segment(
+        api, plan, plan.segments[0], stats, copy_docs.Throttle(4, 4), True, copy_docs.DeleteBudget(5)
+    )
     assert api.writes[-1] == [{'delete': f'{DST}/documents/c/3'}]
     target_query = [b for p, b in api.queries if p.startswith(DST)][0]['structuredQuery']
     assert target_query['startAt']['values'] == [{'referenceValue': f'{DST}/documents/c/1'}]
     assert target_query['endAt']['values'] == [{'referenceValue': f'{DST}/documents/c/5'}]
     assert (stats.written, stats.deleted, stats.names_read) == (2, 1, 3)
 
-    api = _SegmentApi(docs, [f'{DST}/documents/c/{i}' for i in (1, 2, 3, 4)])
+    api = _SegmentApi(docs, target + [f'{DST}/documents/c/4'])
     with pytest.raises(ValueError):  # two extras, cap of one: nothing is deleted
         copy_docs.copy_segment(
-            api, plan, plan.segments[0], copy_docs.Stats(), copy_docs.Throttle(4, 4), copy_docs.DeleteBudget(1)
+            api, plan, plan.segments[0], copy_docs.Stats(), copy_docs.Throttle(4, 4), True, copy_docs.DeleteBudget(1)
         )
     assert all('delete' not in w for batch in api.writes for w in batch)
 
@@ -449,7 +461,7 @@ def test_copier_flushes_batches_by_bytes_as_well_as_count(monkeypatch):
     api = _SegmentApi(docs, [])
     plan = copy_docs.Plan(SRC, DST, 'T1', ['c'], [['c', None, None]])
     stats = copy_docs.Stats()
-    copy_docs.copy_segment(api, plan, plan.segments[0], stats, copy_docs.Throttle(4, 4), None)
+    copy_docs.copy_segment(api, plan, plan.segments[0], stats, copy_docs.Throttle(4, 4), False, None)
     assert [len(batch) for batch in api.writes] == [2, 2, 1]
     assert stats.written == 5
 

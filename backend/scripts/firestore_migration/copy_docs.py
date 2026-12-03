@@ -14,15 +14,17 @@ the target, and writes full documents (overwrite, no field mask). Like import, t
 are new. In-flight batchWrites are throttled by an additive-increase/multiplicative-decrease limit on the
 share of retryable write statuses: a cold target answers too many writes with ABORTED.
 
-``--delete-extras`` additionally deletes target documents in each segment that do not exist in the source at
-the read time, for a re-copy over an earlier copy while nothing else writes the target (the freeze). It needs
-``--max-deletes``; a segment whose extras would pass the cap deletes nothing and fails. Batches are bounded by
-count and bytes. Finished segments are appended to ``--done-file``, whose first line names the plan; a rerun
-skips them, and a done file from another plan is refused. The source is only read.
+``--delete-extras`` also lists, per segment, target documents that do not exist in the source at the read time
+(a re-copy over an earlier copy) and reports their count and a sample; it deletes nothing on its own. Deleting
+them needs ``--apply-deletes`` plus ``--max-deletes``, and is meant only while nothing else writes the target
+(the freeze): a segment whose extras would pass the cap deletes nothing and fails. Run the report first and
+compare its count with what the freeze should have removed. Batches are bounded by count and bytes. Finished
+segments are appended to ``--done-file``, whose first line names the plan; a rerun skips them, and a done file
+from another plan is refused. The source is only read.
 
     python -m scripts.firestore_migration.copy_docs --project based-hardware-dev --source '(default)' \
         --target rh-copy --read-time 2026-12-02T22:25:00Z --groups-file groups.txt \
-        --plan plan.json --done-file done.txt [--shard 0/4] [--delete-extras]
+        --plan plan.json --done-file done.txt [--shard 0/4] [--delete-extras [--apply-deletes --max-deletes N]]
 
 Prints rows scanned (source documents read), documents written and deleted, and the write rate every 30s.
 Exits 1 when any document or segment failed.
@@ -153,7 +155,7 @@ class Stats:
     retried: int = 0
     names_read: int = 0
     segments_done: int = 0
-    deletes_reserved: int = 0
+    extras_found: int = 0
     extras_sample: list[str] = field(default_factory=list)
     codes: dict[int, int] = field(default_factory=dict)
     failed: list[str] = field(default_factory=list)
@@ -348,9 +350,11 @@ def copy_segment(
     segment: list[Any],
     stats: Stats,
     throttle: Throttle,
+    find_extras: bool,
     deletes: DeleteBudget | None,
 ) -> None:
-    """Copy one segment; with a delete budget, then delete target names in the segment the source lacks."""
+    """Copy one segment. With ``find_extras``, list target names in the segment the source lacks; with a delete
+    budget as well, delete them."""
 
     group, start, end = segment
     source_names: set[str] = set()
@@ -364,12 +368,12 @@ def copy_segment(
             batch, batch_bytes = [], 0
         batch.append(write)
         batch_bytes += size
-        if deletes is not None:
+        if find_extras:
             source_names.add(document['name'])
         stats.add(read=1)
     if batch:
         write_batch(api, plan.target, batch, stats, throttle)
-    if deletes is None:
+    if not find_extras:
         return
 
     def rebased(cursor):
@@ -385,8 +389,11 @@ def copy_segment(
     if not extras:
         return
     with stats.lock:
+        stats.extras_found += len(extras)
         room = 20 - len(stats.extras_sample)
         stats.extras_sample.extend(extras[: max(0, room)])
+    if deletes is None:
+        return  # report only
     if not deletes.reserve(len(extras)):
         raise ValueError(f'{len(extras)} extras would pass --max-deletes {deletes.maximum}; nothing deleted here')
     for offset in range(0, len(extras), WRITE_BATCH):
@@ -409,11 +416,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--docs-per-partition', type=int, default=5000)
     parser.add_argument('--workers', type=int, default=64, help='scan threads and the in-flight write ceiling')
     parser.add_argument('--start-concurrency', type=int, default=16, help='initial in-flight batchWrite limit')
-    parser.add_argument('--delete-extras', action='store_true', help='delete target docs missing from the source')
+    parser.add_argument(
+        '--delete-extras', action='store_true', help='list target docs missing from the source (report only)'
+    )
+    parser.add_argument('--apply-deletes', action='store_true', help='with --delete-extras: delete them')
     parser.add_argument(
         '--max-deletes',
         type=int,
-        help='required with --delete-extras: stop deleting (segment error) once this many deletes would be passed',
+        help='required with --apply-deletes: a segment whose extras would pass this total deletes nothing and fails',
     )
     parser.add_argument('--max-segments', type=int, help='copy at most this many segments (smoke test)')
     parser.add_argument('--allow-default-target', action='store_true', help="allow writing a '(default)' target")
@@ -426,8 +436,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('source and target are the same database')
     if args.target == '(default)' and not args.allow_default_target:
         parser.error("refusing to write a '(default)' target without --allow-default-target")
-    if args.delete_extras and args.max_deletes is None:
-        parser.error('--delete-extras needs --max-deletes')
+    if args.apply_deletes and not (args.delete_extras and args.max_deletes is not None):
+        parser.error('--apply-deletes needs --delete-extras and --max-deletes')
     groups: list[tuple[str, int]] = []
     with open(args.groups_file) as handle:
         for line in handle:
@@ -460,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
 
     stats = Stats()
     throttle = Throttle(args.start_concurrency, args.workers)
-    deletes = DeleteBudget(args.max_deletes) if args.delete_extras else None
+    deletes = DeleteBudget(args.max_deletes) if args.apply_deletes else None
     stop = threading.Event()
     done_lock = threading.Lock()
 
@@ -479,7 +489,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def run(index: int) -> None:
         failed_before = len(stats.failed)
-        copy_segment(api(), plan, plan.segments[index], stats, throttle, deletes)
+        copy_segment(api(), plan, plan.segments[index], stats, throttle, args.delete_extras, deletes)
         stats.add(segments_done=1)
         if args.done_file and len(stats.failed) == failed_before:
             with done_lock, open(args.done_file, 'a') as handle:
@@ -507,7 +517,9 @@ def main(argv: list[str] | None = None) -> int:
         'docs_read': stats.read,
         'docs_written': stats.written,
         'docs_deleted': stats.deleted,
+        'extras_found': stats.extras_found,
         'extras_sample': stats.extras_sample,
+        'deletes_applied': args.apply_deletes,
         'target_names_read': stats.names_read,
         'writes_retried': stats.retried,
         'write_status_codes': stats.codes,
