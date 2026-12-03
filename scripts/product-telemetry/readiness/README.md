@@ -4,11 +4,11 @@ The dashboard manifest, HogQL queries and visual settings define the Churn, conv
 
 ## Refresh the readiness views
 
-Run these commands from this directory with Python 3.10+ and Firestore read access. Set `OUT` to a private working directory outside the checkout. Set `COHORT_DIR` to a private directory containing `treatment-ids.txt` and `control-ids.txt`, one Firestore account ID per line, matching the two PostHog rollout cohorts. Set `FIRESTORE_PROJECT` and select the corresponding gcloud configuration or supply `--gcloud-configuration NAME` to all three collectors. The underlying reader also accepts `FIRESTORE_ACCESS_TOKEN`.
+Run these commands from this directory with Python 3.10+ and Firestore read access. Set `OUT` to a private working directory outside the checkout. Set `COHORT_DIR` to a private directory containing `treatment-ids.txt` and `control-ids.txt`, one Firestore account ID per line, matching the two PostHog rollout cohorts. Set `FIRESTORE_PROJECT` and select the corresponding gcloud configuration or supply `--gcloud-configuration NAME` to all three collectors. The underlying reader also accepts `FIRESTORE_ACCESS_TOKEN`. To populate build attribution as part of the same refresh, set `POSTHOG_PROJECT` and `POSTHOG_PERSONAL_API_KEY` (query read access).
 
 ```sh
 mkdir -p "$OUT"
-python3 dashboard_series.py "$OUT/series.json" --cohort-dir "$COHORT_DIR" --project "$FIRESTORE_PROJECT"
+python3 dashboard_series.py "$OUT/series.json" --cohort-dir "$COHORT_DIR" --project "$FIRESTORE_PROJECT" --posthog-project "$POSTHOG_PROJECT"
 python3 dashboard_checkpoints.py "$OUT/series.json" "$OUT/checkpoints.json" --project "$FIRESTORE_PROJECT"
 python3 dashboard_latency.py "$OUT/series.json" "$OUT/latency.json" --project "$FIRESTORE_PROJECT"
 python3 build.py views "$OUT/series.json" "$OUT/checkpoints.json" "$OUT/latency.json" > "$OUT/views.jsonl"
@@ -45,7 +45,7 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
 The Mobile releases tables distinguish three clocks. The app supplies platform and package build on identified production events. Account-level server outcomes use evidence available before their measurement window. The two rollout cohort IDs and matching private membership files describe assignment. Compare builds within a fixed assignment and cut the analysis at the actual rollout date. Effective flag use requires a client/worker exposure or an observed code-path result.
 
 * **Adoption and behavior.** Active people, diagnostic visits, unique readers and received recording starts are grouped by event build. The same-account table pairs consecutive complete New York days with one observed release per platform per day. It exposes both build numbers, paired account count and before/after activity. An account may switch devices or downgrade. Silent installs have no observed adoption time. Event sampling and analytics consent affect coverage.
-* **Processing.** Export account/hour observations from PostHog to a private directory. Use complete UTC hours covering the collector window plus the maximum conversation duration and one preceding hour. Render each slice with the command below, run the SQL in PostHog, and download the result as CSV with its header. Use disjoint date slices if the export limit is reached. The importer rejects incomplete result counts and duplicate account-hours.
+* **Processing.** The standard refresh reads account/hour observations into memory and publishes aggregate counts. For an offline refresh, export the observations to a private directory. Use complete UTC hours covering the collector window plus the maximum conversation duration and one preceding hour. Render each slice with the command below, run the SQL in PostHog, and download the result as CSV with its header. Use disjoint date slices if the export limit is reached. The importer rejects incomplete result counts and duplicate account-hours.
 
   ```sh
   python3 build.py release-hours --since "$START_EPOCH" --until "$END_EPOCH" > "$OUT/build-hours.hogql"

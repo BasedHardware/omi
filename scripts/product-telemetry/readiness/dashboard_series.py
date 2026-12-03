@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from release_hour_reader import read_release_hours
 from mobile_release import load_hours, score_with_release
 from snapshot import Snapshot, connection_args, report
 
@@ -57,7 +58,9 @@ if __name__ == "__main__":
     ap.add_argument("output", type=Path)
     ap.add_argument("--cohort-dir", required=True, type=Path)
     ap.add_argument("--snapshot")
-    ap.add_argument("--build-hours", type=Path, nargs="+", help="Private hourly release observation CSV exports")
+    source = ap.add_mutually_exclusive_group()
+    source.add_argument("--posthog-project", type=int, help="Read hourly build observations directly from PostHog")
+    source.add_argument("--build-hours", type=Path, nargs="+", help="Private hourly release observation CSV exports")
     connection_args(ap)
     args = ap.parse_args()
     read_at = report.parse_time(args.snapshot) if args.snapshot else int(time.time() // 60) * 60
@@ -76,6 +79,9 @@ if __name__ == "__main__":
         raise ValueError("Treatment and control memberships overlap")
     groups = {account: group for group, accounts in segments.items() for account in accounts}
     hours = load_hours(args.build_hours) if args.build_hours else {}
+    if args.posthog_project is not None:
+        first_hour = (int(start - report.MAX_CONVERSATION_SECONDS) // 3600 - 1) * 3600
+        hours = read_release_hours(args.posthog_project, first_hour, cutoff)
     legacy, by_user = defaultdict(Counter), defaultdict(list)
     first = int(start - report.MAX_CONVERSATION_SECONDS)
     bounds = [(t, min(t + 600, read_at)) for t in range(first, int(read_at), 600)]

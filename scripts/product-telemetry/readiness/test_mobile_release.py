@@ -4,6 +4,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+from unittest.mock import Mock
+
+from release_hour_reader import read_release_hours
 from mobile_release import load_hours, readiness_view, score_with_release
 
 
@@ -26,6 +29,18 @@ class ReleaseAttributionTest(unittest.TestCase):
         self.assertEqual(
             {release: c["combined"] for (_, release), c in releases.items()},
             {"unknown": 2, "ios/100": 1, "mixed": 1, "ios/101": 1},
+        )
+
+    def test_query_reader_splits_truncated_result_and_keeps_both_builds(self):
+        cols = ["uid", "hour_epoch", "mobile_release", "expected_rows"]
+        client = Mock()
+        client.request.side_effect = [
+            dict(columns=cols, results=[["test", 3600, "ios/100", 2]]),
+            dict(columns=cols, results=[["test", 3600, "ios/100", 1]]),
+            dict(columns=cols, results=[["test", 7200, "ios/101", 1]]),
+        ]
+        self.assertEqual(
+            read_release_hours(1, 3600, 10800, client=client), {("test", 3600): "ios/100", ("test", 7200): "ios/101"}
         )
 
     def test_reject_partial_and_overlapping_exports(self):
