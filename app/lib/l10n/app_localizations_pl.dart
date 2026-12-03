@@ -218,6 +218,36 @@ class AppLocalizationsPl extends AppLocalizations {
   String get tapSyncToStart => 'Dotknij Synchronizuj, aby rozpocząć';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Pendant nie jest podłączony. Podłącz, aby zsynchronizować.';
 
   @override
@@ -13393,7 +13423,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Pliki audio';
 
   @override
-  String get syncDetailsServerJobs => 'Zadania serwera (gotowe / razem)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Przesłane pliki oczekujące na wyniki';
 
   @override
   String get syncDetailsCopy => 'Skopiuj szczegóły dla pomocy technicznej';
@@ -15716,6 +15746,24 @@ class AppLocalizationsPl extends AppLocalizations {
       'Niektóre nagrania wciąż znajdują się na urządzeniu. Poczekaj, aż zostaną zsynchronizowane z telefonem, a następnie rozpocznij aktualizację.';
 
   @override
+  String get deleteFromServerTitle => 'Usunąć wszędzie?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'To nagranie zostało przesłane, ale nie zostało jeszcze przetranskrybowane. Usunięcie go trwale usuwa również kopię na serwerach Omi, więc nigdy nie zostanie przetranskrybowane. Tej operacji nie można cofnąć.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Już przetranskrybowane. Usuń jego rozmowę, aby je usunąć.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Przetwarzanie tego nagrania będzie kontynuowane. Możesz usunąć rozmowę, gdy się pojawi.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Usunięcie w tym miejscu usuwa kopię z telefonu. Rozmowy z nagrań, które już przepisano, pozostaną dostępne.';
+
+  @override
   String get batteryRestartToRefresh => 'Uruchom ponownie Omi, aby odświeżyć odczyt';
 
   @override
@@ -16607,4 +16655,8 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Zmień';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Połóż Omi na ładowarce, aby zaktualizować. Odczyt baterii może być nieaktualny.';
 }

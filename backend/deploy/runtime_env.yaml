@@ -24,6 +24,9 @@ environments:
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'true'
             category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -126,7 +129,6 @@ environments:
             category: reliability
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
@@ -481,6 +483,9 @@ environments:
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -546,7 +551,6 @@ environments:
           CANDIDATES_COMPATIBILITY_CACHE_TTL_SECONDS: {value: '30', category: rollout}
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
@@ -992,6 +996,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1108,7 +1115,6 @@ environments:
               value: syncing-local-development
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
@@ -1402,6 +1408,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1498,7 +1507,6 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
@@ -1801,6 +1809,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1906,7 +1917,6 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
@@ -2190,6 +2200,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2285,7 +2298,6 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
@@ -2828,6 +2840,9 @@ environments:
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'false'
             category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -2930,7 +2945,6 @@ environments:
             category: reliability
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
@@ -3409,6 +3423,9 @@ environments:
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -3474,7 +3491,6 @@ environments:
           CANDIDATES_COMPATIBILITY_CACHE_TTL_SECONDS: {value: '30', category: rollout}
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
@@ -3979,6 +3995,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4095,7 +4114,6 @@ environments:
               value: syncing-local
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
@@ -4300,6 +4318,9 @@ environments:
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'on'
               category: ops_kill
+            CONVERSATIONS_V3_HOME_LIST_SHORT:
+              value: 'on'
+              category: config
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -4613,6 +4634,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4709,7 +4733,6 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
@@ -4908,6 +4931,9 @@ environments:
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
             CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+            CONVERSATIONS_V3_HOME_LIST_SHORT:
+              value: 'on'
+              category: config
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
@@ -5230,6 +5256,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5335,7 +5364,6 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
@@ -5543,6 +5571,9 @@ environments:
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'on'
               category: ops_kill
+            CONVERSATIONS_V3_HOME_LIST_SHORT:
+              value: 'on'
+              category: config
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
@@ -5829,6 +5860,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5924,7 +5958,6 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
@@ -6081,6 +6114,9 @@ environments:
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'off'
               category: ops_kill
+            CONVERSATIONS_V3_HOME_LIST_SHORT:
+              value: 'on'
+              category: config
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -6375,6 +6411,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6470,7 +6509,6 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
@@ -6627,6 +6665,9 @@ environments:
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'on'
               category: ops_kill
+            CONVERSATIONS_V3_HOME_LIST_SHORT:
+              value: 'on'
+              category: config
             CONVERSATIONS_V3_FAST_FINISH:
               value: cohort
               category: ops_kill

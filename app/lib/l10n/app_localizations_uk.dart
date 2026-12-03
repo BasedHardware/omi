@@ -218,6 +218,36 @@ class AppLocalizationsUk extends AppLocalizations {
   String get tapSyncToStart => 'Натисніть Синхронізувати, щоб почати';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Підвіска не підключена. Підключіть для синхронізації.';
 
   @override
@@ -13383,7 +13413,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудіофайли';
 
   @override
-  String get syncDetailsServerJobs => 'Завдання сервера (виконано / усього)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Завантажені файли, що очікують на результати';
 
   @override
   String get syncDetailsCopy => 'Скопіювати дані для підтримки';
@@ -15703,6 +15733,24 @@ class AppLocalizationsUk extends AppLocalizations {
       'Деякі записи ще зберігаються на вашому пристрої. Дочекайтеся завершення синхронізації з телефоном, а потім почніть оновлення.';
 
   @override
+  String get deleteFromServerTitle => 'Видалити всюди?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Цей запис завантажено, але ще не розшифровано. Видалення також назавжди зітре копію на серверах Omi, тож його ніколи не буде розшифровано. Цю дію не можна скасувати.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Уже розшифровано. Щоб прибрати запис, видаліть його розмову.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Обробка цього запису триватиме. Коли розмова з’явиться, її можна буде видалити.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Видалення тут прибирає копію з телефона. Розмови з уже транскрибованих записів залишаються.';
+
+  @override
   String get batteryRestartToRefresh => 'Перезавантажте Omi, щоб оновити';
 
   @override
@@ -16591,4 +16639,8 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Змінити';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Покладіть Omi на зарядний пристрій, щоб оновити. Показання батареї можуть бути застарілими.';
 }
