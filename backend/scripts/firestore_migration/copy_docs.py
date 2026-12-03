@@ -17,7 +17,9 @@ share of retryable write statuses: a cold target answers too many writes with AB
 ``--delete-extras`` also lists, per segment, target documents that do not exist in the source at the read time
 (a re-copy over an earlier copy) and reports their count and a sample; it deletes nothing on its own. Deleting
 them needs ``--apply-deletes`` plus ``--max-deletes``, and is meant only while nothing else writes the target
-(the freeze): a segment whose extras would pass the cap deletes nothing and fails. Run the report first and
+(the freeze). A segment deletes nothing and fails when its extras would pass the cap, or when any of them was
+written to the target after the read time (another writer); each delete carries the scanned updateTime as a
+precondition, so a document changed after the scan is not deleted. Run the report first and
 compare its count with what the freeze should have removed. Batches are bounded by count and bytes. Finished
 segments are appended to ``--done-file``, whose first line names the plan; a rerun skips them, and a done file
 from another plan is refused. The source is only read.
@@ -42,6 +44,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from typing import Any, Callable, Iterator, Mapping
 
 from scripts.firestore_migration.rest import Api, FirestoreRestError, database_path
@@ -214,8 +217,8 @@ def write_batch(
         stats.failed.extend(f'{write_name(w)}: retries exhausted' for w in pending)
 
 
-def scan_names(api: Api, database: str, group: str, start, end, read_time: str | None) -> Iterator[str]:
-    """Document names of one segment in name order (keys only)."""
+def scan_names(api: Api, database: str, group: str, start, end, read_time: str | None) -> Iterator[tuple[str, str]]:
+    """(name, updateTime) of each document of one segment in name order (keys only)."""
 
     cursor, first = start, True
     while True:
@@ -226,18 +229,28 @@ def scan_names(api: Api, database: str, group: str, start, end, read_time: str |
         query['limit'] = PAGE
         documents = run_query(api, database, query, read_time)
         for document in documents:
-            yield document['name']
+            yield document['name'], document.get('updateTime', '')
         if len(documents) < PAGE:
             return
         cursor = {'values': [{'referenceValue': documents[-1]['name']}]}
         first = False
 
 
-def extras_in_target(source_names: set[str], target_names: Iterator[str], source_db: str, target_db: str) -> list[str]:
-    """Target names of a segment that the source does not have at the read time."""
+def extras_in_target(
+    source_names: set[str], target_docs: Iterator[tuple[str, str]], source_db: str, target_db: str
+) -> list[tuple[str, str]]:
+    """(name, updateTime) of target documents of a segment that the source does not have at the read time."""
 
     wanted = {rebase_name(name, source_db, target_db) for name in source_names}
-    return [name for name in target_names if name not in wanted]
+    return [(name, updated) for name, updated in target_docs if name not in wanted]
+
+
+def instant(value: str) -> datetime:
+    """An RFC 3339 timestamp (Firestore gives up to nanoseconds) as an aware datetime, to microseconds."""
+
+    head, _, tail = value.rstrip('Z').partition('.')
+    fraction = (tail + '000000')[:6]
+    return datetime.fromisoformat(f'{head}.{fraction}+00:00')
 
 
 @dataclass
@@ -379,27 +392,39 @@ def copy_segment(
     def rebased(cursor):
         return None if cursor is None else rebase_value(cursor, plan.source, plan.target)
 
-    def counted(names: Iterator[str]) -> Iterator[str]:
-        for name in names:
+    def counted(docs: Iterator[tuple[str, str]]) -> Iterator[tuple[str, str]]:
+        for doc in docs:
             stats.add(names_read=1)
-            yield name
+            yield doc
 
-    target_names = scan_names(api, plan.target, group, rebased(start), rebased(end), None)
-    extras = extras_in_target(source_names, counted(target_names), plan.source, plan.target)
+    target_docs = scan_names(api, plan.target, group, rebased(start), rebased(end), None)
+    extras = extras_in_target(source_names, counted(target_docs), plan.source, plan.target)
     if not extras:
         return
     with stats.lock:
         stats.extras_found += len(extras)
         room = 20 - len(stats.extras_sample)
-        stats.extras_sample.extend(extras[: max(0, room)])
+        stats.extras_sample.extend(name for name, _ in extras[: max(0, room)])
     if deletes is None:
         return  # report only
+    # A leftover from an earlier copy was last written to the target before this snapshot's read time. A target
+    # document written after it came from some other writer (the target is not quiet), so delete nothing here.
+    cutoff = instant(plan.read_time)
+    newer = [name for name, updated in extras if not updated or instant(updated) >= cutoff]
+    if newer:
+        raise ValueError(
+            f'{len(newer)} target-only documents were written after the read time (e.g. {newer[0]}); '
+            'something else writes the target, nothing deleted here'
+        )
     if not deletes.reserve(len(extras)):
         raise ValueError(f'{len(extras)} extras would pass --max-deletes {deletes.maximum}; nothing deleted here')
     for offset in range(0, len(extras), WRITE_BATCH):
-        write_batch(
-            api, plan.target, [{'delete': name} for name in extras[offset : offset + WRITE_BATCH]], stats, throttle
-        )
+        # The precondition refuses the delete if the document changed after the scan (FAILED_PRECONDITION).
+        writes = [
+            {'delete': name, 'currentDocument': {'updateTime': updated}}
+            for name, updated in extras[offset : offset + WRITE_BATCH]
+        ]
+        write_batch(api, plan.target, writes, stats, throttle)
 
 
 def main(argv: list[str] | None = None) -> int:

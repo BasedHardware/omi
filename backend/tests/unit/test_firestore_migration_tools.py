@@ -358,8 +358,8 @@ def test_copier_delete_extras_only_targets_names_missing_from_the_source():
     from scripts.firestore_migration import copy_docs
 
     source = {f'{SRC}/documents/c/1', f'{SRC}/documents/c/2'}
-    target = iter([f'{DST}/documents/c/1', f'{DST}/documents/c/2', f'{DST}/documents/c/3'])
-    assert copy_docs.extras_in_target(source, target, SRC, DST) == [f'{DST}/documents/c/3']
+    target = iter([(f'{DST}/documents/c/{i}', 'u') for i in (1, 2, 3)])
+    assert copy_docs.extras_in_target(source, target, SRC, DST) == [(f'{DST}/documents/c/3', 'u')]
 
 
 def test_copier_done_file_belongs_to_one_plan(tmp_path):
@@ -396,12 +396,17 @@ def test_copier_cli_guards(tmp_path):
         copy_docs.main(base + ['--source', 'x', '--target', 'y'])
 
 
+RT = '2026-12-03T10:00:00Z'
+BEFORE = '2026-12-01T09:00:00.123456789Z'
+AFTER = '2026-12-03T10:00:00.000001Z'
+
+
 class _SegmentApi:
     """Source and target runQuery plus batchWrite, for one segment of group c."""
 
-    def __init__(self, source_docs, target_names):
+    def __init__(self, source_docs, target_docs):
         self.source_docs = source_docs
-        self.target_names = target_names
+        self.target_docs = target_docs  # (name, updateTime)
         self.queries = []
         self.writes = []
 
@@ -412,25 +417,29 @@ class _SegmentApi:
         assert path.endswith(':runQuery')
         self.queries.append((path, body))
         if path.startswith(SRC):
-            assert body['readTime'] == 'T1'
+            assert body['readTime'] == RT
             return [{'document': d} for d in self.source_docs]
         assert 'readTime' not in body
-        return [{'document': {'name': n}} for n in self.target_names]
+        return [{'document': {'name': n, 'updateTime': u}} for n, u in self.target_docs]
 
 
-def test_copier_segment_reports_extras_and_deletes_only_when_applied():
+def _deletes(api):
+    return [w for batch in api.writes for w in batch if 'delete' in w]
+
+
+def test_copier_segment_reports_extras_and_deletes_only_old_ones_when_applied():
     from scripts.firestore_migration import copy_docs
 
     start = {'values': [{'referenceValue': f'{SRC}/documents/c/1'}]}
     end = {'values': [{'referenceValue': f'{SRC}/documents/c/5'}]}
     docs = [{'name': f'{SRC}/documents/c/{i}', 'fields': {}} for i in (1, 2)]
-    plan = copy_docs.Plan(SRC, DST, 'T1', ['c'], [['c', start, end]])
-    target = [f'{DST}/documents/c/1', f'{DST}/documents/c/2', f'{DST}/documents/c/3']
+    plan = copy_docs.Plan(SRC, DST, RT, ['c'], [['c', start, end]])
+    target = [(f'{DST}/documents/c/1', AFTER), (f'{DST}/documents/c/2', AFTER), (f'{DST}/documents/c/3', BEFORE)]
 
     api = _SegmentApi(docs, target)
     stats = copy_docs.Stats()
     copy_docs.copy_segment(api, plan, plan.segments[0], stats, copy_docs.Throttle(4, 4), True, None)
-    assert all('delete' not in w for batch in api.writes for w in batch)  # report only
+    assert _deletes(api) == []  # report only
     assert (stats.extras_found, stats.extras_sample, stats.deleted) == (1, [f'{DST}/documents/c/3'], 0)
 
     api = _SegmentApi(docs, target)
@@ -438,18 +447,31 @@ def test_copier_segment_reports_extras_and_deletes_only_when_applied():
     copy_docs.copy_segment(
         api, plan, plan.segments[0], stats, copy_docs.Throttle(4, 4), True, copy_docs.DeleteBudget(5)
     )
-    assert api.writes[-1] == [{'delete': f'{DST}/documents/c/3'}]
+    assert _deletes(api) == [{'delete': f'{DST}/documents/c/3', 'currentDocument': {'updateTime': BEFORE}}]
     target_query = [b for p, b in api.queries if p.startswith(DST)][0]['structuredQuery']
     assert target_query['startAt']['values'] == [{'referenceValue': f'{DST}/documents/c/1'}]
     assert target_query['endAt']['values'] == [{'referenceValue': f'{DST}/documents/c/5'}]
     assert (stats.written, stats.deleted, stats.names_read) == (2, 1, 3)
 
-    api = _SegmentApi(docs, target + [f'{DST}/documents/c/4'])
+    api = _SegmentApi(docs, target + [(f'{DST}/documents/c/4', BEFORE)])
     with pytest.raises(ValueError):  # two extras, cap of one: nothing is deleted
         copy_docs.copy_segment(
             api, plan, plan.segments[0], copy_docs.Stats(), copy_docs.Throttle(4, 4), True, copy_docs.DeleteBudget(1)
         )
-    assert all('delete' not in w for batch in api.writes for w in batch)
+    assert _deletes(api) == []
+
+    api = _SegmentApi(docs, target + [(f'{DST}/documents/c/4', AFTER)])
+    with pytest.raises(ValueError):  # an extra written after the read time: another writer, nothing is deleted
+        copy_docs.copy_segment(
+            api, plan, plan.segments[0], copy_docs.Stats(), copy_docs.Throttle(4, 4), True, copy_docs.DeleteBudget(9)
+        )
+    assert _deletes(api) == []
+
+
+def test_copier_instant_handles_nanoseconds():
+    from scripts.firestore_migration import copy_docs
+
+    assert copy_docs.instant(BEFORE) < copy_docs.instant(RT) < copy_docs.instant(AFTER)
 
 
 def test_copier_flushes_batches_by_bytes_as_well_as_count(monkeypatch):
@@ -459,7 +481,7 @@ def test_copier_flushes_batches_by_bytes_as_well_as_count(monkeypatch):
     one = len(json.dumps(copy_docs.target_write(docs[0], SRC, DST), separators=(',', ':')))
     monkeypatch.setattr(copy_docs, 'WRITE_BYTES', 2 * one + 1)  # two documents fit, three do not
     api = _SegmentApi(docs, [])
-    plan = copy_docs.Plan(SRC, DST, 'T1', ['c'], [['c', None, None]])
+    plan = copy_docs.Plan(SRC, DST, RT, ['c'], [['c', None, None]])
     stats = copy_docs.Stats()
     copy_docs.copy_segment(api, plan, plan.segments[0], stats, copy_docs.Throttle(4, 4), False, None)
     assert [len(batch) for batch in api.writes] == [2, 2, 1]
