@@ -1700,13 +1700,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   // Get the total WALs to process
   int get initialMissingWalsCount => _totalWalsToProcess;
 
-  /// Server-side processing progress after uploads returned 202 (uploaded WALs
-  /// still reconciling). Completed = recordings no longer waiting on a job.
-  ({int processed, int total}) get offlineServerProcessingCounts {
-    return OfflineProcessingDisplay.serverJobCounts(trackedUploadedWalIds: _trackedServerJobWalIds, wals: uploadedWals);
-  }
-
-  /// [offlineServerProcessingCounts] in seconds of audio, for the status card.
+  /// Seconds of audio in the current upload batch, for the status card.
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds {
     return OfflineProcessingDisplay.serverJobSeconds(
       trackedUploadedWalIds: _trackedServerJobWalIds,

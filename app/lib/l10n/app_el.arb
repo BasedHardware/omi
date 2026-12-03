@@ -4114,7 +4114,7 @@
     "syncDetailsWaitingOnPhone": "Αναμονή για αυτό το τηλέφωνο",
     "syncDetailsTranscribing": "Μετατροπή σε κείμενο",
     "syncDetailsAudioFiles": "Αρχεία ήχου",
-    "syncDetailsServerJobs": "Εργασίες διακομιστή (ολοκληρωμένες / σύνολο)",
+    "syncDetailsUploadedFilesAwaitingResults": "Μεταφορτωμένα αρχεία σε αναμονή αποτελεσμάτων",
     "syncDetailsCopy": "Αντιγραφή λεπτομερειών για υποστήριξη",
     "chatAppsChannelPlanRequired": "Διαθέσιμο στο Omi Pro",
     "chatAppsAtCapacity": "Το {app} είναι πλήρες",

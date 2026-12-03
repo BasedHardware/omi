@@ -13434,7 +13434,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ఆడియో ఫైళ్లు';
 
   @override
-  String get syncDetailsServerJobs => 'సర్వర్ జాబ్‌లు (పూర్తైనవి / మొత్తం)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'ఫలితాల కోసం వేచి ఉన్న అప్‌లోడ్ చేసిన ఫైళ్లు';
 
   @override
   String get syncDetailsCopy => 'సపోర్ట్ కోసం వివరాలను కాపీ చేయండి';

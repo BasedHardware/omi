@@ -4114,7 +4114,7 @@
     "syncDetailsWaitingOnPhone": "Gaida šajā tālrunī",
     "syncDetailsTranscribing": "Transkribē",
     "syncDetailsAudioFiles": "Audio faili",
-    "syncDetailsServerJobs": "Servera uzdevumi (pabeigti / kopā)",
+    "syncDetailsUploadedFilesAwaitingResults": "Augšupielādētie faili, kas gaida rezultātus",
     "syncDetailsCopy": "Kopēt informāciju atbalstam",
     "chatAppsChannelPlanRequired": "Pieejams ar Omi Pro",
     "chatAppsAtCapacity": "{app} ir pilns",

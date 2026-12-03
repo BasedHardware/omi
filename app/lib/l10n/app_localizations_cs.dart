@@ -13383,7 +13383,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Zvukové soubory';
 
   @override
-  String get syncDetailsServerJobs => 'Úlohy serveru (hotovo / celkem)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Nahrané soubory čekající na výsledky';
 
   @override
   String get syncDetailsCopy => 'Zkopírovat podrobnosti pro podporu';

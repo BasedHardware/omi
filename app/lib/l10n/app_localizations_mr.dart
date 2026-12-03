@@ -13385,7 +13385,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ऑडिओ फाइल्स';
 
   @override
-  String get syncDetailsServerJobs => 'सर्व्हर जॉब्स (पूर्ण / एकूण)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'निकालांच्या प्रतीक्षेत असलेल्या अपलोड केलेल्या फायली';
 
   @override
   String get syncDetailsCopy => 'सपोर्टसाठी तपशील कॉपी करा';

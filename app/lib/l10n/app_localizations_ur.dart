@@ -13395,7 +13395,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'آڈیو فائلیں';
 
   @override
-  String get syncDetailsServerJobs => 'سرور جابز (مکمل / کل)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'نتائج کے منتظر اپ لوڈ شدہ فائلیں';
 
   @override
   String get syncDetailsCopy => 'سپورٹ کے لیے تفصیلات کاپی کریں';

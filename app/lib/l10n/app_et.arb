@@ -4114,7 +4114,7 @@
     "syncDetailsWaitingOnPhone": "Ootab selles telefonis",
     "syncDetailsTranscribing": "Transkribeerimine",
     "syncDetailsAudioFiles": "Helifailid",
-    "syncDetailsServerJobs": "Serveri tööd (valmis / kokku)",
+    "syncDetailsUploadedFilesAwaitingResults": "Üleslaaditud failid, mis ootavad tulemusi",
     "syncDetailsCopy": "Kopeeri üksikasjad klienditoele",
     "chatAppsChannelPlanRequired": "Saadaval paketiga Omi Pro",
     "chatAppsAtCapacity": "{app} on täis",

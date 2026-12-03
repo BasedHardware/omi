@@ -13379,7 +13379,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncDetailsAudioFiles => 'অডিও ফাইল';
 
   @override
-  String get syncDetailsServerJobs => 'সার্ভার জব (সম্পন্ন / মোট)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'ফলাফলের অপেক্ষায় থাকা আপলোড করা ফাইল';
 
   @override
   String get syncDetailsCopy => 'সাপোর্টের জন্য বিবরণ কপি করুন';

@@ -13285,7 +13285,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncDetailsAudioFiles => 'קובצי אודיו';
 
   @override
-  String get syncDetailsServerJobs => 'משימות שרת (הושלמו / סך הכול)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'קבצים שהועלו וממתינים לתוצאות';
 
   @override
   String get syncDetailsCopy => 'העתקת פרטים לתמיכה';

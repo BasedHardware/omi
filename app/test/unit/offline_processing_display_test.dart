@@ -27,29 +27,6 @@ void main() {
       expect(OfflineProcessingDisplay.normalizeCounts(current: 150, total: 100).processed, 100);
       expect(OfflineProcessingDisplay.normalizeCounts(current: 5, total: 0).total, 0);
     });
-
-    test('serverJobCounts scopes to tracked upload batch', () {
-      Wal wal(int timerStart, WalStatus status) =>
-          Wal(timerStart: timerStart, codec: BleAudioCodec.pcm16, seconds: 1, status: status);
-
-      final partialDrain = OfflineProcessingDisplay.serverJobCounts(
-        trackedUploadedWalIds: {'phone_1', 'phone_2'},
-        wals: [wal(1, WalStatus.uploaded), wal(2, WalStatus.uploaded), wal(3, WalStatus.miss), wal(4, WalStatus.miss)],
-      );
-      expect(partialDrain, (processed: 0, total: 2));
-
-      final reconciled = OfflineProcessingDisplay.serverJobCounts(
-        trackedUploadedWalIds: {'phone_1', 'phone_2', 'phone_3'},
-        wals: [wal(1, WalStatus.synced), wal(2, WalStatus.uploaded), wal(3, WalStatus.uploaded)],
-      );
-      expect(reconciled, (processed: 1, total: 3));
-
-      final laterSync = OfflineProcessingDisplay.serverJobCounts(
-        trackedUploadedWalIds: {'phone_2'},
-        wals: [wal(1, WalStatus.uploaded), wal(2, WalStatus.uploaded)],
-      );
-      expect(laterSync, (processed: 0, total: 1));
-    });
   });
 
   group('serverJobSeconds', () {

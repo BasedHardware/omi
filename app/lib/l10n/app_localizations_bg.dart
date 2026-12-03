@@ -13428,7 +13428,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудиофайлове';
 
   @override
-  String get syncDetailsServerJobs => 'Задачи на сървъра (готови / общо)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Качени файлове в очакване на резултати';
 
   @override
   String get syncDetailsCopy => 'Копиране на данните за поддръжката';

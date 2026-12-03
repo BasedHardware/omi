@@ -253,8 +253,6 @@ class InertSyncProvider extends ChangeNotifier with WalDerivedSyncViews implemen
   @override
   bool get isRateLimited => false;
   @override
-  ({int processed, int total}) get offlineServerProcessingCounts => (processed: 0, total: 0);
-  @override
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds =>
       (doneSeconds: 0, totalSeconds: 0, tracked: false);
   @override

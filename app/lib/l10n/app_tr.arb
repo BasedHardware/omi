@@ -4149,7 +4149,7 @@
     "syncDetailsWaitingOnPhone": "Bu telefonda bekliyor",
     "syncDetailsTranscribing": "Yazıya dökülüyor",
     "syncDetailsAudioFiles": "Ses dosyaları",
-    "syncDetailsServerJobs": "Sunucu işleri (biten / toplam)",
+    "syncDetailsUploadedFilesAwaitingResults": "Yüklenmiş ve sonuç bekleyen dosyalar",
     "syncDetailsCopy": "Destek için ayrıntıları kopyala",
     "chatAppsChannelPlanRequired": "Omi Pro planında kullanılabilir",
     "chatAppsAtCapacity": "{app} kapasitesi dolu",
