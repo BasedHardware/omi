@@ -107,8 +107,10 @@ jobs:
           restore-keys: electron-builder-windows-
       # OCR + UI-automation helpers are .NET projects built during install/build.
       - uses: actions/setup-dotnet@v6
+        # .NET 10: the OCR/audio/automation helper csprojs all target net10.0*
+        # (the 8.0.x pin only ever worked because the runner image preinstalls 10).
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
       - name: Provision .env (ships public Firebase/PostHog config)
         shell: pwsh
         run: Copy-Item .env.example .env
