@@ -344,6 +344,12 @@ class CaptureController extends ChangeNotifier
   @visibleForTesting
   static Duration endDiskWait = const Duration(seconds: 2);
 
+  /// Monotonic clock of the per-End timing line (`end_request_timing` in the debug log).
+  static final Stopwatch _endTimingClock = Stopwatch()..start();
+
+  @visibleForTesting
+  static void Function(Map<String, Object?> timing)? endTimingForTesting;
+
   @override
   void showLiveWordsInFront(bool value) {
     if (_liveWordsInFront == value) return;
@@ -4036,6 +4042,8 @@ class CaptureController extends ChangeNotifier
 
   Future<void> forceProcessingCurrentConversation(
       {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket}) async {
+    // Measurement only, for every End: when it was asked for.
+    final endAsked = _endTimingClock.elapsedMilliseconds;
     // Reliability experiment end_checkpoint: the End is a barrier in the audio. Wait (bounded) until
     // its closing pendant packet has left this phone, then name the End and its lane so the server
     // finalizes only once that audio is transcribed. It also stamps the End time below.
@@ -4102,6 +4110,17 @@ class CaptureController extends ChangeNotifier
     final close = _admitConversationClose(processNow: true);
     _pendingProcessCloses.add(close);
     _observeHomeClose(close);
+    // Reliability experiment end_before_index_save: an End that carries its instant does not wait for
+    // the file queue at all. The cut and its files were reserved synchronously by the admission above,
+    // and [_ConversationClose.stamped] links them once both the answer and the drain are in.
+    final sendBeforeDisk = endedAt != null && ReliabilityExperiments.enabled('end_before_index_save');
+    int? diskMs;
+    var diskResult = 'pending';
+    unawaited(close.snapshot.then<void>((cut) {
+      diskResult = cut == null ? 'none' : 'ok';
+    }, onError: (Object _) {
+      diskResult = 'error';
+    }).whenComplete(() => diskMs = _endTimingClock.elapsedMilliseconds - endAsked));
     final placeholderOwner = ++_processingPlaceholderOwner;
     var requestAdmitted = false;
     final confirmedProcessing = _firstCaptureProcess;
@@ -4124,7 +4143,11 @@ class CaptureController extends ChangeNotifier
       // Reliability experiment end_open_conversation: the cut is already taken and the server keeps the End
       // at its instant, so the request leaves after [endDiskWait] even while the file queue is held. A
       // drain that fails later is reported by the close's own stamp.
-      await (endedAt == null ? close.snapshot : close.snapshot.timeout(endDiskWait, onTimeout: () => null));
+      // With end_before_index_save the wait is skipped: the state below is the one today's request
+      // meets after [endDiskWait] ran out, and a drain that fails is reported by the close's own stamp.
+      if (!sendBeforeDisk) {
+        await (endedAt == null ? close.snapshot : close.snapshot.timeout(endDiskWait, onTimeout: () => null));
+      }
       if (lifetime.isClosed ||
           !_closeStoreIsCurrent(close) ||
           recordingSessionId != activeRecordingId ||
@@ -4152,6 +4175,29 @@ class CaptureController extends ChangeNotifier
                   endBarrier: end?.barrier,
                   sendRequest: _processRequestSender);
       requestAdmitted = true;
+      // One line per End in the shared debug log, written once the answer and the drain are both in:
+      // tap to request handed to the network, tap to file queue drained, tap to answer. No content.
+      final sentMs = _endTimingClock.elapsedMilliseconds - endAsked;
+      final sentBeforeDrain = diskMs == null;
+      unawaited(request
+          .then<String>((outcome) => outcome.absence?.name ?? 'answered', onError: (Object _) => 'error')
+          .then((answer) async {
+        final answerMs = _endTimingClock.elapsedMilliseconds - endAsked;
+        await close.snapshot
+            .then<void>((_) {}, onError: (Object _) {})
+            .timeout(const Duration(seconds: 30), onTimeout: () {});
+        final timing = <String, Object?>{
+          'tap_to_send_ms': sentMs,
+          'tap_to_drain_ms': diskMs,
+          'tap_to_answer_ms': answerMs,
+          'drain': diskResult,
+          'sent_before_drain': sentBeforeDrain,
+          'answer': answer,
+          'ended_at_sent': endedAt != null,
+        };
+        endTimingForTesting?.call(timing);
+        await DebugLogManager.logEvent('end_request_timing', timing);
+      }).catchError((Object _) {}));
       if (confirmedProcessing) _lastProcessRequest = request;
       _processInFlight = request.then((_) {}, onError: (_) {});
       request.then<void>((outcome) async {

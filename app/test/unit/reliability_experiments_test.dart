@@ -25,7 +25,7 @@ void main() {
   Future<void> writeSelection(String text) =>
       File('${dir.path}/${ReliabilityExperiments.fileName}').writeAsString(text);
 
-  test('the sixteen app experiments are registered with a description', () {
+  test('the seventeen app experiments are registered with a description', () {
     expect(ReliabilityExperiments.registered.keys, {
       'receipt_long_poll',
       'receipt_finished_note',
@@ -34,6 +34,7 @@ void main() {
       'keep_cooldown_after_upload',
       'end_open_conversation',
       'end_checkpoint',
+      'end_before_index_save',
       'fast_end_feedback',
       'end_button_by_device',
       'instant_live_text',
@@ -90,6 +91,7 @@ void main() {
     expect(ReliabilityFlags.keys.keys, {
       'end_open_conversation',
       'end_checkpoint',
+      'end_before_index_save',
       'fast_end_feedback',
       'end_button_by_device',
       'instant_live_text',

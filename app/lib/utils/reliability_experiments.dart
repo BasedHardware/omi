@@ -62,6 +62,11 @@ class ReliabilityExperiments {
         'after it on the live socket, or seals, tags and uploads the batch file that holds it. The End request '
         'carries X-Omi-End-Id and X-Omi-End-Lane, and the server finalizes once that audio is transcribed (bounded). '
         'Also stamps X-Omi-Ended-At. Off: the End finalizes with whatever the server already has.',
+    'end_before_index_save': 'Needs end_open_conversation or end_checkpoint (an End that carries its moment). The '
+        'End request leaves as soon as the cut is taken and the Processing row is shown, without waiting up to 2 s '
+        'for the phone to write the ended conversation\'s files and its file list. The files are linked to the '
+        'conversation once both the answer and that write are in, as before. Off: the request waits for the write, '
+        'at most 2 s.',
     'fast_end_feedback': 'After a conversation is ended (End Conversation, Finish, Wrap Up, the record button\'s '
         'stop or a pendant double-tap), two waiting requests (waitForConversationSummary) return it the moment it is '
         'committed with its outline and the moment its summary is stored; Home, the open conversation page and the '

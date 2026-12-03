@@ -83,8 +83,12 @@ class _GatedPhoneSync {
     return finalizeGates[call < finalizeGates.length ? call : finalizeGates.length - 1].future;
   }
 
+  /// (session start, conversation id) of every link the controller asked for, in order.
+  final stamped = <(int, String)>[];
+
   Future<void> stampConversationId(int start, String id, {String? recordingSessionId}) async {
     stampCalls++;
+    stamped.add((start, id));
     if (stampError != null) throw stampError!;
   }
 
@@ -749,5 +753,346 @@ void main() {
     expect(outcome.harnessError, isNull);
     expect(outcome.unhandled, isEmpty);
     expect(crashlytics.recordErrors, hasLength(1));
+  });
+
+  // Reliability experiment end_before_index_save. "Drain" is the phone writing the ended conversation's
+  // files and its file list (finalizeCurrentSession in this narrow fake; the snapshot in production).
+  group('end_before_index_save', () {
+    const off = {'end_open_conversation'};
+    const on = {'end_open_conversation', 'end_before_index_save'};
+    late Duration previousWait;
+    late List<Map<String, Object?>> timings;
+
+    setUp(() {
+      previousWait = CaptureController.endDiskWait;
+      timings = [];
+      CaptureController.endTimingForTesting = timings.add;
+    });
+    tearDown(() {
+      CaptureController.endDiskWait = previousWait;
+      CaptureController.endTimingForTesting = null;
+      ReliabilityExperiments.overrideForTesting(null);
+    });
+
+    CreateConversationResponse answer(String id) =>
+        CreateConversationResponse(messages: <ServerMessage>[], conversation: _conversation(id: id));
+
+    test('off: the request waits for the drain; on: it leaves before the drain completes', () async {
+      CaptureController.endDiskWait = const Duration(seconds: 5);
+      for (final flags in [off, on]) {
+        ReliabilityExperiments.overrideForTesting(flags);
+        final drain = Completer<void>();
+        final actions = _RecordingActions();
+        var sent = 0;
+        final provider = _provider(
+          actions: actions,
+          finalizeGate: drain,
+          process: () async {
+            sent++;
+            return answer('c1');
+          },
+        );
+        final pending = provider.forceProcessingCurrentConversation(manualFinish: true);
+        expect(actions.processing.map((row) => row.id), ['0'], reason: 'the Processing row never waits');
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(sent, flags == on ? 1 : 0, reason: '$flags');
+        drain.complete();
+        await pending;
+        await _flushEventQueue();
+        expect(sent, 1);
+        expect(timings.last['sent_before_drain'], flags == on);
+        expect(timings.last['drain'], 'none');
+        expect(timings.last['answer'], 'answered');
+        expect(timings.last['tap_to_send_ms'], isA<int>());
+        expect(timings.last['tap_to_drain_ms'], isA<int>());
+        provider.dispose();
+      }
+      expect(timings, hasLength(2), reason: 'one timing line per End, flag on or off');
+    });
+
+    // Each script ends one conversation and returns what the phone linked, flag off and on.
+    Future<List<(int, String)>> run(
+      Set<String> flags, {
+      required Future<void> Function(Completer<void> drain, Completer<CreateConversationResponse?> reply) script,
+      Duration wait = const Duration(seconds: 5),
+    }) async {
+      CaptureController.endDiskWait = wait;
+      ReliabilityExperiments.overrideForTesting(flags);
+      final drain = Completer<void>();
+      final reply = Completer<CreateConversationResponse?>();
+      final phone = _GatedPhoneSync(drain);
+      final provider = _provider(
+        actions: _RecordingActions(),
+        finalizeGate: drain,
+        phone: phone,
+        process: () => reply.future,
+      );
+      provider.testSessionStartSeconds = 777;
+      final pending = provider.forceProcessingCurrentConversation(manualFinish: true);
+      await script(drain, reply);
+      await pending;
+      await _flushEventQueue();
+      provider.dispose();
+      return phone.stamped;
+    }
+
+    test('the answer arrives before the drain: the files are linked after the drain, to the same id as off', () async {
+      // Off cannot answer before the drain (the request has not left), so its order is drain, answer.
+      final baseline = await run(off, script: (drain, reply) async {
+        drain.complete();
+        await _flushEventQueue();
+        reply.complete(answer('c1'));
+      });
+      final early = await run(on, script: (drain, reply) async {
+        reply.complete(answer('c1'));
+        await _flushEventQueue();
+        expect(drain.isCompleted, isFalse);
+        drain.complete();
+      });
+      expect(baseline, [(777, 'c1')]);
+      expect(early, baseline);
+    });
+
+    test('nothing is linked while the drain is still running, even with the answer in', () async {
+      CaptureController.endDiskWait = const Duration(seconds: 5);
+      ReliabilityExperiments.overrideForTesting(on);
+      final drain = Completer<void>();
+      final phone = _GatedPhoneSync(drain);
+      final provider =
+          _provider(actions: _RecordingActions(), finalizeGate: drain, phone: phone, process: () async => answer('c1'));
+      addTearDown(provider.dispose);
+      provider.testSessionStartSeconds = 777;
+      await provider.forceProcessingCurrentConversation(manualFinish: true);
+      await _flushEventQueue();
+      expect(phone.stamped, isEmpty);
+      drain.complete();
+      await _flushEventQueue();
+      expect(phone.stamped, [(777, 'c1')]);
+    });
+
+    test('the answer arrives after the drain: same link as off', () async {
+      Future<void> script(Completer<void> drain, Completer<CreateConversationResponse?> reply) async {
+        drain.complete();
+        await _flushEventQueue();
+        reply.complete(answer('c1'));
+      }
+
+      final baseline = await run(off, script: script);
+      expect(baseline, [(777, 'c1')]);
+      expect(await run(on, script: script), baseline);
+    });
+
+    test('a drain slower than the bound: the request is out either way and the link is the same', () async {
+      Future<void> script(Completer<void> drain, Completer<CreateConversationResponse?> reply) async {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        reply.complete(answer('c1'));
+        await _flushEventQueue();
+        drain.complete();
+      }
+
+      const bound = Duration(milliseconds: 20);
+      final baseline = await run(off, script: script, wait: bound);
+      expect(baseline, [(777, 'c1')]);
+      expect(await run(on, script: script, wait: bound), baseline);
+      expect(timings.map((timing) => timing['sent_before_drain']), [true, true]);
+    });
+
+    test('a failed drain after the request left: the End is answered, nothing is linked, one report', () async {
+      ReliabilityExperiments.overrideForTesting(on);
+      late _GatedPhoneSync phone;
+      final actions = _RecordingActions();
+      final outcome = await _runInGuardedZone(() async {
+        // Created inside the guarded zone: an error does not cross into another error zone.
+        final drain = Completer<void>();
+        phone = _GatedPhoneSync(drain);
+        final provider =
+            _provider(actions: actions, finalizeGate: drain, phone: phone, process: () async => answer('c1'));
+        provider.testSessionStartSeconds = 777;
+        await provider.forceProcessingCurrentConversation(manualFinish: true);
+        await _flushEventQueue();
+        drain.completeError(StateError('disk'), StackTrace.fromString('#0      _fail (package:omi/fake.dart:1:1)'));
+        await _flushEventQueue();
+        provider.dispose();
+      });
+      expect(outcome.harnessError, isNull);
+      expect(outcome.unhandled, isEmpty);
+      expect(phone.stamped, isEmpty, reason: 'the files stay unlinked and recoverable, as after a late failure today');
+      expect(actions.ended.map((end) => end.$1), ['c1']);
+      expect(actions.manualFinishFailed, isFalse);
+      expect(timings.single['drain'], 'error');
+      _expectSingleReport('capture_process_now: StateError');
+    });
+
+    test('the capture changes during the drain: the End already left for the ended conversation and links it',
+        () async {
+      ReliabilityExperiments.overrideForTesting(on);
+      final drain = Completer<void>();
+      final phone = _GatedPhoneSync(drain, laterFinalizeGates: [Completer<void>()..complete()]);
+      final actions = _RecordingActions();
+      var sent = 0;
+      final provider = _provider(
+        actions: actions,
+        finalizeGate: drain,
+        phone: phone,
+        process: () async {
+          sent++;
+          return answer('c1');
+        },
+      );
+      addTearDown(provider.dispose);
+      provider.testSessionStartSeconds = 777;
+      await provider.forceProcessingCurrentConversation(manualFinish: true);
+      expect(sent, 1);
+      provider.startNewOfflineRecording();
+      drain.complete();
+      await _flushEventQueue();
+      expect(sent, 1, reason: 'no second request');
+      expect(phone.stamped, [(777, 'c1')], reason: 'the cut reserved at the End, not the capture that followed');
+      expect(actions.ended.map((end) => end.$1), ['c1']);
+    });
+
+    test('a server close during the drain is reconciled like one that arrives while a request is in flight', () async {
+      ReliabilityExperiments.overrideForTesting(on);
+      final drain = Completer<void>();
+      final phone = _GatedPhoneSync(drain, laterFinalizeGates: [Completer<void>()..complete()]);
+      final reply = Completer<CreateConversationResponse?>();
+      var sent = 0;
+      final provider = _provider(
+        actions: _RecordingActions(),
+        finalizeGate: drain,
+        phone: phone,
+        process: () {
+          sent++;
+          return reply.future;
+        },
+      );
+      addTearDown(provider.dispose);
+      provider.testSessionStartSeconds = 777;
+      await provider.forceProcessingCurrentConversation(manualFinish: true);
+      provider.testSessionStartSeconds = 778;
+      provider.onMessageEventReceived(ConversationProcessingStartedEvent(memory: _conversation(id: 'c1')));
+      reply.complete(answer('c1'));
+      drain.complete();
+      await _flushEventQueue();
+      expect(sent, 1);
+      expect(phone.stamped, [(777, 'c1')], reason: 'the End owns its cut; audio after it stays unlinked');
+    });
+
+    for (final (name, status) in [('404', 404), ('server error', 500)]) {
+      test('a $name answer links nothing and clears the Processing row, as off', () async {
+        Env.overrideApiBaseUrl('https://finish.test/');
+        addTearDown(Env.clearApiBaseUrlOverride);
+        final results = <Set<String>, (List<(int, String)>, int, ProcessAbsence?)>{};
+        for (final flags in [off, on]) {
+          CaptureController.endDiskWait = const Duration(seconds: 5);
+          ReliabilityExperiments.overrideForTesting(flags);
+          final drain = Completer<void>();
+          final phone = _GatedPhoneSync(drain);
+          final actions = _RecordingActions();
+          final provider = _provider(
+            actions: actions,
+            finalizeGate: drain,
+            phone: phone,
+            processRequestSender: (request) async => http.Response('', status),
+          );
+          provider.testSessionStartSeconds = 777;
+          final pending = provider.forceProcessingCurrentConversation(manualFinish: true);
+          await _flushEventQueue();
+          drain.complete();
+          await pending;
+          await _flushEventQueue();
+          results[flags] = (phone.stamped, actions.processing.length, actions.manualFinishAbsence);
+          provider.dispose();
+        }
+        expect(results[on]!.$1, results[off]!.$1);
+        expect(results[on]!.$2, results[off]!.$2);
+        expect(results[on]!.$3, results[off]!.$3);
+        expect(results[on]!.$1, isEmpty);
+        expect(results[on]!.$2, 0);
+      });
+    }
+
+    test('a request that throws is contained and links nothing', () async {
+      ReliabilityExperiments.overrideForTesting(on);
+      final drain = Completer<void>();
+      final phone = _GatedPhoneSync(drain);
+      final actions = _RecordingActions();
+      final provider = _provider(
+          actions: actions, finalizeGate: drain, phone: phone, process: () async => throw StateError('network'));
+      provider.testSessionStartSeconds = 777;
+      final outcome = await _runInGuardedZone(() async {
+        await provider.forceProcessingCurrentConversation(manualFinish: true);
+        await _flushEventQueue();
+        drain.complete();
+        await _flushEventQueue();
+        provider.dispose();
+      });
+      expect(outcome.harnessError, isNull);
+      expect(outcome.unhandled, isEmpty);
+      expect(phone.stamped, isEmpty);
+      expect(actions.processing, isEmpty);
+      expect(timings.single['answer'], 'error');
+    });
+
+    test('a second End while the first is in flight: both leave at once and link in order, as off', () async {
+      final results = <Set<String>, List<(int, String)>>{};
+      for (final flags in [off, on]) {
+        CaptureController.endDiskWait = const Duration(milliseconds: 20);
+        ReliabilityExperiments.overrideForTesting(flags);
+        final firstDrain = Completer<void>();
+        final secondDrain = Completer<void>();
+        final phone = _GatedPhoneSync(firstDrain, laterFinalizeGates: [secondDrain]);
+        final replies = [Completer<CreateConversationResponse?>(), Completer<CreateConversationResponse?>()];
+        var sent = 0;
+        final provider = _provider(
+          actions: _RecordingActions(),
+          finalizeGate: firstDrain,
+          phone: phone,
+          process: () => replies[sent++].future,
+        );
+        provider.testSessionStartSeconds = 777;
+        final first = provider.forceProcessingCurrentConversation(manualFinish: true);
+        if (flags == on) expect(sent, 1, reason: 'on: out before any timer or disk work');
+        await first;
+        provider.testSessionStartSeconds = 778;
+        final second = provider.forceProcessingCurrentConversation(manualFinish: true);
+        if (flags == on) expect(sent, 2);
+        await second;
+        expect(sent, 2);
+        // The second answer and drain land first; the first close still links first.
+        replies[1].complete(answer('c2'));
+        secondDrain.complete();
+        await _flushEventQueue();
+        expect(phone.stamped, isEmpty, reason: 'the later close waits for the earlier one');
+        replies[0].complete(answer('c1'));
+        firstDrain.complete();
+        await _flushEventQueue();
+        results[flags] = phone.stamped;
+        provider.dispose();
+      }
+      expect(results[off], [(777, 'c1'), (778, 'c2')]);
+      expect(results[on], results[off]);
+    });
+
+    test('without an End time the flag changes nothing: the request still waits for the drain', () async {
+      ReliabilityExperiments.overrideForTesting({'end_before_index_save'});
+      final drain = Completer<void>();
+      var sent = 0;
+      final provider = _provider(
+        actions: _RecordingActions(),
+        finalizeGate: drain,
+        process: () async {
+          sent++;
+          return null;
+        },
+      );
+      addTearDown(provider.dispose);
+      final pending = provider.forceProcessingCurrentConversation(manualFinish: true);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(sent, 0);
+      drain.complete();
+      await pending;
+      expect(sent, 1);
+    });
   });
 }
