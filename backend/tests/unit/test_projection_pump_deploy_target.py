@@ -272,18 +272,19 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     assert integration['env'][live_title_key]['value'] == 'off'
     assert backfill_env[live_title_key]['value'] == 'on'
     assert pump['env'][live_title_key] == {'value': 'on', 'category': 'ops_kill'}
-    # Fast Finish is on for the serving API lanes and Sync. Backfill stays gated on Sync readback.
+    # Fast Finish is on for the serving API lanes, Sync, and Sync Backfill.
     fast_finish_on = {'value': 'on', 'category': 'ops_kill'}
     assert services['backend']['env'][fast_finish_key] == fast_finish_on
     assert integration['env'][fast_finish_key] == fast_finish_on
     assert services['backend-sync']['env'][fast_finish_key] == fast_finish_on
+    assert services['backend-sync-backfill']['env'][fast_finish_key] == fast_finish_on
     assert pump['env'][fast_finish_key] == {'value': 'cohort', 'category': 'ops_kill'}
     # SCA-5555: the pump retains its long Finish values independently of Integration.
     for name, entry in long_finish_pins.items():
         assert pump['env'][name] == entry
         assert name not in services['backend']['env']
     for name, service in services.items():
-        if name not in {'backend', 'backend-sync', 'backend-integration', PROJECTION_PUMP}:
+        if name not in {'backend', 'backend-sync', 'backend-integration', 'backend-sync-backfill', PROJECTION_PUMP}:
             assert fast_finish_key not in service.get('env', {}), name
     for env_name, env_config in MANIFEST['environments'].items():
         if env_name == 'prod':
