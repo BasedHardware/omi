@@ -814,7 +814,11 @@ async def _load_admitted_conversation(
     Returns ``(disposition, data, conversation)``; a non-None disposition ends
     finalization (a deleted row, or a row another owner moved on).
     """
-    verify_transcript = is_recovery_trigger(trigger) or trigger is ProcessingTrigger.CAPTURE_END
+    verify_transcript = (
+        sealed_native_capture_owes_transcript
+        if trigger is ProcessingTrigger.CAPTURE_END
+        else is_recovery_trigger(trigger)
+    )
     conversation_data = await run_blocking(
         db_executor,
         conversations_db.get_conversation,

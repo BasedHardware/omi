@@ -2334,7 +2334,7 @@ def get_conversation(
     *,
     firestore_client: Any = None,
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
-    include_transcript_decode_status: bool = False,
+    include_transcript_decode_status: bool | Callable[[dict], bool] = False,
 ):
     client = firestore_client if firestore_client is not None else db
     user_ref = client.collection('users').document(uid)
@@ -2343,8 +2343,14 @@ def get_conversation(
     record_document_read(
         read_site, FirestoreReadOutcome.HIT if conversation_data is not None else FirestoreReadOutcome.MISS
     )
-    if conversation_data is not None and include_transcript_decode_status:
-        _mark_transcript_decode_status(uid, conversation_data)
+    if conversation_data is not None:
+        verify_transcript = (
+            include_transcript_decode_status(conversation_data)
+            if callable(include_transcript_decode_status)
+            else include_transcript_decode_status
+        )
+        if verify_transcript:
+            _mark_transcript_decode_status(uid, conversation_data)
     return conversation_data
 
 
