@@ -10,15 +10,23 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
-import 'package:omi/pages/conversations/home/home_phone_mic_row.dart';
+import 'package:omi/pages/conversations/widgets/live_running_length.dart';
+import 'package:omi/pages/home/widgets/battery_info_widget.dart';
+import 'package:omi/pages/home/widgets/phone_mic_sheet.dart';
+import 'package:omi/providers/device_provider.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
@@ -27,18 +35,42 @@ import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/device.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../../helpers/sfpro_font_fixtures.dart';
 
-/// SCA-6403: Home's explicit phone-mic Start, the live row that stands for the phone mic, and the
-/// shared Finish, the one operation that stops it. With `--dart-define=PHONE_MIC_RENDER_OUTPUT=<dir>` it also writes
+/// SCA-6403: the phone mic's one Start (the sheet behind a disconnected or unpaired device pill), the
+/// pill that stands for it while it records, and the shared Finish, the one operation that stops it. With `--dart-define=PHONE_MIC_RENDER_OUTPUT=<dir>` it also writes
 /// the PNGs used as PR evidence.
 
-/// Only what the Start row, the live row and Finish read; the real provider needs the capture stack.
+/// The header pill's device states: [paired] null for no pendant at all; never connected here.
+class _FakeDevice extends ChangeNotifier implements DeviceProvider {
+  _FakeDevice({this.paired});
+  final BtDevice? paired;
+  @override
+  BtDevice? get connectedDevice => null;
+  @override
+  BtDevice? get pairedDevice => paired;
+  @override
+  bool isConnecting = false;
+  @override
+  int get displayBatteryLevel => -1;
+  @override
+  bool get isCharging => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Only what the sheet, the pill, the live row and Finish read; the real provider needs the capture stack.
 class _FakeCapture extends ChangeNotifier implements CaptureProvider {
   @override
   bool canStartPhoneMic = true;
+  bool _starting = false;
+  @override
+  bool get showPhoneMicStart => _starting || canStartPhoneMic;
+  @override
+  DateTime? liveCaptureStartedAt;
   @override
   String? liveCaptureSource;
   @override
@@ -92,10 +124,19 @@ class _FakeCapture extends ChangeNotifier implements CaptureProvider {
   @override
   Future<void> startPhoneMic() async {
     starts++;
-    final gate = startGate;
-    if (gate != null) await gate.future;
-    if (startError != null) throw startError!;
+    _starting = true;
     canStartPhoneMic = false;
+    notifyListeners();
+    final gate = startGate;
+    try {
+      if (gate != null) await gate.future;
+      if (startError != null) {
+        canStartPhoneMic = true;
+        throw startError!;
+      }
+    } finally {
+      _starting = false;
+    }
     liveCaptureSource = 'phone';
     recordingState = RecordingState.record;
     notifyListeners();
@@ -194,17 +235,42 @@ void main() {
     }
   }
 
-  /// Home's top rows, as Home stacks them: the Start row, else the one live row.
-  Future<void> pump(WidgetTester tester, _FakeCapture capture, {Widget? body}) async {
+  /// A bare test page; the Finish tests mount only a context.
+  Future<void> pump(WidgetTester tester, _FakeCapture capture, {required Widget body}) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(393, 240);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+    await tester.pumpWidget(ChangeNotifierProvider<CaptureProvider>.value(
+      value: capture,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: body),
+      ),
+    ));
+    await tester.pump();
+  }
+
+  /// Home's header as the app draws it (the device pill on the left), above the live row Home
+  /// shows while the phone records. [paired] null is a user with no pendant.
+  Future<void> pumpHeader(WidgetTester tester, _FakeCapture capture, {BtDevice? paired, double height = 520}) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    tester.view.physicalSize = Size(393, height);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    OmiColors.active = OmiColors.forBrightness(Brightness.dark);
     await tester.pumpWidget(RepaintBoundary(
       key: boundary,
-      child: ChangeNotifierProvider<CaptureProvider>.value(
-        value: capture,
+      child: MultiProvider(
+        providers: [
+          ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+          ChangeNotifierProvider<DeviceProvider>.value(value: _FakeDevice(paired: paired)),
+          ChangeNotifierProvider(create: (_) => HomeProvider()),
+        ],
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: _evidenceTheme(),
@@ -212,95 +278,201 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             backgroundColor: OmiColors.surface0,
-            body: SafeArea(
-              child: body ??
-                  ListenableBuilder(
-                    listenable: capture,
-                    builder: (context, _) => Column(children: [
-                      if (capture.liveCaptureSource == null)
-                        const HomePhoneMicStartRow()
-                      else
-                        const HomeLiveRowView(row: HomeLiveRow(HomeLiveKind.capture)),
-                    ]),
-                  ),
+            appBar: AppBar(
+              backgroundColor: OmiColors.surface0,
+              automaticallyImplyLeading: false,
+              // The test engine has no system font; the pill's unnamed family resolves to SF Pro here.
+              title: const DefaultTextStyle(
+                style: TextStyle(fontFamily: 'SF Pro Display'),
+                child: Align(alignment: Alignment.centerLeft, child: BatteryInfoWidget()),
+              ),
+            ),
+            body: ListenableBuilder(
+              listenable: capture,
+              builder: (context, _) => Column(children: [
+                if (capture.liveCaptureSource != null) const HomeLiveRowView(row: HomeLiveRow(HomeLiveKind.capture)),
+              ]),
             ),
           ),
         ),
       ),
     ));
     await tester.pump();
+    // Asset images decode off the fake clock: load the pendant glyph before any screenshot.
+    {
+      final glyph = AssetImage(
+          paired != null ? DeviceUtils.getDeviceImageFromBtDevice(paired) : Assets.images.logoTransparent.path);
+      await tester.runAsync(() => precacheImage(glyph, tester.element(find.byType(BatteryInfoWidget))));
+      await tester.pump();
+    }
   }
 
-  group('Home Start', () {
-    testWidgets('shows Record with Phone Mic and Start while the phone mic is free', (tester) async {
+  final omi = BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+  final pill = find.byType(BatteryInfoWidget);
+  final sheet = find.byKey(const Key('phone_mic_sheet'));
+  final record = find.byKey(const Key('phone_mic_sheet_start'));
+
+  Future<void> openSheet(WidgetTester tester) async {
+    await tester.tap(pill);
+    await tester.pumpAndSettle();
+  }
+
+  group('Start: the device pill\'s sheet', () {
+    tearDown(() => LiveRunningLength.now = () => DateTime.now());
+
+    testWidgets('a disconnected pendant\'s pill opens a sheet: Record with Phone Mic, Reconnect, Device Settings',
+        (tester) async {
       final capture = _FakeCapture();
-      await pump(tester, capture);
-      expect(find.byKey(const Key('home_phone_mic_start_row')), findsOneWidget);
-      expect(find.text('Record with Phone Mic'), findsOneWidget);
-      expect(find.text('Start'), findsOneWidget);
-      await shoot(tester, '001-mobile-ios-home-phone-mic-start');
+      await pumpHeader(tester, capture, paired: omi);
+      expect(find.text('Disconnected'), findsOneWidget);
+      // Home itself offers nothing: the pill is the one way in.
+      expect(find.text('Record with Phone Mic'), findsNothing);
+      await openSheet(tester);
+      expect(sheet, findsOneWidget);
+      expect(find.text('Device Not Connected'), findsOneWidget);
+      expect(find.text('Omi · Disconnected'), findsOneWidget);
+      expect(record, findsOneWidget);
+      expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsOneWidget);
+      expect(find.byKey(const Key('phone_mic_sheet_settings')), findsOneWidget);
+      expect(find.byKey(const Key('phone_mic_sheet_connect')), findsNothing);
+      await shoot(tester, '001-mobile-ios-disconnected-pill-phone-mic-sheet');
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('the Start row offers a single screen-reader action that starts the mic', (tester) async {
+    testWidgets('while the pendant reconnects the sheet drops Reconnect', (tester) async {
       final capture = _FakeCapture();
-      await pump(tester, capture);
-      final button = find.semantics.byLabel('Start, Record with Phone Mic');
-      expect(button, findsOneWidget);
-      tester.semantics.tap(button);
+      await pumpHeader(tester, capture, paired: omi);
+      (tester.element(pill).read<DeviceProvider>() as _FakeDevice)
+        ..isConnecting = true
+        ..notifyListeners();
       await tester.pump();
-      expect(capture.starts, 1);
+      await openSheet(tester);
+      expect(find.text('Omi · Connecting…'), findsOneWidget);
+      expect(record, findsOneWidget);
+      expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsNothing);
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('draws nothing while another owner holds capture', (tester) async {
+    testWidgets('with no pendant at all, Connect opens the same sheet with Connect Device', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture);
+      expect(find.text('Connect'), findsOneWidget);
+      await openSheet(tester);
+      expect(record, findsOneWidget);
+      expect(find.text("Record and transcribe with this phone's microphone"), findsOneWidget);
+      expect(find.byKey(const Key('phone_mic_sheet_connect')), findsOneWidget);
+      expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsNothing);
+      expect(find.byKey(const Key('phone_mic_sheet_settings')), findsNothing);
+      await shoot(tester, '002-mobile-ios-no-device-pill-phone-mic-sheet');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the sheet is offered only while the capture layer says the phone may start', (tester) async {
       final capture = _FakeCapture()..canStartPhoneMic = false;
-      await pump(tester, capture, body: const Column(children: [HomePhoneMicStartRow()]));
-      expect(find.byKey(const Key('home_phone_mic_start_row')), findsNothing);
+      late BuildContext ctx;
+      await pump(tester, capture, body: Builder(builder: (context) {
+        ctx = context;
+        return const SizedBox.shrink();
+      }));
+      // Kill switch, call or another owner: the pill goes to the device page as it always did.
+      expect(phoneMicSheetAvailable(ctx), isFalse);
+      capture
+        ..canStartPhoneMic = true
+        ..notifyListeners();
+      expect(phoneMicSheetAvailable(ctx), isTrue);
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('Start starts the phone mic once, shows its wait, then the live row replaces it', (tester) async {
-      final capture = _FakeCapture()..startGate = Completer<void>();
-      await pump(tester, capture);
-      await tester.tap(find.byKey(const Key('home_phone_mic_start')));
+    testWidgets('Record starts once, closes the sheet, and the pill becomes Phone with its running length',
+        (tester) async {
+      final start = DateTime(2026, 12, 3, 9, 41);
+      LiveRunningLength.now = () => start.add(const Duration(seconds: 42));
+      final capture = _FakeCapture()
+        ..startGate = Completer<void>()
+        ..liveCaptureStartedAt = start;
+      await pumpHeader(tester, capture, paired: omi);
+      await openSheet(tester);
+      await tester.tap(record);
       await tester.pump();
-      // A second tap while starting does nothing.
-      await tester.tap(find.byKey(const Key('home_phone_mic_start_row')), warnIfMissed: false);
+      // A second tap while starting does nothing; the button shows its wait.
+      await tester.tap(record, warnIfMissed: false);
       await tester.pump();
       expect(capture.starts, 1);
-      expect(find.byType(OmiSpinner), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 300));
-      await shoot(tester, '002-mobile-ios-home-phone-mic-starting');
+      expect(sheet, findsOneWidget);
 
       capture.startGate!.complete();
+      // The live row breathes, so nothing settles: wait out the sheet's close instead.
       await tester.pump();
-      await tester.pump();
-      expect(find.byKey(const Key('home_phone_mic_start_row')), findsNothing);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(sheet, findsNothing);
+      expect(find.byKey(const Key('phone_mic_recording_pill')), findsOneWidget);
+      expect(find.text('Disconnected'), findsNothing);
+      expect(find.text('Phone'), findsWidgets);
+      expect(find.text('0:42'), findsOneWidget);
+      expect(find.semantics.byLabel('Listening, Phone'), findsOneWidget);
       expect(find.byKey(const Key('home_live_row')), findsOneWidget);
-      // The phone mic has no pendant link to verify: it reads Listening, not Connecting.
-      expect(find.text('Listening'), findsWidgets);
-      await shoot(tester, '003-mobile-ios-home-phone-mic-live-row');
+      // Evidence: just the header and the live row under it.
+      tester.view.physicalSize = const Size(393, 200);
+      await tester.pump();
+      await shoot(tester, '003-mobile-ios-phone-mic-recording-pill');
+
+      // Paused: the same pill, its dot grey.
+      capture
+        ..isPaused = true
+        ..notifyListeners();
+      await tester.pump();
+      final dot = tester.widget<Icon>(
+          find.descendant(of: find.byKey(const Key('phone_mic_recording_pill')), matching: find.byType(Icon)));
+      expect(dot.color, OmiColors.textTertiary);
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('a Start that fails says so with Retry and keeps the row', (tester) async {
-      final capture = _FakeCapture()..startError = StateError('mic denied');
-      await pump(tester, capture);
-      await tester.tap(find.byKey(const Key('home_phone_mic_start')));
+    testWidgets('the sheet withdraws Record when the capture layer withdraws the phone', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture, paired: omi);
+      await openSheet(tester);
+      expect(record, findsOneWidget);
+      capture
+        ..canStartPhoneMic = false
+        ..notifyListeners();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      expect(record, findsNothing);
+      expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a Start that fails closes the sheet and says so with Try Again, which starts again', (tester) async {
+      final capture = _FakeCapture()..startError = StateError('mic failed');
+      await pumpHeader(tester, capture, paired: omi);
+      await openSheet(tester);
+      await tester.tap(record);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
       expect(find.textContaining('Something went wrong'), findsOneWidget);
       expect(find.text('Try Again'), findsOneWidget);
-      expect(find.byKey(const Key('home_phone_mic_start_row')), findsOneWidget);
-      await shoot(tester, '004-mobile-ios-home-phone-mic-start-failed');
+      await shoot(tester, '004-mobile-ios-phone-mic-start-failed');
 
       capture.startError = null;
       await tester.tap(find.text('Try Again'));
       await tester.pump();
       await tester.pump();
       expect(capture.starts, 2);
-      expect(find.byKey(const Key('home_live_row')), findsOneWidget);
+      expect(find.byKey(const Key('phone_mic_recording_pill')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a denied microphone says so with Open Settings, not Try Again', (tester) async {
+      final capture = _FakeCapture()..startError = const MicrophonePermissionDenied();
+      await pumpHeader(tester, capture, paired: omi);
+      await openSheet(tester);
+      await tester.tap(record);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(find.text('Allow the microphone to record.'), findsOneWidget);
+      expect(find.text('Open Settings'), findsOneWidget);
+      expect(find.text('Try Again'), findsNothing);
+      await shoot(tester, '005-mobile-ios-phone-mic-permission-denied');
       await tester.pump(const Duration(seconds: 10));
       debugDefaultTargetPlatformOverride = null;
     });
@@ -375,20 +547,5 @@ void main() {
       expect(failed.finishes, 1);
       expect(failed.starts, 0);
     });
-  });
-
-  testWidgets('a denied microphone says so with Open Settings, not Try Again', (tester) async {
-    final capture = _FakeCapture()..startError = const MicrophonePermissionDenied();
-    await pump(tester, capture);
-    await tester.tap(find.byKey(const Key('home_phone_mic_start')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Allow the microphone to record.'), findsOneWidget);
-    expect(find.text('Open Settings'), findsOneWidget);
-    expect(find.text('Try Again'), findsNothing);
-    expect(find.byKey(const Key('home_phone_mic_start_row')), findsOneWidget);
-    await shoot(tester, '005-mobile-ios-home-phone-mic-permission-denied');
-    await tester.pump(const Duration(seconds: 10));
-    debugDefaultTargetPlatformOverride = null;
   });
 }

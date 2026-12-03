@@ -813,16 +813,16 @@ void main() {
     VisibilityDetectorController.instance.updateInterval = const Duration(milliseconds: 500);
   });
 
-  testWidgets('a stale server row leaves Start available and the local microphone can still Finish', (tester) async {
+  // The phone's Start is the device pill's sheet, gated only by the capture layer, so a stale server
+  // row cannot hide it; Home's list just has to hand the live slot to the local microphone.
+  testWidgets('a stale server row gives way to the local microphone, which can still Finish', (tester) async {
     final home = await _pumpHome(tester, v3: true, prepare: (h) => h.capture.streaming = false);
     expect(find.byKey(const Key('conversation_tile_live')), findsOneWidget);
-    expect(find.byKey(const Key('home_phone_mic_start')), findsOneWidget);
     home.capture
       ..source = 'phone'
       ..streaming = true
       ..ping();
     await tester.pump();
-    expect(find.byKey(const Key('home_phone_mic_start')), findsNothing);
     expect(_placeholder, findsOneWidget);
     expect(find.byKey(const Key('conversation_tile_live')), findsNothing);
     await _dispose(tester, home);

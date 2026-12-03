@@ -2,37 +2,37 @@
   "version": 1,
   "images": [
     {
-      "file": "001-mobile-ios-home-phone-mic-start.png",
+      "file": "001-mobile-ios-disconnected-pill-phone-mic-sheet.png",
       "platform": "mobile-ios",
-      "description": "Home's Record with Phone Mic row with Start, shown while nothing else captures",
+      "description": "Tapping the Disconnected device pill opens Device Not Connected: Record with Phone Mic (primary), Reconnect, Device Settings. Home itself has no phone-mic card",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "002-mobile-ios-home-phone-mic-starting.png",
+      "file": "002-mobile-ios-no-device-pill-phone-mic-sheet.png",
       "platform": "mobile-ios",
-      "description": "Start busy on itself while the phone mic starts; a second tap is ignored",
+      "description": "With no pendant paired, the Connect pill opens the same sheet with Record with Phone Mic and Connect Device",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "003-mobile-ios-home-phone-mic-live-row.png",
+      "file": "003-mobile-ios-phone-mic-recording-pill.png",
       "platform": "mobile-ios",
-      "description": "The one live Home row replaces Start once the phone mic listens; it opens the Listening page whose Finish is the phone's one stop",
+      "description": "Recording: the header pill becomes a red dot, Phone and a running clock (0:42); it opens the Listening page whose Finish is the one stop. Home's live row shows Listening",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "004-mobile-ios-home-phone-mic-start-failed.png",
+      "file": "004-mobile-ios-phone-mic-start-failed.png",
       "platform": "mobile-ios",
-      "description": "A Start that fails says so with Try Again and keeps the Start row",
+      "description": "A Start that fails closes the sheet and says Something went wrong with Try Again",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "005-mobile-ios-home-phone-mic-permission-denied.png",
+      "file": "005-mobile-ios-phone-mic-permission-denied.png",
       "platform": "mobile-ios",
-      "description": "A denied microphone says Allow the microphone to record, with Open Settings; Start stays",
+      "description": "A denied microphone says Allow the microphone to record, with Open Settings",
       "captured_by": "agent",
       "source": "visual-audit"
     },
