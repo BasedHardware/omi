@@ -308,7 +308,8 @@ def _read_pack(
     generation = download_kwargs.get('if_generation_match')
     regional = canonical_regional_bucket()
     if raw_live_regional_bucket() or (regional and bucket.name == regional):
-        timeout = download_kwargs.get('timeout', 10)
+        timeout = download_kwargs.get('timeout')
+        timeout = 10 if timeout is None else timeout
         deadline = time.monotonic() + timeout
         receipt = receipt_for_path(uid, path, timeout=timeout)
         if receipt is not None:
