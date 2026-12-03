@@ -218,6 +218,36 @@ class AppLocalizationsSr extends AppLocalizations {
   String get tapSyncToStart => 'Додирни Синхронизуј да почнеш';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Привесак није повезан. Повежи се да синхронизуеш.';
 
   @override
@@ -9154,8 +9184,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронизација је накратко паузирана — наставиће се аутоматски';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi сервери су заузети — ваши снимци ће се синхронизовати чим се ослободи капацитет';
+  String get syncCardBackendBusy => 'Отпремање је засад паузирано';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ваш звук је сачуван на овом телефону.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Није могуће одредити тренутну верзију фирмвера';
@@ -13359,7 +13391,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудио датотеке';
 
   @override
-  String get syncDetailsServerJobs => 'Послови на серверу (готово / укупно)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Отпремљене датотеке које чекају резултате';
 
   @override
   String get syncDetailsCopy => 'Копирај детаље за подршку';
@@ -15677,6 +15709,25 @@ class AppLocalizationsSr extends AppLocalizations {
       'Неки снимци се још увек налазе на вашем уређају. Сачекајте да заврше синхронизовање са телефоном, а затим покрените ажурирање.';
 
   @override
+  String get deleteFromServerTitle => 'Обрисати свуда?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Овај снимак је отпремљен, али још није транскрибован. Брисањем се трајно брише и копија на Omi серверима, па никада неће бити транскрибован. Ово се не може опозвати.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed =>
+      'Већ је транскрибован. Обришите његов разговор да бисте га уклонили.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Обрада овог снимка ће се наставити. Разговор можеш да избришеш кад се појави.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Брисањем овде уклањаш копију са телефона. Разговори из већ транскрибованих снимака остају.';
+
+  @override
   String get batteryRestartToRefresh => 'Поново покрените Omi да освежите податке';
 
   @override
@@ -16568,4 +16619,18 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Ставите Omi на пуњач за ажурирање. Очитавање батерије можда је застарело.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Још увек се повезује · држите га уз телефон';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Додирните да покушате поново';
+
+  @override
+  String get pairingStopConnecting => 'Зауставите повезивање';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Нису у близини ($count)';
+  }
 }

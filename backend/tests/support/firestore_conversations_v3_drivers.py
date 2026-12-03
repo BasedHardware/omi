@@ -391,6 +391,12 @@ def entries():
         DriverEntry(
             'database.conversations_v3_manual_cuts.recent_with_words', base={'uid': SHAPE_UID, 'since': FROZEN_NOW}
         ),
+        # The End request that ended a conversation (every account, measurement only): one single-field
+        # range read on the arrival, one row.
+        DriverEntry(
+            'database.conversations_v3_end_requests.first_between',
+            base={'uid': SHAPE_UID, 'low': FROZEN_NOW, 'high': FROZEN_LATER},
+        ),
         DriverEntry(
             'utils.conversations.v3.service.has_pending',
             base={'uid': SHAPE_UID},
