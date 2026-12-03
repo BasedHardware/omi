@@ -95,6 +95,19 @@ def newest_stretch(units: Sequence[Mapping[str, Any]], now: float) -> Optional[t
     return None
 
 
+def arrived_at(units: Sequence[Mapping[str, Any]], stretch: tuple[float, float]) -> float:
+    """Epoch seconds the newest waiting unit of the stretch was queued, never before the audio ended."""
+    start, end = stretch
+    queued = [
+        at
+        for unit in units
+        if _waiting(unit)
+        and start <= (_number(unit.get('capture_at')) or 0.0) <= end
+        and (at := _number(unit.get('enqueued_at'))) is not None
+    ]
+    return max([end, *queued])
+
+
 def _aware(value: Any) -> Optional[datetime]:
     if not isinstance(value, datetime):
         return None
@@ -120,8 +133,11 @@ def represented(stretch: tuple[float, float], windows: Sequence[Mapping[str, Any
     return False
 
 
-def row(uid: str, stretch: tuple[float, float]) -> dict[str, Any]:
-    start, end = (datetime.fromtimestamp(value, timezone.utc) for value in stretch)
+def row(uid: str, stretch: tuple[float, float], arrived: Optional[float] = None) -> dict[str, Any]:
+    """The app counts a step's deadline from ``finished_at`` and past it reads "Taking longer than usual".
+    Audio that reached the server long after it was recorded has only now begun to wait, so the row ends
+    when it arrived."""
+    start, end = (datetime.fromtimestamp(value, timezone.utc) for value in (stretch[0], arrived or stretch[1]))
     return {
         'id': card_id(uid),
         'v3_derived': True,
@@ -193,7 +209,8 @@ def card(
     """
     now = now or datetime.now(timezone.utc)
     try:
-        stretch = newest_stretch(read_units(uid, now), now.timestamp())
+        units = read_units(uid, now)
+        stretch = newest_stretch(units, now.timestamp())
         if stretch is None:
             return None
         # The owner's conversations are read only once there is a stretch to place.
@@ -210,7 +227,7 @@ def card(
         )
         logger.warning('event=pending_audio_card outcome=read_failed type=%s', type(error).__name__)
         return None
-    return row(uid, stretch)
+    return row(uid, stretch, arrived_at(units, stretch))
 
 
 def serves(uid: str, platform: Optional[str]) -> bool:

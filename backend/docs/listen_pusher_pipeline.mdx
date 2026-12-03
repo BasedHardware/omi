@@ -110,6 +110,9 @@ and not transcribed yet: batch units without a result, captured in the last 2 ho
 in one stretch whose last unit ended 120 s ago, from the moment it is queued. The row is left out
 when one of the account's conversations covers that time or an open one's last speech is within 5 minutes
 of it, and `GET /v1/conversations/{id}` answers it for its id from the same decision.
+The row's `finished_at` is when that audio was queued if that is later than its recorded end: the app
+counts its "Taking longer than usual" deadline from `finished_at`, and audio that arrived late has only
+then begun to wait.
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 
