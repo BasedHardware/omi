@@ -9,6 +9,13 @@ class AppLocalizationsSv extends AppLocalizations {
   AppLocalizationsSv([String locale = 'sv']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Dela rapporter om inspelningarnas tillförlitlighet';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Dela ungefär var tolfte timme de exakta inspelningstiderna för varje segment, status för uppladdning och bekräftelse samt enhetens hälsa med Omi-supporten. Rapporterna kopplas till ditt konto, sparas i 30 dagar och innehåller varken ljud eller samtalstext. En rapport skickas även när du öppnar den här skärmen, högst en gång per minut.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sessionen har gått ut — logga in igen.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Tryck på Synkronisera för att starta';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Hängsmycket är inte anslutet. Anslut för att synkronisera.';
@@ -9152,8 +9189,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkroniseringen har pausats kort — den återupptas automatiskt';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omis servrar är hårt belastade — dina inspelningar synkroniseras så snart kapacitet frigörs';
+  String get syncCardBackendBusy => 'Uppladdningar pausade tills vidare';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ditt ljud är sparat på den här telefonen.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Det gick inte att fastställa aktuell firmwareversion';
@@ -13358,7 +13397,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Ljudfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobb (klara / totalt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uppladdade filer som väntar på resultat';
 
   @override
   String get syncDetailsCopy => 'Kopiera information för support';
@@ -15681,6 +15720,24 @@ class AppLocalizationsSv extends AppLocalizations {
       'Vissa inspelningar finns fortfarande på din enhet. Låt dem slutföra synkroniseringen till telefonen och starta sedan uppdateringen.';
 
   @override
+  String get deleteFromServerTitle => 'Radera överallt?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Den här inspelningen är uppladdad men har inte transkriberats än. Om du raderar den tas även kopian på Omis servrar bort permanent, så den transkriberas aldrig. Detta kan inte ångras.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Redan transkriberad. Radera dess konversation för att ta bort den.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Inspelningen kommer fortfarande att bearbetas. Du kan radera konversationen när den visas.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Om du raderar här tas kopian bort från telefonen. Konversationer från inspelningar som redan har transkriberats finns kvar.';
+
+  @override
   String get batteryRestartToRefresh => 'Starta om Omi för att uppdatera';
 
   @override
@@ -16564,4 +16621,22 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Byt';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Ansluter fortfarande · håll den nära din telefon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tryck för att försöka igen';
+
+  @override
+  String get pairingStopConnecting => 'Avbryt anslutningen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Inte i närheten ($count)';
+  }
 }

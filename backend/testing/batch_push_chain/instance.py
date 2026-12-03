@@ -27,6 +27,7 @@ Usage: python -m testing.batch_push_chain.instance <config.json>   (or forked by
 """
 
 import asyncio
+from contextvars import ContextVar
 import json
 import logging
 import os
@@ -112,9 +113,35 @@ def _fail_first_close(config: dict, projector) -> dict:
     Once per upload, not per process: the first caller creates a marker in the world's directory
     (shared by its instances; ``stack.world`` clears it at the start of a run), so a second instance,
     or the same one again, runs the real step. Old stock is left alone."""
+    faults = config.get('faults') or {}
+    counts = {'first_failures': {}, 'closed_by': {}}
+    if not _fault(config, 'fail_first_close'):
+        return counts
+
     real = projector.complete_content
-    marks = Path(str((config.get('faults') or {}).get('fail_first_close'))).parent / 'fail_first_close.d'
-    counts = {'failed': 0}
+    marks = Path(faults['fail_first_close']).parent / 'fail_first_close.d'
+    attempt_source = ContextVar('first_close_attempt_source', default='inline')
+    run_attempt = ProjectionFollowups.run_attempt
+    schedule = ProjectionFollowups.schedule
+    discovery_unit = faults.get('discover_first_close')
+
+    async def record_attempt(self, segment, *, track_backoff, source=None):
+        label = source or ('discovered' if track_backoff else 'targeted')
+        token = attempt_source.set(label)
+        try:
+            return await run_attempt(self, segment, track_backoff=track_backoff, source=source)
+        finally:
+            attempt_source.reset(token)
+
+    async def omit_one_hint(self, priority=(), *, tail=(), discover=True):
+        # Losing these in-process hints leaves the real discovery read to find
+        # the persisted receipt. The real retry timer is untouched.
+        priority = tuple(segment for segment in priority if segment != discovery_unit)
+        tail = tuple(segment for segment in tail if segment != discovery_unit)
+        return await schedule(self, priority, tail=tail, discover=discover)
+
+    ProjectionFollowups.run_attempt = record_attempt
+    ProjectionFollowups.schedule = omit_one_hint
 
     def complete_content(segment_id, binding, **options):
         if segment_id.startswith('u-') and _fault(config, 'fail_first_close'):
@@ -124,9 +151,12 @@ def _fail_first_close(config: dict, projector) -> dict:
             except FileExistsError:
                 pass
             else:
-                counts['failed'] += 1
+                counts['first_failures'][segment_id] = {'source': attempt_source.get(), 'at': time.time()}
                 raise ServiceUnavailable('injected: closing step')
-        return real(segment_id, binding, **options)
+        result = real(segment_id, binding, **options)
+        if result is not None and segment_id.startswith('u-'):
+            counts['closed_by'].setdefault(segment_id, attempt_source.get())
+        return result
 
     projector.complete_content = complete_content
     return counts
@@ -177,7 +207,9 @@ def state(service, projector, passes: dict, newest: dict, held: dict, closings: 
         'followups_stalled': len(held),
         # A waiting row has an entry and, while it waits, a timer: count the rows once.
         'closing_retries': 0 if retries is None else len(set(retries.rows) | set(retries.timers)),
-        'closings_failed': closings['failed'],
+        'closings_failed': len(closings['first_failures']),
+        'first_close_failures': dict(closings['first_failures']),
+        'closed_by': dict(closings['closed_by']),
         'drain_requests': len(projector.drain_requests),
         'draining': len(projector.draining),
         'newest_read_failures': newest['failed'],

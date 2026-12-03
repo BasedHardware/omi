@@ -40,8 +40,6 @@ DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 SHA_RE = re.compile(r"^[a-f0-9]{40}$")
 RECEIPT_SCHEMA_VERSION = 1
 QUALIFICATION_SCHEMA_VERSION = 2
-# Helm preserves these operator-owned entries in the shared production Deployment.
-PROD_PUSHER_OPERATOR_ENV = frozenset({"AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED", "NOTES_SHORT_CLIP_FLOOR"})
 
 
 class ReceiptError(ValueError):
@@ -243,6 +241,37 @@ def pod_template_semantic_projection(template: dict[str, Any]) -> dict[str, Any]
         "container": projected_container,
         "pod": pod,
     }
+
+
+def pod_template_semantic_difference(expected: dict[str, Any], live: dict[str, Any]) -> str:
+    """Name the differing projection fields without printing any value.
+
+    The receipt log is public, so this names env variables and field paths only.
+    A live-only env name usually means an out-of-band ``kubectl set env`` or
+    patch that Helm's three-way merge preserves because no release manifest owns it.
+    """
+
+    def env_by_name(projection: dict[str, Any]) -> dict[str, Any]:
+        return {str(item.get("name", "")): item for item in projection.get("container", {}).get("env", [])}
+
+    expected_env, live_env = env_by_name(expected), env_by_name(live)
+    parts = []
+    for label, names in (
+        ("live-only env", sorted(set(live_env) - set(expected_env))),
+        ("rendered-only env", sorted(set(expected_env) - set(live_env))),
+        (
+            "differing env",
+            sorted(name for name in set(expected_env) & set(live_env) if expected_env[name] != live_env[name]),
+        ),
+    ):
+        if names:
+            parts.append(f"{label}: {', '.join(names)}")
+    for scope in ("container", "pod"):
+        left, right = expected.get(scope, {}), live.get(scope, {})
+        fields = sorted(key for key in set(left) | set(right) if key != "env" and left.get(key) != right.get(key))
+        if fields:
+            parts.append(f"differing {scope} fields: {', '.join(fields)}")
+    return "; ".join(parts) or "no named difference"
 
 
 def _normalize_resource_quantity(resource_name: str, raw: Any) -> str:
@@ -452,23 +481,16 @@ def record_live_receipt(
     ]
     if len(expected_deployments) != 1:
         raise ReceiptError("rendered Pusher chart must contain exactly one expected Deployment")
-    expected_template = pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
-    live_template = pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
-    if environment == "prod" and release == "prod-omi-pusher" and not isolated_canary and not derived_from_live:
-        # If the chart adopts either entry, its value becomes part of the receipt.
-        chart_env = {entry.get("name") for entry in expected_template["container"]["env"]}
-        operator_env = PROD_PUSHER_OPERATOR_ENV - chart_env
-        live_env = live_template["container"]["env"]
-        live_template["container"]["env"] = [entry for entry in live_env if entry.get("name") not in operator_env]
-        retained = sorted({entry.get("name") for entry in live_env} & operator_env)
-        if retained:
-            print(
-                f"Shared production Pusher receipt excludes operator-owned env: {', '.join(retained)}", file=sys.stderr
-            )
-    expected_template_sha = _canonical_sha256(expected_template)
-    live_template_sha = _canonical_sha256(live_template)
+    expected_projection = pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
+    live_projection = pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
+    expected_template_sha = _canonical_sha256(expected_projection)
+    live_template_sha = _canonical_sha256(live_projection)
     if live_template_sha != expected_template_sha:
-        raise ReceiptError("live Pusher PodTemplate semantics do not match the rendered candidate")
+        raise ReceiptError(
+            "live Pusher PodTemplate semantics do not match the rendered candidate ("
+            + pod_template_semantic_difference(expected_projection, live_projection)
+            + ")"
+        )
     return {
         "schema_version": RECEIPT_SCHEMA_VERSION,
         "environment": "development" if environment == "dev" else "prod",

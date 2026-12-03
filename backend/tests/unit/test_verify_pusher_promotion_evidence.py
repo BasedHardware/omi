@@ -1134,65 +1134,6 @@ def test_live_receipt_projection_drops_helm_empty_string_env_value(
     )
 
 
-@pytest.mark.parametrize(
-    ("environment", "isolated", "chart_owns_override", "unexpected_env", "matches"),
-    [
-        ("prod", False, False, False, True),
-        ("prod", False, True, False, False),
-        ("prod", False, False, True, False),
-        ("prod", True, False, False, False),
-        ("dev", False, False, False, False),
-    ],
-)
-def test_record_live_receipt_only_excludes_known_operator_env_on_shared_prod(
-    receipt_builder, monkeypatch, environment, isolated, chart_owns_override, unexpected_env, matches
-):
-    release = f"{environment}-omi-pusher"
-    if isolated:
-        release += "-canary"
-    config = f"{environment}-omi-backend-config"
-
-    def deployment(env):
-        return {
-            "kind": "Deployment",
-            "metadata": {"name": release},
-            "spec": {"template": {"spec": {"containers": [{"name": "pusher", "env": env}]}}},
-        }
-
-    chart_env = [{"name": "MEMORY_ENABLED", "value": "on"}]
-    operator_env = [
-        {"name": "AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED", "value": "false"},
-        {"name": "NOTES_SHORT_CLIP_FLOOR", "value": "true"},
-    ]
-    live_env = chart_env + operator_env
-    if chart_owns_override:
-        chart_env = chart_env + [{"name": "AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED", "value": "true"}]
-    if unexpected_env:
-        live_env.append({"name": "UNEXPECTED_ENV", "value": "on"})
-
-    record = receipt_builder.record_live_receipt
-    reads = iter((deployment(live_env), {}, {"metadata": {"name": config}, "data": {}}))
-    monkeypatch.setitem(record.__globals__, "_run_json", lambda command: next(reads))
-    monkeypatch.setitem(record.__globals__, "validate_live_identity", lambda *args, **kwargs: {})
-    monkeypatch.setitem(record.__globals__, "rendered_chart_documents", lambda *args, **kwargs: [deployment(chart_env)])
-    args = dict(
-        environment=environment,
-        namespace=f"{environment}-omi-backend",
-        repository=REPOSITORY,
-        digest=DIGEST,
-        source_sha=SOURCE_SHA,
-        run_id=RUN_ID,
-        release_name=release,
-        isolated_canary=isolated,
-    )
-    if matches:
-        receipt = record(**args)
-        assert receipt["live_pod_template_sha256"] == receipt["expected_pod_template_sha256"]
-    else:
-        with pytest.raises(receipt_builder.ReceiptError, match="PodTemplate semantics do not match"):
-            record(**args)
-
-
 def test_live_receipt_treats_helm_null_secret_ref_and_empty_pod_security_as_absent(
     receipt_builder: SimpleNamespace,
 ) -> None:
@@ -1272,6 +1213,37 @@ def test_live_receipt_treats_downward_api_defaults_as_absent(receipt_builder: Si
     assert receipt_builder.pod_template_semantic_projection(rendered) != (
         receipt_builder.pod_template_semantic_projection(moved)
     )
+
+
+def test_live_receipt_names_out_of_band_env_without_values(receipt_builder: SimpleNamespace) -> None:
+    # Run 47001650092: kubectl set env / patch left two entries Helm never owned.
+    def template(extra_env: list[dict]) -> dict:
+        env = [{"name": "MEMORY_ENABLED", "value": "on"}, {"name": "SHARED", "value": "a"}, *extra_env]
+        return {"spec": {"containers": [{"name": "pusher", "image": f"repo@{DIGEST}", "env": env}]}}
+
+    rendered = receipt_builder.pod_template_semantic_projection(template([]))
+    live = receipt_builder.pod_template_semantic_projection(
+        template(
+            [
+                {"name": "AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED", "value": "false"},
+                {"name": "NOTES_SHORT_CLIP_FLOOR", "value": "true"},
+            ]
+        )
+    )
+    assert rendered != live
+    difference = receipt_builder.pod_template_semantic_difference(rendered, live)
+    assert difference == "live-only env: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, NOTES_SHORT_CLIP_FLOOR"
+    assert "false" not in difference
+
+    shared = next(item for item in live["container"]["env"] if item["name"] == "SHARED")
+    shared["value"] = "secret-ish"
+    live["container"]["image"] = "repo@other"
+    difference = receipt_builder.pod_template_semantic_difference(live, rendered)
+    assert difference == (
+        "rendered-only env: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, NOTES_SHORT_CLIP_FLOOR; "
+        "differing env: SHARED; differing container fields: image"
+    )
+    assert "secret-ish" not in difference
 
 
 def test_isolated_canary_render_uses_one_proposed_config_map_for_every_reference(

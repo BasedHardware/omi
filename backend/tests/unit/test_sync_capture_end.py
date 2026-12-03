@@ -549,3 +549,25 @@ def test_a_held_units_stamp_is_proof_with_no_ledger_read(monkeypatch):
     )
     monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
     assert store.proven('u', conversation) is False
+
+
+def test_admission_measurement_keeps_journal_seal_distinct_from_legacy_clock():
+    trace = 'sealed=100;gate=none'
+    measure = capture_end.admission_measurement
+    assert measure('batch_journal:fresh', 500, trace, arrived_at=600, fresh_lane=True) == (
+        'batch_journal',
+        'fresh',
+        0.5,
+    )
+    assert measure('batch_journal:fresh', 500, trace, arrived_at=600, fresh_lane=False) == (
+        'batch_journal',
+        'recovery',
+        0.5,
+    )
+    assert measure('batch_journal:fresh', None, trace, arrived_at=600, fresh_lane=True) is None
+    assert measure('device_storage:recovery', None, trace, arrived_at=600, fresh_lane=False) == (
+        'device_storage',
+        'recovery',
+        500,
+    )
+    assert measure('device_storage:fresh', None, trace, arrived_at=600, fresh_lane=True) is None
