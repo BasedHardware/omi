@@ -66,6 +66,61 @@ void main() {
     expect(wals.map((wal) => wal.recordingSessionId).toSet(), hasLength(2));
   });
 
+  test('offline Start and an explicit Resume keep the same recording and source', () async {
+    final directory = await Directory.systemTemp.createTemp('mic-offline-');
+    final inputs = <_Input>[];
+    final world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initiallyConnected: false,
+      initialPrefs: {'uid': 'owner'},
+      microphoneInput: () {
+        final input = _Input();
+        inputs.add(input);
+        return input;
+      },
+    );
+    addTearDown(() async {
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+    await world.controller.startPhoneMic();
+    final recording = world.controller.activeRecordingId;
+    expect(world.sockets, isEmpty);
+    inputs.single.frame(0);
+    await world.controller.pauseCapture();
+    expect(inputs.single.stopped, isTrue);
+    world.setConnected(true);
+    await world.settle();
+    await world.controller.resumeCapture();
+    expect(inputs, hasLength(2));
+    expect(world.controller.activeRecordingId, recording);
+    expect(world.sockets.last.source, 'phone');
+    inputs.first.frame(160);
+    inputs.last.frame(0);
+    await world.controller.stopPhoneMic();
+    final rows = await WalFileManager.loadIndexedWals();
+    expect(rows.map((w) => w.recordingSessionId).toSet(), {recording});
+    expect(rows.fold<int>(0, (n, w) => n + w.totalFrames), 2);
+  });
+
+  test('the persisted operator kill refuses an offline Start before opening the input', () async {
+    final directory = await Directory.systemTemp.createTemp('mic-kill-');
+    final world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initiallyConnected: false,
+      initialPrefs: {'uid': 'owner', 'mobile-phone-mic-disabled': true},
+      microphoneInput: () => throw StateError('unexpected microphone open'),
+    );
+    addTearDown(() async {
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+    expect(world.controller.canStartPhoneMic, isFalse);
+    await expectLater(world.controller.startPhoneMic(), throwsStateError);
+    expect(world.sockets, isEmpty);
+    expect(world.controller.liveCaptureSource, isNull);
+  });
+
   test('failed Stop leaves only the durable prefix after process death and fences the old input', () async {
     final directory = await Directory.systemTemp.createTemp('mic-prefix-');
     final inputs = <_Input>[];

@@ -3165,17 +3165,16 @@ CaptureTransition _reduceKeepAlive(CaptureCoordinatorState state, KeepAliveTick 
     if (env.systemAudioRecording) return CaptureTransition(state, const [RunStage(ReconnectSystemAudioStage())]);
     if (env.micCapturing) return CaptureTransition(state, const [RunStage(ReconnectPhoneStage())]);
   }
-  if (!env.deviceServiceReady || env.transcriptReady || !env.signedIn()) {
-    return CaptureTransition(state, const []);
+  if (env.transcriptReady || !env.signedIn()) return CaptureTransition(state, const []);
+  if (env.micCapturing && state.phoneOwns) {
+    return CaptureTransition(state, const [RunStage(ReconnectPhoneStage())]);
   }
+  if (!env.deviceServiceReady) return CaptureTransition(state, const []);
   if (state.phase == CapturePhase.pendantLive && env.deviceRecording && !env.paused) {
     return CaptureTransition(state, const [RunStage(ReconnectDeviceStage())]);
   }
   if (env.systemAudioRecording) {
     return CaptureTransition(state, const [RunStage(ReconnectSystemAudioStage())]);
-  }
-  if (env.micCapturing && state.phoneOwns) {
-    return CaptureTransition(state, const [RunStage(ReconnectPhoneStage())]);
   }
   return CaptureTransition(state, const []);
 }
