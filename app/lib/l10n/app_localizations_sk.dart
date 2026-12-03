@@ -9170,7 +9170,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronizácia je na chvíľu pozastavená — automaticky sa obnoví';
 
   @override
-  String get syncCardBackendBusy => 'Nahrávanie je zatiaľ pozastavené';
+  String get syncCardBackendBusy => 'Odosielanie je zatiaľ pozastavené';
 
   @override
   String get syncCardPausedOnPhone => 'Váš zvuk je uložený v tomto telefóne.';

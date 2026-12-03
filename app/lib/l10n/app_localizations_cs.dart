@@ -9179,7 +9179,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronizace je krátce pozastavena — automaticky se obnoví';
 
   @override
-  String get syncCardBackendBusy => 'Nahrávání je zatím pozastaveno';
+  String get syncCardBackendBusy => 'Odesílání je zatím pozastaveno';
 
   @override
   String get syncCardPausedOnPhone => 'Váš zvuk je uložený v tomto telefonu.';

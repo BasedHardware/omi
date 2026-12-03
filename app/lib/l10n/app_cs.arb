@@ -2937,7 +2937,7 @@
     "syncProcessingBackgroundHint": "Pokračuje to na pozadí — tuto obrazovku můžete opustit.",
     "syncCardRateLimited": "Byl dosažen limit férového využití — synchronizace bude automaticky pokračovat",
     "syncCardThrottlePaused": "Synchronizace je krátce pozastavena — automaticky se obnoví",
-    "syncCardBackendBusy": "Nahrávání je zatím pozastaveno",
+    "syncCardBackendBusy": "Odesílání je zatím pozastaveno",
     "syncCardPausedOnPhone": "Váš zvuk je uložený v tomto telefonu.",
     "unableToDetermineFirmwareVersion": "Nelze určit aktuální verzi firmwaru",
     "applyCodeToCurrentPlan": "Použít na aktuální tarif",
