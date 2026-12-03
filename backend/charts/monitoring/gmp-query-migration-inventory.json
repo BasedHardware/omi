@@ -612,7 +612,7 @@
       "owner_title": "Batch transcripts - one language delivered well below its own baseline",
       "owner_uid": "omi-batch-delivered-share-language",
       "panel": null,
-      "pointer": "/data/0/model/promQLQuery/expr",
+      "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {

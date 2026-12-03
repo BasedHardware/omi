@@ -7,29 +7,23 @@
     "title": "Batch transcripts - one language delivered well below its own baseline",
     "condition": "C",
     "data": [
-      {
+            {
         "refId": "A",
-        "queryType": "promQL",
+        "queryType": "",
         "relativeTimeRange": {
           "from": 60,
           "to": 0
         },
-        "datasourceUid": "beuxmaq8oxhq8e",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
           },
-          "queryType": "promQL",
-          "promQLQuery": {
-            "expr": "(max by (route, language) (omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}) < bool 0.7 * max by (route, language) (max_over_time(omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}[7d]))) and on (route, language) (max by (route, language) (omi_batch_pipeline_delivered_share_admitted_units{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}) >= 20)",
-            "projectName": "based-hardware",
-            "step": "1m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          },
-          "intervalMs": 60000,
+          "expr": "(max by (route, language) (omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}) < bool 0.7 * max by (route, language) (max_over_time(omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}[7d]))) and on (route, language) (max by (route, language) (omi_batch_pipeline_delivered_share_admitted_units{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}) >= 20)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
           "refId": "A"
         }
       },

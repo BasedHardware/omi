@@ -30,12 +30,15 @@ def test_rule_thresholds_match_the_sampler_constants():
     rule = _rules(MONITORING / 'alerts/batch-delivered-share.json')[RULE_UID]
     query = rule['data'][0]
     model = query['model']
-    assert query['datasourceUid'] == 'beuxmaq8oxhq8e'
-    assert model['datasource'] == {'type': 'stackdriver', 'uid': query['datasourceUid']}
-    assert query['queryType'] == model['queryType'] == 'promQL'
-    promql = model['promQLQuery']
-    assert promql['projectName'] == 'based-hardware'
-    expr = promql['expr']
+    assert query['datasourceUid'] == 'gmp-cloud-run'
+    assert model['datasource'] == {'type': 'prometheus', 'uid': query['datasourceUid']}
+    assert query.get('queryType', '') == ''
+    assert model.get('queryType', '') == ''
+    assert query['relativeTimeRange'] == {'from': 60, 'to': 0}
+    expr = model['expr']
+    assert model['instant'] is True
+    assert model['intervalMs'] == 1000
+    assert model['maxDataPoints'] == 43200
     assert expr.count('job="omi-cloud-run-application-metrics"') == 3
     # A complete outage must produce a breach value of 1, even when the delivered share is zero.
     assert '< bool' in expr
