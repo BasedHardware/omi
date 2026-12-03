@@ -104,6 +104,11 @@ Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` to disable this floor.
 With `CONVERSATIONS_V3_HOME_LIST_SHORT=on` (default `off`, `on` in prod) a finished automatic conversation
 under a word minimum stays on Home with the title and notes it has; its notes are the ones it got while
 hidden, and it owes no conversation-created delivery. Media and recognized background stay hidden.
+Such a short conversation stays hidden when a listed full conversation starts or ends within 5 minutes of it
+(`visibility.hide_short_beside`): it is a fragment of
+the talk Home already shows. One with no full conversation beside it stays listed. Late speech joins the
+published card after it (`CONVERSATIONS_V3_ABSORB_LATE_SPEECH`) only across pauses of at most 5 minutes
+(`planner.ABSORB_REACH`).
 With the flag-store rule `pending_audio_card` on for an account, the first default Home page of the phone
 app carries one unstored `processing` row (`tile_state: transcribing`) for audio that is on the server
 and not transcribed yet: batch units without a result, captured in the last 2 hours, at least 60 s of audio
@@ -10699,3 +10704,9 @@ The authenticated live conversation row may include `v3_recording_ids`. The phon
 Opening Summary requests the first eligible recap. Each subsequent five-minute interval of uninterrupted viewing can update the recap when there is new speech. Switching tabs, covering the detail or backgrounding the app resets the interval. An unchanged transcript reuses the displayed result.
 
 A `GET /v1/conversations/{conversation_id}/summary/live-catchup/stream` requests a recap of the current projected speech. The server checks the exact live conversation, the caller's compute policy and the summary lease. The detail response may include `live_summary.structured` and `live_summary.summary_covers_through`. The timestamp identifies the last speech included in that recap. A strictly later append preserves the earlier preview. Correcting covered speech invalidates it. Final processing uses its own summary and coverage fields.
+
+## Mobile recording reliability reports
+
+Opted-in mobile installations post allowlisted recording intervals and phone acknowledgment times to `POST /v1/mobile/chunk-diagnostics` under the authenticated account. The mobile flag is `mobile-private-chunk-diagnostics`. Ingestion requires `MOBILE_CHUNK_DIAGNOSTICS_ENABLED=true` after the serving database TTL is active. Each report covers at most 30 days and contains up to 64 pages of 200 chunks. Account deletion and the serving deletion fence apply. Opening Diagnostics requests the full eligible retained timeline with a one-minute cooldown. The 12-hour report includes newly completed and outstanding chunks.
+
+Named support operators can post `uid`, a 12-hour UTC `window` and the optional `after` cursor to `/v1/admin/chunk-diagnostics/lookup`. Follow `next` for additional pages. Distinguish capture intervals, server acceptance, server completion and mobile confirmation. Missing evidence is unknown. See the [report fields, retention setup and cost examples](listen_pusher_pipeline/changes/2026-12-02-private-chunk-timeline.md).
