@@ -142,6 +142,28 @@ enum NotchHoverSurfacePolicy {
   }
 }
 
+/// Open-on-click notch (Settings > Floating Bar > Open Notch on Click). Hovering a
+/// closed notch only peeks it; a click expands it. Once open, the pointer keeps it
+/// open and leaving closes it, the same as the hover-opened notch.
+enum NotchClickToOpenPolicy {
+  /// Whether the pointer over a closed notch shows the small peek.
+  static func peeks(opensOnClick: Bool, menuVisible: Bool, pointerInside: Bool) -> Bool {
+    opensOnClick && !menuVisible && pointerInside
+  }
+
+  /// Whether hovering may open the full menu. With click-to-open on, only a
+  /// menu that is already open follows the pointer (to close it on exit).
+  static func hoverDrivesMenu(opensOnClick: Bool, menuVisible: Bool) -> Bool {
+    !opensOnClick || menuVisible
+  }
+
+  /// Whether a click on the closed notch should expand it instead of running
+  /// the lobe's own action. The logo keeps opening agent chats.
+  static func clickExpands(opensOnClick: Bool, menuVisible: Bool, isVoicePresentationActive: Bool) -> Bool {
+    opensOnClick && !menuVisible && !isVoicePresentationActive
+  }
+}
+
 /// The compact idle notch has an explicit route to the main chat. Its expanded hover
 /// surface shows actionable subagents when there are any, and always shows the shortcut
 /// legend and capture controls — so hovering the notch is never a no-op.
@@ -506,6 +528,8 @@ class FloatingControlBarState: NSObject, ObservableObject {
   @Published var agentSwitcherHovering: Bool = false
   var isAgentSwitcherExpanded: Bool { agentSwitcherPinned || agentSwitcherHovering }
   @Published private(set) var notchHoverMenuOpen: Bool = false
+  /// Open-on-click mode: the pointer is over the closed notch, so it shows a small peek.
+  @Published var notchPeeking: Bool = false
   var canShowNotchHoverMenu: Bool {
     NotchHoverSurfacePolicy.allowsMenu(
       showingAIConversation: showingAIConversation,
@@ -519,6 +543,9 @@ class FloatingControlBarState: NSObject, ObservableObject {
 
   func setNotchHoverMenuOpen(_ open: Bool) {
     notchHoverMenuOpen = open
+    if open {
+      notchPeeking = false
+    }
     isHoveringBar = open
     agentSwitcherHovering = open
     if !open {
