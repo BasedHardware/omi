@@ -135,7 +135,8 @@ An absent or invalid address without that cleanup evidence still enters retry.
 
 `omi_batch_pipeline_privacy_post_window_pending` is an exact count of proof,
 artifact execution, and conversation execution work. Artifact execution runs
-first in each tick, on its own budget: up to 25 intents
+first in each tick, on its own budget: up to 20 steps
+(`BATCH_PRIVACY_LATE_SWEEP_EXECUTE_STEPS`, 1–100) across up to 20 intents
 (`BATCH_PRIVACY_LATE_SWEEP_EXECUTE_LIMIT`, 1–200) within 25 seconds
 (`BATCH_PRIVACY_LATE_SWEEP_EXECUTE_BUDGET_SECONDS`, 1–25). An intent that makes
 progress keeps stepping in the same tick, so a certified intent finishes within

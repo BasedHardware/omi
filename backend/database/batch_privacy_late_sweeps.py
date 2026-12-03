@@ -64,11 +64,14 @@ DEFAULT_PROOF_BUDGET_SECONDS = 20
 # Execution has its own budget so a certified intent finishes within the hour
 # (SCA-6348 ruling): an intent keeps stepping inside one tick while it makes
 # progress instead of taking one page per minute.
-DEFAULT_EXECUTE_LIMIT = 25
+# Steps bound reads (each step budgets one 100-row artifact page plus 150
+# supporting reads); seconds bound the tick.
+DEFAULT_EXECUTE_LIMIT = 20
+DEFAULT_EXECUTE_STEPS = 20
 DEFAULT_EXECUTE_BUDGET_SECONDS = 25
 # Restricting reasons scans this many due rows to find the allowed ones.
 RESTRICTED_EXECUTE_SCAN = 500
-ACCOUNT_DELETED_SCAN = 2000
+ACCOUNT_DELETED_SCAN = 500
 # Proof that history cannot settle parks the intent (no schedule, row kept)
 # instead of dead-lettering it; resolve_unresolved_proofs re-drives it.
 UNRESOLVED_CAUSES = frozenset({'scope_history_ambiguous', 'scope_history_unavailable'})
@@ -663,14 +666,16 @@ def _execute_reasons() -> frozenset[str] | None:
     return frozenset(configured & REASONS) if configured else None
 
 
-def _execute(client, event, stop_at, counts) -> None:
+def _execute(client, event, stop_at, steps, counts) -> None:
+    steps[0] -= 1
     outcome = _step(client, event, _now(), counts)
-    while outcome == 'progress' and _clock() < stop_at:
+    while outcome == 'progress' and steps[0] > 0 and _clock() < stop_at:
         # The intent re-schedules itself a few seconds out after each page;
         # continue it now, from its fresh snapshot, while the budget lasts.
         event = event.reference.get()
         if not event.exists or 'execute_at' not in (event.to_dict() or {}):
             return
+        steps[0] -= 1
         outcome = _step(client, event, _now(), counts)
 
 
@@ -749,6 +754,7 @@ def reconcile_batch_privacy_late_sweeps(
         proof_limit = _env_int('BATCH_PRIVACY_LATE_SWEEP_PROOF_LIMIT', DEFAULT_PROOF_LIMIT, 1, 1000)
     if budget_seconds is None:
         budget_seconds = _env_int('BATCH_PRIVACY_LATE_SWEEP_PROOF_BUDGET_SECONDS', DEFAULT_PROOF_BUDGET_SECONDS, 1, 25)
+    steps = [_env_int('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_STEPS', DEFAULT_EXECUTE_STEPS, 1, 100)]
     if execute_budget_seconds is None:
         execute_budget_seconds = _env_int(
             'BATCH_PRIVACY_LATE_SWEEP_EXECUTE_BUDGET_SECONDS', DEFAULT_EXECUTE_BUDGET_SECONDS, 1, 25
@@ -762,12 +768,12 @@ def reconcile_batch_privacy_late_sweeps(
         taken = 0
         scan = cap if reasons is None else max(cap, RESTRICTED_EXECUTE_SCAN)
         for event in due_jobs(now=now, limit=scan, execution=True, firestore_client=client):
-            if taken >= cap or _clock() >= stop_at:
+            if taken >= cap or steps[0] <= 0 or _clock() >= stop_at:
                 break
             if reasons is not None and (event.to_dict() or {}).get('reason') not in reasons:
                 continue
             taken += 1
-            _execute(client, event, stop_at, counts)
+            _execute(client, event, stop_at, steps, counts)
     # Proof is a few reads and one guarded write and erases nothing, so it
     # drains in volume: arrivals outpace a destructive-sized cap (SCA-6348).
     stop_at = _clock() + budget_seconds

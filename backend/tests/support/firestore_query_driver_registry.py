@@ -183,7 +183,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-6348): execution budget and reason filter reuse due_jobs; census in late_sweep_backlog.
-    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': '6b59df4a7619e08114677fd24aacc2a27b8232c07fb8dc1e26ec19de56976b4f',
+    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'e9717726b19f23fbafa41d4a86b0e3248ac5978a142ce00030ef0aa9566b8b03',
     'database.batch_privacy_late_sweeps._count': '1d0f2a0724be87826c3ced23fce12e569cf1a17c43ca51477bafd80dfd676d19',
     'database.batch_privacy_late_sweeps._publish_backlog': '1978babe750f3a00173df5669bac7734854d37074b40cc7028d0f3bf2d785241',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
