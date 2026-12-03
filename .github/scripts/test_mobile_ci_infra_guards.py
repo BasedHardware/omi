@@ -105,6 +105,44 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertEqual(self.jobs["mobile-release-eligibility"]["if"],
                          "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}")
 
+    def test_merge_group_work_self_scopes_and_release_gate_fails_closed(self) -> None:
+        variant_to_pr = {
+            "generated-files-merge-group": "generated-files",
+            "analyze-and-test-merge-group": "analyze-and-test",
+            "journeys-hermetic-merge-group": "journeys-hermetic",
+            "android-compile-smoke-merge-group": "android-compile-smoke",
+            "android-unit-tests-merge-group": "android-unit-tests",
+            "android-emulator-checks-merge-group": "android-emulator-checks",
+            "ios-compile-check-merge-group": "ios-compile-check",
+        }
+        for variant, pr_job in variant_to_pr.items():
+            with self.subTest(job=variant):
+                job = self.jobs[variant]
+                self.assertEqual(job["if"], "github.event_name == 'merge_group'")
+                self.assertNotIn("needs", job)
+                checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
+                scope = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/mobile-merge-group-scope")
+                self.assertEqual(scope, checkout + 1)
+                self.assertIs(job["steps"][scope].get("continue-on-error"), True)
+                self.assertTrue(all("selected != 'false'" in str(step.get("if", "")) for step in job["steps"][scope + 1:] if "selected" in str(step.get("if", ""))))
+                self.assertEqual(self.jobs[pr_job]["needs"], "changes")
+                self.assertIn("github.event_name != 'merge_group'", self.jobs[pr_job]["if"])
+
+        gate = self.jobs["mobile-release-eligibility"]
+        self.assertTrue(set(variant_to_pr) <= set(gate["needs"]))
+        source = (REPO_ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
+        gate_source = source.split("  mobile-release-eligibility:\n", 1)[1].split("  post-merge-failure-issues:\n", 1)[0]
+        self.assertIn('if [[ "$CHANGES_RESULT" != skipped ]]', gate_source)
+        self.assertIn('if [[ "$scope_ready" != true ]]', gate_source)
+        self.assertIn('if [[ "$selected" != true && "$selected" != false ]]', gate_source)
+        self.assertIn('if [[ "$result" != success ]]', gate_source)
+
+        scope_action = yaml.safe_load((REPO_ROOT / ".github/actions/mobile-merge-group-scope/action.yml").read_text(encoding="utf-8"))
+        selection = next(step for step in scope_action["runs"]["steps"] if step.get("id") == "selection")
+        self.assertIn('echo "Merge-group CI tier is unknown', selection["run"])
+        self.assertIn('echo "selected=$selected"', selection["run"])
+        self.assertIn("exit 1", selection["run"])
+
     def test_gradle_jobs_pin_java_before_flutter_setup(self) -> None:
         for job_id in NDK_JOBS:
             with self.subTest(job=job_id):
@@ -177,7 +215,12 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             condition = str(self.jobs[job_id]["if"])
             prefix = "!cancelled() && needs.changes.result == 'success' && ("
             self.assertTrue(condition.startswith(prefix) and condition.endswith(")"), job_id)
-            return condition[len(prefix):-1]
+            selected = condition[len(prefix):-1]
+            group_guard = "github.event_name != 'merge_group' && ("
+            if selected.startswith(group_guard):
+                self.assertTrue(selected.endswith(")"), job_id)
+                selected = selected[len(group_guard):-1]
+            return selected
 
         writer_condition = selected_events(NDK_CACHE_WRITER)
         for job_id in NDK_JOBS:

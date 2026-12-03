@@ -20,6 +20,8 @@ on:
       - 'config/deployment-setting-classification.json'
       - 'firestore.indexes.json'
       - '.github/actions/detect-changes/**'
+      - '.github/actions/backend-hermetic-scope/**'
+      - '.github/actions/mobile-merge-group-scope/**'
       - '.github/actions/ci-tier/**'
       - '.github/actions/deploy-backend-stack/**'
       - '.github/actions/deploy-projection-pump/**'
