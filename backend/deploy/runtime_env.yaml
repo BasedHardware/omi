@@ -3553,6 +3553,10 @@ environments:
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
             value: '100'
+          AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED:
+            value: 'false'
+            category: ops_kill
+          NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
           SYNC_TASKS_PROJECT:
             value: based-hardware
@@ -3609,10 +3613,6 @@ environments:
             value: 'on'
             category: ops_kill
           PUSHER_MAX_ABANDON_RECORD_DRAINS: {value: '4', category: rollout}
-          AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED:
-            value: 'false'
-            category: ops_kill
-          NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
           STT_GPU_FLEET_OFF:
             value: 'true'
             category: ops_kill
@@ -4951,10 +4951,16 @@ environments:
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
             CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+            CONVERSATIONS_V3_FAST_FINISH:
+              value: 'on'
+              category: ops_kill
             CONVERSATIONS_V3_HOME_LIST_SHORT:
               value: 'on'
               category: config
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+            BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED:
+              value: 'true'
+              category: config
             BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
             CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
@@ -5576,6 +5582,9 @@ environments:
             CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
             CONVERSATIONS_V3_BACKFILL: {value: 'on', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+            BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED:
+              value: 'true'
+              category: config
             BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
             CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
@@ -6979,6 +6988,15 @@ environments:
             PINECONE_API_KEY:
               secret: PINECONE_API_KEY
               version: latest
+            GOOGLE_MAPS_API_KEY:
+              secret: GOOGLE_MAPS_API_KEY
+              version: latest
+            LANGCHAIN_API_KEY:
+              secret: LANGCHAIN_API_KEY
+              version: latest
+            REDIS_DB_PASSWORD:
+              secret: REDIS_DB_PASSWORD
+              version: latest
           env:
             FIRESTORE_READ_LEDGER:
               value: '1'
@@ -7021,6 +7039,17 @@ environments:
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
+            LANGCHAIN_ENDPOINT:
+              value: https://api.smith.langchain.com
+              category: integrations
+            LANGCHAIN_PROJECT:
+              value: production
+              category: integrations
+            LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
+            REDIS_DB_HOST:
+              value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
+            REDIS_DB_PORT:
+              value: '13151'
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             CONVERSATIONS_V3:

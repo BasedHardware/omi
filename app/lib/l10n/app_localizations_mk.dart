@@ -9,6 +9,13 @@ class AppLocalizationsMk extends AppLocalizations {
   AppLocalizationsMk([String locale = 'mk']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Споделувај извештаи за сигурноста на снимањето';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Приближно на секои 12 часа испраќајте ѝ на поддршката на Omi точни времиња на снимање на деловите, статус на прикачување и потврда и состојба на уредот. Извештаите се поврзани со вашата сметка, се чуваат 30 дена и не содржат аудио или текст од разговори. Извештај се испраќа и при отворање на овој екран, најмногу еднаш во минута.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Сесијата истече — најавете се повторно.';
 
   @override
