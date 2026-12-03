@@ -106,7 +106,7 @@ under a word minimum stays on Home with the title and notes it has; its notes ar
 hidden, and it owes no conversation-created delivery. Media and recognized background stay hidden.
 With the flag-store rule `pending_audio_card` on for an account, the first default Home page of the phone
 app carries one unstored `processing` row (`tile_state: transcribing`) for audio that is on the server
-and not a conversation yet: batch units not merged, captured in the last 2 hours, at least 60 s of audio
+and not transcribed yet: batch units without a result, captured in the last 2 hours, at least 60 s of audio
 in one stretch whose oldest unit has waited 60 s and whose last unit ended 120 s ago. The row is left out
 when one of the account's conversations covers that time or an open one's last speech is within 5 minutes
 of it, and `GET /v1/conversations/{id}` answers it for its id from the same decision.
