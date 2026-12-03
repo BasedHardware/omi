@@ -20,7 +20,6 @@ from uuid import NAMESPACE_URL, uuid5
 from config import reliability_experiments
 from config.home import home_step_projection_enabled
 from database import batch_pipeline_store, conversations_v3_live
-from utils.batch_pipeline.scheduler import owner_key
 from utils.executors import conversation_list_executor
 from utils.observability.fallback import record_fallback
 from utils.sync.stage import current_stage
@@ -146,6 +145,9 @@ def _read_units(uid: str, now: datetime) -> list[dict[str, Any]]:
     stage = current_stage()
     if stage not in {'prod', 'dev'}:
         return []
+    # Imported here: the scheduler pulls in the queue's Firestore modules, which the route's importers need not load.
+    from utils.batch_pipeline.scheduler import owner_key
+
     store = batch_pipeline_store.FirestoreStore(f'batch_pipeline_{stage}')
     owner, since = owner_key(uid), (now - WINDOW).timestamp()
     units: dict[tuple[Any, ...], dict[str, Any]] = {}
