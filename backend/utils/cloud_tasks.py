@@ -31,6 +31,7 @@ from google.oauth2 import id_token
 from google.protobuf import duration_pb2
 from google.protobuf import timestamp_pb2
 
+from config.backend_sync_workers import is_staging_sync_service
 from database import speaker_evidence_verification as verification
 from utils.log_sanitizer import sanitize
 from utils.sync.backfill_order import direct_schedule_at
@@ -129,6 +130,21 @@ def _oidc_audience() -> str:
 
 def _audio_merge_handler_url() -> str:
     return os.getenv('AUDIO_MERGE_HANDLER_URL', '')
+
+
+def _audio_merge_oidc_audience() -> str:
+    handler = _audio_merge_handler_url()
+    if is_staging_sync_service():
+        audience = os.getenv('SYNC_TASKS_OIDC_AUDIENCE', '')
+        host = urlsplit(audience).hostname or ''
+        if (
+            audience == f'https://{host}'
+            and re.fullmatch(r'backend-sync-staging-[a-z0-9-]+\.a\.run\.app', host)
+            and handler in {f'https://probe-w{arm}---{host}/v2/audio-merge-jobs/run' for arm in (1, 2)}
+        ):
+            # Cloud Run authenticates a tag request against its base service URL.
+            return audience
+    return handler
 
 
 def _account_deletion_oidc_audience() -> str:
@@ -581,7 +597,7 @@ def enqueue_audio_merge_job(payload: Dict[str, Any]) -> None:
     Task name am-{conversation_id}-{audio_file_id} dedupes concurrent enqueues
     from /urls polling; the handler's artifact-exists check covers the rest.
 
-    The OIDC audience is the merge handler URL, not the sync-jobs audience.
+    The normal OIDC audience is the merge handler URL. Isolated staging tags use the base service URL.
     backend-sync-backfill clones backend-sync's env and overlays
     SYNC_TASKS_HANDLER_URL / SYNC_TASKS_OIDC_AUDIENCE onto the backfill
     worker; AUDIO_MERGE_HANDLER_URL still names backend-sync. Minting the
@@ -598,7 +614,7 @@ def enqueue_audio_merge_job(payload: Dict[str, Any]) -> None:
         handler_url,
         _audio_merge_task_id(payload),
         payload,
-        audience=handler_url,
+        audience=_audio_merge_oidc_audience(),
     )
 
 
@@ -635,7 +651,7 @@ def enqueue_audio_merge_job_deferred(payload: Dict[str, Any], delay_seconds: int
         handler_url,
         task_id,
         payload,
-        audience=handler_url,
+        audience=_audio_merge_oidc_audience(),
         schedule_at=int(time.time()) + delay_seconds,
     )
 
@@ -767,7 +783,7 @@ def verify_audio_merge_cloud_tasks_oidc(request: Request) -> int:
     audience names a different service (backend-sync-backfill) can still
     mint a token the merge handler will accept.
     """
-    return verify_configured_cloud_tasks_oidc(request, audience=_audio_merge_handler_url(), invoker_sa=_invoker_sa())
+    return verify_configured_cloud_tasks_oidc(request, audience=_audio_merge_oidc_audience(), invoker_sa=_invoker_sa())
 
 
 def verify_account_deletion_cloud_tasks_oidc(request: Request) -> AccountDeletionTaskAuthentication:
