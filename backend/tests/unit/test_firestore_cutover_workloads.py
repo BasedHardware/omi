@@ -59,7 +59,9 @@ def _values(env) -> dict[str, str]:
 
 
 def _runtime_env_workloads(environment: str) -> dict[str, dict[str, str]]:
-    spec = yaml.load((BACKEND / 'deploy' / 'runtime_env.yaml').read_text(), Loader=SAFE_LOADER)['environments'][environment]
+    spec = yaml.load((BACKEND / 'deploy' / 'runtime_env.yaml').read_text(), Loader=SAFE_LOADER)['environments'][
+        environment
+    ]
     found: dict[str, dict[str, str]] = {}
     cloud_run = spec['cloud_run']
     for kind in ('services', 'jobs'):
