@@ -279,14 +279,11 @@ class UserProvider with ChangeNotifier {
   Future<void> _resumePendantJournal(int generation) async {
     _journalRetry?.cancel();
     if (_privateCloudSyncKnown && !_privateCloudSyncEnabled) return;
-    try {
-      final owner = SharedPreferencesUtil().uid;
-      bool current() => generation == _sessionGeneration && SharedPreferencesUtil().uid == owner;
-      bool allowed() => current() && _privateCloudSyncKnown && _privateCloudSyncEnabled;
-      final journal = PendantJournal.instance;
-      if (!await journal.hasReplayWork(owner) || !current()) return;
-      if (allowed()) await journal.recover(owner, allowed);
-      if (!current() || !await journal.hasReplayWork(owner) || !current()) return;
+    final owner = SharedPreferencesUtil().uid;
+    if (owner.isEmpty) return;
+    bool current() => generation == _sessionGeneration && SharedPreferencesUtil().uid == owner;
+    void retry() {
+      if (!current()) return;
       _journalRetry?.cancel();
       _journalRetry = Timer(Duration(minutes: _journalDelayMinutes), () {
         if (!current()) return;
@@ -297,8 +294,17 @@ class UserProvider with ChangeNotifier {
         }
       });
       _journalDelayMinutes = (_journalDelayMinutes * 2).clamp(1, 15);
-    } catch (_) {
-      Logger.debug('Pendant journal unavailable for account recovery');
+    }
+
+    try {
+      bool allowed() => current() && _privateCloudSyncKnown && _privateCloudSyncEnabled;
+      final journal = PendantJournal.instance;
+      if (!await journal.hasReplayWork(owner) || !current()) return;
+      if (allowed()) await journal.recover(owner, allowed);
+      if (current() && await journal.hasReplayWork(owner)) retry();
+    } catch (error) {
+      Logger.debug('Pendant journal retry after ${error.runtimeType}');
+      retry();
     }
   }
 
