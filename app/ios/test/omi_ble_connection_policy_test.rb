@@ -28,6 +28,7 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       'private func hasEverConnected(', 'private func scheduleSavedRetry(', 'private func setupRetryRemaining(',
       'private func canConnect(', 'private func issueConnect(', 'private func reconcileSavedReconnect(',
       'private func cancelConnectionWithoutCapture(', 'func centralManagerDidUpdateState(',
+      'private func holdUntilDartAdopts(', 'private func endAdoptionHold(',
       'func centralManager(_ central: CBCentralManager, willRestoreState ',
       'private func runSavedScanWindow(', 'private func endSavedScan(',
       'private func updateReconnectScan(', 'private func reportDiscoveryFailure(',
@@ -63,6 +64,8 @@ class OmiBleConnectionPolicyTest < Minitest::Test
     ]
     refute_includes drain_policy, nil
     harness = harness.sub('    // Production flash admission is inserted here by the Ruby runner.', drain_policy.join("\n"))
+    # Dart managing the pendant is what ends the headless-relaunch hold.
+    assert_match(/func connectPeripheral\(uuid: String\) \{\s+dartConnectionTargets\.insert\(uuid\)\s+endAdoptionHold\(adopted: uuid\)/, manager)
     assert_match(/didConnect peripheral: CBPeripheral\).*?guard canConnect\(uuid\), !headlessRetiringLinks\.contains\(uuid\) else \{\s+cancelConnectionWithoutCapture.*?discoverServices\(/m, manager)
     Dir.mktmpdir('omi-reconnect-manager') do |directory|
       source = File.join(directory, 'harness.swift')
