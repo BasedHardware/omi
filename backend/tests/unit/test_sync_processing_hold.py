@@ -1,6 +1,7 @@
 """Occasion step 1: paid admission over synthetic content and durable worker wakes."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -394,6 +395,31 @@ def test_sealed_live_record_with_a_unit_still_transcribing_keeps_the_quiet_wait(
     context, full = run_claim(monkeypatch, sealed_live_row(), [('sealed', 150.0)])
     full.assert_not_called()
     assert context['hold_outcome'] == 'quiet_wait' and context['defer_until'] == 700
+
+
+@pytest.mark.parametrize('transcribed', [False, True])
+def test_hold_only_resolves_home_title_when_processing_can_proceed(monkeypatch: pytest.MonkeyPatch, transcribed: bool):
+    from database import notifications
+
+    started = datetime(2026, 11, 5, 9, 38, tzinfo=timezone.utc)
+    current = {
+        **sealed_live_row(),
+        'started_at': started,
+        'finished_at': started + timedelta(seconds=30),
+        'structured': {'title': 'Transcript preview', 'title_provenance': 'server_minimum'},
+    }
+    zone = Mock(return_value='Asia/Ho_Chi_Minh')
+    monkeypatch.setattr(notifications, 'get_cached_user_time_zone', zone)
+    stages = [('sealed', 150.0)]
+    if transcribed:
+        stages.append(('transcribed', 180.0))
+    _, deserialize = run_claim(monkeypatch, current, stages)
+    if transcribed:
+        zone.assert_called_once_with('u')
+        assert deserialize.call_args.args[0]['structured']['title'] == 'Recording · 4:38 PM'
+    else:
+        zone.assert_not_called()
+        deserialize.assert_not_called()
 
 
 def test_a_reopen_between_admission_and_the_summary_run_fences_the_run(monkeypatch):

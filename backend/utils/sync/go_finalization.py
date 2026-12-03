@@ -4,7 +4,7 @@ from collections.abc import Callable
 from functools import cache
 import os
 from contextlib import nullcontext
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from google.auth.exceptions import GoogleAuthError
@@ -182,7 +182,7 @@ def stage_ready_hold(
     ):
         return None
     row = conversations.get_conversation(
-        uid, conversation_id, include_transcript_decode_status=True, source_snapshot=source
+        uid, conversation_id, include_transcript_decode_status=True, source_snapshot=source, defer_home_title=True
     )
     if not row or row.get('_recovery_transcript_decoded') is not True or not eligible_held_source(row):
         return None
@@ -223,7 +223,9 @@ def completed_revision(row: dict) -> bool:
     )
 
 
-def callback_source(uid: str, conversation_id: str, *, force: bool) -> tuple[dict | None, bool]:
+def callback_source(
+    uid: str, conversation_id: str, *, force: bool, defer_home_title: bool = False
+) -> tuple[dict[str, Any] | None, bool]:
     """Return the current callback source and whether Go completed its revision."""
     from database import conversations
     from utils.conversations.summary_delivery import PROCESS_CONTEXT, REPAIR_CONTEXT
@@ -241,7 +243,9 @@ def callback_source(uid: str, conversation_id: str, *, force: bool) -> tuple[dic
             # still needs a fresh read before Python can process anything.
             release_for_python(uid, conversation_id, snapshot.to_dict())
             snapshot = None
-    kwargs = {'source_snapshot': snapshot} if snapshot is not None else {}
+    kwargs: dict[str, Any] = {'source_snapshot': snapshot} if snapshot is not None else {}
+    if defer_home_title:
+        kwargs['defer_home_title'] = True
     row = conversations.get_conversation(uid, conversation_id, include_transcript_decode_status=True, **kwargs)
     if row is None or python_owns_finalization(row):
         return row, False
@@ -250,10 +254,31 @@ def callback_source(uid: str, conversation_id: str, *, force: bool) -> tuple[dic
             context['completed_go_revision'] = True
         return row, True
     release_for_python(uid, conversation_id, row)
-    row = conversations.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
+    kwargs.pop('source_snapshot', None)
+    row = conversations.get_conversation(uid, conversation_id, include_transcript_decode_status=True, **kwargs)
     if row is not None and not python_owns_finalization(row):
         raise processing_hold.finalization_owner_deferral()
     return row, False
+
+
+def hold_source(
+    uid: str, conversation_id: str, *, force: bool
+) -> tuple[dict[str, Any] | None, bool, Callable[[dict[str, Any]], dict[str, Any]]]:
+    """Read the callback source and defer its display title during scheduling."""
+    from utils.conversations.home_titles import neutralize_minimum_title, user_zone_provider
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    context = PROCESS_CONTEXT.get()
+    defer_title = not force and bool(context and context.get('sync_hold'))
+    row, completed = callback_source(uid, conversation_id, force=force, defer_home_title=defer_title)
+
+    def render_title(current: dict[str, Any]) -> dict[str, Any]:
+        # A redirected or bridged source is hydrated by its own reader.
+        if defer_title and current is row and not current.get('has_transcript_corrections'):
+            return neutralize_minimum_title(current, tz_name_provider=user_zone_provider(uid))
+        return current
+
+    return row, completed, render_title
 
 
 def completed_notes_for_current_revision(uid: str, conversation_id: str, row: dict, *, force: bool = False) -> bool:

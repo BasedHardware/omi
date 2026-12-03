@@ -1078,10 +1078,10 @@ def _reprocess_conversation_after_update(
     from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     force = user_selected or first_week_forced
-    conversation_data, go_completed = go_finalization.callback_source(uid, conversation_id, force=force)
+    conversation_data, go_completed, render_title = go_finalization.hold_source(uid, conversation_id, force=force)
     context = PROCESS_CONTEXT.get()
     if go_completed and conversation_data is not None:
-        return sync_result('no_op', deserialize_conversation(conversation_data))
+        return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
     if conversation_data and conversation_data.get('deleted') and conversation_data.get('sync_merged_into'):
         if context is not None:
             try:
@@ -1118,6 +1118,7 @@ def _reprocess_conversation_after_update(
 
     require_transcript_decoded(conversation_data)
     if conversation_data.get(bridge_pending.FIELD):
+        conversation_data = render_title(conversation_data)
         conversation_id, conversation_data = bridge.resume_pending(uid, conversation_id, conversation_data, context)
         if conversation_data is None:
             return sync_result('deferred')
@@ -1135,13 +1136,12 @@ def _reprocess_conversation_after_update(
             ),
         )
     if bridge_pending.live_finalization_owns(conversation_data):
-        # Live finalization owns the open row. SYNC_UPDATE would mark it
-        # completed while the socket is still adding speech, after which the
-        # finalizer skips processing that later content.
+        # The live finalizer would skip speech added after a sync completion.
+        # Leave ownership with the open recording.
         return sync_defer(context, 'open_live_target')
 
     if go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data, force=force):
-        return sync_result('no_op', deserialize_conversation(conversation_data))
+        return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
 
     if context is not None and (context.get('sync_hold') or processing_hold.FIELD in conversation_data):
         context['sync_hold'] = True
@@ -1153,7 +1153,7 @@ def _reprocess_conversation_after_update(
                 conversation_data,
                 context,
                 now=time.time(),
-                end_proven=lambda: capture_end_db.proven(uid, conversation_data),
+                end_proven=partial(capture_end_db.proven, uid, conversation_data),
             )
             if hold_enabled
             else ('ready', None)
@@ -1178,9 +1178,9 @@ def _reprocess_conversation_after_update(
             go_finalization.admit_ready_hold(uid, conversation_id, conversation_data)
         context['hold_snapshot'] = processing_hold.content_snapshot(conversation_data)
 
-    # Intake already discarded a rule-settled fragment; skip the processing
-    # spend. Everything else goes through the relevance step (SYNC_UPDATE),
-    # which reassesses the whole merged transcript, so later speech promotes it.
+    conversation_data = render_title(conversation_data)
+    # Rule-settled fragments skip processing. SYNC_UPDATE reassesses the whole
+    # merged transcript so later speech can promote a previously discarded row.
     segments = conversation_data.get('transcript_segments', [])
     status = getattr(conversation_data.get('status'), 'value', conversation_data.get('status'))
     if (

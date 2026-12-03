@@ -794,6 +794,7 @@ def prepare_conversation_for_read(
     *,
     firestore_client: Any = None,
     read_budget: Optional[ListReadBudget] = None,
+    defer_home_title: bool = False,
 ) -> Optional[Dict[str, Any]]:
     if not conversation_data:
         return None
@@ -831,6 +832,7 @@ def prepare_conversation_for_read(
             conversation_recorded_time.hydrate(decrypted),
             firestore_client=firestore_client,
             read_budget=read_budget,
+            defer_home_title=defer_home_title,
         )
 
     # Handle standard level with potential compression
@@ -854,7 +856,11 @@ def prepare_conversation_for_read(
     _reveal_match_scores_for_read(data, uid)
 
     return project_home(
-        uid, conversation_recorded_time.hydrate(data), firestore_client=firestore_client, read_budget=read_budget
+        uid,
+        conversation_recorded_time.hydrate(data),
+        firestore_client=firestore_client,
+        read_budget=read_budget,
+        defer_home_title=defer_home_title,
     )
 
 
@@ -2350,8 +2356,6 @@ def _mark_transcript_decode_status(uid: str, conversation_data: dict) -> None:
 
 
 @transcript_multipart.bounded_read_attempt
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
-@with_photos(get_conversation_photos)
 def get_conversation(
     uid,
     conversation_id,
@@ -2360,6 +2364,28 @@ def get_conversation(
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
     include_transcript_decode_status: bool = False,
     source_snapshot: 'firestore.DocumentSnapshot | None' = None,
+    defer_home_title: bool = False,
+):
+    data = _get_conversation_with_photos(
+        uid,
+        conversation_id,
+        firestore_client=firestore_client,
+        read_site=read_site,
+        include_transcript_decode_status=include_transcript_decode_status,
+        source_snapshot=source_snapshot,
+    )
+    return prepare_conversation_for_read(data, uid, defer_home_title=defer_home_title)
+
+
+@with_photos(get_conversation_photos)
+def _get_conversation_with_photos(
+    uid,
+    conversation_id,
+    *,
+    firestore_client: Any,
+    read_site: FirestoreReadSite,
+    include_transcript_decode_status: bool,
+    source_snapshot: 'firestore.DocumentSnapshot | None',
 ):
     snapshot = source_snapshot
     if snapshot is None:
