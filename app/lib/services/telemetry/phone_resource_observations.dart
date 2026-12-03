@@ -4,13 +4,13 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/services.dart';
-import 'package:omi/services/connectivity_service.dart';
 import 'package:flutter/widgets.dart';
-import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
-import 'package:omi/services/experiments/chunk_diagnostics_gate.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/services/connectivity_service.dart';
+import 'package:omi/services/experiments/chunk_diagnostics_gate.dart';
+import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 /// Process-local work counters. A sample takes their difference in one process;
@@ -38,7 +38,8 @@ class PhoneResourcePoint {
     final elapsed = next.at - at;
     if (elapsed <= 0 ||
         elapsed > const Duration(minutes: 20).inMilliseconds ||
-        (elapsed - (next.ticks - ticks)).abs() > 5000) {
+        (elapsed - (next.ticks - ticks)).abs() > 5000 ||
+        counters.indexed.any((entry) => next.counters[entry.$1] < entry.$2)) {
       return null;
     }
     final cpuStart = cpu;
@@ -55,7 +56,7 @@ class PhoneResourcePoint {
       if (next.hot != null) 'thermal_elevated': next.hot!,
       for (final (i, key)
           in ['wal_written_bytes', 'batch_body_attempted_bytes', 'ble_bytes', 'websocket_bytes'].indexed)
-        if (next.counters[i] >= counters[i]) key: next.counters[i] - counters[i],
+        key: next.counters[i] - counters[i],
     };
   }
 }
@@ -70,6 +71,7 @@ class PhoneResourceObservations {
   final _clock = Stopwatch()..start();
   final _rows = <Map<String, Object>>[];
   PhoneResourcePoint? _previous;
+  Object? _captureOwner;
   String _capture = 'idle';
   String? _presentation;
   String? _network;
@@ -86,6 +88,9 @@ class PhoneResourceObservations {
   bool _running = false;
   bool _busy = false;
   bool _loaded = false;
+  Future<void>? _loading;
+  Future<void>? _storageScan;
+  int? _lastScanAttempt;
   int? _storageAt;
   Map<String, int> _storage = {};
   Future<void> _writes = Future.value();
@@ -115,6 +120,9 @@ class PhoneResourceObservations {
     _storage = {};
     _storageAt = null;
     _loaded = false;
+    _loading = null;
+    _storageScan = null;
+    _lastScanAttempt = null;
   }
 
   void _onIdentity() {
@@ -138,7 +146,9 @@ class PhoneResourceObservations {
     _writes = _writes.then((_) async => action(await SharedPreferences.getInstance())).catchError((Object _) {});
   }
 
-  void modeChanged(String value) {
+  void modeChanged(Object owner, String value) {
+    if (value == 'idle' && !identical(_captureOwner, owner)) return;
+    _captureOwner = value == 'idle' ? null : owner;
     if (_capture == value) return;
     final old = _mode;
     _capture = value;
@@ -171,6 +181,51 @@ class PhoneResourceObservations {
       (SyncBacklogFleetGate.cached ||
           AnalyticsManager().isBooleanFeatureEnabledCached(ChunkDiagnosticsGate.enabledFlag));
 
+  Future<void> ensureLoaded() async {
+    if (!_eligible || _loaded) return;
+    final gen = _generation;
+    try {
+      await (_loading ??= _load(gen));
+    } on Exception {
+      // Retry on a later wake while allowing other diagnostics to proceed.
+    } finally {
+      if (gen == _generation) _loading = null;
+    }
+  }
+
+  Future<void> _load(int gen) async {
+    final owner = AnalyticsManager.settledIdentity.value;
+    final epoch = AnalyticsManager.identityEpoch;
+    final build = AnalyticsManager.appBuild;
+    await _writes;
+    final prefs = await SharedPreferences.getInstance();
+    if (!_eligible || gen != _generation) return;
+    final raw = prefs.getString(_key);
+    if (raw != null) {
+      try {
+        final data = jsonDecode(raw);
+        if (data['owner'] == owner && data['epoch'] == epoch && data['build'] == build) {
+          _rows.addAll((data['rows'] as List).map((r) => Map<String, Object>.from(r as Map)));
+          _storage = Map<String, int>.from(data['storage'] as Map);
+          _storageAt = data['storage_at'] as int?;
+        }
+      } on Object {
+        _rows.clear();
+        _storage = {};
+        _storageAt = null;
+      }
+    }
+    _loaded = true;
+  }
+
+  Future<T?> _readNative<T>(Future<T?> Function() read) async {
+    try {
+      return await read().timeout(const Duration(seconds: 2));
+    } on Exception {
+      return null;
+    }
+  }
+
   Future<void> sample({bool boundary = false, String? precedingMode}) async {
     if (!_eligible) {
       _previous = null;
@@ -194,7 +249,6 @@ class PhoneResourceObservations {
     final gen = _generation;
     final transition = _transition;
     final owner = AnalyticsManager.settledIdentity.value;
-    final build = AnalyticsManager.appBuild;
     final epoch = AnalyticsManager.identityEpoch;
     bool current() =>
         _eligible &&
@@ -208,36 +262,12 @@ class PhoneResourceObservations {
       PhoneWorkCounters.socketSent
     ];
     try {
-      if (!_loaded) {
-        await _writes;
-        final prefs = await SharedPreferences.getInstance();
-        if (!current()) return;
-        final raw = prefs.getString(_key);
-        if (raw != null) {
-          try {
-            final data = jsonDecode(raw);
-            if (data['owner'] == owner && data['epoch'] == epoch && data['build'] == build) {
-              _rows.addAll((data['rows'] as List).map((r) => Map<String, Object>.from(r as Map)));
-              _storage = Map<String, int>.from(data['storage'] as Map);
-              _storageAt = data['storage_at'] as int?;
-            }
-          } on Object {
-            _rows.clear();
-            _storage = {};
-            _storageAt = null;
-          }
-        }
-        _loaded = true;
-      }
+      await ensureLoaded();
+      if (!current() || !_loaded) return;
       if (presentation == 'resumed') unawaited(refreshStorage());
       if (_mode == 'idle' && _previous == null) return;
-      Map<String, Object?>? battery;
-      try {
-        battery = await _channel.invokeMapMethod<String, Object?>('read').timeout(const Duration(seconds: 2));
-      } on PlatformException {
-        // A phone may expose CPU and RSS even when its battery state is unknown.
-      }
-      final cpu = await _channel.invokeMethod<int>('cpuMillis').timeout(const Duration(seconds: 2));
+      final battery = await _readNative(() => _channel.invokeMapMethod<String, Object?>('read'));
+      final cpu = await _readNative(() => _channel.invokeMethod<int>('cpuMillis'));
       if (!current() || transition != _transition) return;
       final now = DateTime.now().millisecondsSinceEpoch;
       final thermal = battery?['thermal_state'] as String?;
@@ -263,7 +293,7 @@ class PhoneResourceObservations {
       _network = network;
       _rows.removeWhere((r) => now - (r['start_ms'] as int) > const Duration(days: 1).inMilliseconds);
       if (_rows.length > 128) _rows.removeRange(0, _rows.length - 128);
-      _persist();
+      if (row != null && mode != 'idle') _persist();
     } catch (_) {
       _previous = null;
     } finally {
@@ -292,14 +322,21 @@ class PhoneResourceObservations {
   /// Only app-owned roots. No names or paths are stored. Bound the walk and
   /// omit incomplete totals when a file disappears or the budget expires.
   Future<void> refreshStorage() async {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (!_eligible || _scanning || (_storageAt != null && now - _storageAt! < const Duration(days: 1).inMilliseconds)) {
-      return;
-    }
-    _scanning = true;
+    if (!_eligible || !_loaded || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     final gen = _generation;
-    _storageAt = now;
-    _storage = {};
+    try {
+      await (_storageScan ??= _scanStorage(gen));
+    } finally {
+      if (gen == _generation) _storageScan = null;
+    }
+  }
+
+  Future<void> _scanStorage(int gen) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (_storageAt != null && now >= _storageAt! && now - _storageAt! < const Duration(days: 1).inMilliseconds) return;
+    final tick = _clock.elapsedMilliseconds;
+    if (_lastScanAttempt != null && tick - _lastScanAttempt! < const Duration(hours: 1).inMilliseconds) return;
+    _lastScanAttempt = tick;
     try {
       final docs = await getApplicationDocumentsDirectory();
       final support = await getApplicationSupportDirectory();
@@ -334,17 +371,14 @@ class PhoneResourceObservations {
         }
       }
       if (_eligible && gen == _generation) {
+        _storageAt = DateTime.now().millisecondsSinceEpoch;
         _storage = totals;
         _persist();
       }
     } catch (_) {
       // Unavailable or incomplete; never substitute zero.
-    } finally {
-      _scanning = false;
     }
   }
-
-  bool _scanning = false;
 
   Map<String, Object> storageSince(int since, int until) =>
       _eligible && _storage.isNotEmpty && (_storageAt ?? 0) >= since && _storageAt! <= until

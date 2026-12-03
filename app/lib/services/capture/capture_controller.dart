@@ -1084,13 +1084,15 @@ class CaptureController extends ChangeNotifier
       readEnvironment: _readCaptureEnvironment,
       onCommit: (state) {
         if (!_captureControllerDisposed) {
-          PhoneResourceObservations.instance.modeChanged(switch (state.phase) {
-            CapturePhase.pendantLive => 'pendant_live',
-            CapturePhase.pendantBatchLive => 'pendant_batch',
-            CapturePhase.phoneLive => 'phone_live',
-            CapturePhase.phoneBatchLive => 'phone_batch',
-            _ => 'idle',
-          });
+          PhoneResourceObservations.instance.modeChanged(
+              this,
+              switch (state.phase) {
+                CapturePhase.pendantLive => 'pendant_live',
+                CapturePhase.pendantBatchLive => 'pendant_batch',
+                CapturePhase.phoneLive => 'phone_live',
+                CapturePhase.phoneBatchLive => 'phone_batch',
+                _ => 'idle',
+              });
           _syncCalendarGapTimer();
           _syncReconnectGraceTimer(state);
           _reconcileTranscriptionKeepAlive();
@@ -3125,7 +3127,7 @@ class CaptureController extends ChangeNotifier
     _stopLimitlessCustomLiveWatch();
     _clearIngressByteObserver();
     _uplinkSilence.cancel();
-    PhoneResourceObservations.instance.modeChanged('idle');
+    PhoneResourceObservations.instance.modeChanged(this, 'idle');
     _captureControllerDisposed = true;
     _retireConversationClosures(accountChanged: false);
     _reconnectGraceTimer?.cancel();

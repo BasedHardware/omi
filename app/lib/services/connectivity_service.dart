@@ -59,6 +59,7 @@ class ConnectivityService {
         'mobile' => 'cellular',
         'none' => 'offline',
         null => 'unknown',
+        final signature when signature.contains(',') => 'mixed',
         _ => 'other',
       };
 

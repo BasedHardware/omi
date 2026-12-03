@@ -229,4 +229,6 @@ Screen visits may repeat an interval: deduplicate its stable, installation-keyed
 interval_id across reports before comparing snapshots. Uploads retain only bounded
 numeric fields and enumerated modes, network and lifecycle states. The storage
 walk is budgeted to five seconds and 10,000 entries. Missing or incomplete sizes
-are omitted. Deploy the accepting backend schema before piloting a mobile build.
+are omitted. An incomplete scan can retry on a foreground wake after an hour.
+A successful inventory has a separate delivery marker so a later hourly beacon
+can include it even after the half-day CPU and memory summary was sent. Deploy the accepting backend schema before piloting a mobile build.

@@ -901,11 +901,14 @@ Future<http.Response> makeMultipartApiCall({
   Map<String, File> namedFiles = const {},
   void Function() Function(int bytes)? onAttemptBody,
 }) async {
-  Future<http.StreamedResponse> send(http.MultipartRequest request) {
+  Future<http.Response> send(http.MultipartRequest request) async {
     if (headersAtSend != null) request.headers.addAll(headersAtSend());
     final finish = onAttemptBody?.call(request.contentLength);
-    final response = _sendMultipartWithProgress(request, onUploadProgress);
-    return finish == null ? response : response.whenComplete(finish);
+    try {
+      return await _readMultipartBody(await _sendMultipartWithProgress(request, onUploadProgress));
+    } finally {
+      finish?.call();
+    }
   }
 
   try {
@@ -927,8 +930,7 @@ Future<http.Response> makeMultipartApiCall({
       namedFiles: namedFiles,
     );
 
-    var streamedResponse = await send(request);
-    var response = await _readMultipartBody(streamedResponse);
+    var response = await send(request);
 
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
@@ -946,8 +948,7 @@ Future<http.Response> makeMultipartApiCall({
             method: method,
             namedFiles: namedFiles,
           );
-          streamedResponse = await send(request);
-          return _readMultipartBody(streamedResponse);
+          return send(request);
         },
       );
     }

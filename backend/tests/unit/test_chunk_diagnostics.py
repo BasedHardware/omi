@@ -170,7 +170,7 @@ def test_firestore_page_replay_lookup_pagination_and_expiry(monkeypatch):
     assert store.read_page('different-owner', payload['window'], None, now)['report'] is None
 
 
-def test_phone_intervals_round_trip_and_reject_extra_or_overlapping_fields(client, monkeypatch):
+def test_route_serializes_phone_intervals_and_rejects_extra_or_overlapping_fields(client, monkeypatch):
     save = Mock()
     monkeypatch.setattr(store, 'save_page', save)
     data = page()

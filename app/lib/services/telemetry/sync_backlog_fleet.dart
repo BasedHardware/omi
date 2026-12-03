@@ -1,4 +1,3 @@
-import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -15,6 +14,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
+import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/telemetry/ring_fleet_observations.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
@@ -39,6 +39,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
   int _run = 0;
   FleetInstallationHour? _installationHour;
   FleetInstallationHour? _resourcePeriod;
+  FleetInstallationHour? _storageObservation;
 
   void start() {
     if (_timer != null || !(Platform.isIOS || Platform.isAndroid)) return;
@@ -166,6 +167,14 @@ class SyncBacklogFleet with WidgetsBindingObserver {
       if (token == null || token.isEmpty || !current()) return;
       final rows = await phone.getAllWals();
       if (!current()) return;
+      final resources = PhoneResourceObservations.instance;
+      try {
+        await resources.ensureLoaded();
+        await resources.refreshStorage();
+      } catch (_) {
+        // A resource inventory failure must not suppress the hourly backlog.
+      }
+      if (!current()) return;
       final capturedAt = DateTime.now().toUtc();
       if (capturedAt.millisecondsSinceEpoch ~/ _hourMillis != hour) return;
       final start = DateTime.fromMillisecondsSinceEpoch(
@@ -174,27 +183,6 @@ class SyncBacklogFleet with WidgetsBindingObserver {
       );
       if (!capturedAt.isAfter(start)) return;
       final values = phoneBacklogSnapshot(rows, capturedAt);
-      // Failure of the optional resource marker or cached observation must not suppress backlog delivery.
-      try {
-        final resources = PhoneResourceObservations.instance;
-        final epoch = hour ~/ 12;
-        final end = epoch * 12 * _hourMillis;
-        final resourceValues = summarizePhoneResources(resources.intervals(end - 12 * _hourMillis, end));
-        if (resourceValues.isNotEmpty) {
-          final marker = _resourcePeriod ??=
-              FleetInstallationHour(await getApplicationSupportDirectory(), name: 'phone_resource_half_day');
-          if (current() && await marker.reserve(epoch)) {
-            values.addAll(resourceValues);
-            final storage =
-                resources.storageSince(capturedAt.millisecondsSinceEpoch - 86400000, capturedAt.millisecondsSinceEpoch);
-            if (storage.isNotEmpty) {
-              final bytes =
-                  storage.entries.where((e) => e.key.endsWith('_bytes')).fold<int>(0, (n, e) => n + (e.value as int));
-              values['phone_app_files_mib'] = bytes / (1 << 20);
-            }
-          }
-        }
-      } catch (_) {}
       final capturedRing = identical(ring, _ring) ? ring?.fleetRing?.take() : null;
       if (capturedRing != null && ring!.status == DeviceConnectionState.connected) {
         final info = capturedRing.info;
@@ -224,23 +212,43 @@ class SyncBacklogFleet with WidgetsBindingObserver {
           HttpHeaders.authorizationHeader: 'Bearer $token',
           HttpHeaders.contentTypeHeader: 'application/json',
           'X-App-Build': build,
-        })
-        ..body = jsonEncode({
-          'schema_version': 1,
-          'platform': Platform.isIOS ? 'ios' : 'android',
-          'build_channel': currentAppChannel() == AppChannel.beta ? 'beta' : 'stable',
-          'app_version': platform.appVersion,
-          'window_start': start.toIso8601String(),
-          'window_end': capturedAt.toIso8601String(),
-          'counters': [],
-          'histograms': [],
-          'sync_backlog': values,
         });
 
-      // Consume before sending, including when a timeout makes delivery
-      // ambiguous. An installation marker has no account or device identity.
+      // Reserve only for an admitted beacon, before an ambiguous POST.
       if (!await installationHour.reserve(hour)) return;
       if (!current() || !SyncBacklogFleetGate.cached) return;
+      final epoch = hour ~/ 12;
+      final end = epoch * 12 * _hourMillis;
+      try {
+        final support = await getApplicationSupportDirectory();
+        if (!current() || !SyncBacklogFleetGate.cached) return;
+        final summary = summarizePhoneResources(resources.intervals(end - 12 * _hourMillis, end));
+        final period = _resourcePeriod ??= FleetInstallationHour(support, name: 'phone_resource_half_day');
+        if (summary.isNotEmpty && await period.reserve(epoch)) values.addAll(summary);
+        // Inventory retries independently from interval delivery when its bounded scan fails.
+        final time = capturedAt.millisecondsSinceEpoch;
+        final storage = resources.storageSince(time - 86400000, time);
+        final stamp = _storageObservation ??= FleetInstallationHour(support, name: 'phone_resource_storage_ms');
+        if (storage.isNotEmpty && current() && await stamp.reserve(storage['observed_ms'] as int)) {
+          final bytes =
+              storage.entries.where((e) => e.key.endsWith('_bytes')).fold<int>(0, (n, e) => n + (e.value as int));
+          values['phone_app_files_mib'] = bytes / (1 << 20);
+        }
+      } catch (_) {
+        // Keep the eligible backlog and any resource families already reserved.
+      }
+      if (!current() || !SyncBacklogFleetGate.cached) return;
+      request.body = jsonEncode({
+        'schema_version': 1,
+        'platform': Platform.isIOS ? 'ios' : 'android',
+        'build_channel': currentAppChannel() == AppChannel.beta ? 'beta' : 'stable',
+        'app_version': platform.appVersion,
+        'window_start': start.toIso8601String(),
+        'window_end': capturedAt.toIso8601String(),
+        'counters': [],
+        'histograms': [],
+        'sync_backlog': values,
+      });
       final client = http.Client();
       try {
         await client.send(request).timeout(const Duration(seconds: 10));

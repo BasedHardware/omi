@@ -1,6 +1,5 @@
 // Sends bounded technical metadata from retained phone recordings.
 // Exact chunk timing is a separate, account-specific choice on the Diagnostics screen.
-import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -15,6 +14,7 @@ import 'package:omi/env/environment_profile.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/chunk_diagnostics_gate.dart';
+import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -279,6 +279,8 @@ class ChunkDiagnostics with WidgetsBindingObserver {
         }
         final pages = max(1, (chunks.length + 199) ~/ 200);
         final resources = PhoneResourceObservations.instance;
+        await resources.ensureLoaded();
+        if (!current()) return;
         final resourceRows = resources.intervals(max(enabled, since), observed);
         final storage = resources.storageSince(enabled, observed);
         final firmware = device.firmwareRevision;
