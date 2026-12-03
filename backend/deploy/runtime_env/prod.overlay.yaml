@@ -324,7 +324,9 @@ overlay:
           category: rollout
     pusher:
       env:
-        # SCA-2304: preserve the rollback after the pusher latency breaches.
+        # SCA-2304: preserve the rollback after the pusher latency breaches. Re-asserted by the 2026-12-03 break-glass fold-back
+        # (run 47001650092); compression stays off until requalified
+        # (listen_pusher_pipeline/changes/2026-11-15-pusher-codec-latency-budget.md).
         AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED: {value: 'false', category: ops_kill}
         NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
@@ -1136,6 +1138,7 @@ overlay:
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+          BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
@@ -1634,6 +1637,7 @@ overlay:
           CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
           CONVERSATIONS_V3_BACKFILL: {value: 'on', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+          BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
@@ -2472,11 +2476,21 @@ overlay:
         flags:
           --service-account: backend-jobs-runtime@based-hardware.iam.gserviceaccount.com
         secrets:
+          GOOGLE_MAPS_API_KEY:
+            secret: GOOGLE_MAPS_API_KEY
+            version: latest
+          LANGCHAIN_API_KEY:
+            secret: LANGCHAIN_API_KEY
+            version: latest
           REDIS_DB_PASSWORD:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          # Preserve the production recap job's existing LangSmith configuration.
+          LANGCHAIN_ENDPOINT: {value: 'https://api.smith.langchain.com', category: integrations}
+          LANGCHAIN_PROJECT: {value: 'production', category: integrations}
+          LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
           PINECONE_INDEX_NAME:
             value: memories-backend
           REDIS_DB_HOST:
