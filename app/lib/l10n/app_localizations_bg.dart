@@ -16690,4 +16690,22 @@ class AppLocalizationsBg extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Извън обхват ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Записано';
+
+  @override
+  String get recapRecordedExplainer => 'Реч, записана в разговорите от това обобщение.';
+
+  @override
+  String get recapScreenTimeTitle => 'Екранно време';
+
+  @override
+  String get recapScreenTimeExplainer => 'От Omi за Mac. Почивки над 5 минути не се броят.';
+
+  @override
+  String get recapNoMemories => 'Няма нови спомени в това обобщение.';
+
+  @override
+  String get recapNoTasks => 'Няма нови задачи в това обобщение.';
 }

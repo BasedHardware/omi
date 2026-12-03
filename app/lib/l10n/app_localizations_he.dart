@@ -16502,4 +16502,22 @@ class AppLocalizationsHe extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'לא בסביבה ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'הוקלט';
+
+  @override
+  String get recapRecordedExplainer => 'דיבור שהוקלט בשיחות של הסיכום הזה.';
+
+  @override
+  String get recapScreenTimeTitle => 'זמן מסך';
+
+  @override
+  String get recapScreenTimeExplainer => 'מ-Omi ל-Mac. הפסקות של יותר מ-5 דקות לא נספרות.';
+
+  @override
+  String get recapNoMemories => 'אין זיכרונות חדשים בסיכום הזה.';
+
+  @override
+  String get recapNoTasks => 'אין משימות חדשות בסיכום הזה.';
 }

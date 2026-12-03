@@ -13944,6 +13944,69 @@
         "title": "DailySummaryActionItem",
         "type": "object"
       },
+      "DailySummaryConversationRef": {
+        "description": "One conversation the recap summarized, enough to list it without another read.",
+        "properties": {
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "DailySummaryConversationRef",
+        "type": "object"
+      },
       "DailySummaryDayStats": {
         "properties": {
           "action_items_count": {
@@ -14045,6 +14108,20 @@
             ],
             "title": "Total Duration Minutes"
           },
+          "watching_by_hour": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DailySummaryHourMinutes"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watching By Hour"
+          },
           "watching_coverage": {
             "anyOf": [
               {
@@ -14113,6 +14190,35 @@
           }
         },
         "title": "DailySummaryDecisionMade",
+        "type": "object"
+      },
+      "DailySummaryHourMinutes": {
+        "properties": {
+          "hour": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hour"
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes"
+          }
+        },
+        "title": "DailySummaryHourMinutes",
         "type": "object"
       },
       "DailySummaryKnowledgeNugget": {
@@ -14220,6 +14326,20 @@
               }
             ],
             "title": "Action Items"
+          },
+          "conversation_refs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DailySummaryConversationRef"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Refs"
           },
           "created_at": {
             "anyOf": [
@@ -14374,6 +14494,30 @@
               }
             ],
             "title": "Unresolved Questions"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
           }
         },
         "title": "DailySummaryResponse",
