@@ -217,7 +217,8 @@ def test_provider_unit_is_admitted_outside_the_gpu_ring(world, monkeypatch):
 
 def test_provider_attempt_evidence_is_atomic_private_and_deduplicated(world, monkeypatch):
     from datetime import datetime, timedelta, timezone
-    from utils.batch_pipeline.provider_attempt_evidence import document_key
+    from utils.batch_pipeline.provider_attempt_evidence import conversation_key, document_key
+    from utils.sync.capture import chunk_identity
 
     _, store = world
     admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
@@ -232,11 +233,17 @@ def test_provider_attempt_evidence_is_atomic_private_and_deduplicated(world, mon
     assert len(evidence_id) == 64 and 'private-attempt-token' not in evidence_id
     assert evidence == {
         'stage': 'dev',
+        'owner_key': owner_key(OWNER),
+        'conversation_keys': sorted(
+            conversation_key(owner_key(OWNER), conversation_id)
+            for conversation_id in ('conv-1', chunk_identity(OWNER, 'omi', None, False, 10))
+        ),
         'started_at': 200.0,
         'eligible_at': 100.0,
         'eligibility_source': 'provider_admission',
         'expires_at': datetime.fromtimestamp(200.0, timezone.utc) + timedelta(days=30),
     }
+    assert 'conv-1' not in repr(evidence)
     assert running['state'] == RUNNING
     assert job(store, 'p1')['state'] == RUNNING
 

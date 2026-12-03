@@ -83,6 +83,8 @@ from utils.batch_pipeline.provider_stt_admission import (
 )
 from utils.batch_pipeline.provider_attempt_evidence import document as attempt_evidence_document
 from utils.batch_pipeline.provider_attempt_evidence import document_key as attempt_evidence_key
+from utils.batch_pipeline.provider_attempt_evidence import conversation_key as attempt_evidence_conversation_key
+from utils.batch_pipeline.provider_attempt_evidence import linked_conversation_ids as attempt_evidence_conversation_ids
 from utils.batch_pipeline.vendor_route_contracts import (
     ATTEMPTS_FIELD,
     HOLD_FIELD,
@@ -365,11 +367,17 @@ class ProviderSttStore:
                 job['provider_intent']['vendor_skipped'] = True
             if legacy_usage_period is not None:
                 job[LEGACY_PERIOD_FIELD] = legacy_usage_period
+            owner_hash = owner_key(job['owner_id'])
             tx.put(
                 'provider_attempt_evidence',
                 attempt_evidence_key(segment_id, token),
                 attempt_evidence_document(
                     self.stage,
+                    owner_key=owner_hash,
+                    conversation_keys=[
+                        attempt_evidence_conversation_key(owner_hash, conversation_id)
+                        for conversation_id in attempt_evidence_conversation_ids(job)
+                    ],
                     started_at=attempt.started_at,
                     eligible_at=attempt.eligible_at,
                     eligibility_source=attempt.eligibility_source,
