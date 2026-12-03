@@ -29,6 +29,7 @@ from utils.batch_pipeline.contracts import (
     WorkItem,
 )
 from utils.batch_pipeline.end_priority import tail_arm, tail_to_promote
+from utils.batch_pipeline.fresh_class import ended_inside_bar
 from config.batch_pipeline_vendor_overflow import thresholds as overflow_thresholds
 from utils.batch_pipeline.provider_stt_admission import OVERFLOW_DUE_FIELD, OVERFLOW_LANGUAGE_FIELD
 from utils.batch_pipeline.result_protocol import stamp
@@ -65,6 +66,7 @@ def admit(
     intake_refusal: allowance_hold.IntakeRefusal | None = None,
     overflow_language: str | None = None,
     service_priority: int | None = None,
+    fresh_unit_priority: int | None = None,
     tail_capture_received_at: float | None = None,
 ) -> dict:
     """Admit one content upload atomically.
@@ -80,6 +82,8 @@ def admit(
     overflow threshold (``utils.batch_pipeline.overflow_pump``); it survives an allowance park.
     ``service_priority`` (experiment fresh_class_for_new_audio) is the class the GPU ring serves every
     new unit with when it is ahead of the item's own; the row keeps the item's class as ``admitted_priority``.
+    ``fresh_unit_priority`` is that class for an upload whose oldest audio is past the fresh bar: only the
+    new units whose own audio ended inside the bar are served with it.
     ``tail_capture_received_at`` carries the sync router's verified clock provenance.
     """
     enqueue_item = enqueue or Scheduler.enqueue_in_transaction
@@ -87,6 +91,9 @@ def admit(
     # Only the GPU ring has classes to be served in; a provider-stage enqueue takes no such argument.
     ring: dict[str, Any] = (
         {'service_priority': service_priority} if enqueue is None and service_priority is not None else {}
+    )
+    fresh_units: dict[str, Any] = (
+        {'service_priority': fresh_unit_priority} if enqueue is None and fresh_unit_priority is not None else {}
     )
     if not items or tuple(item.segment_id for item in items) != binding.segment_ids:
         raise ValueError('complete ordered sibling set must match immutable projection binding')
@@ -234,6 +241,8 @@ def admit(
         for item in items:
             candidate = item.segment_id == tail_candidate and not park_allowance
             promoted = candidate and arm == TAIL_PRIORITY_SERVED
+            by_end = bool(fresh_units) and ended_inside_bar(item, now)
+            item_ring = fresh_units if by_end else ring
             if require_artifacts:
                 key = artifact_id(item.segment_id, item.audio_uri)
                 artifact = tx.get('artifacts', key)
@@ -250,7 +259,7 @@ def admit(
             proposal = (source_aliases or {}).get(item.segment_id)
             unit_enqueue = unit_enqueues.get(item.segment_id)
             ring_unit = enqueue is None and proposal is None and unit_enqueue is None
-            unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else ring
+            unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else item_ring
             if proposal is not None:
                 from database.batch_pipeline_source_reuse import enqueue_alias, attach_alias_artifacts
 
@@ -261,7 +270,7 @@ def admit(
                     created = unit_enqueue(tx, item, now, policy=admission)
                 elif park_allowance:
                     created = Scheduler.enqueue_in_transaction(
-                        tx, item, now, policy=admission, park_allowance=True, **ring
+                        tx, item, now, policy=admission, park_allowance=True, **item_ring
                     )
                 else:
                     created = enqueue_item(tx, item, now, policy=admission, **unit_ring)
@@ -271,9 +280,10 @@ def admit(
                     tx.put('jobs', item.segment_id, marked)
             created_units += int(bool(created) and not item.shadow)
             if created and sync_gpu and ring_unit:
-                rule = 'unit_end' if promoted else 'lane_start'
+                rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'
                 # The class the ring serves (Scheduler.enqueue_in_transaction): an earlier service_priority
                 # (tail promotion or experiment fresh_class_for_new_audio) wins over the item's own class.
+                # A unit on the allowance-park path is counted in the class of its upload, never by its own end.
                 served_ring = ring if park_allowance else unit_ring
                 override = served_ring.get('service_priority')
                 assigned = Priority(min(int(item.priority), int(override)) if override is not None else item.priority)
