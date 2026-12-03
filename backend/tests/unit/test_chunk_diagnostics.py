@@ -155,3 +155,31 @@ def test_firestore_page_replay_lookup_pagination_and_expiry(monkeypatch):
     assert following['next'] is None and following['report'] != first['report']
     assert store.read_page(uid, payload['window'], None, now + timedelta(days=31))['report'] is None
     assert store.read_page('different-owner', payload['window'], None, now)['report'] is None
+
+
+def test_phone_intervals_round_trip_and_reject_extra_or_overlapping_fields(client, monkeypatch):
+    save = Mock()
+    monkeypatch.setattr(store, 'save_page', save)
+    data = page()
+    observation = dict(
+        start_ms=data['since_ms'],
+        end_ms=data['observed_ms'],
+        mode='phone_live',
+        app_state='paused',
+        network='wifi',
+        rss_start_bytes=12345,
+        rss_end_bytes=12350,
+        wal_written_bytes=0,
+        batch_body_attempted_bytes=0,
+        ble_bytes=0,
+        websocket_bytes=10,
+    )
+    data['phone_intervals'] = [observation]
+    assert client.post('/v1/mobile/chunk-diagnostics', json=data).status_code == 201
+    save.assert_called_once_with('owner', data)
+    for intervals in ([observation, observation], [dict(observation, path='secret')]):
+        response = client.post('/v1/mobile/chunk-diagnostics', json=dict(data, phone_intervals=intervals))
+        assert response.status_code == 422
+        assert 'secret' not in response.text
+    assert client.post('/v1/mobile/chunk-diagnostics', json=dict(data, page=1, pages=2)).status_code == 422
+    assert save.call_count == 1

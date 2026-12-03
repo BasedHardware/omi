@@ -492,6 +492,14 @@ final class QuickActionsIconPatcher: NSObject {
     // so this telemetry read cannot leave UIDevice battery monitoring enabled.
     let phoneBatteryChannel = FlutterMethodChannel(name: "com.omi/phone_battery", binaryMessenger: messenger)
     phoneBatteryChannel.setMethodCallHandler { call, result in
+        if call.method == "cpuMillis" {
+            var usage = rusage()
+            guard getrusage(RUSAGE_SELF, &usage) == 0 else { result(nil); return }
+            let seconds = Int64(usage.ru_utime.tv_sec) + Int64(usage.ru_stime.tv_sec)
+            let micros = Int64(usage.ru_utime.tv_usec) + Int64(usage.ru_stime.tv_usec)
+            result(seconds * 1000 + micros / 1000)
+            return
+        }
         guard call.method == "read" else {
             result(FlutterMethodNotImplemented)
             return

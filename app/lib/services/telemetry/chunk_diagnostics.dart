@@ -1,5 +1,6 @@
 // Sends bounded technical metadata from retained phone recordings.
 // Exact chunk timing is a separate, account-specific choice on the Diagnostics screen.
+import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -124,6 +125,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
   void start(LocalWalSyncImpl phone) {
     stop();
     if (!Platform.isIOS && !Platform.isAndroid) return;
+    PhoneResourceObservations.instance.start();
     _phone = phone;
     WidgetsBinding.instance.addObserver(this);
     AnalyticsManager.trackingConsent.addListener(_cancel);
@@ -169,6 +171,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     AnalyticsManager.trackingConsent.removeListener(_cancel);
     AnalyticsManager.settledIdentity.removeListener(_identityChanged);
+    PhoneResourceObservations.instance.stop();
     _phone = null;
     _cancel();
   }
@@ -179,6 +182,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
   }
 
   Future<void> sendIfDue() async {
+    unawaited(PhoneResourceObservations.instance.sample());
     final phone = _phone;
     if (_busy || phone == null || !phone.fleetInventoryReady || !AnalyticsManager.trackingEnabled) return;
     _busy = true;
@@ -268,10 +272,13 @@ class ChunkDiagnostics with WidgetsBindingObserver {
               .fold<int>(0, (total, c) => total + (c['end_ms'] as int) - (c['start_ms'] as int));
         }
         final pages = max(1, (chunks.length + 199) ~/ 200);
+        final resources = PhoneResourceObservations.instance;
+        final resourceRows = resources.intervals(max(enabled, since), observed);
+        final storage = resources.storageSince(enabled, observed);
         final firmware = device.firmwareRevision;
         final bodies = <String>[];
         for (var page = 0; page < pages; page++) {
-          bodies.add(jsonEncode({
+          final body = <String, Object?>{
             'version': 1,
             'window': observed ~/ _period.inMilliseconds,
             'observed_ms': observed,
@@ -285,7 +292,20 @@ class ChunkDiagnostics with WidgetsBindingObserver {
             if (RegExp(r'^\d{1,4}\.\d{1,4}\.\d{1,4}$').hasMatch(firmware)) 'firmware': firmware,
             'health': health,
             'chunks': chunks.sublist(page * 200, min((page + 1) * 200, chunks.length)),
-          }));
+          };
+          if (page == 0) {
+            if (storage.isNotEmpty) body['phone_storage'] = storage;
+            // Preserve the parent's page body bound even for a dense 200-chunk page.
+            var budget = 128 * 1024 - utf8.encode(jsonEncode(body)).length - 64;
+            final included = <Map<String, Object>>[];
+            for (final row in resourceRows.reversed) {
+              budget -= jsonEncode(row).length + 1;
+              if (budget < 0) break;
+              included.add(row);
+            }
+            if (included.isNotEmpty) body['phone_intervals'] = included.reversed.toList();
+          }
+          bodies.add(jsonEncode(body));
         }
         if (!current()) return;
         pending = _pending = _PendingReport(uid, enabled, observed, cadence.scheduled, bodies);

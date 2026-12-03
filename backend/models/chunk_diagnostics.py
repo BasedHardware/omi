@@ -54,6 +54,41 @@ class Health(StrictReport):
     weakest_disconnect_rssi: Annotated[int, Field(ge=-127, le=-1)] | None = None
 
 
+Bytes = Annotated[int, Field(ge=0, le=2**53 - 1)]
+
+
+class PhoneInterval(StrictReport):
+    start_ms: Timestamp
+    end_ms: Timestamp
+    mode: Literal['phone_live', 'phone_batch', 'pendant_live', 'pendant_batch', 'upload']
+    network: Literal['wifi', 'cellular', 'offline', 'other', 'mixed', 'unknown']
+    app_state: Literal['resumed', 'inactive', 'hidden', 'paused', 'detached', 'mixed', 'unknown']
+    cpu_ms: Bytes | None = None
+    rss_start_bytes: Bytes
+    rss_end_bytes: Bytes
+    unplugged_endpoint_drop_pp: Annotated[int, Field(ge=0, le=100)] | None = None
+    thermal_elevated: bool | None = None
+    wal_written_bytes: Bytes
+    batch_body_attempted_bytes: Bytes
+    ble_bytes: Bytes
+    websocket_bytes: Bytes
+
+    @model_validator(mode='after')
+    def positive_window(self):
+        if not 0 < self.end_ms - self.start_ms <= 1200000:
+            raise ValueError('invalid resource interval')
+        return self
+
+
+class PhoneStorage(StrictReport):
+    observed_ms: Timestamp
+    audio_bytes: Bytes
+    database_bytes: Bytes
+    model_bytes: Bytes
+    cache_bytes: Bytes
+    other_bytes: Bytes
+
+
 class ChunkReport(StrictReport):
     version: Literal[1]
     window: Count
@@ -67,12 +102,23 @@ class ChunkReport(StrictReport):
     pages: Annotated[int, Field(ge=1, le=64)]
     omitted: Count
     health: Health
+    phone_intervals: list[PhoneInterval] | None = Field(default=None, max_length=128)
+    phone_storage: PhoneStorage | None = None
     chunks: list[Chunk] = Field(max_length=200)
 
     @model_validator(mode='after')
     def valid_page(self):
         if self.page >= self.pages or self.window != self.observed_ms // 43_200_000 or self.since_ms > self.observed_ms:
             raise ValueError('invalid report window')
+        if self.page and (self.phone_intervals is not None or self.phone_storage is not None):
+            raise ValueError('phone resources belong on the first page')
+        previous = self.since_ms
+        for interval in self.phone_intervals or ():
+            if interval.start_ms < previous or interval.end_ms > self.observed_ms:
+                raise ValueError('overlapping or out-of-window resources')
+            previous = interval.end_ms
+        if self.phone_storage and self.phone_storage.observed_ms > self.observed_ms:
+            raise ValueError('future storage sample')
         return self
 
 

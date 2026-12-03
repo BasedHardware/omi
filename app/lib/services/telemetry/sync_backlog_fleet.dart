@@ -1,3 +1,4 @@
+import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -37,6 +38,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
   bool _busy = false;
   int _run = 0;
   FleetInstallationHour? _installationHour;
+  FleetInstallationHour? _resourcePeriod;
 
   void start() {
     if (_timer != null || !(Platform.isIOS || Platform.isAndroid)) return;
@@ -105,6 +107,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
 
   Future<void> _tick() async {
     if (_busy || _timer == null) return;
+    unawaited(PhoneResourceObservations.instance.sample());
     _busy = true;
     final run = _run;
     try {
@@ -171,6 +174,27 @@ class SyncBacklogFleet with WidgetsBindingObserver {
       );
       if (!capturedAt.isAfter(start)) return;
       final values = phoneBacklogSnapshot(rows, capturedAt);
+      // Failure of the optional resource marker or cached observation must not suppress backlog delivery.
+      try {
+        final resources = PhoneResourceObservations.instance;
+        final epoch = hour ~/ 12;
+        final end = epoch * 12 * _hourMillis;
+        final resourceValues = summarizePhoneResources(resources.intervals(end - 12 * _hourMillis, end));
+        if (resourceValues.isNotEmpty) {
+          final marker = _resourcePeriod ??=
+              FleetInstallationHour(await getApplicationSupportDirectory(), name: 'phone_resource_half_day');
+          if (current() && await marker.reserve(epoch)) {
+            values.addAll(resourceValues);
+            final storage =
+                resources.storageSince(capturedAt.millisecondsSinceEpoch - 86400000, capturedAt.millisecondsSinceEpoch);
+            if (storage.isNotEmpty) {
+              final bytes =
+                  storage.entries.where((e) => e.key.endsWith('_bytes')).fold<int>(0, (n, e) => n + (e.value as int));
+              values['phone_app_files_mib'] = bytes / (1 << 20);
+            }
+          }
+        }
+      } catch (_) {}
       final capturedRing = identical(ring, _ring) ? ring?.fleetRing?.take() : null;
       if (capturedRing != null && ring!.status == DeviceConnectionState.connected) {
         final info = capturedRing.info;
@@ -236,7 +260,8 @@ class SyncBacklogFleet with WidgetsBindingObserver {
 /// ambiguous or the process restarts, the reserved hour stays consumed.
 @visibleForTesting
 class FleetInstallationHour {
-  FleetInstallationHour(Directory support) : _marker = File('${support.path}/sync-backlog-fleet-hour');
+  FleetInstallationHour(Directory support, {String name = 'sync-backlog-fleet-hour'})
+      : _marker = File('${support.path}/$name');
 
   final File _marker;
   int? _lastReserved;

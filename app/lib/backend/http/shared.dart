@@ -899,10 +899,13 @@ Future<http.Response> makeMultipartApiCall({
   String method = 'POST',
   UploadProgressCallback? onUploadProgress,
   Map<String, File> namedFiles = const {},
+  void Function() Function(int bytes)? onAttemptBody,
 }) async {
   Future<http.StreamedResponse> send(http.MultipartRequest request) {
     if (headersAtSend != null) request.headers.addAll(headersAtSend());
-    return _sendMultipartWithProgress(request, onUploadProgress);
+    final finish = onAttemptBody?.call(request.contentLength);
+    final response = _sendMultipartWithProgress(request, onUploadProgress);
+    return finish == null ? response : response.whenComplete(finish);
   }
 
   try {
