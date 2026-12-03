@@ -167,6 +167,16 @@ speech (`auto`, so the silence that closed it is included). Rewrites and backfil
 It leaves backend-sync with the other builder metrics; `finish_to_visible` above covers only a Finish that
 named a live window, this one covers every way a conversation ends.
 
+`omi_conversations_v3_end_request_to_summary_seconds` and `omi_conversations_v3_end_request_to_title_seconds`
+measure a user-ended conversation from the arrival of its End request at the server, by one rule for every
+account whatever its experiments: `POST /v1/conversations` and a client's finalize by id keep the arrival for
+12 hours (`utils/conversations/v3/end_requests.py`), and the summary pass that stores the first summary takes
+the earliest request no earlier than 60 s before the last speech, no earlier than the first speech and no later
+than 10 min after the last speech. `omi_conversations_v3_end_request_matches_total{result=matched|missing}`
+is their coverage. The `_by_arm` twins carry an experiment arm as a label only. The row keeps both instants
+(`v3_end_requested_at`, `v3_first_title_at`); each is written once, in a write that happens anyway, and is read
+by nothing but measurement.
+
 `omi_batch_pipeline_capture_to_text_seconds{rollout=all|some|none}` observes each batch unit part whose
 transcript was just committed into a conversation, measured from the end of its captured audio, so it spans
 the phone's upload, admission, transcription and the write. Silence, replays, holds and quarantines are not

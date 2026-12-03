@@ -13,6 +13,7 @@ from config import reliability_experiments
 from database.firestore_write_probe import count_committed_writes, probe_enabled, probe_installed
 from utils.conversations.v3 import policy
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_PATHS
+from utils.summary_quality import valid_title
 
 logger = logging.getLogger(__name__)
 
@@ -423,6 +424,95 @@ def observe_end_to_done(row, path):
 def observe_summary_wait(until, result):
     if until in ('outline', 'summary') and result in ('ready', 'outline', 'timeout', 'off'):
         safe_metric(lambda: SUMMARY_WAIT.labels(until, result).inc())
+
+
+# End request series. One definition for every account: the start is the arrival of the End request at the
+# server (utils/conversations/v3/end_requests.py), which every app build produces, never an instant only some
+# experiment stores. An experiment arm is a label of the by-arm twins and changes nothing else. Both row stamps
+# below are written for every account and read by nothing but these series and offline comparisons.
+END_REQUESTED_FIELD = 'v3_end_requested_at'
+FIRST_TITLE_FIELD = 'v3_first_title_at'
+END_REQUEST_RESULTS = ('matched', 'missing')
+END_REQUEST_TO_SUMMARY = Histogram(
+    'omi_conversations_v3_end_request_to_summary_seconds',
+    'End request arrival to the first stored summary of a user-ended conversation',
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_REQUEST_TO_SUMMARY_BY_ARM = Histogram(
+    'omi_conversations_v3_end_request_to_summary_by_arm_seconds',
+    'End request arrival to the first stored summary of a user-ended conversation, by experiment arm',
+    ['end', 'experiment', 'arm'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_REQUEST_TO_TITLE = Histogram(
+    'omi_conversations_v3_end_request_to_title_seconds',
+    'End request arrival to the first valid title of a user-ended conversation, zero when it was already titled',
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_REQUEST_TO_TITLE_BY_ARM = Histogram(
+    'omi_conversations_v3_end_request_to_title_by_arm_seconds',
+    'End request arrival to the first valid title of a user-ended conversation, by experiment arm',
+    ['end', 'experiment', 'arm'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_REQUEST_MATCHES = Counter(
+    'omi_conversations_v3_end_request_matches_total',
+    'First stored summaries of user-ended conversations, by whether their End request was found',
+    ['result'],
+)
+for outcome in END_REQUEST_RESULTS:
+    END_REQUEST_MATCHES.labels(outcome)
+for experiment in TRACKED_EXPERIMENTS:
+    for arm_name in EXPERIMENT_ARMS:
+        END_REQUEST_TO_SUMMARY_BY_ARM.labels('manual', experiment, arm_name)
+        END_REQUEST_TO_TITLE_BY_ARM.labels('manual', experiment, arm_name)
+
+
+def _stored_title(row):
+    structured = row.get('structured')
+    return structured.get('title') if isinstance(structured, dict) else None
+
+
+def first_title_stamp(prior, write, now):
+    """``{FIRST_TITLE_FIELD: now}`` for the write that gives a derived row its first valid title, else ``{}``.
+
+    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. The
+    stamp is set once: a row that already holds the stamp, or already had a valid title, gets nothing, so a
+    row titled before this stamp existed stays without one. Backfilled rows are left alone. Pure.
+    """
+    if (
+        write.get('v3_derived', prior.get('v3_derived')) is not True
+        or write.get('backfilled')
+        or prior.get('backfilled')
+    ):
+        return {}
+    if write.get(FIRST_TITLE_FIELD) or prior.get(FIRST_TITLE_FIELD):
+        return {}
+    if valid_title(_stored_title(prior)) or not valid_title(_stored_title(write)):
+        return {}
+    return {FIRST_TITLE_FIELD: now}
+
+
+def observe_end_request(uid, requested_at, stored_at, title_at):
+    """One call per first stored summary of a user-ended conversation.
+
+    ``requested_at`` is the End request that ended it (None when none was found: counted, not timed),
+    ``stored_at`` when the summary was stored, ``title_at`` when the row first had a valid title (None
+    when that is not known). A title that was there before the request counts as zero seconds.
+    """
+    requested_at = policy.capture_clock(requested_at) if isinstance(requested_at, datetime) else None
+    END_REQUEST_MATCHES.labels('matched' if requested_at else 'missing').inc()
+    stored_at = policy.capture_clock(stored_at) if isinstance(stored_at, datetime) else None
+    if requested_at is None or stored_at is None:
+        return
+    seconds = max(0.0, (stored_at - requested_at).total_seconds())
+    END_REQUEST_TO_SUMMARY.observe(seconds)
+    _observe_by_experiment(END_REQUEST_TO_SUMMARY_BY_ARM, 'manual', seconds, uid)
+    title_at = policy.capture_clock(title_at) if isinstance(title_at, datetime) else None
+    if title_at is not None:
+        seconds = max(0.0, (title_at - requested_at).total_seconds())
+        END_REQUEST_TO_TITLE.observe(seconds)
+        _observe_by_experiment(END_REQUEST_TO_TITLE_BY_ARM, 'manual', seconds, uid)
 
 
 # The max gives each settled group one sample. At the candidate thresholds, use the last

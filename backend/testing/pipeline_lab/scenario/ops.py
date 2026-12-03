@@ -419,8 +419,11 @@ class ScenarioOps(ProductV3Ops):
 
     async def _on_finish(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
         from utils.conversations.process_conversation import retrieve_in_progress_conversation
+        from utils.conversations.v3 import end_requests
         from utils.conversations.v3.finish import finish_live_window
 
+        # The route's first step for every account: keep when the End request arrived (measurement only).
+        await asyncio.to_thread(end_requests.note, uid)
         tap = len(self.finish_taps) + 1
         current = await asyncio.to_thread(retrieve_in_progress_conversation, uid)
         if current:
@@ -465,7 +468,7 @@ class ScenarioOps(ProductV3Ops):
         store the End with its live words, keep the listening recording's attributes with it, wake the
         builder. The response and the listening session's own finalization are not played."""
         from utils.conversations.process_conversation import retrieve_in_progress_conversation
-        from utils.conversations.v3 import end_record, manual_cuts
+        from utils.conversations.v3 import end_record, end_requests, manual_cuts
 
         end = self.scenario.end
         assert end is not None
@@ -473,6 +476,7 @@ class ScenarioOps(ProductV3Ops):
         tail = end.live_tail(self.scenario)
 
         def run() -> tuple[Any, Any]:
+            end_requests.note(uid, at)  # every account, before anything an experiment does
             cut_id = (
                 manual_cuts.record_end(uid, ended_at=at, now=at)
                 if tail is None
