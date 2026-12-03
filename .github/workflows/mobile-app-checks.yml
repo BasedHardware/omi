@@ -1100,7 +1100,10 @@ jobs:
       - ios-compile-check
       - dart-tests-kiritimati
       - dart-tests-pago-pago
-    if: ${{ always() }}
+    # A superseded PR has no release evidence to publish. Waiting for its
+    # cancelled aggregate on a busy standard runner delays the newer head.
+    # The PR dispatcher requires the aggregate's explicit success output.
+    if: ${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}
     timeout-minutes: 10
     steps:
       - name: Aggregate conditional mobile checks

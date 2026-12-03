@@ -102,7 +102,8 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertIn("PUSH_BEFORE_SHA: ${{ github.event.before }}", action)
         self.assertIn("DIFF_BASE=\"$PUSH_BEFORE_SHA\"", action)
         self.assertIn("DIFF_BASE=\"$MERGE_GROUP_BASE_SHA\"", action)
-        self.assertEqual(str(self.jobs["mobile-release-eligibility"].get("if")), "${{ always() }}")
+        self.assertEqual(self.jobs["mobile-release-eligibility"]["if"],
+                         "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}")
 
     def test_gradle_jobs_pin_java_before_flutter_setup(self) -> None:
         for job_id in NDK_JOBS:

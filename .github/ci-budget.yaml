@@ -3018,7 +3018,7 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 218.1,
-      "if": "${{ always() }}",
+      "if": "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -3103,7 +3103,7 @@
       "needs": "route",
       "owner": "CI maintainers",
       "rationale": "Reusable call, no VM allocation in the dispatcher.",
-      "reusable": "BasedHardware/omi/.github/workflows/mobile-app-checks.yml@e8a576b1532281e33d6a29380efa77a13322c97c",
+      "reusable": "BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main",
       "runner": "reusable",
       "runner_counts": {
         "reusable": 1
