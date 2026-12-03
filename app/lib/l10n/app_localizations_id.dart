@@ -16575,4 +16575,8 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Ganti';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru.';
 }

@@ -5027,5 +5027,6 @@
     "onDeviceModelLowMemory": "Denne telefon har mindre end 6 GB hukommelse og bruger derfor Whisper base i stedet for de større modeller.",
     "onDeviceModelSwitchTitle": "Skift talegenkendelsesmodel?",
     "onDeviceModelSwitchMessage": "Den nuværende model slettes fra denne telefon, og {model} ({size}) downloades.",
-    "onDeviceModelSwitch": "Skift"
+    "onDeviceModelSwitch": "Skift",
+    "firmwareBatteryNeedsCharger": "Læg Omi på opladeren for at opdatere. Batteriaflæsningen kan være forældet."
 }

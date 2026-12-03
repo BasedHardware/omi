@@ -12491,5 +12491,6 @@
     "onDeviceModelLowMemory": "Овој телефон има помалку од 6 GB меморија, па затоа користи Whisper base наместо поголемите модели.",
     "onDeviceModelSwitchTitle": "Да се смени моделот за говор?",
     "onDeviceModelSwitchMessage": "Тековниот модел ќе се избрише од телефонот, а ќе се преземе {model} ({size}).",
-    "onDeviceModelSwitch": "Смени"
+    "onDeviceModelSwitch": "Смени",
+    "firmwareBatteryNeedsCharger": "За ажурирање, стави го Omi на полначот. Отчитањето на батеријата можеби е застарено."
 }

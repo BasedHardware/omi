@@ -26,6 +26,7 @@ import {
   Star,
   MessageSquarePlus,
   Tv,
+  CalendarClock,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -149,6 +150,11 @@ export function DashboardSidebar() {
       title: "Negative Feedback",
       href: "/dashboard/feedback",
       icon: ThumbsDown,
+    },
+    {
+      title: "Scheduled jobs",
+      href: "/dashboard/ops",
+      icon: CalendarClock,
     },
   ];
 

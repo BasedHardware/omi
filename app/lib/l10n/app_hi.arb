@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "इस फ़ोन में 6 GB से कम मेमोरी है, इसलिए यह बड़े मॉडल के बजाय Whisper base इस्तेमाल करता है।",
     "onDeviceModelSwitchTitle": "स्पीच मॉडल बदलें?",
     "onDeviceModelSwitchMessage": "मौजूदा मॉडल इस फ़ोन से हटा दिया जाएगा और {model} ({size}) डाउनलोड होगा।",
-    "onDeviceModelSwitch": "बदलें"
+    "onDeviceModelSwitch": "बदलें",
+    "firmwareBatteryNeedsCharger": "अपडेट के लिए Omi को उसके चार्जर पर रखें। इसकी बैटरी की रीडिंग पुरानी हो सकती है।"
 }

@@ -16548,4 +16548,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Vaheta';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'Pane Omi uuendamiseks laadijale. Aku näit võib olla aegunud.';
 }

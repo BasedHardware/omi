@@ -5020,5 +5020,6 @@
     "onDeviceModelLowMemory": "Memori ponsel ini kurang dari 6 GB, jadi ponsel ini menggunakan Whisper base sebagai pengganti model yang lebih besar.",
     "onDeviceModelSwitchTitle": "Ganti model suara?",
     "onDeviceModelSwitchMessage": "Model saat ini akan dihapus dari ponsel ini, lalu {model} ({size}) akan diunduh.",
-    "onDeviceModelSwitch": "Ganti"
+    "onDeviceModelSwitch": "Ganti",
+    "firmwareBatteryNeedsCharger": "Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru."
 }

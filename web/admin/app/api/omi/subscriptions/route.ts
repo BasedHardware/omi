@@ -14,36 +14,6 @@ export async function GET(request: NextRequest) {
     const startingAfter = searchParams.get("starting_after");
     const endingBefore = searchParams.get("ending_before");
     const status = searchParams.get("status");
-    const countOnly = searchParams.get("count_only") === "true";
-
-    if (countOnly) {
-      // Get total count by iterating through all pages with status filter
-      let totalCount = 0;
-      let hasMore = true;
-      let lastId: string | undefined = undefined;
-
-      while (hasMore) {
-        const params: any = { limit: 100 };
-        if (lastId) {
-          params.starting_after = lastId;
-        }
-        if (status && status !== "all") {
-          params.status = status;
-        }
-
-        const subscriptions = await stripe.subscriptions.list(params);
-        totalCount += subscriptions.data.length;
-        hasMore = subscriptions.has_more;
-
-        if (hasMore && subscriptions.data.length > 0) {
-          lastId = subscriptions.data[subscriptions.data.length - 1].id;
-        }
-      }
-
-      return authResult.json({
-        total_count: totalCount,
-      });
-    }
 
     // Build parameters for subscription list
     const params: any = {

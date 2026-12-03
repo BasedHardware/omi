@@ -79,7 +79,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setLoading(true);
       if (currentUser) {
-        console.log("currentUser", currentUser);
         // Check if user is an Omi admin by looking for their UID in the specific product path
         const adminDocRef = doc(db, "adminData", currentUser.uid);
         try {

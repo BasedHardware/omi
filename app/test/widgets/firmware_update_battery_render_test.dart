@@ -24,6 +24,7 @@ import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/home/firmware_mixin.dart';
 import 'package:omi/pages/home/firmware_update_dialog.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/devices/battery_display_policy.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -66,6 +67,14 @@ class _DeviceProvider extends DeviceProvider {
   void setOnFirmwareUpdatePage(bool value) {}
   @override
   void resetFirmwareUpdateState() => updateResets++;
+}
+
+/// A pendant whose low reading the battery display guard withholds (stuck or not yet seen to fall).
+class _HiddenReadingProvider extends _DeviceProvider {
+  _HiddenReadingProvider() : super(batteryLevel: 1);
+  BatteryHideReason? hideReason = BatteryHideReason.unconfirmed;
+  @override
+  BatteryHideReason? get batteryHideReason => hideReason;
 }
 
 class _NoConnectivity extends ConnectivityPlatform {
@@ -407,6 +416,27 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
   }
+
+  testWidgets('a withheld 1% reading asks for the charger instead of quoting the number', (tester) async {
+    final provider = _HiddenReadingProvider();
+    await pumpPage(tester, provider);
+    expect(find.text(en.firmwareBatteryNeedsCharger), findsOneWidget);
+    expect(find.text(en.firmwareBatteryTooLow(1)), findsNothing);
+    expect(startButton(tester).onPressed, isNull, reason: 'the gate still uses the raw reading');
+    await capture(tester, '001-mobile-ios-firmware-battery-needs-charger.png');
+    provider.sample(1, charging: true);
+    await tester.pumpAndSettle();
+    expect(startButton(tester).onPressed, isNotNull, reason: 'charging is always enough to start');
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('a believable low reading is still quoted', (tester) async {
+    final provider = _HiddenReadingProvider()..hideReason = null;
+    await pumpPage(tester, provider);
+    expect(find.text(en.firmwareBatteryTooLow(1)), findsOneWidget);
+    expect(find.text(en.firmwareBatteryNeedsCharger), findsNothing);
+    debugDefaultTargetPlatformOverride = null;
+  });
 
   testWidgets('charging enables unknown battery; unplugging blocks it again', (tester) async {
     final provider = _DeviceProvider(isCharging: true);

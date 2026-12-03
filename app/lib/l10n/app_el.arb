@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Αυτό το τηλέφωνο έχει λιγότερα από 6 GB μνήμης, γι' αυτό χρησιμοποιεί το Whisper base αντί για τα μεγαλύτερα μοντέλα.",
     "onDeviceModelSwitchTitle": "Αλλαγή μοντέλου αναγνώρισης ομιλίας;",
     "onDeviceModelSwitchMessage": "Το τρέχον μοντέλο θα διαγραφεί από αυτό το τηλέφωνο και θα γίνει λήψη του {model} ({size}).",
-    "onDeviceModelSwitch": "Αλλαγή"
+    "onDeviceModelSwitch": "Αλλαγή",
+    "firmwareBatteryNeedsCharger": "Τοποθετήστε το Omi στον φορτιστή του για να ενημερωθεί. Η ένδειξη μπαταρίας μπορεί να μην είναι ενημερωμένη."
 }

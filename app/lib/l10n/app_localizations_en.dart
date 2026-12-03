@@ -16532,4 +16532,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Switch';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'Put Omi on its charger to update. Its battery reading may be out of date.';
 }

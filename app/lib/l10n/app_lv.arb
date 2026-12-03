@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Šajā tālrunī ir mazāk nekā 6 GB atmiņas, tāpēc lielāko modeļu vietā tiek izmantots Whisper base.",
     "onDeviceModelSwitchTitle": "Pārslēgt runas modeli?",
     "onDeviceModelSwitchMessage": "Pašreizējais modelis tiks dzēsts no šī tālruņa, un tiks lejupielādēts {model} ({size}).",
-    "onDeviceModelSwitch": "Pārslēgt"
+    "onDeviceModelSwitch": "Pārslēgt",
+    "firmwareBatteryNeedsCharger": "Lai atjauninātu, novietojiet Omi uz lādētāja. Akumulatora rādījums var būt novecojis."
 }
