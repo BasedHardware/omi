@@ -1,5 +1,9 @@
 # Standard phone files follow the listen connection mode
 
+> **Key since 2026-12-03: `one_capture_transport_v2`.** This note keeps the name the experiment had when it
+> was written. The key `one_capture_transport` is retired and its flag store rule must stay inactive; see
+> [one transport only on uploading phones](2026-12-03-one-transport-only-on-uploading-phones.md).
+
 With `one_capture_transport` enabled, listen checks the current connection mode before it grants or
 renews the Standard cohort lease. A live connection gets no grant, including when a previous inventory
 check is cached. Preview admission keeps its existing checks.

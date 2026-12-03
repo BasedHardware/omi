@@ -239,7 +239,7 @@ EXPERIMENTS = {
         'leave the conversation open until the silence rule. The app half also does nothing on a phone that '
         'does not upload by itself (Auto-Sync off, or a custom transcription service): that phone sends every '
         'packet on the socket, as with the experiment off, and the server keeps and transcribes it as it does '
-        'today. This half reads its own rule alone. The key replaces one_capture_transport, whose app half '
+        'today. The server half reads this rule alone. The key replaces one_capture_transport, whose app half '
         '(TestFlight 1.0.603) kept audio off the socket on such phones too.'
     ),
     STAGE_QUEUES_FLAG_KEY: (
