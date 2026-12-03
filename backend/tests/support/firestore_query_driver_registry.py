@@ -613,6 +613,13 @@ _add(
 # Authenticated pending-work projections use bounded, single-field owner queries.
 _add(
     DriverEntry(
+        'database.chunk_diagnostics.read_page',
+        base={'uid': UID, 'window': 1000, 'now': T0},
+        domains={'after': [None, 'a' * 64]},
+    )
+)
+_add(
+    DriverEntry(
         'database.processing_attention.list_items',
         base={'uid': UID},
         domains={'limit': [None, 100], 'start_after': [None, 'doc-1']},

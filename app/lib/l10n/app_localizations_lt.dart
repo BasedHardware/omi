@@ -9,6 +9,13 @@ class AppLocalizationsLt extends AppLocalizations {
   AppLocalizationsLt([String locale = 'lt']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Bendrinti įrašymo patikimumo ataskaitas';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Maždaug kas 12 valandų siųskite „Omi“ pagalbos komandai tikslų segmentų įrašymo laiką, įkėlimo ir patvirtinimo būseną bei įrenginio būklę. Su jūsų paskyra susietos ataskaitos saugomos 30 dienų. Jose nėra garso ar pokalbių teksto. Ataskaita siunčiama ir atidarius šį ekraną, ne dažniau kaip kartą per minutę.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Seanso laikas baigėsi — prisijunkite dar kartą.';
 
   @override
