@@ -3103,7 +3103,7 @@
       "needs": "route",
       "owner": "CI maintainers",
       "rationale": "Reusable call, no VM allocation in the dispatcher.",
-      "reusable": "BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main",
+      "reusable": "BasedHardware/omi/.github/workflows/mobile-app-checks.yml@e8a576b1532281e33d6a29380efa77a13322c97c",
       "runner": "reusable",
       "runner_counts": {
         "reusable": 1

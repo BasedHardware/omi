@@ -46,7 +46,7 @@ jobs:
               ]);
               const worker = run.referenced_workflows?.find(workflow =>
                 workflow.path.startsWith('BasedHardware/omi/.github/workflows/mobile-app-checks.yml@')
-                && (workflow.ref === 'refs/heads/main' || workflow.path.endsWith('@main')));
+                && (workflow.sha === 'e8a576b1532281e33d6a29380efa77a13322c97c'));
               // main can move after GitHub resolves the reusable workflow.
               // Compare with the immutable revision it selected for this attempt.
               if (!worker?.sha) {
@@ -65,7 +65,7 @@ jobs:
     needs: route
     if: needs.route.outputs.matches_main == 'true'
     # The organization runner group permits only the workflow definition on main.
-    uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main
+    uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@e8a576b1532281e33d6a29380efa77a13322c97c
     permissions:
       contents: read
       # The callee declares issues: write only on its push/schedule reporter.
