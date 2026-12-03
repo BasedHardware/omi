@@ -217,6 +217,36 @@ class AppLocalizationsHi extends AppLocalizations {
   String get tapSyncToStart => 'शुरू करने के लिए सिंक टैप करें';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'पेंडेंट कनेक्ट नहीं है। सिंक करने के लिए कनेक्ट करें।';
 
   @override
@@ -9130,7 +9160,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get syncCardThrottlePaused => 'सिंक थोड़ी देर के लिए रुका है — यह अपने आप फिर शुरू होगा';
 
   @override
-  String get syncCardBackendBusy => 'Omi के सर्वर व्यस्त हैं — क्षमता उपलब्ध होते ही आपकी रिकॉर्डिंग सिंक हो जाएंगी';
+  String get syncCardBackendBusy => 'अपलोड अभी रुके हैं';
+
+  @override
+  String get syncCardPausedOnPhone => 'आपका ऑडियो इस फ़ोन पर सेव है।';
 
   @override
   String get unableToDetermineFirmwareVersion => 'वर्तमान फ़र्मवेयर संस्करण निर्धारित नहीं किया जा सका';
@@ -13333,7 +13366,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ऑडियो फ़ाइलें';
 
   @override
-  String get syncDetailsServerJobs => 'सर्वर जॉब (पूर्ण / कुल)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'नतीजों की प्रतीक्षा में अपलोड की गई फ़ाइलें';
 
   @override
   String get syncDetailsCopy => 'सपोर्ट के लिए विवरण कॉपी करें';
@@ -15653,6 +15686,25 @@ class AppLocalizationsHi extends AppLocalizations {
       'कुछ रिकॉर्डिंग अभी भी आपके डिवाइस पर हैं। उन्हें आपके फ़ोन पर सिंक होने दें, फिर अपडेट शुरू करें।';
 
   @override
+  String get deleteFromServerTitle => 'हर जगह से हटाएं?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'यह रिकॉर्डिंग अपलोड हो गई है लेकिन अभी तक ट्रांसक्राइब नहीं हुई है। इसे हटाने से Omi के सर्वर पर मौजूद कॉपी भी हमेशा के लिए मिट जाएगी, इसलिए यह कभी ट्रांसक्राइब नहीं होगी। इसे पूर्ववत नहीं किया जा सकता।';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed =>
+      'पहले ही ट्रांसक्राइब हो चुकी है। इसे हटाने के लिए इसकी बातचीत हटाएं।';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'इस रिकॉर्डिंग की प्रोसेसिंग जारी रहेगी। बातचीत दिखने पर आप उसे हटा सकते हैं।';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'यहाँ हटाने से फ़ोन की कॉपी हट जाती है। जिन रिकॉर्डिंग का लिप्यंतरण हो चुका है, उनकी बातचीत बनी रहेगी।';
+
+  @override
   String get batteryRestartToRefresh => 'रीफ़्रेश करने के लिए Omi पुनः प्रारंभ करें';
 
   @override
@@ -16537,4 +16589,22 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'बदलें';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'अपडेट के लिए Omi को उसके चार्जर पर रखें। इसकी बैटरी की रीडिंग पुरानी हो सकती है।';
+
+  @override
+  String get pairingDeviceStillConnecting => 'अभी भी कनेक्ट हो रहा है · इसे अपने फ़ोन के पास रखें';
+
+  @override
+  String get pairingDeviceTapToRetry => 'फिर से प्रयास करने के लिए टैप करें';
+
+  @override
+  String get pairingStopConnecting => 'कनेक्ट करना रोकें';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'पास में नहीं ($count)';
+  }
 }

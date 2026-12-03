@@ -16,18 +16,18 @@ export default function NotificationsPage() {
         <CardHeader className="px-0 pt-0">
           <CardTitle className="flex items-center gap-2 text-lg">
             <BarChart3 className="h-5 w-5" />
-            Analytics moved
+            Notification analytics
           </CardTitle>
         </CardHeader>
         <CardContent className="px-0 pb-0 space-y-4">
           <p className="text-sm text-muted-foreground">
-            Notification volume, adoption, DAU overlap, and floating-bar CTR charts now live on the analytics dashboard.
+            Notification volume, adoption, DAU overlap, and floating-bar CTR charts are on the classic analytics dashboard.
           </p>
           <Link
-            href="/dashboard/analytics"
+            href="/dashboard/classic"
             className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
-            Open analytics
+            Open classic analytics
             <ArrowRight className="h-4 w-4" />
           </Link>
         </CardContent>
