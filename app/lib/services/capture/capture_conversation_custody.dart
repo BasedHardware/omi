@@ -27,7 +27,7 @@ class _ConversationClose {
   final Map<String, int> segmentArrivals;
   final bool needsRepair, customStt;
 
-  /// Reliability experiment one_capture_transport: pendant audio of this window was kept off a
+  /// Reliability experiment one_capture_transport_v2: pendant audio of this window was kept off a
   /// batch-only socket, so the server's recording row does not hold all of it. Its safety copies are
   /// not tagged with that row: an untagged copy is an ordinary upload, a tagged one waits for audio
   /// that never comes. A window that also sent audio (the mode changed on a renewal) is untagged

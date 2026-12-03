@@ -174,7 +174,7 @@ class MobileStandardBatch {
       ownerUid() == _authorizedUid &&
       _authorizedAt != null &&
       now().difference(_authorizedAt!) < const Duration(minutes: 2) &&
-      // Under one_capture_transport the current connection decides, even with a legacy server grant.
+      // Under one_capture_transport_v2 the current connection decides, even with a legacy server grant.
       (sessionBatchOnly ?? (_localPreview || !visibility.value.transcriptVisible));
 
   /// Called at the actual packet routing boundary, before ordinary safety WAL

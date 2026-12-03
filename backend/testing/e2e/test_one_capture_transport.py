@@ -1,6 +1,6 @@
 """A phone listen session that sends no audio: what the server tells it at start and on renewal.
 
-Reliability experiment ``one_capture_transport``. A phone asks for the on-phone preview and then sends
+Reliability experiment ``one_capture_transport_v2``. A phone asks for the on-phone preview and then sends
 nothing on the socket (its audio travels as uploaded files). The real app answers through the real
 socket:
 
@@ -62,7 +62,7 @@ def test_silent_phone_session_start_and_renewal(client, test_uid, monkeypatch, r
         monkeypatch.setenv('SERVER_BATCH_ONLY_AUTO_LANGUAGE_PERCENT', '0')
         monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'false')
         if experiment:
-            monkeypatch.setenv(reliability_experiments.ENV, 'one_capture_transport')
+            monkeypatch.setenv(reliability_experiments.ENV, 'one_capture_transport_v2')
         else:
             monkeypatch.delenv(reliability_experiments.ENV, raising=False)
         monkeypatch.setattr(runtime, 'PUSHER_ENABLED', True)

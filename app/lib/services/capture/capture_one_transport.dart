@@ -1,6 +1,6 @@
 part of 'capture_controller.dart';
 
-// Reliability experiment one_capture_transport.
+// Reliability experiment one_capture_transport_v2.
 //
 // The server says per socket whether it recognises the audio live or only keeps it for batch: on
 // `ready` always (absent is live), and on each `mobile_batch_admission` when it runs the experiment.
@@ -10,6 +10,10 @@ part of 'capture_controller.dart';
 // It acts only for an account that also has end_open_conversation: with no socket audio the
 // baseline End, which finalizes the socket's recording row, closes nothing and the conversation
 // would stay open until the silence rule.
+//
+// It acts only on a phone that uploads what it holds without being asked (Auto-Sync on, Omi's
+// transcription). A phone that does not has no upload to rely on: the socket is its one transport
+// already, and stays so. Read per packet, so the setting takes effect at once in both directions.
 
 /// What the server last said about the current socket. Reset with every new or closed socket.
 class _SocketMode {
@@ -38,8 +42,9 @@ class _SocketMode {
 
 extension _CaptureOneTransport on CaptureController {
   bool get _oneCaptureTransport =>
-      ReliabilityExperiments.enabled('one_capture_transport') &&
-      ReliabilityExperiments.enabled('end_open_conversation');
+      ReliabilityExperiments.enabled('one_capture_transport_v2') &&
+      ReliabilityExperiments.enabled('end_open_conversation') &&
+      _preferences.uploadsHeldAudioUnasked;
 
   /// Pendant audio stays off the current socket (experiment on, and the server keeps it only for batch).
   bool get _withholdsSocketAudio => _oneCaptureTransport && _socketMode.batchOnly;
