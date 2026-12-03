@@ -553,6 +553,7 @@ def test_successful_close_retires_only_acknowledged_marker_version(replacement):
 def test_demand_privacy_preflight_refuses_before_encoded_or_raw_discovery(client, monkeypatch, fence):
     from fastapi import HTTPException
     from database.batch_pipeline_privacy import privacy_owner_key
+    from utils.other import storage
     from utils.sync import playback_metadata
 
     client.rows[ROW]['record_lane_owner'] = 'batch_live_v1'
