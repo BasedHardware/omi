@@ -227,7 +227,18 @@
       "reads_per_unit_budget": 2280,
       "reads_per_day_budget": 228000,
       "basis": "measured",
-      "source": "Same complete flow counted once across both registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment.",
+      "source": "Same complete flow counted once across all journal registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 600
+    },
+    {
+      "collection": "pendant_journal_prior_attempts",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour at 50 frames/s through Offer, Put, worker claim and original readback on 60 full pages",
+      "reads_per_unit_budget": 2280,
+      "reads_per_day_budget": 228000,
+      "basis": "measured",
+      "source": "Same complete flow counted once across all journal registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment. Reclaim writes a pinned historical locator without scanning this collection.",
       "reviewed": "2026-12-03",
       "writes_per_unit_budget": 600
     }
@@ -590,7 +601,7 @@
       "reads_per_unit_budget": 2280,
       "reads_per_day_budget": 228000,
       "basis": "measured",
-      "source": "Same complete flow counted once across both registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment.",
+      "source": "Same complete flow counted once across all journal registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment.",
       "reviewed": "2026-12-03",
       "writes_per_unit_budget": 600
     }

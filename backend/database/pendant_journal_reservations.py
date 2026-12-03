@@ -118,7 +118,7 @@ def prepare_upload(repo, key, offered, size, bucket):
                 raise IntakeDenied('stale reclaim')
             # Preserve the exact physical version under the permanent logical intent
             # before reusing its capacity. Its former writer can never commit a replacement.
-            tx.set(stale.collection('prior_attempts').document(physical), proof)
+            tx.set(stale.collection('pendant_journal_prior_attempts').document(physical), proof)
             tx.update(stale, {'state': 'retired'})
             del active[outcome.logical]
             tx.set(quota, {'active': active})

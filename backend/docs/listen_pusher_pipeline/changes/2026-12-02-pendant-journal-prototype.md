@@ -16,7 +16,7 @@ For a combined rehearsal on an isolated machine running a fresh loopback Firesto
 
 ### Original readback and cost
 
-One full capture hour through Offer, reservation, original upload, committed coverage, worker claim and original readback costs **2,280 Firestore document reads and 600 document writes** in the emulator. The test sends 180,000 synthetic 20 ms packets over 60 pages, applies the account privacy check at each authority boundary and compares every returned packet. Both collection-budget entries describe this same end-to-end workload. Retries, reclaim, source cuts, later publication and production billing require separate measurements.
+One full capture hour through Offer, reservation, original upload, committed coverage, worker claim and original readback costs **2,280 Firestore document reads and 600 document writes** in the emulator. The test sends 180,000 synthetic 20 ms packets over 60 pages, applies the account privacy check at each authority boundary and compares every returned packet. The journal collection-budget entries describe this same end-to-end workload. Retries, reclaim, source cuts, later publication and production billing require separate measurements.
 
 Firestore read time bounds active upload reservations to 120 seconds. Under admission pressure, a new request recovers expired slots by conditionally sealing an empty object name or recording the exact generation of an original that already exists. The durable intent keeps each prior object locator. Retrying the original manifest after reclaim uses a new physical name. A live upload can still apply backpressure. Only the bound owner and current logical attempt can commit coverage.
 

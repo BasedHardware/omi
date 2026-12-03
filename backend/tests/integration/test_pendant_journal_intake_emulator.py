@@ -229,7 +229,10 @@ def test_abandoned_reservations_recover_after_restart(world, tmp_path, size, lim
     with pytest.raises(ValueError):
         store_pack(bucket, uid, slots[0], key.source, (leaves[0],))
     old = owner.collection('intents').document(slots[0].attempt)
-    assert old.collection('prior_attempts').document(slots[0].attempt).get().to_dict()['kind'] == 'empty_sealed'
+    assert (
+        old.collection('pendant_journal_prior_attempts').document(slots[0].attempt).get().to_dict()['kind']
+        == 'empty_sealed'
+    )
 
     expire(slots[1])
     _, replacement = new().prepare(key, (leaves[1][0],), size, bucket)
@@ -238,7 +241,10 @@ def test_abandoned_reservations_recover_after_restart(world, tmp_path, size, lim
         new().stored(key, (leaves[1][0],), original)
     assert read_pack(bucket, uid, original, key.source, (leaves[1][0],)) == (leaves[1][1],)
     history = (
-        owner.collection('intents').document(slots[1].attempt).collection('prior_attempts').document(slots[1].attempt)
+        owner.collection('intents')
+        .document(slots[1].attempt)
+        .collection('pendant_journal_prior_attempts')
+        .document(slots[1].attempt)
     )
     assert history.get().to_dict() == {
         'kind': 'retained_object',
