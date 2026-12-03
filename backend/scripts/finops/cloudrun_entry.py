@@ -10,6 +10,11 @@ Contract (matches the laptop cron shim, minus laptop-only paths):
   * FINOPS_BACKFILL_FROM = YYYY-MM-DD loads through the frontier, oldest first,
               at most 45 dates, with the same per-date leases. Mutually exclusive
               with FINOPS_DATE. Remove the env override after the one-off run.
+  * FINOPS_SPEND_BACKFILL_FROM = YYYY-MM-DD reloads ONLY the spend ledger (spend_daily, its
+              source tables and the margin_daily view) for that date through the frontier in
+              one windowed run (run_unit_cost.py --spend-only): no users snapshot, gateway
+              ledger, Firestore, unit-cost or plan-revenue rows. Exclusive with the two above;
+              at most SPEND_BACKFILL_CAP days. Remove the env override after the one-off run.
   * overlap = one producer run per date, globally. A GCS lease object
               (``gs://<FINOPS_LOCK_BUCKET>/locks/unit-cost/<date>.lock``) is created
               with a generation precondition; a second concurrent run loses the race
@@ -49,6 +54,11 @@ LOCK_TTL_HOURS = 6  # a crashed run's lease expires; content is just provenance 
 LOOKBACK_DAYS = 14
 GAP_FILL_CAP = 3
 BACKFILL_CAP = 45
+# A spend-only run reuses the daily pulls' fixed 90-day Mercury and Stripe windows ending at
+# the frontier; Mercury lines need 30 posted days behind each date, so 60 days is the most
+# one run can price completely.
+SPEND_BACKFILL_CAP = 60
+SPEND_BACKFILL_LEASE = "spend-backfill"
 SERIES_START = dt.date(2026, 9, 1)
 
 
@@ -163,7 +173,8 @@ def gap_fill_dates(
 
 
 def load_present_days(start: str, end: str) -> set[str] | None:
-    """Days with a completed unit-cost total and matching spend run. None means discovery failed."""
+    """Days with a completed unit-cost total and billing spend from the same run, or from a
+    spend-only backfill (which never writes unit cost). None means discovery failed."""
     try:
         from google.cloud import bigquery  # type: ignore[attr-defined]
     except ImportError:
@@ -175,7 +186,8 @@ def load_present_days(start: str, end: str) -> set[str] | None:
           SELECT DISTINCT FORMAT_DATE('%F', unit.date) AS day
           FROM `based-hardware.omi_finops.unit_cost_daily` AS unit
           JOIN `based-hardware.omi_finops.spend_daily` AS spend
-            ON spend.date = unit.date AND spend.run_id = unit.run_id
+            ON spend.date = unit.date
+           AND (spend.run_id = unit.run_id OR STARTS_WITH(spend.run_id, 'spend-only_'))
           WHERE unit.date BETWEEN @start AND @end
             AND spend.date BETWEEN @start AND @end
             AND unit.segment_type = 'total' AND unit.component = 'fully_loaded'
@@ -221,6 +233,15 @@ def main() -> int:
     identity = cloudrun.assert_runtime_identity()
     explicit = os.environ.get("FINOPS_DATE", "").strip()
     backfill_from = os.environ.get("FINOPS_BACKFILL_FROM", "").strip()
+    spend_from = os.environ.get("FINOPS_SPEND_BACKFILL_FROM", "").strip()
+    if spend_from:
+        if explicit or backfill_from:
+            raise SystemExit("FINOPS_SPEND_BACKFILL_FROM is exclusive with FINOPS_DATE and FINOPS_BACKFILL_FROM")
+        os.environ.setdefault("FINOPS_RUN_ROOT", "/tmp/finops-runs")
+        os.environ["FINOPS_AUTH"] = "cloudrun"
+        start, end = spend_window(today, spend_from)
+        sys.stderr.write("finops cloudrun producer: spend-only %s..%s runtime_sa=%s\n" % (start, end, identity))
+        return run_spend_backfill(start, end)
     present = None
     if not explicit and not backfill_from:
         frontier = settlement_frontier(today)
@@ -245,6 +266,24 @@ def main() -> int:
     return 0
 
 
+def spend_window(today: dt.date, raw: str) -> tuple[str, str]:
+    start = dt.date.fromisoformat(parse_explicit_date(raw, today))
+    end = settlement_frontier(today)
+    if (end - start).days + 1 > SPEND_BACKFILL_CAP:
+        raise SystemExit("FINOPS_SPEND_BACKFILL_FROM exceeds %d days" % SPEND_BACKFILL_CAP)
+    return start.isoformat(), end.isoformat()
+
+
+def run_spend_backfill(start: str, end: str) -> int:
+    if not acquire_lease(SPEND_BACKFILL_LEASE) and not takeover_if_stale(SPEND_BACKFILL_LEASE):
+        sys.stderr.write("another spend backfill owns the lease; retry required\n")
+        return 1
+    try:
+        return subprocess_run(end, backfill_from=start, spend_only=True)
+    finally:
+        release_lease(SPEND_BACKFILL_LEASE)  # one-off, also on timeout: never blocks a later run
+
+
 def run_one(date: str) -> int:
     if not acquire_lease(date):
         if not takeover_if_stale(date):
@@ -262,14 +301,19 @@ def run_one(date: str) -> int:
     return rc
 
 
-def subprocess_run(date: str) -> int:
+def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False) -> int:
     import subprocess
 
     entry = HERE / "run_unit_cost.py"
     env = dict(os.environ)
     env["FINOPS_AUTH"] = "cloudrun"
+    argv = [sys.executable, str(entry), "--date", date, "--load"]
+    if backfill_from:
+        argv += ["--backfill-from", backfill_from]
+    if spend_only:
+        argv.append("--spend-only")
     p = subprocess.run(
-        [sys.executable, str(entry), "--date", date, "--load"],
+        argv,
         capture_output=True,
         text=True,
         timeout=3600,

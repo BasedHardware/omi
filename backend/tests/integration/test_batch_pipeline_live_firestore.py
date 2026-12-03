@@ -102,7 +102,10 @@ def test_finalize_racing_projection_and_replay_preserve_one_visible_record(lane)
     'trigger,lease_mode,manual',
     [('client_finalize', 'off', True), ('client_finalize', 'serve', True), ('capture_end', 'off', False)],
 )
-def test_native_zero_preview_stop_wakes_v3_only_after_projection(lane, monkeypatch, trigger, lease_mode, manual):
+@pytest.mark.parametrize('silent', [False, True])
+def test_native_zero_preview_stop_wakes_v3_only_after_projection(
+    lane, monkeypatch, trigger, lease_mode, manual, silent
+):
     from config.record_audio import require_record_audio_barrier
     from database import conversation_finalization_jobs as jobs
     from utils.conversations.v3 import triggers
@@ -165,12 +168,20 @@ def test_native_zero_preview_stop_wakes_v3_only_after_projection(lane, monkeypat
     assert admitted.get('record_input_upload_revision') == (7 if lease_mode == 'serve' else None)
     assert admitted.get('v3_native_manual_input_revision') == (7 if manual else None)
     lease = lane.queue.pull(0)[0]
-    assert lane.queue.complete(WorkResult(item.segment_id, 'gs://synthetic/result#1'), lease.token, 1)
+    work = (
+        WorkResult(item.segment_id, 'gs://synthetic/result#1', 'silence')
+        if silent
+        else WorkResult(item.segment_id, 'gs://synthetic/result#1')
+    )
+    assert lane.queue.complete(work, lease.token, 1)
     lane.merge.commit_next(lane.uid, 2)
     result = lane.projector.project(item.segment_id)
     assert lane.projector.project(item.segment_id) == result
     projected = active_rows(lane)[0]
-    assert projected['transcript_segments'][-1]['text'].strip().endswith('project.')
+    if silent:
+        assert not projected.get('transcript_segments')
+    else:
+        assert projected['transcript_segments'][-1]['text'].strip().endswith('project.')
     assert bool(projected.get('v3_manual_end')) == manual
     if manual:
         assert projected['v3_pending'] is True
@@ -561,6 +572,7 @@ def test_stale_finalizer_and_late_socket_cannot_overwrite_record(lane):
 
 @pytest.mark.parametrize('contended', [False, True])
 def test_true_vad_silence_replaces_unprotected_provisional_speech(lane, monkeypatch, contended):
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_CONTENTION_ENABLED', str(contended).lower())
     if contended:
         redis = fakeredis.FakeRedis()
@@ -575,6 +587,21 @@ def test_true_vad_silence_replaces_unprotected_provisional_speech(lane, monkeypa
 
         monkeypatch.setattr(lane.projector, 'assign_record_silence', lost_reply)
     item, binding, live = native(lane)
+    job_id = 'synthetic-finalizer'
+    lane.user.collection('conversations').document(live['id']).update(
+        {'finalization_job_id': job_id, 'finalization_revision': 1, 'finalization_status': 'queued'}
+    )
+    finalizer = lane.client.collection('conversation_finalization_jobs').document(job_id)
+    finalizer_receipt = {
+        'uid': lane.uid,
+        'conversation_id': live['id'],
+        'finalization_revision': 1,
+        'status': 'completed',
+        'terminal_outcome': 'success',
+        'finalization_outcome': 'server_batch_capture',
+        'fanout_status': 'completed',
+    }
+    finalizer.set(finalizer_receipt)
     register_recording(lane.uid, live, store=lane.store, now=0)
     admit(lane.store, [item], binding, 0, namespace=lane.store.namespace)
     lease = lane.queue.pull(0)[0]
@@ -585,6 +612,9 @@ def test_true_vad_silence_replaces_unprotected_provisional_speech(lane, monkeypa
     assert result['updated_memories'] == ['live-record']
     assert row['record_projection_revision'] == 1 and not row['transcript_segments']
     assert empty_transcription.terminal(row)
+    assert row['finalization_status'] == 'completed'
+    assert 'summary_projection_finalization' not in row
+    assert finalizer.get().to_dict() == finalizer_receipt
 
 
 def test_native_record_preserves_real_correction_translation_and_manual_receipt(lane):
@@ -686,9 +716,6 @@ def test_native_reference_proof_outlives_gpu_result_for_first_late_wal(lane):
 
 
 def test_registered_nonterminal_stt_is_not_settled_by_summary_exhaustion(lane):
-    from datetime import timedelta
-    from utils.episodes import composer
-
     item, binding, live = native(lane)
     pending = datetime(2026, 11, 15, 15, tzinfo=timezone.utc)
     live.update(
@@ -706,4 +733,3 @@ def test_registered_nonterminal_stt_is_not_settled_by_summary_exhaustion(lane):
     job = lane.projector.store.ref('jobs', item.segment_id).get().to_dict()
     assert job['state'] == 'record_pending'
     assert not empty_transcription.terminal(active_rows(lane)[0])
-    assert composer._transcript_wait_until(live) == pending + timedelta(seconds=1200)

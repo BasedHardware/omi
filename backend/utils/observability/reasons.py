@@ -396,6 +396,7 @@ class ConsumerReason(StrEnum):
     LEASE_HELD = 'lease_held'
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
+    TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
 
 
 class RampReason(StrEnum):
@@ -625,6 +626,19 @@ class MonthlyUsageShadowOutcome(StrEnum):
     ERROR = 'error'
 
 
+class SyncPlaybackAudioFilesOutcome(StrEnum):
+    """``omi_sync_playback_audio_files_total{outcome}``: one per batch sync upload projecting its chunks."""
+
+    UNKNOWN = 'unknown'
+    APPLIED = 'applied'
+    UNCHANGED = 'unchanged'
+    DEFERRED = 'deferred'
+    HELD = 'held'
+    GONE = 'gone'
+    NO_CHUNKS = 'no_chunks'
+    ERROR = 'error'
+
+
 class ShadowParityOutcome(StrEnum):
     """`omi_jobstore_shadow_parity_total{outcome}` (lane 12, Postgres shadow-write parity)."""
 
@@ -821,6 +835,16 @@ class LocalPreviewOutcome(StrEnum):
     POLICY_ERROR = 'policy_error'
 
 
+class PreviewCustodyFallbackReason(StrEnum):
+    """Why a local-preview custody promotion opened a live transport instead (routers/listen/preview_custody.py)."""
+
+    UNKNOWN = 'unknown'
+    NONE = 'none'
+    POLICY = 'policy'
+    ARCHIVE = 'archive'
+    CLAIM = 'claim'
+
+
 class ServiceWindowOutcome(StrEnum):
     """Disposition of one admitted service-VIP window POST (`utils/stt/window_replicas.py`)."""
 
@@ -973,6 +997,7 @@ class FallbackReason(StrEnum):
     AUTHORIZATION_UNAVAILABLE = 'authorization_unavailable'
     UNMIGRATED_PRINCIPAL = 'unmigrated_principal'
     DOCUMENT_SIZE_LIMIT = 'document_size_limit'
+    TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
     KEPT_OVER_80PCT = 'kept_over_80pct'
     NONE = 'none'
     DEFERRALS_EXHAUSTED = 'deferrals_exhausted'

@@ -165,10 +165,9 @@ Since SCA-2067 (2026-11-13) the fleet also keeps the enrichment LLM cost/usage
 families the SCA-1960 guardrail regression reads: `omi_conversation_llm_calls_total`
 (attributable calls by bounded feature/outcome), `omi_shaped_agent_input_tokens_total`
 (shaped input tokens by feature and cache kind), the `omi_notes_agent_*` counters
-and histograms (runs, decisions, tokens, repairs, estimated cost, latency) and
-`omi_episode_moment_{cost_usd_total,tokens_total,updates_total}`. SCA-2057 proved
-all four were dropped by this keep rule even though `backend-integration` emits
-them. The names are explicit, not a prefix catch-all; the worst-case bound is
+and histograms (runs, decisions, tokens, repairs, estimated cost, latency).
+SCA-2057 proved all three were dropped by this keep rule even though
+`backend-integration` emits them. The names are explicit, not a prefix catch-all; the worst-case bound is
 ~400 series per instance against the 15000-sample ceiling. The cost families are
 estimates — the gateway ledger is authoritative — and an empty vector means the
 family was not scraped, never that spend was zero.

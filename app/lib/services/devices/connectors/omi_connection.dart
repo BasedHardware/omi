@@ -13,6 +13,7 @@ import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/services/telemetry/ring_fleet_observations.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/ring_custody_diagnostics.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
@@ -31,6 +32,8 @@ class OmiDeviceConnection extends DeviceConnection {
   final PendantRingCustody _custody;
 
   RingInfo? _lastRingInfo;
+  RingFleetObservations? fleetRing;
+  BleAudioCodec? fleetRingCodec;
   bool _livePersistEnabled = false;
   int _ringEffectiveCaps = 0;
   Object? _custodyToken;
@@ -144,6 +147,8 @@ class OmiDeviceConnection extends DeviceConnection {
     _livePersistEnabled = false;
     _ringEffectiveCaps = 0;
     _lastRingInfo = null;
+    fleetRing = null;
+    fleetRingCodec = null;
     _custodyToken = null;
     unawaited(_custodyNotifySub?.cancel());
     _custodyNotifySub = null;
@@ -494,11 +499,11 @@ class OmiDeviceConnection extends DeviceConnection {
           final codecId = codecValue[0];
           switch (codecId) {
             case 1:
-              return BleAudioCodec.pcm8;
+              return fleetRingCodec = BleAudioCodec.pcm8;
             case 20:
-              return BleAudioCodec.opus;
+              return fleetRingCodec = BleAudioCodec.opus;
             case 21:
-              return BleAudioCodec.opusFS320;
+              return fleetRingCodec = BleAudioCodec.opusFS320;
             default:
               Logger.debug('OmiDeviceConnection: Unknown codec id: $codecId, defaulting to pcm8');
               return BleAudioCodec.pcm8;
@@ -749,8 +754,13 @@ class OmiDeviceConnection extends DeviceConnection {
 
   @override
   Future<RingInfo?> performGetRingInfo() async {
+    final epoch = _custodyEpoch;
+    final observations = fleetRing;
     final info = await _enqueueStorageCommand(() => _getRingInfoLocked());
     if (info != null) _lastRingInfo = info;
+    if (info != null && epoch == _custodyEpoch && identical(observations, fleetRing)) {
+      observations?.observe(info);
+    }
     return info;
   }
 

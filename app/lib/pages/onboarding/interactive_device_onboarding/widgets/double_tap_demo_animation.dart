@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/omi_tokens.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 
 // --- Waveform painter ---
 
@@ -94,10 +95,18 @@ class _WaveformBar extends StatelessWidget {
 
 // --- End Conversation Demo ---
 
+enum _EndStage { live, stopping, saved }
+
+/// Double tap ends the conversation: the live waveform settles flat, becomes a saved conversation
+/// with a check mark ("Saved. New conversation started."), then a fresh live waveform returns.
 class EndConversationDemo extends StatefulWidget {
   final int doublePressCount;
 
   const EndConversationDemo({super.key, required this.doublePressCount});
+
+  /// How long the waveform takes to settle, and how long "Saved" stays before recording resumes.
+  static const settle = Duration(milliseconds: 350);
+  static const savedHold = Duration(milliseconds: 2200);
 
   @override
   State<EndConversationDemo> createState() => _EndConversationDemoState();
@@ -105,9 +114,8 @@ class EndConversationDemo extends StatefulWidget {
 
 class _EndConversationDemoState extends State<EndConversationDemo> with SingleTickerProviderStateMixin {
   late AnimationController _controller;
-  double _splitPosition = 0.5;
-  bool _isSplit = false;
-  Timer? _splitTimer;
+  _EndStage _stage = _EndStage.live;
+  Timer? _stageTimer;
 
   @override
   void initState() {
@@ -119,129 +127,99 @@ class _EndConversationDemoState extends State<EndConversationDemo> with SingleTi
   void didUpdateWidget(EndConversationDemo oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.doublePressCount > oldWidget.doublePressCount) {
-      _splitPosition = 0.35 + (_controller.value * 0.3);
-      setState(() => _isSplit = true);
-      _splitTimer?.cancel();
-      _splitTimer = Timer(const Duration(seconds: 2), () {
-        if (mounted) setState(() => _isSplit = false);
+      _stageTimer?.cancel();
+      setState(() => _stage = _EndStage.stopping);
+      _stageTimer = Timer(EndConversationDemo.settle, () {
+        if (!mounted) return;
+        setState(() => _stage = _EndStage.saved);
+        _stageTimer = Timer(EndConversationDemo.savedHold, () {
+          if (mounted) setState(() => _stage = _EndStage.live);
+        });
       });
     }
   }
 
   @override
   void dispose() {
-    _splitTimer?.cancel();
+    _stageTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final phase = _controller.value * 2 * pi * 3;
-        return Container(
-          height: 48,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            color: OmiColors.textPrimary.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF4CAF50)),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _isSplit
-                    ? _buildSplitWaveform(phase)
-                    : CustomPaint(
-                        painter: _WaveformPainter(phase: phase, color: OmiColors.textSecondary),
-                        size: const Size(double.infinity, 28),
-                      ),
-              ),
-            ],
-          ),
-        );
-      },
+    final saved = _stage == _EndStage.saved;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: saved ? OmiColors.success.withValues(alpha: 0.16) : OmiColors.textPrimary.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 280),
+        switchInCurve: Curves.easeOutBack,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(scale: Tween(begin: 0.92, end: 1.0).animate(animation), child: child),
+        ),
+        child: saved ? _savedRow(context) : _liveRow(settling: _stage == _EndStage.stopping),
+      ),
     );
   }
 
-  Widget _buildSplitWaveform(double livePhase) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final totalWidth = constraints.maxWidth;
-        final leftWidth = totalWidth * _splitPosition;
-        const gapWidth = 12.0;
-        final rightWidth = totalWidth - leftWidth - gapWidth;
-
-        return Row(
-          children: [
-            // Summary lines graphic (replaces frozen waveform)
-            SizedBox(
-              width: leftWidth,
-              height: 28,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    height: 3,
-                    width: leftWidth * 0.9,
-                    decoration: BoxDecoration(
-                      color: OmiColors.textPrimary.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Container(
-                    height: 3,
-                    width: leftWidth * 0.6,
-                    decoration: BoxDecoration(
-                      color: OmiColors.textPrimary.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Container(
-                    height: 3,
-                    width: leftWidth * 0.75,
-                    decoration: BoxDecoration(
-                      color: OmiColors.textPrimary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(
-              width: gapWidth,
-              child: Center(
-                child: Container(
-                  width: 2,
-                  height: 20,
-                  decoration: BoxDecoration(
-                    color: OmiColors.textPrimary.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(1),
-                  ),
+  Widget _liveRow({required bool settling}) {
+    return Row(
+      key: const ValueKey('end_conversation_demo_live'),
+      children: [
+        AnimatedContainer(
+          duration: EndConversationDemo.settle,
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: settling ? OmiColors.textTertiary : const Color(0xFF4CAF50),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: settling ? 0.0 : 1.0),
+            duration: EndConversationDemo.settle,
+            curve: Curves.easeOut,
+            builder: (context, amplitude, _) => AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) => CustomPaint(
+                painter: _WaveformPainter(
+                  phase: _controller.value * 2 * pi * 3,
+                  color: OmiColors.textSecondary,
+                  amplitude: amplitude,
                 ),
+                size: const Size(double.infinity, 28),
               ),
             ),
-            // New conversation - live waveform
-            SizedBox(
-              width: rightWidth > 0 ? rightWidth : 0,
-              height: 28,
-              child: CustomPaint(
-                painter: _WaveformPainter(phase: livePhase, color: const Color(0xFF4CAF50).withValues(alpha: 0.6)),
-              ),
-            ),
-          ],
-        );
-      },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _savedRow(BuildContext context) {
+    return Row(
+      key: const ValueKey('end_conversation_demo_saved'),
+      children: [
+        Icon(Icons.check_circle_rounded, color: OmiColors.success, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            context.l10n.deviceOnboardingEndConversationSaved,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: OmiType.subhead.copyWith(color: OmiColors.success, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
     );
   }
 }

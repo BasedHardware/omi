@@ -42,10 +42,11 @@ SAFE registers only `19B10040` with recovery characteristic `19B10042` and loade
 Zephyr's static services (DIS, SMP, configured BAS). Device telemetry `41` and all
 other application services, capture callbacks and workers are absent. A minimal
 connection callback invalidates only the recovery read cache. This avoids normal
-telemetry claiming initialized capture/battery/storage state. SAFE uses the default
-`CONFIG_BT_DEVICE_NAME`, without loading application settings, identities or bonds;
-normal mode retains the persisted name in the scan response. Both advertise the
-existing audio-service UUID, which alone does not establish capture availability.
+telemetry claiming initialized capture/battery/storage state. SAFE advertises the
+hardware-derived default `Omi XXXX` and publishes the full hardware ID in DIS.
+It skips loading application settings, identities and bonds. Normal mode uses
+the same default when no persisted name is present. Both advertise the existing
+audio-service UUID, which alone does not establish capture availability.
 
 ## Device telemetry (`19B10041`)
 
@@ -227,3 +228,21 @@ SMP bootloader mode and application slot hashes remain different concepts.
 Target build and physical read-permission/hash comparison remain required before
 this candidate is considered jig-ready. Approved-loader hashes and qualification
 policy remain in `../bootloader/cv1-bootloader-policy.json`.
+
+
+## Button end checkpoint (`23BA7925`)
+
+Reads and ordinary gesture notifications contain two little-endian int32 words.
+A double-tap notification starts with the original words (2, 0) and appends a
+little-endian uint32. Its value is 0x10000 OR the 16-bit packet index of the
+last fragment of the Opus frame being captured at recognition. Zero means
+there is no usable live marker (including mute, no audio subscription, or a
+dropped target frame). Older firmware sends eight bytes for double tap.
+
+CV1 captures 320 stereo samples per channel in each DMA block. The PDM STARTED
+interrupt identifies the active block even when completed blocks await the mic
+thread. Its ordinal follows the mono frame through the PCM and encoded queues.
+The sender resolves the index after successful submission, including across
+16-bit wrap. A stalled frame falls back to zero after two seconds. A transient
+notification failure retries the same payload on the original connection up
+to three times at 100-ms intervals.

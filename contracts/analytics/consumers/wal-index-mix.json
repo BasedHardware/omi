@@ -1,0 +1,13 @@
+{
+  "id": "wal-index-mix",
+  "kind": "question",
+  "owner": "mobile-custody",
+  "events": [
+    "walIndexMix"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "What share of main WAL index bytes do exact duplicate copies of old synced rows hold?",
+  "zero_policy": "No events is unknown until build, consent and ingestion are verified; the mix rides the orphan dry-run report.",
+  "query": "contracts/analytics/consumers/wal-index-mix.sql",
+  "posthog_query": "SELECT properties['census_complete'], count(), sum(toInt(properties['duplicate_extra_bytes'])), sum(toInt(properties['encoded_bytes'])) FROM events WHERE event = 'WAL Index Mix' AND properties['$app_namespace'] = '{app_namespace}' AND properties['build_number'] = '{build_number}' GROUP BY properties['census_complete']"
+}

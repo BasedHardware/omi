@@ -16,7 +16,7 @@ from config import summary_context
 from database import vector_db
 from database.pinecone_partition_index import OwnerIndex
 from utils import generated_compute
-from utils.episodes import composer_context
+from utils.summary_context import composer_context
 from utils.llm import summary_embeddings
 from utils.memory import read_resilience
 from utils.memory.memory_service import MemoryService

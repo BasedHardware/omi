@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from utils.conversations import call_metadata as calls
-from utils.episodes import boundary_store, boundaries
+from utils.boundary_evidence import boundary_store, boundaries
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 

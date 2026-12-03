@@ -224,7 +224,7 @@ def is_settling_fragment(data: Mapping[str, Any], *, now: float | None = None, s
     as processing: a growing piece's ``finished_at`` keeps moving and would
     otherwise hide it for as long as the capture lasts.
     """
-    from config.episodes import home_hide_below_floor_rows_enabled
+    from config.home import home_hide_below_floor_rows_enabled
 
     if not home_hide_below_floor_rows_enabled():
         return False

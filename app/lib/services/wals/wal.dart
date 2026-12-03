@@ -6,8 +6,10 @@
 // that backend sync intake decodes on, and a mislabeled codec token silently
 // decodes as the wrong codec (still HTTP 200), so naming schemes here must
 // stay in sync with backend/utils/sync (CUSTODY.md).
+import 'custody_index.dart';
 import 'dart:math';
 import 'dart:convert';
+import 'package:omi/services/wals/wal_ring_position.dart';
 
 import 'package:crypto/crypto.dart';
 
@@ -17,6 +19,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 
 const chunkSizeInSeconds = 60;
+
+/// The app-cache folder (relative `filePath` prefix) holding pendant playback copies.
+const walPlaybackCopyDirectory = 'omi_playback';
 const flushIntervalInSeconds = 90;
 
 const sdcardChunkSizeSecs = 60;
@@ -263,7 +268,10 @@ class WalStats {
   }
 }
 
-class Wal {
+class Wal implements CustodyIndexRow {
+  @override
+  String get custodyPath => filePath ?? getFileName();
+
   /// Runtime ordinal from a validated index load, used to seed the index owner
   /// without sending or serializing the unchanged history back to it.
   int? loadedIndexToken;
@@ -334,6 +342,7 @@ class Wal {
   }
 
   String _device;
+  @override
   String get device => _device;
   set device(String value) {
     if (_device == value) return;
@@ -351,6 +360,7 @@ class Wal {
   }
 
   WalStatus _status;
+  @override
   WalStatus get status => _status;
   set status(WalStatus value) {
     if (_status == value) return;
@@ -359,6 +369,7 @@ class Wal {
   }
 
   WalStorage _storage;
+  @override
   WalStorage get storage => _storage;
   set storage(WalStorage value) {
     if (_storage == value) return;
@@ -381,6 +392,12 @@ class Wal {
   // Existing and released rows keep their original id.
   final bool recoveredOrphan;
   String? _orphanIdentityPath, _orphanIdentity;
+
+  /// A pendant playback copy (ruling David 2026-11-29): live frames the socket delivered, kept in
+  /// the app cache only so recent conversations play from the phone. Never custody: never
+  /// uploaded, stamped, judged for transcript coverage or adopted as an orphan; it ages out with
+  /// the 7-day retention policy and is deleted at sign-out.
+  final bool playbackCopy;
 
   bool _holdForUser;
   bool get holdForUser => _holdForUser;
@@ -460,6 +477,7 @@ class Wal {
   }
 
   int _storageTotalBytes = 0;
+  @override
   int get storageTotalBytes => _storageTotalBytes;
   set storageTotalBytes(int value) {
     if (_storageTotalBytes == value) return;
@@ -529,6 +547,7 @@ class Wal {
   }
 
   int _totalFrames = 0;
+  @override
   int get totalFrames => _totalFrames;
   set totalFrames(int value) {
     if (_totalFrames == value) return;
@@ -579,6 +598,7 @@ class Wal {
   /// renders or uploads another account's recordings after an account switch.
   /// Null on records written before this field existed (pre-upgrade data).
   String? _ownerUid;
+  @override
   String? get ownerUid => _ownerUid;
   set ownerUid(String? value) {
     if (_ownerUid == value) return;
@@ -611,6 +631,7 @@ class Wal {
   }
 
   int? _liveRingId;
+  @override
   int? get liveRingId => _liveRingId;
   set liveRingId(int? value) {
     if (_liveRingId == value) return;
@@ -619,6 +640,7 @@ class Wal {
   }
 
   int? _liveOrdinalStart;
+  @override
   int? get liveOrdinalStart => _liveOrdinalStart;
   set liveOrdinalStart(int? value) {
     if (_liveOrdinalStart == value) return;
@@ -627,6 +649,7 @@ class Wal {
   }
 
   int? _liveOrdinalEnd;
+  @override
   int? get liveOrdinalEnd => _liveOrdinalEnd;
   set liveOrdinalEnd(int? value) {
     if (_liveOrdinalEnd == value) return;
@@ -638,6 +661,7 @@ class Wal {
 
   // Persisted batch coordinates. Ordinary live epochs remain process-local.
   String? _batchLiveSession;
+  @override
   String? get batchLiveSession => _batchLiveSession;
   set batchLiveSession(String? value) {
     if (_batchLiveSession == value) return;
@@ -646,6 +670,7 @@ class Wal {
   }
 
   String? _liveDeviceId;
+  @override
   String? get liveDeviceId => _liveDeviceId;
   set liveDeviceId(String? value) {
     if (_liveDeviceId == value) return;
@@ -661,7 +686,25 @@ class Wal {
 
   // Ring download coordinates commit atomically with the WAL index. They are
   // independent of transient BLE epochs and survive a crash before custody save.
+  WalRingPosition? _ringPosition;
+  WalRingPosition? get ringPosition => _ringPosition;
+  set ringPosition(WalRingPosition? value) {
+    if (identical(value, _ringPosition)) return;
+    _ringPosition = value;
+    _changed();
+  }
+
+  final String? micEpoch;
+  int? _micSampleStart;
+  int? get micSampleStart => _micSampleStart;
+  set micSampleStart(int? value) {
+    if (value == _micSampleStart) return;
+    _micSampleStart = value;
+    _changed();
+  }
+
   int? _downloadRingId;
+  @override
   int? get downloadRingId => _downloadRingId;
   set downloadRingId(int? value) {
     if (_downloadRingId == value) return;
@@ -670,6 +713,7 @@ class Wal {
   }
 
   int? _downloadSeqStart;
+  @override
   int? get downloadSeqStart => _downloadSeqStart;
   set downloadSeqStart(int? value) {
     if (_downloadSeqStart == value) return;
@@ -678,6 +722,7 @@ class Wal {
   }
 
   int? _downloadSeqEnd;
+  @override
   int? get downloadSeqEnd => _downloadSeqEnd;
   set downloadSeqEnd(int? value) {
     if (_downloadSeqEnd == value) return;
@@ -696,10 +741,20 @@ class Wal {
   /// SHA-256 of the immutable fsynced file, using the upload manifest digest.
   /// Absent on legacy indexes: they cannot supply pendant reclaim authority.
   String? _fileSha256;
+  @override
   String? get fileSha256 => _fileSha256;
   set fileSha256(String? value) {
     if (_fileSha256 == value) return;
     _fileSha256 = value;
+    _changed();
+  }
+
+  /// Wall-clock milliseconds after this mobile batch file flushed and closed.
+  int? _sealedAtMs;
+  int? get sealedAtMs => _sealedAtMs;
+  set sealedAtMs(int? value) {
+    if (_sealedAtMs == value) return;
+    _sealedAtMs = value;
     _changed();
   }
 
@@ -713,6 +768,7 @@ class Wal {
   }
 
   int? _downloadFileBytes;
+  @override
   int? get downloadFileBytes => _downloadFileBytes;
   set downloadFileBytes(int? value) {
     if (_downloadFileBytes == value) return;
@@ -747,6 +803,10 @@ class Wal {
     _changed();
   }
 
+  // Retained locally so a resolved chunk can still be joined to its server receipt.
+  String? _lastDiagnosticReceipt;
+  String? get lastDiagnosticReceipt => _lastDiagnosticReceipt;
+
   /// Server job id assigned when this recording's audio was uploaded (HTTP 202).
   /// The reconciler polls this to resolve [WalStatus.uploaded] → synced / miss /
   /// corrupted. Null until uploaded. Multiple WALs in one upload batch share it.
@@ -754,6 +814,7 @@ class Wal {
   String? get jobId => _jobId;
   set jobId(String? value) {
     if (_jobId == value) return;
+    _lastDiagnosticReceipt = value ?? _jobId ?? lastDiagnosticReceipt;
     _jobId = value;
     _changed();
   }
@@ -772,6 +833,29 @@ class Wal {
   set jobPendingConfirmedAt(int value) {
     if (_jobPendingConfirmedAt == value) return;
     _jobPendingConfirmedAt = value;
+    _changed();
+  }
+
+  /// Unix seconds by which the server will process this uploaded recording at the latest: its job
+  /// is parked behind the monthly transcription allowance (status reason `allowance_held`). 0 when
+  /// not held. Display only; custody and retries never read it.
+  int _allowanceHeldUntil;
+  int get allowanceHeldUntil => _allowanceHeldUntil;
+  set allowanceHeldUntil(int value) {
+    if (_allowanceHeldUntil == value) return;
+    _allowanceHeldUntil = value;
+    _changed();
+  }
+
+  /// The server answered `kept_on_device` for this recording (phone-first free tier, SCA-6157):
+  /// it was over this month's cloud minutes, so the server kept nothing and the phone transcribes
+  /// it on device ([onDeviceOnly] is set with it). Only the user's "Use this month's minutes" (or
+  /// an upgrade) clears it and returns the recording to the cloud upload path.
+  bool _keptForAllowance;
+  bool get keptForAllowance => _keptForAllowance;
+  set keptForAllowance(bool value) {
+    if (_keptForAllowance == value) return;
+    _keptForAllowance = value;
     _changed();
   }
 
@@ -896,6 +980,8 @@ class Wal {
   String? _id;
 
   String get id {
+    // A playback copy can start in the same second as a custody file of the same device.
+    if (playbackCopy) return _id ??= 'playback_${_device}_$_timerStart';
     final file = filePath;
     if (!recoveredOrphan || file == null || file.isEmpty) return _id ??= '${_device}_$_timerStart';
     if (_orphanIdentityPath != file) {
@@ -1005,6 +1091,7 @@ class Wal {
     bool onDeviceOnly = false,
     bool holdForUser = false,
     this.recoveredOrphan = false,
+    this.playbackCopy = false,
     DeviceType? deviceType,
     Map<String, dynamic>? onDeviceConversation,
     Map<String, dynamic>? onDevicePreparedUpload,
@@ -1031,19 +1118,26 @@ class Wal {
     int? liveOrdinalEnd,
     String? batchLiveSession,
     String? liveDeviceId,
+    WalRingPosition? ringPosition,
+    int? micSampleStart,
+    this.micEpoch,
     int? downloadRingId,
     int? downloadSeqStart,
     int? downloadSeqEnd,
     int? downloadFileBytes,
     String? fileSha256,
+    int? sealedAtMs,
     ({int sealedAtMs, String state})? mobileBatchHold,
     String? liveFileWriteId,
     Geolocation? geolocation,
     int retryCount = 0,
     int lastRetryAt = 0,
+    String? lastDiagnosticReceipt,
     String? jobId,
     int uploadedAt = 0,
     int jobPendingConfirmedAt = 0,
+    int allowanceHeldUntil = 0,
+    bool keptForAllowance = false,
     int syncedAt = 0,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
@@ -1086,19 +1180,25 @@ class Wal {
         _liveOrdinalEnd = liveOrdinalEnd,
         _batchLiveSession = batchLiveSession,
         _liveDeviceId = liveDeviceId,
+        _ringPosition = ringPosition,
+        _micSampleStart = micSampleStart,
         _downloadRingId = downloadRingId,
         _downloadSeqStart = downloadSeqStart,
         _downloadSeqEnd = downloadSeqEnd,
         _downloadFileBytes = downloadFileBytes,
         _fileSha256 = fileSha256,
+        _sealedAtMs = sealedAtMs,
         _mobileBatchHold = mobileBatchHold,
         _liveFileWriteId = liveFileWriteId,
         _geolocation = geolocation,
         _retryCount = retryCount,
         _lastRetryAt = lastRetryAt,
+        _lastDiagnosticReceipt = lastDiagnosticReceipt,
         _jobId = jobId,
         _uploadedAt = uploadedAt,
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
+        _allowanceHeldUntil = allowanceHeldUntil,
+        _keptForAllowance = keptForAllowance,
         _syncedAt = syncedAt,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
@@ -1122,6 +1222,7 @@ class Wal {
       onDeviceOnly: json['on_device_only'] == true,
       holdForUser: json['hold_for_user'] == true,
       recoveredOrphan: json['recovered_orphan'] == true,
+      playbackCopy: json['playback_copy'] == true,
       deviceType: DeviceType.values.asNameMap()[json['device_type']],
       onDeviceConversation:
           json['on_device_conversation'] is Map ? Map<String, dynamic>.from(json['on_device_conversation']) : null,
@@ -1152,11 +1253,18 @@ class Wal {
       liveOrdinalEnd: json['live_ordinal_end'],
       batchLiveSession: json['batch_live_session'],
       liveDeviceId: json['live_device_id'],
+      ringPosition: WalRingPosition.parse(json['ring_position']),
+      micEpoch: json['mic_epoch'] is String ? json['mic_epoch'] : null,
+      micSampleStart: json['mic_sample_start'] is int ? json['mic_sample_start'] : null,
       downloadRingId: json['download_ring_id'],
       downloadSeqStart: json['download_seq_start'],
       downloadSeqEnd: json['download_seq_end'],
       downloadFileBytes: json['download_file_bytes'],
       fileSha256: json['file_sha256'],
+      sealedAtMs: switch (json['sealed_at_ms']) {
+        final int stamp when stamp > 0 => stamp,
+        _ => null,
+      },
       mobileBatchHold: switch ((json['mobile_batch_hold_sealed_at_ms'], json['mobile_batch_hold_state'])) {
         (final int sealedAtMs, final String state) => (sealedAtMs: sealedAtMs, state: state),
         _ => null,
@@ -1167,9 +1275,12 @@ class Wal {
           : null,
       retryCount: json['retry_count'] ?? 0,
       lastRetryAt: json['last_retry_at'] ?? 0,
+      lastDiagnosticReceipt: json['last_diagnostic_receipt'] as String?,
       jobId: json['job_id'],
       uploadedAt: json['uploaded_at'] ?? 0,
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
+      allowanceHeldUntil: json['allowance_held_until'] is int ? json['allowance_held_until'] as int : 0,
+      keptForAllowance: json['kept_for_allowance'] == true,
       syncedAt: json['synced_at'] ?? 0,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
@@ -1196,6 +1307,7 @@ class Wal {
       'on_device_only': onDeviceOnly,
       'hold_for_user': holdForUser,
       if (recoveredOrphan) 'recovered_orphan': true,
+      if (playbackCopy) 'playback_copy': true,
       if (deviceType != null) 'device_type': deviceType!.name,
       'on_device_conversation': onDeviceConversation,
       if (onDevicePreparedUpload != null) 'on_device_prepared_upload': onDevicePreparedUpload,
@@ -1223,11 +1335,14 @@ class Wal {
       if (liveOrdinalEnd != null) 'live_ordinal_end': liveOrdinalEnd,
       if (batchLiveSession != null) 'batch_live_session': batchLiveSession,
       if (liveDeviceId != null) 'live_device_id': liveDeviceId,
+      if (ringPosition != null) 'ring_position': ringPosition!.toJson(),
+      if (micSampleStart != null) ...{'mic_sample_start': micSampleStart, 'mic_epoch': micEpoch},
       if (downloadRingId != null) 'download_ring_id': downloadRingId,
       if (downloadSeqStart != null) 'download_seq_start': downloadSeqStart,
       if (downloadSeqEnd != null) 'download_seq_end': downloadSeqEnd,
       if (downloadFileBytes != null) 'download_file_bytes': downloadFileBytes,
       if (fileSha256 != null) 'file_sha256': fileSha256,
+      if (sealedAtMs != null) 'sealed_at_ms': sealedAtMs,
       if (mobileBatchHold case final hold?) ...{
         'mobile_batch_hold_sealed_at_ms': hold.sealedAtMs,
         'mobile_batch_hold_state': hold.state,
@@ -1236,9 +1351,12 @@ class Wal {
       'geolocation': geolocation?.toJson(),
       'retry_count': retryCount,
       'last_retry_at': lastRetryAt,
+      if (lastDiagnosticReceipt != null) 'last_diagnostic_receipt': lastDiagnosticReceipt,
       'job_id': jobId,
       'uploaded_at': uploadedAt,
       'job_pending_confirmed_at': jobPendingConfirmedAt,
+      if (allowanceHeldUntil > 0) 'allowance_held_until': allowanceHeldUntil,
+      if (keptForAllowance) 'kept_for_allowance': true,
       'synced_at': syncedAt,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
@@ -1270,6 +1388,7 @@ class Wal {
     h = _mixFingerprint(h, onDeviceOnly ? 1 : 0);
     h = _mixFingerprint(h, holdForUser ? 1 : 0);
     h = _mixFingerprint(h, recoveredOrphan ? 1 : 0);
+    h = _mixFingerprint(h, playbackCopy ? 1 : 0);
     h = _mixFingerprint(h, deviceType?.index ?? -1);
     h = _mixFingerprint(h, identityHashCode(onDeviceConversation));
     h = _mixFingerprint(h, identityHashCode(onDevicePreparedUpload));
@@ -1297,20 +1416,26 @@ class Wal {
     h = _mixFingerprint(h, liveOrdinalEnd ?? -1);
     h = _mixFingerprint(h, batchLiveSession?.hashCode ?? 0);
     h = _mixFingerprint(h, liveDeviceId?.hashCode ?? 0);
+    if (ringPosition != null) h = _mixFingerprint(h, identityHashCode(ringPosition));
+    if (micSampleStart != null) h = _mixFingerprint(h, Object.hash(micSampleStart, micEpoch));
     h = _mixFingerprint(h, downloadRingId ?? 0);
     h = _mixFingerprint(h, downloadSeqStart ?? -1);
     h = _mixFingerprint(h, downloadSeqEnd ?? -1);
     h = _mixFingerprint(h, downloadFileBytes ?? -1);
     h = _mixFingerprint(h, fileSha256?.hashCode ?? 0);
+    h = _mixFingerprint(h, sealedAtMs ?? -1);
     if (mobileBatchHold case final hold?) h = _mixFingerprint(h, hold.hashCode);
     h = _mixFingerprint(h, liveFileWriteId?.hashCode ?? 0);
     h = _mixFingerprint(h, identityHashCode(geolocation));
     h = _mixFingerprint(h, retryCount);
     h = _mixFingerprint(h, lastRetryAt);
+    h = _mixFingerprint(h, lastDiagnosticReceipt?.hashCode ?? 0);
     h = _mixFingerprint(h, jobId?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadedAt);
     h = _mixFingerprint(h, jobPendingConfirmedAt);
     h = _mixFingerprint(h, syncedAt);
+    h = _mixFingerprint(h, allowanceHeldUntil);
+    h = _mixFingerprint(h, keptForAllowance ? 1 : 0);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadRejectionReason?.hashCode ?? 0);
@@ -1356,6 +1481,11 @@ class Wal {
       return null;
     }
 
+    if (pathOrName.startsWith('$walPlaybackCopyDirectory/')) {
+      // Playback copies live in the app cache, which the OS may clear under storage pressure.
+      final cache = await getApplicationCacheDirectory();
+      return '${cache.path}/$walPlaybackCopyDirectory/${pathOrName.split('/').last}';
+    }
     final directory = await getApplicationDocumentsDirectory();
     if (pathOrName.contains('/')) {
       final filename = pathOrName.split('/').last;

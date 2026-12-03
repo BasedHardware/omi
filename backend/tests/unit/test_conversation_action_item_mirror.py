@@ -23,6 +23,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import HTTPException
 
 # Pre-import the real manual-assignment policy the router binds at import time;
 # its transitive imports need the real database.read_boundary, so this must run
@@ -44,6 +45,12 @@ _list_budget_path = _BACKEND / "utils" / "other" / "list_budget.py"
 _list_budget_spec = _importlib_util.spec_from_file_location("_omi_real_list_budget", str(_list_budget_path))
 list_budget_real = _importlib_util.module_from_spec(_list_budget_spec)
 _list_budget_spec.loader.exec_module(list_budget_real)
+_request_deadline_path = _BACKEND / "utils" / "other" / "request_deadline.py"
+_request_deadline_spec = _importlib_util.spec_from_file_location(
+    "_omi_real_request_deadline_action_item", str(_request_deadline_path)
+)
+request_deadline_real = _importlib_util.module_from_spec(_request_deadline_spec)
+_request_deadline_spec.loader.exec_module(request_deadline_real)
 
 
 def _pkg(name):
@@ -57,6 +64,13 @@ def router():
     client_mod = ModuleType("database._client")
     client_mod.db = MagicMock(name="db")
     client_mod.get_firestore_client = lambda: client_mod.db
+
+    v3_fence = ModuleType("database.conversations_v3_fence")
+    v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
+
+    gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
+    gateway_error_contract.reprocess_not_completed_http_exception = lambda _error: HTTPException(status_code=503)
+    gateway_error_contract.reprocess_request_budget_http_exception = lambda **kwargs: HTTPException(status_code=503)
 
     fa_auth = _pkg("firebase_admin.auth")
     fa_auth.InvalidIdTokenError = type("InvalidIdTokenError", (Exception,), {})
@@ -99,6 +113,7 @@ def router():
         "typesense": _pkg("typesense"),
         "database": _pkg("database"),
         "database._client": client_mod,
+        "database.conversations_v3_fence": v3_fence,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),
         "database.hidden_noise_counts": _pkg("database.hidden_noise_counts"),
@@ -144,11 +159,12 @@ def router():
         "utils.other": _pkg("utils.other"),
         "utils.other.endpoints": endpoints,
         "utils.other.list_budget": list_budget_real,
+        "utils.other.request_deadline": request_deadline_real,
         "utils.other.storage": _pkg("utils.other.storage"),
-        "utils.episodes.member_notes": _pkg("utils.episodes.member_notes"),
         **package_submodule_stubs("utils.conversations"),
         "utils.llm": _pkg("utils.llm"),
         "utils.llm.conversation_processing": _pkg("utils.llm.conversation_processing"),
+        "utils.llm.gateway_error_contract": gateway_error_contract,
         "utils.speaker_identification": _pkg("utils.speaker_identification"),
         "utils.speaker_tag_prompts.service": _pkg("utils.speaker_tag_prompts.service"),
         "utils.subscription": _pkg("utils.subscription"),

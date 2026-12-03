@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from config.policy.sweep_age import PROVIDER_RUNNING_RECOVERY_SECONDS
+
 COLLECTION = 'COLLECTION'
 COLLECTION_GROUP = 'COLLECTION_GROUP'
 
@@ -69,6 +71,7 @@ PRIVACY_REASONS = (
     'recording_privacy_changed',
     'conversation_redirect_missing',
     'result_lease_lost',
+    'owner_cancelled',
     'unknown',
     'legacy',
 )
@@ -383,7 +386,13 @@ JOB_ENTRIES = (
         age_alarm_seconds=21600,
         age_alarm_severity='critical',
     ),
-    _job('allowance_held', note='Policy parked; no expiry or late-work alarm; entitlement-generation release.'),
+    _job(
+        'allowance_held',
+        note=(
+            'Policy parked; no late-work alarm; entitlement-generation release. The staged input still ages: '
+            'staged_input age warning at 51d, day-59 input_expiring backstop.'
+        ),
+    ),
     _job(
         'result_ready',
         custody=_RESULT_CUSTODY,
@@ -438,7 +447,7 @@ JOB_ENTRIES = (
         reasons=DEAD_REASONS,
     ),
     _job('provider_pending', ceiling=400_000, alarm=_FRESH_ALARM, age_alarm_seconds=604800),
-    _job('provider_running', ceiling=50_000, alarm=_FRESH_ALARM, age_alarm_seconds=21600),
+    _job('provider_running', ceiling=50_000, alarm=_FRESH_ALARM, age_alarm_seconds=PROVIDER_RUNNING_RECOVERY_SECONDS),
     _job('provider_superseded', clock='superseded_at', ceiling=50_000),
     _job(
         'record_recovery_waiting',
@@ -648,6 +657,7 @@ CAP_HOLD_ENTRIES = tuple(
         ('sealing', 10_000, 'live staging being sealed into a hold', 3600),
         ('retained', 500_000, 'terminal retained hold; not actionable by this census', None),
         ('batch_admitted', 100_000, 'handed to a batch job; the job is the continuing obligation', None),
+        ('owner_cancelled', 10_000, 'owner deleted the upload; erasure removes the row right after the fence', None),
     )
 )
 
@@ -788,6 +798,7 @@ JOB_STATE_MODULES = (
     'utils/batch_pipeline/retry_policy.py',
     'utils/batch_pipeline/provider_stt.py',
     'utils/batch_pipeline/provider_stt_admission.py',
+    'utils/batch_pipeline/overflow_pump.py',
     'utils/batch_pipeline/record_seal_nojob.py',
     'utils/batch_pipeline/record_lease_append.py',
     'utils/batch_pipeline/merge.py',
@@ -797,9 +808,11 @@ JOB_STATE_MODULES = (
     'database/batch_pipeline_record_dead_letter.py',
     'database/batch_pipeline_record_lease_recovery.py',
     'database/batch_pipeline_recovery.py',
+    'database/batch_pipeline_purge.py',
     'database/batch_pipeline_projection_release.py',
     'database/batch_pipeline_speech_redrive.py',
     'database/batch_pipeline_terminal_empty.py',
+    'utils/batch_pipeline/owner_cancel.py',
 )
 
 # Reviewed non-job state payload sites inside those mixed-purpose modules, keyed

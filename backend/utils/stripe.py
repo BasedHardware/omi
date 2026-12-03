@@ -8,6 +8,7 @@ import pycountry
 import stripe
 
 from database import redis_db
+from utils import local_currency
 from utils.trial_reminder import checkout_trial_terms
 import logging
 
@@ -218,11 +219,15 @@ def create_subscription_checkout_session(
     promotion_code_id: Optional[str] = None,
     trial_period_days: Optional[int] = None,
     promotion_attribution: Optional[Mapping[str, str]] = None,
+    local_currency_code: Optional[str] = None,
 ):
     """Create a Stripe Checkout session for a subscription.
 
     `trial_period_days` starts the subscription with a free trial; Checkout still collects the
     card, and Stripe charges the first period when the trial ends unless the subscriber cancels.
+
+    `local_currency_code` charges the Price's `currency_options` entry instead of its base
+    currency (chosen by utils.local_currency.new_buyer_offer); a Price without it raises ValueError.
     """
     try:
         success_url = urljoin(base_url, 'v1/payments/success?session_id={CHECKOUT_SESSION_ID}')  # type: ignore[reportArgumentType]  # base_url validated at runtime
@@ -231,8 +236,16 @@ def create_subscription_checkout_session(
         # Pin the selected price's original currency as well as disabling FX.
         # Multi-currency Prices can otherwise select a presentment currency by IP.
         # Existing non-USD management/reactivation stays outside new Checkout.
-        price = stripe.Price.retrieve(price_id)
-        currency = price.currency.lower()
+        local_amount = None
+        if local_currency_code:
+            price = local_currency.retrieve_with_options(price_id)
+            local_amount = local_currency.option_amount(price, local_currency_code)
+            if local_amount is None:
+                raise ValueError('local_currency_unavailable')
+            currency = local_currency_code
+        else:
+            price = stripe.Price.retrieve(price_id)
+            currency = price.currency.lower()
 
         # Only the narrow, server-derived allowlist can cross this boundary. Authentication
         # and plan ownership always win over attribution supplied by another internal caller.
@@ -257,7 +270,7 @@ def create_subscription_checkout_session(
             'currency': currency,
             # Pinned, not 'auto': the cart must render the same currency string
             # the app shows (see CHECKOUT_LOCALE). Language follows the pin.
-            'locale': CHECKOUT_LOCALE,
+            'locale': CHECKOUT_LOCALE if local_amount is None else local_currency.checkout_locale(currency),
             'success_url': success_url,
             'cancel_url': cancel_url,
             'metadata': dict(metadata),
@@ -278,15 +291,18 @@ def create_subscription_checkout_session(
             submit_lines.append(
                 checkout_trial_terms(
                     trial_period_days,
-                    getattr(price, 'unit_amount', None),
+                    getattr(price, 'unit_amount', None) if local_amount is None else local_amount,
                     currency,
                     recurring.get('interval') if recurring else None,
+                    money=None if local_amount is None else local_currency.display_money,
                 )
             )
         if currency == 'usd':
             # Stripe owns its currency glyphs. Keep USD explicit even where its
             # hosted template uses a dollar glyph rather than the app's US$.
             submit_lines.append('All amounts are in USD (US dollars).')
+        elif local_amount is not None:
+            submit_lines.append(f'All amounts are in {currency.upper()}.')
         if submit_lines:
             session_params['custom_text'] = {'submit': {'message': ' '.join(submit_lines)}}
 
@@ -306,21 +322,29 @@ def create_subscription_checkout_session(
         return checkout_session
     except stripe.error.InvalidRequestError:  # type: ignore[reportAttributeAccessIssue,reportUnknownMemberType]  # stripe.error exposed dynamically at runtime
         raise
+    except ValueError as e:
+        if str(e) == 'local_currency_unavailable':
+            raise
+        logger.error(f"Error creating checkout session: {e}")
+        return None
     except Exception as e:
         logger.error(f"Error creating checkout session: {e}")
         return None
 
 
-def cancel_subscription(subscription_id: str):
-    """Cancel a Stripe subscription at the end of the current period."""
+def cancel_subscription(subscription_id: str) -> stripe.Subscription | None:
+    """Schedule cancellation, returning None if Stripe reports it already canceled."""
     try:
         return stripe.Subscription.modify(
             subscription_id,
             cancel_at_period_end=True,
         )
-    except Exception as e:
-        logger.error(f"Error canceling subscription: {e}")
-        return None
+    except stripe.InvalidRequestError as error:
+        if (error.user_message or '').rstrip('.') == (
+            'A canceled subscription can only update its cancellation_details and metadata'
+        ):
+            return None
+        raise
 
 
 # Stripe statuses in which a subscription can no longer bill the customer. Stripe rejects
@@ -333,8 +357,7 @@ TERMINAL_SUBSCRIPTION_STATUSES = frozenset({'canceled', 'incomplete_expired'})
 def cancel_subscription_for_account_deletion(subscription_id: str) -> None:
     """Cancel now for erasure; absent/terminal subscriptions already satisfy it.
 
-    Unlike period-end cancellation, transport/rate-limit/server errors propagate
-    so the deletion task can retry without mistaking an outage for success.
+    Transport/rate-limit/server errors propagate so the deletion task can retry.
     """
     try:
         subscription = stripe.Subscription.retrieve(subscription_id)
@@ -395,6 +418,37 @@ def find_billable_app_subscription_ids(uid: str) -> list[str]:
     ]
 
 
+# incomplete/paused never billed and may reject cancel_at_period_end, so they are not cancel targets.
+CANCELABLE_APP_SUBSCRIPTION_STATUSES = frozenset({'active', 'trialing', 'past_due', 'unpaid'})
+
+
+def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
+    """Every billing subscription for this uid+app_id (payment links create one customer per purchase)."""
+    if not stripe.api_key:
+        return []
+    query = f"metadata['uid']:'{_search_escape(uid)}' AND metadata['app_id']:'{_search_escape(app_id)}'"
+    return [
+        subscription.id
+        for subscription in stripe.Subscription.search(query=query, limit=100).auto_paging_iter()
+        if subscription.get('status') in CANCELABLE_APP_SUBSCRIPTION_STATUSES
+    ]
+
+
+def app_subscription_is_cancelable(subscription_id: str) -> bool:
+    """Read Stripe's current status for a subscription recorded at checkout."""
+    try:
+        subscription = stripe.Subscription.retrieve(subscription_id)
+    except stripe.InvalidRequestError as error:
+        if error.code == 'resource_missing' or error.http_status == 404:
+            return False
+        raise
+    return subscription.get('status') in CANCELABLE_APP_SUBSCRIPTION_STATUSES
+
+
+def _search_escape(value: str) -> str:
+    return value.replace('\\', '\\\\').replace("'", "\\'")
+
+
 def find_app_subscription_by_customer_id(
     customer_id: str, app_id: str, uid: str, status_filter: str = 'all'
 ) -> Optional[Dict[str, Any]]:
@@ -434,12 +488,12 @@ def find_app_subscription_by_metadata(app_id: str, uid: str, status_filter: str 
 
 
 def modify_subscription(subscription_id: str, **kwargs: Any) -> Any:
-    """Modify a Stripe subscription with given parameters."""
+    """Modify a Stripe subscription with given parameters. Raises on failure."""
     try:
         return stripe.Subscription.modify(subscription_id, **kwargs)
     except Exception as e:
         logger.error(f"Error modifying subscription {subscription_id}: {e}")
-        return None
+        raise
 
 
 def create_app_payment_link(price_id: str, app_id: str, stripe_acc_id: str):

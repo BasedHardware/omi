@@ -10,11 +10,7 @@ migration:
 resources:
   requests: {cpu: 100m, memory: 64Mi}
   limits: {memory: 256Mi}
-intake:
-  enabled: false
-  hostname: ""
-  addressName: ""
-  tlsSecretName: ""
-  audience: ""
-  caller: ""
-  firestoreServiceAccount: ""
+firestoreServiceAccount: ""
+# Named Firestore database for the finalization docstore (SCA-6184 cutover sets omi-uc1 in prod).
+# Empty emits nothing and keeps (default); the chart refuses a value outside prod.
+firestoreDatabaseId: ""

@@ -122,14 +122,11 @@ def durable_loop(monkeypatch):
         return None, store.rows[ROW], conversation
 
     monkeypatch.setattr(finalizer, '_load_admitted_conversation', load)
-    monkeypatch.setattr(finalizer, '_episode_at_finalization_start', AsyncMock())
     monkeypatch.setattr(finalizer, 'await_meeting_evidence', AsyncMock(return_value='not_applicable'))
     monkeypatch.setattr(finalizer, 'get_cached_user_geolocation', lambda *_: None)
     monkeypatch.setattr(finalizer, 'apply_call_metadata', lambda _uid, conv: conv)
     monkeypatch.setattr(finalizer, 'warm_rollout_cohorts', AsyncMock())
     monkeypatch.setattr(finalizer, '_maybe_start_shadow', Mock())
-    monkeypatch.setattr(finalizer.member_notes, 'waits', lambda *a: False)
-    monkeypatch.setattr(finalizer, 'process_with_episode_budget', lambda fn, *a, **kw: fn(*a, **kw))
     monkeypatch.setattr(
         finalizer, 'process_conversation', lambda uid, lang, conv, **kw: processing._get_structured(uid, lang, conv)
     )

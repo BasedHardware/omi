@@ -4,7 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef void (*mix_handler)(int16_t *);
+typedef void (*mix_handler)(int16_t *, uint32_t frame);
+uint32_t mic_capture_frame(void);
 
 /**
  * @brief Initialize the Microphone

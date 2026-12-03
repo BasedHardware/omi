@@ -137,7 +137,9 @@ def test_diarizer_workflow_promotes_worker_digests_through_the_tree_check():
     )
     assert 'omi.release.tree=' in steps['Build and Push Docker image']['run']
     promote = steps['Verify promoted worker digest']
-    assert promote['if'] == "inputs.mode != 'worker-depth-only' && github.event.inputs.image_digest != ''"
+    assert promote['if'] == (
+        "inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && github.event.inputs.image_digest != ''"
+    )
     assert 'check_release_tree.py image' in promote['run']
     helm = steps['Deploy Diarizer to GKE cluster using Helm']['run']
     assert 'steps.build.outputs.image_digest || steps.promote.outputs.image_digest' in helm

@@ -31,7 +31,7 @@ from typing import Any
 
 from prometheus_client import Counter
 
-from config.episodes import (
+from config.home import (
     DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS,
     home_empty_output_noise_enabled,
     home_processing_max_age_seconds,
@@ -44,7 +44,7 @@ from utils.conversations import home_latency, legacy_empty_wire
 from utils.conversations import empty_capture
 from utils.conversations.fragment_visibility import held_for_notes, is_completed_below_floor, is_user_curated
 from utils.conversations.home_titles import summary_owed, untitled_pending
-from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS, present
+from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS, present, repair_window_closed
 
 READY = 'ready'
 TRANSCRIBING = 'transcribing'
@@ -147,7 +147,10 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False) -> str | None:
     if is_completed_below_floor(row) or empty_output or legacy_empty_wire.terminal_noise(row):
         return NOISE
     if provisional:
-        if summary_owed(row) or (show_held and held_for_notes(row)):
+        # Debt past the repair age gate has no worker coming, so it is not a wait:
+        # fall through to the row's settled disposition instead of Writing notes
+        # forever (2026-11-30: 115,127 such rows across 3,511 accounts).
+        if (summary_owed(row) and not repair_window_closed(row)) or (show_held and held_for_notes(row)):
             return WRITING_NOTES
         if row.get('summary_output_present') or row.get('summary_completed_at'):
             # A real summary landed; read projections may still re-stamp an echo title.

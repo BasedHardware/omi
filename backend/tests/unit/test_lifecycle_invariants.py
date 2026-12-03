@@ -32,7 +32,7 @@ from tests.support.lifecycle_ast import (
     function_node,
     parsed,
 )
-from utils.conversations.phase import ConversationPhase, EpisodePhase
+from utils.conversations.phase import ConversationPhase
 
 BACKEND = Path(__file__).resolve().parents[2]
 METRIC_MODULES = (
@@ -498,34 +498,6 @@ KNOWN_GAPS = {
     ('conversation:processing', 'entry_deadline'): 'conversation:processing: missing deadline stamped at entry; '
     'phase contract follow-up; no fix PR yet; ANX '
     'lcinv-lifecycle-invariants',
-    ('episode:closed', 'automatic_exit'): 'episode:closed: missing independent automatic exit; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closed', 'dwell_alert'): 'episode:closed: missing committed dwell/stock alert; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closed', 'dwell_metric'): 'episode:closed: missing authoritative dwell/stock gauge; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closed', 'entry_deadline'): 'episode:closed: missing deadline stamped at entry; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closing', 'automatic_exit'): 'episode:closing: missing independent automatic exit; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closing', 'dwell_alert'): 'episode:closing: missing committed dwell/stock alert; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closing', 'dwell_metric'): 'episode:closing: missing authoritative dwell/stock gauge; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closing', 'entry_deadline'): 'episode:closing: missing deadline stamped at entry; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:composed', 'dwell_metric'): 'episode:composed: missing authoritative dwell/stock gauge; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:live', 'automatic_exit'): 'episode:live: missing independent automatic exit; phase contract follow-up; '
-    'no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:live', 'dwell_alert'): 'episode:live: missing committed dwell/stock alert; phase contract follow-up; '
-    'no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:live', 'dwell_metric'): 'episode:live: missing authoritative dwell/stock gauge; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:live', 'entry_deadline'): 'episode:live: missing deadline stamped at entry; phase contract follow-up; '
-    'no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:redirected', 'dwell_metric'): 'episode:redirected: missing authoritative dwell/stock gauge; phase '
-    'contract follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
     ('fair_use:restrict', 'dwell_alert'): 'fair_use:restrict: missing committed dwell/stock alert; phase contract '
     'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
     ('fair_use:throttle', 'dwell_alert'): 'fair_use:throttle: missing committed dwell/stock alert; phase contract '
@@ -646,7 +618,6 @@ def test_declared_phase_vocabulary_matches_compatibility_reader():
     assert {row.state for row in STATES if row.machine == 'conversation_phase'} == {
         phase.value for phase in ConversationPhase
     }
-    assert {row.state for row in STATES if row.machine == 'episode'} == {phase.value for phase in EpisodePhase}
 
 
 def test_complete_and_unique_four_clause_matrix():

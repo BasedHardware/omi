@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from config.summary_context import context_stage
-from utils.episodes import composer_context_budget as budget
+from utils.summary_context import composer_context_budget as budget
 from utils import executors
 
 

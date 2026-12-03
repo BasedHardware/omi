@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -28,9 +29,19 @@ const _phone = Size(402, 874);
 const _largeText = 2.0;
 
 class _Usage extends UsageProvider {
+  _Usage({this.eligible = true});
+
+  bool eligible;
+
+  /// The server's answer changes while the page is open (e.g. after the yearly-cancel refresh).
+  void loseTrial() {
+    eligible = false;
+    notifyListeners();
+  }
+
   @override
   UserSubscriptionResponse get subscription => UserSubscriptionResponse(
-        trialEligible: true,
+        trialEligible: eligible,
         subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
         transcriptionSecondsUsed: 0,
         transcriptionSecondsLimit: 18000,
@@ -57,7 +68,7 @@ class _Auth extends AuthenticationProvider {
 typedef _Call = ({String priceId, String interval, int amountMinor, String tierId});
 
 Future<(_Auth, List<_Call>)> _pump(WidgetTester tester,
-    {double textScale = 1, Future<PaywallCheckoutOutcome> Function()? checkout}) async {
+    {double textScale = 1, Future<PaywallCheckoutOutcome> Function()? checkout, _Usage? usage, Clock? clock}) async {
   tester.view.physicalSize = _phone * 3;
   tester.view.devicePixelRatio = 3;
   tester.view.padding = const FakeViewPadding(top: 62 * 3, bottom: 34 * 3);
@@ -67,7 +78,7 @@ Future<(_Auth, List<_Call>)> _pump(WidgetTester tester,
   await tester.pumpWidget(
     MultiProvider(
       providers: [
-        ChangeNotifierProvider<UsageProvider>(create: (_) => _Usage()),
+        ChangeNotifierProvider<UsageProvider>(create: (_) => usage ?? _Usage()),
         ChangeNotifierProvider<AuthenticationProvider>.value(value: auth),
       ],
       child: MaterialApp(
@@ -80,7 +91,8 @@ Future<(_Auth, List<_Call>)> _pump(WidgetTester tester,
         home: TrialPaywallPage(
           source: 'onboarding',
           offer: _offer,
-          now: DateTime(2026, 11, 22),
+          now: clock == null ? DateTime(2026, 11, 22) : null,
+          clock: clock,
           checkout: (_, price, tierId) async {
             calls.add(
                 (priceId: price.priceId, interval: price.interval, amountMinor: price.amountMinor, tierId: tierId));
@@ -216,5 +228,114 @@ void main() {
     expect(calls, [(priceId: 'y', interval: 'year', amountMinor: 26991, tierId: 'unlimited')]);
     expect(find.text('Try for US\$0.00'), findsOneWidget);
     expect(find.text('7 days free, then US\$269.91/year'), findsWidgets);
+  });
+
+  // App Review 3.1.2: the amount billed is the most prominent price. The per-month equivalent is the
+  // smaller line, on the Yearly card and under the price line above the button.
+  double fontSize(WidgetTester tester, Finder text) {
+    final widget = tester.widget<Text>(text);
+    return (widget.style ?? (widget.textSpan! as TextSpan).children!.first.style!).fontSize!;
+  }
+
+  Future<void> showCard(WidgetTester tester, Finder card) async {
+    await tester.scrollUntilVisible(card, 200,
+        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Yearly leads with the billed amount; the per-month equivalent is the smaller line', (tester) async {
+    await _pump(tester);
+    final yearly = find.byKey(const Key('trial_paywall_yearly'));
+    await showCard(tester, yearly);
+    final billed = find.descendant(of: yearly, matching: find.text('US\$269.91/year'));
+    final perMonth = find.descendant(of: yearly, matching: find.textContaining('US\$22.49/mo'));
+    expect(billed, findsOneWidget);
+    expect(perMonth, findsOneWidget);
+    expect(fontSize(tester, billed), greaterThan(fontSize(tester, perMonth)));
+    expect(tester.getRect(billed).top, lessThan(tester.getRect(perMonth).top), reason: 'billed amount first');
+    expect(find.descendant(of: yearly, matching: find.text('US\$29.99/mo')), findsNothing, reason: 'no struck price');
+
+    final terms = find.byKey(const Key('trial_paywall_price_terms'));
+    final termsPerMonth = find.byKey(const Key('trial_paywall_price_per_month'));
+    expect(tester.widget<Text>(terms).data, '7 days free, then US\$269.91/year');
+    expect(tester.widget<Text>(termsPerMonth).data, 'US\$22.49/mo');
+    expect(fontSize(tester, terms), greaterThan(fontSize(tester, termsPerMonth)));
+    expect(tester.getRect(terms).bottom, lessThanOrEqualTo(tester.getRect(termsPerMonth).top));
+    expect(
+        tester.getRect(termsPerMonth).bottom, lessThan(tester.getRect(find.byKey(const Key('trial_paywall_cta'))).top));
+    expect(find.textContaining('billed yearly at'), findsNothing);
+    expect(find.byKey(const Key('trial_paywall_first_charge_date')), findsNothing, reason: 'the timeline shows it');
+    // 4.5:1 on the paper background: the secondary grey, never the tertiary one.
+    expect(tester.widget<Text>(termsPerMonth).style!.color, const Color(0xFF6E6E73));
+    final cardLine = (tester.widget<Text>(perMonth).textSpan! as TextSpan).children!.first.style!.color;
+    expect(cardLine, const Color(0xFF6E6E73));
+  });
+
+  testWidgets('Monthly is unchanged: its card and price line show the monthly charge only', (tester) async {
+    await _pump(tester);
+    final monthly = find.byKey(const Key('trial_paywall_monthly'));
+    await showCard(tester, monthly);
+    await tester.tap(monthly);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: monthly, matching: find.text('US\$29.99/mo')), findsOneWidget);
+    expect(find.descendant(of: monthly, matching: find.text('Billed monthly')), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('trial_paywall_price_terms'))).data,
+        '7 days free, then US\$29.99/month');
+    expect(find.byKey(const Key('trial_paywall_price_per_month')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('trial_paywall_yearly')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const Key('trial_paywall_price_terms'))).data,
+        '7 days free, then US\$269.91/year');
+    expect(find.byKey(const Key('trial_paywall_price_per_month')), findsOneWidget);
+  });
+
+  testWidgets(
+      'at accessibility text sizes the price line keeps the billed amount and leaves the per-month line to '
+      'the Yearly card', (tester) async {
+    await _pump(tester, textScale: _largeText);
+    tester.takeException();
+    expect(tester.widget<Text>(find.byKey(const Key('trial_paywall_price_terms'))).data,
+        '7 days free, then US\$269.91/year');
+    expect(find.byKey(const Key('trial_paywall_price_per_month')), findsNothing);
+    _expectOnScreen(tester, find.byKey(const Key('trial_paywall_price_terms')), 'price line');
+    // The dated timeline scrolls away at this size: the first charge's date stays beside the button.
+    final date = find.byKey(const Key('trial_paywall_first_charge_date'));
+    expect(tester.widget<Text>(date).data, 'If you start today, first charge around Nov 29, 2026');
+    _expectOnScreen(tester, date, 'first charge date');
+    expect(
+        tester.getRect(date).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('trial_paywall_cta'))).top));
+    _expectOnScreen(tester, find.byKey(const Key('trial_paywall_cta')), 'button');
+  });
+
+  testWidgets('the first charge date leaves the button when the reader can no longer start the trial', (tester) async {
+    final usage = _Usage();
+    await _pump(tester, textScale: _largeText, usage: usage);
+    tester.takeException();
+    final date = find.byKey(const Key('trial_paywall_first_charge_date'));
+    expect(date, findsOneWidget);
+    usage.loseTrial();
+    await tester.pumpAndSettle();
+    tester.takeException();
+    expect(date, findsNothing, reason: 'no trial to date once eligibility is gone');
+    expect(find.byKey(const Key('trial_paywall_price_terms')), findsOneWidget);
+  });
+
+  testWidgets('a reader without a trial never sees the first charge date', (tester) async {
+    await _pump(tester, textScale: _largeText, usage: _Usage(eligible: false));
+    tester.takeException();
+    expect(find.byKey(const Key('trial_paywall_first_charge_date')), findsNothing);
+  });
+
+  testWidgets('the estimated first charge date moves on when the local day changes on an open page', (tester) async {
+    var time = DateTime(2026, 11, 22, 23, 59, 30);
+    await _pump(tester, textScale: _largeText, clock: Clock(() => time));
+    tester.takeException();
+    final date = find.byKey(const Key('trial_paywall_first_charge_date'));
+    expect(tester.widget<Text>(date).data, 'If you start today, first charge around Nov 29, 2026');
+    time = DateTime(2026, 11, 23, 0, 0, 5);
+    await tester.pump(const Duration(seconds: 36));
+    tester.takeException();
+    expect(tester.widget<Text>(date).data, 'If you start today, first charge around Nov 30, 2026');
   });
 }

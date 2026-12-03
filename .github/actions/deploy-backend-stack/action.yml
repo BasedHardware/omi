@@ -4,10 +4,22 @@ description: >-
   surfaces, and shared release-vector evidence for manual and auto-dev deploys.
 
 inputs:
+  selected_registered_max_instances:
+    description: 'Release-admitted max instances for a named production integration or sync deploy'
+    required: false
+    default: ''
   rollback_revision:
     description: 'Exact admitted predecessor for a named deploy or integration canary'
     required: false
     default: 'backend-integration-provfix-off1114'
+  selected_split_plan:
+    description: 'Canonical selected hold-back plan'
+    required: false
+    default: ''
+  selected_split_binding:
+    description: 'SHA-256 of the selected hold-back plan'
+    required: false
+    default: ''
   post_wrap_guard:
     description: 'internal fails closed without a trusted adapter; explicit external delegates the post-wrap guard to Pipeline under SCA-2283 08:22 ruling'
     required: false
@@ -183,10 +195,19 @@ runs:
         CLOUD_RUN_SERVICE: ${{ inputs.cloud_run_service }}
         SERVICE_IMAGES: ${{ inputs.service_images }}
         ROLLBACK_REVISION: ${{ inputs.rollback_revision }}
+        REGISTERED_MAX_SCALE: ${{ inputs.selected_registered_max_instances }}
       run: |
         set -euo pipefail
         CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE:-all}"
         case "$CLOUD_RUN_SERVICE" in all|backend|backend-sync|backend-sync-backfill|backend-integration) ;; *) exit 1 ;; esac
+        if [[ -n "${REGISTERED_MAX_SCALE:-}" ]]; then
+          [[ "$REGISTERED_MAX_SCALE" =~ ^[1-9][0-9]{0,2}$ && "$REGISTERED_MAX_SCALE" -le 500 &&
+             ( "$CLOUD_RUN_SERVICE" == backend-integration || "$CLOUD_RUN_SERVICE" == backend-sync ) &&
+             "${{ inputs.integration_canary }}" == false && "${{ inputs.integration_only }}" == false ]] || {
+            echo 'Registered max instances requires a standard named integration or sync deploy.' >&2
+            exit 1
+          }
+        fi
         if [[ "$CLOUD_RUN_SERVICE" != all ]]; then
           [[ "${{ inputs.deploy_profile }}" == manual && "${{ inputs.environment }}" == prod &&
              "${{ inputs.deploy_targets }}" == cloud-run-only && "${{ inputs.deploy_gateway }}" == false &&
@@ -304,6 +325,22 @@ runs:
         rm -rf "$RUNNER_TEMP/backend-deploy-control-source"
         printf 'DEPLOY_CONTROL_SCRIPTS=%s\n' "$control_scripts" >> "$GITHUB_ENV"
         printf 'DEPLOY_WORKFLOW_ROOT=%s\n' "$workflow_root" >> "$GITHUB_ENV"
+
+    - name: Validate the bound hold-back plan before deployment
+      if: inputs.selected_split_plan != '' || inputs.selected_split_binding != ''
+      shell: bash
+      env:
+        SERVICE: ${{ inputs.cloud_run_service }}
+        PLAN: ${{ inputs.selected_split_plan }}
+        BINDING: ${{ inputs.selected_split_binding }}
+      run: |
+        set -euo pipefail
+        [[ "${{ inputs.environment }}" == prod && "${{ inputs.deploy_profile }}" == manual &&
+           "${{ inputs.runtime_env }}" == prod && "${{ inputs.project_id }}" == based-hardware &&
+           "${{ inputs.region }}" == us-central1 &&
+           "${{ inputs.integration_only }}" == false && "${{ inputs.integration_canary }}" == false ]] || exit 1
+        python3 "$DEPLOY_CONTROL_SCRIPTS/cloud_run_split_canary.py" validate-plan \
+          --service "$SERVICE" --plan "$PLAN" --binding "$BINDING"
 
     - name: Validate GCP auth inputs
       shell: bash
@@ -489,11 +526,13 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        python3 "$DEPLOY_CONTROL_SCRIPTS/attach_cloud_run_gmp_sidecar.py" \
-          --prepare-config \
-          --config-env \
-          --project="${{ inputs.project_id }}" \
-          --config="$DEPLOY_CONTROL_SCRIPTS/../deploy/cloud_run_gmp_sync.yaml" >> "$GITHUB_OUTPUT"
+        for config in cloud_run_gmp_sync.yaml cloud_run_gmp_backend_sync.yaml; do
+          python3 "$DEPLOY_CONTROL_SCRIPTS/attach_cloud_run_gmp_sidecar.py" \
+            --prepare-config \
+            --config-env \
+            --project="${{ inputs.project_id }}" \
+            --config="$DEPLOY_CONTROL_SCRIPTS/../deploy/$config" >> "$GITHUB_OUTPUT"
+        done
 
     - name: Resolve production account-deletion task target
       if: ${{ inputs.runtime_env == 'prod' }}
@@ -606,6 +645,8 @@ runs:
         tags: |
           gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:latest
           gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:${{ steps.image-tag.outputs.short_sha }}
+        labels: |
+          org.opencontainers.image.revision=${{ inputs.admitted_sha }}
         cache-from: type=registry,ref=gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:buildcache
         cache-to: type=registry,ref=gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:buildcache,mode=max
 
@@ -916,7 +957,7 @@ runs:
 
     - name: Migrate legacy public Cloud Run bindings
       if: >-
-        ${{ inputs.integration_only != 'true' && (success()) }}
+        ${{ !(inputs.selected_split_binding != '' && contains(inputs.selected_split_plan, ',')) && (inputs.integration_only != 'true' && (success())) }}
       shell: bash
       run: |
         set -euo pipefail
@@ -937,7 +978,7 @@ runs:
         --check-runtime-bindings
 
     - name: Deploy ${{ inputs.service }} to Cloud Run
-      if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend') && (inputs.integration_only != 'true' && (success())) }}
+      if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend') && !(inputs.selected_split_binding != '' && contains(inputs.selected_split_plan, ',')) && (inputs.integration_only != 'true' && (success())) }}
       id: deploy-backend
       uses: google-github-actions/deploy-cloudrun@v3
       with:
@@ -962,7 +1003,7 @@ runs:
         secrets: ${{ steps.runtime-env.outputs.backend_secrets }}
 
     - name: Attach Managed Prometheus sidecar to ${{ inputs.service }} candidate
-      if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend') && (inputs.integration_only != 'true' && (success())) }}
+      if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend') && !(inputs.selected_split_binding != '' && contains(inputs.selected_split_plan, ',')) && (inputs.integration_only != 'true' && (success())) }}
       id: attach-backend-gmp-sidecar
       shell: bash
       env:
@@ -984,6 +1025,18 @@ runs:
           args+=(--tag="$GMP_CANDIDATE_TAG")
         fi
         python3 "$DEPLOY_CONTROL_SCRIPTS/attach_cloud_run_gmp_sidecar.py" "${args[@]}"
+
+    - name: Stage image-only Backend candidate from the admitted split donor
+      if: ${{ inputs.cloud_run_service == 'backend' && inputs.selected_split_binding != '' && contains(inputs.selected_split_plan, ',') }}
+      shell: bash
+      env:
+        PLAN: ${{ inputs.selected_split_plan }}
+        IMAGE: ${{ steps.service-images.outputs.backend }}
+        SOURCE: ${{ inputs.admitted_sha }}
+        CANDIDATE: backend-${{ steps.image-tag.outputs.revision_suffix }}
+      run: |
+        python3 -I "$DEPLOY_CONTROL_SCRIPTS/stage_split_image.py" \
+          --plan "$PLAN" --candidate "$CANDIDATE" --image "$IMAGE" --source "$SOURCE"
 
     - name: Capture ${{ inputs.service }} revision
       if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend') && (inputs.integration_only != 'true' && (success())) }}
@@ -1065,6 +1118,7 @@ runs:
         CLOUD_RUN_SERVICE: ${{ inputs.service }}-sync
         CLOUD_RUN_PROJECT: ${{ inputs.project_id }}
         CLOUD_RUN_REGION: ${{ inputs.region }}
+        REGISTERED_MAX_SCALE: ${{ inputs.selected_registered_max_instances }}
         DEFAULT_MAX_SCALE: '50'
       run: |
         set -euo pipefail
@@ -1074,17 +1128,28 @@ runs:
           --project="$CLOUD_RUN_PROJECT" --region="$CLOUD_RUN_REGION" \
           --filter="metadata.name=$CLOUD_RUN_SERVICE" \
           --format='json(metadata.name,metadata.annotations,spec.template.metadata.annotations)' \
-          | jq -er --arg service "$CLOUD_RUN_SERVICE" --arg default "$DEFAULT_MAX_SCALE" '
+          | jq -er --arg service "$CLOUD_RUN_SERVICE" --arg default "$DEFAULT_MAX_SCALE" \
+            --arg registered "${REGISTERED_MAX_SCALE:-}" '
             [.[] | select(.metadata.name == $service)]
             | if length > 1 then error("Duplicate Cloud Run service") else
                 (.[0].metadata.annotations["run.googleapis.com/maxScale"]
                  // .[0].spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"]
-                 // $default) end
+                 // (if $registered == "" then $default else error("Missing live Cloud Run maxScale") end)) end
             | if type == "string" and test("^[1-9][0-9]*$") then .
               else error("Invalid Cloud Run maxScale") end
             # Bound digits before shell arithmetic; oversized annotations use the fresh-service default.
-            | if length > 3 then $default
-              elif tonumber > 500 then $default else . end')"
+            | if length > 3 or tonumber > 500 then
+                if $registered == "" then $default else error("Invalid live Cloud Run maxScale") end
+              else . end')"
+        # A deploy may carry the admitted cap forward. Capacity changes use
+        # the separate guarded operation and must already be readable here.
+        if [[ -n "${REGISTERED_MAX_SCALE:-}" ]]; then
+          if [[ "$REGISTERED_MAX_SCALE" != "$MAX_SCALE" ]]; then
+            echo "Registered max instances ($REGISTERED_MAX_SCALE) differs from live ($MAX_SCALE)." >&2
+            exit 1
+          fi
+          MAX_SCALE="$REGISTERED_MAX_SCALE"
+        fi
         echo "max_scale=$MAX_SCALE" >> "$GITHUB_OUTPUT"
 
     - name: Deploy ${{ inputs.service }}-sync to Cloud Run
@@ -1185,6 +1250,8 @@ runs:
         # Isolate accepted-work recovery from saturated legacy sync retries.
         # Listing must succeed: permission/transport errors never imply absence.
         queue=batch-quarantine-recovery
+        rendered=$(python3 "$DEPLOY_CONTROL_SCRIPTS/ops_train.py" render-queue-flags --env prod --queue "$queue")
+        read -r -a queue_flags <<< "$rendered"
         name="projects/${{ inputs.project_id }}/locations/${{ inputs.region }}/queues/$queue"
         existing=$(gcloud tasks queues list \
           --location="${{ inputs.region }}" \
@@ -1202,10 +1269,7 @@ runs:
         gcloud tasks queues "$operation" "$queue" \
           --location="${{ inputs.region }}" \
           --project="${{ inputs.project_id }}" \
-          --max-concurrent-dispatches=16 \
-          --max-dispatches-per-second=8 \
-          --max-attempts=5 \
-          --min-backoff=5s --max-backoff=60s
+          "${queue_flags[@]}"
 
     - name: Configure production conversation-erasure Cloud Tasks queue
       if: ${{ inputs.cloud_run_service == 'all' && (inputs.integration_only != 'true' && (inputs.runtime_env == 'prod')) }}
@@ -1251,6 +1315,7 @@ runs:
         CLOUD_RUN_SERVICE: ${{ inputs.service }}-integration
         CLOUD_RUN_PROJECT: ${{ inputs.project_id }}
         CLOUD_RUN_REGION: ${{ inputs.region }}
+        REGISTERED_MAX_SCALE: ${{ inputs.selected_registered_max_instances }}
         DEFAULT_MAX_SCALE: ${{ inputs.runtime_env == 'prod' && '35' || '50' }}
       run: |
         set -euo pipefail
@@ -1283,15 +1348,29 @@ runs:
             --project="$CLOUD_RUN_PROJECT" --region="$CLOUD_RUN_REGION" \
             --format='json(metadata.annotations)')"
           CAPS="$(jq -ec --argjson revision "$ANNOTATIONS" --arg default "$DEFAULT_MAX_SCALE" \
-            '. + [$revision.metadata.annotations["autoscaling.knative.dev/maxScale"] // $default]' <<< "$CAPS")"
+            --arg registered "${REGISTERED_MAX_SCALE:-}" '. + [$revision.metadata.annotations["autoscaling.knative.dev/maxScale"] //
+              (if $registered == "" then $default else error("Missing live revision maxScale") end)]' <<< "$CAPS")"
         done <<< "$REVISIONS"
-        MAX_SCALE="$(jq -er --arg default "$DEFAULT_MAX_SCALE" '
-          if length == 0 then [$default] else . end
+        MAX_SCALE="$(jq -er --arg default "$DEFAULT_MAX_SCALE" --arg registered "${REGISTERED_MAX_SCALE:-}" '
+          if length == 0 then
+            if $registered == "" then [$default] else error("Missing live Cloud Run maxScale") end
+          else . end
           | if all(.[]; type == "string" and test("\\A[1-9][0-9]*\\z")) then .
             else error("Invalid Cloud Run maxScale") end
           # Bound digits before shell arithmetic; oversized caps use the fresh-service default.
-          | map(if length > 3 then $default elif tonumber > 500 then $default else . end)
+          | map(if length > 3 or tonumber > 500 then
+              if $registered == "" then $default else error("Invalid live Cloud Run maxScale") end
+            else . end)
           | min_by(tonumber)' <<< "$CAPS")"
+        # A deploy may carry the admitted cap forward. Capacity changes use
+        # the separate guarded operation and must already be readable here.
+        if [[ -n "${REGISTERED_MAX_SCALE:-}" ]]; then
+          if [[ "$REGISTERED_MAX_SCALE" != "$MAX_SCALE" ]]; then
+            echo "Registered max instances ($REGISTERED_MAX_SCALE) differs from live ($MAX_SCALE)." >&2
+            exit 1
+          fi
+          MAX_SCALE="$REGISTERED_MAX_SCALE"
+        fi
         echo "max_scale=$MAX_SCALE" >> "$GITHUB_OUTPUT"
 
     - name: Deploy ${{ inputs.service }}-integration to Cloud Run
@@ -1353,6 +1432,11 @@ runs:
           if [[ "$service" == backend-integration && "${{ inputs.integration_canary }}" == true ]]; then continue; fi
           ingress=backend-1
           if [[ "$service" == backend-integration ]]; then ingress=backend-integration; fi
+          # SCA-6161: backend-sync carries the trial telemetry profile (service + revision
+          # target labels and the aggregate worker RSS family). Backfill and integration keep
+          # the unchanged sync profile.
+          gmp_config=cloud_run_gmp_sync.yaml
+          if [[ "$service" == backend-sync ]]; then gmp_config=cloud_run_gmp_backend_sync.yaml; fi
           args=(
             --project="${{ inputs.project_id }}"
             --region="${{ inputs.region }}"
@@ -1360,7 +1444,7 @@ runs:
             --base-revision="$service-${{ steps.image-tag.outputs.revision_suffix }}-base"
             --final-revision="$service-${{ steps.image-tag.outputs.revision_suffix }}"
             --ingress-container="$ingress"
-            --config="$DEPLOY_CONTROL_SCRIPTS/../deploy/cloud_run_gmp_sync.yaml"
+            --config="$DEPLOY_CONTROL_SCRIPTS/../deploy/$gmp_config"
             --config-env
             --expected-env-state="$RUNNER_TEMP/backend-runtime-env-state.json"
           )
@@ -1383,6 +1467,19 @@ runs:
           --env ${{ inputs.runtime_env }} \
           --project ${{ inputs.project_id }} \
           --region ${{ inputs.region }}
+
+    - name: Verify the split candidate preserves the admitted donor configuration
+      if: ${{ inputs.cloud_run_service == 'backend' && inputs.selected_split_binding != '' && contains(inputs.selected_split_plan, ',') }}
+      shell: bash
+      env:
+        PLAN: ${{ inputs.selected_split_plan }}
+        IMAGE: ${{ steps.service-images.outputs.backend }}
+        SOURCE: ${{ inputs.admitted_sha }}
+        CANDIDATE: backend-${{ steps.image-tag.outputs.revision_suffix }}
+      run: |
+        python3 -I "$DEPLOY_CONTROL_SCRIPTS/stage_split_image.py" \
+          --verify --plan "$PLAN" --candidate "$CANDIDATE" --image "$IMAGE" --source "$SOURCE" \
+          --expected-state "$RUNNER_TEMP/backend-runtime-env-state.json"
 
     - name: Verify ${{ inputs.service }} release provenance
       if: ${{ inputs.integration_only != 'true' && success() }}
@@ -1694,6 +1791,7 @@ runs:
       env:
         CLOUD_RUN_SERVICE: ${{ inputs.cloud_run_service }}
         ROLLBACK_REVISION: ${{ inputs.rollback_revision }}
+        HOLDBACK_BINDING: ${{ inputs.selected_split_binding }}
       run: |
         set -euo pipefail
         scope_args=()
@@ -1701,7 +1799,8 @@ runs:
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync "* ]]; then scope_args+=(--service backend-sync); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync-backfill "* ]]; then scope_args+=(--service backend-sync-backfill); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then scope_args+=(--service backend-integration); fi
-        if [[ "${{ inputs.deploy_profile }}" == manual && "$CLOUD_RUN_SERVICE" != all ]]; then
+        if [[ "${{ inputs.deploy_profile }}" == manual && "$CLOUD_RUN_SERVICE" != all &&
+              -z "${HOLDBACK_BINDING:-}" ]]; then
           scope_args+=(--expected-serving-revision "$ROLLBACK_REVISION")
         fi
         python3 "$DEPLOY_CONTROL_SCRIPTS/cloud_run_traffic_snapshot.py" capture \
@@ -1746,8 +1845,70 @@ runs:
         ${{ inputs.integration_only != 'true' && (success()) }}
       id: shift-cloud-run-traffic
       shell: bash
+      env:
+        SERVICE: ${{ inputs.cloud_run_service }}
+        PLAN: ${{ inputs.selected_split_plan }}
+        BINDING: ${{ inputs.selected_split_binding }}
+        PROJECT: ${{ inputs.project_id }}
+        REGION: ${{ inputs.region }}
+        ADMITTED_SOURCE: ${{ inputs.admitted_sha }}
+        WORKFLOW_CONTROL: ${{ github.workflow_sha }}
+        BACKEND: ${{ steps.capture-backend-revision.outputs.revision }}
+        SYNC: ${{ steps.capture-backend-sync-revision.outputs.revision }}
+        BACKFILL: ${{ steps.sync-backfill.outputs.revision }}
+        INTEGRATION: ${{ steps.capture-backend-integration-revision.outputs.revision }}
       run: |
         set -euo pipefail
+        if [[ -n "${BINDING:-}" ]]; then
+          case "$SERVICE" in
+            backend) candidate="$BACKEND" ;;
+            backend-sync) candidate="$SYNC" ;;
+            backend-sync-backfill) candidate="$BACKFILL" ;;
+            backend-integration) candidate="$INTEGRATION" ;;
+            *) exit 1 ;;
+          esac
+          # The published floor must cover every inverse target before the
+          # executor moves traffic and again before a failed guard restores it.
+          history_args=()
+          if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            history_args=(--unshallow)
+          fi
+          git fetch --no-tags "${history_args[@]}" origin +refs/heads/main:refs/remotes/origin/main
+          # Verify the recovery snapshot before the executor changes traffic.
+          python3 -I - "$DEPLOY_CONTROL_SCRIPTS" <<'PYTHON'
+        import json, os, sys
+        sys.path.insert(0, sys.argv[1])
+        from cloud_run_split_canary import decode_plan
+        from cloud_run_traffic_snapshot import restore_targets
+        service = os.environ['SERVICE']
+        expected = decode_plan(service, os.environ['PLAN'])['inverse']
+        with open('artifacts/backend-cloud-run-pre-promotion-traffic-snapshot.json') as stream:
+            snapshot = json.load(stream)['services'][service]
+        if (dict(restore_targets(snapshot)) != expected or
+            dict(restore_targets(snapshot, traffic_source='status')) != expected):
+            raise SystemExit('snapshot differs from the declared inverse')
+        PYTHON
+          result="$(python3 "$DEPLOY_CONTROL_SCRIPTS/cloud_run_split_canary.py" promote \
+            --service "$SERVICE" --plan "$PLAN" --binding "$BINDING" \
+            --candidate "$candidate" --project "$PROJECT" --region "$REGION" \
+            --source "$ADMITTED_SOURCE" --control "$WORKFLOW_CONTROL" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --promotion-receipt "$RUNNER_TEMP/backend-holdback-promotion.json" \
+            --release-floor-check "$DEPLOY_WORKFLOW_ROOT/.github/scripts/verify_backend_release_floor.py" \
+            --refresh-floor \
+            --guard-command python3 -I "$DEPLOY_CONTROL_SCRIPTS/cloud_run_split_canary.py" workflow-guard)" || {
+              rc=$?
+              if ((rc == 75)); then
+                echo 'held=true' >> "$GITHUB_OUTPUT"
+                echo 'Cloud Run guard held the partial traffic map. Release retains custody.' >> "$GITHUB_STEP_SUMMARY"
+              fi
+              exit "$rc"
+          }
+          echo 'promoted=true' >> "$GITHUB_OUTPUT"
+          percent="$(jq -er --arg candidate "$candidate" '.[$candidate] | select(type == "number")' <<< "$result")"
+          printf 'serving_percent=%s\n' "$percent" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend "* ]]; then
           gcloud run services update-traffic backend --project=${{ inputs.project_id }} --region=${{ inputs.region }} --to-revisions=${{ steps.capture-backend-revision.outputs.revision }}=100 --quiet
         fi
@@ -1766,10 +1927,29 @@ runs:
         fi
         fi
 
+    - name: Persist completed bound promotion receipt
+      id: persist-bound-promotion-receipt
+      if: ${{ always() && inputs.selected_split_binding != '' && steps.shift-cloud-run-traffic.outputs.promoted == 'true' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: backend-holdback-promotion-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/backend-holdback-promotion.json
+        if-no-files-found: error
+
     - name: Verify serving backend release vector
       id: verify-serving-release-vector
+      if: ${{ success() && !cancelled() && (inputs.selected_split_binding == '' || steps.persist-bound-promotion-receipt.outcome == 'success') }}
       shell: bash
+      env:
+        SERVING_PERCENT: ${{ steps.shift-cloud-run-traffic.outputs.serving_percent }}
+        BINDING: ${{ inputs.selected_split_binding }}
       run: |
+        set -euo pipefail
+        share_args=()
+        if [[ -n "${BINDING:-}" ]]; then
+          [[ "$SERVING_PERCENT" =~ ^[1-9][0-9]?$|^100$ ]] || exit 1
+          share_args=(--expected-serving-percent "$SERVING_PERCENT")
+        fi
         CLOUD_RUN_ONLY=""
         if [[ "${{ inputs.deploy_profile }}" == "manual" && "${{ inputs.deploy_targets }}" == "cloud-run-only" ]]; then
           CLOUD_RUN_ONLY="--cloud-run-only"
@@ -1786,11 +1966,11 @@ runs:
           --region "${{ inputs.region }}" \
           --environment "${{ inputs.runtime_env }}" \
           --evidence-path ${{ inputs.deploy_profile == 'auto-dev' && 'artifacts/dev-backend-serving-release-vector.json' || 'artifacts/backend-serving-release-vector.json' }} \
-          $CLOUD_RUN_ONLY
+          $CLOUD_RUN_ONLY "${share_args[@]}"
 
     - name: Smoke promoted production serving API
       id: smoke-promoted-production-serving-api
-      if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend') && (inputs.deploy_profile == 'manual' && inputs.environment == 'prod') }}
+      if: ${{ success() && !cancelled() && (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend') && (inputs.deploy_profile == 'manual' && inputs.environment == 'prod') }}
       shell: bash
       env:
         PROBE_SECRET_PROJECT: ${{ inputs.project_id }}
@@ -1884,6 +2064,37 @@ runs:
     # SCA-3681: The manual dev datastore smoke is suspended pending a verified
     # dev endpoint. api.omiapi.com forwards Beta clients to production.
 
+    - name: Restore admitted inverse after a failed bound acceptance gate
+      if: >-
+        ${{ (failure() || cancelled()) && inputs.selected_split_binding != '' &&
+            steps.shift-cloud-run-traffic.outputs.promoted == 'true' &&
+            steps.shift-cloud-run-traffic.outputs.held != 'true' &&
+            (steps.persist-bound-promotion-receipt.outcome != 'success' ||
+             steps.verify-serving-release-vector.outcome == 'failure' ||
+             steps.verify-serving-release-vector.outcome == 'cancelled' ||
+             steps.smoke-promoted-production-serving-api.outcome == 'failure' ||
+             steps.smoke-promoted-production-serving-api.outcome == 'cancelled' ||
+             (cancelled() && (steps.verify-serving-release-vector.outcome != 'success' ||
+              (inputs.cloud_run_service == 'backend' && steps.smoke-promoted-production-serving-api.outcome != 'success')))) }}
+      shell: bash
+      env:
+        SERVICE: ${{ inputs.cloud_run_service }}
+        PLAN: ${{ inputs.selected_split_plan }}
+        BINDING: ${{ inputs.selected_split_binding }}
+        PROJECT: ${{ inputs.project_id }}
+        REGION: ${{ inputs.region }}
+      run: |
+        set -euo pipefail
+        history_args=()
+        if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+          history_args=(--unshallow)
+        fi
+        git fetch --no-tags "${history_args[@]}" origin +refs/heads/main:refs/remotes/origin/main
+        python3 "$DEPLOY_CONTROL_SCRIPTS/cloud_run_split_canary.py" restore-completed \
+          --service "$SERVICE" --plan "$PLAN" --binding "$BINDING" --project "$PROJECT" --region "$REGION" \
+          --promotion-receipt "$RUNNER_TEMP/backend-holdback-promotion.json" \
+          --release-floor-check "$DEPLOY_WORKFLOW_ROOT/.github/scripts/verify_backend_release_floor.py"
+
     - name: Restore Cloud Run traffic snapshot after failed promotion
       if: >-
         ${{ inputs.integration_only != 'true' && (inputs.deploy_profile == 'auto-dev' && (failure() || cancelled()) && steps.cloud-run-traffic-snapshot.outcome == 'success' && (steps.shift-cloud-run-traffic.outcome == 'failure' || steps.verify-serving-release-vector.outcome == 'failure')) }}
@@ -1902,7 +2113,7 @@ runs:
 
     - name: Restore Cloud Run traffic snapshot after failed promotion
       if: >-
-        ${{ inputs.integration_only != 'true' && (inputs.deploy_profile == 'manual' && (failure() || cancelled()) && steps.cloud-run-traffic-snapshot.outcome == 'success' && (steps.shift-cloud-run-traffic.outcome == 'failure' || steps.shift-cloud-run-traffic.outcome == 'cancelled' || steps.verify-serving-release-vector.outcome == 'failure' || steps.verify-serving-release-vector.outcome == 'cancelled' || steps.smoke-promoted-production-serving-api.outcome == 'failure' || steps.smoke-promoted-production-serving-api.outcome == 'cancelled')) }}
+        ${{ inputs.selected_split_binding == '' && inputs.integration_only != 'true' && (inputs.deploy_profile == 'manual' && (failure() || cancelled()) && steps.cloud-run-traffic-snapshot.outcome == 'success' && (steps.shift-cloud-run-traffic.outcome == 'failure' || steps.shift-cloud-run-traffic.outcome == 'cancelled' || steps.verify-serving-release-vector.outcome == 'failure' || steps.verify-serving-release-vector.outcome == 'cancelled' || steps.smoke-promoted-production-serving-api.outcome == 'failure' || steps.smoke-promoted-production-serving-api.outcome == 'cancelled')) }}
       shell: bash
       run: |
         set -euo pipefail
@@ -1974,16 +2185,21 @@ runs:
       if: >-
         ${{ inputs.integration_only != 'true' && (always()) }}
       shell: bash
+      env:
+        HOLDBACK_BINDING: ${{ inputs.selected_split_binding }}
+        SERVING_PERCENT: ${{ steps.shift-cloud-run-traffic.outputs.serving_percent }}
       run: |
         scope_args=()
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend "* ]]; then scope_args+=(--cloud-run-service backend); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync "* ]]; then scope_args+=(--cloud-run-service backend-sync); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync-backfill "* ]]; then scope_args+=(--cloud-run-service backend-sync-backfill); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then scope_args+=(--cloud-run-service backend-integration); fi
-        if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend "* ]]; then scope_args+=(--expect-cloud-run-traffic backend=${{ steps.capture-backend-revision.outputs.revision }}); fi
-        if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync "* ]]; then scope_args+=(--expect-cloud-run-traffic backend-sync=${{ steps.capture-backend-sync-revision.outputs.revision }}); fi
-        if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync-backfill "* ]]; then scope_args+=(--expect-cloud-run-traffic backend-sync-backfill=${{ steps.sync-backfill.outputs.revision }}); fi
-        if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then scope_args+=(--expect-cloud-run-traffic backend-integration=${{ steps.capture-backend-integration-revision.outputs.revision }}); fi
+        if [[ -z "$HOLDBACK_BINDING" || "$SERVING_PERCENT" == 100 ]]; then
+          if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend "* ]]; then scope_args+=(--expect-cloud-run-traffic backend=${{ steps.capture-backend-revision.outputs.revision }}); fi
+          if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync "* ]]; then scope_args+=(--expect-cloud-run-traffic backend-sync=${{ steps.capture-backend-sync-revision.outputs.revision }}); fi
+          if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync-backfill "* ]]; then scope_args+=(--expect-cloud-run-traffic backend-sync-backfill=${{ steps.sync-backfill.outputs.revision }}); fi
+          if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then scope_args+=(--expect-cloud-run-traffic backend-integration=${{ steps.capture-backend-integration-revision.outputs.revision }}); fi
+        fi
         set -o pipefail
         if [[ "${{ steps.verify-cloud-run-candidate.outcome }}" != "success" ]]; then
           echo "Cloud Run candidate verification failed before traffic promotion; candidate evidence follows."
@@ -2030,6 +2246,7 @@ runs:
         ADMITTED_SOURCE: ${{ inputs.admitted_sha }}
         WORKFLOW_CONTROL: ${{ github.workflow_sha }}
         CLOUD_RUN_SELECTION: ${{ inputs.cloud_run_service }}
+        SPLIT_BINDING: ${{ inputs.selected_split_binding }}
       run: |
         python3 - <<'PYTHON'
         import json, os, re
@@ -2041,8 +2258,14 @@ runs:
             raise ValueError('invalid selection')
         target = Path('artifacts/cloud-run-selection.json')
         target.parent.mkdir(exist_ok=True)
-        target.write_text(json.dumps(dict(schema=1, source=source, control=control, selection=selection,
-            run_id=int(os.environ['GITHUB_RUN_ID']), run_attempt=int(os.environ['GITHUB_RUN_ATTEMPT'])), sort_keys=True)+'\n')
+        receipt = dict(schema=1, source=source, control=control, selection=selection,
+                       run_id=int(os.environ['GITHUB_RUN_ID']), run_attempt=int(os.environ['GITHUB_RUN_ATTEMPT']))
+        binding = os.environ['SPLIT_BINDING']
+        if binding:
+            if not re.fullmatch('[0-9a-f]{64}', binding):
+                raise ValueError('invalid hold-back binding')
+            receipt.update(schema=2, split_binding=binding)
+        target.write_text(json.dumps(receipt, sort_keys=True) + '\n')
         PYTHON
 
     - name: Upload verified Cloud Run selection custody

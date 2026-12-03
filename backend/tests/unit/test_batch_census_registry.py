@@ -68,6 +68,7 @@ def test_postgres_batch_selector_contract():
         store.oldest: [((0,), {'ready_only': ready}) for ready in (True, False)],
         store.ready_for_capacity: [((0, now), {})],
         store.oldest_admissible_ready: [((0, now), {})],
+        store.aged_ready: [((now, 100), {})],
         store.longest_ready_pending: [((owner,), {})],
         store.fresh_pending: [((owner, 32), {})],
         store.ready_pending: [((owner, 160), {'after': after}) for after in (None, (0, segment))],

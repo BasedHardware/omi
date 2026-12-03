@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-cancel-reaches-one-of-duplicate-subscriptions",
+  "family": "identity-qualifier",
+  "violated_contract": "A cancel for a (user, product) pair must reach every live billing object that pair owns. Paid app subscriptions are sold through Stripe Payment Links, which create a new customer and subscription on every purchase, while DELETE /v1/apps/{app_id}/subscription canceled only the single subscription its lookup returned; a user who bought twice kept being billed by the duplicate with no way to cancel it. modify_subscription also returned None on a Stripe error, so the route raised AttributeError and answered an opaque 500. The 4xx detail came from _stripe_client_error_detail, which trusted Stripe's user_message; stripe-python returns the raw message for every error type, so a non-card error sent text such as \"No such subscription: 'sub_...'\" to the client.",
+  "canonical_prevention": "The cancel route unions the primary lookup with a Stripe metadata search for every non-terminal subscription of the uid+app_id and cancels each; Stripe failures raise and surface as a clear 4xx whose detail is a card error's message or a fixed fallback, never other Stripe error text. Unit tests assert both duplicates are canceled, a Stripe error is not an AttributeError, and an InvalidRequestError carrying an ID yields the fallback.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_app_subscription_cancel_all.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/payment.py",
+    "backend/utils/stripe.py"
+  ],
+  "status": "open"
+}

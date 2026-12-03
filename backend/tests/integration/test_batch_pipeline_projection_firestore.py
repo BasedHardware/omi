@@ -437,6 +437,42 @@ def test_durable_sweep_recovers_lost_after_merge_callback(lane):
     assert lane.projector.sweep() == {'completed': 0, 'waiting': 0, 'blocked': 0, 'error': 0}
 
 
+def test_oldest_discovery_resumes_after_reseed_and_cursor_doc_deletion(lane, monkeypatch):
+    from utils.batch_pipeline import projection_discovery
+
+    batch = lane.seed(('quiet',))
+    lane.finish(batch)
+    target = batch.ids[0]
+    target_ref = lane.projector.store.ref('results', target)
+    row = target_ref.get().to_dict()
+    assert row['projection_state'] == 'pending'
+    blockers = [f'older{i}' for i in range(4)]
+    samples = [f'sample{i}' for i in range(4)]
+    for ids, committed_at in ((blockers, row['committed_at']), (samples, 9500.0)):
+        for sid in ids:
+            lane.projector.store.ref('results', sid).set({'projection_state': 'pending', 'committed_at': committed_at})
+
+    clock = [10_000.0]
+    monkeypatch.setattr(projection_discovery, 'time', SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(projection_discovery, 'projection_discovery_stripe', lambda: 0)
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS', '120')
+    scan = projection_discovery.ProjectionDiscovery(lane.store, states=('pending',), recent=True)
+    scan.random = lambda: 0.5
+    assert scan.next(4) == blockers
+    clock[0] += projection_discovery.MAIN_PASS_SECONDS + 1
+    assert scan.next(4) == samples
+    lane.projector.store.ref('results', blockers[-1]).delete()
+    clock[0] += projection_discovery.MAIN_PASS_SECONDS + 1
+    scan.random = lambda: 0.0
+    assert scan.next(4)[0] == target
+
+    lane.projector.project(target)
+    assert target_ref.get().to_dict()['projection_state'] == 'completed'
+    assert batch.ledger.get().to_dict()['status'] == 'completed'
+
+
 def test_private_audio_reuses_legacy_persistence_then_replay_skips_upload(lane, monkeypatch):
     from dataclasses import asdict
     from utils.sync import merge_audio
@@ -1838,6 +1874,11 @@ def test_recovery_batch_dispatch_duplicate_start_and_ordered_merge(lane, monkeyp
     from fastapi.testclient import TestClient
     import routers.sync as route
 
+    # bpp_status_skip ships at 100 (3cc25fc5788, 11-24), and its content-free poll
+    # shortcut skips the privacy check (utils/batch_pipeline/intake.py) whose 409
+    # this test asserts. Pin the non-shortcut branch so the fence stays covered; the
+    # shortcut itself is covered by its own unit tests.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_status_skip":0}')
     monkeypatch.setattr(intake, 'FirestoreStore', lambda *args, **kwargs: lane.store)
     monkeypatch.setattr(route, 'admit_sync_job_poll', lambda uid: True)
     app = FastAPI()

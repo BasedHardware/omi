@@ -329,7 +329,7 @@ class TestModelQosProfiles:
             providers = {p for _m, p in MODEL_QOS_PROFILES[profile_name].values()}
             assert not ({'gemini', 'openrouter'} & providers), f'{profile_name} must not use paid legacy routes'
 
-    def test_all_profiles_use_the_authorized_two_tier_openai_map(self):
+    def test_all_profiles_use_the_managed_openai_map(self):
         luna_features = {
             'wake_word_adjudication',
             'conv_action_items',
@@ -369,8 +369,6 @@ class TestModelQosProfiles:
             'screen_frame_judge',
             'wrapped_analysis',
             'episode_composer',
-        }
-        nano_features = {
             'conv_app_select',
             'conv_folder',
             'conv_discard',
@@ -382,15 +380,12 @@ class TestModelQosProfiles:
             'episode_incremental',
             'open_loop_card',
         }
-        expected_openai = {
-            **{feature: (LUNA_MODEL, 'openai') for feature in luna_features},
-            **{feature: ('gpt-5-nano', 'openai') for feature in nano_features},
-        }
+        expected_openai = {feature: (LUNA_MODEL, 'openai') for feature in luna_features}
 
         for profile_name in ('premium', 'max'):
             profile = MODEL_QOS_PROFILES[profile_name]
             openai_routes = {feature: route for feature, route in profile.items() if route[1] == 'openai'}
-            assert openai_routes == expected_openai, f'{profile_name} OpenAI routes differ from the two-tier map'
+            assert openai_routes == expected_openai, f'{profile_name} OpenAI routes differ from the managed map'
 
         premium = MODEL_QOS_PROFILES['premium']
         for feature in (
@@ -412,12 +407,11 @@ class TestModelQosProfiles:
         assert byok['wrapped_analysis'] == ('gemini-3-flash-preview', 'openrouter')
 
     def test_max_profile_model_variants(self):
-        """Company-paid max profile is constrained to Luna, Nano, and Perplexity."""
+        """Company-paid max profile is constrained to Luna and Perplexity."""
         max_prof = MODEL_QOS_PROFILES['max']
         distinct_models = {model for model, _provider in max_prof.values()}
         expected = {
             LUNA_MODEL,
-            'gpt-5-nano',
             'sonar-pro',
         }
         assert distinct_models == expected
@@ -506,7 +500,6 @@ class TestGetLlm:
         assert llm is not llm_stream
 
     def test_persona_chat_returns_client(self):
-        # persona_chat is gpt-5-nano (OpenAI) in all profiles.
         llm = get_llm('persona_chat', streaming=True)
         assert hasattr(llm, 'invoke')
 
@@ -1069,8 +1062,8 @@ class TestRuntimeProviderRouting:
         assert byok_factory.call_args.args[:3] == ('gemini-3.5-flash-lite', 'gemini', 'user-gemini-key')
         gateway.assert_not_called()
 
-    def test_openai_byok_chat_agent_avoids_luna(self, monkeypatch):
-        """An enrolled OpenAI key must get a model it can actually call, not gpt-6-luna."""
+    def test_openai_byok_chat_agent_uses_public_luna(self, monkeypatch):
+        """The direct OpenAI client uses public Luna with the enrolled user key."""
         mod = get_llm.__globals__
 
         monkeypatch.delenv('OMI_LLM_GATEWAY_FEATURE_MODE', raising=False)
@@ -1078,13 +1071,16 @@ class TestRuntimeProviderRouting:
         user_client = MagicMock()
         byok_factory = MagicMock(return_value=user_client)
         gateway = MagicMock(side_effect=AssertionError('OpenAI BYOK must stay on its direct route'))
-        monkeypatch.setitem(mod, '_create_byok_client', byok_factory)
+        monkeypatch.setitem(mod, '_cached_openai_chat', byok_factory)
         monkeypatch.setitem(mod, 'get_or_create_omi_gateway_llm', gateway)
 
-        result = get_llm('chat_agent')
+        result = get_llm('chat_agent', streaming=True)
 
         assert result is user_client
-        assert byok_factory.call_args.args[:3] == ('gpt-4o-mini', 'openai', 'user-openai-key')
+        assert byok_factory.call_args.args[:2] == (LUNA_MODEL, 'user-openai-key')
+        options = byok_factory.call_args.args[2]
+        assert options['reasoning_effort'] == 'none'
+        assert options['streaming'] is True
         gateway.assert_not_called()
 
     def test_openglass_routes_to_openai(self):
@@ -1218,19 +1214,17 @@ class TestBYOKProfile:
         distinct = {model for model, _p in bk.values()}
         expected = {
             LUNA_MODEL,
-            'gpt-5-nano',
-            'gpt-4o-mini',
             'gemini-3.5-flash-lite',
             'gemini-3-flash-preview',
             'sonar-pro',
         }
         assert distinct == expected
-        assert _byok_fallback_model('openai') == 'gpt-4o-mini'
+        assert _byok_fallback_model('openai') == LUNA_MODEL
         assert _byok_fallback_model('gemini') == 'gemini-3.5-flash-lite'
         assert _byok_fallback_model('openrouter') == 'gemini-2.5-flash-lite'
 
-    def test_byok_chat_features_avoid_luna(self):
-        """BYOK OpenAI must never send gpt-6-luna — a user's own key can't call it."""
+    def test_byok_chat_features_use_public_luna(self):
+        """The OpenAI user-key routes name the public Luna model."""
         bk = MODEL_QOS_PROFILES['byok']
         for feature in (
             'chat_agent',
@@ -1240,7 +1234,7 @@ class TestBYOKProfile:
             'file_chat_vision',
             'file_chat_documents',
         ):
-            assert bk[feature] == ('gpt-4o-mini', 'openai'), f'byok {feature} should avoid Luna, got {bk[feature]}'
+            assert bk[feature] == (LUNA_MODEL, 'openai')
 
     def test_byok_has_same_features_as_premium(self):
         """BYOK profile must cover the same feature set as premium."""

@@ -19,6 +19,7 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
 )
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
+from database.batch_pipeline_staging import artifact_id
 from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD, OWNERS as ALLOWANCE_OWNERS
 
 NAMESPACES = ('batch_pipeline_prod', 'batch_pipeline_dev')
@@ -63,6 +64,43 @@ def result_document(client: Any, namespace: str, segment_id: str) -> Any:
     return client.collection(f'{namespace}_results').document(segment_id)
 
 
+def _detach_job(client, namespace, segment_id, job, transaction):
+    key = job['owner_key']
+    control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
+    control = control_ref.get(transaction=transaction).to_dict() or {'rings': {}}
+    queue_key = f"{job['priority']}_{key}"
+    queue_ref = client.collection(f'{namespace}_queues').document(queue_key)
+    queue = queue_ref.get(transaction=transaction).to_dict() or {}
+    # Segment IDs are globally unique; this needs only a single-field index.
+    predecessors = queries.predecessor_documents(client, namespace, segment_id, transaction)
+    hold_ref = client.collection(f'{namespace}_{ALLOWANCE_OWNERS}').document(key)
+    hold = hold_ref.get(transaction=transaction).to_dict() if job.get('state') == ALLOWANCE_HELD else None
+    if predecessors and (predecessors[0].to_dict() or {}).get('owner_key') != key:
+        raise RuntimeError('batch queue ownership mismatch')
+    touched = [('queues', queue_key)]
+    touched.extend([('control', scheduler_control_key(key)), *(('jobs', p.id) for p in predecessors)])
+    if hold:
+        hold['held_count'] = max(0, hold.get('held_count', 0) - 1)
+        hold['active'] = hold['held_count'] > 0
+        transaction.set(hold_ref, hold)
+        touched.append((ALLOWANCE_OWNERS, key))
+    if queue.get('head') == segment_id:
+        queue['head'] = job.get('next', '')
+    if queue.get('tail') == segment_id:
+        queue['tail'] = predecessors[0].id if predecessors else ''
+    if queue and not queue.get('head'):
+        for ring in control.get('rings', {}).values():
+            while queue_key in ring:
+                ring.remove(queue_key)
+        transaction.delete(queue_ref)
+    elif queue:
+        transaction.set(queue_ref, queue)
+    for predecessor in predecessors:
+        transaction.update(predecessor.reference, {'next': job.get('next', '')})
+    transaction.set(control_ref, control)
+    return touched
+
+
 def _delete_job(
     client: Any,
     namespace: str,
@@ -93,38 +131,8 @@ def _delete_job(
             result = (job.get('source_alias_fallback') or {}).get('log_slot') or {}
         owner_ref = client.collection(f'{namespace}_owners').document(key)
         owner = owner_ref.get(transaction=transaction).to_dict() or {}
-        control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
-        control = control_ref.get(transaction=transaction).to_dict() or {'rings': {}}
-        queue_key = f"{job['priority']}_{key}"
-        queue_ref = client.collection(f'{namespace}_queues').document(queue_key)
-        queue = queue_ref.get(transaction=transaction).to_dict() or {}
-        # Segment IDs are globally unique; this needs only a single-field index.
-        predecessors = queries.predecessor_documents(client, namespace, snapshot.id, transaction)
-        hold_ref = client.collection(f'{namespace}_{ALLOWANCE_OWNERS}').document(key)
-        hold = hold_ref.get(transaction=transaction).to_dict() if job.get('state') == ALLOWANCE_HELD else None
-        if predecessors and (predecessors[0].to_dict() or {}).get('owner_key') != key:
-            raise RuntimeError('batch queue ownership mismatch')
-        touched.extend([('jobs', snapshot.id), ('results', snapshot.id), ('owners', key), ('queues', queue_key)])
-        touched.extend([('control', scheduler_control_key(key)), *(('jobs', p.id) for p in predecessors)])
-        if hold:
-            hold['held_count'] = max(0, hold.get('held_count', 0) - 1)
-            hold['active'] = hold['held_count'] > 0
-            transaction.set(hold_ref, hold)
-            touched.append((ALLOWANCE_OWNERS, key))
-        if queue.get('head') == snapshot.id:
-            queue['head'] = job.get('next', '')
-        if queue.get('tail') == snapshot.id:
-            queue['tail'] = predecessors[0].id if predecessors else ''
-        if queue and not queue.get('head'):
-            for ring in control.get('rings', {}).values():
-                while queue_key in ring:
-                    ring.remove(queue_key)
-            transaction.delete(queue_ref)
-        elif queue:
-            transaction.set(queue_ref, queue)
-        for predecessor in predecessors:
-            transaction.update(predecessor.reference, {'next': job.get('next', '')})
-        transaction.set(control_ref, control)
+        touched.extend([('jobs', snapshot.id), ('results', snapshot.id), ('owners', key)])
+        touched.extend(_detach_job(client, namespace, snapshot.id, job, transaction))
         transaction.delete(snapshot.reference)
         if retain_ordering and result:
             _write_erased_result(transaction, result_ref, result, owner_ref, owner)
@@ -133,6 +141,51 @@ def _delete_job(
 
     remove(client.transaction())
     mirror_refresh(namespace, touched)
+
+
+def retire_recording_audio_job(client, namespace, transaction, artifact, segment_id, pinned_uri, now):
+    """Revoke the exact erased input before its object can disappear."""
+    receipt = artifact.to_dict()
+    job_ref = client.collection(f'{namespace}_jobs').document(segment_id)
+    job = job_ref.get(transaction=transaction).to_dict() or {}
+    audio_uri = job.get('audio_uri')
+    if (
+        job.get('owner_id') != receipt['owner_id']
+        or job.get('owner_key') != privacy_owner_key(receipt['owner_id'])
+        or job.get('state')
+        not in {'ready', 'leased', 'retry', ALLOWANCE_HELD, 'privacy_blocked', 'quarantined', 'dead'}
+        or job.get('audio_erased_at') is not None
+        or not isinstance(audio_uri, str)
+        or not audio_uri
+    ):
+        return
+
+    erased_uri = pinned_uri or receipt.get('uri')
+    if erased_uri is None:
+        # Retention removes the URI from a settled receipt but preserves its
+        # attempt-scoped document ID. A replacement upload uses a new name.
+        if artifact.id != artifact_id(segment_id, audio_uri):
+            return
+    else:
+        path, _, generation = audio_uri.partition('#')
+        erased_path, _, erased_generation = erased_uri.partition('#')
+        if path != erased_path or (generation and erased_generation and generation != erased_generation):
+            return
+
+    if job['state'] in {'ready', ALLOWANCE_HELD}:
+        _detach_job(client, namespace, segment_id, job, transaction)
+    transaction.update(
+        job_ref,
+        {
+            'state': 'privacy_blocked',
+            'audio_erased_at': now,
+            'merge_pending': False,
+            'next': '',
+            'token': '',
+            'lease_until': 0.0,
+            'compute_admission_token': firestore.DELETE_FIELD,
+        },
+    )
 
 
 def _erase_artifact(
@@ -252,6 +305,7 @@ def purge_batch_owner(
             'coalesce_sources',
             'coalesce_heads',
             'allowance_holds',
+            'language_decisions',
         ):
             after = None
             while True:

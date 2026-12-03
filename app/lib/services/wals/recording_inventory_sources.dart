@@ -4,7 +4,7 @@ part of 'recording_inventory.dart';
 
 final _custodyProofLogName = RegExp(r'^capture_committed_([0-9a-f]{64})\.jsonl(?:\.tmp)?$');
 
-_Decoded _decode(Uint8List bytes, String kind, String name) {
+_Decoded _decode(Uint8List bytes, String kind, String name, {int? indexMixAt, void Function()? checkpoint}) {
   try {
     final content = utf8.decode(bytes);
     final proof = kind == 'capture_committed' ? _custodyProofLogName.firstMatch(name) : null;
@@ -81,7 +81,9 @@ _Decoded _decode(Uint8List bytes, String kind, String name) {
             ? _row(row)
             : const RecordingInventoryRow(
                 status: 'unknown', captureSeconds: null, audioSeconds: null, indexBytes: 0, disk: false)
-    ], null, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+    ], null,
+        invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length,
+        indexMix: indexMixAt == null ? null : _IndexMix.tryOf(rows, indexMixAt, checkpoint));
   } catch (_) {
     return _Decoded([], 'unreadable');
   }

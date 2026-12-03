@@ -80,6 +80,7 @@ from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
 from utils.llm.usage_tracker import track_usage, Features
 from utils.plugin_transport import plugin_transport
+from utils.http_client import UnsafeWebhookURLError, safe_request_targets
 from utils.executors import run_blocking, db_executor, llm_executor
 from utils.social import get_twitter_timeline
 from utils.marketplace_reviewers import parse_marketplace_reviewers, is_marketplace_reviewer
@@ -147,6 +148,39 @@ def _safe_build_app(app_dict: dict[str, Any]) -> Optional[App]:
         return None
 
 
+def _pinned_request(
+    method: str,
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = 10.0,
+    follow_redirects: bool = False,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Send one request to a developer-controlled URL through the public-address guard.
+
+    Resolves once, raises UnsafeWebhookURLError if any address is non-public, then
+    tries each checked address in order with the original Host and TLS SNI. Redirects are never
+    followed (a redirect could leave the checked address); `follow_redirects` is
+    accepted for call-site clarity only.
+    """
+    last_error: Optional[Exception] = None
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        for pinned_url, pin in safe_request_targets(url):
+            try:
+                return client.request(
+                    method,
+                    pinned_url,
+                    headers={**(headers or {}), **pin['headers']},
+                    extensions=pin['extensions'],
+                    **kwargs,
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                last_error = e
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
+
+
 def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: Dict[str, Any], app_id: str) -> None:
     """Validate all configured endpoints before allowing a disabled app to be re-enabled.
 
@@ -200,7 +234,7 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             # Must match delivery, which pins the destination IP and so cannot follow
             # redirects. Checking with redirects followed passed endpoints that then
             # failed on the very first real webhook.
-            resp = httpx.request(method, url, json={}, timeout=10.0, follow_redirects=False)
+            resp = _pinned_request(method, url, json={}, timeout=10.0, follow_redirects=False)
             if 300 <= resp.status_code < 400:
                 raise HTTPException(
                     status_code=400,
@@ -221,6 +255,11 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
         except httpx.ConnectError:
             raise HTTPException(
                 status_code=400, detail=f'Cannot connect to {label} endpoint. Fix it before re-enabling.'
+            )
+        except UnsafeWebhookURLError:
+            raise HTTPException(
+                status_code=400,
+                detail=f'{label.capitalize()} endpoint must be a public address. Fix it before re-enabling.',
             )
         except HTTPException:
             raise
@@ -1618,7 +1657,8 @@ def fetch_app_chat_tools_from_manifest(
     try:
         logger.info(f"📥 Fetching chat tools manifest from: {manifest_url}")
 
-        response = httpx.get(
+        response = _pinned_request(
+            'GET',
             manifest_url,
             timeout=float(timeout),
             headers={'Accept': 'application/json', 'User-Agent': 'Omi-App-Store/1.0'},
@@ -1686,6 +1726,9 @@ def fetch_app_chat_tools_from_manifest(
 
         return result
 
+    except UnsafeWebhookURLError as e:
+        logger.warning(f"⚠️ Manifest URL rejected (not a public address): {e}")
+        return None
     except httpx.TimeoutException:
         logger.warning(f"⚠️ Manifest fetch timed out: {manifest_url}")
         return None

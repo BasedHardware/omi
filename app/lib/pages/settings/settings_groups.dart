@@ -174,20 +174,12 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
     if (accepted && mounted) setState(() {});
   }
 
-  Future<void> _setTranscribeLater(bool value) async {
-    final accepted = await context.read<CaptureProvider>().setBatchMode(value);
-    if (!mounted) return;
-    if (!accepted) OmiFeedback.error(context, context.l10n.transcribeLaterNote);
-    setState(() {});
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final captureProvider = context.watch<CaptureProvider>();
     final backgroundEnabled = _prefs.backgroundModeEnabled;
     final canEnableBackground = captureProvider.hasNativeBackgroundStreamRoute;
-    final batchStorageFull = _prefs.getBool('batchStorageFull');
 
     return _GroupPage(
       pageKey: 'settings_page_recording',
@@ -230,21 +222,12 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
             ),
           ],
         ),
-        const SizedBox(height: OmiSpacing.xl),
-
-        // Capture modes: two-state settings, so inline switches that apply immediately.
-        OmiSectionHeader(l10n.recording, trailing: SettingsTag(l10n.beta, OmiColors.warning)),
-        OmiSettingsGroup(
-          children: [
-            OmiSettingsRow.toggle(
-              key: const ValueKey('settings_row_transcribeLater'),
-              leading: const FaIcon(FontAwesomeIcons.floppyDisk),
-              title: l10n.transcribeLaterTitle,
-              subtitle: batchStorageFull ? l10n.transcribeLaterStorageFull : l10n.transcribeLaterDescription,
-              value: _prefs.batchModeEnabled,
-              onChanged: _setTranscribeLater,
-            ),
-            if (PlatformService.isAndroid)
+        // Background Mode is Android only. Transcribe Later is retired (SCA-4440): audio always uploads.
+        if (PlatformService.isAndroid) ...[
+          const SizedBox(height: OmiSpacing.xl),
+          OmiSectionHeader(l10n.recording, trailing: SettingsTag(l10n.beta, OmiColors.warning)),
+          OmiSettingsGroup(
+            children: [
               OmiSettingsRow.toggle(
                 key: const ValueKey('settings_row_backgroundMode'),
                 leading: const FaIcon(FontAwesomeIcons.towerBroadcast),
@@ -255,8 +238,9 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
                 value: backgroundEnabled,
                 onChanged: (backgroundEnabled || canEnableBackground) ? _setBackgroundMode : null,
               ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ],
     );
   }

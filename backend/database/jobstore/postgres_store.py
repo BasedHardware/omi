@@ -45,6 +45,7 @@ from database.batch_pipeline_projection_followup_backfill import (
 )
 from database.batch_pipeline_store import (
     ADMISSIBLE_READY_SCAN_LIMIT,
+    AGED_READY_SCAN_LIMIT,
     OLDEST_POLICY_HOLD_SCAN_LIMIT,
     PROJECTION_DISCOVERY_STATES,
     PROJECTION_OBLIGATION_STATES,
@@ -54,6 +55,7 @@ from database.batch_pipeline_store import (
 )
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from config import batch_pipeline_packing as batch_packing
+from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
@@ -365,7 +367,8 @@ class PostgresStore:
             "capture_at <= %s",
             "doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed')",
         ]
-        params = [self.namespace, state, now - 14400, now]
+        capture_start_floor = protected_share.lower_bound(now) - protected_share.MAX_DURATION_SECONDS
+        params = [self.namespace, state, capture_start_floor, now]
         if owner_key is not None:
             predicates.extend(["owner_key = %s", "priority = %s"])
             params.extend([owner_key, priority])
@@ -420,6 +423,18 @@ class PostgresStore:
                 (self.namespace, priority, ADMISSIBLE_READY_SCAN_LIMIT),
             ).fetchall()
         return next((enqueued_at for enqueued_at, doc in rows if is_admissible_ready(doc, now)), None)
+
+    def aged_ready(self, now: float, limit: int) -> list[dict]:
+        """Overflow-stamped unattempted ready jobs with ``overflow_due_at`` <= ``now``, oldest first, as on Firestore."""
+        with self._read_conn() as conn:
+            rows = conn.execute(
+                "SELECT doc FROM jobs WHERE namespace = %s AND state = 'ready' "
+                "AND doc->'compute_decision'->>'outcome' = 'unattempted' "
+                "AND jsonb_typeof(doc->'overflow_due_at') = 'number' AND (doc->>'overflow_due_at')::float8 <= %s "
+                "ORDER BY (doc->>'overflow_due_at')::float8, key COLLATE \"C\" LIMIT %s",
+                (self.namespace, now, max(1, min(limit, AGED_READY_SCAN_LIMIT))),
+            ).fetchall()
+        return [row[0] for row in rows]
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         # A hint read outside any transaction; rows without ready_at never match (Firestore order_by semantics).
@@ -647,7 +662,9 @@ class PostgresStore:
 
         return self.run(defer)
 
-    def projection_pending(self, limit: int = 100) -> list[str]:
+    def projection_pending(self, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
+        # ``snapshots`` matches the Firestore surface. This backend leaves it
+        # empty, so follow-up attempts keep their own ``store.read``.
         return self.projection_page(limit)[0]
 
     def projection_finish_backfill_complete(self) -> bool:
@@ -668,6 +685,7 @@ class PostgresStore:
         due_before: float | None = None,
         exclude_async: bool = False,
         followup_due_before: float | None = None,
+        snapshots: dict | None = None,
     ) -> tuple[list[str], Any]:
         page = self._projection_page(
             limit,
@@ -746,6 +764,7 @@ class PostgresStore:
         return ids, cursor
 
     def projection_page_with_outbox(self, **scope):
+        scope.pop('snapshots', None)  # Firestore-only hint output; this backend has none.
         return self._projection_page(include_outbox=True, **scope)
 
     def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:

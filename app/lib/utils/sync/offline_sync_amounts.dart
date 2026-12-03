@@ -54,6 +54,16 @@ bool walIsSyncable(Wal wal) => switch (wal.syncDisplayState) {
       _ => false,
     };
 
+/// A phone copy of audio from a conversation the server already created: the
+/// capture streamed live, the server opened the conversation, and the phone keeps
+/// this copy until the server confirms nothing is missing (for example after the
+/// live connection dropped mid-conversation). Lineage, not coverage: the stamp
+/// says which conversation the audio belongs to, not that its transcript holds
+/// every second, so these copies are shown as "being checked", never as saved,
+/// and they still upload. Display only; custody and upload never read this.
+bool walIsConversationCopy(Wal wal) =>
+    wal.status == WalStatus.miss && !walIsOnDevice(wal) && (wal.conversationId?.isNotEmpty ?? false);
+
 /// Where unsynced audio is sitting right now. Drives the Sync details sheet.
 class SyncPipelineAmounts {
   const SyncPipelineAmounts({
@@ -61,13 +71,14 @@ class SyncPipelineAmounts {
     required this.onDeviceBytes,
     required this.onPhoneSeconds,
     required this.processingSeconds,
+    this.checkingSeconds = 0,
   });
 
   factory SyncPipelineAmounts.of(Iterable<Wal> wals, {int? nowSeconds}) =>
       SyncPipelineAmounts.fromPending(pendingWorkRows(wals, nowSeconds: nowSeconds));
 
   factory SyncPipelineAmounts.fromPending(Iterable<Wal> wals) {
-    var onDeviceSeconds = 0, onDeviceBytes = 0, onPhoneSeconds = 0, processingSeconds = 0;
+    var onDeviceSeconds = 0, onDeviceBytes = 0, onPhoneSeconds = 0, processingSeconds = 0, checkingSeconds = 0;
     for (final w in wals) {
       final seconds = w.seconds > 0 ? w.seconds : 0;
       if (w.status == WalStatus.uploaded) {
@@ -79,6 +90,7 @@ class SyncPipelineAmounts {
           if (remaining > 0) onDeviceBytes += remaining;
         } else {
           onPhoneSeconds += seconds;
+          if (walIsConversationCopy(w)) checkingSeconds += seconds;
         }
       }
     }
@@ -87,13 +99,24 @@ class SyncPipelineAmounts {
       onDeviceBytes: onDeviceBytes,
       onPhoneSeconds: onPhoneSeconds,
       processingSeconds: processingSeconds,
+      checkingSeconds: checkingSeconds,
     );
   }
 
   final int onDeviceSeconds;
   final int onDeviceBytes;
+
+  /// Every second recorded on the phone and waiting for its upload, copies included.
+  /// Storage and support figures use this total.
   final int onPhoneSeconds;
   final int processingSeconds;
+
+  /// The part of [onPhoneSeconds] that is copies of conversations the server already
+  /// created ([walIsConversationCopy]), being checked.
+  final int checkingSeconds;
+
+  /// Phone audio no conversation holds yet: the part worth a user's attention.
+  int get waitingOnPhoneSeconds => onPhoneSeconds - checkingSeconds;
 }
 
 /// The three steps of a sync, in order. The status card draws one bar segment

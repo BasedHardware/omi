@@ -119,17 +119,16 @@ sleep 3 && agent-flutter disconnect && agent-flutter connect
 
 ### Screen Map
 ```
-Onboarding (wrapper.dart) — step wizard
-├── 0: Auth (auth.dart) — Google/Apple sign-in
-├── 1: AI Consent
-├── 2: Name (name_widget.dart)
-├── 3: Primary Language (primary_language_widget.dart)
-├── 4: Found Omi (found_omi_widget.dart)
-├── 5: Permissions (permissions_widget.dart)
-├── 6: User Review (user_review_page.dart)
-├── 9: Speech Profile (speech_profile_widget.dart)
-├── 10: Knowledge Graph (knowledge_graph_step.dart)
-└── 11: Complete (complete_screen.dart) → Home
+Onboarding (wrapper.dart)
+├── Auth (auth.dart) → AI Consent
+├── Pocket (variants/pocket/pocket_onboarding_flow.dart)
+│   ├── Name, when missing from the account
+│   ├── Notifications → Location → Background activity (Android only)
+│   ├── Primary Language → Pair Omi or continue without it
+│   ├── Omi is already listening (first_memory/first_memory_step.dart)
+│   ├── Pendant button walkthrough (eligible paired CV1 only)
+│   └── How did you hear about us? → Home
+└── Returning users with missing permissions → permissions interstitial → Home
 
 Home (home/page.dart) — main app after auth, 4-slot bottom nav
 ├── ["Ask Omi" input bar] → Chat (chat/page.dart) — full-width bar above bottom nav, not a tab
@@ -138,8 +137,7 @@ Home (home/page.dart) — main app after auth, 4-slot bottom nav
 ├── [mic in the bar] → Chat with voice auto-start
 ├── [battery/record widget, top left] (battery_info_widget.dart)
 │   ├── Device connected → battery pill → Connected Device (home/device.dart); phone icon → Phone Calls
-│   └── No device → Connect → Connect Device page; Record pill → Conversation Capturing (episodes/live_episode_page.dart)
-│       └── Chevron → record options sheet (Phone Mic record / Phone Call)
+│   └── No device → Connect pill → Connect Device page (Your devices list, Pair a New Device)
 ├── [settings gear, top right] → Settings sheet (settings_drawer.dart) — present on every slot
 │
 ├── [slot 0] Home (home/home_content.dart)
@@ -174,7 +172,7 @@ Plan & Usage, Referral Program · Device … Data & Privacy · Help & About, Fee
 Every top-level row has a ValueKey (`settings_account`, `settings_group_<group>`, or
 `settings_row_<SettingsDestination>` for the direct rows Plan, Referral and Feedback); each page has a
 Scaffold key (`settings_page_<page>`); rows on group/Account pages are `settings_row_<SettingsDestination>`
-(plus `settings_row_voiceResponseMode`, `settings_row_transcribeLater`, `settings_row_backgroundMode`,
+(plus `settings_row_voiceResponseMode`, `settings_row_backgroundMode`,
 `settings_row_name`, `settings_row_email`, `settings_row_userId`, `settings_row_version`).
 ├── Account [settings_account] — shows the name, email as subtitle → Account page (profile.dart, ProfilePage)
 │   ├── Name → Change name dialog; Email (read-only)
@@ -189,7 +187,7 @@ Scaffold key (`settings_page_<page>`); rows on group/Account pages are `settings
 │   └── Permissions (permissions_page.dart) — microphone, Bluetooth, notifications
 ├── Recording & Transcription [settings_group_recording] → settings_groups.dart
 │   ├── Transcription (transcription_settings_page.dart) — provider value; Language; Custom Vocabulary
-│   ├── Voice Profile → guided introduction (onboarding/speech_profile_widget.dart); Identifying Others (people.dart)
+│   ├── Voice Profile → Teach Omi your voice (voice_profile/voice_profile_page.dart); Identifying Others (people.dart)
 │   ├── Voice Response (picker sheet); Conversation Timeout (picker)
 │   └── Recording (BETA): Transcribe Later switch; Background Mode switch (Android only)
 ├── Notifications & Display [settings_group_notifications] → settings_groups.dart
@@ -231,9 +229,10 @@ Connected Device (home/device.dart) — requires BLE
 ├── Actions: Firmware Update, SD Card Sync, Disconnect, Unpair
 └── Device info: Product, Model, Manufacturer, Firmware, ID, Serial
 
-Voice Profile — guided introduction (onboarding/speech_profile_widget.dart, #14514)
-├── Four sentence starters, phone mic; Start Speaking or Skip (whole step), then Next / Pause / Skip Question while recording
-└── Review: edit or uncheck answers, then Save and Finish (voice, memories, goal)
+Voice Profile — Teach Omi your voice (voice_profile/voice_profile_page.dart; also Home's "Teach Omi your voice" card)
+├── Same view as onboarding (voice_profile/teach_voice_view.dart): free talk, live transcript, sound meter, voice-sample progress
+├── Listens through the Omi when one is connected, else the phone mic (asks for the mic first)
+└── Continue (after 15 words) closes the talk into a conversation on Home and replaces the voice profile; Skip leaves
 ```
 
 ### Widget Patterns

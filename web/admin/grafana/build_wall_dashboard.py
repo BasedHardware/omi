@@ -60,6 +60,22 @@ COST = {"GCP": "#5c6b80", "Vertex LLM": "#8494ab", "OpenAI": "#aab6c6", "Anthrop
 ESTIMATE_OPACITY = 55  # invoiced bars use 88
 ESTIMATE = {"STT est.": "#d8b46a", "SaaS est.": "#eedcb3", "Modulate modelled": "#e3c98a"}  # sand, not the MCP-only yellow
 MEASURED = {"STT measured": "#aab6c6", "STT cash (Mercury)": "#bfc9d6", "SaaS measured (Mercury)": "#8494ab"}
+# Cost vs revenue reads the one margin ledger (omi_finops.spend_daily via the
+# margin_daily view, SCA-5490); this is the basis its descriptions describe.
+LEDGER_BASIS = "2026-11-28.1"
+# Stack order: variable groups first (blue-greys, darkest at the base), then
+# fixed groups (warm neutrals). (API field, legend label, color.)
+COST_VARIABLE = [("gcpUsage", "GCP usage", "#5c6b80"), ("llm", "LLM", "#8494ab"),
+                 ("stt", "STT", "#aab6c6"), ("feesPinecone", "Fees & Pinecone", "#cdd5df"),
+                 ("otherVariable", "Other variable", "#e1e6ec")]
+COST_FIXED = [("gcpFixed", "GCP fixed", "#85847f"), ("saasInfra", "SaaS & infra", "#a8a69e"),
+              ("otherFixed", "Other fixed", "#c9c7c0")]
+# Per-vendor tooltip rows (never stacked a second time) and memo lines (in no total).
+COST_DETAIL = [("vertexPaygo", "Vertex/Gemini pay-go"), ("openai", "OpenAI"), ("anthropic", "Anthropic"),
+               ("soniox", "Soniox"), ("modulate", "Modulate"), ("stripeSubscription", "Stripe fees (subs)"),
+               ("pinecone", "Pinecone"), ("engineeringTooling", "Engineering tooling")]
+COST_MEMO = [("memoTotal", "Memo (not in totals)"), ("ptMemo", "Vertex PT (memo)"), ("devMemo", "Dev GCP (memo)"),
+             ("modulateModelled", "Modulate model (cross-check)"), ("codingPlansMemo", "Coding plans (memo)")]
 GOOD_MARK, BAD_MARK = "​", "⁠"  # tone markers set by the series API
 # Cohort curve: one neutral ramp, oldest dimmest → newest brightest and thickest
 # (no platform hue: the curve is not a platform split). Index = cohort age.
@@ -285,7 +301,20 @@ USERS = ("Users are deduplicated persons with qualified use (v2 definitions): a 
          "chat or ≥2 successful MCP calls on a UTC day, not just an app open. ")
 QUALIFIED_MAU = ("MAU here is qualified MAU (~10K). The \"Omi Cost vs Revenue\" artifact divides by any-event "
                  "PostHog MAU (~22K, $3.41 in October), so its per-user cost is about half of this one. ")
-ALL_IN = ("All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), "
+ALL_IN = (f"Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), "
+          f"basis {LEDGER_BASIS}: settled days only, the newest non-provisional run per day and source. "
+          "Variable cost = GCP usage (Firestore, Cloud Storage, Cloud Run, Compute), pay-go Vertex/Gemini, OpenAI, "
+          "Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges and Pinecone. "
+          "All-in = variable + fixed (the rest of GCP; SaaS for product runtime, engineering tooling, PostHog and "
+          "unclassified SaaS; non-GCP infra). Memo lines are shown, never summed: Vertex provisioned throughput "
+          "(PT), the development project's GCP, developer and agent tooling (Anthropic seats, xAI, Replicate), "
+          "company-overhead and one-time SaaS and other Stripe fees. The Modulate volume model is a cross-check "
+          "beside the measured line, never a cost: in no total, not even memo. A day not "
+          f"wholly on basis {LEDGER_BASIS}, or that the ledger does not call complete, is a gap: never an "
+          "older method's number, never $0. ")
+
+# The pre-ledger text, verbatim: the legacy target (OMI_TV_COST_SOURCE=legacy) still draws that model.
+LEGACY_ALL_IN = ("All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), "
           "Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month "
           f"Soniox-console estimate as of {ESTIMATES_AS_OF} until a measured FinOps line exists (the FinOps "
           f"stt_vendor_low model overstated it ~2×). SaaS uses the dated fixed $4.8K/month estimate as of "
@@ -398,39 +427,10 @@ def columns():
         (8, margin_by_plan()),
     ]
     health = [
-        stat("Health", ALL_IN + "All-in/day: the settled day D−2, every line of the all-in stack above (it excludes the margin-only lines OpenRouter and Pinecone); relative % change, up is bad. "
-                       + UPTIME,
+        stat("Health", "${healthHelp}",
              [("headline", "netCost", "All-in/day", "currencyUSD", 2),
               ("uptime", "headline", "Uptime", "percent", 1)]),
-        (12, chart("Cost vs revenue",
-                   ALL_IN + "Settled through D−2. Seven legend entries group the same costs: GCP; LLM (Vertex, OpenAI, Anthropic); STT actual (Soniox/Deepgram measured plus Mercury cash); STT est/model (Soniox console estimate plus Modulate modelled); measured SaaS (Mercury); SaaS est.; Revenue. Actual/invoiced groups are blue-grey; estimates and models stay sand-colored. Provider detail remains in the tooltip. Modulate modelled is measured volume × committed price, not measured spend. Grouping never changes the cost total. One-time GCP spikes (a service-day above 2× and $500 over its 14-day median) are excluded. Revenue (violet line) = FinOps MRR ÷ 30.4.",
-                   [target("health", "cost", [DATE, ("gcp", "GCP", "number"),
-                                              ("llmUsd", "LLM", "number"),
-                                              ("sttActualUsd", "STT actual", "number"),
-                                              ("sttEstimatedUsd", "STT est/model", "number"),
-                                              ("vertexLlm", "Vertex LLM", "number"),
-                                              ("openai", "OpenAI", "number"), ("anthropic", "Anthropic", "number"),
-                                              ("sttMeasuredUsd", "STT measured", "number"),
-                                              ("sttCashUsd", "STT cash (Mercury)", "number"),
-                                              ("sttModulateModelledUsd", "Modulate modelled", "number"),
-                                              ("sttEstimateUsd", "STT est.", "number"),
-                                              ("saasMeasuredUsd", "SaaS measured (Mercury)", "number"),
-                                              ("saasEstimateUsd", "SaaS est.", "number"),
-                                              ("revenuePerDay", "Revenue", "number"),
-                                              ("oneTimeExcluded", "One-time excluded", "number"),
-                                              ("total", "All-in total", "number")])],
-                   # Legend under the plot, not beside it: Health is a 4-column
-                   # panel, and a right-hand legend left the 35 days ~100px wide.
-                   unit="currencyUSD", draw="bars", stack=True, time_from="35d",
-                   overrides=[color("GCP", COST["GCP"]), color("LLM", COST["Vertex LLM"]),
-                              color("STT actual", MEASURED["STT measured"]),
-                              estimate("STT est/model", ESTIMATE["STT est."]),
-                              short_label(color("SaaS measured (Mercury)", MEASURED["SaaS measured (Mercury)"]), "SaaS meas."),
-                              estimate("SaaS est.", ESTIMATE["SaaS est."]),
-                              *[cost_tooltip_detail(n) for n in ("Vertex LLM", "OpenAI", "Anthropic", "STT measured",
-                                                               "STT cash (Mercury)", "Modulate modelled", "STT est.")],
-                              line("Revenue", REVENUE, 3),
-                              hidden("One-time excluded"), hidden("All-in total")], extra=cost_groups)),
+        (12, cost_vs_revenue()),
         (10, chart("Uptime by journey",
                    UPTIME + "One point per UTC day (that day's settled attempts); the white line is all journeys "
                    "together. A journey with no settled attempts that day draws nothing, not 0%. Attempts and "
@@ -478,13 +478,11 @@ def margin_by_plan():
         disconnect_after(1.5)(panel)  # any missing day is a gap (e.g. no 09-29 book)
 
     return chart("Margin by plan",
-                 "Allocated estimate, not gross margin. Revenue = that day's FinOps MRR ÷ 30.4. Cost = FinOps "
-                 "fully-loaded plan cost + the shared pool (TV all-in − FinOps: BigQuery, STT, SaaS) split by each "
-                 "plan's cost-active user-days. Lines: margin % (left); Free: −$/day bars (right); $/day and the "
-                 "unattributed row in the tooltip. FinOps plan cost settles ~3 days back, so this chart ends earlier "
-                 "than the wall (its data-through day is the marginStatus frame of /api/omi/stats/wall/series/health); a day without both cost and revenue is a gap. Caveats: STT is not "
-                 "invoiced per plan (vendor cost is pooled; GCP audio is allocated by speech seconds), and plan "
-                 "membership comes from a point-in-time snapshot.",
+                 "All-in margin by plan from settled revenue and allocated cost. The ledger view uses cash MRR ÷ 30.44, "
+                 "assigns costs by usage, revenue or cost-active user-days, and shows days only when both cost totals "
+                 "reconcile to the ledger. The legacy view uses the previous FinOps allocation and shared pool. "
+                 "Paid plans show margins as percentages. Free shows cost per day. The tooltip gives the unattributed amount. "
+                 "The billed cost belongs to the whole product. Each plan's share is an estimate.",
                  [target("health", "marginByPlan", [DATE, *pct, ("basicMargin", FREE, "number"), *money])],
                  unit="percent", decimals=0, time_from="35d", soft_min=None,
                  overrides=[*[color(n, PLANS[n]) for n in PLAN_NAMES.values()], free,
@@ -502,7 +500,28 @@ def tooltip_only(name):
                 ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": False}))
 
 
-VARIABLE_MARGIN = ("Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR − real monthly cost) ÷ MRR. "
+VARIABLE_MARGIN = (f"Variable margin, reported (basis {LEDGER_BASIS}, ruling 2026-11-28): (revenue − variable cost) ÷ "
+                   "revenue over the trailing 7 days, from omi_finops.margin_daily, which reads the one ledger "
+                   "omi_finops.spend_daily. Variable cost = GCP usage (Firestore, Cloud Storage, Cloud Run, Compute), "
+                   "pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on "
+                   "subscription charges and Pinecone. Fixed cost (the rest of GCP, product and engineering SaaS, "
+                   "non-GCP infra) is in the all-in margin, not here. Memo lines are never in either: Vertex "
+                   "provisioned throughput (PT), the development project's GCP, developer/agent tooling and "
+                   "company-overhead or one-time SaaS. Revenue = cash MRR, the Stripe "
+                   "plan book (margin_daily mrr_usd ÷ 30.44 a day); a trial-adjusted margin is only ever a labelled "
+                   "forecast, never this number. The big number is always the latest usable ledger day's 7-day "
+                   "margin. A day is usable when it is on the current basis, complete, its cost stack reconciles with "
+                   "margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. "
+                   "The line below says Settled and that date; a newer day that is not usable is named there as a "
+                   "gap (Settled · Nov 25 · Nov 26 gap). With no usable day the tile shows no margin and the line "
+                   "says No usable ledger day; when the ledger cannot be read, or margin_daily returns no rows, it "
+                   "says Ledger unavailable. The hourly margin meter is not used. The sparkline is the daily 7-day "
+                   f"series over 60 days, gapped on days that are not usable. Goal {MARGIN_GOAL_PCT:g}%: green at or "
+                   "above, red below. The all-in 7-day margin and each day's own margin ride in the API "
+                   "(variableMargin allInMarginPct, dayMarginPct; variableMarginStatus).")
+
+# The pre-ledger definition, verbatim (what the tile shows under OMI_TV_COST_SOURCE=legacy).
+LEGACY_VARIABLE_MARGIN = ("Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR − real monthly cost) ÷ MRR. "
                    "Real monthly cost = the trailing-7-day run rate (× 30.44) of GCP net of credits with only the "
                    "prepaid Vertex reserved capacity excluded (a one-time GCP incident stays in), plus OpenAI, "
                    "Soniox, Modulate (Mercury cash), OpenRouter and Pinecone (configured, dated estimates) and Stripe "
@@ -528,7 +547,7 @@ def variable_margin_stat():
     The reducer is `last`, NOT `lastNotNull`: a day without an MRR book
     snapshot nulls that day's margin, and the headline must show that absence
     (the explicit no-value marker) rather than an older non-null margin."""
-    panel = {"type": "stat", "title": "Variable margin", "description": VARIABLE_MARGIN, "datasource": DS,
+    panel = {"type": "stat", "title": "Variable margin", "description": "${marginHelp}", "datasource": DS,
              "targets": [target("health", "variableMargin", [("marginPct", "Variable margin", "number")])],
              "fieldConfig": {"defaults": {"unit": "percent", "decimals": 1, "noValue": "no margin",
                                           # Below the goal is red; at/above is green.
@@ -589,6 +608,183 @@ def estimate(name, hex_):
     o = color(name, hex_)
     o["properties"] += [{"id": "custom.fillOpacity", "value": ESTIMATE_OPACITY}, {"id": "custom.lineWidth", "value": 1}]
     return o
+
+
+def legacy_cost_panel():
+    """Cost vs revenue exactly as it was before the ledger (d4afbe6b63e): the
+    panel the legacy API rows (`OMI_TV_COST_SOURCE=legacy`) were drawn with.
+    `test_fixtures/pre_ledger_panels.json` pins it."""
+    return chart("Cost vs revenue",
+           LEGACY_ALL_IN + "Settled through D−2. Seven legend entries group the same costs: GCP; LLM (Vertex, OpenAI, Anthropic); STT actual (Soniox/Deepgram measured plus Mercury cash); STT est/model (Soniox console estimate plus Modulate modelled); measured SaaS (Mercury); SaaS est.; Revenue. Actual/invoiced groups are blue-grey; estimates and models stay sand-colored. Provider detail remains in the tooltip. Modulate modelled is measured volume × committed price, not measured spend. Grouping never changes the cost total. One-time GCP spikes (a service-day above 2× and $500 over its 14-day median) are excluded. Revenue (violet line) = FinOps MRR ÷ 30.4.",
+           [target("health", "cost", [DATE, ("gcp", "GCP", "number"),
+                                      ("llmUsd", "LLM", "number"),
+                                      ("sttActualUsd", "STT actual", "number"),
+                                      ("sttEstimatedUsd", "STT est/model", "number"),
+                                      ("vertexLlm", "Vertex LLM", "number"),
+                                      ("openai", "OpenAI", "number"), ("anthropic", "Anthropic", "number"),
+                                      ("sttMeasuredUsd", "STT measured", "number"),
+                                      ("sttCashUsd", "STT cash (Mercury)", "number"),
+                                      ("sttModulateModelledUsd", "Modulate modelled", "number"),
+                                      ("sttEstimateUsd", "STT est.", "number"),
+                                      ("saasMeasuredUsd", "SaaS measured (Mercury)", "number"),
+                                      ("saasEstimateUsd", "SaaS est.", "number"),
+                                      ("revenuePerDay", "Revenue", "number"),
+                                      ("oneTimeExcluded", "One-time excluded", "number"),
+                                      ("total", "All-in total", "number")])],
+           # Legend under the plot, not beside it: Health is a 4-column
+           # panel, and a right-hand legend left the 35 days ~100px wide.
+           unit="currencyUSD", draw="bars", stack=True, time_from="35d",
+           overrides=[color("GCP", COST["GCP"]), color("LLM", COST["Vertex LLM"]),
+                      color("STT actual", MEASURED["STT measured"]),
+                      estimate("STT est/model", ESTIMATE["STT est."]),
+                      short_label(color("SaaS measured (Mercury)", MEASURED["SaaS measured (Mercury)"]), "SaaS meas."),
+                      estimate("SaaS est.", ESTIMATE["SaaS est."]),
+                      *[cost_tooltip_detail(n) for n in ("Vertex LLM", "OpenAI", "Anthropic", "STT measured",
+                                                       "STT cash (Mercury)", "Modulate modelled", "STT est.")],
+                      line("Revenue", REVENUE, 3),
+                      hidden("One-time excluded"), hidden("All-in total")], extra=cost_groups)
+
+
+# Legend order of the combined panel. Each frame keeps its own relative order:
+# legacy (GCP … All-in total, as before) and ledger (variable groups, fixed
+# groups, Variable cost, detail, Revenue, memo, All-in total).
+COST_ORDER = ["date", "GCP usage", "GCP", "LLM", "STT", "STT actual", "STT est/model", "Fees & Pinecone",
+              "Other variable", "GCP fixed", "SaaS & infra", "Other fixed", "Variable cost",
+              "Vertex LLM", "Vertex/Gemini pay-go", "OpenAI", "Anthropic", "Soniox", "Modulate",
+              "Stripe fees (subs)", "Pinecone", "STT measured", "STT cash (Mercury)", "Modulate modelled",
+              "STT est.", "SaaS measured (Mercury)", "SaaS est.", "Engineering tooling", "Revenue", "Memo (not in totals)",
+              "Vertex PT (memo)", "Dev GCP (memo)", "Coding plans (memo)", "Modulate model (cross-check)", "One-time excluded",
+              "All-in total"]
+# Infinity's backend JSONata (Grafana 13.1.3, Infinity 4.1.1) reports an empty
+# result as a query error ("no results found") and wraps an array constructor
+# as ONE row, so each target filters with $filter (an empty match is []) and
+# the legacy one maps only a non-empty selection. Verified against that parser
+# for legacy, one-row, ledger and empty cost frames (SCA-5490 review r1).
+IS_LEDGER = '$r.costSource = "ledger"'
+LEDGER_SELECTOR = f"$filter(frames.cost, function($r){{{IS_LEDGER}}})"
+
+
+def legacy_selector(body):
+    """The pre-ledger selector's own mapping `body`, over the legacy rows only."""
+    return (f"($rows := $filter(frames.cost, function($r){{$not({IS_LEDGER})}}); "
+            f"$count($rows) = 0 ? [] : $rows.{body})")
+
+
+def ledger_columns():
+    stacked = COST_VARIABLE + COST_FIXED
+    return [DATE, *[(f, n, "number") for f, n, _ in stacked],
+            ("variableTotal", "Variable cost", "number"), ("revenuePerDay", "Revenue", "number"),
+            *[(f, n, "number") for f, n in COST_DETAIL + COST_MEMO],
+            ("total", "All-in total", "number")]
+
+
+def variable_line():
+    """Variable cost: a dashed line over the stack that breaks on a gap day."""
+    o = dashed("Variable cost", TOTAL)
+    o["properties"].append({"id": "custom.spanNulls", "value": False})
+    return o
+
+
+LEDGER_COST = ("Bars: the all-in cost of each settled ledger day, stacked variable first (GCP usage, LLM, STT, "
+               "Fees & Pinecone, then GCP fixed, SaaS & infra); a line the ledger cannot place by name stacks as "
+               "Other variable or Other fixed by its flags, never dropped. A day whose stack does not add up to "
+               "margin_daily's totals within $0.01 is a gap. White dashed line: variable cost. Violet line: "
+               "revenue = margin_daily MRR (cash, the Stripe plan book) ÷ 30.44. Vendor detail, the memo lines "
+               "(PT, dev GCP, tooling) and the cross-check are in the tooltip only. An empty day is a gap: old "
+               "method, incomplete, unreconciled, or no 7-day margin yet (a day in its window is missing). This is "
+               "the same usable-day rule as the Variable margin tile, so the chart and the tile never disagree "
+               "about a day. When the ledger cannot be read or margin_daily returns no rows, the chart is empty "
+               "and the tile says Ledger unavailable. ")
+
+
+def cost_vs_revenue():
+    """One panel, two frames. Target A is the pre-ledger panel's own target,
+    fields and overrides unchanged, over the legacy rows only; target B draws
+    the ledger rows (`costSource` = "ledger"). The API serves one shape at a
+    time, so the other target is an explicit empty array (never an empty
+    JSONata result, which Infinity reports as a query error)."""
+    panel = legacy_cost_panel()
+    legacy = panel["targets"][0]
+    body = legacy["root_selector"].removeprefix("frames.cost.")
+    legacy["root_selector"] = legacy_selector(body)
+    ledger = target("health", "cost", ledger_columns(), "B")
+    ledger["root_selector"] = LEDGER_SELECTOR
+    panel["targets"].append(ledger)
+    # Ledger-only names get their own overrides; names both frames share
+    # (LLM, OpenAI, Anthropic, Revenue, All-in total) keep the legacy ones.
+    legacy_names = {c["text"] for c in legacy["columns"]}
+    panel["fieldConfig"]["overrides"] += [
+        o for o in [*[color(n, h) for _, n, h in COST_VARIABLE + COST_FIXED], variable_line(),
+                    *[cost_tooltip_detail(n) for _, n in COST_DETAIL + COST_MEMO]]
+        if o["matcher"]["options"] not in legacy_names]
+    # Organize does not order fields across two frames; merging first leaves
+    # one frame (the inactive target has no fields), and the legacy render is
+    # pixel-identical to the pre-ledger panel (verify_cost_panel_local.py).
+    panel["transformations"] = [{"id": "merge", "options": {}}, organize(COST_ORDER)]
+    panel["title"] = "${costTitle}"
+    panel["description"] = "${costHelp}"
+    panel["fieldConfig"]["defaults"]["noValue"] = "—"
+    return panel
+
+
+# Help text per mode (review r2): the API serves one model at a time, and the
+# rollback must read exactly as before, so each description is a hidden query
+# variable that picks the ledger text when the health series carries the
+# ledger-only `costSource` frame and the pre-ledger text, verbatim, otherwise.
+# The legacy API payload is unchanged (it never carries `costSource`).
+HEALTH_ALL_IN_DAY = ("All-in/day: the newest usable ledger day (the last bar of Cost vs revenue), variable + fixed; "
+                     "change vs the day before, relative %, up is bad. ")
+LEGACY_HEALTH_ALL_IN_DAY = ("All-in/day: the settled day D−2, every line of the all-in stack above (it excludes the "
+                            "margin-only lines OpenRouter and Pinecone); relative % change, up is bad. ")
+
+
+def help_texts():
+    """name → (ledger text, pre-ledger text). The pre-ledger texts are the
+    pinned panels' descriptions byte for byte (test_fixtures)."""
+    return {"healthHelp": (ALL_IN + HEALTH_ALL_IN_DAY + UPTIME, LEGACY_ALL_IN + LEGACY_HEALTH_ALL_IN_DAY + UPTIME),
+            "costHelp": (ALL_IN + LEDGER_COST, legacy_cost_panel()["description"]),
+            "marginHelp": (VARIABLE_MARGIN, LEGACY_VARIABLE_MARGIN)}
+
+
+def help_selector(ledger, legacy):
+    """One row, one `text` column, in both API shapes.
+
+    Infinity 4.1.1's backend JSONata (verified in Grafana 13.1.3,
+    verify_cost_panel_local.py) yields a null cell for a top-level object or
+    array constructor, `$.{…}`, `frames.{…}` and `frames.x[0].{…}`; it yields
+    the text when the object is mapped from a `$sift` of the response's own
+    frames. The sift keeps exactly one frame (the first key), so the result is
+    one row; the health series always has frames in both shapes. `costSource`
+    is a ledger-only frame: the legacy API is unchanged and never emits it."""
+    return ('$sift(frames, function($v, $k){$k = $keys($$.frames)[0]})'
+            f'.{{"text": $exists($$.frames.costSource) ? {json.dumps(ledger, ensure_ascii=False)} '
+            f': {json.dumps(legacy, ensure_ascii=False)}}}')
+
+
+def health_text_variable(name, selector, definition):
+    query = target("health", "costSource", [("text", "text", "string")], "variable")
+    query["root_selector"] = selector
+    return {"type": "query", "name": name, "label": name, "datasource": DS,
+            "query": {"queryType": "infinity", "infinityQuery": query, "query": "", "refId": "variable"},
+            "definition": definition,
+            # Hidden, kept out of the URL (kiosk links), re-read with the
+            # board so a rollback switches the text on the next refresh.
+            "hide": 2, "skipUrlSync": True, "refresh": 2, "includeAll": False, "multi": False,
+            "sort": 0, "regex": "", "options": [], "current": {}}
+
+
+def help_variable(name, ledger, legacy):
+    return health_text_variable(name, help_selector(ledger, legacy), f"{name}: help text for the serving cost model")
+
+
+def cost_title_variable():
+    # A chart with no fields cannot display a field's noValue setting.
+    # The health response always provides a title row for the empty chart.
+    variable = health_text_variable("costTitle", "frames.variableMarginSource",
+                                    "Cost vs revenue title from the ledger status")
+    variable["query"]["infinityQuery"]["columns"][0]["selector"] = "costTitle"
+    variable["current"] = {"text": "Cost vs revenue", "value": "Cost vs revenue"}
+    return variable
 
 
 def disconnect_after(days):
@@ -695,7 +891,8 @@ def build_wall_board():
             y += h
         assert y == WALL_H, (name, y)  # every column fills the TV exactly, no scroll
     return _board("omi-tv-v2", "Omi TV · v3", panels,
-                  "Growth → Activation → Retention → Revenue → Health. Stats above native charts; v2 metric definitions via /api/omi/stats/wall/series. Every chart's latest point is the stat above it. The data-through day is the line under Health.")
+                  "Growth → Activation → Retention → Revenue → Health. Stats above native charts; v2 metric definitions via /api/omi/stats/wall/series. Every chart's latest point is the stat above it. The data-through day is the line under Health.",
+                  [cost_title_variable(), *[help_variable(name, *texts) for name, texts in help_texts().items()]])
 
 
 def build_funnel_board():
@@ -709,12 +906,12 @@ def build_funnel_board():
                   "Device vs organic funnel, weekly activation and platform split. Its own rotation board: it fills the 1920×1080 kiosk.")
 
 
-def _board(uid, title, panels, description):
+def _board(uid, title, panels, description, variables=()):
     for i, panel in enumerate(panels, 1):
         panel["id"] = i
     return {"uid": uid, "title": title, "schemaVersion": 39, "version": 1, "timezone": "utc",
             "refresh": "5m", "editable": True, "graphTooltip": 1, "tags": ["omi-tv", "v3"],
-            "time": {"from": "now-182d", "to": "now"}, "timepicker": {"hidden": True}, "templating": {"list": []},
+            "time": {"from": "now-182d", "to": "now"}, "timepicker": {"hidden": True}, "templating": {"list": list(variables)},
             "annotations": {"list": []}, "panels": panels, "links": [], "description": description}
 
 

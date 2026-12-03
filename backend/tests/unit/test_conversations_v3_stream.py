@@ -14,6 +14,8 @@ import pytest
 
 from utils.conversations.v3 import summary
 from utils.conversations import process_conversation as process
+from utils.conversations import llm_input_dedupe as dedupe
+from utils.llm import margin_attribution
 from models.structured import Structured
 from routers import conversations as routes
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
@@ -33,6 +35,7 @@ def outline_gateway(monkeypatch, stall):
     import openai.resources  # noqa: F401
 
     from utils.conversations.v3 import models
+    from utils.llm.prompt_cache import prefix_cache_key
 
     class GatewayStream(httpx.AsyncByteStream):
         closed = False
@@ -53,7 +56,9 @@ def outline_gateway(monkeypatch, stall):
     stream = GatewayStream()
 
     async def gateway(request):
-        assert json.loads(request.content)['stream'] is True
+        payload = json.loads(request.content)
+        assert payload['stream'] is True
+        assert payload['prompt_cache_key'] == prefix_cache_key('v3-outline', models.OUTLINE_CACHE_PREFIX, owner_uid='u')
         assert request.extensions['timeout']['read'] == 30
         return httpx.Response(200, headers={'Content-Type': 'text/event-stream'}, stream=stream)
 
@@ -69,7 +74,8 @@ def outline_gateway(monkeypatch, stall):
 @pytest.mark.parametrize('stall', [False, True])
 def test_paid_outline_stream_deadline_discards_partial_reply_and_closes_stream(outline_gateway, stall):
     models, stream = outline_gateway
-    assert models.outline('u', [('human', 'synthetic speech')]) == ('' if stall else 'outline')
+    messages = [('system', models.OUTLINE_CACHE_PREFIX), ('human', 'synthetic speech')]
+    assert models.outline('u', messages) == ('' if stall else 'outline')
     assert stream.closed
 
 
@@ -181,17 +187,25 @@ async def test_refused_custom_stt_stream_serves_stored_row_without_model_work(mo
 
 
 def test_on_open_done_uses_the_locked_row_title(monkeypatch):
-    monkeypatch.setattr(
-        process, '_get_structured', lambda *a, **kw: (Structured(title='Model replacement', emoji='🔧'), False)
-    )
     row = {
         'id': 'c',
         'created_at': AT,
         'started_at': AT,
         'finished_at': AT,
         'title_locked': True,
+        'v3_derived': True,
         'structured': {'title': 'Original', 'emoji': '🌳'},
     }
+
+    def generate(*args, **kwargs):
+        def model(*args, **kwargs):
+            assert margin_attribution.header_for('conversation_v3_summary_open') == 'first_completion/unknown'
+            return Structured(title='Model replacement', emoji='🔧')
+
+        assert 'llm_hashes' not in kwargs
+        return dedupe.notes('synthetic', args[2], {}, model, None), False
+
+    monkeypatch.setattr(process, '_get_structured', generate)
     result = summary.write('synthetic', row, lambda text: None)
     assert result['title'] == 'Original' and result['emoji'] == '🌳'
 
@@ -493,7 +507,6 @@ def real_notes_seam(monkeypatch):
         process, 'decide_relevance', lambda **k: RelevanceDecision('keep', 'policy', 'user_kept', k['trigger'])
     )
     monkeypatch.setattr(process, 'before_notes', lambda *a, **k: None)
-    monkeypatch.setattr(process.member_notes, 'before_model', lambda *a, **k: None)
     monkeypatch.setattr(process, 'rich_notes_inputs', lambda *a, **k: (None, None, False, None, 0))
     monkeypatch.setattr(process, 'build_conversation_prompt_prefix', lambda **k: 'synthetic prompt')
     monkeypatch.setattr(process, 'conversation_known_spellings', lambda *a: [])
@@ -511,6 +524,23 @@ def real_notes_seam(monkeypatch):
 
     monkeypatch.setattr(llm_input_dedupe, 'notes', notes)
     return called
+
+
+def test_silent_manual_finish_row_is_never_summarized():
+    """A validated Finish with no speech gets a terminal Home row; opening it must not start paid notes."""
+    row = {
+        'v3_derived': True,
+        'manual_end': True,
+        'kind': 'conversation',
+        'transcript_segments': [],
+        'structured': {'title': 'No speech detected'},
+        'terminal_no_derived_effects': True,
+    }
+    assert not summary.summary_eligible(row)
+    assert summary.summary_eligible({**row, 'terminal_no_derived_effects': False})
+    # Other terminal rows (budget-waiting, recovery minimum) keep their speech and their eligibility.
+    speech = [{'text': 'speech ' * 5, 'start': 0, 'end': 10, 'is_user': False}]
+    assert summary.summary_eligible({**row, 'transcript_segments': speech})
 
 
 @pytest.mark.parametrize('words', [5, 40])
@@ -607,6 +637,11 @@ def test_product_retry_uses_own_window_and_settles_tile(monkeypatch, outcome):
     if outcome == 'done':
         result = routes.reprocess_conversation('window', uid='synthetic')
         assert result.tile_state == 'done' and not result.summary_retryable
+    elif outcome == 'no_write':
+        with pytest.raises(HTTPException) as raised:
+            routes.reprocess_conversation('window', uid='synthetic')
+        assert raised.value.status_code == 503
+        assert raised.value.detail['code'] == 'conversation_processing_retryable'
     else:
         with pytest.raises(RuntimeError):
             routes.reprocess_conversation('window', uid='synthetic')
@@ -1122,12 +1157,13 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
     from openai import AsyncOpenAI
     from utils.conversations.v3 import models, outline
     from utils.llm.gateway_client import GatewayContextChatOpenAI
+    from utils.llm.prompt_cache import prefix_cache_key
 
-    calls = []
+    cache_keys = []
 
     async def gateway(request):
-        calls.append(request)
         payload = json.loads(request.content)
+        cache_keys.append(payload['prompt_cache_key'])
         assert request.headers['x-omi-background-flex-budget-ms'] == '83000'
         assert not payload.get('stream')
         assert payload['model'] == 'omi:auto:conversation-v3-outline'
@@ -1179,8 +1215,13 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
         async def claim():
             return 83_000
 
-        assert await models.background_outline('u', messages, claim=claim) == ('' if gateway_timeout else '{}')
-        assert len(calls) == 1
+        owners = ('u1', 'u2', 'u1')
+        for uid in owners:
+            assert await models.background_outline(uid, messages, claim=claim) == ('' if gateway_timeout else '{}')
+        assert cache_keys == [
+            prefix_cache_key('v3-outline', outline.OUTLINE_CACHE_PREFIX, owner_uid=uid) for uid in owners
+        ]
+        assert cache_keys[0] != cache_keys[1]
 
 
 def test_outline_only_budgets_finished_automatic_stretches_with_publication_headroom():

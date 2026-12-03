@@ -95,6 +95,7 @@ List<String> _dayTexts(WidgetTester tester, String date) =>
     [for (final t in tester.widgetList<Text>(find.descendant(of: _day(date), matching: find.byType(Text)))) t.data!];
 
 void main() {
+  _heldAllowanceGroup();
   testWidgets('old unresolved upload shows waiting-on-server with details action, never transcribing', (tester) async {
     await _pump(tester, [
       _wal(_now.subtract(const Duration(days: 40)), 120, WalStatus.uploaded)..uploadedAt = 0,
@@ -117,7 +118,7 @@ void main() {
 
     expect(find.text('Uploads by itself. Conversations fill in as it lands.'), findsOneWidget);
     expect(_dayTexts(tester, '2026-10-18'), ['Today', '2 recordings · 6m', 'Uploading']);
-    expect(_dayTexts(tester, '2026-10-17'), ['Yesterday', '1 recording · 20m', 'Uploaded, awaiting server']);
+    expect(_dayTexts(tester, '2026-10-17'), ['Yesterday', '1 recording · 20m', 'Transcribing']);
     // Uploads go oldest first: the oldest waiting day is next, the rest wait their turn.
     expect(_dayTexts(tester, '2026-10-16').last, 'Queued');
     expect(_dayTexts(tester, '2026-10-14').last, 'Next');
@@ -143,7 +144,7 @@ void main() {
           rejectionReason: WalUploadRejection.invalidCaptureTime),
       _wal(DateTime(2026, 10, 15, 9), 60, WalStatus.unsupportedAudio),
     ]);
-    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Uploaded, awaiting server']);
+    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Transcribing']);
     expect(_day('2026-10-15'), findsNothing);
     expect(find.textContaining('need attention'), findsNothing);
     expect(find.text('Try Again'), findsNothing);
@@ -163,6 +164,18 @@ void main() {
     expect(_day('1985-09-05'), findsNothing);
     expect(find.textContaining('1985'), findsNothing);
     expect(_dayTexts(tester, 'undated'), ['No date', '1 recording · 3m', 'Next']);
+  });
+
+  testWidgets('future recordings join No date with duration while legitimate days remain', (tester) async {
+    await _pump(tester, [
+      _wal(DateTime(2050, 3, 5, 8), 180, WalStatus.miss),
+      _wal(DateTime(2029, 11, 6, 11), 120, WalStatus.miss),
+      _wal(_now.subtract(const Duration(hours: 1)), 240, WalStatus.uploaded),
+    ]);
+    expect(_day('2050-03-05'), findsNothing);
+    expect(_day('2029-11-06'), findsNothing);
+    expect(_dayTexts(tester, 'undated'), ['No date', '2 recordings · 5m', 'Next']);
+    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Transcribing']);
   });
 
   testWidgets('a wearable source outlives its exhausted phone copy and is still counted', (tester) async {
@@ -230,5 +243,29 @@ void main() {
     ]);
     expect(_dayTexts(tester, '2026-10-18')[1], '1 recording · 15s');
     expect(find.textContaining('2m 5s'), findsNothing);
+  });
+}
+
+void _heldAllowanceGroup() {
+  // SCA-6157 C (contract v5): held cloud audio processes free once its capture month has closed,
+  // after the minutes renew on the 1st; the row also offers the way out.
+  testWidgets('uploads parked behind the monthly allowance wait for minutes, never Transcribing', (tester) async {
+    final renewal = DateTime(2026, 11, 1).millisecondsSinceEpoch ~/ 1000;
+    await _pump(tester, [
+      _wal(DateTime(2026, 10, 18, 8, 15), 40 * 60, WalStatus.uploaded)..allowanceHeldUntil = renewal,
+      _wal(DateTime(2026, 10, 17, 10), 20 * 60, WalStatus.uploaded),
+    ]);
+    expect(find.text('Waiting for your minutes to renew'), findsOneWidget);
+    expect(find.text('Processes free after Nov 1, or upgrade to process it now'), findsOneWidget);
+    expect(_dayTexts(tester, '2026-10-18').last, 'Processes free after Nov 1');
+    expect(_dayTexts(tester, '2026-10-17').last, isNot('Processes free after Nov 1'));
+  });
+
+  testWidgets('a held date already past shows no allowance row', (tester) async {
+    await _pump(tester, [
+      _wal(DateTime(2026, 10, 18, 8, 15), 60, WalStatus.uploaded)
+        ..allowanceHeldUntil = _now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000,
+    ]);
+    expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
   });
 }

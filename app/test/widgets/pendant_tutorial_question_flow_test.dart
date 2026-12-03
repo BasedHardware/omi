@@ -210,8 +210,7 @@ void main() {
     await flush(tester);
     h.tutorial
       ..completeOnboarding()
-      ..startOnboarding()
-      ..advanceStep();
+      ..startOnboarding();
     response
         .add(ServerMessageChunk('old', '', MessageChunkType.done, message: row('old', 'Old answer', MessageSender.ai)));
     await flush(tester);

@@ -712,15 +712,110 @@ def test_call_site_skips_plumbing_frames(monkeypatch):
     threaded = _Frame('threading', 'run', pooled)
     loop = _Frame('asyncio.events', '_run', threaded)
     google = _Frame('google.cloud.firestore_v1.query', 'get', loop)
-    anonymous = _Frame('database.memories', '<lambda>', google)
+    store = google
+    for name in ('run', '_run_committed', 'commit', 'get_existing', 'get_many', 'get'):
+        store = _Frame('database.batch_pipeline_store', name, store)
+    store = _Frame('database.batch_pipeline_projection', 'run', store)
+    store = _Frame('database.firestore_transaction_retry', 'run_with_transaction_contention_retry', store)
+    anonymous = _Frame('database.memories', '<lambda>', store)
     probe_frame = _Frame(probe.__name__, 'stream', anonymous)
     monkeypatch.setattr(probe, '_getframe', lambda depth: probe_frame)
     saved = set(probe._known_callers)
     try:
         assert probe.call_site() == 'database.memories:get_memories'
+        callback = _Frame('database.batch_pipeline_policy', 'commit', store)
+        monkeypatch.setattr(probe, '_getframe', lambda depth: callback)
+        assert probe.call_site() == 'database.batch_pipeline_policy:commit'
     finally:
         probe._known_callers.clear()
         probe._known_callers.update(saved)
+
+
+def test_call_site_keeps_store_label_when_only_a_lambda_callback_names_the_read(monkeypatch):
+    """``run_blocking(executor, store.run, lambda tx: tx.get(...))`` has no product frame."""
+    import database.firestore_document_probe as probe
+
+    class _Frame:
+        def __init__(self, module, name, back):
+            self.f_globals = {'__name__': module}
+            self.f_code = type('Code', (), {'co_name': name})()
+            self.f_back = back
+
+    threaded = _Frame('threading', 'run', None)
+    pooled = _Frame('concurrent.futures.thread', '_worker', threaded)
+    run = _Frame('database.batch_pipeline_store', 'run', pooled)
+    committed = _Frame('database.batch_pipeline_store', '_run_committed', run)
+    anonymous = _Frame('utils.batch_pipeline.pump', '<lambda>', committed)
+    get = _Frame('database.batch_pipeline_store', 'get', anonymous)
+    google = _Frame('google.cloud.firestore_v1.document', 'get', get)
+    probe_frame = _Frame(probe.__name__, '_wrap_lookup_get', google)
+    monkeypatch.setattr(probe, '_getframe', lambda depth: probe_frame)
+    saved = set(probe._known_callers)
+    try:
+        assert probe.call_site() == 'database.batch_pipeline_store:get'
+    finally:
+        probe._known_callers.clear()
+        probe._known_callers.update(saved)
+
+
+def test_transaction_attempt_counter_counts_fresh_retry_under_product_caller():
+    from types import SimpleNamespace
+
+    from google.api_core.exceptions import InvalidArgument
+
+    from database import _client, firestore_document_probe as probe
+
+    transactions = []
+
+    def transaction():
+        attempt = object()
+        transactions.append(attempt)
+        return attempt
+
+    def body(attempt):
+        if len(transactions) == 1:
+            raise InvalidArgument('The referenced transaction has expired or is no longer valid')
+        return attempt
+
+    def run_product_operation():
+        return _client.run_transactional(SimpleNamespace(transaction=transaction), body, sleep=lambda _: None)
+
+    counter = probe.FIRESTORE_TRANSACTION_ATTEMPTS.labels(f'{__name__}:run_product_operation')._value
+    before = counter.get()
+    assert run_product_operation() is transactions[-1]
+    assert len(transactions) == 2 and counter.get() == before + 2
+
+
+def test_transaction_attempt_counter_counts_sdk_replays_under_same_caller():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from google.api_core.exceptions import Aborted
+    from google.cloud import firestore
+
+    from database import _client, firestore_document_probe as probe
+
+    transaction = SimpleNamespace(
+        _max_attempts=2,
+        _read_only=False,
+        _id=b'first',
+        _clean_up=Mock(),
+        _begin=Mock(),
+        _rollback=Mock(),
+        _commit=Mock(side_effect=[Aborted('synthetic commit contention'), None]),
+    )
+    body = Mock(return_value='committed')
+
+    def run_product_operation():
+        return _client.run_transactional(
+            SimpleNamespace(transaction=lambda: transaction), firestore.transactional(body)
+        )
+
+    counter = probe.FIRESTORE_TRANSACTION_ATTEMPTS.labels(f'{__name__}:run_product_operation')._value
+    before = counter.get()
+    assert run_product_operation() == 'committed'
+    assert transaction._begin.call_count == body.call_count == 2
+    assert counter.get() == before + 2
 
 
 def test_caller_cap_covers_the_measured_read_functions():

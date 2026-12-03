@@ -15,7 +15,7 @@ import (
 
 const probeTimeout = 2 * time.Second
 
-func healthHandler(stopping <-chan struct{}, ready func(context.Context) error, intake http.Handler) *http.ServeMux {
+func healthHandler(stopping <-chan struct{}, ready func(context.Context) error) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -34,9 +34,6 @@ func healthHandler(stopping <-chan struct{}, ready func(context.Context) error, 
 			w.WriteHeader(http.StatusOK)
 		}
 	})
-	if intake != nil {
-		mux.Handle("POST "+episodeIntakePath, intake)
-	}
 	return mux
 }
 
@@ -53,14 +50,14 @@ func newServer(port int, handler http.Handler) *http.Server {
 }
 
 // serve owns the workers and their store after startup.
-func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.Workers, registry *prometheus.Registry, maintenance func(context.Context), intake http.Handler, extra ...*http.Server) error {
+func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.Workers, registry *prometheus.Registry, maintenance func(context.Context), extra ...*http.Server) error {
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var maintenanceGroup sync.WaitGroup
 	if maintenance != nil {
 		maintenanceGroup.Go(func() { maintenance(lifetime) })
 	}
-	mux := healthHandler(lifetime.Done(), store.Ready, intake)
+	mux := healthHandler(lifetime.Done(), store.Ready)
 	health := newServer(cfg.healthPort, mux)
 	metrics := newServer(cfg.metricsPort, metricsHandler(registry))
 	ended := make(chan error, 2+len(extra))

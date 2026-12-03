@@ -138,8 +138,6 @@ surfaces:
   - utils/open_loops/daily.py::feature:daily_summary_simple
   - utils/llm/conversation_processing.py::feature:conv_discard
   - utils/sync/minimal_redrive.py::feature:sync_redrive_title
-  - utils/episodes/incremental.py::feature:episode_incremental
-  - utils/episodes/composer.py::feature:episode_composer
   - utils/llm/conversation_processing.py::feature:conv_structure
   - utils/llm/conversation_processing.py::feature:conv_app_result
   - utils/llm/conversation_processing.py::feature:conv_app_select

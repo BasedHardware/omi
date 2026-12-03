@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/on_device/on_device_components.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 // The free plan's monthly-cap sheet. It owns only the layout and the reader's choice; what each
 // choice opens, and how often the sheet may show, belong to FreemiumSwitchHandler.
@@ -12,12 +15,20 @@ enum FreeCapChoice { upgrade, transcribeOnPhone }
 /// The free plan's one prompt at the monthly cloud cap (David, 2026-11-16): Omi Pro first and
 /// primary, transcribing on this phone second. Returns the reader's choice, or null when they close
 /// the sheet. Capture is never interrupted; the sheet waits for it to stop.
-Future<FreeCapChoice?> showFreeCapSheet(BuildContext context, {required int capMinutes}) {
+Future<FreeCapChoice?> showFreeCapSheet(
+  BuildContext context, {
+  required int capMinutes,
+  UserSubscriptionResponse? subscription,
+}) {
   return showOmiSheet<FreeCapChoice>(
     context: context,
-    builder: (sheetContext) => FreeCapSheet(
-      capMinutes: capMinutes,
-      onChoice: (choice) => Navigator.of(sheetContext).pop(choice),
+    builder: (sheetContext) => AllowanceBlockObservation(
+      subscription: subscription,
+      source: AllowanceBlockShownSource.freeCap,
+      child: FreeCapSheet(
+        capMinutes: capMinutes,
+        onChoice: (choice) => Navigator.of(sheetContext).pop(choice),
+      ),
     ),
   );
 }

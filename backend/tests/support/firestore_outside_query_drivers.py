@@ -532,11 +532,9 @@ _driver(
 
 
 _driver(
-    'utils.episodes.home_read.list_episode_window',
-    base={'uid': UID, 'start': T0},
-    domains={'end': (T0, T1)},
-    neutrals={'limit': LIMIT, 'cursor': (None, 'snapshot continuation changes the position only')},
-    profile='request-episode-home',
+    'utils.sync.owner_cancel_legacy.find_legacy_content',
+    base={'uid': UID, 'job_id': 'legacy-job'},
+    patchers=(_completed_status_enabled,),
 )
 
 

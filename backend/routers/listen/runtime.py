@@ -22,8 +22,6 @@ from database.privacy_check_metrics import with_session_census, flush_session_ce
 from database.firestore_read_metrics import FirestoreReadSite
 from database.live_language_profile import get_live_language_sessions
 from config.rollout_cohorts import warm_rollout_cohorts
-from config.occasion_conversations import occasion_timeout
-from utils.episodes import client_gate as episode_client_gate
 from models.capture_coverage import CaptureCommittedEvent
 from models.message_event import (
     FREEMIUM_ACTION_SETUP_ON_DEVICE_STT,
@@ -41,6 +39,7 @@ from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
 from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
+from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.observability.fallback import record_fallback
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
 from utils.byok import get_byok_keys
@@ -215,7 +214,6 @@ class ListenSessionRuntime:
         self.server_batch_initialized = False
         self.has_speech_profile = False
         self.conversation_creation_timeout = request.conversation_timeout
-        self.occasion_mode = False
         self.lc3_frame_duration_us: Optional[int] = None
         self.task_supervisor = WebSocketTaskSupervisor(
             uid=request.uid, label='listen', gauge=BACKEND_LISTEN_ACTIVE_WS_CONNECTIONS
@@ -712,13 +710,6 @@ class ListenSessionRuntime:
         self.conversation_creation_timeout = effective_conversation_timeout(
             request.conversation_timeout, self.is_multi_channel
         )
-        # Occasion conversations (Episodes M3): for the episodes beta cohort a live conversation
-        # spans the whole occasion, so lulls and reconnects inside the window continue it.
-        self.occasion_mode = not self.is_multi_channel and bool(
-            await self.persistence.call(episode_client_gate.occasion_mode, request.uid, request.source)
-        )
-        if self.occasion_mode:
-            self.conversation_creation_timeout = occasion_timeout(self.conversation_creation_timeout)
         decision = normalize_codec_frame(request.codec)
         self.request = replace(request, codec=decision.codec)
         self.lc3_frame_duration_us = decision.lc3_frame_duration_us
@@ -1195,6 +1186,8 @@ class ListenSessionRuntime:
         try:
             await self._run()
         finally:
+            # Also a session that ended before _teardown (prepare's 1013 refusal): the registry is process-wide.
+            unregister_listen_session(self)
             current_listen_policy.reset(policy_token)
             current_demand.reset(demand_token)
             current_routing_cohort.reset(cohort_token)
@@ -1399,6 +1392,10 @@ class ListenSessionRuntime:
             await self._teardown_components()
         finally:
             record_listen_ws_close(self.state, held=held_at_close, teardown_started_at=teardown_started_at)
+            try:
+                record_background_transport_teardown(self, ended_at=teardown_started_at)
+            except Exception as error:
+                logger.warning('Background transport telemetry failed type=%s', type(error).__name__)
             # Receiver finish/drain can settle an exhausted leg or admit a
             # pending paid onset. Count the complete socket after those seams.
             cohort = getattr(self, '_routing_cohort', None)

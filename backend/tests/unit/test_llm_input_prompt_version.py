@@ -42,7 +42,6 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
         'utils/llm/speaker_evidence_prompt.py',
         'utils/llm/conversation_prompt_context.py',
         'utils/llm/output_language.py',
-        'utils/llm/action_item_v2.py',
         'utils/llm/conversation_processing.py',
         'utils/prompts.py',
         'models/structured.py',
@@ -77,9 +76,24 @@ PINNED: dict[str, dict[str, str]] = {
         # notes-9 checkpoints stay reusable.
         'notes-9': 'd150f39c05377979d9f7f42055f44b7abc9f1b548c06f12229d2e9482d25d135',
         'notes-10': 'f30e589568d4f2050e800e032e2edff2d9c9117d48a2138db22bd48721d37450',
-        'notes-11': 'd58412484b747c1c2dd05e3e48f05e2c6d534dab523a25117061458e5de6296d',
+        # The async notes runner changes scheduling while keeping the same prompt inputs and output schema.
+        # SCA-4146 refreshes the digest for deadline classification only. Keep completed checkpoints reusable.
+        # SCA-5535 refreshes it again for an import-path move in utils/llm/output_language.py (the pin moved
+        # from config.episodes to config.output_language); prompt text and output are unchanged.
+        # SCA-5535 PR4a drops an unused TYPE_CHECKING import of the deleted episode_evidence module from
+        # utils/llm/conversation_processing.py; prompt text and output are unchanged.
+        # SCA-5535 residue removal drops the unused episode_quality from utils/summary_quality.py; no notes
+        # code path called it, so prompt text and output are unchanged.
+        # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
+        # SCA-4388 also changes explicit-template empty handling in a hashed module.
+        # Refreshed in place again (2026-12-01): deleting the ACTION_ITEMS_V2 arm removes utils/llm/action_item_v2.py
+        # from the sources and a prompt swap in conversation_processing.py that never ran for any account (no mode
+        # or cohort was ever bound), so prompt inputs and output are unchanged.
+        'notes-11': 'ad4467431b6707c53ec21fa11e69573834d30a61a12532aa232cf51d998a96c3',
     },
-    'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
+    # SCA-6066 changes model dispatch authorization. Admitted calls use the
+    # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
+    'l1': {'l1-1': 'a942e46fd3b975523d8401106347db495b7185d287fb8c3b203e698029283e0d'},
 }
 
 

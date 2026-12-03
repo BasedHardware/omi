@@ -23,6 +23,10 @@ Answers, deterministically from the request body:
   answered 404, the proxy caches only 2xx, so ``jev_conversation_relevance`` missed on every identical
   re-run. Other ``/v1/systemone`` bodies (gateway prefilter steps) still get 404.
 
+Scripted failures (``FakeUpstream(failures=[{'model': 'part', 'times': 2, 'status': 503}])``): the next
+``times`` POST requests whose body ``model`` contains ``model`` are answered with ``status`` and an error
+body instead, in request order, so a scenario can make one lane's call fail a known number of times.
+
 Usage counts are reported so the proxy prices the call. ``FakeUpstream(...).start()`` runs
 it on a loopback thread; ``python -m testing.pipeline_lab.llm_proxy.fake_upstream --port N``
 runs it in the foreground.
@@ -184,6 +188,11 @@ V3_OUTLINE_MARK = "You outline one stretch of a person's day"
 V3_SHORT_TASKS_MARK = 'Return JSON {"action_items": [...]}'
 _OUTLINE_LINE = re.compile(r'^\[L(\d+) \d\d:\d\d\] [^:]+: (.*)$', re.MULTILINE)
 TOPIC_SWITCH = 'switching topics'
+# Markers built from the scenario fill vocabulary (``scenario/spec.py`` FILL_WORDS; fill lines never repeat a
+# word back to back): ``hazel hazel`` starts a new conversation like ``switching topics``, ``tundra tundra``
+# starts a ``background`` entry (passive speech the wearer takes no part in).
+TOPIC_SWITCH_SYNTHETIC = 'hazel hazel'
+BACKGROUND_MARK = 'tundra tundra'
 
 
 def scripted_reply(prompt: str) -> Optional[str]:
@@ -191,12 +200,22 @@ def scripted_reply(prompt: str) -> Optional[str]:
 
     - the conversations-v3 outline (``utils/conversations/v3/outline.SYSTEM_PROMPT``): one
       conversation per stretch, plus a new one at every line containing ``switching topics``
-      (so tests can force a split), titled from the line's words;
+      or ``hazel hazel`` (so tests can force a split), and a ``background`` one at every line containing
+      ``tundra tundra``, titled from the line's words;
     - v3 short-clip tasks (``models.short_tasks``): ``{"action_items": []}``.
     """
     if V3_OUTLINE_MARK in prompt:
         lines = [(int(n), text) for n, text in _OUTLINE_LINE.findall(prompt)]
-        firsts = [1] + [n for n, text in lines if n > 1 and TOPIC_SWITCH in text.lower()]
+        firsts = [1] + [
+            n
+            for n, text in lines
+            if n > 1
+            and (
+                TOPIC_SWITCH in text.lower()
+                or TOPIC_SWITCH_SYNTHETIC in text.lower()
+                or BACKGROUND_MARK in text.lower()
+            )
+        ]
         conversations = []
         for first in firsts:
             text = next((t for n, t in lines if n == first), 'synthetic stretch')
@@ -206,7 +225,7 @@ def scripted_reply(prompt: str) -> Optional[str]:
                     'first_line': first,
                     'title': title,
                     'line': f'You talked about {title.lower()}.',
-                    'kind': 'conversation',
+                    'kind': 'background' if BACKGROUND_MARK in text.lower() else 'conversation',
                     'people': [],
                     'emoji': '🧪',
                     'sections': [{'first_line': first, 'title': title}],
@@ -257,7 +276,13 @@ class _Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             self._send(400, {'error': 'bad json'})
             return
-        self.server.requests.append({'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}})  # type: ignore[attr-defined]
+        model = str(body.get('model') or '')
+        row = {'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}, 'model': model}
+        self.server.requests.append(row)  # type: ignore[attr-defined]
+        status = self._scripted_failure(model)
+        if status is not None:
+            self._send(status, {'error': {'message': 'fake upstream: scripted failure', 'type': 'server_error'}})
+            return
         path = self.path.split('?')[0].rstrip('/')
         if path.endswith('/embeddings'):
             self._embeddings(body)
@@ -269,6 +294,16 @@ class _Handler(BaseHTTPRequestHandler):
             self._jev(body)
         else:
             self._send(404, {'error': 'fake upstream: unsupported path'})
+
+    def _scripted_failure(self, model: str) -> Optional[int]:
+        """The status to fail this request with, when a scripted failure still has turns left for its model."""
+        with self.server.failure_lock:  # type: ignore[attr-defined]
+            for rule in self.server.failures:  # type: ignore[attr-defined]
+                if rule['times'] > 0 and rule['model'] in model:
+                    rule['times'] -= 1
+                    rule['served'] = rule.get('served', 0) + 1
+                    return int(rule['status'])
+        return None
 
     def _jev(self, body: dict[str, Any]) -> None:
         answers: dict[str, Any] = {}
@@ -395,13 +430,19 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class FakeUpstream:
-    """Loopback fake gateway. ``start()`` returns self; ``url``; ``stop()``. ``requests`` logs path + headers."""
+    """Loopback fake gateway. ``start()`` returns self; ``url``; ``stop()``. ``requests`` logs each request's
+    path, headers and model name."""
 
-    def __init__(self, port: int = 0, *, dimensions: int = DEFAULT_DIMENSIONS):
+    def __init__(
+        self, port: int = 0, *, dimensions: int = DEFAULT_DIMENSIONS, failures: Optional[list[dict[str, Any]]] = None
+    ):
         self._server = ThreadingHTTPServer(('127.0.0.1', port), _Handler)
         self._server.daemon_threads = True
         self._server.requests = []  # type: ignore[attr-defined]
         self._server.dimensions = dimensions  # type: ignore[attr-defined]
+        # Scripted failures, each {'model': name part, 'times': turns left, 'status': HTTP status}.
+        self._server.failures = [dict(rule) for rule in failures or []]  # type: ignore[attr-defined]
+        self._server.failure_lock = threading.Lock()  # type: ignore[attr-defined]
         self._thread: Optional[threading.Thread] = None
 
     @property
@@ -412,6 +453,19 @@ class FakeUpstream:
     @property
     def requests(self) -> list[dict[str, Any]]:
         return self._server.requests  # type: ignore[attr-defined]
+
+    def failures_served(self) -> list[dict[str, Any]]:
+        """Each scripted failure with how many requests it failed (``served``) and how many turns are left."""
+        with self._server.failure_lock:  # type: ignore[attr-defined]
+            return [
+                {
+                    'model': rule['model'],
+                    'status': rule['status'],
+                    'served': rule.get('served', 0),
+                    'left': rule['times'],
+                }
+                for rule in self._server.failures  # type: ignore[attr-defined]
+            ]
 
     def start(self) -> 'FakeUpstream':
         self._thread = threading.Thread(target=self._server.serve_forever, name='lab-fake-upstream', daemon=True)

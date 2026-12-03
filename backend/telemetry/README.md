@@ -111,14 +111,69 @@ any PostHog filter. No filtering, client changes or reader cutovers ship here.
   reconciliation is not equivalent. They remain eligible client observations
   here; this lane does not claim their replacement or server/client parity.
 
-Worst-case application series **per scrape target**: 95 event/outcome pairs ×
-5 platforms × 3 channels × 2 (`_total`, `_created`) = 2,850; six histograms'
+Worst-case application series **per scrape target**: 91 event/outcome pairs ×
+5 platforms × 3 channels × 2 (`_total`, `_created`) = 2,730; six histograms'
 60 bucket/count children × 15 = 900; upload 4 outcomes × 6 platforms × 4
-channels × 2 = 192; rejection 10 reasons × 2 = 20; total **3,962**.
-The executable `max_series()` is authoritative and the test enforces <5,000.
+channels × 2 = 192; rejection 10 reasons × 2 = 20; total **3,842**.
+The legacy-only bound above excludes the offline-sync pilot. The executable
+`max_series()` includes both contracts.
 Only populated children are exposed; Cloud Run mandatory per-instance target
 labels multiply this bound across instances. Do not preinitialize all client
-pairs: the shared sidecar caps the entire process at 10,000 samples per scrape.
+pairs: fleet metrics share the Backend GMP scrape limit with other metrics.
+
+## Hourly offline-sync pilot
+
+Mobile clients may add a `sync_backlog` object to a v1 summary. The v1 event and
+bucket-delta contract stays compatible with existing callers. A backlog snapshot
+carries scalar observations for up to twelve fixed histogram families. The
+backend maps each observation into one cumulative bucket delta. Unknown
+observations are omitted. `omi_client_sync_backlog_snapshots_total` counts each
+accepted installation-hour. Each observation family has its own eligible
+`_count_total`.
+No user or device identifier is included in the payload or metric labels.
+Build attribution uses the existing `X-App-Build` header with the checked-in
+allowlist and the `older` and `unknown` bands. The initial pins cover the observed
+iOS builds 1597 and 1650 and Android builds 1500 and 1651. Before enabling the
+pilot, verify the exact beta and stable builds being compared are pinned in
+`fleet_registry.json`, retaining the six-build budget.
+
+The app honors product analytics consent and requires a positive
+`sync-backlog-fleet-snapshot` answer from the authenticated flag store. A flag
+refresh must succeed before sending. Limit admission to the pilot cohort after
+Backend is serving the 25,000-sample GMP profile from #26689 and the Omi Core
+Features fleet panels are serving. Disable the same flag to stop new transmissions. The app
+reserves the UTC installation-hour
+on local storage before POST and sends it once, including on a timeout, transport
+failure, 401, 429, or uncertain response. The reservation holds only the last UTC
+hour. A crash after reservation can lose a sample. The backend has no replay
+deduplication and uses the existing authentication and rate limiter.
+
+The phone includes empty inventories after initial admission. Oldest phone age
+starts at seal and settlement age starts at upload, using the same pending
+settlement expiry as Offline Sync. Unknown ages are omitted. Ring INFO exposes
+record counts, packet size and drop counts. It contains no timestamp for the
+oldest packet, so pendant age is unavailable. Bytes use unread count times packet
+size. Audio is estimated only with a known codec and packet layout, except a
+known-empty ring contributes zero. Ring statistics use passive connection
+observations and omit INFO older than two minutes. Duty cycle uses intervals
+between fresh INFO samples with unread data at interval entry. Net drain removes
+overwritten records from the reduction in unread records and needs a continuous,
+identified ring. The foreground variant needs sampled phone-backlog eligibility
+throughout the interval. Rate and duty-cycle coverage can differ by cohort,
+especially when one scheduler requests INFO less frequently. For the same beta,
+compare `on` and `holdout` at `fw_band="ge_3_0_20"` alongside eligible samples,
+and report drop increases and full observations per 1,000 eligible installation-hours.
+
+The full fleet exporter and upload counters together have a **7,658-sample**
+worst case per process with the four checked-in build numbers, including legacy
+families and `_created` samples where present. At the six-build budget the upper
+bound is 8,282 samples, up to 4,440 additional samples per instance. Before
+expanding the pilot, record total post-relabel scrape size,
+active instances, reporting and eligible counts by build, rate limiter outcomes,
+per-request auth read load, and a verified remote stop. Save a production
+dashboard readback and the exact serving revision. Collect seven days of
+dashboard-only data before choosing warning/page thresholds, provisioning them
+through `backend/scripts/provision_monitoring_alerts.py`, and verifying alert drift.
 
 ## Deploy and verify
 

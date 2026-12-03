@@ -60,6 +60,20 @@ def test_material_late_audio_refinalizes_once_and_cannot_reset_budget():
     assert conversation[hold.FIELD]['late_runs'] == 1
 
 
+def test_short_end_tail_debounces_from_last_arrival_and_buys_one_rewrite(state):
+    rows, _ = state
+    conversation = row()
+    conversation[hold.FIELD] = hold.completion_patch(conversation, hold.content_snapshot(conversation))
+    conversation['transcript_segments'][0]['text'] += 'last word'
+    conversation.update(end_tail_revision=2, sync_content_revision=2)
+    for arrived in (300, 307):
+        outbox.mark('u', 'c', 'en', now=arrived, end_tail=True)
+    assert rows[outbox.key('u', 'c')]['due_at'] == 317
+    assert hold.admission(conversation, {'first_pending_at': 300}, now=317) == ('ready', None)
+    conversation[hold.FIELD] = hold.completion_patch(conversation, hold.content_snapshot(conversation))
+    assert hold.admission(conversation, {'first_pending_at': 300}, now=318) == ('unchanged', None)
+
+
 def test_immaterial_and_replayed_content_buy_no_full_run():
     conversation = row()
     conversation[hold.FIELD] = hold.completion_patch(conversation, hold.content_snapshot(conversation))
@@ -368,7 +382,6 @@ def test_late_wal_after_smart_refresh_still_processes_new_content(monkeypatch, h
     monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
     monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_: True)
     monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
-    monkeypatch.setattr(callback, 'schedule_after_finalization', Mock(return_value=True))
     monkeypatch.setattr(callback.time, 'time', lambda: 700)
     if not has_summary:
         current['structured'] = {'title': 'Synthetic minimum'}
@@ -435,7 +448,6 @@ def test_relevance_discard_never_spends_the_first_full_summary_budget(monkeypatc
     monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
     monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_: True)
     monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
-    monkeypatch.setattr(callback, 'schedule_after_finalization', Mock(return_value=True))
     monkeypatch.setattr(callback.time, 'time', lambda: 700)
     discarded = callback.deserialize_conversation({**current, 'discarded': True, 'structured': {'title': 'Minimum'}})
     monkeypatch.setattr(callback, 'process_conversation', Mock(return_value=discarded))
@@ -490,7 +502,6 @@ def test_budget_deferral_retains_late_revision_until_funding_returns(state, monk
     monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_: True)
     monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
     monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
-    monkeypatch.setattr(callback, 'schedule_after_finalization', Mock(return_value=True))
     monkeypatch.setattr(callback.time, 'time', lambda: 700)
     monkeypatch.setattr(processor.time, 'time', lambda: 700)
     complete = Mock(return_value=True)
@@ -624,7 +635,6 @@ def test_rollback_processing_settles_hold_before_lazy_effects(monkeypatch):
     monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
     monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_: True)
     monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
-    monkeypatch.setattr(callback, 'schedule_after_finalization', Mock(return_value=True))
     full = Mock(return_value=callback.deserialize_conversation(world.get('user-1', 'parent')))
     monkeypatch.setattr(callback, 'process_conversation', full)
     token = PROCESS_CONTEXT.set({'owner': 'worker', 'lease_until': 1000, 'first_pending_at': 100, 'sync_hold': True})
@@ -768,7 +778,6 @@ def test_default_consumer_defers_a_processor_ownership_refusal(state, monkeypatc
     monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
     monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_, **_kwargs: {'id': 'c'})
     monkeypatch.setattr(callback, 'deserialize_conversation', lambda _: SimpleNamespace(discarded=False))
-    monkeypatch.setattr(callback, 'episodes_enabled_for', lambda _: False)
     processor = Mock(side_effect=FinalizationOwnedElsewhere)
     monkeypatch.setattr(callback, 'process_conversation', processor)
 

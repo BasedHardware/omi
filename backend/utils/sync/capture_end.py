@@ -29,6 +29,7 @@ from utils.observability.reasons import (
     UploadTraceGateReason,
     reason_label,
 )
+from utils.product_metrics import release_build_band
 
 FIELD = 'capture_end'
 # The phone's VAD and the server's transcript place the last speech a few
@@ -40,12 +41,21 @@ HOLD_FIELD = 'sync_processing_hold'
 LEDGER_TRANSCRIBED = 'transcribed'
 # Key in the hold state: the ``record_sealed_at`` whose units all landed or are held for recovery.
 UNITS_SETTLED_FIELD = 'units_settled_seal_at'
+# On the recording, stamped by the transaction that completes its projection after every sibling unit's receipt
+# (database/batch_pipeline_projection.py): the ``record_sealed_at`` whose units all landed. Durable, unlike the
+# ledger's best-effort ``transcribed``; a reseal moves ``record_sealed_at``, so an older stamp proves nothing.
+UNITS_LANDED_FIELD = 'record_units_landed_seal_at'
 CLOCK_END_MATCH_SECONDS = 1.0
 MAX_CLOCK_SPAN_SECONDS = 7 * 86400
 CLIENT_END_TYPES = {'user_initiated': 'user_initiated', 'silence_backstop': 'silence_backstop', 'disconnect': 'unknown'}
 TRACE_GATES = frozenset(
     'none rate_limited auto_upload_off background retries_exhausted in_flight offline server_hold other'.split()
 )
+# Release build floors per platform (SCA-4753). The allowlist this replaced
+# matched none of the builds phones sent on 2026-11-28; floors only widen.
+UPLOAD_TRACE_BUILD_FLOORS = {'ios': 1620, 'android': 1500}
+UPLOAD_TRACE_MAX_EXACT_BUILDS = 8
+UPLOAD_TRACE_SIX_HOURS = 21600
 
 
 def enabled() -> bool:
@@ -93,9 +103,85 @@ def _seal_to_accept() -> Histogram:
     return _collector(
         Histogram,
         'omi_sync_seal_to_accept_seconds',
-        'Seconds from a phone file being sealed to the server accepting it, by the gate that held it',
+        'Seconds from the oldest phone file being sealed to the upload reaching the handler, by client gate',
         ['gate'],
-        buckets=(5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 14400, 43200, 86400),
+        buckets=(
+            5,
+            10,
+            30,
+            60,
+            120,
+            300,
+            600,
+            1800,
+            3600,
+            7200,
+            14400,
+            UPLOAD_TRACE_SIX_HOURS,
+            43200,
+            86400,
+            259200,
+            604800,
+        ),
+    )
+
+
+# Seven allowed pairs and nine finite buckets. Keep the gate histogram above
+# compatible with its existing dashboard and avoid multiplying it by provenance.
+_UPLOAD_PROVENANCE = {
+    f'{source}:{freshness}': (source, freshness)
+    for source in ('batch_journal', 'safety_wal')
+    for freshness in ('fresh', 'recovery', 'mixed')
+} | {'device_storage:recovery': ('device_storage', 'recovery')}
+ADMISSION_LATENCY_BUCKETS = (5, 15, 30, 60, 120, 300, 1800, 21600, 604800)
+
+
+@cache
+def _admission_latency() -> Histogram:
+    return _collector(
+        Histogram,
+        'omi_sync_admitted_seal_to_accept_seconds',
+        'First durable batch admissions from journal seal or, for other sources, estimated audio end',
+        ['source', 'freshness'],
+        buckets=ADMISSION_LATENCY_BUCKETS,
+    )
+
+
+def admission_measurement(
+    provenance: str | None,
+    journal_age_ms: int | None,
+    trace: str | None,
+    *,
+    arrived_at: float,
+    fresh_lane: bool,
+) -> tuple[str, str, float] | None:
+    labels = _UPLOAD_PROVENANCE.get(provenance) if isinstance(provenance, str) else None
+    if labels is None:
+        return None
+    source, freshness = labels
+    if freshness == 'fresh' and not fresh_lane:
+        freshness = 'recovery'
+    if source == 'batch_journal':
+        if journal_age_ms is None:
+            return None
+        return source, freshness, journal_age_ms / 1000
+    parsed = parse_trace(trace, received_at=arrived_at)
+    return (source, freshness, parsed[1]) if parsed is not None else None
+
+
+def observe_admission(measurement: tuple[str, str, float] | None, handler_seconds: float) -> None:
+    if measurement is not None:
+        source, freshness, age = measurement
+        _admission_latency().labels(source=source, freshness=freshness).observe(age + max(0, handler_seconds))
+
+
+@cache
+def _upload_trace_age() -> Counter:
+    return _collector(
+        Counter,
+        'omi_sync_upload_trace_age_total',
+        'Uploads with a valid trace, by age of the oldest sealed phone file, platform and release build band',
+        ['age', 'platform', 'build_band'],
     )
 
 
@@ -240,6 +326,12 @@ def units_settled(row: Mapping[str, Any]) -> bool:
     return isinstance(state, Mapping) and sealed_at > 0 and _seconds(state.get(UNITS_SETTLED_FIELD)) == sealed_at
 
 
+def units_landed(row: Mapping[str, Any]) -> bool:
+    """Whether projection stamped every unit of the row's latest seal landed (``UNITS_LANDED_FIELD``)."""
+    sealed_at = _seconds(row.get('record_sealed_at'))
+    return sealed_at > 0 and _seconds(row.get(UNITS_LANDED_FIELD)) == sealed_at
+
+
 def seal_proof(row: Mapping[str, Any], ledger: Mapping[str, Any] | None) -> str:
     """Whether the server's own seal proves this row's first notes need not wait.
 
@@ -304,11 +396,22 @@ def parse_trace(header: str | None, *, received_at: float) -> tuple[str, float] 
     return (gate if gate in TRACE_GATES else 'other'), max(0.0, received_at - sealed)
 
 
-def observe_trace(header: str | None, *, received_at: float) -> None:
+def observe_trace(
+    header: str | None, *, received_at: float, client_headers: Mapping[str, str | None] | None = None
+) -> None:
     if not enabled():
         return
     parsed = parse_trace(header, received_at=received_at)
-    if parsed is not None:
-        _seal_to_accept().labels(gate=reason_label(ReasonFamily.CAPTURE_END, parsed[0], UploadTraceGateReason)).observe(
-            parsed[1]
-        )
+    if parsed is None:
+        return
+    gate, age = parsed
+    _seal_to_accept().labels(gate=reason_label(ReasonFamily.CAPTURE_END, gate, UploadTraceGateReason)).observe(age)
+    platform = ((client_headers or {}).get('x-app-platform') or '').strip().lower()
+    platform = platform if platform in ('ios', 'android') else 'unknown'
+    _upload_trace_age().labels(
+        age='gt_6h' if age > UPLOAD_TRACE_SIX_HOURS else 'le_6h',
+        platform=platform,
+        build_band=release_build_band(
+            client_headers, platform, floors=UPLOAD_TRACE_BUILD_FLOORS, max_exact=UPLOAD_TRACE_MAX_EXACT_BUILDS
+        ),
+    ).inc()

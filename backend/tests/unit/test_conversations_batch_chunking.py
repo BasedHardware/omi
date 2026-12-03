@@ -5,10 +5,6 @@ os.environ.setdefault("ENCRYPTION_SECRET", "0123456789abcdef0123456789abcdef")
 
 from database import conversations
 from models.transcript_segment import TranscriptSegment
-from utils.other.hume import (
-    HumeJobModelPredictionResponseModel,
-    HumePredictionEmotionResponseModel,
-)
 
 
 class RecordingBatch:
@@ -100,70 +96,3 @@ def test_store_model_segments_result_under_chunk_size():
 
     assert commit_log == [50]
     assert len(commit_log) == 1
-
-
-def test_store_model_emotion_predictions_result_250_chunks():
-    """Input of 250 predictions commits batches of [100, 100, 50] (exactly 3 commits)."""
-    commit_log = []
-    mock_db = setup_mock_db(commit_log)
-
-    predictions = [
-        HumeJobModelPredictionResponseModel(
-            time=(float(i), float(i + 1)),
-            emotions=[HumePredictionEmotionResponseModel("joy", 0.9)],
-        )
-        for i in range(250)
-    ]
-
-    with patch.object(conversations, "db", mock_db):
-        conversations.store_model_emotion_predictions_result("user_123", "conv_456", "hume", predictions)
-
-    assert commit_log == [100, 100, 50]
-    assert len(commit_log) == 3
-
-
-def test_store_model_emotion_predictions_result_empty():
-    """Empty predictions input [] performs 0 commits."""
-    commit_log = []
-    mock_db = setup_mock_db(commit_log)
-
-    with patch.object(conversations, "db", mock_db):
-        conversations.store_model_emotion_predictions_result("user_123", "conv_456", "hume", [])
-
-    assert commit_log == []
-    assert len(commit_log) == 0
-
-
-def test_store_model_emotion_predictions_result_exact_multiples():
-    """Exact multiples of 100 commit exactly without empty trailing commits."""
-    commit_log = []
-    mock_db = setup_mock_db(commit_log)
-
-    predictions_100 = [
-        HumeJobModelPredictionResponseModel(
-            time=(float(i), float(i + 1)),
-            emotions=[HumePredictionEmotionResponseModel("joy", 0.9)],
-        )
-        for i in range(100)
-    ]
-
-    with patch.object(conversations, "db", mock_db):
-        conversations.store_model_emotion_predictions_result("user_123", "conv_456", "hume", predictions_100)
-
-    assert commit_log == [100]
-    assert len(commit_log) == 1
-
-    commit_log.clear()
-    predictions_200 = [
-        HumeJobModelPredictionResponseModel(
-            time=(float(i), float(i + 1)),
-            emotions=[HumePredictionEmotionResponseModel("joy", 0.9)],
-        )
-        for i in range(200)
-    ]
-
-    with patch.object(conversations, "db", mock_db):
-        conversations.store_model_emotion_predictions_result("user_123", "conv_456", "hume", predictions_200)
-
-    assert commit_log == [100, 100]
-    assert len(commit_log) == 2

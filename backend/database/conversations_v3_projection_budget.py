@@ -3,6 +3,8 @@
 import json
 import logging
 
+from database import transcript_multipart, transcript_part_retirement
+from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.conversations.v3 import Conflict
 
 logger = logging.getLogger(__name__)
@@ -53,22 +55,45 @@ def partition_rows(
     if removals and fixed_writes + bool(rows) > max_writes:
         raise Conflict('backfill_partition_budget')
     max_rows = max(1, max_writes - fixed_writes)
-    batches, current, size, pointers = [], [], 0, 0
+    batches, current, size, pointers, writes = [], [], 0, 0, 0
     for raw, encoded in zip(rows, prepared):
-        amount = encoded_bytes(encoded)
+        candidate = encoded.get(transcript_multipart.STAGED_FIELD)
+        extra = 0 if candidate is None else len(candidate['writes'])
+        if candidate is None:
+            amount = encoded_bytes(encoded)
+        else:
+            # The staged plan never reaches Firestore. Count the actual parent
+            # and children, without the replaced inline body or JSON byte escapes.
+            parent = {
+                **encoded,
+                'transcript_segments': candidate['manifest'],
+                'transcript_parts_present': True,
+            }
+            parent.pop(transcript_multipart.STAGED_FIELD)
+            parent.pop(transcript_part_retirement.PLANNED_FIELD, None)
+            amount = estimate_firestore_document_bytes(parent, None) + sum(
+                estimate_firestore_document_bytes({'blob': blob}, None) for blob in candidate['writes'].values()
+            )
+        has_retirement = bool(encoded.get(transcript_part_retirement.PLANNED_FIELD))
+        if has_retirement:
+            extra += 1
+            amount += transcript_part_retirement.MARKER_WRITE_BYTES
+        if (candidate is not None or has_retirement) and (fixed + amount > max_bytes or 1 + extra > max_rows):
+            raise Conflict('v3_multipart_budget')
         # Privacy filtering resolves each prepared pointer before the first write.
         pointer = isinstance(encoded.get('transcript_segments'), dict)
         if current and (
             size + amount > row_bytes
             or fixed + size + amount > max_bytes
-            or len(current) >= max_rows
+            or writes + 1 + extra > max_rows
             or (pointer and pointers >= max_pointers)
         ):
             batches.append(current)
-            current, size, pointers = [], 0, 0
+            current, size, pointers, writes = [], 0, 0, 0
         current.append((raw, encoded))
         size += amount
         pointers += pointer
+        writes += 1 + extra
     if current or not batches:
         batches.append(current)
     if settle and (len(batches) != 1 or fixed_writes + len(rows) > max_writes or fixed + size > max_bytes):

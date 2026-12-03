@@ -199,11 +199,22 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
         children: [
           SizedBox(width: 24, height: 24, child: FaIcon(icon, color: OmiColors.textTertiary, size: 18)),
           const SizedBox(width: OmiSpacing.md),
-          Expanded(child: Text(label, style: OmiType.body)),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
-            decoration: BoxDecoration(color: chipColor ?? OmiColors.surface2, borderRadius: OmiRadius.pillAll),
-            child: Text(version, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500)),
+          // Label and version share the row; the version drops below when large text needs the width.
+          Expanded(
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: OmiSpacing.sm,
+              runSpacing: OmiSpacing.xs,
+              children: [
+                Text(label, style: OmiType.body),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
+                  decoration: BoxDecoration(color: chipColor ?? OmiColors.surface2, borderRadius: OmiRadius.pillAll),
+                  child: Text(version, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500)),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -487,10 +498,13 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       !canStartFirmwareUpdate(batteryLevel: provider.batteryLevel, isCharging: provider.isCharging);
 
   String? _batteryWarning() {
-    final (batteryLevel, isCharging) = context.select<DeviceProvider, (int, bool)>(
-      (provider) => (provider.batteryLevel, provider.isCharging),
+    final (batteryLevel, isCharging, readingHidden) = context.select<DeviceProvider, (int, bool, bool)>(
+      (provider) => (provider.batteryLevel, provider.isCharging, provider.batteryHideReason != null),
     );
     if (canStartFirmwareUpdate(batteryLevel: batteryLevel, isCharging: isCharging)) return null;
+    // The gate keeps the raw reading (a real near-empty pendant must not start an update), but a
+    // number the rest of the app withholds as unbelievable is not quoted back here.
+    if (readingHidden) return context.l10n.firmwareBatteryNeedsCharger;
     return batteryLevel < 0
         ? context.l10n.firmwareBatteryUnavailable
         : context.l10n.firmwareBatteryTooLow(batteryLevel);
@@ -514,10 +528,14 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
                   child: Text(
                     widget.isRollback
                         ? context.l10n.alreadyOnStableFirmware
-                        : isHeldRelease
+                        // Held, or the server offers nothing newer (CV1 may be held back by its bootloader).
+                        : isHeldRelease || DeviceUtils.isNoNewerFirmware(latestFirmwareDetails)
                             ? context.l10n.firmwareNewestSupportedForDevice
                             : context.l10n.yourDeviceIsUpToDate,
-                    style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                    // The CV1 result is the page's main answer: primary foreground for 4.5:1 contrast.
+                    style: !widget.isRollback && DeviceUtils.isNoNewerFirmware(latestFirmwareDetails)
+                        ? OmiType.subhead
+                        : OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                   ),
                 ),
                 const SizedBox(width: OmiSpacing.xs),
@@ -627,6 +645,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
             label: context.l10n.updateGuide,
             leading: const FaIcon(FontAwesomeIcons.circleQuestion),
             expand: true,
+            maxLines: null,
             onPressed: () => IntercomManager.instance.displayFirmwareUpdateArticle(),
           ),
         ],

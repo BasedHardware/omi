@@ -579,9 +579,11 @@ async def test_stage_alias_has_no_language_or_asr_and_cancellation_never_enqueue
         persist_result=Mock(return_value='gs://synthetic/marker#1'),
     )
     monkeypatch.setattr(intake.time, 'time', lambda: NOW)
-    result = await intake.stage_alias(adapter, artifacts, copy, unit, {})
+    result = await intake.stage_alias(adapter, artifacts, copy, unit, {}, record_origin=False)
     assert result[0].source_alias_of == SOURCE and result[0].requires_compute_admission is False
     assert artifacts.stage_audio.call_count == artifacts.persist_result.call_count == 1
+    assert artifacts.stage_audio.call_args.kwargs == {'record_origin': False}
+    assert artifacts.persist_result.call_args.kwargs == {'record_origin': False}
     assert artifacts.persist_result.call_args.args[1] == {
         'source_alias_version': 1,
         'source_reuse_key': KEY,
@@ -589,7 +591,7 @@ async def test_stage_alias_has_no_language_or_asr_and_cancellation_never_enqueue
     }
     artifacts.persist_result.side_effect = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
-        await intake.stage_alias(adapter, artifacts, copy, unit, {})
+        await intake.stage_alias(adapter, artifacts, copy, unit, {}, record_origin=False)
     assert not store.ref('jobs', COPY).get().exists
 
 
@@ -877,6 +879,55 @@ def test_off_stops_new_projection_aliases_but_retains_already_computed_work(monk
         project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
     assert store.ref('jobs', COPY).get().to_dict() == before
     assert 'projection' not in store.ref('results', COPY).get().to_dict()
+
+
+@pytest.mark.parametrize('status', ['processing', 'partial'])
+def test_racer_aliases_while_canonical_upload_still_processes_other_units(status):
+    # SCA-6158: a racer paid for its own result. Waiting for every unit of the
+    # canonical upload to settle held the owner's whole projection chain.
+    store, original = setup_store()
+    copy, binding = prepare_copy(store, original, accepted=False)
+    patch_document(store, sync_content_ledger_ref(store.client, UID, 'source-content'), {'status': status})
+    assert project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
+    receipt = store.ref('results', COPY).get().to_dict()['projection']
+    assert receipt['disposition'] == 'source_alias' and receipt['speech_seconds'] == 0
+    assert receipt['source_segment_id'] == SOURCE
+    assert store.ref(reuse.TABLE, reuse.receipt_id(KEY)).get().to_dict()['segment_id'] == SOURCE
+
+
+def test_racer_partial_status_matches_the_ledger_writer():
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    assert BATCH_PARTIAL_STATUS in reuse.RACER_LEDGER_STATUSES
+
+
+@pytest.mark.parametrize('defect', ['switch_off', 'other_job', 'dead_letter'])
+def test_racer_still_waits_without_matching_live_canonical_ledger(defect, monkeypatch):
+    store, original = setup_store()
+    copy, binding = prepare_copy(store, original, accepted=False)
+    fields = {'status': 'processing'}
+    if defect == 'switch_off':
+        monkeypatch.setenv('BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED', 'false')
+    elif defect == 'other_job':
+        fields['job_id'] = 'another-job'
+    else:
+        fields['status'] = 'dead_letter'
+    patch_document(store, sync_content_ledger_ref(store.client, UID, 'source-content'), fields)
+    with pytest.raises(reuse.SourceReuseUnavailable, match='canonical source result not ready'):
+        project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
+    assert 'projection' not in store.ref('results', COPY).get().to_dict()
+
+
+def test_accepted_alias_keeps_settled_ledger_proof_with_racer_switch_on(monkeypatch):
+    store, original = setup_store()
+    item, binding = prepare_copy(store, original)  # accepted zero-charge alias
+    monkeypatch.setenv('BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED', 'true')
+    patch_document(store, sync_content_ledger_ref(store.client, UID, 'source-content'), {'status': 'processing'})
+    # Unsettled canonical accounting never licenses a zero-charge alias: it falls back to paid work.
+    with pytest.raises(reuse.SourceReuseUnavailable, match='fallback enqueued'):
+        project_alias(store, item, binding, NOW, policy=ProjectionPolicy())
+    assert store.ref('jobs', COPY).get().to_dict()['state'] == 'provider_pending'
+    assert not store.ref('results', COPY).get().exists
 
 
 @pytest.mark.parametrize('defect', ['erased', 'quarantined', 'dead', 'ledger', 'expired', 'missing', 'disposition'])

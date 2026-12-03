@@ -272,7 +272,7 @@ def test_a_v3_gate_redis_miss_reads_as_legacy_for_the_cache_window(monkeypatch):
     # The live route reads the same gate, so the app shows legacy Home in that window too.
     from config import conversations_v3
     from utils.conversations.v3 import client_capability
-    from utils.episodes import client_gate
+    from utils.conversations import beta_client_marker as client_gate
 
     class _Down:
         def exists(self, *_):

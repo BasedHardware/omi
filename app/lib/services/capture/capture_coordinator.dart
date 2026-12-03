@@ -666,8 +666,11 @@ class StaleSystemSurfaceTarget {
 /// `finishCapture`: stop and process the phone conversation before a pendant
 /// it took over from resumes.
 class FinishRequested extends CaptureEvent {
-  const FinishRequested({this.target, this.liveConversationId});
+  const FinishRequested({this.target, this.liveConversationId, this.tappedAt});
   final String? liveConversationId;
+
+  /// When the person asked to finish, for the End request's measurement header. No transition reads it.
+  final DateTime? tappedAt;
 
   /// Set by a Live Activity tap; see [SystemSurfaceTarget].
   final SystemSurfaceTarget? target;
@@ -785,12 +788,14 @@ class AppForegrounded extends CaptureEvent {
 
 /// Socket listener callbacks.
 class SocketClosed extends CaptureEvent {
-  const SocketClosed({this.closeCode});
+  const SocketClosed({this.closeCode, this.generation});
   final int? closeCode;
+  final int? generation;
 }
 
 class SocketConnected extends CaptureEvent {
-  const SocketConnected();
+  const SocketConnected({this.generation});
+  final int? generation;
 }
 
 class SocketError extends CaptureEvent {
@@ -1091,17 +1096,20 @@ class DeviceStopTelemetryStage extends CaptureStage {
 
 /// `forceProcessingCurrentConversation` plus the in-flight join.
 class ProcessConversationStage extends CaptureStage {
-  const ProcessConversationStage({this.liveConversationId});
+  const ProcessConversationStage({this.liveConversationId, this.tappedAt});
   final String? liveConversationId;
+  final DateTime? tappedAt;
 }
 
 class SocketClosedStage extends CaptureStage {
-  const SocketClosedStage({this.closeCode});
+  const SocketClosedStage({this.closeCode, this.generation});
   final int? closeCode;
+  final int? generation;
 }
 
 class SocketConnectedStage extends CaptureStage {
-  const SocketConnectedStage();
+  const SocketConnectedStage({this.generation});
+  final int? generation;
 }
 
 class SocketErrorStage extends CaptureStage {
@@ -1117,6 +1125,10 @@ class ReconnectDeviceStage extends CaptureStage {
 
 class ReconnectPhoneStage extends CaptureStage {
   const ReconnectPhoneStage();
+}
+
+class ReconnectSystemAudioStage extends CaptureStage {
+  const ReconnectSystemAudioStage();
 }
 
 class MicInterruptionStage extends CaptureStage {
@@ -1921,7 +1933,7 @@ CaptureTransition _transitionCapture(CaptureCoordinatorState state, CaptureEvent
       PhoneStopRequested() => _reducePhoneStop(state, event),
       PhoneDiscardRequested() => _reducePhoneDiscard(state),
       FinishRequested() =>
-        _rejectStaleTarget(state, event.target, env) ?? _reduceFinish(state, event.liveConversationId),
+        _rejectStaleTarget(state, event.target, env) ?? _reduceFinish(state, event.liveConversationId, event.tappedAt),
       PauseCaptureRequested() => _rejectStaleTarget(state, event.target, env) ?? _reducePause(state, env),
       ResumeCaptureRequested() => _rejectStaleTarget(state, event.target, env) ?? _reduceResume(state, env),
       OfflineMuteToggled() => _reduceOfflineMuteToggle(state, env),
@@ -1940,8 +1952,9 @@ CaptureTransition _transitionCapture(CaptureCoordinatorState state, CaptureEvent
       NativeMicStalled() => _reduceMicStalled(state),
       CaptureLivenessFailure() => _reduceLivenessFailure(state, event, env),
       AppForegrounded() => _reduceAppForegrounded(state),
-      SocketClosed() => CaptureTransition(state, [RunStage(SocketClosedStage(closeCode: event.closeCode))]),
-      SocketConnected() => CaptureTransition(state, const [RunStage(SocketConnectedStage())]),
+      SocketClosed() => CaptureTransition(
+          state, [RunStage(SocketClosedStage(closeCode: event.closeCode, generation: event.generation))]),
+      SocketConnected() => CaptureTransition(state, [RunStage(SocketConnectedStage(generation: event.generation))]),
       SocketError() => CaptureTransition(state, [RunStage(SocketErrorStage(event.error))]),
       KeepAliveTick() => _reduceKeepAlive(state, event, env),
       BatchModeSetRequested() => _reduceBatchMode(state, event, env),
@@ -2253,8 +2266,8 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
   );
 }
 
-CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConversationId) {
-  final process = RunStage(ProcessConversationStage(liveConversationId: liveConversationId));
+CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConversationId, DateTime? tappedAt) {
+  final process = RunStage(ProcessConversationStage(liveConversationId: liveConversationId, tappedAt: tappedAt));
   if (!state.phoneOwns) {
     final debt = state.pendantSuspension;
     if (!state.awaitingPhoneResume || debt?.reason != SuspendReason.phone) {
@@ -3076,6 +3089,7 @@ CaptureTransition _reduceKeepAlive(CaptureCoordinatorState state, KeepAliveTick 
     if (env.deviceRecording && state.connectedDevice != null && !env.paused) {
       return CaptureTransition(state, const [RunStage(ReconnectDeviceStage(testingProbe: true))]);
     }
+    if (env.systemAudioRecording) return CaptureTransition(state, const [RunStage(ReconnectSystemAudioStage())]);
     if (env.micCapturing) return CaptureTransition(state, const [RunStage(ReconnectPhoneStage())]);
   }
   if (!env.deviceServiceReady || env.transcriptReady || !env.signedIn()) {
@@ -3084,7 +3098,10 @@ CaptureTransition _reduceKeepAlive(CaptureCoordinatorState state, KeepAliveTick 
   if (state.phase == CapturePhase.pendantLive && env.deviceRecording && !env.paused) {
     return CaptureTransition(state, const [RunStage(ReconnectDeviceStage())]);
   }
-  if (env.micCapturing && (state.phoneOwns || env.systemAudioRecording)) {
+  if (env.systemAudioRecording) {
+    return CaptureTransition(state, const [RunStage(ReconnectSystemAudioStage())]);
+  }
+  if (env.micCapturing && state.phoneOwns) {
     return CaptureTransition(state, const [RunStage(ReconnectPhoneStage())]);
   }
   return CaptureTransition(state, const []);

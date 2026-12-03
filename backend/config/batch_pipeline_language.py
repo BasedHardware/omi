@@ -2,6 +2,7 @@
 
 import os
 
+from config import reliability_experiments
 from config.batch_language_recovery import inherited_language
 from config.prerecorded_language import language_class
 from config.refactor_switches import default_on
@@ -38,6 +39,14 @@ def multilingual_profile_routing_enabled() -> bool:
     return default_on(
         'BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED',
         os.getenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true').strip().lower() != 'false',
+    )
+
+
+def language_decision_reuse_enabled() -> bool:
+    """Ship-on kill switch; false probes every unit again and neither reads nor writes conversation decisions."""
+    return default_on(
+        'BATCH_LANGUAGE_DECISION_REUSE_ENABLED',
+        os.getenv('BATCH_LANGUAGE_DECISION_REUSE_ENABLED', 'true').strip().lower() != 'false',
     )
 
 
@@ -106,13 +115,50 @@ def pin_untrusted(user: dict) -> bool:
     )
 
 
-def profile_inherited_language(target: dict, user: dict, inherit: bool) -> str | None:
+def declared_unsupported_language(target: dict, user: dict) -> str | None:
+    """The conversation-or-user declaration when it names a known language batch Parakeet cannot serve, else None.
+
+    The declaration is ``inherited_language`` (conversation first, then the user; 'multi', unknown strings and
+    blanks declare nothing), and "cannot serve" is the same test as ``batch_admission_language``'s
+    ``known_unsupported_language``. Pure: reads only the two documents the caller already loaded."""
+    code = inherited_language(target.get('language'), user.get('language'))
+    return code if code and code not in _parakeet_batch_languages() else None
+
+
+async def unsupported_declaration_kept(target: dict, user: dict, uid: str | None) -> bool:
+    """Experiment declared_unsupported_language_route, decided once per upload for serving and shadow intake.
+
+    True only for a multilingual-profile user (``pin_untrusted``) whose declaration is a known language Parakeet
+    cannot serve, on an admitted account. The rule that distrusts a pin exists because a supported pin is usually
+    the app language; a declared Japanese is not a claim that Parakeet can transcribe the audio, so dropping it
+    only sends the upload to the GPU to be refused there. The experiment is read for these uploads alone, from
+    the process's rule snapshot (no customer-database read); every other upload never reaches the read."""
+    if not pin_untrusted(user) or declared_unsupported_language(target, user) is None:
+        return False
+    await reliability_experiments.warm(uid)
+    return reliability_experiments.enabled(reliability_experiments.DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY, uid)
+
+
+def declared_language(target: dict, user: dict, keep_unsupported: bool = False) -> str:
+    """The conversation-or-user declaration; 'multi' for a multilingual-profile user, whose pin is not evidence.
+
+    ``keep_unsupported`` (``unsupported_declaration_kept``) restores the declaration for such a user: the one
+    that helper decided on (``declared_unsupported_language``), so a conversation language that declares nothing
+    ('multi', 'auto', an unknown code) cannot hide the user's, also with language inheritance switched off."""
+    if pin_untrusted(user):
+        kept = declared_unsupported_language(target, user) if keep_unsupported else None
+        return kept or 'multi'
+    return normalized_stt_language(target.get('language') or user.get('language'))
+
+
+def profile_inherited_language(target: dict, user: dict, inherit: bool, keep_unsupported: bool = False) -> str | None:
     """``inherited_language`` when inheritance is on, except a multilingual-profile user's pin is never inherited.
 
     Serving intake and shadow intake both use this, so the two stages stay in step. It covers every legacy mode
     and an existing ``batch_sync_v1`` owner, which skips admission: such units are classified per unit as
-    ``multi``."""
-    if not inherit or pin_untrusted(user):
+    ``multi``. ``keep_unsupported`` (``unsupported_declaration_kept``) inherits the declaration again, which is
+    then by definition a known language Parakeet cannot serve."""
+    if not inherit or (pin_untrusted(user) and not keep_unsupported):
         return None
     return inherited_language(target.get('language'), user.get('language'))
 

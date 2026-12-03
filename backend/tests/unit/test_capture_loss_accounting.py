@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from utils.observability import capture_loss as metrics
+from utils.other.from_segments_timing import mark_from_segments_persisted
 
 START = datetime(2026, 10, 7, tzinfo=timezone.utc)
 
@@ -94,7 +95,7 @@ def persistence_hook(record, settlements=None, *, historical=False, v3_backfille
     # Execute the production nested hook without importing LLM/DB providers.
     tree = ast.parse((Path(__file__).parents[2] / 'utils/conversations/process_conversation.py').read_text())
     process = next(
-        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'process_conversation'
+        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == '_process_conversation_steps'
     )
     hook = next(
         node for node in process.body if isinstance(node, ast.FunctionDef) and node.name == 'report_persistence'
@@ -104,6 +105,7 @@ def persistence_hook(record, settlements=None, *, historical=False, v3_backfille
         type_ignores=[],
     )
     namespace = {
+        'mark_from_segments_persisted': mark_from_segments_persisted,
         'record_capture_loss': record,
         'persistence_observer': None,
         'derived_effects_disposition_observer': None,

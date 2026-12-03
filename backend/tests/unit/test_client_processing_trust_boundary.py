@@ -161,7 +161,6 @@ _SCAN_FILES: tuple[str, ...] = (
     'utils/task_intelligence/backend_capture.py',
     'utils/task_intelligence/contracts.py',
     # Chat RAG / retrieval (explicit, not a tree walk).
-    'utils/retrieval/rag.py',
     'utils/retrieval/hybrid.py',
     'utils/retrieval/agentic.py',
     'utils/retrieval/chat_scope.py',
@@ -211,14 +210,11 @@ _ALLOWED_SCOPES: FrozenSet[tuple[str, str]] = frozenset(
         ('routers/developer_segments_models.py', 'CreateConversationFromTranscriptRequest'),
         ('routers/developer.py', '_accepted_client_projection'),
         ('routers/developer.py', '_ingest_conversation_from_segments'),
-        # Encrypted continuation custody carries only the display projection;
-        # admission clears it when the underlying transcript is filtered.
+        ('routers/developer.py', '_process_validated_from_segments'),
+        # Admission clears the display projection when the underlying transcript is filtered.
         ('routers/developer_segments.py', 'admit_segments'),
-        ('routers/developer_segments.py', 'common'),
-        ('routers/developer_segments.py', 'continuation'),
-        ('routers/developer_segments.py', 'stage_chunk'),
         ('utils/conversations/process_conversation.py', '<module>'),
-        ('utils/conversations/process_conversation.py', 'process_conversation'),
+        ('utils/conversations/process_conversation.py', '_process_conversation_steps'),
         ('utils/conversations/process_conversation.py', '_attach_client_projection'),
         ('utils/conversations/process_conversation.py', '_store_deferred_conversation'),
         # Model-free backlog persistence: display projection never enters canonical structure.
@@ -287,10 +283,9 @@ PINNED_REFERENCES: FrozenSet[Reference] = frozenset(
         Reference('routers/developer.py', '_bind_projection_to_segments', 'ClientProcessing'),
         Reference('routers/developer.py', '_bind_late_client_projection', 'client_processing'),
         Reference('routers/developer.py', '_ingest_conversation_from_segments', 'client_projection'),
+        Reference('routers/developer.py', '_process_validated_from_segments', 'ClientProcessing'),
+        Reference('routers/developer.py', '_process_validated_from_segments', 'client_projection'),
         Reference('routers/developer_segments.py', 'admit_segments', 'client_processing'),
-        Reference('routers/developer_segments.py', 'common', 'client_processing'),
-        Reference('routers/developer_segments.py', 'continuation', 'client_processing'),
-        Reference('routers/developer_segments.py', 'stage_chunk', 'client_processing'),
         Reference('routers/conversations.py', '<module>', 'ClientProcessing'),
         Reference('models/conversation.py', 'ProcessConversationRequest', 'client_processing'),
         Reference('routers/conversations.py', '_accepted_client_projection', 'ClientProcessing'),
@@ -302,8 +297,8 @@ PINNED_REFERENCES: FrozenSet[Reference] = frozenset(
         Reference('routers/conversations.py', 'process_in_progress_conversation', 'client_processing'),
         Reference('routers/conversations.py', 'process_in_progress_conversation', 'client_projection'),
         Reference('utils/conversations/process_conversation.py', '<module>', 'ClientProcessing'),
-        Reference('utils/conversations/process_conversation.py', 'process_conversation', 'ClientProcessing'),
-        Reference('utils/conversations/process_conversation.py', 'process_conversation', 'client_projection'),
+        Reference('utils/conversations/process_conversation.py', '_process_conversation_steps', 'ClientProcessing'),
+        Reference('utils/conversations/process_conversation.py', '_process_conversation_steps', 'client_projection'),
         Reference('utils/conversations/process_conversation.py', '_store_budget_waiting', 'client_processing'),
         Reference('utils/conversations/process_conversation.py', '_attach_client_projection', 'ClientProcessing'),
         Reference('utils/conversations/process_conversation.py', '_attach_client_projection', 'client_processing'),
@@ -507,13 +502,12 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # field allowlist and feeds a hash, never a client or intelligence view.
         DumpSite('routers/developer.py', '_derived_client_session_id', 'model_dump'),
         DumpSite('routers/developer.py', '_ingest_conversation_from_segments', 'model_dump'),
+        DumpSite('routers/developer.py', '_process_validated_from_segments', 'model_dump'),
         # Blank-session retry identity hashes only fixed recording facts;
         # client_processing and other display projections are excluded. This
         # serialization derives the digest only; it is not persisted or sent
         # to an intelligence consumer.
         DumpSite('routers/developer.py', '_derived_client_session_id', 'model_dump'),
-        # Request serialization goes only to encrypted staging, never intelligence.
-        DumpSite('routers/developer_segments.py', 'stage_chunk', 'model_dump'),
         DumpSite('routers/developer.py', 'update_goal', 'model_dump'),
         # FolderEntity serialization for the Developer API folder response;
         # this path neither reads a Conversation nor feeds intelligence.
@@ -545,13 +539,7 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # CalendarMeetingContext only; derived member context is
         # persisted separately from Conversation.external_data.calendar_meeting_context.
         DumpSite('utils/conversations/process_conversation.py', '_enrich_meeting_context', 'model_dump'),
-        DumpSite('utils/conversations/process_conversation.py', '_emit_derived_effects', 'dict'),
-        DumpSite('utils/conversations/process_conversation.py', 'process_user_emotion', 'dict'),
-        DumpSite(
-            'utils/conversations/process_conversation.py',
-            'process_user_expression_measurement_callback',
-            'dict',
-        ),
+        DumpSite('utils/conversations/process_conversation.py', 'derived_effects_steps', 'dict'),
         DumpSite('routers/conversations.py', 'process_in_progress_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'finalize_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'link_calendar_event', 'model_dump'),
@@ -1015,7 +1003,6 @@ def test_scan_covers_required_plumbing() -> None:
         'utils/apps.py',
         'utils/app_integrations.py',
         'utils/llm/external_integrations.py',
-        'utils/retrieval/rag.py',
         'utils/llm/goals.py',
         'database/goals.py',
         'database/action_items.py',

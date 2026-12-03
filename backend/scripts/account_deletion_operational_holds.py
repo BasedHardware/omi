@@ -37,6 +37,9 @@ from database.account_deletion_operational_holds import (
     PRESERVATION_LEDGER_SHA256,
 )
 
+from database.account_deletion_policy import ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
+
+RECOVERABLE_STATUSES = ('failed', ACCOUNT_DELETION_HOLD_BLOCKED_STATUS)
 BUCKET = 'syncing-local'
 PROJECT = 'based-hardware'
 SERVICE_METADATA_URL = (
@@ -149,18 +152,38 @@ def build_plan(uid: str, blobs, proofs: set[tuple[str, str]]) -> dict:
 
 
 @firestore.transactional
-def register_plan(transaction, client, uid, job_id, token, approval):
+def register_plan(transaction, client, uid, job_id, token, approval, *, request_retry=False):
     assert_destructive_operation_transaction(transaction, client, uid=uid, kind='account_deletion', token=token)
     ref = client.collection('account_deletions').document(uid)
     snapshot = ref.get(transaction=transaction)
     marker = (snapshot.to_dict() or {}) if snapshot.exists else {}
-    if marker.get('wipe_status') != 'failed' or marker.get('wipe_job_id') != job_id:
-        raise ValueError('deletion job changed or is no longer failed')
+    status = marker.get('wipe_status')
+    if status not in RECOVERABLE_STATUSES or marker.get('wipe_job_id') != job_id:
+        raise ValueError('deletion job changed or is no longer failed or hold-blocked')
     manifest, shards = shard_release_approval(uid, approval)
     existing = marker.get('operational_hold_release_approval')
     if existing is not None:
-        if existing not in (approval, manifest):
+        if existing in (approval, manifest):
+            if request_retry and status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
+                transaction.update(ref, {'wipe_hold_retry_requested': True})
+            return
+        if status != ACCOUNT_DELETION_HOLD_BLOCKED_STATUS or marker.get('wipe_hold_had_approval') is not True:
             raise ValueError('existing operational approval must not be overwritten')
+
+        # A fresh reviewed plan may replace the stale generations only for the
+        # same job that parked while carrying an earlier approval. Keep shard
+        # writes and the manifest switch atomic; the worker still checks the
+        # exact generation/metageneration and records each release receipt.
+        shard_collection = ref.collection(OPERATIONAL_HOLD_RELEASE_PLAN_SHARDS)
+        for prefix, shard in shards.items():
+            transaction.set(shard_collection.document(prefix), shard)
+        transaction.update(
+            ref,
+            {
+                'operational_hold_release_approval': manifest,
+                'wipe_hold_retry_requested': True,
+            },
+        )
         return
     shard_collection = ref.collection(OPERATIONAL_HOLD_RELEASE_PLAN_SHARDS)
     # Publish the manifest and every populated prefix atomically.
@@ -171,12 +194,13 @@ def register_plan(transaction, client, uid, job_id, token, approval):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    selector = parser.add_mutually_exclusive_group(required=True)
+    selector.add_argument(
         '--single-failed-job',
         action='store_true',
-        required=True,
         help='refuse unless exactly one failed deletion exists',
     )
+    selector.add_argument('--job-id', help='opaque job ID of a failed or hold-blocked deletion')
     parser.add_argument('--preservation-audit-dir', type=Path, required=True)
     parser.add_argument('--plan-output', type=Path)
     parser.add_argument('--approved-plan', type=Path)
@@ -198,17 +222,25 @@ def main() -> None:
         credentials, _ = default_credentials(scopes=['https://www.googleapis.com/auth/cloud-platform'])
         handler_url = verified_handler_url(AuthorizedSession(credentials), args.handler_url)
     client = firestore.Client(project=PROJECT)
+    job_filter = (
+        FieldFilter('wipe_job_id', '==', args.job_id)
+        if args.job_id is not None
+        else FieldFilter('wipe_status', '==', 'failed')
+    )
     docs = list(
         client.collection('account_deletions')
-        .where(filter=FieldFilter('wipe_status', '==', 'failed'))
+        .where(filter=job_filter)
         .select(['wipe_status', 'wipe_job_id'])
         .limit(2)
         .stream()
     )
     if len(docs) != 1:
-        raise ValueError('expected exactly one failed deletion; no account selected')
+        raise ValueError('expected exactly one matching deletion; no account selected')
     uid = docs[0].id
-    job_id = (docs[0].to_dict() or {}).get('wipe_job_id')
+    marker = docs[0].to_dict() or {}
+    if marker.get('wipe_status') not in RECOVERABLE_STATUSES:
+        raise ValueError('matching deletion is not failed or hold-blocked')
+    job_id = marker.get('wipe_job_id')
     if not isinstance(job_id, str) or not job_id:
         raise ValueError('existing opaque deletion job is missing')
     assert_account_deletion_permitted(uid, firestore_client=client)
@@ -237,7 +269,7 @@ def main() -> None:
         raise ValueError('reviewed plan differs from fresh owner-generation metadata')
     approval = {'issuer': 'reviewed_operator', 'approval_ref': args.approval_ref, 'plan': plan, 'plan_sha256': digest}
     with destructive_operation_gate(uid, kind='account_deletion', firestore_client=client) as token:
-        register_plan(client.transaction(), client, uid, job_id, token, approval)
+        register_plan(client.transaction(), client, uid, job_id, token, approval, request_retry=args.enqueue)
     print(json.dumps({'registered': True, 'at': datetime.now(timezone.utc).isoformat()}), flush=True)
     if handler_url is not None:
         os.environ.update(

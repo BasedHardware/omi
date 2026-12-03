@@ -122,7 +122,7 @@ class ProjectionOutbox:
                 async with asyncio.timeout(ATTEMPT_SECONDS):
                     outcome = await run_blocking(sync_executor, self._assign_or_project, key, token)
                     if outcome == 'followup':
-                        outcome = await self.followups.run(key.segment_id, track_backoff=False)
+                        outcome = await self.followups.run(key.segment_id, track_backoff=False, source='outbox')
         except ProjectionPredecessorPending:
             outcome = 'predecessor'
         except (ProjectionBlocked, BatchPrivacyBlocked):

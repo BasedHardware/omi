@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import math
+import os
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -13,7 +14,8 @@ from database.app_review_config import should_hide_subscription_ui
 from models.users import Subscription
 from models.storefront import StorefrontResponse, StorefrontUsage
 from utils.other import endpoints as auth
-from utils import storefront_flags, subscription as subscription_utils
+from utils import local_currency, storefront_flags, subscription as subscription_utils
+from utils.billing_currency import subscription_currency
 from utils.observability.fallback import record_fallback
 from utils.storefront import build_single_plan_storefront, build_storefront, load_ladder
 from utils.storefront_copy import present_usage
@@ -41,6 +43,31 @@ def _retrieve_price(price_id: str) -> dict[str, Any]:
     except Exception:
         _degraded('storefront_price', 'hidden_price')
         raise
+
+
+def _subscription_billing_currency(subscription: Subscription) -> str | None:
+    """The Stripe subscription's currency once its Price carries any non-USD option.
+
+    Independent of the switch and the table, so a rollback cannot show a subscriber the base
+    price. A subscription's currency never changes, so it is cached.
+    """
+    subscription_id = subscription.stripe_subscription_id
+    price_id = subscription.current_price_id
+    if not subscription_id or not subscription_id.startswith('sub_') or not price_id:
+        return None
+    try:
+        if not local_currency.foreign_options(local_currency.cached_price_with_options(price_id)):
+            return None
+        key = f'stripe_subscription_currency:{subscription_id}'
+        cached = redis_db.get_generic_cache(key)
+        if isinstance(cached, str) and cached:
+            return cached
+        currency = subscription_currency(stripe.Subscription.retrieve(subscription_id).to_dict())
+        redis_db.set_generic_cache(key, currency, ttl=3600 * 24 * 30)
+        return currency
+    except Exception:
+        _degraded('storefront_currency', 'hidden_price')
+        return local_currency.UNKNOWN_CURRENCY
 
 
 def _usage(uid: str, subscription: Subscription, locale: str | None = None) -> StorefrontUsage:
@@ -101,6 +128,7 @@ def get_storefront(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid_no_byok_validation, 'storefront:plans')),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
     x_app_version: Optional[str] = Header(None, alias='X-App-Version'),
+    x_storefront_region: Optional[str] = Header(None, alias=local_currency.REGION_HEADER),
 ):
     if not storefront_flags.enabled():
         raise HTTPException(status_code=404, detail='Storefront is not enabled')
@@ -114,8 +142,39 @@ def get_storefront(
     # gets a single-tier Omi Pro sheet on every platform (the ladder sheet has
     # no Omi Pro card). NEW_BUYER_SINGLE_PLAN_ENABLED=false restores the ladder.
     usage = _usage(uid, subscription, locale)
-    if subscription_utils.new_buyer_single_plan_applies(subscription.plan):
-        return build_single_plan_storefront(
+    single_plan = subscription_utils.new_buyer_single_plan_applies(subscription.plan)
+    # A buyer with no paid plan sees the price in their approved local currency; anything
+    # else keeps today's USD sheet (utils.local_currency). Default off.
+    if subscription.plan.value == 'basic' and single_plan:
+        price_ids = [
+            price_id
+            for price_id in (
+                os.getenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID'),
+                os.getenv('STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID'),
+            )
+            if price_id
+        ]
+        try:
+            offer = local_currency.new_buyer_offer(
+                x_app_platform, x_storefront_region, lambda: users_db.get_stripe_customer_id(uid), price_ids
+            )
+        except Exception:
+            _degraded('storefront_currency', 'base_currency')
+            offer = local_currency.BuyerOffer()
+        if offer.currency and offer.rows:
+            localized = build_single_plan_storefront(
+                catalog_revision=catalog.CATALOG_REVISION,
+                subscription=subscription,
+                usage=usage,
+                retrieve_price=lambda price_id: (offer.rows or {})[price_id],
+                trigger=trigger,
+                locale=locale,
+                local_offer=offer,
+            )
+            if localized is not None:
+                return localized
+    if single_plan:
+        return build_single_plan_storefront(  # type: ignore[return-value]  # None only with a local currency
             catalog_revision=catalog.CATALOG_REVISION,
             subscription=subscription,
             usage=usage,
@@ -158,6 +217,7 @@ def get_storefront(
             )
         except Exception:
             _degraded('storefront_daily_cap', 'unavailable_usage')
+    billed_currency = _subscription_billing_currency(subscription)
     return build_storefront(
         catalog_revision=catalog.CATALOG_REVISION,
         ladder=load_ladder(),
@@ -170,4 +230,5 @@ def get_storefront(
         source=source,
         trigger=trigger,
         locale=locale,
+        **({'subscription_currency': billed_currency} if billed_currency else {}),
     )

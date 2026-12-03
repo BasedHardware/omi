@@ -32,7 +32,7 @@ from google.cloud.firestore_v1 import FieldFilter, transactional
 from pydantic import ValidationError
 
 import database.memories as memories_db
-from database import memory_source_index
+from database import memory_source_index, rpc_deadline
 import database.vector_db as vector_db
 from utils.mcp_memory_reads import collect_filtered_mcp_memories
 from utils.memory.index_window import (
@@ -82,11 +82,13 @@ from models.product_memory import (
     RESTRICTED_SENSITIVITY_LABELS,
     SourceState,
 )
+from utils.executors import cleanup_executor, submit_with_context
 from utils.log_sanitizer import sanitize, sanitize_validation_error
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import (
     ListReadBudget,
     ListReadBudgetExhausted,
+    budgeted_document_get,
     budgeted_get_all,
     canonical_scan_window_size,
     indexed_list_reads_enabled,
@@ -97,6 +99,10 @@ from utils.memory.canonical_memory_adapter import (
     CanonicalBatchMutationLimitError,
     CanonicalMemoryNotFoundError,
     CanonicalScanCursor,
+    CanonicalVisibilityRetryError,
+    CanonicalVisibilityTimeout,
+    visibility_mutation_budget,
+    visibility_write_deadline,
     canonical_memory_lineage_ids,
     delete_default_canonical_memories,
     delete_all_canonical_memories,
@@ -323,6 +329,14 @@ def _legacy_memorydb(value: MemoryDB | Dict[str, Any]) -> MemoryDB:
     payload = memory_api_payload(value, MemoryApiExposure.LEGACY)
     memory = MemoryDB.model_validate(payload)
     return memory.model_copy(update={"memory_tier": None})
+
+
+def visibility_retry_http_exception(error: CanonicalVisibilityRetryError) -> HTTPException:
+    return HTTPException(
+        status_code=503 if isinstance(error, CanonicalVisibilityTimeout) else 409,
+        detail="Memory visibility update temporarily unavailable",
+        headers={"Retry-After": "1"},
+    )
 
 
 def fetch_memory_dict(uid: str, memory_id: str, *, db_client: Any) -> MemoryPayload:
@@ -1237,9 +1251,16 @@ class HistoricalMemoryAdapter:
         )
         return slots, exhausted
 
-    def get(self, uid: str, memory_id: str) -> Optional[HistoricalMemoryRecord]:
+    def get(
+        self, uid: str, memory_id: str, *, budget: Optional[ListReadBudget] = None
+    ) -> Optional[HistoricalMemoryRecord]:
         try:
-            raw = memories_db.get_memory(uid, memory_id, **self._firestore_kwargs())
+            kwargs = self._firestore_kwargs()
+            if budget is not None:
+                kwargs['budget'] = budget
+            raw = memories_db.get_memory(uid, memory_id, **kwargs)
+        except ListReadBudgetExhausted:
+            raise
         except Exception as exc:
             raise MemoryBackingStoreUnavailable("Historical memory unavailable", stream="historical") from exc
         if not raw:
@@ -2027,20 +2048,31 @@ class MemoryService:
             return status
         raise HTTPException(status_code=503, detail="Canonical memory unavailable")
 
-    def _canonical_status(self, uid: str, memory_id: str) -> Optional[MemoryItemStatus]:
+    def _canonical_status(
+        self, uid: str, memory_id: str, *, budget: Optional[ListReadBudget] = None, canonical_absent: bool = False
+    ) -> Optional[MemoryItemStatus]:
         """Read one canonical status to suppress historical identity collisions.
 
         A present item with a valid status is authority: do not read the override.
         A present but unparseable item or override is 503 (historical is never
         admitted). Both docs absent admits the historical row.
+
+        ``canonical_absent`` says the caller already observed the item document
+        absent under the same request budget, so this call skips the duplicate
+        read and resolves the receipt/override frontier directly.
         """
         client = self.db_client if self.db_client is not None else default_db_client
         try:
-            snapshot = client.document(f"{MemoryCollections(uid=uid).memory_items}/{memory_id}").get()
-            if getattr(snapshot, "exists", False) is True:
-                return self._present_item_status(snapshot)
+            if not canonical_absent:
+                snapshot = budgeted_document_get(
+                    client.document(f"{MemoryCollections(uid=uid).memory_items}/{memory_id}"), budget
+                )
+                if getattr(snapshot, "exists", False) is True:
+                    return self._present_item_status(snapshot)
             receipt_id = privacy_deletion_receipt_id(uid, memory_id)
-            receipt = client.document(f"{MemoryCollections(uid=uid).memory_deletion_receipts}/{receipt_id}").get()
+            receipt = budgeted_document_get(
+                client.document(f"{MemoryCollections(uid=uid).memory_deletion_receipts}/{receipt_id}"), budget
+            )
             if getattr(receipt, "exists", False) is True:
                 receipt_payload = receipt.to_dict()
                 if (
@@ -2050,11 +2082,15 @@ class MemoryService:
                     and receipt_payload.get("receipt_id") == receipt_id
                 ):
                     return MemoryItemStatus.tombstoned
-            override = client.document(f"{MemoryCollections(uid=uid).memory_historical_overrides}/{memory_id}").get()
+            override = budgeted_document_get(
+                client.document(f"{MemoryCollections(uid=uid).memory_historical_overrides}/{memory_id}"), budget
+            )
             if getattr(override, "exists", False) is True:
                 return self._present_override_status(override)
             return None
         except HTTPException:
+            raise
+        except ListReadBudgetExhausted:
             raise
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Canonical memory unavailable") from exc
@@ -3459,11 +3495,18 @@ class MemoryService:
         memory_id: str,
         *,
         device_scope_request: Optional[DeviceScopeRequest] = None,
+        budget: Optional[ListReadBudget] = None,
+        canonical_absent: bool = False,
     ) -> MemoryDB:
-        try:
-            item = read_canonical_memory_item(uid, memory_id, db_client=self.db_client)
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail="Canonical memory unavailable") from exc
+        budget_kwargs: Dict[str, Any] = {"budget": budget} if budget is not None else {}
+        item = None
+        if not canonical_absent:
+            try:
+                item = read_canonical_memory_item(uid, memory_id, db_client=self.db_client, **budget_kwargs)
+            except ListReadBudgetExhausted:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail="Canonical memory unavailable") from exc
         if item is not None:
             if (
                 device_scope_request is not None
@@ -3475,10 +3518,10 @@ class MemoryService:
             if memory.is_locked:
                 raise HTTPException(status_code=402, detail="A paid plan is required to access this memory.")
             return memory
-        status = self._canonical_status(uid, memory_id)
+        status = self._canonical_status(uid, memory_id, canonical_absent=canonical_absent, **budget_kwargs)
         if status is not None:
             raise HTTPException(status_code=404, detail="Memory not found")
-        record = self.history.get(uid, memory_id)
+        record = self.history.get(uid, memory_id, **budget_kwargs)
         if record is None:
             raise HTTPException(status_code=404, detail="Memory not found")
         if record.memory.is_locked:
@@ -4172,12 +4215,26 @@ class MemoryService:
         self._invalidate_prompt_cache(uid)
         return memory_item_to_memorydb(updated)
 
+    def _cleanup_visibility_history(self, uid: str, memory_id: str) -> None:
+        remaining = rpc_deadline.remaining()
+        if remaining is not None and remaining <= 0:
+            logger.warning("visibility_historical_cleanup_deadline_expired")
+            return
+        HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client)
+
     def update_visibility(self, uid: str, memory_id: str, visibility: str) -> None:
         self.ensure_canonical_mutation_ready(uid)
-        materialized = self._ensure_canonical_target(uid, memory_id)
-        self._canonical.update_visibility(uid, memory_id, visibility)
-        if materialized:
-            HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client)
+        with visibility_mutation_budget(self.db_client) as deadline:
+            with rpc_deadline.rpc_deadline(visibility_write_deadline(deadline)):
+                materialized = self._ensure_canonical_target(uid, memory_id)
+            self._canonical.update_visibility(uid, memory_id, visibility)
+            if materialized:
+                # The durable override already suppresses the old row. Best-effort physical
+                # cleanup inherits the deadline but cannot delay or fail the committed request.
+                try:
+                    submit_with_context(cleanup_executor, self._cleanup_visibility_history, uid, memory_id)
+                except RuntimeError as exc:
+                    logger.warning("visibility_historical_cleanup_not_queued error_type=%s", type(exc).__name__)
         self._invalidate_prompt_cache(uid)
 
     def review(self, uid: str, memory_id: str, value: bool) -> None:

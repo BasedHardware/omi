@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 from utils.conversations.v3 import planner, policy
+from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 
 NOW = datetime(2026, 11, 19, tzinfo=timezone.utc)
 
@@ -120,14 +121,18 @@ def test_legacy_cut_takes_precedence_and_keeps_current_topic_grouping():
 def test_only_native_tail_gets_full_notes_and_its_actual_input_binding():
     lines = [line('first', 0, 5), line('recording', 7, 15)]
     source = recording('recording', 7, 15)
+    stamp = {'at': NOW + timedelta(seconds=16), 'path': FINALIZATION_JOB_PATH}
+    source[FINISH_STAMP_FIELD] = stamp
     recordings = {'first': recording('first', 0, 5), 'recording': source}
     first_window, manual_window = planner.windows([group(lines)], [[entry(1), entry(2)]])
     first = planner.build('owner', first_window, recordings)
     manual = planner.build('owner', manual_window, recordings)
     assert first['home_hidden'] and not policy.full_notes(first)
+    assert FINISH_STAMP_FIELD not in first
     assert not manual['home_hidden'] and policy.full_notes(manual)
     assert manual[policy.NATIVE_MANUAL_BINDING] == policy.native_manual_binding(source)
     assert manual[policy.NATIVE_MANUAL_BINDING] is not None
+    assert manual[FINISH_STAMP_FIELD] == {**stamp, 'recording_id': 'recording'}
 
     unchanged = planner.build('owner', manual_window, recordings, manual)
     assert unchanged['sync_content_revision'] == manual['sync_content_revision']
@@ -182,5 +187,23 @@ def test_committed_native_notes_keep_only_the_written_window_visible_without_man
     different_source = planner.build('owner', {**fallback, 'lines': [line('other', 7, 15)]}, recordings, retained)
     assert different_source['home_hidden'] and different_source[policy.NATIVE_MANUAL_NOTES_VISIBILITY] is None
 
-    media = planner.build('owner', {**fallback, 'kind': 'media'}, recordings, retained)
-    assert media['home_hidden']
+    # Reclassification preserves the original Finish row. A media split still needs its own proof.
+    media_window = {**fallback, 'kind': 'media'}
+    media = planner.build('owner', media_window, recordings, retained)
+    assert media['home_hidden'] is False and media['home_hidden_reason'] == 'media'
+    assert media[policy.NATIVE_MANUAL_NOTES_VISIBILITY] == receipt
+    assert planner.build('owner', media_window, recordings)['home_hidden'] is True
+
+
+def test_manual_finish_publishes_title_without_calling_the_outline_a_summary():
+    recordings = {'recording': recording('recording', 0, 30)}
+    (window,) = planner.windows([group([line('recording', 0, 30)])], [[entry(1)]])
+    row = planner.build('owner', window, recordings)
+    assert row['structured']['title'] == 'Test'
+    assert row['structured']['overview'] == ''
+    preview = {**row, 'structured': {**row['structured'], 'overview': 'Old outline topic'}}
+    assert planner.build('owner', window, recordings, preview)['structured']['overview'] == ''
+    preview['summary_covers_through'] = row['finished_at'] - timedelta(seconds=1)
+    assert planner.build('owner', window, recordings, preview)['structured']['overview'] == ''
+    row.update(v3_notes_written=True, structured={**row['structured'], 'overview': 'Actual notes'})
+    assert planner.build('owner', window, recordings, row)['structured']['overview'] == 'Actual notes'
