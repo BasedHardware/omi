@@ -68,8 +68,9 @@ jobs:
 
       - name: Resolve hermetic backend scope
         id: scope
-        uses: ./.github/actions/backend-hermetic-scope
+        uses: ./.github/actions/detect-changes
         with:
+          backend_hermetic: 'true'
           nightly_main_sha: ${{ inputs.nightly_main_sha }}
 
   hermetic-e2e:
@@ -95,8 +96,9 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/backend-hermetic-scope
+        uses: ./.github/actions/detect-changes
         with:
+          backend_hermetic: 'true'
           nightly_main_sha: ${{ inputs.nightly_main_sha }}
       - name: Set up Python
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true') }}
@@ -159,8 +161,9 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/backend-hermetic-scope
+        uses: ./.github/actions/detect-changes
         with:
+          backend_hermetic: 'true'
           nightly_main_sha: ${{ inputs.nightly_main_sha }}
       - name: Set up Python
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
@@ -268,8 +271,9 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/backend-hermetic-scope
+        uses: ./.github/actions/detect-changes
         with:
+          backend_hermetic: 'true'
           nightly_main_sha: ${{ inputs.nightly_main_sha }}
       - name: Set up Python
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
@@ -395,8 +399,9 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/backend-hermetic-scope
+        uses: ./.github/actions/detect-changes
         with:
+          backend_hermetic: 'true'
           nightly_main_sha: ${{ inputs.nightly_main_sha }}
 
       - name: Decide whether scenarios apply

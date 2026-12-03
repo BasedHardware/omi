@@ -125,7 +125,9 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 self.assertEqual(job["if"], "github.event_name == 'merge_group'")
                 self.assertNotIn("needs", job)
                 checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
-                scope = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/mobile-merge-group-scope")
+                scope = next(i for i, step in enumerate(job["steps"]) if step.get("id") == "merge_group_scope")
+                self.assertEqual(job["steps"][scope]["uses"], "./.github/actions/detect-changes")
+                self.assertIn("selector", job["steps"][scope]["with"])
                 self.assertEqual(scope, checkout + 1)
                 self.assertIs(job["steps"][scope].get("continue-on-error"), True)
                 self.assertTrue(all("selected != 'false'" in str(step.get("if", "")) for step in job["steps"][scope + 1:] if "selected" in str(step.get("if", ""))))
@@ -141,7 +143,9 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertIn('if [[ "$selected" != true && "$selected" != false ]]', gate_source)
         self.assertIn('if [[ "$result" != success ]]', gate_source)
 
-        scope_action = yaml.safe_load((REPO_ROOT / ".github/actions/mobile-merge-group-scope/action.yml").read_text(encoding="utf-8"))
+        scope_action = yaml.safe_load(
+            (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+        )
         selection = next(step for step in scope_action["runs"]["steps"] if step.get("id") == "selection")
         self.assertIn('echo "Merge-group CI tier is unknown', selection["run"])
         self.assertIn('echo "selected=$selected"', selection["run"])
@@ -199,9 +203,6 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             )
             self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "true")
 
-            scope_action = yaml.safe_load(
-                (REPO_ROOT / ".github/actions/mobile-merge-group-scope/action.yml").read_text(encoding="utf-8")
-            )
             detect_action = yaml.safe_load(
                 (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
             )
@@ -212,7 +213,7 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             )
             selection = next(
                 step["run"]
-                for step in scope_action["runs"]["steps"]
+                for step in detect_action["runs"]["steps"]
                 if step.get("id") == "selection"
             )
             output = temp / "github-output"

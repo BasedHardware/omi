@@ -107,7 +107,7 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
     ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "40",
+    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "50",
     ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
