@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -8,6 +10,8 @@ import 'package:omi/utils/wal_file_manager.dart';
 import '../../support/capture/capture_replay_world.dart';
 
 class _Input implements MicrophoneInput {
+  _Input({this.onStart});
+  final Future<void> Function()? onStart;
   late void Function(WalFrame) emit;
   bool stopped = false;
 
@@ -15,6 +19,7 @@ class _Input implements MicrophoneInput {
   Future<void> start(void Function(WalFrame) consume, void Function() interrupted,
       {required bool Function() admits}) async {
     emit = consume;
+    await onStart?.call();
   }
 
   void frame(int sample) => emit(WalFrame(
@@ -101,6 +106,32 @@ void main() {
     final rows = await WalFileManager.loadIndexedWals();
     expect(rows.map((w) => w.recordingSessionId).toSet(), {recording});
     expect(rows.fold<int>(0, (n, w) => n + w.totalFrames), 2);
+  });
+
+  test('a call that begins and ends during recorder open still cancels the original Start', () async {
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final input = _Input(onStart: () async {
+      entered.complete();
+      await release.future;
+    });
+    final directory = await Directory.systemTemp.createTemp('mic-call-');
+    final world =
+        await CaptureReplayWorld.boot(tempDir: directory, initialPrefs: {'uid': 'owner'}, microphoneInput: () => input);
+    addTearDown(() async {
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+    final start = world.controller.startPhoneMic();
+    await entered.future;
+    world.omiCall.value = PhoneCallState.ringing;
+    world.omiCall.value = PhoneCallState.ended;
+    release.complete();
+    await expectLater(start, throwsStateError);
+    await world.controller.pendingSourceSwitch;
+    expect(input.stopped, isTrue);
+    expect(world.controller.liveCaptureSource, isNull);
+    expect(world.sockets, isEmpty);
   });
 
   test('the persisted operator kill refuses an offline Start before opening the input', () async {
