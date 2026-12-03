@@ -891,6 +891,7 @@ def test_verified_go_hold_settles_or_parks_without_callback(outbox, monkeypatch,
         assert result.outcome is Outcome.DEFERRED
         assert reprocess.ownership_parked(latest)
         assert latest['task_token'] == token and latest['owner'] is None
+        assert latest.get('claim_attempts') == original.get('claim_attempts')
     elif source_state == 'leased':
         assert result.outcome is Outcome.BUSY
         assert latest['owner'] == 'worker' and latest['lease_until'] == due + 60
@@ -959,6 +960,7 @@ def test_completed_go_summary_settles_under_claim_fence(outbox, monkeypatch, sou
         assert latest['uid'] is None and latest['conversation_id'] is None
         assert latest['dispatch'] is None
         assert latest['task_token'] == original['task_token']
+        assert latest['claim_attempts'] == 1
         assert released_fields.keys().isdisjoint(latest)
 
 

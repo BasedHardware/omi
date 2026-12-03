@@ -508,7 +508,7 @@ class FirestoreEnrichmentOutbox:
                     return row, (Outcome.STALE, None)
                 if status == 'deferred':
                     return row, (Outcome.DEFERRED, row)
-            row['claim_attempts'] = int(row.get('claim_attempts') or 0) + 1
+            attempt = int(row.get('claim_attempts') or 0) + 1
             source = source_snapshot.to_dict() if source_snapshot is not None else None
             if (
                 source
@@ -528,6 +528,7 @@ class FirestoreEnrichmentOutbox:
                 # Resolve ordinary held debt while the verified source and wake
                 # are still enrolled in the same transaction.
                 if not completed_revision(source):
+                    # Parking leaves the wake enrolled without acquiring a lease.
                     return outbox.park_for_ownership(row, now), (Outcome.DEFERRED, None)
                 if (
                     source.get('discarded') is True
@@ -550,7 +551,7 @@ class FirestoreEnrichmentOutbox:
                 ):
                     # The live, current-revision fanout and notes receipts
                     # settle this wake in the same transaction as its claim.
-                    row['owner'] = owner
+                    row.update(owner=owner, claim_attempts=attempt)
                     receipt = _summary_receipt(row)
                     # The parked wake has no scheduling state once its receipt
                     # is detached. This transaction updates the document in place.
@@ -589,7 +590,7 @@ class FirestoreEnrichmentOutbox:
                         stamps.clear()
                         return old, StagedGoAdmission(row['uid'], row['conversation_id'], pin)
                     held_go_pin = pin
-            row.update(lease_until=now + lease_seconds, owner=owner)
+            row.update(lease_until=now + lease_seconds, owner=owner, claim_attempts=attempt)
             return row, (None, row)
 
         if direct_claim:
