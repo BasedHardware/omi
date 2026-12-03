@@ -154,12 +154,7 @@ def finish_email_proof(keys: RecoveryKeys, challenge: str, uid: str, email_diges
         subscription_id = proof['subscription_id']
         owner_ref = client.collection(OWNER_COLLECTION).document(keys.digest('stripe_subscription', subscription_id))
         owner = _data(owner_ref, transaction)
-        subscription = (
-            _data(user_ref, transaction, fields=['subscription.stripe_subscription_id', 'subscription.provider']).get(
-                'subscription'
-            )
-            or {}
-        )
+        subscription = _data(user_ref, transaction, fields=['subscription']).get('subscription') or {}
         if (
             owner.get('uid') != uid
             or owner.get('revision') != proof['owner_revision']
