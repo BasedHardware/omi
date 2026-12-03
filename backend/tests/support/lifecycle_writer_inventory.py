@@ -10,6 +10,31 @@ FIELD_SITES = {
     'utils/conversations/v3/end_answer.py': [
         ('ended_conversation', 'status', 'ConversationStatus.processing', ('status',)),
     ],
+    # The unstored Home row for audio that is not a conversation yet (flag pending_audio_card). It is
+    # answered in the HTTP response only. Nothing is stored.
+    'utils/conversations/v3/pending_audio.py': [
+        (
+            'row',
+            'status',
+            "'processing'",
+            (
+                'audio_files',
+                'created_at',
+                'discarded',
+                'finished_at',
+                'id',
+                'source',
+                'started_at',
+                'status',
+                'structured',
+                'summary_retryable',
+                'tile_state',
+                'title_locked',
+                'transcript_segments',
+                'v3_derived',
+            ),
+        ),
+    ],
     # A per-frame verdict (text or empty) in an upload's status result (flag batch_frame_outcomes). Not a
     # lifecycle state: the key is a range's own label.
     'utils/batch_pipeline/frame_outcomes.py': [

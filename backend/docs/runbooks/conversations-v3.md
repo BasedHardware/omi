@@ -255,6 +255,11 @@ conversation under either word minimum listed on Home. The row keeps its reason 
 `uncertain_background_below_word_minimum`), gets the same notes as when it was hidden and owes no
 conversation-created delivery. Media and recognized background stay hidden. To roll back, set the five
 prod overlay entries to `off`; deleting them leaves the value on the service.
+Flag-store rule `pending_audio_card` (per account, default off): while the owner has audio on the server
+that is not a conversation yet, the first default Home page of the phone app starts with one unstored
+`processing` / `transcribing` row, and `GET /v1/conversations/{id}` answers it for its id. Design, limits
+and rollout: `backend/docs/listen_pusher_pipeline/changes/2026-12-02-home-pending-audio-card.md`.
+Rollback: deactivate the rule.
 A mobile capture is audio-only when the user finishes it: the transcript is produced by the
 batch pipeline afterwards. The finalization worker closes such a recording through
 `complete_server_batch_capture`, which stores `v3_manual_end_requested` for a `client_finalize` job.
