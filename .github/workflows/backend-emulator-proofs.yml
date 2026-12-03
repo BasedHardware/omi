@@ -322,7 +322,8 @@ jobs:
   emulator-proofs:
     name: Backend emulator proofs
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The serial proofs can reach 25 minutes before the final verdict and teardown.
+    timeout-minutes: 35
 
     steps:
       - name: Checkout code
