@@ -30,11 +30,12 @@ void main() {
       startMicrophoneForeground: () async => events.add('microphone'),
       stopForeground: () async => events.add('stop'),
     );
-    await owner.setForegroundRequired(true);
+    await owner.setHomeForegroundRequired(true);
     await owner.setForegroundRequired(true, microphone: true);
     await owner.setForegroundRequired(true, microphone: true);
+    await owner.setForegroundRequired(false);
     await owner.close();
-    expect(events, ['location', 'stop', 'microphone', 'stop']);
+    expect(events, ['location', 'stop', 'microphone', 'stop', 'location', 'stop']);
   });
   test('reusing the published socket does not close its live transport', () async {
     final owner = _owner();

@@ -721,6 +721,10 @@ class CaptureController extends ChangeNotifier
     });
   }
 
+  Future<void> setHomeForegroundRequired(bool required) async {
+    await _sessionOwner?.setHomeForegroundRequired(required);
+  }
+
   Future<void> _setCaptureForegroundRequired(bool required) async {
     final owner = _sessionOwner;
     if (owner == null) return;

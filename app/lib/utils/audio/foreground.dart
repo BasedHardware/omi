@@ -188,31 +188,19 @@ class ForegroundUtil {
     }
   }
 
-  static bool _microphoneHold = false;
-  static Future<void> releaseHomeHold() async {
-    if (!_microphoneHold) await stopForegroundTask();
-  }
-
   static Future<void> startMicrophoneTask() async {
     if (!Platform.isAndroid) return;
-    _microphoneHold = true;
-    try {
-      // Home may have started a location-only hold before capture acquired the microphone.
-      if (await FlutterForegroundTask.isRunningService) {
-        final stopped = await FlutterForegroundTask.stopService();
-        if (stopped is ServiceRequestFailure) throw StateError(stopped.error.toString());
-      }
-      await initializeForegroundService();
-      final result = await startForegroundTask(microphone: true);
-      if (result is ServiceRequestFailure) throw StateError(result.error.toString());
-    } catch (_) {
-      _microphoneHold = false;
-      rethrow;
+    // A pre-existing OS service can survive the engine that started it.
+    if (await FlutterForegroundTask.isRunningService) {
+      final stopped = await FlutterForegroundTask.stopService();
+      if (stopped is ServiceRequestFailure) throw StateError(stopped.error.toString());
     }
+    await initializeForegroundService();
+    final result = await startForegroundTask(microphone: true);
+    if (result is ServiceRequestFailure) throw StateError(result.error.toString());
   }
 
   static Future<ServiceRequestResult> startForegroundTask({bool microphone = false}) async {
-    if (_microphoneHold && !microphone) return const ServiceRequestSuccess();
     if (_isStarting) {
       Logger.debug('ForegroundTask already starting, skipping');
       if (microphone) throw StateError('Foreground service start already pending');
@@ -253,7 +241,6 @@ class ForegroundUtil {
   }
 
   static Future<void> stopForegroundTask() async {
-    _microphoneHold = false;
     Logger.debug('stopForegroundTask');
 
     try {

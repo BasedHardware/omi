@@ -200,6 +200,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver, TickerProviderStateMixin {
+  CaptureProvider? _foregroundCapture;
   ForegroundUtil foregroundUtil = ForegroundUtil();
 
   final _upgrader = MyUpgrader(debugLogging: false, debugDisplayOnce: false);
@@ -516,14 +517,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       // is captured directly at recording start and first transcript instead.
       if (Platform.isAndroid) {
         final permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
-          await ForegroundUtil.initializeForegroundService();
-          await ForegroundUtil.startForegroundTask();
+        if (mounted && (permission == LocationPermission.always || permission == LocationPermission.whileInUse)) {
+          _foregroundCapture = context.read<CaptureProvider>();
+          await _foregroundCapture!.setHomeForegroundRequired(true);
         }
       } else if (Platform.isIOS) {
         // Stop a headless foreground-task engine persisted by an older build.
         // Native BLE/audio background modes continue to own active capture.
-        await ForegroundUtil.releaseHomeHold();
+        await ForegroundUtil.stopForegroundTask();
       }
       if (mounted) {
         final owner = SharedPreferencesUtil().uid;
@@ -1287,9 +1288,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     _freemiumHandler.dispose();
     // Remove foreground task callback to prevent memory leak
     FlutterForegroundTask.removeTaskDataCallback(_onReceiveTaskData);
-    if (Platform.isAndroid) {
-      ForegroundUtil.releaseHomeHold();
-    }
+    unawaited(_foregroundCapture?.setHomeForegroundRequired(false));
     super.dispose();
   }
 }

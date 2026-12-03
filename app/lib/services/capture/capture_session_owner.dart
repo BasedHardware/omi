@@ -51,7 +51,9 @@ class CaptureSessionOwner implements CaptureRecoveryRequests {
   String _identity = '';
   int _connectEpoch = 0;
   bool _closed = false;
-  bool _desiredForeground = false;
+  bool _captureHold = false;
+  bool _homeHold = false;
+  bool get _desiredForeground => _captureHold || _homeHold;
   bool _foregroundRunning = false;
   Future<void>? _foregroundOp;
   Future<void>? _recoveryJoin;
@@ -157,7 +159,13 @@ class CaptureSessionOwner implements CaptureRecoveryRequests {
       return required ? Future<void>.value() : _runForeground();
     }
     _desiredMicrophone = required && microphone;
-    _desiredForeground = required;
+    _captureHold = required;
+    return _runForeground();
+  }
+
+  Future<void> setHomeForegroundRequired(bool required) {
+    if (_closed) return Future.value();
+    _homeHold = required;
     return _runForeground();
   }
 
@@ -264,7 +272,8 @@ class CaptureSessionOwner implements CaptureRecoveryRequests {
   Future<void> close() {
     if (_closed) return _closeFinished ?? Future<void>.value();
     _closed = true;
-    _desiredForeground = false;
+    _captureHold = false;
+    _homeHold = false;
     _generation++;
     _connectEpoch++;
     return _closeFinished ??= _drainClose();
