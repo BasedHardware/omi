@@ -186,15 +186,14 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | subscriptionCancelConfirmed | Subscription Cancel Confirmed | reason, has_details | active | subscription-funnel |
 | subscriptionCancelKeptPlan | Subscription Cancel Kept Plan | step, reason | active | subscription-funnel |
 | subscriptionCancelAbandoned | Subscription Cancel Abandoned | step, reason | active | subscription-funnel |
-| subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
 | subscriptionYearlySwitchShown | Subscription Yearly Switch Shown | surface | active | subscription-funnel |
 | subscriptionYearlySwitchOpened | Subscription Yearly Switch Opened | surface | active | subscription-funnel |
 | subscriptionYearlySwitchConfirmed | Subscription Yearly Switch Confirmed | surface | active | subscription-funnel |
 | subscriptionYearlySwitchSucceeded | Subscription Yearly Switch Succeeded | surface | active | subscription-funnel |
 | subscriptionYearlySwitchFailed | Subscription Yearly Switch Failed | surface, reason | active | subscription-funnel |
 | subscriptionYearlySwitchDismissed | Subscription Yearly Switch Dismissed | surface | active | subscription-funnel |
-| guidedIntroPayoffShown | Guided Intro Payoff Shown | memories_count, answer_source, latency_ms | active | guided-intro-payoff-presence |
-| guidedIntroPayoffContinued | Guided Intro Payoff Continued | none | active | guided-intro-payoff-presence |
+| guidedIntroPayoffShown | Guided Intro Payoff Shown | memories_count, answer_source, latency_ms | deprecated | guided-intro-payoff-presence |
+| guidedIntroPayoffContinued | Guided Intro Payoff Continued | none | deprecated | guided-intro-payoff-presence |
 | onboardingFirstCaptureShown | Onboarding First Capture Shown | none | active | mobile-instrumentation-presence |
 | onboardingFirstCaptureChoiceSelected | Onboarding First Capture Choice Selected | choice | active | mobile-instrumentation-presence |
 | onboardingFirstCaptureRecordingStarted | Onboarding First Capture Recording Started | none | active | mobile-instrumentation-presence |
@@ -208,6 +207,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | paywallMonthlyFallbackShown | Paywall Monthly Fallback Shown | trial | active | mobile-instrumentation-presence |
 | paywallMonthlyFallbackAccepted | Paywall Monthly Fallback Accepted | trial, outcome | active | mobile-instrumentation-presence |
 | paywallMonthlyFallbackDismissed | Paywall Monthly Fallback Dismissed | trial | active | mobile-instrumentation-presence |
+| paywallProofShown | Paywall Proof Shown | quotes | active | mobile-instrumentation-presence |
 | onboardingWebviewShown | Onboarding Webview Shown | none | active | mobile-instrumentation-presence |
 | onboardingWebviewCompleted | Onboarding Webview Completed | none | active | mobile-instrumentation-presence |
 | onboardingWebviewFallback | Onboarding Webview Fallback | reason | active | mobile-instrumentation-presence |
@@ -232,6 +232,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | subscriptionPaymentIssueMonthlyFailed | Subscription Payment Issue Monthly Failed | reason | active | subscription-payment-recovery |
 | subscriptionQuietRowShown | Subscription Quiet Row Shown | none | active | subscription-quiet-row |
 | subscriptionQuietRowTapped | Subscription Quiet Row Tapped | none | active | subscription-quiet-row |
+| planMinutesWarningShown | Plan Minutes Warning Shown | threshold | active | plan-minutes-warning |
+| planMinutesWarningTapped | Plan Minutes Warning Tapped | threshold | active | plan-minutes-warning |
+| planMinutesWarningDismissed | Plan Minutes Warning Dismissed | threshold | active | plan-minutes-warning |
 | mobileDeviceHealthDailyRingRead | Mobile Device Health Daily | disconnects_during_ring_read, disconnects_with_ring_read_state, ring_read_disconnect_rssi_below_minus90, ring_read_disconnect_rssi_minus90_to_minus80, ring_read_disconnect_rssi_minus80_to_minus60, ring_read_disconnect_rssi_at_least_minus60, ring_read_disconnect_rssi_unknown | active | pendant-ring-read-disconnects |
 | walStopDrain | WAL Stop Drain | late_frames_indexed, result | active | wal-stop-drain |
 | orphanAudioRecovery | Orphan Audio Recovery | class_working_count, class_working_bytes, class_unparseable_count, class_unparseable_bytes, class_recoverable_count, class_recoverable_bytes, class_expired_count, class_expired_bytes, class_owner_unknown_count, class_owner_unknown_bytes, age_0_7_count, age_0_7_bytes, age_8_14_count, age_8_14_bytes, age_15_28_count, age_15_28_bytes, age_29_45_count, age_29_45_bytes, age_over_45_count, age_over_45_bytes, age_unknown_count, age_unknown_bytes, adopted, changed, referenced, passCap, dailyCap, pressureCap, result, census_complete, expired_since_census, outside_documents | active | orphan-audio-recovery |
@@ -239,7 +242,15 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | walCustodyAudit | WAL Custody Audit | agree_covered, agree_pending, disagree, unknown, released | active | wal-custody-audit |
 | appForegroundEnded | App Foreground Ended | foreground_seconds, capturing_seconds | active | app-foreground-time |
 | batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
+| conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
+| subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
 | conversationManualEnd | Conversation Manual End | result, response_ms | active | mobile-conversation-manual-end |
+| homeRowClockStarted | home_row_clock_started | journey, start_app_state, hold_arm, clock | active | mobile-home-row-latency |
+| homeRowFirstVisible | home_row_first_visible | journey, start_app_state, hold_arm, elapsed_ms | active | mobile-home-row-latency |
+| homeRowCompletedVisible | home_row_completed_visible | journey, start_app_state, hold_arm, elapsed_ms | active | mobile-home-row-latency |
+| pendantStopQuestionShown | Pendant Stop Question Shown | none | active | pendant-stop-question |
+| pendantStopQuestionAnswered | Pendant Stop Question Answered | reason, days_without_connection, note_provided, plan | active | pendant-stop-question |
+| pendantStopQuestionDismissed | Pendant Stop Question Dismissed | none | active | pendant-stop-question |
 
 ## App Review Opportunity decisions
 

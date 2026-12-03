@@ -58,7 +58,7 @@ from pusher_release_receipt import ReceiptError, config_fingerprint, validate_li
 from verify_pusher_live_deployment_gate import GateError, capacity_evidence
 from verify_pusher_promotion_evidence import _validate_canary, canonical_sha256
 
-BASELINE = "gcr.io/based-hardware/pusher@sha256:fd5fb969da159ef1fad24acf521b6271c99c7a3ec108c2a82368102a65726bf2"
+BASELINE = "gcr.io/based-hardware/pusher@sha256:b2e9996b9304cb0f35904549a712e83839f6da9979e6d16d8e4cb540c5556d6f"
 REQUIRED_FIXES = (
     "8609f6c25c6c4d6586dbc87c17e75e59a66b8f1f",  # #25779
     "b3e8f449964e0afd801305d5199fe7b9d9e784a2",  # #26249

@@ -1895,6 +1895,50 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.0"
+  sherpa_onnx:
+    dependency: "direct main"
+    description:
+      name: sherpa_onnx
+      sha256: c10a1052bf03b9e68562e5be7d3a60568738c8356f3607012f0260f88ea11f08
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.12.36"
+  sherpa_onnx_android:
+    dependency: "direct main"
+    description:
+      name: sherpa_onnx_android
+      sha256: "03a70665e83c026ccf4d853fe87d011321bc66810c5ea108ea08a128f95d862a"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.12.36"
+  sherpa_onnx_ios:
+    dependency: "direct overridden"
+    description:
+      path: "packages/sherpa_onnx_stubs/sherpa_onnx_ios"
+      relative: true
+    source: path
+    version: "1.12.36"
+  sherpa_onnx_linux:
+    dependency: "direct overridden"
+    description:
+      path: "packages/sherpa_onnx_stubs/sherpa_onnx_linux"
+      relative: true
+    source: path
+    version: "1.12.36"
+  sherpa_onnx_macos:
+    dependency: "direct overridden"
+    description:
+      path: "packages/sherpa_onnx_stubs/sherpa_onnx_macos"
+      relative: true
+    source: path
+    version: "1.12.36"
+  sherpa_onnx_windows:
+    dependency: "direct overridden"
+    description:
+      path: "packages/sherpa_onnx_stubs/sherpa_onnx_windows"
+      relative: true
+    source: path
+    version: "1.12.36"
   shimmer:
     dependency: "direct main"
     description:

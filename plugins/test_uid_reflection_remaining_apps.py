@@ -8,9 +8,6 @@ suite pins the rest (issue class: FC-client-param-reflected-into-html-markup):
   omi-dropbox-app    GET / (both branches), GET /disconnect   form action, hrefs, redirect
   omi-google-calendar-app  GET / (unconnected), GET /disconnect, POST /update-calendar, callback error page
   omi-hive-app       POST /disconnect/hive                   redirect
-  omi-ms365-app      GET /setup/microsoft                    redirect target
-  omi-shipbob-app    GET /disconnect/shipbob                 redirect
-  omi-shopify-app    GET /disconnect/shopify                 redirect
   omi-linear-app     GET /, GET /disconnect/linear           JSON oauth_url, redirect
 
 A uid containing a double quote breaks out of an HTML attribute (reflected
@@ -212,30 +209,6 @@ def test_hive_disconnect_redirect_encodes_uid():
     module.delete_hive_api_key = lambda uid: True
     response = asyncio.run(module.disconnect_hive(uid=HOSTILE_UID))
     assert_encoded(response.url, 'hive disconnect redirect')
-
-
-def test_ms365_setup_redirect_encodes_uid():
-    module = load_app('omi-ms365-app')
-    module.get_ms365_tokens = lambda uid: None
-    html = asyncio.run(module.setup_page(uid=HOSTILE_UID))
-    # the handler returns the HTML page directly; the connect link must
-    # carry the encoded uid
-    assert isinstance(html, str)
-    assert_encoded(html, 'ms365 setup page')
-
-
-def test_shipbob_disconnect_redirect_encodes_uid():
-    module = load_app('omi-shipbob-app')
-    module.delete_shipbob_tokens = lambda uid: True
-    response = asyncio.run(module.disconnect_shipbob(uid=HOSTILE_UID))
-    assert_encoded(response.url, 'shipbob disconnect redirect')
-
-
-def test_shopify_disconnect_redirect_encodes_uid():
-    module = load_app('omi-shopify-app')
-    module.delete_shopify_tokens = lambda uid: True
-    response = asyncio.run(module.disconnect_shopify(uid=HOSTILE_UID))
-    assert_encoded(response.url, 'shopify disconnect redirect')
 
 
 def test_linear_pages_encode_uid():

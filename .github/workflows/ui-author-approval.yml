@@ -2,6 +2,8 @@ name: UI author approval
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited, closed]
+  merge_group:
+    types: [checks_requested]
   issue_comment:
     types: [created, edited, deleted]
   workflow_dispatch:
@@ -19,10 +21,11 @@ env:
 jobs:
   resolve:
     name: Request UI approval evaluation
-    if: (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || github.event.issue.pull_request
+    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || github.event.issue.pull_request
     permissions:
       actions: write
       contents: write
+      issues: write
       pull-requests: read
       statuses: write
     runs-on: ubuntu-latest
@@ -38,10 +41,16 @@ jobs:
       - uses: actions/github-script@v9
         with:
           script: |
-            const requested = await require('./.github/scripts/ui-author-approval.cjs').requestEvaluation({github, context});
-            core.notice(requested
-              ? 'Evaluation requested. See the UI author approval commit status for the decision.'
-              : 'No open pull request uses the affected heads.');
+            const approval = require('./.github/scripts/ui-author-approval.cjs');
+            if (context.eventName === 'merge_group') {
+              await approval.evaluateMergeGroup({github, context});
+              core.notice('Every PR in the merge group was checked. See the UI author approval commit status for the result.');
+            } else {
+              const requested = await approval.requestEvaluation({github, context});
+              core.notice(requested
+                ? 'Evaluation requested. See the UI author approval commit status for the decision.'
+                : 'No open pull request uses the affected heads.');
+            }
   guard:
     name: Evaluate UI author approval
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'

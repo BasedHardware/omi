@@ -79,8 +79,9 @@ def admitted_samples(monkeypatch):
     seen = []
     for arrival in capture_latency.ARRIVALS:
         for rollout in capture_latency.ROLLOUTS:
+            # These units carry no queue class on their row, which reads as the recent class.
             monkeypatch.setattr(
-                capture_latency.ADMITTED_TO_TEXT.labels(arrival, rollout),
+                capture_latency.ADMITTED_TO_TEXT.labels(arrival, rollout, 'recent'),
                 'observe',
                 lambda seconds, arrival=arrival, rollout=rollout: seen.append((arrival, rollout, seconds)),
             )
@@ -135,3 +136,24 @@ def test_the_series_leave_the_services_that_project(profile):
     for suffix in ('bucket', 'count', 'sum'):
         assert re.fullmatch(keep['regex'], f'omi_batch_pipeline_capture_to_text_seconds_{suffix}')
         assert re.fullmatch(keep['regex'], f'omi_batch_pipeline_admitted_to_text_seconds_{suffix}')
+
+
+@pytest.mark.parametrize(
+    'job,priority',
+    [
+        ({'priority': 0}, 'fresh'),
+        ({'priority': 1, 'admitted_priority': 0}, 'recent'),
+        ({'priority': 2}, 'deep'),
+        ({'admitted_priority': 0}, 'unknown'),
+        ({'priority': True}, 'unknown'),
+        ({'priority': 9}, 'unknown'),
+    ],
+)
+def test_priority_companion_uses_effective_lease_class(monkeypatch, job, priority):
+    from unittest.mock import Mock
+
+    histogram = Mock()
+    monkeypatch.setattr(capture_latency, 'ADMITTED_TO_TEXT_BY_PRIORITY', histogram)
+    capture_latency.observe(_item(), 'owner', 1045.0, {'enqueued_at': 1015.0, **job})
+    histogram.labels.assert_called_once_with(priority)
+    histogram.labels.return_value.observe.assert_called_once_with(30.0)

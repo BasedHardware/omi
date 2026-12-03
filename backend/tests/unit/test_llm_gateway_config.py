@@ -31,12 +31,12 @@ def test_loads_default_gateway_config():
 def test_gateway_route_overrides_do_not_change_the_legacy_model_profile():
     config = load_gateway_config(prod_mode=True)
 
-    assert get_model('conv_discard') == 'gpt-5-nano'
+    assert get_model('conv_discard') == LUNA_MODEL
     assert get_model('memories') == LUNA_MODEL
     assert get_model('fair_use') == LUNA_MODEL
     assert get_model('chat_agent') == LUNA_MODEL
 
-    assert config.route_artifacts['route.conv_discard.model_config.001'].primary.model == 'gpt-5-nano'
+    assert config.route_artifacts['route.conv_discard.model_config.001'].primary.model == LUNA_MODEL
     assert config.route_artifacts['route.memories.model_config.001'].primary.model == LUNA_MODEL
     assert config.route_artifacts['route.fair_use.model_config.001'].primary.model == LUNA_MODEL
     assert config.route_artifacts['route.chat_agent.model_config.001'].primary.provider == 'openai'

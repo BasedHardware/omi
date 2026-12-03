@@ -248,7 +248,7 @@ class _StorefrontPlansContentState extends State<StorefrontPlansContent> {
             label: cta,
             expand: true,
             maxLines: 2,
-            isLoading: widget.busy,
+            // Only the tapped tier spins (its own pending onSelect); the others wait disabled.
             onPressed: widget.busy ? null : () => widget.onSelect(tier, price),
           ),
           if (price.renewalLine != null) ...[

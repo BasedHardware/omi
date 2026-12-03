@@ -4,6 +4,7 @@ import hashlib
 import os
 
 from config.batch_pipeline_record_wal_handoff import handoff_enabled
+from config.refactor_modes import default_on
 from config.record_wal_sample import ATTEMPT_SECONDS, SLOT_SECONDS
 
 ARCHIVE_BUCKET = 'omi-private-cloud-sync'
@@ -18,17 +19,22 @@ DESIGN_CONTENT_MODULUS = 1000
 SHADOW_CONTENT_MODULUS = round(DESIGN_CONTENT_MODULUS * SHADOW_SLOT_SECONDS / SLOT_SECONDS)
 
 
-def mode(uid: str, now: float) -> tuple[str, int | None]:
+def positions_enabled():
+    return default_on('RECORD_WAL_SOURCE_POSITIONS_ENABLED')
+
+
+def mode(uid: str, now: float, *, positioned=False) -> tuple[str, int | None]:
     if os.getenv('K_SERVICE') != 'backend-sync':
         return 'off', None
     fenced = os.getenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED') == 'true'
     # Admits the read-only shadow only; settlement below still requires the fence.
     shadow_pre_fence = os.getenv('RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE') == 'true'
-    if not (fenced or shadow_pre_fence) or handoff_enabled():
+    if not (fenced or shadow_pre_fence) or (not positioned and handoff_enabled()):
         return 'off', None
     try:
-        percent = int(os.getenv('RECORD_WAL_DUPLICATE_PERCENT', '0'))
         start = int(os.getenv('RECORD_WAL_DUPLICATE_SHADOW_EPOCH', '0'))
+        # Unset is 0 for every claim: the Release fence qualifies, an explicit cohort enables.
+        percent = int(os.getenv('RECORD_WAL_DUPLICATE_PERCENT', '0'))
     except ValueError:
         return 'off', None
     if start:

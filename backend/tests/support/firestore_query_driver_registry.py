@@ -10,6 +10,7 @@ test time: a newly discovered function has no entry until one is added here.
 from __future__ import annotations
 
 import importlib
+import os
 import unittest.mock
 from itertools import cycle
 
@@ -172,7 +173,7 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': '4cedc70f08c67437956641f0254308371293594c450024b18b5e2d94fc73ff16',
+    'database.conversations_v3.commit_projection': '5510fbdc4259fad62d5b62efecc4cc53d5a7225f41f9ccd8c4e8bfa5c0dd41f6',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -208,6 +209,7 @@ BODY_DIGEST = {
     'database.lifecycle_metrics_queries._where': '51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
     'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': '975eabd92f43ba5da3d847439f4d8e3592525ccd31c11dcac6463365535eac10',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
+    'database.batch_pipeline_store.FirestoreStore.aged_ready': '62a1a3b344081e4969960ac69a34824d9e1c78a6082d51ee488474f1aac94665',
     'database.batch_pipeline_projection_release.release_page': '15ce4bf78a33ea401c5eeb56e895c088a75ffc45471d268784f7f174e6474f30',
     'database.batch_pipeline_projection_release.release_page_settled': 'd863e83874910f88595eb18925f58f8129e1665d7b14dbde81179c443a75c632',
     'database.batch_pipeline_projection_release.release_scan_pass': '92308c42482933a9adde1ca3fc20dff803d3c7c3be88d134d608e532061a1d22',
@@ -424,6 +426,18 @@ _add(
     )
 )
 _add(DriverEntry('database._client.get_users_uid'))
+_add(
+    DriverEntry(
+        'database.transcript_multipart.parts_for_removal',
+        base={
+            'transaction': ref_transaction(),
+            'conversations': ref_collection(f'users/{UID}/conversations'),
+            'rows': [('conv-1', {'transcript_parts_present': True})],
+        },
+        neutrals={'limit': _LIMIT},
+    )
+)
+
 # Conversation batch-purge reconciler: one single-field ``due_at`` range, oldest first, over the
 # purge obligations or the accepted-delete erasure obligations.
 _add(
@@ -1232,6 +1246,7 @@ _add(
     )
 )
 _add(DriverEntry('database.conversation_finalization_jobs.get_finalization_job_summary'))
+_add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
 
 _add(
     DriverEntry(
@@ -1585,6 +1600,10 @@ _add(
                 importlib.import_module('database.home_visibility_index'),
                 '_cutoffs',
                 importlib.import_module('database.home_visibility_index')._Cutoffs(),
+            ),
+            # Before the writer fence cutoff() reads nothing; a fence long past lets it certify.
+            lambda client: unittest.mock.patch.dict(
+                os.environ, {'OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT': '2020-01-01T00:00:00+00:00'}
             ),
         ),
     )
@@ -2723,6 +2742,9 @@ _add(
         domains={'user_document_loaded': [False, True], 'legacy_token': [None, 'legacy-1']},
     )
 )
+_add(DriverEntry('database.notifications.get_newest_conversation_at', base={'uid': UID}))
+_add(DriverEntry('database.notifications.get_paid_plan_users', base={'limit': 20000}))
+_add(DriverEntry('database.notifications.has_omi_device_conversation', base={'uid': UID}))
 _add(
     DriverEntry(
         'database.notifications.get_users_for_daily_summary_indexed',
@@ -3724,8 +3746,13 @@ for entry in (
     ),
     CoveredByEntry(
         'database.conversations_v3.commit_projection',
-        covered_by=('database.conversations_v3.merge_donors_have_tasks', 'database.memories.linked_conversation_ids'),
-        reason='Refinement and live repair use the same bounded donor-task query and write point markers with donor redirects. '
+        covered_by=(
+            'database.conversations_v3.merge_donors_have_tasks',
+            'database.memories.linked_conversation_ids',
+            'database.transcript_multipart.parts_for_removal',
+        ),
+        reason='Multipart removals enumerate bounded child IDs in the parent transaction. '
+        'Refinement and live repair use the same bounded donor-task query and write point markers with donor redirects. '
         'Backfill uses that task query and scans projected memory links before writing a removal marker and deleting. '
         'The WAL custody guard uses the existing observation rows before donor-task queries or projection writes. '
         'The Home index bit is derived from the flags already present in those writes. '
@@ -3747,7 +3774,17 @@ for entry in (
         '(transcript_pointer.deferred_offloads); no new Firestore query. Re-reviewed 2026-11-29 (#26705): the row '
         'codec moved to encode_row, unchanged and shared with the v3 size check; a checked row commits its checked '
         'encoding, every staged row and source claim update is size-guarded before it is sent, and a checked row\'s '
-        'speaker-storage telemetry is reported after its write. No new Firestore query.',
+        'speaker-storage telemetry is reported after its write. Re-reviewed 2026-12-01: when published part IDs '
+        'leave the checked manifest, read exactly one reserved marker by document ID in the same transaction. '
+        'The due sweep is registered separately. No new Firestore query inside projection. '
+        'Re-reviewed 2026-11-30 (#26771): the stored settlement deadline uses the source snapshot '
+        'already read by the commit fence, only for owners config.settle_older_enabled admits; a past-deadline '
+        'settlement wake is rotated in preview_wakes before it meets the source\'s other wakes. No new query. '
+        'Re-reviewed 2026-12-01 (experiment tombstone_check_written_rows): the tombstone lookup is the same '
+        'transactional BatchGet of point documents, issued after the unchanged-row decision and only for the rows '
+        'the batch writes; no new query. The changes of those two days were re-read together when they met in one '
+        'body: the planned part-retirement field is dropped where the stored row is staged, before the '
+        'unchanged-row decision and the write.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

@@ -39,6 +39,18 @@ fixed in code by #24370 (Nik's release gate still applies).
   (`lib/omiFlags.ts`) answer only from this store. Failed refreshes retain the
   same-account snapshot on mobile/macOS; account changes clear it. Missing web
   keys fail closed. Refresh cadence is unchanged.
+- **iOS batch upload hold:** The production `cloud_run.services.backend.env`
+  overlay sets `MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD` to `0` until Release
+  pins the first verified qualifying public iOS build in
+  `backend/deploy/runtime_env/prod.overlay.yaml`. Regenerate the deployment
+  manifest with `python3 backend/deploy/compose_runtime_env.py` and read back
+  the value on the next serving revision.
+  For the Omi-owned `mobile-batch-upload-hold` rule, iOS requests must provide
+  exactly one `X-App-Build` header with ASCII decimal digits and a value at or
+  above that floor. A zero, unset, or invalid floor disables the rule on iOS. The
+  route applies the floor before UID overrides and rollout bucketing. Verify
+  both an older and an eligible build against the serving route before raising
+  the rule. The CLI preview covers platform targeting and bucketing only.
 - **SDK traffic:** preloads and explicit reloads are disabled. Swift and Android
   SDKs still attempt flag HTTP requests on identify/reset, so SDK-scoped transports
   answer only `/flags` and `/decide` locally with empty flags. Capture, replay and

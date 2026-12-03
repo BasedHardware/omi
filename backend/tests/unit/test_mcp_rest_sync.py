@@ -448,6 +448,91 @@ class TestRestIncrementalSyncGates:
         assert resp.status_code == 400
 
 
+class TestRestListIncludeTranscript:
+    """GET /v1/mcp/conversations?include_transcript=true: verbatim transcripts for sync clients."""
+
+    @staticmethod
+    def _wire(monkeypatch, rows, docs, resume=None):
+        calls = []
+
+        def fake_page(
+            uid, limit, *, after=None, start_date=None, end_date=None, categories=None, extra_field_paths=None
+        ):
+            calls.append({"after": after, "limit": limit})
+            return (rows if after is None else [], resume if after is None else None)
+
+        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False):
+            assert include_transcript is True and include_discarded is False
+            return [docs[i] for i in ids if i in docs]
+
+        monkeypatch.setattr(
+            rest.mcp_conversation_handlers.mcp_conversation_pages, "get_mcp_conversation_cards_page", fake_page
+        )
+        monkeypatch.setattr(rest.mcp_conversation_handlers.conversations_db, "get_mcp_conversations_by_id", fake_fetch)
+        monkeypatch.setattr(rest, "populate_speaker_names", lambda uid, conversations: None)
+        return calls
+
+    @staticmethod
+    def _doc(conv_id, text, **extra):
+        return _conversation(
+            conv_id,
+            created_at=NOW,
+            transcript_segments=[
+                {"id": "s1", "text": text, "speaker_id": 0, "is_user": True, "start": 0.0, "end": 1.0}
+            ],
+            **extra,
+        )
+
+    def test_default_list_has_no_transcript_fields(self, monkeypatch, client):
+        self._wire(monkeypatch, [_conversation("c1", created_at=NOW)], {})
+        body = client.get("/v1/mcp/conversations").json()
+        assert "transcript_segments" not in body[0] and "transcript_error" not in body[0]
+
+    def test_cards_carry_verbatim_transcripts(self, monkeypatch, client):
+        rows = [_conversation("c2", created_at=NOW), _conversation("c1", created_at=NOW)]
+        docs = {"c1": self._doc("c1", "first words"), "c2": self._doc("c2", "second words")}
+        self._wire(monkeypatch, rows, docs, resume=(NOW, "c1"))
+        resp = client.get("/v1/mcp/conversations", params={"include_transcript": "true", "limit": 2})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert [c["id"] for c in body] == ["c2", "c1"]
+        assert body[0]["transcript_segments"][0]["text"] == "second words"
+        assert body[0]["truncated"] is False and body[0]["transcript_error"] is None
+        assert body[0]["apps_results"] == [{"app_id": "app-1", "content": "note"}]
+        assert resp.headers.get("X-Next-Cursor")
+
+    def test_locked_card_has_no_transcript(self, monkeypatch, client):
+        rows = [_conversation("locked", created_at=NOW)]
+        docs = {"locked": self._doc("locked", "PRIVATE-TRANSCRIPT", is_locked=True)}
+        self._wire(monkeypatch, rows, docs)
+        resp = client.get("/v1/mcp/conversations", params={"include_transcript": "true"})
+        assert resp.status_code == 200
+        assert resp.json()[0]["transcript_error"] == "paid_plan_required"
+        assert "PRIVATE-TRANSCRIPT" not in resp.text
+
+    def test_page_limit_is_capped_with_transcripts(self, monkeypatch, client):
+        calls = self._wire(monkeypatch, [], {})
+        client.get("/v1/mcp/conversations", params={"include_transcript": "true", "limit": 1000})
+        assert calls[0]["limit"] == rest.MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_LIMIT
+
+    def test_character_budget_stops_page_and_cursor_resumes_after_last_card(self, monkeypatch, client):
+        monkeypatch.setattr(rest, "MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_CHARS", 15)
+        t1, t2, t3 = NOW, NOW - timedelta(minutes=1), NOW - timedelta(minutes=2)
+        rows = [
+            _conversation("c3", created_at=t1),
+            _conversation("c2", created_at=t2),
+            _conversation("c1", created_at=t3),
+        ]
+        docs = {"c3": self._doc("c3", "ten chars!"), "c2": self._doc("c2", "ten chars!"), "c1": self._doc("c1", "x")}
+        calls = self._wire(monkeypatch, rows, docs)
+        resp = client.get("/v1/mcp/conversations", params={"include_transcript": "true"})
+        assert [c["id"] for c in resp.json()] == ["c3"]
+        cursor = resp.headers.get("X-Next-Cursor")
+        assert cursor
+        client.get("/v1/mcp/conversations", params={"include_transcript": "true", "cursor": cursor})
+        assert calls[1]["after"] == (t1, "c3")
+
+
 class TestRestListCursorContract:
     """List bodies stay arrays; cursors travel only in X-Next-Cursor."""
 

@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:clock/clock.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart' show walAttentionLabel;
@@ -14,11 +15,11 @@ import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
-import 'package:omi/services/services.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'widgets/sync_error_card.dart';
@@ -30,6 +31,7 @@ import 'wal_item_detail/wal_item_detail_page.dart';
 import 'widgets/too_old_recording_help.dart';
 import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
+import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
 
 Widget _buildFaIcon(FaIconData icon, {double size = 18, Color color = const Color(0xFF8E8E93)}) {
@@ -40,11 +42,18 @@ Widget _buildFaIcon(FaIconData icon, {double size = 18, Color color = const Colo
 }
 
 class WalListItem extends StatelessWidget {
-  final DateTime date;
-  final int walIdx;
   final Wal wal;
+  final DateTime? recordingStart;
+  final bool showNoDate;
 
-  const WalListItem({super.key, required this.wal, required this.date, required this.walIdx});
+  const WalListItem({super.key, required this.wal, required this.recordingStart, this.showNoDate = true});
+
+  Future<void> _deleteWithNotice(BuildContext context, SyncProvider syncProvider) async {
+    final feedbackContext = Scaffold.maybeOf(context)?.context ?? context;
+    final l10n = context.l10n;
+    final result = await syncProvider.deleteWal(wal);
+    if (feedbackContext.mounted) showWalServerDeleteNotice(feedbackContext, result, l10n);
+  }
 
   double _calcProgress(Wal wal) {
     if (!wal.isSyncing || wal.syncStartedAt == null) return 0.0;
@@ -97,10 +106,11 @@ class WalListItem extends StatelessWidget {
     }
   }
 
-  Widget _trailing(BuildContext context, SyncProvider syncProvider, bool hasError) {
+  Widget _trailing(BuildContext context, SyncProvider syncProvider, bool hasError, {required bool showBar}) {
     final state = wal.syncDisplayState;
     if (state == WalSyncDisplayState.syncing) {
-      return const OmiSpinner(size: OmiSpinnerSize.small);
+      // The row's progress bar is the indicator when it shows; a spinner beside it repeats it.
+      return showBar ? const SizedBox.shrink() : const OmiSpinner(size: OmiSpinnerSize.small);
     }
     // Refusals recover through the daily policy, including stale error banners.
     // An explicit removal remains available in the full inventory.
@@ -129,7 +139,7 @@ class WalListItem extends StatelessWidget {
             confirmLabel: context.l10n.delete,
             destructive: true,
           );
-          if (confirmed) await syncProvider.deleteWal(wal);
+          if (confirmed && context.mounted) await _deleteWithNotice(context, syncProvider);
         },
       );
     }
@@ -143,9 +153,15 @@ class WalListItem extends StatelessWidget {
         final hasError = syncProvider.failedWal?.id == wal.id;
         final displayState = wal.syncDisplayState;
         final (statusColor, statusLabel) = _rowStatus(context, hasError);
-        final timeStr = OmiDateFormat.of(context).time(DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000));
+        final start = recordingStart;
+        final time = start == null ? null : OmiDateFormat.of(context).time(start);
         final duration = OmiDuration.compact(wal.seconds, context.l10n);
         final source = _sourceLabel(context);
+        final title = [
+          if (time != null) time else if (showNoDate) context.l10n.onTheWayNoDate,
+          duration,
+          if (source != null) source,
+        ].join(' · ');
         final showBar = displayState == WalSyncDisplayState.syncing &&
             wal.status != WalStatus.synced &&
             wal.syncStartedAt != null &&
@@ -175,8 +191,8 @@ class WalListItem extends StatelessWidget {
               color: Colors.red,
               child: const Icon(Icons.delete, color: Colors.white),
             ),
-            onDismissed: (direction) {
-              ServiceManager.instance().wal.getSyncs().deleteWal(wal);
+            onDismissed: (direction) async {
+              await _deleteWithNotice(context, syncProvider);
             },
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -195,7 +211,7 @@ class WalListItem extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                source != null ? '$timeStr · $duration · $source' : '$timeStr · $duration',
+                                title,
                                 style:
                                     TextStyle(color: OmiColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w500),
                                 maxLines: 1,
@@ -213,7 +229,7 @@ class WalListItem extends StatelessWidget {
                         ),
                         const SizedBox(width: 10),
                         if (displayState != WalSyncDisplayState.outsideRecoveryWindow)
-                          _trailing(context, syncProvider, hasError),
+                          _trailing(context, syncProvider, hasError, showBar: showBar),
                       ],
                     ),
                     if (displayState == WalSyncDisplayState.outsideRecoveryWindow) ...[
@@ -233,7 +249,7 @@ class WalListItem extends StatelessWidget {
                           confirmLabel: context.l10n.delete,
                           destructive: true,
                         );
-                        if (confirmed) await syncProvider.deleteWal(wal);
+                        if (confirmed && context.mounted) await _deleteWithNotice(context, syncProvider);
                       }),
                     ],
                     if (showBar) ...[
@@ -354,8 +370,6 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildSettingsCard() {
-    final isPhoneStorageOn = SharedPreferencesUtil().unlimitedLocalStorageEnabled;
-
     return Container(
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(20)),
       child: Column(
@@ -365,7 +379,7 @@ class _SyncPageState extends State<SyncPage> {
               return _buildSettingsItem(
                 icon: FontAwesomeIcons.mobile,
                 title: context.l10n.storeAudioOnPhone,
-                status: isPhoneStorageOn ? context.l10n.on : context.l10n.off,
+                status: keepAudioOnPhoneValue(context.l10n),
                 onTap: () {
                   routeToPage(context, const LocalStoragePage()).then((_) => setState(() {}));
                 },
@@ -425,7 +439,8 @@ class _SyncPageState extends State<SyncPage> {
       builder: (sheetContext) => OfflineSyncStorageSheet(
         amounts: amounts,
         onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
-        onDeletePending: () => clear(sheetContext, StorageClearScope.notUploaded),
+        onDeletePendingOnPhone: () => clear(sheetContext, StorageClearScope.notUploadedPhone),
+        onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
         onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
       ),
     );
@@ -493,6 +508,7 @@ class _SyncPageState extends State<SyncPage> {
     String? subtitle;
     Color titleColor = OmiColors.textPrimary;
     Widget? action;
+    final pipeline = syncProvider.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     if (isActive) {
       final speed = syncProvider.syncSpeedKBps;
@@ -537,13 +553,18 @@ class _SyncPageState extends State<SyncPage> {
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title = l.syncCardNeedsAttention(syncProvider.needsAttentionWalsCount);
       titleColor = Colors.orangeAccent;
-    } else if (readyToSync > 0 &&
-        pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy) &&
-        walSeconds(pending.where(walIsConversationCopy)) > 0) {
-      // Only copies of conversations the server already created: being checked, not ready to sync.
-      title = '${l.onTheWayCheckingTitle} · ${dur(walSeconds(pending.where(walIsConversationCopy)))}';
-      subtitle = l.onTheWayCheckingFootnote;
+    } else if (readyToSync > 0 && pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy)) {
+      // Only backup copies of conversations the server already has: nothing is on its way
+      // (ruling David 2026-11-29), but they have not uploaded, so no completion claim either. The
+      // sync details sheet still lists them.
+      title = l.syncCardNoNewRecordings;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
+    } else if (readyToSync > 0 && pipeline.state == AudioPipelineState.notUploading) {
+      // A server or account error, named as one; Sync stays available for a deliberate retry.
+      title = l.uploadsNotGoingThrough;
+      subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
+      titleColor = Colors.orangeAccent;
+      action = statusActionPill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
     } else if (readyToSync > 0) {
       final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss && !walIsConversationCopy(w)));
       title = seconds > 0 ? l.syncCardReadyAmount(dur(seconds)) : l.syncCardReadyCount(readyToSync);
@@ -718,6 +739,7 @@ class _SyncPageState extends State<SyncPage> {
       addSection(context.l10n.limitless, FontAwesomeIcons.bolt, Colors.teal, limitlessWals);
     }
 
+    final nowSeconds = clock.now().millisecondsSinceEpoch ~/ 1000;
     return SliverList.builder(
       itemCount: items.length,
       itemBuilder: (context, index) {
@@ -743,8 +765,7 @@ class _SyncPageState extends State<SyncPage> {
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
           child: WalListItem(
             wal: item.wal!,
-            walIdx: index,
-            date: DateTime.fromMillisecondsSinceEpoch(item.wal!.timerStart * 1000),
+            recordingStart: recordingDisplayDate(item.wal!.timerStart, nowSeconds: nowSeconds),
           ),
         );
       },
@@ -841,12 +862,12 @@ class _SyncPageState extends State<SyncPage> {
 /// per data change instead of on every Consumer rebuild. Previously this
 /// also mutated the input via `.sort()`; that was a hidden side-effect on
 /// the provider's filtered list and is now removed.
-Map<DateTime, List<Wal>> _groupWalsByDate(List<Wal> sortedWals) {
-  final groupedWals = <DateTime, List<Wal>>{};
+Map<DateTime?, List<WalItem>> _groupWalsByDate(List<Wal> sortedWals, int nowSeconds) {
+  final groupedWals = <DateTime?, List<WalItem>>{};
   for (final wal in sortedWals) {
-    final createdAt = DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toLocal();
-    final date = DateTime(createdAt.year, createdAt.month, createdAt.day, createdAt.hour);
-    groupedWals.putIfAbsent(date, () => <Wal>[]).add(wal);
+    final start = recordingDisplayDate(wal.timerStart, nowSeconds: nowSeconds);
+    final hour = start == null ? null : DateTime(start.year, start.month, start.day, start.hour);
+    groupedWals.putIfAbsent(hour, () => <WalItem>[]).add(WalItem(wal, start));
   }
   return groupedWals;
 }
@@ -883,14 +904,13 @@ class _OptimizedWalsListWidgetState extends State<OptimizedWalsListWidget> {
     // Defensive copy before sorting so we never mutate the provider's
     // filtered list — sort is descending by timerStart (newest first).
     final sorted = List<Wal>.from(widget.wals)..sort((a, b) => b.timerStart.compareTo(a.timerStart));
-    final groupedWals = _groupWalsByDate(sorted);
+    final groupedWals = _groupWalsByDate(sorted, clock.now().millisecondsSinceEpoch ~/ 1000);
+    final undated = groupedWals.remove(null);
     final items = <ListItem>[];
     for (final entry in groupedWals.entries) {
-      items.add(DateHeaderItem(entry.key));
-      for (int i = 0; i < entry.value.length; i++) {
-        items.add(WalItem(entry.value[i], i, entry.key));
-      }
+      items.addAll([DateHeaderItem(entry.key), ...entry.value]);
     }
+    if (undated != null) items.addAll([DateHeaderItem(null), ...undated]);
     _cache = items;
     _cacheStamp = stamp;
     return items;
@@ -906,17 +926,19 @@ class _OptimizedWalsListWidgetState extends State<OptimizedWalsListWidget> {
         final item = flattenedItems[index];
 
         if (item is DateHeaderItem) {
+          final date = item.date;
+          final dates = OmiDateFormat.of(context);
           return Padding(
             padding: EdgeInsets.fromLTRB(20, index == 0 ? 0 : 24, 20, 8),
             child: Text(
-              '${OmiDateFormat.of(context).dayHeader(item.date)} · ${OmiDateFormat.of(context).time(item.date)}',
+              date == null ? context.l10n.onTheWayNoDate : '${dates.dayHeader(date)} · ${dates.time(date)}',
               style: TextStyle(color: Colors.grey.shade500, fontSize: 13, fontWeight: FontWeight.w500),
             ),
           );
         } else if (item is WalItem) {
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-            child: WalListItem(wal: item.wal, walIdx: item.index, date: item.date),
+            child: WalListItem(wal: item.wal, recordingStart: item.start, showNoDate: false),
           );
         }
         return const SizedBox.shrink();
@@ -928,15 +950,14 @@ class _OptimizedWalsListWidgetState extends State<OptimizedWalsListWidget> {
 abstract class ListItem {}
 
 class DateHeaderItem extends ListItem {
-  final DateTime date;
+  final DateTime? date;
   DateHeaderItem(this.date);
 }
 
 class WalItem extends ListItem {
   final Wal wal;
-  final int index;
-  final DateTime date;
-  WalItem(this.wal, this.index, this.date);
+  final DateTime? start;
+  WalItem(this.wal, this.start);
 }
 
 class _PendingListItem {

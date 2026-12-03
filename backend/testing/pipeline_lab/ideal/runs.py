@@ -2,12 +2,17 @@
 
     python -m testing.pipeline_lab.ideal.runs score DAY LABEL=RUN_ID [LABEL=RUN_ID ...] [--ignore-kind voice_work]
     python -m testing.pipeline_lab.ideal.runs diff  LABEL=RUN_ID LABEL=RUN_ID [...]
+    python -m testing.pipeline_lab.ideal.runs frag  DAY LABEL=RUN_ID [...]   # no ideal needed
 
 Paths come from the run store (``$OMI_PIPELINE_LAB_ROOT``, or ``--root``):
 
 - ``score`` reads ``ideal/DAY/packet``, ``ideal/DAY/ideal.json``, production's
   ``corpus/DAY/baseline/v3_conversations.jsonl`` (printed first when present) and each
   ``runs/RUN_ID/conversations/*.json``.
+- ``frag`` counts fragmentation without an ideal, for production's row (first) and each run: Home cards,
+  neighbouring Home cards at most ``--gap`` seconds apart (and how many of those share a recording, so the
+  outline cut them rather than a capture boundary), and hidden non-media pieces inside a Home card's span or
+  within 60 s of its edge, with their words.
 - ``diff`` compares every run with the first one: cards whose (start, end) match exactly,
   cards only one side has, and Home flips on matching cards.
 
@@ -87,6 +92,47 @@ def score_row(name: str, result: Mapping[str, Any]) -> str:
     )
 
 
+EDGE = timedelta(seconds=60)
+
+
+def frag(conversations: Sequence[Mapping[str, Any]], *, gap: float = 180.0) -> dict[str, int]:
+    """Fragmentation counts over one day's cards (dictionary of integers, no text)."""
+    rows = []
+    for c in conversations:
+        if (c.get('v3') or {}).get('deleted') or c.get('discarded'):
+            continue
+        start, end, words, home, _ = card(c)
+        kind = (c.get('v3') or {}).get('outline_kind') or (c.get('v3') or {}).get('kind')
+        rows.append((start, end, words, home, kind, set(c.get('recordings') or ())))
+    rows.sort(key=lambda r: (r[0], r[1]))
+    home = [r for r in rows if r[3]]
+    out = {'cards': len(rows), 'home': len(home), 'home_pairs': 0, 'home_pairs_same_recording': 0}
+    for a, b in zip(home, home[1:]):
+        if (b[0] - a[1]).total_seconds() <= gap:
+            out['home_pairs'] += 1
+            out['home_pairs_same_recording'] += bool(a[5] & b[5])
+    out.update(hidden_inside=0, hidden_inside_words=0, hidden_edge=0, hidden_edge_words=0)
+    for r in rows:
+        if r[3] or r[4] == 'media':
+            continue
+        if any(h[0] <= r[0] and r[1] <= h[1] for h in home):
+            out['hidden_inside'] += 1
+            out['hidden_inside_words'] += r[2]
+        elif any(abs(h[0] - r[1]) <= EDGE or abs(r[0] - h[1]) <= EDGE for h in home):
+            out['hidden_edge'] += 1
+            out['hidden_edge_words'] += r[2]
+    return out
+
+
+def frag_row(name: str, counts: Mapping[str, int]) -> str:
+    c = counts
+    return (
+        f"{name:26} cards {c['cards']:>4} home {c['home']:>3} | home pairs {c['home_pairs']:>3} "
+        f"(same recording {c['home_pairs_same_recording']:>3}) | hidden inside {c['hidden_inside']:>3} "
+        f"({c['hidden_inside_words']}w) edge {c['hidden_edge']:>3} ({c['hidden_edge_words']}w)"
+    )
+
+
 def _pairs(values: Sequence[str]) -> list[tuple[str, str]]:
     out = []
     for value in values:
@@ -105,6 +151,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_score.add_argument('day')
     p_score.add_argument('runs', nargs='+')
     p_score.add_argument('--ignore-kind', action='append', default=None, help='default: voice_work (dictation)')
+    p_frag = sub.add_parser('frag')
+    p_frag.add_argument('day')
+    p_frag.add_argument('runs', nargs='+')
+    p_frag.add_argument('--gap', type=float, default=180.0, help='seconds between Home cards counted as a pair')
     p_diff = sub.add_parser('diff')
     p_diff.add_argument('runs', nargs='+')
     args = parser.parse_args(argv)
@@ -124,6 +174,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         for label, run_id in runs:
             convs = load_run(root, run_id)
             print('  ' + score_row(label, score(ideal, conversations_partition(convs, lines), lines)))
+        return 0
+
+    if args.command == 'frag':
+        print(args.day)
+        baseline = root / 'corpus' / args.day / 'baseline' / 'v3_conversations.jsonl'
+        if baseline.exists():
+            rows = [json.loads(r) for r in baseline.read_text(encoding='utf-8').splitlines() if r.strip()]
+            print('  ' + frag_row('production', frag(rows, gap=args.gap)))
+        for label, run_id in runs:
+            print('  ' + frag_row(label, frag(load_run(root, run_id), gap=args.gap)))
         return 0
 
     if len(runs) < 2:

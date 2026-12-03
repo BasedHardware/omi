@@ -55,7 +55,8 @@ enum SavedPendantReconnectObservedTrigger {
   resume("resume"),
   adapterOn("adapter_on"),
   backoff("backoff"),
-  nativeRetry("native_retry");
+  nativeRetry("native_retry"),
+  accessoryMigrated("accessory_migrated");
   const SavedPendantReconnectObservedTrigger(this.wireName);
   final String wireName;
 }
@@ -2600,7 +2601,8 @@ enum PaywallOpenedSource {
   freeCap("free_cap"),
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
-  heldRecordingDetail("held_recording_detail");
+  heldRecordingDetail("held_recording_detail"),
+  freeMinutesWarning("free_minutes_warning");
   const PaywallOpenedSource(this.wireName);
   final String wireName;
 }
@@ -2692,7 +2694,8 @@ enum UpgradePlanSelectedSource {
   freeCap("free_cap"),
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
-  heldRecordingDetail("held_recording_detail");
+  heldRecordingDetail("held_recording_detail"),
+  freeMinutesWarning("free_minutes_warning");
   const UpgradePlanSelectedSource(this.wireName);
   final String wireName;
 }
@@ -2920,29 +2923,6 @@ final class SubscriptionCancelAbandoned extends RegisteredEvent {
   String get wireName => "Subscription Cancel Abandoned";
   @override
   Map<String, Object> get properties => {"step": step, "reason": reason.wireName};
-}
-
-enum SubscriptionCancelHelpTappedReason {
-  tooExpensive("too_expensive"),
-  notUsingEnough("not_using_enough"),
-  missingFeatures("missing_features"),
-  audioQuality("audio_quality"),
-  batteryDrain("battery_drain"),
-  foundAlternative("found_alternative"),
-  other("other"),
-  none("none"),
-  unknown("unknown");
-  const SubscriptionCancelHelpTappedReason(this.wireName);
-  final String wireName;
-}
-
-final class SubscriptionCancelHelpTapped extends RegisteredEvent {
-  const SubscriptionCancelHelpTapped({required this.reason});
-  final SubscriptionCancelHelpTappedReason reason;
-  @override
-  String get wireName => "Subscription Cancel Help Tapped";
-  @override
-  Map<String, Object> get properties => {"reason": reason.wireName};
 }
 
 enum SubscriptionYearlySwitchShownSurface {
@@ -3228,7 +3208,8 @@ enum PaywallVariantShownSource {
   freeCap("free_cap"),
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
-  heldRecordingDetail("held_recording_detail");
+  heldRecordingDetail("held_recording_detail"),
+  freeMinutesWarning("free_minutes_warning");
   const PaywallVariantShownSource(this.wireName);
   final String wireName;
 }
@@ -3303,6 +3284,15 @@ final class PaywallMonthlyFallbackDismissed extends RegisteredEvent {
   String get wireName => "Paywall Monthly Fallback Dismissed";
   @override
   Map<String, Object> get properties => {"trial": trial};
+}
+
+final class PaywallProofShown extends RegisteredEvent {
+  const PaywallProofShown({required this.quotes});
+  final int quotes;
+  @override
+  String get wireName => "Paywall Proof Shown";
+  @override
+  Map<String, Object> get properties => {"quotes": quotes};
 }
 
 final class OnboardingWebviewShown extends RegisteredEvent {
@@ -3736,6 +3726,33 @@ final class SubscriptionQuietRowTapped extends RegisteredEvent {
   Map<String, Object> get properties => {};
 }
 
+final class PlanMinutesWarningShown extends RegisteredEvent {
+  const PlanMinutesWarningShown({required this.threshold});
+  final int threshold;
+  @override
+  String get wireName => "Plan Minutes Warning Shown";
+  @override
+  Map<String, Object> get properties => {"threshold": threshold};
+}
+
+final class PlanMinutesWarningTapped extends RegisteredEvent {
+  const PlanMinutesWarningTapped({required this.threshold});
+  final int threshold;
+  @override
+  String get wireName => "Plan Minutes Warning Tapped";
+  @override
+  Map<String, Object> get properties => {"threshold": threshold};
+}
+
+final class PlanMinutesWarningDismissed extends RegisteredEvent {
+  const PlanMinutesWarningDismissed({required this.threshold});
+  final int threshold;
+  @override
+  String get wireName => "Plan Minutes Warning Dismissed";
+  @override
+  Map<String, Object> get properties => {"threshold": threshold};
+}
+
 final class MobileDeviceHealthDailyRingRead extends RegisteredEvent {
   const MobileDeviceHealthDailyRingRead({required this.disconnectsDuringRingRead, required this.disconnectsWithRingReadState, required this.rssiBelowMinus90, required this.rssiMinus90ToMinus80, required this.rssiMinus80ToMinus60, required this.rssiAtLeastMinus60, required this.rssiUnknown});
   final int disconnectsDuringRingRead;
@@ -3890,7 +3907,8 @@ enum BatteryReadingHiddenReason {
   chargingLow("charging_low"),
   firstPairing("first_pairing"),
   longCharge("long_charge"),
-  flat("flat");
+  flat("flat"),
+  unconfirmed("unconfirmed");
   const BatteryReadingHiddenReason(this.wireName);
   final String wireName;
 }
@@ -3900,6 +3918,60 @@ final class BatteryReadingHidden extends RegisteredEvent {
   final BatteryReadingHiddenReason reason;
   @override
   String get wireName => "Battery Reading Hidden";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
+}
+
+enum ConversationAudioReadySource {
+  serverConversation("server_conversation"),
+  serverParts("server_parts"),
+  local("local"),
+  serverAfterLocalFailure("server_after_local_failure");
+  const ConversationAudioReadySource(this.wireName);
+  final String wireName;
+}
+
+enum ConversationAudioReadyLocalCoverage {
+  notChecked("not_checked"),
+  none("none"),
+  partial("partial"),
+  full("full");
+  const ConversationAudioReadyLocalCoverage(this.wireName);
+  final String wireName;
+}
+
+final class ConversationAudioReady extends RegisteredEvent {
+  const ConversationAudioReady({required this.source, required this.localCoverage, required this.loadMs, required this.pollCount, required this.conversationAgeHours});
+  final ConversationAudioReadySource source;
+  final ConversationAudioReadyLocalCoverage localCoverage;
+  final int loadMs;
+  final int pollCount;
+  final int conversationAgeHours;
+  @override
+  String get wireName => "Conversation Audio Ready";
+  @override
+  Map<String, Object> get properties => {"source": source.wireName, "local_coverage": localCoverage.wireName, "load_ms": loadMs, "poll_count": pollCount, "conversation_age_hours": conversationAgeHours};
+}
+
+enum SubscriptionCancelHelpTappedReason {
+  tooExpensive("too_expensive"),
+  notUsingEnough("not_using_enough"),
+  missingFeatures("missing_features"),
+  audioQuality("audio_quality"),
+  batteryDrain("battery_drain"),
+  foundAlternative("found_alternative"),
+  other("other"),
+  none("none"),
+  unknown("unknown");
+  const SubscriptionCancelHelpTappedReason(this.wireName);
+  final String wireName;
+}
+
+final class SubscriptionCancelHelpTapped extends RegisteredEvent {
+  const SubscriptionCancelHelpTapped({required this.reason});
+  final SubscriptionCancelHelpTappedReason reason;
+  @override
+  String get wireName => "Subscription Cancel Help Tapped";
   @override
   Map<String, Object> get properties => {"reason": reason.wireName};
 }
@@ -3919,4 +3991,200 @@ final class ConversationManualEnd extends RegisteredEvent {
   String get wireName => "Conversation Manual End";
   @override
   Map<String, Object> get properties => {"result": result.wireName, "response_ms": responseMs};
+}
+
+enum HomeRowClockStartedJourney {
+  search("search"),
+  chatText("chat_text"),
+  chatVoice("chat_voice"),
+  subscriptionCancel("subscription_cancel"),
+  summaryFeedback("summary_feedback"),
+  recordingFeedback("recording_feedback"),
+  notificationOpen("notification_open"),
+  integrationConnect("integration_connect"),
+  integrationSync("integration_sync"),
+  onboarding("onboarding"),
+  permission("permission"),
+  taskMutation("task_mutation"),
+  conversationLoad("conversation_load"),
+  capture("capture");
+  const HomeRowClockStartedJourney(this.wireName);
+  final String wireName;
+}
+
+enum HomeRowClockStartedSurface {
+  background("background"),
+  foregroundPreviewOn("foreground_preview_on"),
+  foregroundPreviewOff("foreground_preview_off");
+  const HomeRowClockStartedSurface(this.wireName);
+  final String wireName;
+}
+
+enum HomeRowClockStartedHoldArm {
+  held("held"),
+  unheld("unheld");
+  const HomeRowClockStartedHoldArm(this.wireName);
+  final String wireName;
+}
+
+enum HomeRowClockStartedClock {
+  firstVisible("first_visible"),
+  completedVisible("completed_visible");
+  const HomeRowClockStartedClock(this.wireName);
+  final String wireName;
+}
+
+final class HomeRowClockStarted extends RegisteredEvent {
+  const HomeRowClockStarted({required this.correlationId, required this.journey, required this.surface, required this.holdArm, required this.clock});
+  final EventCorrelation correlationId;
+  final HomeRowClockStartedJourney journey;
+  final HomeRowClockStartedSurface surface;
+  final HomeRowClockStartedHoldArm holdArm;
+  final HomeRowClockStartedClock clock;
+  @override
+  String get wireName => "home_row_clock_started";
+  @override
+  Map<String, Object> get properties => {"correlation_id": correlationId.value, "journey": journey.wireName, "start_app_state": surface.wireName, "hold_arm": holdArm.wireName, "clock": clock.wireName};
+}
+
+enum HomeRowFirstVisibleJourney {
+  search("search"),
+  chatText("chat_text"),
+  chatVoice("chat_voice"),
+  subscriptionCancel("subscription_cancel"),
+  summaryFeedback("summary_feedback"),
+  recordingFeedback("recording_feedback"),
+  notificationOpen("notification_open"),
+  integrationConnect("integration_connect"),
+  integrationSync("integration_sync"),
+  onboarding("onboarding"),
+  permission("permission"),
+  taskMutation("task_mutation"),
+  conversationLoad("conversation_load"),
+  capture("capture");
+  const HomeRowFirstVisibleJourney(this.wireName);
+  final String wireName;
+}
+
+enum HomeRowFirstVisibleSurface {
+  background("background"),
+  foregroundPreviewOn("foreground_preview_on"),
+  foregroundPreviewOff("foreground_preview_off");
+  const HomeRowFirstVisibleSurface(this.wireName);
+  final String wireName;
+}
+
+enum HomeRowFirstVisibleHoldArm {
+  held("held"),
+  unheld("unheld");
+  const HomeRowFirstVisibleHoldArm(this.wireName);
+  final String wireName;
+}
+
+final class HomeRowFirstVisible extends RegisteredEvent {
+  const HomeRowFirstVisible({required this.correlationId, required this.journey, required this.surface, required this.holdArm, required this.elapsedMs});
+  final EventCorrelation correlationId;
+  final HomeRowFirstVisibleJourney journey;
+  final HomeRowFirstVisibleSurface surface;
+  final HomeRowFirstVisibleHoldArm holdArm;
+  final int elapsedMs;
+  @override
+  String get wireName => "home_row_first_visible";
+  @override
+  Map<String, Object> get properties => {"correlation_id": correlationId.value, "journey": journey.wireName, "start_app_state": surface.wireName, "hold_arm": holdArm.wireName, "elapsed_ms": elapsedMs};
+}
+
+enum HomeRowCompletedVisibleJourney {
+  search("search"),
+  chatText("chat_text"),
+  chatVoice("chat_voice"),
+  subscriptionCancel("subscription_cancel"),
+  summaryFeedback("summary_feedback"),
+  recordingFeedback("recording_feedback"),
+  notificationOpen("notification_open"),
+  integrationConnect("integration_connect"),
+  integrationSync("integration_sync"),
+  onboarding("onboarding"),
+  permission("permission"),
+  taskMutation("task_mutation"),
+  conversationLoad("conversation_load"),
+  capture("capture");
+  const HomeRowCompletedVisibleJourney(this.wireName);
+  final String wireName;
+}
+
+enum HomeRowCompletedVisibleSurface {
+  background("background"),
+  foregroundPreviewOn("foreground_preview_on"),
+  foregroundPreviewOff("foreground_preview_off");
+  const HomeRowCompletedVisibleSurface(this.wireName);
+  final String wireName;
+}
+
+enum HomeRowCompletedVisibleHoldArm {
+  held("held"),
+  unheld("unheld");
+  const HomeRowCompletedVisibleHoldArm(this.wireName);
+  final String wireName;
+}
+
+final class HomeRowCompletedVisible extends RegisteredEvent {
+  const HomeRowCompletedVisible({required this.correlationId, required this.journey, required this.surface, required this.holdArm, required this.elapsedMs});
+  final EventCorrelation correlationId;
+  final HomeRowCompletedVisibleJourney journey;
+  final HomeRowCompletedVisibleSurface surface;
+  final HomeRowCompletedVisibleHoldArm holdArm;
+  final int elapsedMs;
+  @override
+  String get wireName => "home_row_completed_visible";
+  @override
+  Map<String, Object> get properties => {"correlation_id": correlationId.value, "journey": journey.wireName, "start_app_state": surface.wireName, "hold_arm": holdArm.wireName, "elapsed_ms": elapsedMs};
+}
+
+final class PendantStopQuestionShown extends RegisteredEvent {
+  const PendantStopQuestionShown();
+  @override
+  String get wireName => "Pendant Stop Question Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum PendantStopQuestionAnsweredReason {
+  uncomfortableToWear("uncomfortable_to_wear"),
+  forgotOrNoHabit("forgot_or_no_habit"),
+  chargingIsAHassle("charging_is_a_hassle"),
+  notUsefulEnough("not_useful_enough"),
+  deviceProblem("device_problem"),
+  other("other"),
+  noteOnly("note_only");
+  const PendantStopQuestionAnsweredReason(this.wireName);
+  final String wireName;
+}
+
+enum PendantStopQuestionAnsweredPlan {
+  paid("paid"),
+  free("free"),
+  unknown("unknown");
+  const PendantStopQuestionAnsweredPlan(this.wireName);
+  final String wireName;
+}
+
+final class PendantStopQuestionAnswered extends RegisteredEvent {
+  const PendantStopQuestionAnswered({required this.reason, required this.daysWithoutConnection, required this.noteProvided, required this.plan});
+  final PendantStopQuestionAnsweredReason reason;
+  final int daysWithoutConnection;
+  final bool noteProvided;
+  final PendantStopQuestionAnsweredPlan plan;
+  @override
+  String get wireName => "Pendant Stop Question Answered";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName, "days_without_connection": daysWithoutConnection, "note_provided": noteProvided, "plan": plan.wireName};
+}
+
+final class PendantStopQuestionDismissed extends RegisteredEvent {
+  const PendantStopQuestionDismissed();
+  @override
+  String get wireName => "Pendant Stop Question Dismissed";
+  @override
+  Map<String, Object> get properties => {};
 }

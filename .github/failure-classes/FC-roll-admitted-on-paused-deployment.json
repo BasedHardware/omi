@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-roll-admitted-on-paused-deployment",
+  "family": "cross-boundary-contract",
+  "violated_contract": "An image-roll gate that admits a live Deployment by its spec must admit only an object the Deployment controller will actually roll. A Deployment with spec.paused accepts a template patch but creates no new ReplicaSet pods, so the rollout wait times out with nothing replaced, and a rollback dispatched against the same paused object hangs the same way. A paused spec captured in the admitted baseline does not make the roll progress; it only makes the gate agree with the stuck state.",
+  "canonical_prevention": "The preserve-live worker helper's target-state check refuses a paused worker Deployment, so inventory (the deployer's dispatch baseline), deploy, dry-run and verify all stop before any write with a named reason; the operator resumes the Deployment first.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/test_worker_image_only.py",
+    "backend/tests/unit/test_worker_depth_only.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/worker_image_only.py",
+    ".github/scripts/worker_depth_only.py"
+  ],
+  "status": "open"
+}

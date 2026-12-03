@@ -42,6 +42,12 @@ def _contains(field_path: str) -> FirestoreIndexField:
 # callers migrate one compound serving query at a time into QUERY_SPECS.
 INDEX_ONLY_REQUIREMENTS = (
     FirestoreIndexRequirement(
+        'native_finish_transcript_coverage',
+        'conversation_finalization_jobs',
+        'COLLECTION',
+        (_asc('native_finish_transcript.state'), _asc('native_finish_transcript.updated_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'enrichment_age_gate_unpark_newest',
         'sync_reprocess_outbox',
         'COLLECTION',
@@ -2295,6 +2301,7 @@ FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
     ('screen_activity', 'ocrText'),
     ('screen_activity', 'windowTitle'),
     ('conversations', 'live_transcript_replay_receipt'),
+    ('transcript_parts', 'parts'),
     # Internal, bounded metadata read by document ID only; descendants inherit.
     ('conversations', 'owner_recognition_diagnostics'),
     # Lease observations are projected from an existing owner index.
@@ -2305,8 +2312,12 @@ FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
 FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_REQUIREMENTS + (
     FieldIndexRequirement('conversations_v3_pending_sweep', 'conversations', 'v3_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_processing_sweep', 'conversations', 'v3_process_pending', ('ASCENDING',)),
+    FieldIndexRequirement('conversations_v3_memory_sweep', 'conversations', 'v3_memory_pending', ('ASCENDING',)),
     FieldIndexRequirement(
         'conversations_v3_audio_purge_sweep', 'conversations', 'v3_audio_purge_pending', ('ASCENDING',)
+    ),
+    FieldIndexRequirement(
+        'v3_transcript_retirement_sweep', 'transcript_parts', 'transcript_retirement_oldest_at', ('ASCENDING',)
     ),
     FieldIndexRequirement('record_custody_receipt_expiry', 'record_custody_recoveries', 'recorded_at', ('ASCENDING',)),
     FieldIndexRequirement('lifecycle_pair_finalization_status', 'conversations', 'finalization_status', ('ASCENDING',)),

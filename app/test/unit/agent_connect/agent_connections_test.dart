@@ -446,4 +446,69 @@ void _registerPromptAndGrantTests() {
       }
     });
   });
+
+  group('Claude', () {
+    test('a live grant from Claude counts whether it used the registered id or a metadata URL', () {
+      for (final clientId in [
+        'omi-claude-prod',
+        'omi-claude-dev',
+        'https://claude.ai/oauth/mcp-oauth-client-metadata',
+        'https://www.claude.com/client.json',
+      ]) {
+        final connections = AgentConnections.from(grants: [
+          {'id': 'g', 'status': 'active', 'client_id': clientId},
+        ], keys: const []);
+        expect(connections.claudeConnected, isTrue, reason: clientId);
+        expect(connections.chatGptConnected, isFalse, reason: clientId);
+      }
+    });
+
+    test('lookalike hosts, plain http, revoked grants and ChatGPT are not Claude', () {
+      final connections = AgentConnections.from(grants: [
+        {'id': 'a', 'status': 'active', 'client_id': 'https://claude.ai.example.com/meta'},
+        {'id': 'b', 'status': 'active', 'client_id': 'http://claude.ai/meta'},
+        {'id': 'c', 'status': 'active', 'client_id': 'omi-claude-prod', 'revoked_at': '2026-11-01T00:00:00Z'},
+        {'id': 'd', 'status': 'active', 'client_id': 'omi-chatgpt-prod'},
+      ], keys: const []);
+      expect(connections.claudeConnected, isFalse);
+      expect(connections.chatGptConnected, isTrue);
+    });
+
+    test('withoutChatGpt keeps Claude and withoutClaude keeps ChatGPT', () {
+      final connections = AgentConnections.from(grants: [
+        {'id': 'c', 'status': 'active', 'client_id': 'omi-claude-prod'},
+        {'id': 'g', 'status': 'active', 'client_id': 'omi-chatgpt-prod'},
+      ], keys: const []);
+      expect(connections.withoutChatGpt().claudeConnected, isTrue);
+      expect(connections.withoutClaude().chatGptConnected, isTrue);
+      expect(connections.withoutClaude().claudeConnected, isFalse);
+    });
+
+    test('hasAnyConnection: any live grant or any key counts; a failed list throws', () async {
+      AgentConnectService service({List<Map<String, dynamic>> grants = const [], List<McpApiKey> keys = const []}) =>
+          AgentConnectService(
+            loadGrants: () async => McpOauthGrants(grants: grants),
+            loadKeys: () async => keys,
+          );
+      expect(await service().hasAnyConnection(), isFalse);
+      expect(
+        await service(grants: [
+          {'id': 'x', 'status': 'active', 'client_id': 'some-other-app'}
+        ]).hasAnyConnection(),
+        isTrue,
+      );
+      expect(
+        await service(grants: [
+          {'id': 'x', 'status': 'revoked', 'client_id': 'some-other-app'}
+        ]).hasAnyConnection(),
+        isFalse,
+      );
+      expect(await service(keys: [key('k', 'Made on the web')]).hasAnyConnection(), isTrue);
+      final failing = AgentConnectService(
+        loadGrants: () async => throw Exception('offline'),
+        loadKeys: () async => const [],
+      );
+      expect(failing.hasAnyConnection(), throwsException);
+    });
+  });
 }

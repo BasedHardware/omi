@@ -382,6 +382,28 @@ def test_rotation_keeps_its_own_lookup_beside_a_crowded_earlier_cut(monkeypatch)
     assert recordings['l'].get('_v3_page_continues') and not held(recordings)  # main's rotation hold
 
 
+def test_a_rotation_seal_is_no_live_cut_while_other_cuts_still_hold(monkeypatch):
+    # L was rotation-sealed right after its last line, and R, opened then on L's device, closed into the batch
+    # handoff: main's rotation hold lets L go, and the reconnect lookup skips L. A's reconnect successor B still holds.
+    rotated = source(
+        'l',
+        started_at=at(600),
+        finished_at=at(900),
+        v3_pending=False,
+        v3_rotation_cap_seconds=240.0,
+        client_device_id=OTHER,
+        record_lane_owner='batch_live_v1',
+        record_sealed_at=epoch(900),
+        transcript_segments=[{'text': 'rotated speech', 'start': 1, 'end': 299}],
+    )
+    handoff = {'id': 'r', 'recording': True, 'status': 'completed', 'record_lane_owner': 'batch_live_v1'}
+    handoff.update(
+        client_device_id=OTHER, started_at=at(900), created_at=at(900), home_transcription_pending_at=at(920)
+    )
+    recordings = mark(monkeypatch, scene({}, extra=[rotated, handoff]), 950, loaded=('a', 'l'))
+    assert held(recordings) and not held(recordings, 'l') and not recordings['l'].get('_v3_page_continues')
+
+
 def test_the_newest_cut_is_looked_up_before_an_older_crowded_one(monkeypatch):
     # A's old window is crowded past the read bound; the active stretch's cut (A2, sealed at 902 s) comes first.
     recent = source(
@@ -593,16 +615,18 @@ async def test_rotation_joins_a_successor_still_in_finalization_past_the_cap(str
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('continuity', ['on', 'off'])
-async def test_rotation_lets_a_closed_capture_from_another_device_go_as_main_does(strict, monkeypatch, continuity):
-    # A rotated at 300 s and landed; B opened then on another device and closed at 400 s into the server-batch
-    # handoff (completed, home_transcription_pending_at, no speech yet). main queues A's notes at 621 s.
+@pytest.mark.parametrize('device', [OTHER, PHONE], ids=['other_device', 'same_device'])
+async def test_rotation_lets_a_closed_capture_go_as_main_does(strict, monkeypatch, continuity, device):
+    # A rotated at 300 s and landed; B opened then, on another device or the same phone, and closed at 400 s into
+    # the server-batch handoff (completed, home_transcription_pending_at, no speech yet). main queues A's notes at
+    # 621 s. A rotation seal is no live cut, so the reconnect wait (up to 1,300 s here) never applies to A.
     monkeypatch.setenv('CONVERSATIONS_V3_CAPTURE_CONTINUITY', continuity)
     a_end = T0 + timedelta(seconds=300)
     strict.rows[path('a')] = recording_row('a', T0, finished_at=a_end, v3_rotation_cap_seconds=240.0)
     land(strict, 'a', speech(10), a_end + timedelta(seconds=10))
     seal(strict, 'a', a_end)
     closed = T0 + timedelta(seconds=400)
-    strict.rows[path('b')] = recording_row('b', a_end, client_device_id=OTHER, status='completed', finished_at=closed)
+    strict.rows[path('b')] = recording_row('b', a_end, client_device_id=device, status='completed', finished_at=closed)
     strict.rows[path('b')].update(finalization_status='completed', home_transcription_pending_at=closed)
     strict.rows[path('b')].update(v3_pending=False, v3_speech_landed_at=a_end)
     loader = real_loader(strict, monkeypatch)

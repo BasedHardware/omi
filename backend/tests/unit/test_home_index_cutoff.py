@@ -13,8 +13,12 @@ from database import home_visibility_index as index
 NOW = datetime(2026, 11, 29, 2, 0, tzinfo=timezone.utc)
 
 
+FENCE = NOW - timedelta(days=30)
+
+
 @pytest.fixture(autouse=True)
-def fresh_memo():
+def fresh_memo(monkeypatch):
+    monkeypatch.setenv(index.WRITER_FENCE_ENV, FENCE.isoformat())
     index._cutoffs.clear()
     yield
     index._cutoffs.clear()
@@ -118,9 +122,9 @@ def test_certifies_newest_key_across_every_row_once_and_then_reuses_it():
     assert (client.reads, client.writes) == (3, 1)
 
 
-def test_an_owner_with_no_dated_rows_gets_the_epoch():
+def test_an_owner_with_no_dated_rows_gets_the_writer_fence():
     client = _Client([{'status': 'completed'}])
-    assert index.cutoff('u', client=client, now=NOW) == index._EPOCH
+    assert index.cutoff('u', client=client, now=NOW) == FENCE
 
 
 @pytest.mark.parametrize(
@@ -175,12 +179,70 @@ def test_cohorts_and_kill_switch(monkeypatch):
     served = sum(index.enabled(uid) for uid in sample)
     assert 120 < served < 280
     monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT', '100')
-    # Served owners are not audited: they have no legacy page to check.
-    assert not any(index.audit_enabled(uid) for uid in sample if index.enabled(uid))
-    assert all(index.audit_enabled(uid) for uid in sample if not index.enabled(uid))
+    # Served owners are audited too: the route audits only pages it actually served from legacy.
+    assert all(index.audit_enabled(uid) for uid in sample)
 
     monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_ENABLED', 'off')
     assert not index.enabled('named') and not index.audit_enabled('other')
+
+
+@pytest.mark.parametrize('fence', [None, 'not-a-time', '2026-11-29T00:00:00', (NOW + timedelta(minutes=1)).isoformat()])
+def test_no_cutoff_is_read_or_stored_before_the_writer_fence(monkeypatch, fence):
+    if fence is None:
+        monkeypatch.delenv(index.WRITER_FENCE_ENV)
+    else:
+        monkeypatch.setenv(index.WRITER_FENCE_ENV, fence)
+    client = _Client([{'created_at': NOW - timedelta(days=1)}])
+    before = index._CUTOFF['unfenced']._value.get()
+    assert index.cutoff('u', client=client, now=NOW) is None
+    assert (client.reads, client.writes, client.docs) == (0, 0, {})
+    assert index._CUTOFF['unfenced']._value.get() == before + 1
+
+
+def test_a_cutoff_is_never_earlier_than_the_writer_fence(monkeypatch):
+    fence = NOW - timedelta(hours=1)
+    monkeypatch.setenv(index.WRITER_FENCE_ENV, fence.isoformat().replace('+00:00', 'Z'))
+    # Rows an unstamped writer created before the fence stay in the legacy tail.
+    client = _Client([{'created_at': NOW - timedelta(days=1)}, {'created_at': NOW - timedelta(hours=2)}])
+    assert index.cutoff('u', client=client, now=NOW) == fence
+    assert client.docs[CUTOFF_PATH]['cutoff'] == fence
+
+    index._cutoffs.clear()
+    empty = _Client()
+    assert index.cutoff('u', client=empty, now=NOW) == fence
+
+
+def test_a_cutoff_stored_before_the_fence_is_raised_to_it(monkeypatch):
+    fence = NOW - timedelta(hours=1)
+    monkeypatch.setenv(index.WRITER_FENCE_ENV, fence.isoformat())
+    client = _Client([{'created_at': NOW - timedelta(minutes=5)}])
+    client.docs[CUTOFF_PATH] = {'cutoff': NOW - timedelta(days=3), 'version': 1}
+    assert index.cutoff('u', client=client, now=NOW) == fence
+    assert client.writes == 0  # the stored document is never rewritten
+
+    index._cutoffs.clear()
+    del client.docs[CUTOFF_PATH]
+    client.race_create = {'cutoff': NOW - timedelta(days=3), 'version': 1}
+    assert index.cutoff('u', client=client, now=NOW) == fence
+
+
+def test_testflight_stage_admits_owners_whose_beta_app_was_seen(monkeypatch):
+    from utils.conversations import beta_client_marker
+
+    monkeypatch.delenv('OMI_HOME_VISIBILITY_INDEX_OWNERS', raising=False)
+    monkeypatch.delenv('OMI_HOME_VISIBILITY_INDEX_PERCENT', raising=False)
+    monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT', '100')
+    monkeypatch.setattr(beta_client_marker, 'client_seen_cached', lambda uid, **_: uid == 'tester')
+    monkeypatch.delenv(index.STAGE_ENV, raising=False)
+    assert not index.enabled('tester')  # off by default
+
+    monkeypatch.setenv(index.STAGE_ENV, 'beta')
+    assert index.enabled('tester') and not index.enabled('store')
+    # A tester on an app that does not negotiate the index still has legacy pages to audit.
+    assert index.audit_enabled('store') and index.audit_enabled('tester')
+
+    monkeypatch.setenv(index.ENABLED_ENV, 'off')
+    assert not index.enabled('tester')
 
 
 def test_audit_counts_only_rows_above_the_cutoff():

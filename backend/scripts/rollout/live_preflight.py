@@ -484,18 +484,7 @@ class Prover:
             raise Unread('prometheus', 'invalid_sample')
         return values
 
-    def metric_latest(self, query: str) -> list[tuple[float, float]]:
-        """Latest (value, age_seconds) per series.
-
-        The write-boundary gate asks whether a target is up now; a single zero
-        sample inside the window is revision churn under R-20261129-01, and the
-        coverage alerts already own sustained outages with a 30m `for`. Returning
-        every sample would make the gate unpassable while a deployer holds 90/10.
-        A target that disappears keeps its last value for a staleness window, so
-        the sample's age is part of the answer: anything older than
-        SCRAPE_STALE_SECONDS refuses even when that stale value is 1.
-        """
-        end = time.time()
+    def matrix(self, query: str, end: float) -> list[dict]:
         params = urllib.parse.urlencode({'query': query, 'start': end - 1800, 'end': end, 'step': 60})
         data = self.request(
             f'https://monitoring.googleapis.com/v1/projects/{self.project}/location/global/'
@@ -503,17 +492,129 @@ class Prover:
         )
         if data.get('status') != 'success' or data.get('data', {}).get('resultType') != 'matrix':
             raise Unread('prometheus', 'invalid_matrix')
+        return data['data']['result']
+
+    @staticmethod
+    def series_key(metric: dict) -> tuple[tuple[str, Any], ...]:
+        """Pair one series across queries; function results drop the metric name."""
+        return tuple(sorted((name, value) for name, value in metric.items() if name != '__name__'))
+
+    def metric_latest(self, query: str) -> list[dict]:
+        """Latest (value, raw sample age_seconds) per series.
+
+        The write-boundary gate asks whether a target is up now; a single zero
+        sample inside the window is revision churn under R-20261129-01, and the
+        coverage alerts already own sustained outages with a 30m `for`. Returning
+        every sample would make the gate unpassable while a deployer holds 90/10.
+
+        A target that disappears keeps its last value for a staleness window, so
+        the sample's age is part of the answer: anything older than
+        SCRAPE_STALE_SECONDS refuses even when that stale value is 1. The range
+        reply cannot supply that age by itself: every point is stamped with the
+        *evaluation* step and the engine reuses the last raw sample at each step,
+        so a scrape that stopped an hour ago still looks fresh at the current one.
+        `timestamp()` carries the raw sample time for the same series; that is the
+        only stamp this gate trusts, and a series whose raw stamp cannot be paired
+        has an unproved age and is reported stale.
+        """
+        end = time.time()
+        results = self.matrix(query, end)
+        stamps = {
+            self.series_key(series.get('metric') or {}): float(series['values'][-1][1])
+            for series in self.matrix(f'timestamp({query})', end)
+            if series.get('values')
+        }
         latest = []
-        for series in data['data']['result']:
+        for series in results:
             points = series.get('values') or []
+            metric = series.get('metric') or {}
             if not points:
-                latest.append((float('nan'), float('inf')))
+                latest.append({'value': float('nan'), 'age': float('inf'), 'metric': metric})
                 continue
-            value, stamp = float(points[-1][1]), float(points[-1][0])
+            value = float(points[-1][1])
             if not math.isfinite(value):
                 raise Unread('prometheus', 'invalid_sample')
-            latest.append((value, end - stamp))
+            stamp = stamps.get(self.series_key(metric))
+            age = end - stamp if stamp is not None and math.isfinite(stamp) else float('inf')
+            latest.append({'value': value, 'age': age, 'metric': metric})
         return latest
+
+    def expected_targets(self, runtime: dict) -> tuple[list[str], dict]:
+        """Scrape targets the runtime currently advertises, plus its waiting pods.
+
+        GKE roles are scraped per pod, so every pod that could serve a scrape is
+        an expected target and a missing one has to be visible by name. A pod
+        that has not started is not a scrape target: the scrape configuration
+        discovers targets from running pods, so an unscheduled (or still
+        starting) Pending pod has no address to scrape and its absence proves no
+        coverage gap. Counting it as expected refuses a healthy job while the
+        deployment waits for capacity (SCA-5183), which says nothing about the
+        evidence the ramp depends on. Those pods are returned separately as
+        capacity so the shortfall stays visible in the output.
+
+        Only `Pending` is excused. `Unknown` means the kubelet stopped reporting
+        for a pod that was serving, which is exactly when its `up` series stops
+        too, so it stays an expected target and must prove coverage. A pod whose
+        phase cannot be read likewise stays expected, so a malformed reply cannot
+        launder a missing target.
+
+        `observed` counts every matching pod that has not finished, including
+        terminating ones, so the caller can tell "the runtime advertises no pod"
+        from "every pod it advertises is on its way out" and refuse the latter.
+
+        The Cloud Run job is a single synthetic exporter whose per-instance
+        series describe ephemeral instances rather than targets, so it reports
+        no names and its presence check is that the exporter answers now.
+        """
+        if runtime['platform'] != 'gke':
+            return [], {'pods': 0, 'unscheduled': 0, 'starting': 0, 'observed': 0}
+        name = runtime.get('deployed_as', runtime['name'])
+        pods = self.json_command(
+            [
+                'kubectl',
+                '--context',
+                f'gke_{self.project}_{self.region}_prod-omi-gke',
+                '-n',
+                'prod-omi-backend',
+                'get',
+                'pods',
+                '-l',
+                f'app.kubernetes.io/name={name}',
+                '-o',
+                'json',
+            ]
+        )['items']
+        targets = []
+        unscheduled = starting = observed = 0
+        for pod in pods:
+            metadata = pod.get('metadata') or {}
+            if not metadata.get('name'):
+                continue
+            phase = (pod.get('status') or {}).get('phase')
+            if phase in ('Succeeded', 'Failed'):
+                continue
+            # Counted before the terminating filter: a runtime whose last pod is
+            # terminating still has a pod the gate must answer for, and its own
+            # scrape target is already gone.
+            observed += 1
+            if metadata.get('deletionTimestamp'):
+                continue
+            if phase == 'Pending':
+                # A bound pod is starting (image pull, init containers); an
+                # unbound one is waiting for capacity. Neither can carry a
+                # scrape series, so neither is evidence that coverage is lost.
+                if (pod.get('spec') or {}).get('nodeName'):
+                    starting += 1
+                else:
+                    unscheduled += 1
+                continue
+            targets.append(metadata['name'])
+        return targets, {
+            'pods': unscheduled + starting,
+            'unscheduled': unscheduled,
+            'starting': starting,
+            'observed': observed,
+        }
 
     def check(self, key: str) -> tuple[bool, str, dict]:
         if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*', key):
@@ -638,24 +739,89 @@ class Prover:
             # its display name (parakeet already does); the name alone can query a
             # job that never exists and read every healthy scrape as dead.
             matcher = entry.get('job_matcher') or 'job=' + json.dumps(entry['name'])
-            samples = self.metric_latest('min(up{' + matcher + '})')
+            # Per target, never an aggregate: min(up{...}) collapses the series,
+            # so a dead or stale sibling hides behind a healthy one and the age of
+            # the aggregate says nothing about each expected target.
+            samples = self.metric_latest('up{' + matcher + '}')
             if not samples:
                 return (
                     False,
                     'scrape_dead',
                     {'key': key, 'job': entry['name'], 'matcher': matcher, 'up': 'absent'},
                 )
-            stale = [age for _, age in samples if age > SCRAPE_STALE_SECONDS]
-            if any(value != 1 for value, _ in samples) or stale:
+            fresh = [s for s in samples if s['value'] == 1 and s['age'] <= SCRAPE_STALE_SECONDS]
+            expected, capacity = self.expected_targets(runtime)
+            if capacity['pods']:
+                print(
+                    f"RAMP_PREFLIGHT NOTE scrape_capacity job={entry['name']} running={len(expected)}"
+                    f" unscheduled={capacity['unscheduled']} starting={capacity['starting']}"
+                )
+            if not expected and capacity['observed']:
+                # The runtime advertises pods but none of them is a target: they
+                # are all waiting, or all terminating. A job keeps answering from
+                # the last series of a pod that is gone, so the fresh samples
+                # below say nothing here: there is no per-pod coverage to grant.
                 return (
                     False,
-                    'scrape_dead',
+                    'scrape_no_running_target',
                     {
                         'key': key,
                         'job': entry['name'],
                         'matcher': matcher,
-                        'up': min(value for value, _ in samples),
-                        'stale': len(stale),
+                        'pods': capacity['observed'],
+                        'unscheduled': capacity['unscheduled'],
+                        'starting': capacity['starting'],
+                        'series': len(samples),
+                    },
+                )
+            if expected:
+                # Presence per expected pod, matched on the scrape configuration's
+                # `pod` label: `instance` carries the target address (IP:port), not
+                # the pod name, so matching it refuses a healthy scrape. A target
+                # whose series vanished, went down, or aged past the staleness
+                # window is missing by name, so a healthy sibling cannot stand in
+                # for it, and a series without a `pod` label proves no target.
+                missing = [pod for pod in expected if not any(str(s['metric'].get('pod', '')) == pod for s in fresh)]
+                if missing:
+                    return (
+                        False,
+                        'scrape_targets_missing',
+                        {
+                            'key': key,
+                            'job': entry['name'],
+                            'matcher': matcher,
+                            'expected': len(expected),
+                            'missing': len(missing),
+                            'series': len(samples),
+                            'stale': sum(1 for s in samples if s['age'] > SCRAPE_STALE_SECONDS),
+                        },
+                    )
+            else:
+                down = sum(1 for s in samples if s['value'] != 1)
+                if down:
+                    return (
+                        False,
+                        'scrape_dead',
+                        {
+                            'key': key,
+                            'job': entry['name'],
+                            'matcher': matcher,
+                            'down': down,
+                            'stale': sum(1 for s in samples if s['age'] > SCRAPE_STALE_SECONDS),
+                        },
+                    )
+            if not expected and not fresh:
+                return (
+                    False,
+                    'scrape_targets_missing',
+                    {
+                        'key': key,
+                        'job': entry['name'],
+                        'matcher': matcher,
+                        'expected': 1,
+                        'missing': 1,
+                        'series': len(samples),
+                        'stale': sum(1 for s in samples if s['age'] > SCRAPE_STALE_SECONDS),
                     },
                 )
         rows = self.source('config/feature-flags.yaml')['flags']

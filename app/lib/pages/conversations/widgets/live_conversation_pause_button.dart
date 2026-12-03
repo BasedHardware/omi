@@ -18,15 +18,12 @@ import 'package:omi/widgets/footer_glass.dart';
 
 /// Pauses the capture, or resumes one the reader paused: the action of Home's live card.
 Future<void> toggleCapturePause(BuildContext context, CaptureProvider provider) async {
-  final phone = provider.liveCaptureSource == 'phone';
   try {
     OmiHaptics.medium();
     if (provider.isPaused) {
       await provider.resumeCapture();
-      if (phone && !provider.isPaused) PlatformManager.instance.analytics.phoneMicRecordingStarted();
     } else {
       await provider.pauseCapture();
-      if (phone) PlatformManager.instance.analytics.phoneMicRecordingStopped();
     }
   } catch (_) {
     // Say so rather than leave an unhandled future.
@@ -42,7 +39,7 @@ Future<void> toggleCapturePause(BuildContext context, CaptureProvider provider) 
   }
   PlatformManager.instance.analytics.recordingMuteToggled(
     isMuted: provider.isPaused,
-    recordingType: phone ? 'phone_mic' : 'device',
+    recordingType: 'device',
   );
 }
 
@@ -58,11 +55,10 @@ class LiveConversationPauseButton extends StatelessWidget {
 
   /// A pause the reader chose, as Home's live card reads it.
   static bool readerPaused(CaptureProvider capture) {
-    final source = capture.liveCaptureSource;
-    if (source != null && source != 'phone') {
+    if (capture.liveCaptureSource != null) {
       return capture.isPaused && capture.recordingState == RecordingState.pause;
     }
-    return capture.isPhoneMicPaused || capture.isPaused;
+    return capture.isPaused;
   }
 
   static bool _available(CaptureProvider capture) {

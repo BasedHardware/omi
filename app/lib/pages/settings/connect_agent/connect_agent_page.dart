@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/pages/settings/connect_agent/agent_key_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/chatgpt_connect_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/chatgpt_page.dart';
+import 'package:omi/pages/settings/connect_agent/claude_connect_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
@@ -12,7 +13,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 
-/// Connect an Agent: ChatGPT in one tap, and agents with their own computer through a copy-paste
+/// Connect an Agent: ChatGPT in one tap, Claude as a custom connector, and agents with their own computer through a copy-paste
 /// prompt that carries a one-time key link. Reloads when the app returns to the foreground, so a
 /// ChatGPT approval made in the ChatGPT app shows up on return.
 class ConnectAgentPage extends StatefulWidget {
@@ -92,6 +93,15 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
     }
   }
 
+  Future<void> _openClaude() async {
+    final disconnected = await showClaudeConnectSheet(context, service: _service, connections: _connections);
+    if (disconnected == true) {
+      // The grants are gone whatever the reload says.
+      if (mounted) setState(() => _connections = _connections?.withoutClaude());
+      await _load();
+    }
+  }
+
   Future<void> _openAgent(ComputerAgent agent) async {
     final key = _connections?.agentKeys[agent];
     if (key == null) {
@@ -138,11 +148,11 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                   Text(l10n.connectAgentIntro, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
                   const SizedBox(height: OmiSpacing.xl),
                   OmiSettingsGroup(
-                    header: l10n.connectAgentOneTap,
+                    header: l10n.connectAgentChatApps,
                     children: [
                       OmiSettingsRow(
                         key: const ValueKey('connect_agent_chatgpt'),
-                        leading: const AgentMonogram('GPT'),
+                        leading: AgentLogo(AgentLogos.chatGpt),
                         title: chatGptBrandName,
                         subtitle: connections.chatGptNeedsReconnect
                             ? l10n.chatGptNeedsReconnect
@@ -151,6 +161,14 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                             ? _connectButton(_openChatGpt, label: l10n.reconnect)
                             : (connections.chatGptConnected ? null : _connectButton(_openChatGpt)),
                         onTap: _openChatGpt,
+                      ),
+                      OmiSettingsRow(
+                        key: const ValueKey('connect_agent_claude'),
+                        leading: AgentLogo(AgentLogos.claude),
+                        title: claudeBrandName,
+                        subtitle: connections.claudeConnected ? l10n.connected : null,
+                        trailing: connections.claudeConnected ? null : _connectButton(_openClaude),
+                        onTap: _openClaude,
                       ),
                     ],
                   ),
@@ -178,24 +196,12 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
   }
 
   Widget _agentRow(BuildContext context, ComputerAgent agent, AgentConnections connections) {
-    final l10n = context.l10n;
     final key = connections.agentKeys[agent];
-    final name = agent.brandName ?? l10n.connectAgentOtherAgent;
-    String? subtitle;
-    if (key != null) {
-      final lastUsed = key.lastUsedAt;
-      // A key the agent has never used means the prompt was not run yet, not that it is connected.
-      subtitle = lastUsed == null
-          ? l10n.connectAgentWaiting
-          : '${l10n.connectAgentKeyActive} · ${l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal()))}';
-    }
     return OmiSettingsRow(
       key: ValueKey('connect_agent_${agent.name}'),
-      leading: agent.brandName == null
-          ? const AgentMonogram('', icon: Icons.terminal)
-          : AgentMonogram(agent.brandName!.substring(0, 2)),
-      title: name,
-      subtitle: subtitle,
+      leading: AgentLogo.forAgent(agent),
+      title: agent.brandName ?? context.l10n.connectAgentOtherAgent,
+      subtitle: agentRowSubtitle(context, agent, connections),
       trailing: key == null ? _connectButton(() => _openAgent(agent)) : null,
       onTap: () => _openAgent(agent),
     );

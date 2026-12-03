@@ -178,6 +178,24 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSAccessorySetupKitSupports</key>
+	<array>
+		<string>Bluetooth</string>
+	</array>
+	<key>NSAccessorySetupBluetoothServices</key>
+	<array>
+		<string>19B10000-E8F2-537E-4F6C-D104768A1214</string>
+		<string>632DE001-604C-446B-A80F-7963E950F3FB</string>
+		<string>1910</string>
+		<string>00001910-0000-1000-8000-00805F9B34FB</string>
+		<string>03D5D5C4-A86C-11EE-9D89-8F2089A49E7E</string>
+		<string>4FAFC201-1FB5-459E-8FCC-C5C9C331914B</string>
+		<string>1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA</string>
+	</array>
+	<key>NSAccessorySetupBluetoothCompanyIdentifiers</key>
+	<array>
+		<string>005D</string>
+	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Omi uses Bluetooth to connect to your Omi wearable and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>

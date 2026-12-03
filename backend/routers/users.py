@@ -19,6 +19,7 @@ import asyncio
 import pytz
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from google.api_core.exceptions import NotFound
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from database import (
@@ -73,7 +74,7 @@ from database.users import (
     resolve_deletion_wipe_job_id,
     set_user_transcription_preferences,
 )
-from utils import ai_profile_refresh, billing_recovery, screen_vector_entitlements
+from utils import ai_profile_refresh, billing_recovery, free_minutes_warning, local_currency, screen_vector_entitlements
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
@@ -326,6 +327,34 @@ def _location_context_consent_response(consent) -> LocationContextConsentRespons
 class DailySummaryTestResponse(UserStatusResponse):
     summary_id: str
     conversations_count: int
+
+
+class PendantStopFeedbackRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    reason: Literal[
+        'uncomfortable_to_wear',
+        'forgot_or_no_habit',
+        'charging_is_a_hassle',
+        'not_useful_enough',
+        'device_problem',
+        'other',
+        'note_only',
+    ]
+    details: Annotated[str, Field(min_length=1, max_length=4000)]
+    days_without_connection: Annotated[int, Field(strict=True, ge=3, le=100_000_000)]
+
+
+@router.post('/v1/users/pendant-stop-feedback', tags=['v1'], status_code=204)
+def submit_pendant_stop_feedback(
+    data: PendantStopFeedbackRequest,
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'memories:modify')),
+):
+    """Store the optional note on the authenticated user's existing profile."""
+    try:
+        users_db.set_user_pendant_stop_feedback(uid, data.reason, data.details, data.days_without_connection)
+    except NotFound as exc:
+        raise HTTPException(status_code=404, detail='User profile not found') from exc
 
 
 @router.get('/v1/users/profile', tags=['v1'], response_model=UserProfileResponse)
@@ -1335,6 +1364,27 @@ def _byok_unlimited_subscription(
     )
 
 
+def _apply_local_currency_offer(
+    response: UserSubscriptionResponse, uid: str, platform: Optional[str], region: Optional[str]
+) -> None:
+    """A buyer with no paid plan sees price strings in their currency (utils.local_currency)."""
+    if response.subscription.plan != PlanType.basic:
+        return
+    prices = [price for plan in response.available_plans for price in plan.prices]
+    try:
+        offer = local_currency.new_buyer_offer(
+            platform, region, lambda: users_db.get_stripe_customer_id(uid), [price.id for price in prices]
+        )
+    except Exception as e:  # noqa: BLE001 - the strings stay as today
+        logger.warning(f"Local currency price lookup failed: {type(e).__name__}")
+        return
+    if not offer.currency or not offer.amounts or not offer.rows:
+        return
+    for price in prices:
+        interval = offer.rows[price.id]['recurring']['interval']
+        price.price_string = f"{local_currency.display_money(offer.amounts[price.id], offer.currency)}/{interval}"
+
+
 @router.get('/v1/users/me/subscription', tags=['v1'], response_model=UserSubscriptionResponse)
 def get_user_subscription_endpoint(
     request: Request,
@@ -1378,6 +1428,7 @@ def get_user_subscription_endpoint(
         )
         funded = allowance
     response.transcription_allowance = TranscriptionAllowanceSnapshot(**allowance.as_dict())
+    _apply_local_currency_offer(response, uid, x_app_platform, request.headers.get(local_currency.REGION_HEADER))
     # Resolve from the real subscription, never the synthetic BYOK response plan.
     try:
         if 'subscription' not in already_read:
@@ -1421,6 +1472,7 @@ def get_user_subscription_endpoint(
         except Exception:  # noqa: BLE001 - the map only helps bind notification-only tokens
             logger.warning('play_billing account map write failed')
     _apply_prepaid_code_switch(response, uid, uses_play=uses_play)
+    free_minutes_warning.attach(response, uid, already_read, allowance, x_app_platform)
     return response
 
 
@@ -1445,6 +1497,16 @@ def process_waiting_recordings(
     if snapshot is not None and snapshot.state == 'capped':
         raise HTTPException(status_code=402, detail={'error': 'usage_budget_exhausted', 'trigger': 'usage_budget'})
     return snapshot
+
+
+def _read_usage_with_period(uid: str, already_read: dict[str, Any]) -> Any:
+    """The month's usage; ``already_read['usage_period']`` is its UTC month, None when the read crossed one."""
+    from utils.funded_processing import monthly_usage
+
+    read = monthly_usage if funded_processing_enabled(uid) else get_monthly_usage_for_subscription
+    usage, already_read['usage_period'] = free_minutes_warning.read_in_one_month(lambda: read(uid))
+    already_read['usage'] = dict(usage) if isinstance(usage, dict) else usage
+    return usage
 
 
 def _never_subscribed(uid: str) -> bool:
@@ -1489,13 +1551,7 @@ def _user_subscription_response(
                 show_subscription_ui=False,
                 phone_call_quota=unlimited_phone_quota,
             )
-        if funded_processing_enabled(uid):
-            from utils.funded_processing import monthly_usage
-
-            usage = monthly_usage(uid)
-        else:
-            usage = get_monthly_usage_for_subscription(uid)
-        already_read['usage'] = dict(usage) if isinstance(usage, dict) else usage
+        usage = _read_usage_with_period(uid, already_read)
         basic_limits = get_basic_plan_limits()
         return UserSubscriptionResponse(
             subscription=_byok_unlimited_subscription(
@@ -1578,14 +1634,8 @@ def _user_subscription_response(
     if not new_plans_enabled and subscription.plan == PlanType.operator:
         subscription.plan = PlanType.unlimited
 
-    # Get current usage
-    if funded_processing_enabled(uid):
-        from utils.funded_processing import monthly_usage
-
-        usage = monthly_usage(uid)
-    else:
-        usage = get_monthly_usage_for_subscription(uid)
-    already_read['usage'] = dict(usage) if isinstance(usage, dict) else usage
+    # Get current usage, with the UTC month that read belongs to
+    usage = _read_usage_with_period(uid, already_read)
 
     # Calculate usage metrics
     transcription_seconds_used = usage.get('transcription_seconds', 0)

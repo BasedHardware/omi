@@ -52,15 +52,19 @@ void main() {
     });
   }
 
-  testWidgets('scrolling to the plans shows both prices and the yearly saving', (tester) async {
+  testWidgets(
+      'scrolling to the plans shows the monthly price, the yearly charge with its per-month line and the saving',
+      (tester) async {
     await _pump(tester, const Size(320, 568));
     final vertical = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);
-    await tester.scrollUntilVisible(find.text('US\$29.99'), 200, scrollable: vertical.first);
+    await tester.scrollUntilVisible(find.text('US\$29.99/mo'), 200, scrollable: vertical.first);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('US\$29.99'), findsOneWidget);
-    expect(find.text('US\$269.91'), findsOneWidget);
-    expect(find.textContaining('Save US\$89.97'), findsOneWidget);
+    expect(find.text('US\$29.99/mo'), findsOneWidget);
+    expect(find.text('US\$269.91/year'), findsOneWidget);
+    expect(find.textContaining('US\$22.49/mo'), findsWidgets);
+    expect(find.textContaining('Billed yearly at'), findsNothing);
+    expect(find.textContaining('Save 25%'), findsOneWidget);
   });
 
   testWidgets('code holders are told where their code goes, beside the trial terms', (tester) async {

@@ -195,3 +195,45 @@ def test_the_conversation_reads_serve_the_end_that_closed_it_without_changing_th
     assert datetime.fromisoformat(served[planner.CUT_FIELD].replace('Z', '+00:00')) == sent
     # A conversation no End closed (or stamped with the experiment off) serves nothing.
     assert Conversation(**{k: v for k, v in row.items() if k != planner.CUT_FIELD}).v3_manual_cut_at is None
+
+
+@pytest.mark.parametrize('status,pending', [('missing', True), ('timeout', True), ('drained', False)])
+def test_checkpoint_finalizes_pinned_owner_after_rollover(route, monkeypatch, status, pending):
+    from unittest.mock import Mock
+
+    mod = route.conversations
+    monkeypatch.setattr(mod, '_get_valid_conversation_by_id', lambda uid, owner, **kw: {'id': owner})
+    writes = Mock()
+    monkeypatch.setattr(mod.conversations_db, 'update_conversation', writes)
+    finalize = Mock(return_value=route.state['finalized'])
+    monkeypatch.setattr(mod, 'finalize_conversation', finalize)
+    mod.process_in_progress_conversation(
+        request=None,
+        uid='u',
+        ended_at='0',
+        response=response(),
+        checkpoint={'status': status, 'conversation_id': 'ending', 'through_s': 4},
+    )
+    finalize.assert_called_once_with('ending', request=None, uid='u')
+    uid, cid, row = writes.call_args.args
+    assert (uid, cid) == ('u', 'ending')
+    assert bool(row.get('end_tail_pending')) == pending
+    assert row['end_checkpoint_at'] is not None
+
+
+@pytest.mark.asyncio
+async def test_pending_end_passes_tail_repair_receipt_without_waiting(route, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
+
+    mod = route.conversations
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
+    monkeypatch.setattr(mod.end_checkpoint, 'wait', AsyncMock(side_effect=AssertionError('must not wait')))
+    finalize = Mock(return_value='finished')
+    monkeypatch.setattr(mod, 'process_in_progress_conversation', finalize)
+    out = response()
+    assert (
+        await mod.end_conversation_with_checkpoint(None, 'u', '0', str(uuid4()), 'pending', 'estimate', out)
+        == 'finished'
+    )
+    finalize.assert_called_once_with(None, 'u', '0', out, mod.end_checkpoint.receipt('missing', None, None, 0))

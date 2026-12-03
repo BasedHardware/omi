@@ -24,7 +24,7 @@ import yaml
 
 INVENTORY = Path(".github/ci-budget.yaml")
 DEFAULT_BUDGET = 5
-PR_EVENTS = {"pull_request", "pull_request_target", "merge_group"}
+PR_EVENTS = {"pull_request", "pull_request_target"}
 
 
 def normalized(value):
@@ -161,7 +161,8 @@ def refresh(root: Path, sample_paths: tuple[Path, Path] | None = None, reseed: b
         executions = sum(observed(counts, wf_name, job["display_name"]))
         seeded = max(1, math.ceil(statistics.median(minutes) * 1.25)) if minutes else DEFAULT_BUDGET
         job["budget_p50_minutes"] = seeded if reseed else old.get("budget_p50_minutes", seeded)
-        pr = bool(PR_EVENTS.intersection(data["workflows"][workflow]["triggers"]))
+        triggers = data["workflows"][workflow]["triggers"]
+        pr = bool(PR_EVENTS.intersection(triggers))
         expected = math.ceil(executions / max(1, job["matrix_size"])) if executions else (1 if pr else 0)
         # The sample is a PR day; explicit nightly calls remain additional when
         # re-seeding rather than subtracting from the new PR sample below.
@@ -170,6 +171,8 @@ def refresh(root: Path, sample_paths: tuple[Path, Path] | None = None, reseed: b
         job["expected_runs_class"] = old.get("expected_runs_class", "sampled-pr-day" if executions else ("unsampled-pr-sentinel" if pr else "non-pr"))
         if "expected_nightly_runs_per_day" in old:
             job["expected_nightly_runs_per_day"] = old["expected_nightly_runs_per_day"]
+        if "merge_group" in triggers:
+            job["expected_merge_group_runs_per_day"] = old.get("expected_merge_group_runs_per_day", 0)
         job["owner"] = old.get("owner", "CI maintainers")
         job["rationale"] = old.get("rationale", "2026-09-26 PR sample p50 x 1.25, rounded up" if minutes else "Unobserved in one-day PR sample; conservative 5-minute placeholder")
     data["schema"] = 1
@@ -229,6 +232,11 @@ def totals(data: dict) -> tuple[dict, float]:
                     # consuming the separately reviewed PR-only daily cap.
                     pr_runs = job["expected_runs_per_day"] - job.get("expected_nightly_runs_per_day", 0)
                     daily[runner] += job["budget_p50_minutes"] * count * pr_runs
+        if "merge_group" in triggers:
+            merge_group_runs = job.get("expected_merge_group_runs_per_day", 0)
+            for runner, count in job["runner_counts"].items():
+                if runner in daily:
+                    daily[runner] += job["budget_p50_minutes"] * count * merge_group_runs
 
     def path_minutes(key: str, visiting: set[str]) -> float:
         if key in signal:
@@ -245,7 +253,8 @@ def totals(data: dict) -> tuple[dict, float]:
         signal[key] = parent + job["budget_p50_minutes"] * job["matrix_size"]
         return signal[key]
 
-    pr_keys = [key for key in data["jobs"] if PR_EVENTS.intersection(data["workflows"][key.split("/", 1)[0]]["triggers"])]
+    pr_keys = [key for key in data["jobs"] if PR_EVENTS.intersection(data["workflows"][key.split("/", 1)[0]]["triggers"])
+               or "merge_group" in data["workflows"][key.split("/", 1)[0]]["triggers"]]
     return daily, max((path_minutes(key, set()) for key in pr_keys), default=0)
 
 
@@ -279,6 +288,10 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
         workflow = key.split("/", 1)[0]
         if PR_EVENTS.intersection(actual["workflows"].get(workflow, {}).get("triggers", {})) and job.get("expected_runs_per_day", 0) == 0:
             errors.append(f"{key}: PR job needs nonzero expected runs/day")
+        if "merge_group" in actual["workflows"].get(workflow, {}).get("triggers", {}):
+            group_runs = job.get("expected_merge_group_runs_per_day")
+            if not isinstance(group_runs, (int, float)) or group_runs < 0:
+                errors.append(f"{key}: nonnegative expected merge-group runs/day required")
         if "dynamic" in job.get("runner_counts", {}):
             errors.append(f"{key}: dynamic runner cannot be budgeted; resolve the matrix runner classes")
     if errors:
@@ -303,8 +316,12 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                         errors.append(f"{key}: new entry needs reviewed rationale")
                     continue
                 generated = actual[section][key]
-                changed = any(previous.get(field) != row.get(field) for field in generated)
+                group_runs = row.get("expected_merge_group_runs_per_day", 0)
+                previous_group_runs = previous.get("expected_merge_group_runs_per_day", 0)
+                group_runs_changed = group_runs != previous_group_runs
+                changed = any(previous.get(field) != row.get(field) for field in generated) or group_runs_changed
                 raised = section == "jobs" and (row["budget_p50_minutes"] > previous["budget_p50_minutes"] or row["expected_runs_per_day"] > previous["expected_runs_per_day"])
+                raised = raised or (section == "jobs" and group_runs > previous_group_runs)
                 if section == "jobs":
                     nightly_added = row.get("expected_nightly_runs_per_day", 0) - previous.get("expected_nightly_runs_per_day", 0)
                     total_added = row["expected_runs_per_day"] - previous["expected_runs_per_day"]
@@ -314,7 +331,7 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                 if changed or raised:
                     if row["rationale"] == previous.get("rationale"):
                         errors.append(f"{key}: structural or budget change needs rationale change")
-                    if section == "jobs" and changed and row["budget_p50_minutes"] == previous["budget_p50_minutes"] and row["expected_runs_per_day"] == previous["expected_runs_per_day"]:
+                    if section == "jobs" and changed and row["budget_p50_minutes"] == previous["budget_p50_minutes"] and row["expected_runs_per_day"] == previous["expected_runs_per_day"] and group_runs == previous_group_runs:
                         # Pure narrowing is allowed without a number change.
                         widening = row["matrix_size"] > previous.get("matrix_size", 1) or row["runner"] != previous.get("runner") or row["if"] != previous.get("if") or row["runs_on"] != previous.get("runs_on")
                         if widening:
@@ -322,9 +339,17 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
         for workflow, row in data["workflows"].items():
             previous = base.get("workflows", {}).get(workflow)
             if previous and trigger_widened(previous.get("triggers", {}), row["triggers"]):
+                added_events = set(row["triggers"]) - set(previous.get("triggers", {}))
                 for key, job in data["jobs"].items():
                     if key.startswith(workflow + "/") and key in base.get("jobs", {}):
                         before = base["jobs"][key]
+                        if "merge_group" in added_events:
+                            before_group_runs = before.get("expected_merge_group_runs_per_day", 0)
+                            after_group_runs = job.get("expected_merge_group_runs_per_day")
+                            if after_group_runs != before_group_runs or job["rationale"] != before.get("rationale"):
+                                continue
+                            errors.append(f"{key}: merge_group trigger needs a reviewed merge-group forecast or rationale")
+                            continue
                         if job["budget_p50_minutes"] == before["budget_p50_minutes"] and job["expected_runs_per_day"] == before["expected_runs_per_day"]:
                             errors.append(f"{key}: trigger change needs explicit budget or expected-runs change")
     return errors

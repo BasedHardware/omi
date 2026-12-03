@@ -21,9 +21,10 @@ from config.batch_pipeline_language import (
     admission_language_exclusion_enabled,
     admission_language_sample_enabled,
     batch_admission_language,
+    declared_language,
     guarded_unit_provider_enabled,
-    pin_untrusted,
     profile_inherited_language,
+    unsupported_declaration_kept,
 )
 from config.batch_pipeline_vendor_overflow import (
     legacy_capacity_fallback_enabled,
@@ -74,12 +75,14 @@ from utils.sync.source_reuse_decode import decode_for_intake
 from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
+from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import OutboxKind, outbox_for
-from utils.batch_pipeline import gpu_overflow
+from utils.batch_pipeline import fresh_class, gpu_overflow
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
-from utils.batch_pipeline.route_selection import select_route
-from utils.sync import legacy_dark
+from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
+from utils.sync import lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
+from utils.batch_pipeline.language_decision_reuse import ConversationLanguageMemo
 from utils.batch_pipeline.language_metrics import record_admission_exclusion, record_route, record_sample_window
 from utils.batch_pipeline.retention import batch_artifact_authorize
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
@@ -147,13 +150,6 @@ def _batch_admission(user: dict, target: dict) -> tuple[str | None, str | None]:
         return language, reason
     logger.info('event=batch_admission_language outcome=reclassified reason=%s', reason)
     return 'multi', 'unknown_multilingual_conversation'
-
-
-def _declared_language(target: dict, user: dict) -> str:
-    """The conversation-or-user declaration; 'multi' for a multilingual-profile user, whose pin is not evidence."""
-    if pin_untrusted(user):
-        return 'multi'
-    return normalized_stt_language(target.get('language') or user.get('language'))
 
 
 def _sampled_refusal(target: dict, user: dict, evidence, reason: str = 'unknown_multilingual_conversation') -> None:
@@ -302,10 +298,15 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             return None
         if intake['owner_id'] != uid:
             raise HTTPException(status_code=403, detail='Not authorized to view this sync job')
+        if intake.get('owner_cancelled_at') is not None:
+            # The owner deleted this recording: never redrive or ACK it as processed.
+            return cancelled_status(intake, job_id)
         if intake.get('coalesce_group'):
             return {'_coalescing_intake': intake}
         ledger = tx.get('content', f"{uid}/{intake['content_id']}")
         jobs = [tx.get('jobs', segment) for segment in intake['segment_ids']]
+        if any(job.get('audio_erased_at') is not None for job in jobs):
+            raise BatchPrivacyBlocked('recording_privacy_changed')
         # Polling sometimes redrives a job in this transaction, and partial or
         # complete results may expose conversation IDs. Keep both paths fenced.
         may_redrive = any(job.get('state') == 'dead' and job.get('merge_pending') for job in jobs)
@@ -619,6 +620,160 @@ async def _probe_upload_allowance(
         return None
 
 
+async def _completed_legacy_upload_response(store, uid, content_id, job_id, *, conversation_id, total_files, lane):
+    try:
+        cached = await run_blocking(
+            db_executor,
+            cache_completed,
+            store,
+            uid,
+            content_id,
+            job_id,
+            {
+                'owner_key': owner_key(uid),
+                'conversation_id': conversation_id,
+                'total_files': total_files,
+                'lane': lane,
+            },
+            time.time(),
+        )
+    except BatchPrivacyBlocked as error:
+        # cache_completed checks privacy only after proving a valid
+        # completed receipt. The user deleted its conversation: answer
+        # the synchronous all-success shape (no IDs, no intake write) so
+        # the phone ACKs instead of looping on a 409.
+        if not is_conversation_deleted(error):
+            raise
+        # Re-prove in one transaction that every denial is a deletion;
+        # any other denial raises here and keeps the 409.
+        total = await run_blocking(db_executor, store.run, lambda tx: _only_deleted_total(tx, uid, content_id))
+        if total is None:
+            raise error
+        logger.info('event=batch_intake outcome=conversation_deleted_terminal')
+        return JSONResponse(status_code=200, content=deleted_conversation_result(total))
+    if cached:
+        status = await run_blocking(db_executor, durable_status, store, uid, job_id)
+        if status:
+            return start_response(status)
+    return None
+
+
+def _select_intake_route(
+    language: str,
+    *,
+    uid: str,
+    byok: bool,
+    policy: BatchUnitPolicy,
+    mode: LegacySyncMode,
+    vendor_table: bool,
+    store: FirestoreStore,
+    priority: int,
+    sync_predecessor: bool,
+) -> tuple[SttRoute, bool, str | None]:
+    """Restore immediate overflow at the backend-sync upload boundary only."""
+    saturated = (
+        (lambda: overflow_enabled() and gpu_overflow.saturated(store, priority))
+        if sync_predecessor and priority in overflow_priorities()
+        else None
+    )
+    decision = select_route(
+        language,
+        byok=byok,
+        uid=uid,
+        batch_percent=policy.batch_percent,
+        vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
+        immediate_gpu_overflow=saturated,
+    )
+    provider = mode is not LegacySyncMode.ON and decision.route.stt_route == 'provider'
+    deferred = (
+        None
+        if sync_predecessor or provider or mode is LegacySyncMode.ON
+        else route_overflow_language(decision, language)
+    )
+    return decision.route, provider, deferred
+
+
+def _end_checkpoint_metadata(intake_context: dict | None) -> dict:
+    if not intake_context or not intake_context.get('end_id'):
+        return {}
+    return {
+        'end_checkpoint': {
+            'end_id': intake_context['end_id'],
+            'end_through_s': intake_context.get('audio_end_seconds'),
+        }
+    }
+
+
+async def _upload_languages(
+    target: dict,
+    user: dict,
+    uid: str,
+    admission_language: str | None,
+    sampled: bool,
+    mode: LegacySyncMode,
+    evidence: IntakeRouteEvidence | None,
+) -> tuple[str, str, str | None] | None:
+    """Resolve upload-level language and apply legacy eligibility before staging."""
+    # Experiment declared_unsupported_language_route: a multilingual-profile user's declared language that
+    # Parakeet cannot serve stays the declaration, so the route below is the vendor's from admission.
+    keep_unsupported = await unsupported_declaration_kept(target, user, uid)
+    language = declared_language(target, user, keep_unsupported)
+    # Switch-off retains legacy sync's input; new custody inherits known
+    # context. Previous batch receipts above always keep their original lane.
+    prefs = user.get('transcription_preferences') or {}
+    input_language = normalized_stt_language(user.get('language')) if prefs.get('single_language_mode') else 'multi'
+    inherit = language_inheritance_enabled()
+    inherited = profile_inherited_language(target, user, inherit, keep_unsupported)
+    if inherited:
+        language = inherited
+        if language_class(inherited) == 'supported':
+            # Bound supported context outranks a later user single-mode
+            # preference, including in the legacy eligibility guard.
+            input_language = inherited
+    elif inherit:
+        # Unknown declarations are classification inputs, not capability
+        # proof, even if single-language mode was selected.
+        language = input_language = 'multi'
+    if admission_language is not None:
+        language = input_language = admission_language
+    if sampled or admission_language == 'multi':
+        # The user's declared language (or a multilingual profile's supported pin, admitted unsampled
+        # while legacy drains or is dark) is not capability proof without single-language mode.
+        inherited = None
+        language = input_language = 'multi'
+    if mode is LegacySyncMode.ON and language_guard_enabled() and language_class(input_language) == 'unsupported':
+        # Main's prerecorded language guard; with legacy draining or dark the C8
+        # provider-STT route below serves unsupported speech instead of legacy.
+        record_route('intake', input_language, 'multilingual')
+        record_fallback(
+            component='stt_selection', from_mode='batch', to_mode='modulate', reason='other', outcome='recovered'
+        )
+        if evidence is not None:
+            evidence.language_excluded = True
+        future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
+        return None
+    if (
+        mode is LegacySyncMode.ON
+        and target.get('record_lane_owner') != 'batch_sync_v1'
+        and known_unsupported_batch_language(language)
+    ):
+        # Batch eligibility (lead 41e13b, scope 304254): the conversation-or-user
+        # language names a language the batch Parakeet model cannot serve, so the
+        # worker guard would quarantine its speech. Keep it on legacy sync before
+        # any custody or probe spend. Blank, 'multi' and unknown languages are not
+        # known-unsupported and stay admitted exactly as before. A conversation
+        # with a durable batch-sync owner never falls through to legacy here.
+        record_route('intake', language, 'multilingual')
+        logger.info('event=batch_language_eligibility outcome=legacy reason=known_unsupported_language')
+        if evidence is not None:
+            evidence.language_excluded = True
+        future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
+        return None
+    if inherited:
+        input_language = inherited
+    return language, input_language, inherited
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -641,7 +796,9 @@ async def accept_upload(
     evidence: IntakeRouteEvidence | None = None,
     repair_job_id: str | None = None,
     vendor_table: bool = True,
+    sync_predecessor: bool = False,
     release: str | None = None,
+    tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
@@ -685,47 +842,28 @@ async def accept_upload(
         if refused is not None:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
             return refused
+        if previous.get('status') == 'owner_cancelled':
+            from utils.sync.admission_responses import owner_cancelled_response
+
+            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+            return owner_cancelled_response(previous.get('job_id'), total_files=len(paths), lane=lane)
         if previous.get('dispatch_protocol') == 'batch_v1':
             status = await run_blocking(db_executor, durable_status, store, uid, previous['job_id'])
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
             return start_response(status) if status else sync_content_in_progress_response(previous['job_id'])
         if previous.get('status') == 'completed':
-            try:
-                cached = await run_blocking(
-                    db_executor,
-                    cache_completed,
-                    store,
-                    uid,
-                    content_id,
-                    public_job_id,
-                    {
-                        'owner_key': owner_key(uid),
-                        'conversation_id': conversation_id,
-                        'total_files': len(paths),
-                        'lane': lane,
-                    },
-                    time.time(),
-                )
-            except BatchPrivacyBlocked as error:
-                # cache_completed checks privacy only after proving a valid
-                # completed receipt. The user deleted its conversation: answer
-                # the synchronous all-success shape (no IDs, no intake write) so
-                # the phone ACKs instead of looping on a 409.
-                if not is_conversation_deleted(error):
-                    raise
-                # Re-prove in one transaction that every denial is a deletion;
-                # any other denial raises here and keeps the 409.
-                total = await run_blocking(db_executor, store.run, lambda tx: _only_deleted_total(tx, uid, content_id))
-                if total is None:
-                    raise error
+            completed = await _completed_legacy_upload_response(
+                store,
+                uid,
+                content_id,
+                public_job_id,
+                conversation_id=conversation_id,
+                total_files=len(paths),
+                lane=lane,
+            )
+            if completed is not None:
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-                logger.info('event=batch_intake outcome=conversation_deleted_terminal')
-                return JSONResponse(status_code=200, content=deleted_conversation_result(total))
-            if cached:
-                status = await run_blocking(db_executor, durable_status, store, uid, public_job_id)
-                if status:
-                    future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-                    return start_response(status)
+                return completed
         phase = 'ownership_fence'
         mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
         adopt = None
@@ -862,81 +1000,21 @@ async def accept_upload(
                     total_files=len(paths),
                     lane=lane,
                 )
-        language = _declared_language(target, user)
-        # Switch-off retains legacy sync's input; new custody inherits known
-        # context. Previous batch receipts above always keep their original lane.
-        prefs = user.get('transcription_preferences') or {}
-        input_language = normalized_stt_language(user.get('language')) if prefs.get('single_language_mode') else 'multi'
-        inherit = language_inheritance_enabled()
-        inherited = profile_inherited_language(target, user, inherit)
-        if inherited:
-            language = inherited
-            if language_class(inherited) == 'supported':
-                # Bound supported context outranks a later user single-mode
-                # preference, including in the legacy eligibility guard.
-                input_language = inherited
-        elif inherit:
-            # Unknown declarations are classification inputs, not capability
-            # proof, even if single-language mode was selected.
-            language = input_language = 'multi'
-        if admission_language is not None:
-            language = input_language = admission_language
-        if sampled or admission_language == 'multi':
-            # The user's declared language (or a multilingual profile's supported pin, admitted unsampled
-            # while legacy drains or is dark) is not capability proof without single-language mode.
-            inherited = None
-            language = input_language = 'multi'
-        if mode is LegacySyncMode.ON and language_guard_enabled() and language_class(input_language) == 'unsupported':
-            # Main's prerecorded language guard; with legacy draining or dark the C8
-            # provider-STT route below serves unsupported speech instead of legacy.
-            record_route('intake', input_language, 'multilingual')
-            record_fallback(
-                component='stt_selection', from_mode='batch', to_mode='modulate', reason='other', outcome='recovered'
-            )
-            if evidence is not None:
-                evidence.language_excluded = True
-            future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
+        upload_languages = await _upload_languages(target, user, uid, admission_language, sampled, mode, evidence)
+        if upload_languages is None:
             return None
-        if (
-            mode is LegacySyncMode.ON
-            and target.get('record_lane_owner') != 'batch_sync_v1'
-            and known_unsupported_batch_language(language)
-        ):
-            # Batch eligibility (lead 41e13b, scope 304254): the conversation-or-user
-            # language names a language the batch Parakeet model cannot serve, so the
-            # worker guard would quarantine its speech. Keep it on legacy sync before
-            # any custody or probe spend. Blank, 'multi' and unknown languages are not
-            # known-unsupported and stay admitted exactly as before. A conversation
-            # with a durable batch-sync owner never falls through to legacy here.
-            record_route('intake', language, 'multilingual')
-            logger.info('event=batch_language_eligibility outcome=legacy reason=known_unsupported_language')
-            if evidence is not None:
-                evidence.language_excluded = True
-            future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
-            return None
-        if inherited:
-            input_language = inherited
-        # All-vendor routing: outside its cohort, with its kill switch off, or while this
-        # owner's legacy is on, this is resolve_route exactly (today's routing). Configured
-        # priorities may overflow only when their own GPU backlog is past its SLO.
-        route = select_route(
+        language, input_language, inherited = upload_languages
+        route, provider, overflow_language = _select_intake_route(
             language,
-            byok=byok_enabled,
             uid=uid,
-            batch_percent=policy.batch_percent,
-            vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
-            gpu_saturated=(
-                (lambda: overflow_enabled() and gpu_overflow.saturated(store, int(seed.priority)))
-                if int(seed.priority) in overflow_priorities()
-                else None
-            ),
-        ).route
-        # C8: with legacy draining or dark, a language Parakeet cannot serve goes
-        # to the batch provider-STT stage instead of the legacy fallback; inside the
-        # vendor-routing cohort a supported language may also take a vendor route.
-        provider = mode is not LegacySyncMode.ON and route.stt_route == 'provider'
-        # Existing legacy exits above still apply. This second decision covers
-        # units of uploads that have already reached batch intake.
+            byok=byok_enabled,
+            policy=policy,
+            mode=mode,
+            vendor_table=vendor_table,
+            store=store,
+            priority=int(seed.priority),
+            sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
+        )
         route_guarded_units = not provider and guarded_unit_provider_enabled()
         # Contract (c): admission records the route it actually takes. A unit that
         # stays on Parakeet keeps only the BYOK funding decision (lane 6's dispatch
@@ -1079,8 +1157,8 @@ async def accept_upload(
                 capture_time_trust='untrusted' if getattr(unit, 'recovery_id', None) else None,
             )
 
-        from utils.stt.batch_language import resolve_language
-        from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
+        # The conversation's sticky multilingual decision, read at most once for this upload.
+        memo = ConversationLanguageMemo(store, uid, conversation_id, input_language)
 
         # A sampled upload is decided whole before anything is staged: every unit's strict-VAD
         # speech must be Parakeet-safe vendor audio LID, and every further 30 s of it a Parakeet
@@ -1096,7 +1174,7 @@ async def accept_upload(
                 phase = value
 
             sample = await _sample_language_units(
-                iterator, unit_item, store, input_language, uid, target, user, evidence, set_sample_phase
+                iterator, unit_item, store, input_language, uid, target, user, evidence, set_sample_phase, memo
             )
             if sample is None:
                 future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
@@ -1146,26 +1224,11 @@ async def accept_upload(
                 language_decision = decisions[len(items)]
             else:
                 phase = 'language_probe'
-                probe_guard = ServingLanguageProbeGuard(store, item, authorize=batch_artifact_authorize)
-                # Every self/vendor classification gets fresh dispatch authority on CPU.
-                language_decision = await run_blocking(
-                    sync_executor,
-                    resolve_language,
-                    input_language,
-                    unit.wav,
-                    surface='batch',
-                    cohort_key=uid,
-                    before_probe=probe_guard,
-                    before_self_probe=probe_guard,
-                )
-                # Refusal preserves the caller's source; never acknowledge or admit it.
-                probe_guard.raise_if_denied()
+                language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
             proof = _frozen_language_proof(input_language, language_decision)
-            frozen_language = proof['stt_language']
-            if route_guarded_units and language_class(frozen_language) != 'supported':
-                unit_routes[item.segment_id] = await run_blocking(
-                    db_executor, _guarded_unit_route, frozen_language, uid, policy, vendor_table
-                )
+            await _route_guarded_unit(
+                unit_routes, item.segment_id, proof['stt_language'], uid, policy, vendor_table, route_guarded_units
+            )
             repair_languages[item.segment_id] = proof
             packing.note(item.segment_id, unit, proof)
             phase = 'freeze_audio'
@@ -1230,12 +1293,22 @@ async def accept_upload(
             priority=seed.priority,
             release=release,
             now=accepted_at,
-            excluded=(provider, sampled, record_origin, repair_job_id, _coalescing_group, adopt, usage_period),
+            excluded=(
+                provider,
+                unit_routes,
+                sampled,
+                record_origin,
+                repair_job_id,
+                _coalescing_group,
+                adopt,
+                usage_period,
+            ),
             input_language=input_language,
             language=language,
         )
         outcome = await run_blocking(
             db_executor,
+            fresh_class.admit_served,
             admit,
             store,
             items,
@@ -1253,6 +1326,8 @@ async def accept_upload(
                 'total_files': len(paths),
                 'total_audio_seconds': sum(item.duration_seconds for item in items),
                 'lane': lane,
+                'raw_capture_paths': list((intake_context or {}).get('raw_capture_paths') or ()),
+                **_end_checkpoint_metadata(intake_context),
                 'repair_lineage': lineage_record(intake_context),
                 'repair_languages': repair_languages,
                 **context_fields(intake_context),
@@ -1271,11 +1346,26 @@ async def accept_upload(
                 segment_id: _guarded_unit_enqueue(unit_route, outbox, wakes)
                 for segment_id, unit_route in unit_routes.items()
             },
+            overflow_language=overflow_language,
+            served=(lane, recording_age_seconds, seed.priority, provider, release, repair_job_id, _coalescing_group),
             adopt=adopt,
             coalescing_group=_coalescing_group,
             source_aliases=source_aliases,
             packing_observations=packing_observations,
             intake_refusal=intake_refusal,
+            tail_capture_received_at=(
+                tail_capture_received_at
+                if not (
+                    provider
+                    or record_origin
+                    or decode is not None
+                    or repair_job_id
+                    or _coalescing_group
+                    or adopt
+                    or release
+                )
+                else None
+            ),
         )
         phase = 'wake'
         for row_id, wake_token in wakes.items():
@@ -1353,12 +1443,41 @@ async def _upload_failure_response(
     return _sync_unavailable_response()
 
 
+async def _classify_unit(memo, store, item, input_language, wav, *, remember=True):
+    """One unit's LID decision and its probe guard: the conversation's sticky multilingual decision, else a probe.
+
+    A reused decision is never Parakeet-safe and costs no probe, guard or vendor call. A fresh one is
+    recorded for the conversation when it routes multilingual (``remember``).
+    """
+    from utils.stt.batch_language import resolve_language
+    from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
+
+    probe_guard = ServingLanguageProbeGuard(store, item, authorize=batch_artifact_authorize)
+    reused = await memo.reusable()
+    if reused is not None:
+        return reused, probe_guard
+    # Every self/vendor classification gets fresh dispatch authority on CPU.
+    decision = await run_blocking(
+        sync_executor,
+        resolve_language,
+        input_language,
+        wav,
+        surface='batch',
+        before_probe=probe_guard,
+        before_self_probe=probe_guard,
+    )
+    # Refusal preserves the caller's source; never acknowledge or admit it.
+    probe_guard.raise_if_denied()
+    if remember:
+        await memo.remember(decision, item)
+    return decision, probe_guard
+
+
 async def _sample_language_units(
-    iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase
+    iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase, memo
 ) -> tuple[list, dict] | None:
     """Decide a sampled upload whole before staging, preserving phase and privacy fences."""
-    from utils.stt.batch_language import resolve_language, self_language_class
-    from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
+    from utils.stt.batch_language import self_language_class
 
     queue, decisions, first = [], {}, None
     set_phase('sample_decode')
@@ -1377,19 +1496,17 @@ async def _sample_language_units(
     for index, (unit, speech) in enumerate(zip(queue, speeches)):
         set_phase('language_probe')
         # Every probe of the upload runs here, so any refusal happens before anything is staged.
-        # Authorize each as the exact unit it will replay as (index, derived conversation).
-        probe_guard = ServingLanguageProbeGuard(store, unit_item(unit, index), authorize=batch_artifact_authorize)
-        decision = await run_blocking(
-            sync_executor,
-            resolve_language,
+        # Authorize each as the exact unit it will replay as (index, derived conversation). A conversation
+        # already decided multilingual refuses at its first speech unit without a probe; only a speech
+        # unit's own answer is recorded (a silent unit's audio is not evidence of the conversation's language).
+        decision, probe_guard = await _classify_unit(
+            memo,
+            store,
+            unit_item(unit, index),
             input_language,
             speech[0] if speech is not None else unit.wav,
-            surface='batch',
-            cohort_key=uid,
-            before_probe=probe_guard,
-            before_self_probe=probe_guard,
+            remember=speech is not None,
         )
-        probe_guard.raise_if_denied()
         decisions[index] = decision
         if speech is None:
             continue
@@ -1616,6 +1733,21 @@ def _frozen_language_proof(input_language, decision):
         else 'und' if language_guard_enabled() else input_language
     )
     return language_proof(frozen, decision)
+
+
+async def _route_guarded_unit(
+    unit_routes: dict[str, SttRoute],
+    segment_id: str,
+    language: str,
+    uid: str,
+    policy: BatchUnitPolicy,
+    vendor_table: bool,
+    enabled: bool,
+) -> None:
+    if enabled and language_class(language) != 'supported':
+        unit_routes[segment_id] = await run_blocking(
+            db_executor, _guarded_unit_route, language, uid, policy, vendor_table
+        )
 
 
 def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor_table: bool) -> SttRoute:

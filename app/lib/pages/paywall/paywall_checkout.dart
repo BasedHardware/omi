@@ -24,6 +24,11 @@ enum PaywallCheckoutOutcome { purchased, cancelled, failed, pending, alreadyPaid
 /// webview the `PlansSheet` uses for a free user, with the same analytics. Variants only change
 /// what the reader sees before tapping; nothing about how money moves.
 abstract final class PaywallCheckout {
+  /// Sources that make one offer and no more. A checkout the reader left, or one that failed, closes
+  /// the plans back to where they opened, with nothing offered on top. A card is corrected inside
+  /// Stripe's page, which stays open until the reader leaves it.
+  static const singleOfferSources = {'free_minutes_warning'};
+
   static Future<PaywallCheckoutOutcome> start(
     BuildContext context, {
     required String priceId,
@@ -32,6 +37,7 @@ abstract final class PaywallCheckout {
     required String source,
     void Function(String message)? surface,
     int? trialDays,
+    String? currency,
   }) async {
     final provider = context.read<UsageProvider>();
     final l10n = context.l10n;
@@ -73,7 +79,8 @@ abstract final class PaywallCheckout {
     }
     PlatformManager.instance.analytics.upgradePlanSelected(plan: plan, billingInterval: interval, source: source);
     try {
-      final session = await provider.createUserCheckoutSession(priceId: priceId, trialDays: trialDays);
+      final session =
+          await provider.createUserCheckoutSession(priceId: priceId, trialDays: trialDays, currency: currency);
       if (!context.mounted) return PaywallCheckoutOutcome.cancelled;
       if (session != null && session['error'] == true) {
         // Checkout's 409 is an existing subscription, not a pending cancellation.

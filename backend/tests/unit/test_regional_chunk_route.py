@@ -76,7 +76,6 @@ def buckets(monkeypatch):
     for name in (
         'AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED',
         'AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT',
-        'AUDIO_ARCHIVE_STOP_PCM_ENABLED',
         'AUDIO_ARCHIVE_UID_ALLOWLIST',
     ):
         monkeypatch.delenv(name, raising=False)

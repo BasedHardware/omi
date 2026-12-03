@@ -73,6 +73,7 @@ from utils.llm.model_config import (
     uses_explicit_cache_and_chat_sanitizer,
     _get_model_config,
 )  # noqa: F401 - legacy clients-module QoS re-exports
+from utils.llm.model_constants import LUNA_MODEL
 from utils.llm.providers import (
     GEMINI_OPENAI_BASE_URL,
     get_default_client,
@@ -675,6 +676,9 @@ def _create_byok_client(
         kwargs['stream_options'] = {"include_usage": True}
 
     if provider == 'openai':
+        if model == LUNA_MODEL:
+            # Keep direct BYOK chat compatible with function tools and short output caps.
+            kwargs['reasoning_effort'] = 'none'
         return _cached_openai_chat(model, byok_key, kwargs)
 
     if provider == 'gemini':

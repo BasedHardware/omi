@@ -91,10 +91,12 @@ WINDOWS_KGWORKER_NATIVE_CLOSURE_INPUTS = {
 ACCEPTED_EVENTS = (
     "local",
     "pull_request",
+    "merge_group",
     "push",
     "schedule",
     "workflow_dispatch",
 )
+PR_LIKE_EVENTS = {"pull_request", "merge_group"}
 
 # These events ask whether the current default-branch SHA is healthy, not whether its
 # final commit happened to touch a Desktop Swift path.  A path-filtered main push can
@@ -518,7 +520,7 @@ def resolve_impact(
     desktop_paths = [path for path in normalized_paths if path.startswith("desktop/macos/")]
     # Selection edits must exercise the existing full lane too.
     generated_only_pr = (
-        event == "pull_request"
+        event in PR_LIKE_EVENTS
         and bool(desktop_paths)
         and not selector_changed
         and all(_is_generated_desktop_swift_client(path) for path in desktop_paths)
@@ -559,7 +561,7 @@ def resolve_impact(
             if (
                 not generated_only_pr
                 and _is_desktop_release_test_input(path)
-                and (event != "pull_request" or _is_desktop_release_pr_input(path))
+                and (event not in PR_LIKE_EVENTS or _is_desktop_release_pr_input(path))
             ):
                 selected.add("desktop-swift-release-test-compile")
             if not generated_only_pr and _is_desktop_notification_input(path):
@@ -596,7 +598,7 @@ def resolve_impact(
                 "desktop-swift-tests",
             }
         )
-        if event != "pull_request" or ".github/workflows/desktop-swift-ci.yml" in normalized_paths:
+        if event not in PR_LIKE_EVENTS or ".github/workflows/desktop-swift-ci.yml" in normalized_paths:
             selected.add("desktop-swift-release-test-compile")
 
     if event in FULL_DESKTOP_HEALTH_EVENTS:
@@ -622,7 +624,7 @@ def resolve_impact(
     # Ordinary source/test PRs use the debug lane; release settings, packaging,
     # package manifests, notification regression inputs, and this workflow
     # retain the release compile on PRs. Main keeps full release evidence.
-    if event == "pull_request" and release_pr_input:
+    if event in PR_LIKE_EVENTS and release_pr_input:
         selected.add("desktop-swift-release-compile")
     if event == "push" and releasable_desktop:
         selected.add("desktop-swift-release-compile")
@@ -632,7 +634,7 @@ def resolve_impact(
         # never wake suite execution (even if a DTO name contains Notification).
         selected.discard("desktop-swift-tests")
         selected.add("desktop-swift-test-compile")
-    if event == "pull_request":
+    if event in PR_LIKE_EVENTS:
         if any(
             path in DESKTOP_SIRI_ADVISORY_INPUTS
             or path.startswith("desktop/macos/Desktop/Sources/SiriIntegration/")

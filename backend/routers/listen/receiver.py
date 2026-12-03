@@ -154,7 +154,6 @@ from routers.listen.stt_callbacks import attach_legacy_capture_window, build_stt
 from utils.stt.speaker_identity import SpeakerProviderEpoch
 from utils.stt.speech_clock import SpeechClock
 from utils.stt.vad_gate import GatedSTTSocket, VADStreamingGate, VAD_GATE_MODE, is_gate_enabled
-from utils.stt import edge_shadow
 from utils.transcribe_decisions import (
     TARGET_SAMPLE_RATE,
     custom_stt_clock_origin,
@@ -168,6 +167,7 @@ from utils.transcribe_decisions import (
 )
 from utils.log_sanitizer import sanitize
 from utils.listen_audio import ChannelConfig, mix_n_channel_buffers, resample_pcm
+from utils.observability.background_transport import observe_client_report as observe_background_transport
 from utils.observability.fallback import record_fallback
 from utils.observability.listen_close import note_ws_close
 from utils.observability.listen_loop import FrameTimer
@@ -349,7 +349,6 @@ class ListenReceiver(ReplayFilterMixin):
         # Batch-only sockets have no transcript; this is their lifecycle's speech signal.
         self.speech_clock: Optional[SpeechClock] = None
         self._opened_at = time.time()
-        self.edge_shadow: Optional[edge_shadow.EdgeShadowMirror] = None  # D2; edge_shadow.session_mirror
         self.image_chunks: OrderedDict[str, Dict[str, Any]] = OrderedDict()
         self.last_image_chunk_cleanup = 0.0
         self.decode_failure_streak = 0
@@ -405,6 +404,7 @@ class ListenReceiver(ReplayFilterMixin):
             self._listen_loop = None
         # Capture start sample of the STT buffer's first byte; the buffer is
         # one contiguous run of accepted decoded audio.
+        self._checkpoint_cuts: deque[int] = deque(maxlen=CAPTURE_RANGE_MAX_RUNS)
         self._stt_buffer_start_sample: Optional[int] = None
 
     def _owner_for_sample(self, sample: int) -> Optional[str]:
@@ -536,6 +536,11 @@ class ListenReceiver(ReplayFilterMixin):
             if start_owner is None or end_owner is None:
                 self._fallback_unplaced(segment, kept, 'late_owner_fallback')
                 continue
+            if start_owner != end_owner and sum(start_sample < cut < end_sample for cut in self._checkpoint_cuts) == 1:
+                # One provider segment ends on the far side of an explicit cut.
+                segment['_conversation_id'] = end_owner
+                kept.append(segment)
+                continue
             if start_owner != end_owner:
                 self._fallback_unplaced(segment, kept, 'straddled')
                 continue
@@ -589,6 +594,11 @@ class ListenReceiver(ReplayFilterMixin):
             source_map.remember_transcripts(segments)
         _strip_capture_word_ranges(segments)
         segments = self._filter_replayed_segments(segments, provider)
+        if getattr(self, '_checkpoint_observed', False):
+            for segment in segments:
+                end = segment.get('_capture_end_sample')
+                if end is not None:
+                    segment['_checkpoint_owner'] = self._owner_for_sample(max(0, end - 1))
         if not audio_flags.live_speaker_capture_clock_enabled():
             for segment in segments:
                 segment.pop('_capture_start_sample', None)
@@ -929,11 +939,6 @@ class ListenReceiver(ReplayFilterMixin):
         if callable(start_transcription):
             start_transcription()
 
-    def edge_shadow_tap(self) -> Any:
-        """A tap for a newly built VAD gate when the session is mirrored (D2), else None."""
-        mirror = edge_shadow.session_mirror(self)
-        return mirror.tap() if mirror is not None else None
-
     def initialize_decoders(self) -> None:
         request = self.host.request
         if self.host.is_multi_channel:
@@ -1043,7 +1048,6 @@ class ListenReceiver(ReplayFilterMixin):
                     self.host.stt_language,
                     profile=self.host.language_profile,
                     idle_budget=self.soniox_idle_budget,
-                    uid=self.host.request.uid,
                 )
             # Soniox identifies language itself, so no language gate on the fallbacks;
             # they inherit the same chain a Modulate primary uses.
@@ -1069,7 +1073,6 @@ class ListenReceiver(ReplayFilterMixin):
                     self.host.stt_language,
                     profile=self.host.language_profile,
                     idle_budget=self.soniox_idle_budget,
-                    uid=self.host.request.uid,
                 ),
                 connect_modulate=(
                     (
@@ -1397,7 +1400,6 @@ class ListenReceiver(ReplayFilterMixin):
                     )
                 except Exception:
                     logger.exception('VAD gate initialization failed; continuing without it')
-                edge_shadow.attach_tap(self.vad_gate, self)
 
             parakeet_callback, modulate_callback, epoch = self._build_stt_callbacks()
             raw = await self._create_stt_socket(
@@ -2391,7 +2393,7 @@ class ListenReceiver(ReplayFilterMixin):
 
         return len(audio)
 
-    async def _handle_text(self, message: str) -> None:
+    async def _handle_text(self, message: str, buffer: bytearray | None = None) -> None:
         try:
             loaded = json.loads(message)
         except json.JSONDecodeError:
@@ -2400,7 +2402,11 @@ class ListenReceiver(ReplayFilterMixin):
 
         payload = cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
         kind = payload.get('type')
-        if kind == 'image_chunk':
+        if kind == 'end_checkpoint' and payload.get('version') == 1 and buffer is not None:
+            from routers.listen.end_checkpoint import drain
+
+            await drain(self, payload, buffer)
+        elif kind == 'image_chunk':
             try:
                 await self._handle_image_chunk(payload)
             except ValueError:
@@ -2424,6 +2430,8 @@ class ListenReceiver(ReplayFilterMixin):
                 attach_watched_stream(self)
         elif kind == 'speaker_assigned':
             await self._handle_speaker_assigned(payload)
+        elif kind == 'background_socket_health':
+            observe_background_transport(self, payload)
         elif kind == 'client_state':
             from config.demand_processing import enabled as demand_enabled, surface_reporting_enabled
 
@@ -2609,7 +2617,6 @@ class ListenReceiver(ReplayFilterMixin):
             else None
         )
         frame_timer = FrameTimer(request.codec, multi_channel=self.host.is_multi_channel)
-        shadow = None if getattr(self.host, 'server_batch_only', False) is True else edge_shadow.session_mirror(self)
         try:
             while self.host.state.active:
                 frame_timer.stop()
@@ -2630,6 +2637,15 @@ class ListenReceiver(ReplayFilterMixin):
                     break
                 data = message.get('bytes')
                 if data is not None:
+                    previous = getattr(self, '_end_checkpoint_owner', None)
+                    if previous:
+                        if self.host.state.current_conversation_id == previous:
+                            await self.host.conversations.create_new_in_progress_conversation(
+                                rollover=True, supersede=previous
+                            )
+                        if self.host.state.current_conversation_id == previous:
+                            raise RuntimeError('End checkpoint successor unavailable')
+                        self._end_checkpoint_owner = None
                     session = getattr(self.host, 'pusher_audio_session', None)
                     reservation = (
                         session.audio_frame(self.host.state.current_conversation_id)
@@ -2723,8 +2739,6 @@ class ListenReceiver(ReplayFilterMixin):
                             # Ring, STT and pusher share exact capture samples. The
                             # opcode-101 projection is v2-only; flag-off wire stays unchanged.
                             start_sample, end_sample, _ = self.capture_timeline.accept(decoded, now, time.monotonic())
-                            if shadow is not None:  # D2 edge shadow copy, fire-and-forget
-                                shadow.frame(start_sample, end_sample - start_sample, data)
                             if not self.host.use_custom_stt and self.recovery_enabled:
                                 self._live_birth.note(start_sample, end_sample)
                             source_map = self.host.state.source_position_map
@@ -2812,7 +2826,7 @@ class ListenReceiver(ReplayFilterMixin):
                                 ),
                             )
                 elif message.get('text') is not None:
-                    await self._handle_text(message['text'])
+                    await self._handle_text(message['text'], buffer)
         except WebSocketDisconnect as error:
             note_ws_close(self.host.state, 'client', error.code)
         except StorageQuotaExceeded:
@@ -2824,8 +2838,6 @@ class ListenReceiver(ReplayFilterMixin):
             mark_listen_internal_error(self.host.state)
         finally:
             frame_timer.stop()
-            if shadow is not None:
-                shadow.close()
             self.client_closing = True
             self._receiving = False
             for socket in self.stt_sockets_multi if self.host.is_multi_channel else [self.stt_socket]:

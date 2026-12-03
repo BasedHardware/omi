@@ -8,6 +8,7 @@ from typing import Protocol, Sequence
 
 
 from config.batch_pipeline import Priority
+from config.batch_pipeline_protected_share import MAX_DURATION_SECONDS
 from config.batch_language_recovery import language_guarded, below_silence_threshold, guarded_exhausted
 from config.batch_pipeline_empty_asr import language_guarded_empty_close_enabled
 from utils.batch_pipeline.capacity import PoolCapacity as PoolCapacity
@@ -15,6 +16,7 @@ from utils.batch_pipeline.errors import validate_worker_failure
 from utils.observability.reasons import WorkerValidationReason, WorkOutcome, reason_values
 
 MAX_PROJECTION_PARTS = 128
+MAX_CAPTURE_DURATION_SECONDS = MAX_DURATION_SECONDS
 
 # The worker's fetch_decode check admits decoded audio up to 0.1s longer than
 # the admitted capture, and its span edges ride that decoded sample clock, so
@@ -68,6 +70,12 @@ def projection_speech_spans(payload: dict, duration: float) -> list[dict[str, fl
     if abs(union - speech) > 1 / 16000 + 1e-9:
         raise ValueError('VAD union disagrees with speech accounting')
     return spans
+
+
+TAIL_PRIORITY_ARM = 'tail_priority_arm'
+TAIL_PRIORITY_CONTROL = 'control'
+TAIL_PRIORITY_SERVED = 'served'
+TAIL_PRIORITY_ARMS = (TAIL_PRIORITY_CONTROL, TAIL_PRIORITY_SERVED)
 
 
 @dataclass(frozen=True)
@@ -147,7 +155,7 @@ class WorkItem:
             raise ValueError('audio_uri must be a bounded durable reference')
         if not math.isfinite(self.capture_at) or self.capture_at < 0:
             raise ValueError('capture_at must be a UTC epoch timestamp')
-        if not math.isfinite(self.duration_seconds) or not 0 < self.duration_seconds <= 7200:
+        if not math.isfinite(self.duration_seconds) or not 0 < self.duration_seconds <= MAX_CAPTURE_DURATION_SECONDS:
             raise ValueError('audio duration must be in (0, 7200]')
         if self.conversation_id is not None and (
             not self.conversation_id or len(self.conversation_id) > 128 or '/' in self.conversation_id

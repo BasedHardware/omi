@@ -19,6 +19,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/settings/fair_use_page.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
@@ -736,6 +737,8 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
                 ],
               ],
               if (stats != null) ..._buildAllowanceMeters(provider.subscription),
+              // Audio kept on this phone and audio waiting in the cloud (SCA-6157 C).
+              const HeldAudioSection(),
               const SaveLiveHoursRow(),
               if (stats != null && provider.chatQuotaUnit != null && period == 'monthly') ...[
                 const SizedBox(height: OmiSpacing.sm),

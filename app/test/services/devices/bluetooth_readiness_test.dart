@@ -113,4 +113,59 @@ void main() {
       expect(readiness.guidance?.state, BluetoothAdapterState.unauthorized);
     });
   });
+
+  group('BluetoothReadiness with AccessorySetupKit (iOS 18+)', () {
+    test('a device the picker authorized connects although iOS reports no Bluetooth permission', () async {
+      var permissionReads = 0;
+      final readiness = BluetoothReadiness(
+        readState: () async => 'on',
+        // What iOS reports once AccessorySetupKit owns pairing: the permission was never granted.
+        permissionState: (_) async {
+          permissionReads++;
+          return BluetoothAdapterState.unauthorized;
+        },
+        accessorySetupActive: () async => true,
+        observeBridge: false,
+      );
+
+      expect(await readiness.ensureReady(BluetoothUse.connection), isTrue);
+      expect(await readiness.ensureReady(BluetoothUse.discovery), isTrue);
+      expect(readiness.guidance, isNull);
+      expect(permissionReads, 0, reason: 'the Bluetooth permission is not consulted at all');
+    });
+
+    test('an unauthorized or not-yet-known central blocks without an Open Settings prompt', () async {
+      for (final native in ['unauthorized', 'unknown']) {
+        final readiness = BluetoothReadiness(
+          readState: () async => native,
+          accessorySetupActive: () async => true,
+          observeBridge: false,
+        );
+        expect(await readiness.ensureReady(BluetoothUse.connection), isFalse, reason: native);
+        expect(readiness.guidance, isNull, reason: native);
+        expect(readiness.state, BluetoothReadiness.parse(native));
+      }
+    });
+
+    test('Bluetooth switched off still asks the reader to turn it on', () async {
+      final readiness = BluetoothReadiness(
+        readState: () async => 'off',
+        accessorySetupActive: () async => true,
+        observeBridge: false,
+      );
+      expect(await readiness.ensureReady(BluetoothUse.connection), isFalse);
+      expect(readiness.guidance?.state, BluetoothAdapterState.off);
+    });
+
+    test('iOS 17 and older and Android keep the permission gate', () async {
+      final readiness = BluetoothReadiness(
+        readState: () async => 'on',
+        permissionState: (_) async => BluetoothAdapterState.unauthorized,
+        accessorySetupActive: () async => false,
+        observeBridge: false,
+      );
+      expect(await readiness.ensureReady(BluetoothUse.connection), isFalse);
+      expect(readiness.guidance?.state, BluetoothAdapterState.unauthorized);
+    });
+  });
 }

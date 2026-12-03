@@ -1,7 +1,9 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/local_storage_page.dart';
@@ -9,6 +11,7 @@ import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart' show walAttentionLabel;
 import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
+import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/widgets/device_download_meter.dart';
 import 'package:omi/pages/conversations/widgets/device_storage_card.dart';
 import 'package:omi/pages/conversations/widgets/offline_sync_storage_sheet.dart';
@@ -24,6 +27,8 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'synced_conversations_page.dart';
@@ -143,9 +148,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               w.syncDisplayState == WalSyncDisplayState.waiting || w.syncDisplayState == WalSyncDisplayState.retrying,
         )
         .toList();
-    // Copies of conversations the server already created are being checked, not ready to sync.
+    // Backup copies of conversations the server already has are not ready to sync and never headline
+    // the card (ruling David 2026-11-29); the sync details sheet lists them.
     final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
-    final checkingSeconds = walSeconds(waitingWals.where(walIsConversationCopy));
+    final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     final isActive = s.isSyncing || s.isFetchingConversations;
     // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
@@ -222,21 +228,28 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           }),
         );
       }
+    } else if (readyWals.isNotEmpty && pipeline.state == AudioPipelineState.notUploading) {
+      // A server or account error, named as one; Sync stays available for a deliberate retry.
+      title = l.uploadsNotGoingThrough;
+      subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
+      titleColor = Colors.orangeAccent;
+      action = statusActionPill(l.sync, OmiColors.accent, startSync);
     } else if (readyWals.isNotEmpty || unlistedRingSeconds > 0) {
       final seconds = walSeconds(readyWals) + unlistedRingSeconds;
       title = seconds > 0
           ? l.syncCardReadyAmount(dur(seconds))
           : l.syncCardReadyCount(groupRecordingBlocks(readyWals).length);
       action = statusActionPill(l.sync, OmiColors.accent, startSync);
-    } else if (checkingSeconds > 0) {
-      title = '${l.onTheWayCheckingTitle} · ${dur(checkingSeconds)}';
-      subtitle = l.onTheWayCheckingFootnote;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
       action = statusActionPill(l.syncDetailsTitle, OmiColors.accent,
           () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)));
+    } else if (waitingWals.isNotEmpty) {
+      // Only backup copies of saved conversations remain: calm, but no completion claim while
+      // they have not uploaded. The sync details sheet lists them.
+      title = l.syncCardNoNewRecordings;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else {
       // All synced, or nothing recorded yet: the same calm baseline, so the card never pops in/out.
       title = l.syncCardAllBackedUp;
@@ -256,7 +269,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              if (showSpinner) ...[const OmiSpinner(size: OmiSpinnerSize.small), const SizedBox(width: 12)],
+              // The step bar is the indicator when it shows; the spinner covers the steps without one.
+              if (showSpinner && barStep == null) ...[
+                const OmiSpinner(size: OmiSpinnerSize.small),
+                const SizedBox(width: 12),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -366,10 +383,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // ─────────────────────────────────────────
 
   Widget _buildStorageSettings(UserProvider userProvider, SyncProvider syncProvider) {
-    final isPhoneOn = SharedPreferencesUtil().unlimitedLocalStorageEnabled;
     final isCloudOn = userProvider.privateCloudSyncEnabled;
     final autoRemoveOn = SharedPreferencesUtil().autoRemoveSyncedCopies;
     final autoRemoveDays = SharedPreferencesUtil().autoRemoveSyncedCopiesDays;
+    final recentPolicy = SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent;
 
     // One group for every storage choice. Auto-remove used to be its own
     // "Local Copies" section, and Manage Storage hid behind an app bar menu
@@ -380,7 +397,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.mobile),
           title: context.l10n.storeAudioOnPhone,
-          value: isPhoneOn ? context.l10n.on : context.l10n.off,
+          value: keepAudioOnPhoneValue(context.l10n),
           onTap: () => routeToPage(context, const LocalStoragePage()).then((_) => setState(() {})),
         ),
         OmiSettingsRow(
@@ -389,21 +406,23 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           value: isCloudOn ? context.l10n.on : context.l10n.off,
           onTap: () => routeToPage(context, const PrivateCloudSyncPage()),
         ),
-        OmiSettingsRow.toggle(
-          leading: const Icon(Icons.auto_delete),
-          title: context.l10n.autoRemoveSyncedCopiesTitle,
-          subtitle: context.l10n.autoRemoveSyncedCopiesDays(autoRemoveDays),
-          value: autoRemoveOn,
-          onChanged: (value) async {
-            SharedPreferencesUtil().autoRemoveSyncedCopies = value;
-            if (value) {
-              // Apply immediately: expired copies should not wait for the
-              // next sync pass or app restart.
-              await context.read<SyncProvider>().applySyncedCopyRetention();
-            }
-            if (context.mounted) setState(() {});
-          },
-        ),
+        // The 7-day policy replaces Auto-Remove; upgraded installs keep their legacy toggle.
+        if (!recentPolicy)
+          OmiSettingsRow.toggle(
+            leading: const Icon(Icons.auto_delete),
+            title: context.l10n.autoRemoveSyncedCopiesTitle,
+            subtitle: context.l10n.autoRemoveSyncedCopiesDays(autoRemoveDays),
+            value: autoRemoveOn,
+            onChanged: (value) async {
+              SharedPreferencesUtil().autoRemoveSyncedCopies = value;
+              if (value) {
+                // Apply immediately: expired copies should not wait for the
+                // next sync pass or app restart.
+                await context.read<SyncProvider>().applySyncedCopyRetention();
+              }
+              if (context.mounted) setState(() {});
+            },
+          ),
         if (syncProvider.storageAmounts.allCount > 0)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.trashCan),
@@ -500,8 +519,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                 style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, fontWeight: FontWeight.w600),
               ),
             ),
-          _DayRow(:final block, :final isFirst, :final isLast) =>
-            _buildBlockListItem(syncProvider, block, i, isFirst: isFirst, isLast: isLast),
+          _DayRow(:final block, :final start, :final isFirst, :final isLast) =>
+            _buildBlockListItem(syncProvider, block, start, isFirst: isFirst, isLast: isLast),
         },
       ),
     );
@@ -510,21 +529,23 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   /// Flattens newest-first recordings into day labels and rows.
   List<_DayItem> _dayItems(List<RecordingBlock> blocks) {
     final dates = OmiDateFormat.of(context);
+    final nowSeconds = clock.now().millisecondsSinceEpoch ~/ 1000;
+    final days = <DateTime?, List<(RecordingBlock, DateTime?)>>{};
+    for (final block in blocks) {
+      final start = recordingDisplayDate(block.startSeconds, nowSeconds: nowSeconds);
+      final day = start == null ? null : DateTime(start.year, start.month, start.day);
+      days.putIfAbsent(day, () => []).add((block, start));
+    }
+    // Untrusted clocks sit together, after the recordings with known dates.
+    final undated = days.remove(null);
+    if (undated != null) days[null] = undated;
     final items = <_DayItem>[];
-    DateTime? currentDay;
-    for (var i = 0; i < blocks.length; i++) {
-      final start = DateTime.fromMillisecondsSinceEpoch(blocks[i].startSeconds * 1000).toLocal();
-      final day = DateTime(start.year, start.month, start.day);
-      final isFirst = day != currentDay;
-      if (isFirst) {
-        currentDay = day;
-        items.add(_DayLabel(dates.dayHeader(start)));
+    for (final MapEntry(key: day, value: rows) in days.entries) {
+      items.add(_DayLabel(day == null ? context.l10n.onTheWayNoDate : dates.dayHeader(day)));
+      for (var i = 0; i < rows.length; i++) {
+        final (block, start) = rows[i];
+        items.add(_DayRow(block, start, isFirst: i == 0, isLast: i == rows.length - 1));
       }
-      final next = i + 1 < blocks.length
-          ? DateTime.fromMillisecondsSinceEpoch(blocks[i + 1].startSeconds * 1000).toLocal()
-          : null;
-      final isLast = next == null || DateTime(next.year, next.month, next.day) != day;
-      items.add(_DayRow(blocks[i], isFirst: isFirst, isLast: isLast));
     }
     return items;
   }
@@ -534,7 +555,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   Widget _buildBlockListItem(
     SyncProvider syncProvider,
     RecordingBlock block,
-    int i, {
+    DateTime? start, {
     required bool isFirst,
     required bool isLast,
   }) {
@@ -579,7 +600,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               child: const Icon(Icons.delete, color: Colors.white),
             ),
             onDismissed: (direction) {},
-            child: block.wals.length > 1 ? _blockRow(block) : _walRow(wal, showDay: false),
+            child: block.wals.length > 1 ? _blockRow(block, start) : _walRow(wal, start, showDay: false),
           ),
           if (!isLast) _rowDivider,
         ],
@@ -587,12 +608,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     );
   }
 
-  Widget _blockRow(RecordingBlock block) {
+  Widget _blockRow(RecordingBlock block, DateTime? start) {
     final state = block.state;
     final (color, label) = _rowLabel(block.representative);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _showBlockFiles(block),
+      onTap: () => _showBlockFiles(block, start),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Column(
@@ -604,7 +625,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      _blockTitle(block, showDay: false),
+                      _recordingTitle(start, block.seconds, showDay: false),
                       style: _rowTitleStyle(synced: state == WalSyncDisplayState.synced),
                     ),
                     const SizedBox(height: 3),
@@ -671,22 +692,26 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   static TextStyle _rowSubtitleStyle(Color color) => TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w400);
 
   /// The list sits under day labels, so its rows drop the day; the files sheet keeps it.
-  String _blockTitle(RecordingBlock block, {bool showDay = true}) {
-    final date = DateTime.fromMillisecondsSinceEpoch(block.startSeconds * 1000).toLocal();
+  String _recordingTitle(DateTime? date, int? seconds, {required bool showDay}) {
     final dates = OmiDateFormat.of(context);
-    final duration = OmiDuration.compact(block.seconds, context.l10n);
-    return showDay
-        ? '${dates.dayHeader(date)} \u00b7 ${dates.time(date)} \u00b7 $duration'
-        : '${dates.time(date)} \u00b7 $duration';
+    return [
+      if (date != null) ...[
+        if (showDay) dates.dayHeader(date),
+        dates.time(date),
+      ] else if (showDay || seconds == null)
+        context.l10n.onTheWayNoDate,
+      if (seconds != null) OmiDuration.compact(seconds, context.l10n),
+    ].join(' · ');
   }
 
   /// The files behind one recording, each with its own row, detail page and actions.
-  void _showBlockFiles(RecordingBlock block) {
+  void _showBlockFiles(RecordingBlock block, DateTime? start) {
     final ids = block.wals.map((w) => '${w.id}#${w.storage.name}').toSet();
     final sync = context.read<SyncProvider>();
+    final nowSeconds = clock.now().millisecondsSinceEpoch ~/ 1000;
     showOmiSheet<void>(
       context: context,
-      title: _blockTitle(block),
+      title: _recordingTitle(start, block.seconds, showDay: true),
       // The page's provider, not a lookup from the sheet's own route.
       builder: (sheetContext) => ListenableBuilder(
         listenable: sync,
@@ -712,7 +737,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     shrinkWrap: true,
                     itemCount: wals.length,
                     separatorBuilder: (_, __) => _rowDivider,
-                    itemBuilder: (_, i) => _walRow(wals[i]),
+                    itemBuilder: (_, i) => _walRow(
+                      wals[i],
+                      recordingDisplayDate(wals[i].timerStart, nowSeconds: nowSeconds),
+                      showDay: true,
+                    ),
                   ),
                 ),
               ],
@@ -751,13 +780,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     return null;
   }
 
-  Widget _walRow(Wal wal, {bool showDay = true}) {
-    final date = DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toLocal();
-    final dates = OmiDateFormat.of(context);
-    final timeStr = dates.time(date);
-    final dateStr = dates.dayHeader(date);
-    final duration = wal.seconds > 0 ? OmiDuration.compact(wal.seconds, context.l10n) : null;
-
+  Widget _walRow(Wal wal, DateTime? start, {required bool showDay}) {
     final state = wal.syncDisplayState;
     final (color, label) = _rowLabel(wal);
     final isSynced = state == WalSyncDisplayState.synced;
@@ -783,7 +806,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${showDay ? '$dateStr \u00b7 ' : ''}$timeStr${duration != null ? ' \u00b7 $duration' : ''}',
+                      _recordingTitle(start, wal.seconds > 0 ? wal.seconds : null, showDay: showDay),
                       style: _rowTitleStyle(synced: isSynced),
                     ),
                     const SizedBox(height: 3),
@@ -839,7 +862,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   Widget _rowTrailing(Wal wal, WalSyncDisplayState state) {
     if (state == WalSyncDisplayState.syncing) {
-      return const OmiSpinner(size: OmiSpinnerSize.small);
+      // A row leaving the device draws its download meter; no spinner beside it.
+      return _rowDownloadFraction(wal) != null ? const SizedBox.shrink() : const OmiSpinner(size: OmiSpinnerSize.small);
     }
     if (walRetryCanHelpOrRetrying(wal)) {
       return OmiButton.secondary(
@@ -899,9 +923,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   Future<bool> _deleteWalsVerified(SyncProvider provider, List<Wal> wals) async {
     final firmware = context.read<DeviceProvider>().currentFirmwareVersion;
     var failed = false;
+    final l10n = context.l10n;
     for (final wal in wals) {
       try {
-        await provider.deleteWal(wal);
+        final serverCancel = await provider.deleteWal(wal);
+        if (mounted) showWalServerDeleteNotice(context, serverCancel, l10n);
       } catch (e) {
         failed = true;
         Logger.debug('Offline Sync delete failed: $e');
@@ -1039,20 +1065,23 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       builder: (sheetContext) => OfflineSyncStorageSheet(
         amounts: amounts,
         onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
-        onDeletePending: () => clear(sheetContext, StorageClearScope.notUploaded),
+        onDeletePendingOnPhone: () => clear(sheetContext, StorageClearScope.notUploadedPhone),
+        onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
         onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
-        footer: _AutoRemoveRow(
-          initialValue: SharedPreferencesUtil().autoRemoveSyncedCopies,
-          onChanged: (value) async {
-            SharedPreferencesUtil().autoRemoveSyncedCopies = value;
-            if (value) {
-              // Apply immediately: expired copies should not wait for the next
-              // sync pass or app restart.
-              await provider.applySyncedCopyRetention();
-            }
-            if (mounted) setState(() {});
-          },
-        ),
+        footer: SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent
+            ? null
+            : _AutoRemoveRow(
+                initialValue: SharedPreferencesUtil().autoRemoveSyncedCopies,
+                onChanged: (value) async {
+                  SharedPreferencesUtil().autoRemoveSyncedCopies = value;
+                  if (value) {
+                    // Apply immediately: expired copies should not wait for the next
+                    // sync pass or app restart.
+                    await provider.applySyncedCopyRetention();
+                  }
+                  if (mounted) setState(() {});
+                },
+              ),
       ),
     );
   }
@@ -1122,8 +1151,9 @@ class _DayLabel extends _DayItem {
 }
 
 class _DayRow extends _DayItem {
-  _DayRow(this.block, {required this.isFirst, required this.isLast});
+  _DayRow(this.block, this.start, {required this.isFirst, required this.isLast});
   final RecordingBlock block;
+  final DateTime? start;
   final bool isFirst;
   final bool isLast;
 }

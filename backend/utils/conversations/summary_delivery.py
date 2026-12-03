@@ -277,6 +277,22 @@ def _past_age_gate(created_at: Any, *, now: float) -> bool:
     )
 
 
+def repair_window_closed(row: Mapping[str, Any], *, now: float | None = None) -> bool:
+    """Armed debt the background repair will never admit: past the age gate on either clock.
+
+    The repair scans pending times inside the age window and the outbox parks
+    anything whose pending or created time is older, so such debt stays armed
+    with no worker coming. An open first-week window is the gate's exemption.
+    Explicit retry and open-time summaries still clear the debt when they land.
+    """
+    current = time.time() if now is None else now
+    if first_week_open(row, now=current):
+        return False
+    return _past_age_gate(row.get('summary_first_pending_at'), now=current) or _past_age_gate(
+        row.get('created_at'), now=current
+    )
+
+
 def stamp_projection_debt(write: Row, *, now: float | None = None, allow_existing_title: bool = False) -> bool:
     """Stamp first-summary debt when a batch projection lands a transcript on an untitled row.
 

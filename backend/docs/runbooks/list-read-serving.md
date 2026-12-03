@@ -134,10 +134,17 @@ The rollout is independent of `OMI_INDEXED_LIST_READS_ENABLED`.
 Rows written before the stamping writers have no bit, so the read is a hybrid and
 needs no backfill. On first use an admitted owner's cutoff is certified: one
 descending probe reads the newest `created_at` across all of that owner's
-conversations and stores it at `users/{uid}/home_list_index/cutoff`. Every row
-above the cutoff was created or moved there by a stamping writer. A newest key in
-the future or not a timestamp keeps the owner on legacy, and certification is
-retried after ten minutes. A stored cutoff never moves.
+conversations, raises it to the writer fence if the fence is later, and stores it
+at `users/{uid}/home_list_index/cutoff`. Every row above the cutoff was created
+or moved there by a stamping writer. A newest key in the future or not a
+timestamp keeps the owner on legacy, and certification is retried after ten
+minutes. A stored cutoff never moves.
+
+The writer fence, `OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT`, is the time by
+which every conversation writer serves the stamping code. While it is unset,
+malformed or in the future, `cutoff()` returns nothing without reading Firestore:
+no owner is served from the index and the audit is idle. A cutoff stored while
+some writer still skipped the bit would hide that writer's later rows for good.
 
 A negotiated page reads `created_at > cutoff` through the index. Once that slice
 is exhausted, the rest of the page comes from the legacy scan positioned at the
@@ -149,39 +156,42 @@ Controls:
 
 - `OMI_HOME_VISIBILITY_INDEX_ENABLED`: kill switch, on unless set off. Off serves
   every owner from the legacy scan on the next request.
+- `OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT`: the writer fence above. Unset by
+  default. Never move it earlier once cutoffs are stored.
+- `OMI_HOME_VISIBILITY_INDEX_STAGE=beta`: admits owners whose TestFlight app was
+  seen (the same beta client marker v3 beta admission reads). Off by default.
 - `OMI_HOME_VISIBILITY_INDEX_OWNERS` (named) and `OMI_HOME_VISIBILITY_INDEX_PERCENT`
-  (stable hash): the served cohort, empty and 0 by default.
+  (stable hash): further served cohorts, empty and 0 by default. The named list is
+  in the backend `forbidden_env` list and stays unused.
 - `OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT`: legacy-served v3 owners whose pages
   check each visible row above their cutoff for `home_list_visible == true`.
-  This is the production shadow. It reads no extra rows; it certifies the owner's
-  cutoff once, at one read and one write.
+  It reads no extra rows; it certifies the owner's cutoff once, at one read and
+  one write. It cannot validate an owner already served from the index.
 
-Rollout:
+Rollout (David 2026-11-30, SCA-4102: TestFlight owners served, audit on for
+everyone else):
 
-1. Confirm the index is ready, every conversation writer serves the stamping
-   code (SCA-4236), and the released Home client qualifies for the negotiated
-   cursor. Keep `OMI_HOME_VISIBILITY_INDEX_OWNERS` empty and
-   `OMI_HOME_VISIBILITY_INDEX_PERCENT=0`.
-2. With explicit approval for the read-capped shadow, set
-   `OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT=100`. Watch
-   `omi_home_index_audit_rows_total`. Any `missing` or `false` row is a writer
-   that did not stamp, so the index would hide that row from Home. Stop and fix
-   the writer. Require a clean full day across legacy-served owners.
-3. The bit audit only checks legacy-served owners; it cannot validate an owner
-   admitted to the indexed branch. Separately compare ordered page IDs at the
-   same logical frontier, including cutoff-boundary and continuation pages.
-   Require zero confirmed mismatches before admitting any owner.
-4. Pipeline records the serving, audit, client and ordered-shadow evidence.
-   Require Margin GO under SCA-3891. Release may then add named owners and ramp
-   `OMI_HOME_VISIBILITY_INDEX_PERCENT` through 1, 10, 50 and 100, one full
-   lookback per stage. Watch `omi_home_index_pages_total` and
-   `omi_home_index_storage_rows_total` by arm and branch, plus
-   `conversation_list_read` `home_branch`, `docs` and `rows`. Indexed `recent`
-   pages should read about one document per row; also watch list latency,
-   truncation and 5xx.
-5. Roll back by removing the named owner and rolling the backend; the
-   `forbidden_env` entry removes any stale Cloud Run value. Keep the index,
-   writer stamps and stored cutoffs.
+1. Backend carries `OMI_HOME_VISIBILITY_INDEX_STAGE=beta` and
+   `OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT=100` with no fence, so nothing changes
+   yet. The index is READY.
+2. Read SERVING receipts showing every runtime that writes conversations
+   (`backend`, `backend-integration`, `backend-sync`, `backend-sync-backfill`,
+   `backend-listen`, `batch-pipeline-worker`, `record-seal-worker`) on a build
+   containing omi#26204. Then set the fence to a UTC time after the latest of
+   those reads, in one config change. TestFlight owners on an app that negotiates
+   `X-Omi-Home-Page-Mode` are served from the index; older builds stay legacy.
+3. Watch `omi_home_index_audit_rows_total`. Any `missing` or `false` row is a
+   writer that did not stamp, so the index would hide that row. Turn the kill
+   switch off and fix the writer. Watch `omi_home_index_cutoff_total`,
+   `omi_home_index_pages_total` and `omi_home_index_storage_rows_total` by arm
+   and branch, plus `conversation_list_read` `home_branch`, `docs` and `rows`.
+   Indexed `recent` pages should read about one document per row; also watch list
+   latency, truncation and 5xx.
+4. After a clean day and TestFlight QA, ramp store owners with
+   `OMI_HOME_VISIBILITY_INDEX_PERCENT` through 10, 50 and 100, one full lookback
+   per stage.
+5. Roll back with `OMI_HOME_VISIBILITY_INDEX_ENABLED=false`, or `STAGE=off`, in one
+   config train. Keep the index, writer stamps, fence and stored cutoffs.
 
 The owner-level backfill (`scripts/backfill_home_visibility_index.py`) is no longer
 needed for admission. It remains available to repair bits a writer missed.

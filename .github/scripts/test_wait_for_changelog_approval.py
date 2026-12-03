@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Behavioral tests for the bounded changelog approval wait (SCA-3432).
-
-The hourly desktop candidate planner admin-merges its changelog-sync PR, and the
-`UI author approval` ruleset check is posted asynchronously. These tests pin the
-replacement contract: wait on the exact head, fail closed on timeout, rejection,
-an unreadable status or a changed head, and never reach a merge or a tag from a
-failed wait.
-"""
+"""Behavioral tests for changelog approval and queue-safe release merging."""
 
 from __future__ import annotations
 
@@ -405,39 +398,54 @@ class WorkflowContractTests(unittest.TestCase):
         merge_step = self.by_name["Merge the approved changelog PR at the exact head"]
         self.assertEqual(merge_step["env"]["GH_TOKEN"], "${{ steps.app-token.outputs.token }}")
 
-    def test_merge_is_conditional_on_the_same_head(self) -> None:
+    def test_merge_is_queued_for_the_same_head_and_waits_for_completion(self) -> None:
         step = self.by_name["Merge the approved changelog PR at the exact head"]
         run = step["run"]
         self.assertIn('--match-head-commit "$CHANGELOG_COMMIT"', run)
         self.assertIn('--json state,baseRefName,headRefOid', run)
         self.assertIn('"OPEN main $CHANGELOG_COMMIT"', run)
-        self.assertIn('test "$(git rev-parse "${MERGED_MAIN_SHA}^2")" = "$CHANGELOG_COMMIT"', run)
+        self.assertIn('gh pr merge "$PR_NUMBER" --match-head-commit "$CHANGELOG_COMMIT"', run)
+        self.assertNotIn('--admin', run)
+        self.assertIn('--json state,headRefOid', run)
+        self.assertIn('if [ "$PR_STATE" = "MERGED" ]', run)
+        self.assertIn('deadline=$((SECONDS + 600))', run)
         self.assertIn("needs_merge == 'true'", step["if"])
 
-    def test_merge_compares_every_fresh_base_read_to_the_captured_base(self) -> None:
+    def test_queue_merge_does_not_assume_a_quiet_main_or_direct_merge(self) -> None:
         step = self.by_name["Merge the approved changelog PR at the exact head"]
         run = step["run"]
-        self.assertIn('BASE_SHA="${{ steps.approval.outputs.base_sha }}"', run)
-        self.assertIn("git ls-remote origin refs/heads/main", run)
-        self.assertIn('if [ "$CURRENT_BASE" != "$BASE_SHA" ]', run)
-        self.assertIn("CHANGELOG_MERGE_BASE_MOVED", run)
-        # The fresh read must sit inside the retry loop, before each attempt.
-        loop = run.split("for attempt in 1 2 3; do", 1)[1].split("done", 1)[0]
-        self.assertIn("git ls-remote origin refs/heads/main", loop)
-        self.assertIn("gh pr merge", loop)
+        self.assertNotIn('BASE_SHA="${{ steps.approval.outputs.base_sha }}"', run)
+        self.assertNotIn("git ls-remote origin refs/heads/main", run)
+        self.assertIn('git merge-base --is-ancestor "$CHANGELOG_COMMIT" "$MERGED_MAIN_SHA"', run)
+        self.assertIn('git merge-base --is-ancestor "$MERGED_MAIN_SHA" origin/main', run)
 
-    def test_merge_checks_the_merge_commit_first_parent_before_tagging(self) -> None:
+    def test_merge_checks_approved_head_ancestry_before_tagging(self) -> None:
         step = self.by_name["Merge the approved changelog PR at the exact head"]
         run = step["run"]
-        self.assertIn('MERGE_BASE_PARENT=$(git rev-parse "${MERGED_MAIN_SHA}^1")', run)
-        self.assertIn('if [ "$MERGE_BASE_PARENT" != "$BASE_SHA" ]', run)
-        self.assertIn("CHANGELOG_MERGE_BASE_MISMATCH", run)
-        self.assertIn("action=reviewed-revert", run)
-        # The first-parent check must precede the tag publication step.
+        self.assertIn("CHANGELOG_MERGE_COMMIT_MISSING_APPROVED_HEAD", run)
+        self.assertIn("CHANGELOG_MERGE_COMMIT_NOT_ON_MAIN", run)
+        self.assertNotIn('${MERGED_MAIN_SHA}^1', run)
+        self.assertNotIn('${MERGED_MAIN_SHA}^2', run)
         self.assertLess(
             self._index("Merge the approved changelog PR at the exact head"),
             self._index("Publish immutable tag from merged release source"),
         )
+
+    def test_already_merged_changelog_accepts_a_batched_merge_commit(self) -> None:
+        step = self.by_name["Create or reuse the changelog sync PR"]
+        run = step["run"]
+        self.assertIn('git merge-base --is-ancestor "$CHANGELOG_COMMIT" "$MERGED_MAIN_SHA"', run)
+        self.assertIn('git merge-base --is-ancestor "$MERGED_MAIN_SHA" origin/main', run)
+        self.assertNotIn('${MERGED_MAIN_SHA}^2', run)
+
+    def test_windows_release_sync_never_bypasses_the_merge_queue(self) -> None:
+        path = ROOT / ".github/workflows/desktop_windows_release.yml"
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        scripts = "\n".join(step.get("run", "") for job in workflow["jobs"].values()
+                             for step in job.get("steps", []))
+        self.assertIn('gh pr merge "$PR_NUMBER" --merge --auto', scripts)
+        self.assertNotIn("--admin", scripts)
+        self.assertNotIn('gh pr merge "$PR_NUMBER" --merge ||', scripts)
 
     def test_failed_wait_skips_merge_and_publication(self) -> None:
         for name in (
@@ -464,12 +472,23 @@ if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
     *state,baseRefName,headRefOid*) printf '%s\\n' "$PR_SNAPSHOT" ;;
     *mergeCommit*) printf '%s\\n' "$MERGE_SHA" ;;
     *--json\\ url*) printf 'https://github.com/BasedHardware/omi/pull/25891\\n' ;;
-    *--json\\ state\\ *) printf 'MERGED\\n' ;;
+    *state,headRefOid*)
+      polls=0
+      [ ! -f "$POLL_COUNT" ] || polls=$(cat "$POLL_COUNT")
+      polls=$((polls + 1))
+      printf '%s\\n' "$polls" > "$POLL_COUNT"
+      if [ -f "$MERGE_MARKER" ] && [ "$polls" -ge 2 ]; then
+        printf 'MERGED %s\\n' "${POSTQUEUE_HEAD:-$HEAD}"
+      else
+        printf 'OPEN %s\\n' "${POSTQUEUE_HEAD:-$HEAD}"
+      fi
+      ;;
     *) printf '\\n' ;;
   esac
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
+  [[ " $* " == *" --match-head-commit $HEAD "* ]]
   : > "$MERGE_MARKER"
   exit 0
 fi
@@ -480,28 +499,23 @@ FAKE_GIT = """#!/usr/bin/env bash
 set -euo pipefail
 printf '%s\\n' "$*" >> "$GIT_CALLS"
 case "$*" in
-  "ls-remote origin refs/heads/main") printf '%s\\trefs/heads/main\\n' "$CURRENT_BASE" ;;
-  "rev-parse ${MERGE_SHA}^1") printf '%s\\n' "$MERGE_PARENT" ;;
-  "rev-parse ${MERGE_SHA}^2") printf '%s\\n' "$HEAD" ;;
+  "merge-base --is-ancestor ${HEAD} ${MERGE_SHA}") test "$HEAD_IN_MERGE" = 1 ;;
+  "merge-base --is-ancestor ${MERGE_SHA} origin/main") test "$MERGE_ON_MAIN" = 1 ;;
   *) exit 0 ;;
 esac
 """
 
 
 class MergeStepBehaviorTests(unittest.TestCase):
-    """Run the merge step's real shell against fake gh/git.
-
-    The regression case is the one the review named: the PR head and base name
-    are unchanged, but the branch tip moved, so the merge and tag paths must be
-    skipped.
-    """
+    """Run the merge step's real shell against fake gh/git."""
 
     def _run(
         self,
         *,
-        current_base: str,
-        merge_parent: str | None = None,
+        head_in_merge: bool = True,
+        merge_on_main: bool = True,
         pr_snapshot: str | None = None,
+        postqueue_head: str | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], Path, Path, Path]:
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         step = next(
@@ -512,18 +526,18 @@ class MergeStepBehaviorTests(unittest.TestCase):
             step["run"]
             .replace("${{ steps.changelog-pr.outputs.number }}", "25891")
             .replace("${{ steps.changelog.outputs.commit }}", HEAD)
-            .replace("${{ steps.approval.outputs.base_sha }}", BASE)
         )
         merge_sha = "5" * 40
         directory = Path(tempfile.mkdtemp())
         bin_dir = directory / "bin"
         bin_dir.mkdir()
-        for name, body in (("gh", FAKE_GH), ("git", FAKE_GIT)):
+        for name, body in (("gh", FAKE_GH), ("git", FAKE_GIT), ("sleep", "#!/usr/bin/env bash\nexit 0\n")):
             path = bin_dir / name
             path.write_text(body, encoding="utf-8")
             path.chmod(0o755)
         calls = directory / "calls"
         merge_marker = directory / "merged"
+        poll_count = directory / "poll-count"
         output = directory / "github-output"
         output.write_text("", encoding="utf-8")
         environment = {
@@ -531,11 +545,13 @@ class MergeStepBehaviorTests(unittest.TestCase):
             "GH_CALLS": str(calls),
             "GIT_CALLS": str(calls),
             "MERGE_MARKER": str(merge_marker),
+            "POLL_COUNT": str(poll_count),
             "GITHUB_OUTPUT": str(output),
             "PR_SNAPSHOT": pr_snapshot or f"OPEN main {HEAD}",
             "MERGE_SHA": merge_sha,
-            "MERGE_PARENT": merge_parent or BASE,
-            "CURRENT_BASE": current_base,
+            "HEAD_IN_MERGE": "1" if head_in_merge else "0",
+            "MERGE_ON_MAIN": "1" if merge_on_main else "0",
+            "POSTQUEUE_HEAD": postqueue_head or HEAD,
             "HEAD": HEAD,
             "BASE": BASE,
         }
@@ -548,18 +564,9 @@ class MergeStepBehaviorTests(unittest.TestCase):
         )
         return result, calls, merge_marker, output
 
-    def test_moved_branch_tip_skips_merge_and_tag(self) -> None:
-        result, calls, merge_marker, output = self._run(current_base=OTHER_BASE)
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("CHANGELOG_MERGE_BASE_MOVED", result.stderr)
-        self.assertFalse(merge_marker.exists(), "the merge must not run when the base moved")
-        self.assertNotIn("pr merge", calls.read_text(encoding="utf-8"))
-        self.assertNotIn("merged_main_sha", output.read_text(encoding="utf-8"))
-
     def test_changed_pr_base_name_skips_merge_and_tag(self) -> None:
         result, calls, merge_marker, output = self._run(
-            current_base=BASE, pr_snapshot=f"OPEN release {HEAD}"
+            pr_snapshot=f"OPEN release {HEAD}"
         )
 
         self.assertNotEqual(result.returncode, 0)
@@ -568,25 +575,40 @@ class MergeStepBehaviorTests(unittest.TestCase):
         self.assertNotIn("pr merge", calls.read_text(encoding="utf-8"))
         self.assertNotIn("merged_main_sha", output.read_text(encoding="utf-8"))
 
-    def test_merge_commit_first_parent_mismatch_skips_tag(self) -> None:
-        result, _, merge_marker, output = self._run(
-            current_base=BASE, merge_parent=OTHER_BASE
-        )
+    def test_changed_pr_head_skips_queue_and_tag(self) -> None:
+        result, calls, merge_marker, output = self._run(pr_snapshot=f"OPEN main {OTHER_BASE}")
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("CHANGELOG_MERGE_BASE_MISMATCH", result.stderr)
-        self.assertIn("action=reviewed-revert", result.stderr)
+        self.assertIn("CHANGELOG_MERGE_PRECONDITION_CHANGED", result.stderr)
+        self.assertFalse(merge_marker.exists())
+        self.assertNotIn("pr merge", calls.read_text(encoding="utf-8"))
+        self.assertNotIn("merged_main_sha", output.read_text(encoding="utf-8"))
+
+    def test_queue_merge_missing_approved_head_skips_tag(self) -> None:
+        result, _, merge_marker, output = self._run(head_in_merge=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CHANGELOG_MERGE_COMMIT_MISSING_APPROVED_HEAD", result.stderr)
         self.assertTrue(merge_marker.exists(), "the merge itself already happened")
         self.assertNotIn("merged_main_sha", output.read_text(encoding="utf-8"))
 
-    def test_matching_base_and_parent_publishes_merge_evidence(self) -> None:
-        result, _, merge_marker, output = self._run(current_base=BASE, merge_parent=BASE)
+    def test_queue_merge_not_on_main_skips_tag(self) -> None:
+        result, _, merge_marker, output = self._run(merge_on_main=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CHANGELOG_MERGE_COMMIT_NOT_ON_MAIN", result.stderr)
+        self.assertTrue(merge_marker.exists())
+        self.assertNotIn("merged_main_sha", output.read_text(encoding="utf-8"))
+
+    def test_moving_main_and_batched_merge_publish_verified_evidence(self) -> None:
+        result, calls, merge_marker, output = self._run()
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(merge_marker.exists())
+        self.assertGreaterEqual(calls.read_text(encoding="utf-8").count("--json state,headRefOid"), 2)
         written = output.read_text(encoding="utf-8")
         self.assertIn(f"merged_main_sha={'5' * 40}", written)
-        self.assertIn(f"base_sha={BASE}", written)
+        self.assertNotIn("base_sha=", written)
 
 
 if __name__ == "__main__":

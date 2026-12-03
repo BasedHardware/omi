@@ -28,6 +28,7 @@ from database._client import firestore_document_kind, firestore_error_document_p
 from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, STRUCTURAL_REASONS
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES
+from utils.conversations.end_checkpoint_receipt import late_tail_patch
 from utils.conversations.size_limit import (
     CONVERSATION_ABSORPTION_BYTE_CAP,
     projected_document_bytes,
@@ -1148,6 +1149,17 @@ def assign_in_transaction(
                 result['v3_pending_since'] = result.get('v3_pending_since') or datetime.now(timezone.utc)
                 for cid in custody_donors:
                     donor_updates[cid].update(custody_updates.pop(cid))
+        # Only words the row did not already hold count: a safety-copy re-transcription of speech the
+        # live socket delivered before the End is not a late tail.
+        tail_patch = late_tail_patch(
+            current or {},
+            [seg['timestamp'] for seg in survivors],
+            result['sync_content_revision'],
+            texts=[seg.get('text') for seg in survivors],
+            existing_texts=[seg.get('text') for seg in existing],
+        )
+        if tail_patch:
+            result.update(end_tail_revision=tail_patch['end_tail_revision'], end_tail_pending=False)
         payload = encode(result)
         payload.pop('photos', None)
         if current is not None:

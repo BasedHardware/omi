@@ -1,7 +1,10 @@
-"""Sit-down cutting: a silence gap over five minutes (CONVERSATIONS_V3_SILENCE_GAP_SECONDS) marks pauses
-for the outline and joins one sit-down's talk into one card."""
+"""Sit-down cutting: a silence gap over five minutes (CONVERSATIONS_V3_SILENCE_GAP_SECONDS), or the default gap
+while CONVERSATIONS_V3_SITDOWN_AT_DEFAULT is on (the default), marks pauses for the outline and joins one
+sit-down's talk into one card. These tests contrast it with hard boundaries, the switch's off path."""
 
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from utils.conversations.v3 import outline, planner
 
@@ -19,6 +22,17 @@ def recording(segments, rid='r', **fields):
 
 def entry(number, kind='conversation', people=()):
     return {'first_line': number, 'title': f'Topic {number}', 'line': '', 'kind': kind, 'people': list(people)}
+
+
+@pytest.fixture(autouse=True)
+def _hard_boundaries_at_the_default_gap(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')
+
+
+def test_sitdown_cutting_applies_at_the_default_gap_by_default(monkeypatch):
+    monkeypatch.delenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT')
+    assert outline.sitdown(outline.SILENCE) and outline.sitdown(GAP)
+    assert not outline.sitdown(timedelta(seconds=240))
 
 
 def test_only_a_gap_over_five_minutes_cuts_at_sitdowns():

@@ -396,6 +396,14 @@ class PrePushCiPredictionTests(unittest.TestCase):
             "desktop-swift-test-compile"
         ))
 
+    def test_generated_shortcut_applies_to_merge_group_like_a_pull_request(self) -> None:
+        generated = "desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift"
+        outputs = github_outputs(self.plan([generated], event="merge_group"))
+        self.assertEqual(outputs["should_run"], "true")
+        self.assertEqual(outputs["should_run_tests"], "false")
+        self.assertEqual(outputs["should_test_compile"], "true")
+        self.assertEqual(outputs["should_release_compile"], "false")
+
     def test_siri_advisory_pr_selector_owns_siri_and_compiler_inputs(self) -> None:
         for path in (
             "desktop/macos/Desktop/Sources/SiriIntegration/SiriIntents.swift",
@@ -573,10 +581,19 @@ class PrePushCiPredictionTests(unittest.TestCase):
     def test_accepted_events_keep_the_local_hook_value(self) -> None:
         """`scripts/pre-push` relies on the default; dropping it would break the hook."""
         self.assertIn("local", ACCEPTED_EVENTS)
+        self.assertIn("merge_group", ACCEPTED_EVENTS)
+
+    def test_merge_group_uses_its_base_sha_for_required_mobile_scope(self) -> None:
+        action = (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+        self.assertIn("MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}", action)
+        self.assertIn("merge_group)", action)
+        self.assertIn('git fetch --no-tags origin "$MERGE_GROUP_BASE_SHA"', action)
+        self.assertIn('DIFF_BASE="$MERGE_GROUP_BASE_SHA"', action)
+        self.assertTrue(self.plan(["app/lib/pages/chat/page.dart"], event="merge_group").includes("app-analysis-tests"))
 
     def test_path_filtered_events_keep_unrelated_changes_off_macos(self) -> None:
         """Ordinary local, PR, and push routing must retain the hosted-macOS saving."""
-        for event in ("local", "pull_request", "push"):
+        for event in ("local", "pull_request", "merge_group", "push"):
             with self.subTest(event=event):
                 plan = self.plan(["backend/database/users.py"], event=event)
                 self.assertFalse(plan.includes("desktop-ci-only"))

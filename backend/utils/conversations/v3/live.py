@@ -29,6 +29,7 @@ FINISH_FIELDS = [
 
 
 FINISH_SOURCE_FIELDS = [
+    'v3_native_manual_stop',
     FINISH_WINDOW_FIELD,
     FINISH_RECORDING_FIELD,
     'v3_manual_end_requested',

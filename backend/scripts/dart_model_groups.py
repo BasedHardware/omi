@@ -552,6 +552,7 @@ SCHEMA_GROUPS = {
             'PaymentIssue',
             'PlayBasePlan',
             'PlayBillingConfig',
+            'FreeMinutesWarning',
             'UserSubscriptionResponse',
             'PlayPurchaseResponse',
             'RedeemPrepaidCodeResponse',

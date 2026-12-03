@@ -1237,7 +1237,6 @@
     "omi_action_item_refresh_total",
     "omi_audio_archive_bytes_total",
     "omi_audio_archive_objects_total",
-    "omi_audio_archive_pcm_writes_avoided_total",
     "omi_audio_archive_rebuilds_coalesced_total",
     "omi_audio_custody_backpressure_total",
     "omi_audio_custody_commits_total",

@@ -1,9 +1,20 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
-import 'package:omi/utils/off_ui_isolate.dart';
+
+Future<FileStat> _workerStat(File file) async {
+  if (Isolate.current.debugName != 'recording_census') throw StateError('wrong isolate');
+  return file.stat();
+}
+
+Future<FileStat> _fixtureStat(File file) async {
+  if (file.path.endsWith('/denied')) throw const FileSystemException('stat denied');
+  if (file.path.endsWith('/vanished')) await file.delete();
+  return file.stat();
+}
 
 void main() {
   late Directory dir;
@@ -116,13 +127,83 @@ void main() {
   });
   test('large 16000-row index decode and summaries run off UI with no fallback', () async {
     await json('wals.json', {'wals': List.generate(16000, (i) => row('audio_private-$i.bin'))});
-    final fallbacks = offUiIsolateFallbacks, workers = offUiIsolateWorkerCompletions;
-    final result = await captureRecordingInventory(documents: dir.path, phoneSeconds: now, memoryBuckets: {});
+    final census = await captureRecordingCensus(
+        documents: dir.path, phoneSeconds: now, memoryBuckets: {}, bounded: true, statForTesting: _workerStat);
+    final result = census.summary;
     expect((result['buckets'] as Map)['main_index']['rows'], 16000);
     expect((result['buckets'] as Map)['main_index']['rows_with_missing_file'], 16000);
-    expect(offUiIsolateFallbacks, fallbacks);
-    expect(offUiIsolateWorkerCompletions, greaterThanOrEqualTo(workers + 2));
+    expect(result['file_stat_errors'], 0);
   });
+  test('streamed and legacy walks preserve all observations across batches and failures', () async {
+    await Future.wait(List.generate(139, (i) => file('audio_fixture_${now - i}.bin', [1, 0, 0, 0, i])));
+    await file('historical.raw', [1]);
+    await file('denied', []);
+    await file('wals_backup.json', [0xff]);
+    await json('wals.json', {
+      'wals': [row('historical.raw')]
+    });
+    await Link('${dir.path}/alias').create('${dir.path}/historical.raw');
+    final ring = await Directory('${dir.path}/pendant_ring_custody').create();
+    await File('${ring.path}/receipt.json').writeAsString('{}');
+    await Directory('${ring.path}/nested').create();
+    Future<RecordingOrphanCensus> scan(bool bounded) async {
+      await file('vanished', []);
+      return captureRecordingCensus(
+          documents: dir.path,
+          phoneSeconds: now,
+          currentOwner: 'private-owner',
+          memoryBuckets: {'active': []},
+          bounded: bounded,
+          statForTesting: _fixtureStat);
+    }
+
+    final legacy = await scan(false), bounded = await scan(true);
+    Map<String, Object?> comparable(RecordingOrphanCensus census) => {...census.summary}
+      ..remove('started_at_ms')
+      ..remove('completed_at_ms');
+    expect(comparable(bounded), comparable(legacy));
+    final root = (bounded.summary['directories'] as List).single as Map;
+    expect(root['regular_files_seen'], 142);
+    expect(root['unreferenced_audio_files'], 139);
+    expect(root['unreferenced_audio_bytes'], 695);
+    expect(bounded.summary['file_stat_errors'], 2);
+    expect(bounded.summary['symlinks_skipped'], 2);
+    expect(bounded.complete, isFalse);
+    List<Object?> identities(RecordingOrphanCensus census) => [
+          for (final f in census.orphans)
+            [f.filePath, f.bytes, f.modifiedUs, f.changedUs, f.classification, f.frames, f.clockRun]
+        ];
+    expect(identities(bounded), identities(legacy));
+    expect(bounded.sourcesUnchanged(), isFalse);
+    expect(legacy.sourcesUnchanged(), isFalse);
+  });
+  test('both walks produce interchangeable framing caches across multiple batches', () async {
+    const count = 131;
+    for (var i = 0; i < count; i++) {
+      await file('audio_device_opus_16000_1_fs160_${now - i}.bin', i.isEven ? [1, 0, 0, 0, 17] : [5, 0, 0, 0, 17]);
+    }
+    await json('wals.json', {
+      'wals': [row('missing.bin')]
+    });
+    Future<RecordingOrphanCensus> scan(bool bounded, OrphanAudioFrameCache cache) => captureRecordingCensus(
+        documents: dir.path,
+        phoneSeconds: now,
+        memoryBuckets: {'active': []},
+        currentOwner: 'private-owner',
+        bounded: bounded,
+        frameCache: cache);
+    final old = await scan(false, const OrphanAudioFrameCache.empty());
+    final fresh = await scan(true, const OrphanAudioFrameCache.empty());
+    expect(old.complete && fresh.complete, isTrue);
+    for (final results in [(old, fresh), (await scan(true, old.frameCache), await scan(false, fresh.frameCache))]) {
+      expect(results.$1.summary['orphan_classification'], results.$2.summary['orphan_classification']);
+      expect([for (final f in results.$1.orphans) (f.filePath, f.classification, f.frames, f.info?.timerStart)],
+          [for (final f in results.$2.orphans) (f.filePath, f.classification, f.frames, f.info?.timerStart)]);
+    }
+    final cached = await scan(true, old.frameCache);
+    expect((cached.summary['orphan_classification'] as Map)['frame_cache_hits'], count);
+  });
+
   test('referenced historical filename is not declared missing by the audio-name filter', () async {
     await file('historical-recording.raw', [1, 2]);
     await json('wals.json', {

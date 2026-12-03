@@ -28,6 +28,8 @@ CONTROLS = (
 def env(monkeypatch):
     for name in CONTROLS:
         monkeypatch.delenv(name, raising=False)
+    # Handoff admission is on by default (SCA-5807); these gates are defined with it off.
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
 
     def apply(**values):

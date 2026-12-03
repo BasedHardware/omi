@@ -1607,7 +1607,6 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
                         lane=cap_dispatch_lane,
                         path=DispatchPath.LANGUAGE_PROBE,
                     ),
-                    cohort_key=uid,
                 ),
             )
             if (
@@ -2094,6 +2093,7 @@ def _reprocess_merged_conversations(
 
     hold = processing_hold.scheduling_enabled()
     coalescing = (hold or coalesce_enabled() or demand_enabled(uid)) and not user_selected
+    end_tails = response.pop('_end_tails', set())
     merged = response.pop('_merged', {})
     if coalescing:
         # Partial-result IDs survive a crash after append/checkpoint but before
@@ -2116,7 +2116,9 @@ def _reprocess_merged_conversations(
         try:
             if user_selected and not lifecycle_service.restore_discarded(uid, conversation_id):
                 raise SyncConversationPersistenceFenced('selected recording no longer exists')
-            if coalescing:
+            if conversation_id in end_tails and not user_selected:
+                mark(uid, conversation_id, language, end_tail=True)
+            elif coalescing:
                 mark(uid, conversation_id, language, sync_hold=hold)
             else:
                 processed = (
@@ -2330,57 +2332,70 @@ def _retrieve_file_paths_v2(files: List[UploadFile], uid: str, job_id: str, *, p
         # request-level 400 makes the app retry each retained file on its own.
         raise HTTPException(status_code=400, detail={'code': 'invalid_file', 'message': 'Repeated sync filename'})
     directory = f'syncing/{uid}/{job_id}/'
-    os.makedirs(directory, exist_ok=True)
-    paths = []
-    for file in files:
-        filename = file.filename
-        if not filename:
-            raise HTTPException(status_code=400, detail={'code': 'invalid_file', 'message': 'Missing sync filename'})
-        if '/' in filename or '\\' in filename or not filename.endswith('.bin'):
-            raise HTTPException(status_code=400, detail={'code': 'invalid_file', 'message': 'Invalid sync file format'})
-        if '_' not in filename:
-            raise HTTPException(status_code=400, detail={'code': 'invalid_file', 'message': 'Invalid sync file format'})
-        try:
-            timestamp = get_timestamp_from_path(filename)
-        except CaptureTimeWindowError as error:
-            _record_capture_time_admission(error.capture_time_reason)
-            raise SyncCaptureTimeRejected() from error
-        except ValueError:
-            _record_capture_time_admission(SyncCaptureTimeReason.REJECTED_MALFORMED)
-            raise SyncCaptureTimeRejected()
+    os.makedirs(directory)
+    try:
+        paths = []
+        for file in files:
+            filename = file.filename
+            if not filename:
+                raise HTTPException(
+                    status_code=400, detail={'code': 'invalid_file', 'message': 'Missing sync filename'}
+                )
+            if '/' in filename or '\\' in filename or not filename.endswith('.bin'):
+                raise HTTPException(
+                    status_code=400, detail={'code': 'invalid_file', 'message': 'Invalid sync file format'}
+                )
+            if '_' not in filename:
+                raise HTTPException(
+                    status_code=400, detail={'code': 'invalid_file', 'message': 'Invalid sync file format'}
+                )
+            try:
+                timestamp = get_timestamp_from_path(filename)
+            except CaptureTimeWindowError as error:
+                _record_capture_time_admission(error.capture_time_reason)
+                raise SyncCaptureTimeRejected() from error
+            except ValueError:
+                _record_capture_time_admission(SyncCaptureTimeReason.REJECTED_MALFORMED)
+                raise SyncCaptureTimeRejected()
 
-        time_val = datetime.fromtimestamp(timestamp, tz=timezone.utc)
-        now = datetime.now(timezone.utc)
-        ahead_seconds = (time_val - now).total_seconds()
-        rejection = capture_time_rejection(time_val, now=now)
-        if rejection is not None and not (probe_future and rejection is SyncCaptureTimeReason.REJECTED_FUTURE):
-            # Defense in depth: the shared parser already enforces this window.
-            _record_capture_time_admission(rejection, ahead_seconds=ahead_seconds)
-            raise SyncCaptureTimeRejected()
-        if rejection is None:
-            _record_capture_time_admission(
-                (
-                    SyncCaptureTimeReason.ACCEPTED_EARLY_CLAMPED
-                    if is_early_capture_time(timestamp)
-                    else (
-                        SyncCaptureTimeReason.ACCEPTED_FUTURE_SKEW
-                        if ahead_seconds > 0
-                        else SyncCaptureTimeReason.ACCEPTED
-                    )
-                ),
-                ahead_seconds=max(0.0, ahead_seconds),
-            )
+            time_val = datetime.fromtimestamp(timestamp, tz=timezone.utc)
+            now = datetime.now(timezone.utc)
+            ahead_seconds = (time_val - now).total_seconds()
+            rejection = capture_time_rejection(time_val, now=now)
+            if rejection is not None and not (probe_future and rejection is SyncCaptureTimeReason.REJECTED_FUTURE):
+                # Defense in depth: the shared parser already enforces this window.
+                _record_capture_time_admission(rejection, ahead_seconds=ahead_seconds)
+                raise SyncCaptureTimeRejected()
+            if rejection is None:
+                _record_capture_time_admission(
+                    (
+                        SyncCaptureTimeReason.ACCEPTED_EARLY_CLAMPED
+                        if is_early_capture_time(timestamp)
+                        else (
+                            SyncCaptureTimeReason.ACCEPTED_FUTURE_SKEW
+                            if ahead_seconds > 0
+                            else SyncCaptureTimeReason.ACCEPTED
+                        )
+                    ),
+                    ahead_seconds=max(0.0, ahead_seconds),
+                )
 
-        path = f"{directory}{filename}"
+            path = f"{directory}{filename}"
+            try:
+                with open(path, "wb") as buffer:
+                    shutil.copyfileobj(file.file, buffer)
+                paths.append(path)
+            except Exception as error:
+                raise HTTPException(status_code=500, detail='Unable to stage sync file') from error
+        return paths
+    except Exception:
+        # The caller has no paths until this function returns successfully.
+        # No custody or worker handoff can use this request's staging yet.
         try:
-            with open(path, "wb") as buffer:
-                shutil.copyfileobj(file.file, buffer)
-            paths.append(path)
-        except Exception as error:
-            if os.path.exists(path):
-                os.remove(path)
-            raise HTTPException(status_code=500, detail='Unable to stage sync file') from error
-    return paths
+            shutil.rmtree(directory)
+        except OSError as error:
+            logger.error('event=sync_cleanup outcome=failed exception_type=%s', type(error).__name__)
+        raise
 
 
 def _get_sync_pipeline_semaphore(sync_lane: str = SyncLane.FRESH.value) -> asyncio.Semaphore:
@@ -3107,7 +3122,7 @@ async def run_full_pipeline_background_async(  # pyright: ignore[reportGeneralTy
                         from database.sync_cap_holds import mark_content_held
 
                         ledger_writer = mark_content_held
-                        ledger_extra = {'hold_ids': list(cap_hold_receipts)}
+                        ledger_extra = {'hold_ids': list(cap_hold_receipts), 'raw_capture_paths': raw_capture_paths}
                     completed_ledger = await run_blocking(
                         db_executor,
                         ledger_writer,
@@ -3787,7 +3802,7 @@ async def run_full_pipeline_background_async(  # pyright: ignore[reportGeneralTy
                     from database.sync_cap_holds import mark_content_held
 
                     ledger_writer = mark_content_held
-                    ledger_extra = {'hold_ids': list(cap_holds)}
+                    ledger_extra = {'hold_ids': list(cap_holds), 'raw_capture_paths': raw_capture_paths}
                 completed_ledger = await run_blocking(
                     db_executor,
                     ledger_writer,

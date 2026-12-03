@@ -30,9 +30,10 @@ deployed independently of each other and of the monolith.
 by `plugins/Dockerfile`, deployed manually via
 `.github/workflows/gcp_plugins.yml` — workflow_dispatch only). It is kept
 only because that Cloud Run deploy target still exists; do not add new
-business logic to it. Its live routers: `basic/` (conversation_created,
-mentor), `oauth/`, `zapier/`, `chatgpt/`, `subscription/`, `notifications/`,
-`iq_rating/`, and `_multion/` (the last legacy integration, dormant).
+business logic to it. Its live routers: `basic/` (conversation_created),
+`oauth/`, `zapier/`, `subscription/`, `notifications/`, `iq_rating/`, and
+`_multion/` (the last legacy integration, dormant). The Mentor and ChatGPT
+routers were retired on 2026-12-01.
 `templates/` holds the setup-flow HTML it serves; `.env.template` lists its
 environment variables.
 
