@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_row.dart';
 import 'wal.dart';
 
@@ -218,6 +219,24 @@ class LiveWalReceipt {
         }
         return basenames;
       }, size: content.length, threshold: 0, debugName: 'live_wal_purge_index'));
+    }
+    // A row committed since the last snapshot exists only in the index journal. Every name a journal record
+    // carries counts as indexed, whichever snapshot the journal belongs to: this set only withholds deletion.
+    final journal = File(walIndexJournalPath(primary.path));
+    final journalType = await FileSystemEntity.type(journal.path, followLinks: false);
+    if (journalType != FileSystemEntityType.notFound) {
+      if (journalType != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index journal path');
+      final bytes = await journal.readAsBytes();
+      names.addAll(await offUiIsolate(() {
+        final basenames = <String>[];
+        for (final record in scanWalJournal(bytes).records) {
+          for (final row in record.changed.values) {
+            final filePath = row is Map ? row['file_path'] : null;
+            if (filePath is String) basenames.add(path.basename(filePath).toLowerCase());
+          }
+        }
+        return basenames;
+      }, size: bytes.length, threshold: 0, debugName: 'live_wal_purge_journal'));
     }
     return names;
   }

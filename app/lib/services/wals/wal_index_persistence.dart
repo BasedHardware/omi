@@ -59,7 +59,9 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
             seedPath: rebuild ? null : _indexInventory.seedPath));
         // A replacement can survive a failed disk write with its rows cached.
         // Keep sending removals on retry even when rebuilding a full snapshot.
-        await worker.apply(snapshot ?? delta.changed, delta.removed);
+        // Read at every save: the journal can be switched on or off between any two of them.
+        await worker.apply(snapshot ?? delta.changed, delta.removed,
+            journal: ReliabilityExperiments.enabled('wal_index_journal'));
         _rebuildIndexWorker = false;
       } catch (_) {
         if (worker == null || worker.isDead) {

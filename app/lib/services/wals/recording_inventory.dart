@@ -12,6 +12,7 @@ import 'package:omi/services/wals/capture_committed_journal.dart';
 import 'package:omi/utils/batch_recording.dart';
 
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_index_journal.dart';
 
 part 'orphan_audio_classifier.dart';
 part 'recording_inventory_sources.dart';
@@ -449,6 +450,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       'backup_index',
       'temporary_index',
       'quarantine_index',
+      'index_journal',
       'batch_journal',
       'ownership_receipts',
       'boot_journal',
@@ -576,7 +578,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
                 'main_index',
                 'backup_index',
                 'temporary_index',
-                'quarantine_index'
+                'quarantine_index',
+                'index_journal'
               }.contains(e.key))
           .expand((e) => e.value)
           .any((r) => r.owner == currentOwner);

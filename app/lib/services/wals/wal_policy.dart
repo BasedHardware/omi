@@ -321,11 +321,30 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
 
 /// Lookup/proof helpers shared by native custody producers.
 extension NativeCustodyInventory on LocalWalSyncImpl {
+  /// The first row whose file path is [name], looking at active, then foreign, then retired rows. Native
+  /// intake asks once per audio file on disk, so the rows are indexed by path once and the index is reused
+  /// until a row joins or leaves any of the three lists or any row's persisted field changes.
   Wal? nativeWalForFileName(String name) {
-    for (final wal in [..._wals, ..._foreignWals, ..._retiredWals]) {
-      if (wal.filePath == name) return wal;
+    final key = (
+      _activeWals,
+      _activeWals.revision,
+      (_foreignWals as WalTrackedList).revision,
+      (_retiredWals as WalTrackedList).revision,
+      _indexInventory.changes
+    );
+    var byPath = _walsByFilePath;
+    if (byPath == null || _walsByFilePathKey != key) {
+      byPath = <String, Wal>{};
+      for (final list in [_wals, _foreignWals, _retiredWals]) {
+        for (final wal in list) {
+          final filePath = wal.filePath;
+          if (filePath != null) byPath.putIfAbsent(filePath, () => wal);
+        }
+      }
+      _walsByFilePath = byPath;
+      _walsByFilePathKey = key;
     }
-    return null;
+    return byPath[name];
   }
 
   Future<bool> nativeWalIsDurable(Wal wal, int generation) async =>

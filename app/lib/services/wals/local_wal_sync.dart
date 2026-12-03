@@ -305,6 +305,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   /// recordings from disk.
   late final List<Wal> _foreignWals = _indexInventory.track([]);
 
+  // [NativeCustodyInventory.nativeWalForFileName]: rows by file path, and the list revisions it was built for.
+  Map<String, Wal>? _walsByFilePath;
+  (WalTrackedList, int, int, int, int)? _walsByFilePathKey;
+
   WalRetentionRisk? _retentionRisk;
 
   WalRetentionRisk? get retentionRisk => _retentionRisk;
