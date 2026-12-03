@@ -421,17 +421,57 @@ def test_a_main_cursor_that_never_wraps_restarts_at_a_new_random_point(monkeypat
     assert scan.next(20)[0] != first and scan.stripe == 0.75 * 4096
 
 
-def test_one_restart_in_eight_begins_at_the_oldest_row(monkeypatch):
+def test_one_restart_in_eight_selects_the_chronological_scan(monkeypatch):
     """Review round 3: a random point almost never lands on the head of the log."""
     rows = {f'old{i:03d}': {'committed_at': 1_000.0 + 10 * i, 'projection_state': 'pending'} for i in range(900)}
     scan, clock = recent_scanner(monkeypatch, rows, striping='on', stripe=2048, window='1')
     scan.next(20)
-    starts = []
+    head_passes = []
     for draw in (0.124, 0.126, 0.0, 0.5):
         clock['now'] += projection_discovery.MAIN_PASS_SECONDS + 1
         clock['point'] = draw
-        starts.append(scan.next(20)[0])
-    assert [name == 'old000' for name in starts] == [True, False, True, False]
+        page = scan.next(20)
+        if not head_passes:
+            assert page[0] == 'old000'
+        head_passes.append(scan.stripe == 0)
+    assert head_passes == [True, False, True, False]
+
+
+@pytest.mark.parametrize('random_rows', [True, False])
+def test_oldest_scan_resumes_without_resetting_random_or_fresh_discovery(monkeypatch, random_rows):
+    rows = {f'old{i}': {'committed_at': 1000.0, 'projection_state': 'pending'} for i in range(5)}
+    if random_rows:
+        rows.update({f'random{i}': {'committed_at': 9500.0, 'projection_state': 'pending'} for i in range(4)})
+    scan, clock = recent_scanner(monkeypatch, rows, striping='on', stripe=0, window='120')
+    assert scan.next(2) == ['old0', 'old1']
+
+    clock['now'] += projection_discovery.MAIN_PASS_SECONDS + 1
+    clock['point'] = 0.5
+    assert scan.next(2) == (['random0', 'random1'] if random_rows else ['old2', 'old3'])
+    del rows['old1' if random_rows else 'old3']
+
+    clock['now'] += projection_discovery.MAIN_PASS_SECONDS + 1
+    clock['point'] = 0.0
+    rows['fresh'] = {'committed_at': clock['now'] - 2, 'projection_state': 'pending'}
+    assert scan.next(2) == ['fresh', 'old2' if random_rows else 'old4']
+    assert scan.newest_rows == {'fresh'}
+
+    second_worker = ProjectionDiscovery(scan.store, states=('pending',), recent=True)
+    second_worker.random = lambda: 0.0
+    assert second_worker.next(2) == ['fresh', 'old0']
+
+
+def test_oldest_checkpoint_is_discarded_when_outbox_coverage_ends(monkeypatch):
+    rows = {f'old{i}': {'committed_at': 1000.0, 'projection_state': 'pending'} for i in range(3)}
+    scan, _ = recent_scanner(monkeypatch, rows, striping='on', stripe=0, window='120')
+    coverage = iter([True, False])
+    scan.outbox_coverage = lambda: next(coverage)
+    scan.store.projection_page_with_outbox.side_effect = lambda **scope: (
+        *scan.store.projection_page(**scope),
+        {'old0'},
+    )
+    assert scan.next(2) == ['old1']
+    assert scan.next(2) == ['old0', 'old1']
 
 
 def test_a_main_cursor_that_wraps_in_time_is_not_restarted(monkeypatch):
