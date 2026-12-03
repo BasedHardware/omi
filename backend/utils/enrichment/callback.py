@@ -245,7 +245,8 @@ def enrich_conversation(
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
     try:
-        batch_privacy_cert.authorize_precall(get_firestore_client(), uid, (conversation_id,), 'summary_precall')
+        # The client factory is called only when BPP_CERT_MODE is not off.
+        permit = batch_privacy_cert.authorize_precall(get_firestore_client, uid, (conversation_id,), 'summary_precall')
     except BatchPrivacyBlocked as error:
         if context is not None:
             context['defer_reason'] = 'privacy_blocked'
@@ -253,19 +254,21 @@ def enrich_conversation(
         return sync_result('deferred')
     started = time.monotonic()
     try:
-        processed_conversation = process_conversation(
-            uid=uid,
-            language_code=language or 'en',
-            conversation=conversation,
-            trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
-            defer_derived_effects=silent_redrive or first_week_forced,
-            first_party_only=first_week_forced,
-            user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
-            persistence_observer=_require_current_conversation_persistence,
-            # Deserialize drops relevance_decision. The raw row still has it:
-            # sync_update means a previous enrichment, sync_intake or absence does not.
-            prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
-        )
+        # The permit's drain count covers the model calls and their content writes.
+        with permit:
+            processed_conversation = process_conversation(
+                uid=uid,
+                language_code=language or 'en',
+                conversation=conversation,
+                trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
+                defer_derived_effects=silent_redrive or first_week_forced,
+                first_party_only=first_week_forced,
+                user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
+                persistence_observer=_require_current_conversation_persistence,
+                # Deserialize drops relevance_decision. The raw row still has it:
+                # sync_update means a previous enrichment, sync_intake or absence does not.
+                prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
+            )
     except FinalizationOwnedElsewhere as error:
         raise processing_hold.finalization_owner_deferral() from error
     except ConversationAbsorbed as absorbed:

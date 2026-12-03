@@ -423,7 +423,7 @@ def _assert_batch_write_allowed_memo(
             if not candidate.accepted:
                 cert_module.fallback(cert[0], candidate.reason)
             if cert[1] == 'on' and candidate.accepted and candidate.generation is not None and generation is None:
-                if cert_module.register_acceptance(transaction, token_sent, cert[0]):
+                if cert_module.register_acceptance(transaction, token_sent, cert[0], client, epoch):
                     cert_module.HITS.labels(cert[0], 'on').inc()
                     metrics.memo_result('batch', 'hit')
                     return candidate.generation

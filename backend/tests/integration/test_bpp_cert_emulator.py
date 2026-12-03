@@ -43,15 +43,16 @@ def w(monkeypatch):
         {'generation': 7, 'blocked': False, 'purging': False, 'memo_token': uuid4().hex, 'memo_schema': 1}
     )
     epoch = client.document(f'{cert.EPOCH_COLLECTION}/{cert.EPOCH_DOCUMENT}')
-    epoch.set({'value': uuid4().hex, 'frozen': False})
+    epoch.set({'value': uuid4().hex, 'seq': 1, 'frozen': False})
 
     redis = fakeredis.FakeRedis()
     monkeypatch.setattr(storage, '_redis', lambda: redis)
     # The production guard refuses Redis for emulator clients; this proof opts in.
     monkeypatch.setattr(storage, 'available', lambda _client: True)
     monkeypatch.setattr(privacy, 'ttl_disabled', lambda: False)
-    monkeypatch.setattr(cert, '_epochs', {})
-    monkeypatch.setattr(cert, '_accepted', {})
+    for name in ('_epochs', '_epoch_floors', '_accepted', '_ambiguous', '_inflight', '_exported_epoch'):
+        monkeypatch.setattr(cert, name, {})
+    monkeypatch.setattr(cert, '_exported_inflight', set())
     monkeypatch.setattr(cert, 'parallel_sample', lambda _uid: False)
     monkeypatch.setenv('BPP_CERT_MODE', 'on')
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_shared_owner_cache":100}')
@@ -169,7 +170,7 @@ def test_missing_frozen_or_malformed_epoch_never_mints_or_accepts(w, state):
     if state == 'missing':
         w.epoch.delete()
     elif state == 'frozen':
-        w.epoch.set({'value': uuid4().hex, 'frozen': True})
+        w.epoch.set({'value': uuid4().hex, 'seq': 2, 'frozen': True})
     else:
         w.epoch.set({'value': 12, 'frozen': 'no'})
     w.cert._epochs.clear()
@@ -204,7 +205,7 @@ def test_unreadable_epoch_never_mints_or_accepts(w, monkeypatch):
 
 def test_new_epoch_value_invalidates_every_certificate(w):
     w.check()
-    w.epoch.set({'value': uuid4().hex, 'frozen': False})
+    w.epoch.set({'value': uuid4().hex, 'seq': 2, 'frozen': False})
     w.cert._epochs.clear()
     w.walks.clear()
     w.check()
@@ -225,41 +226,137 @@ def test_postgres_store_check_never_consults_a_certificate(w, monkeypatch):
     assert reads == []
 
 
-def test_epoch_operator_script_provisions_freezes_and_restores(w):
+class _ProcessFleet:
+    """This test process as the whole fleet: its own drain gauges, scraped on every read."""
+
+    def __init__(self, w, clock, env):
+        self.w, self.clock, self.env = w, clock, env
+
+    def _samples(self, gauge):
+        from scripts import bpp_cert_epoch as ops
+
+        return [
+            ops.Sample(dict(sample.labels), sample.value, self.clock.now())
+            for metric in gauge.collect()
+            for sample in metric.samples
+        ]
+
+    def epoch_seen(self):
+        return self._samples(self.w.cert.EPOCH_SEEN)
+
+    def inflight(self):
+        return self._samples(self.w.cert.INFLIGHT)
+
+    def revisions(self):
+        from scripts import bpp_cert_epoch as ops
+
+        service, revision, pod = self.w.cert.process_labels()
+        return [ops.Revision(service, revision, 1, dict(self.env), 'sha256:new')]
+
+    def pods(self):
+        return []
+
+
+class _Clock:
+    """Script time: starts at wall time, sleeps instantly, runs a check on every poll."""
+
+    def __init__(self, on_sleep):
+        self.t, self.on_sleep = time.time(), on_sleep
+
+    def now(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.t += seconds or 1.0
+        self.on_sleep()
+
+
+def test_epoch_operator_script_console_edit_and_restore(w, tmp_path, monkeypatch):
     from scripts import bpp_cert_epoch as ops
+
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('K_REVISION', 'backend-sync-00042-abc')
+    receipts = ops.Receipts(tmp_path / 'receipts.jsonl')
+    env = {'BPP_CERT_MODE': 'on'}
+
+    def poll():
+        w.cert._epochs.clear()  # the 60 s cache would expire in real time; the next check refreshes
+        w.check()
+
+    clock = _Clock(poll)
+    fleet = _ProcessFleet(w, clock, env)
+
+    def run(action, apply=True):
+        return ops.run(
+            w.client,
+            action,
+            'drill',
+            apply,
+            fleet=fleet,
+            clock=clock,
+            receipts=receipts,
+            options=ops.Options(poll_seconds=5.0),
+        )
 
     w.epoch.delete()
     w.cert._epochs.clear()
-    assert ops.run(w.client, 'provision', 'activation', apply=False)['applied'] is False
+    assert run('provision', apply=False)['applied'] is False
     assert not w.epoch.get().exists, 'dry run writes nothing'
     w.check()
     assert w.entry() is None, 'no epoch: the walk does not mint'
 
-    assert ops.run(w.client, 'provision', 'activation', apply=True)['applied'] is True
+    provisioned = run('provision')['seq']
     with pytest.raises(SystemExit):
-        ops.run(w.client, 'provision', 'again', apply=True)
+        run('provision')
     with pytest.raises(SystemExit):
-        ops.run(w.client, 'restore', 'not frozen', apply=True)
+        run('unfreeze')
     w.cert._epochs.clear()
     w.walks.clear()
     w.check()
     w.check()
     assert len(w.walks) == 1, 'provisioned epoch: mint, then a hit'
 
-    ops.run(w.client, 'freeze', 'console edit', apply=True)
-    assert ops.status(w.client)['frozen'] is True
+    # Console edit. A transaction accepted before the freeze is in flight and counted.
+    held = w.client.transaction()
+    held._begin()
     w.cert._epochs.clear()
+    w.privacy.assert_batch_write_allowed(
+        w.client, held, w.uid, conversation_ids=['source'], expected_generation=7, cert_site='store_post_intake'
+    )
+    assert w.cert.inflight('txn') == 1
+    held._rollback()  # it ends; the drain still waits the full server lifetime
+    assert w.cert.inflight('txn') == 0
+    result = run('freeze')
+    assert result['seq'] == provisioned + 1 and ops.status(w.client)['frozen'] is True
+    receipt = result['receipt']
+    assert receipt['txn_drained_at'] >= receipt['converged_at'] + ops.TXN_DRAIN_SECONDS
     w.walks.clear()
     w.check()
     assert len(w.walks) == 1, 'frozen: the certificate is not accepted'
-
-    ops.run(w.client, 'restore', 'edit verified', apply=True)
+    assert run('unfreeze')['seq'] == provisioned + 2
     w.cert._epochs.clear()
     w.walks.clear()
     w.check()
-    assert len(w.walks) == 1, 'restored with a new value: the old certificate is never accepted'
+    assert len(w.walks) == 1, 'unfrozen with a new value: the old certificate is never accepted'
+
+    # Restore: modes off everywhere, drain, restore an older doc, fresh epoch above the log.
+    with pytest.raises(SystemExit, match='modes are not off'):
+        run('restore-prepare')
+    env['BPP_CERT_MODE'] = 'off'
+    monkeypatch.setenv('BPP_CERT_MODE', 'off')
+    run('restore-prepare')
+    w.epoch.set({'value': uuid4().hex, 'seq': provisioned, 'frozen': False})  # the restored doc
+    restored = run('restore-finish')['seq']
+    assert restored > provisioned + 2 and ops.status(w.client) == {
+        'exists': True,
+        'seq': restored,
+        'frozen': False,
+        'reason': 'drill',
+    }
+    monkeypatch.setenv('BPP_CERT_MODE', 'on')
+    w.cert._epochs.clear()
     w.redis.flushall()
     w.walks.clear()
     w.check()
     w.check()
-    assert len(w.walks) == 1, 'and a fresh walk under the new value mints, then serves'
+    assert len(w.walks) == 1, 'a fresh walk under the restored epoch mints, then serves'

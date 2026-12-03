@@ -38,7 +38,7 @@ class World:
                 SOURCE: {'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True},
                 OTHER: {'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True},
                 TOKEN: {'memo_token': 'a' * 32, 'memo_schema': 1, 'generation': 7},
-                EPOCH: {'value': 'e' * 32, 'frozen': False},
+                EPOCH: {'value': 'e' * 32, 'seq': 1, 'frozen': False},
             }
         )
         self.db._database_string = 'projects/synthetic/databases/(default)'
@@ -64,8 +64,9 @@ class World:
         monkeypatch.setattr(storage, '_redis', lambda: self.redis)
         monkeypatch.setattr(storage, '_redis_retry_at', 0.0)
         monkeypatch.setattr(privacy, 'ttl_disabled', lambda: False)
-        monkeypatch.setattr(cert, '_epochs', {})
-        monkeypatch.setattr(cert, '_accepted', {})
+        for name in ('_epochs', '_epoch_floors', '_accepted', '_ambiguous', '_inflight', '_exported_epoch'):
+            monkeypatch.setattr(cert, name, {})
+        monkeypatch.setattr(cert, '_exported_inflight', set())
         # Serving-path tests pin the owner outside the 1 % parallel-walk sample.
         monkeypatch.setattr(cert, 'parallel_sample', lambda _uid: False)
         monkeypatch.setenv('REDIS_DB_HOST', 'synthetic')
@@ -352,27 +353,40 @@ def test_retry_that_crosses_expiry_walks_in_that_attempt(w):
     assert w.walked() and cert.transaction_id(retry) not in cert._accepted
 
 
-def test_commit_budget_aborts_a_slow_attempt(w, monkeypatch):
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(cert.time, 'monotonic', lambda: now[0])
+    return now
+
+
+def accept(w, tx, sent, site='store_post_intake'):
+    return cert.register_acceptance(tx, sent, site, w.db, cert.global_epoch(w.db))
+
+
+def test_commit_budget_aborts_a_slow_attempt(w, clock):
     tx = w.transaction()
-    assert cert.register_acceptance(tx, 100.0, 'store_post_intake')
-    monkeypatch.setattr(cert.time, 'monotonic', lambda: 100.0 + cert.COMMIT_BUDGET_SECONDS + 0.001)
+    assert accept(w, tx, 1000.0)
+    clock[0] = 1000.0 + cert.COMMIT_BUDGET_SECONDS + 0.001
     budget = count(cert.FALLBACKS, 'store_post_intake', 'commit_budget')
     with pytest.raises(google_errors.Aborted):
         cert.enforce_commit({'transaction': tx._id, 'writes': []}, {})
     assert count(cert.FALLBACKS, 'store_post_intake', 'commit_budget') == budget + 1
     assert tx._id not in cert._accepted  # never carried to the retry
+    assert cert.inflight('txn') == 0, 'an aborted attempt leaves the drain count'
 
 
-def test_commit_inside_budget_gets_the_deadline_and_no_resend(w, monkeypatch):
+def test_commit_inside_budget_gets_the_deadline_and_no_resend(w, clock):
     tx = w.transaction()
-    assert cert.register_acceptance(tx, 100.0, 'store_post_intake')
-    assert cert.register_acceptance(tx, 105.0, 'store_post_intake')  # earliest send wins
-    monkeypatch.setattr(cert.time, 'monotonic', lambda: 100.0 + cert.COMMIT_BUDGET_SECONDS - 0.5)
+    assert accept(w, tx, 1000.0)
+    assert accept(w, tx, 1005.0)  # earliest send wins
+    assert cert.inflight('txn') == 1, 'one attempt counts once'
+    clock[0] = 1000.0 + cert.COMMIT_BUDGET_SECONDS - 0.5
     kwargs = {'timeout': 60.0, 'retry': object()}
-    cert.enforce_commit({'transaction': tx._id}, kwargs)
+    assert cert.enforce_commit({'transaction': tx._id}, kwargs) == tx._id
     assert kwargs == {'timeout': cert.COMMIT_DEADLINE_SECONDS, 'retry': None}
     untouched = {'timeout': 60.0}
-    cert.enforce_commit({'transaction': b'other-attempt'}, untouched)
+    assert cert.enforce_commit({'transaction': b'other-attempt'}, untouched) is None
     assert untouched == {'timeout': 60.0}
 
 
@@ -402,7 +416,15 @@ def test_registry_full_fails_closed(w, monkeypatch):
 
 # --- global epoch -----------------------------------------------------------------------------
 @pytest.mark.parametrize(
-    'row', [None, {'value': 'e' * 32, 'frozen': True}, {'value': 7, 'frozen': False}, {'value': 'e' * 32}]
+    'row',
+    [
+        None,
+        {'value': 'e' * 32, 'seq': 2, 'frozen': True},
+        {'value': 7, 'seq': 2, 'frozen': False},
+        {'value': 'e' * 32, 'seq': 2},
+        {'value': 'e' * 32, 'frozen': False},
+        {'value': 'e' * 32, 'seq': True, 'frozen': False},
+    ],
 )
 def test_missing_frozen_or_malformed_epoch_never_mints_or_accepts(w, row):
     w.check()  # a certificate under the good epoch
@@ -416,8 +438,9 @@ def test_missing_frozen_or_malformed_epoch_never_mints_or_accepts(w, row):
     assert w.check() == 7
     assert w.walked() and w.certificate() is None, 'no mint'
     # and an entry minted before the freeze is not accepted either
-    w.db.rows[EPOCH] = {'value': 'e' * 32, 'frozen': False}
+    w.db.rows[EPOCH] = {'value': 'e' * 32, 'seq': 1, 'frozen': False}
     cert._epochs.clear()
+    cert._epoch_floors.clear()
     w.check()
     cert._epochs.clear()
     if row is None:
@@ -447,7 +470,7 @@ def test_epoch_is_cached_60s_and_a_new_value_invalidates(w, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(cert.time, 'monotonic', lambda: clock[0])
     w.check()
-    w.db.rows[EPOCH] = {'value': 'f' * 32, 'frozen': False}
+    w.db.rows[EPOCH] = {'value': 'f' * 32, 'seq': 2, 'frozen': False}
     w.reads.clear()
     w.check()
     assert w.reads == [TOKEN], 'served within the 60 s convergence window'
@@ -455,6 +478,324 @@ def test_epoch_is_cached_60s_and_a_new_value_invalidates(w, monkeypatch):
     w.reads.clear()
     w.check()
     assert w.walked(), 'a new epoch value kills every earlier certificate'
+
+
+# --- drain mechanism 1: monotonic epoch --------------------------------------------------------
+def _held(w):
+    entry = cert._epochs[w.db._database_string]
+    return entry.state, entry.seq
+
+
+def test_inflight_refresh_returning_the_older_doc_after_the_freeze_is_discarded(w, clock, monkeypatch):
+    """Two refreshes race: the one sent first returns the pre-freeze doc after the freeze installed."""
+    assert cert.global_epoch(w.db) == cert.Epoch('e' * 32, 1)
+    clock[0] += cert.EPOCH_CACHE_SECONDS  # the cache expired: the next check refreshes
+    original = StrictFirestoreDocument.get
+    old_doc = {'value': 'e' * 32, 'seq': 1, 'frozen': False}
+    started = []
+
+    def slow_get(ref, **kwargs):
+        if ref.path == EPOCH and not started:
+            started.append(clock[0])
+            # While this read is in flight, the freeze commits and a later-sent refresh installs it.
+            w.db.rows[EPOCH] = {'value': 'f' * 32, 'seq': 2, 'frozen': True}
+            clock[0] += 1
+            assert cert.global_epoch(w.db) is None and _held(w) == ('frozen', 2)
+            w.db.rows[EPOCH] = old_doc  # what the slow read observed
+            try:
+                return original(ref, **kwargs)
+            finally:
+                w.db.rows[EPOCH] = {'value': 'f' * 32, 'seq': 2, 'frozen': True}
+        return original(ref, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', slow_get)
+    stale = count(cert.EPOCH_FETCHES, 'stale_read')
+    assert cert.global_epoch(w.db) is None, 'the older doc is discarded: the process stays frozen'
+    assert _held(w) == ('frozen', 2) and count(cert.EPOCH_FETCHES, 'stale_read') == stale + 1
+
+
+def test_a_lower_seq_is_never_served_even_when_read_later(w, clock):
+    """A restored doc with an older seq: a warm process accepts nothing until a higher seq."""
+    w.check()
+    assert w.certificate() is not None
+    w.db.rows[EPOCH] = {'value': 'r' * 32, 'seq': 5, 'frozen': False}
+    clock[0] += cert.EPOCH_CACHE_SECONDS
+    assert cert.global_epoch(w.db) == cert.Epoch('r' * 32, 5)
+    w.db.rows[EPOCH] = {'value': 'e' * 32, 'seq': 1, 'frozen': False}  # restored to the old doc
+    clock[0] += cert.EPOCH_CACHE_SECONDS
+    assert cert.global_epoch(w.db) is None and _held(w) == ('regressed', None)
+    w.reads.clear()
+    w.check()
+    assert w.walked(), 'the certificate minted under the restored value is not accepted'
+    w.db.rows[EPOCH] = {'value': 'n' * 32, 'seq': 6, 'frozen': False}
+    clock[0] += cert.EPOCH_UNREADABLE_SECONDS
+    assert cert.global_epoch(w.db) == cert.Epoch('n' * 32, 6)
+
+
+def test_equal_seq_with_different_content_is_malformed(w, clock):
+    assert cert.global_epoch(w.db) is not None
+    w.db.rows[EPOCH] = {'value': 'x' * 32, 'seq': 1, 'frozen': False}
+    clock[0] += cert.EPOCH_CACHE_SECONDS
+    assert cert.global_epoch(w.db) is None and _held(w)[0] == 'malformed'
+
+
+def test_authority_expires_60s_after_the_read_was_sent(w, clock, monkeypatch):
+    """The convergence bound: an epoch read sent before a freeze is unusable 60 s after it was sent."""
+    original = StrictFirestoreDocument.get
+
+    def slow_get(ref, **kwargs):
+        result = original(ref, **kwargs)
+        if ref.path == EPOCH:
+            clock[0] += 10  # the read takes 10 s to return
+        return result
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', slow_get)
+    sent = clock[0]
+    epoch = cert.global_epoch(w.db)
+    entry = cert._epochs[w.db._database_string]
+    assert epoch is not None and entry.sent == sent and entry.expires == sent + cert.EPOCH_CACHE_SECONDS
+
+
+def test_a_cold_process_joining_during_a_restore_accepts_nothing(w, clock, monkeypatch):
+    """Restore keeps both modes off until the fresh epoch is verified, so a cold process reads nothing."""
+    w.check()
+    w.db.rows[EPOCH] = {'value': 'e' * 32, 'seq': 1, 'frozen': False}  # the restored, older doc
+    monkeypatch.setenv('BPP_CERT_MODE', 'off')
+    for name in ('_epochs', '_epoch_floors'):
+        monkeypatch.setattr(cert, name, {})  # cold: no prior seq
+    w.reads.clear()
+    assert w.check() == 7 and w.walked() and EPOCH not in w.reads
+    assert cert.authorize_precall(w.db, UID, ('source',), 'stt_precall').source == 'off'
+    assert cert._epochs == {}, 'mode off never consults the epoch'
+    # restore-finish writes a fresh seq and value; only then the modes come back on
+    w.db.rows[EPOCH] = {'value': 'n' * 32, 'seq': 1_800_000_000_000, 'frozen': False}
+    monkeypatch.setenv('BPP_CERT_MODE', 'on')
+    w.reads.clear()
+    w.check()
+    assert w.walked(), 'the certificate minted before the restore is never accepted'
+    w.redis.flushall()
+    w.check()
+    w.reads.clear()
+    w.check()
+    assert not w.walked(), 'a certificate minted under the fresh epoch serves'
+
+
+# --- drain mechanism 2: convergence gauge -------------------------------------------------------
+def _series(gauge):
+    from prometheus_client import REGISTRY  # noqa: F401  (the gauges live in the default registry)
+
+    return {
+        tuple(sorted(sample.labels.items())): sample.value for metric in gauge.collect() for sample in metric.samples
+    }
+
+
+def _mine(series):
+    pod = cert.process_labels()[2]
+    return {key: value for key, value in series.items() if dict(key)['pod'] == pod}
+
+
+def test_epoch_seen_reports_the_installed_seq_after_the_cache_updates(w, clock, monkeypatch):
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('K_REVISION', 'backend-sync-00042-abc')
+    cert.global_epoch(w.db)
+    seen = {dict(key)['seq']: (dict(key), value) for key, value in _mine(_series(cert.EPOCH_SEEN)).items()}
+    labels, value = seen['1']
+    assert labels['frozen'] == 'false' and labels['service'] == 'backend-sync'
+    assert labels['revision'] == 'backend-sync-00042-abc'
+    assert value > 1_000_000_000, 'the unix time its authority expires'
+    w.db.rows[EPOCH] = {'value': 'f' * 32, 'seq': 2, 'frozen': True}
+    clock[0] += cert.EPOCH_CACHE_SECONDS
+    cert.global_epoch(w.db)
+    seen = {dict(key)['seq']: (dict(key), value) for key, value in _mine(_series(cert.EPOCH_SEEN)).items()}
+    assert seen['2'][0]['frozen'] == 'true' and '1' not in seen, 'the superseded series is retired'
+
+
+def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
+    import re
+    from pathlib import Path
+
+    from utils.sync import worker_metrics, worker_privacy_metrics
+
+    root = Path(__file__).resolve().parents[2] / 'deploy'
+    for config in (
+        'cloud_run_gmp_sidecar.yaml',
+        'cloud_run_gmp_sync.yaml',
+        'cloud_run_gmp_backend_sync.yaml',
+        'cloud_run_gmp_projection_pump.yaml',
+    ):
+        (line,) = [line for line in (root / config).read_text().splitlines() if 'privacy_ttl_cache_disabled' in line]
+        pattern = line.split('regex:', 1)[1].strip().strip("'")
+        for name in ('bpp_global_epoch_seen', 'bpp_cert_inflight'):
+            assert re.fullmatch(pattern, name), (config, name)
+    for name in ('bpp_global_epoch_seen', 'bpp_cert_inflight'):
+        assert name in worker_metrics._SUM_GAUGES, 'both backend-sync workers are exported, not the first only'
+        assert name in worker_privacy_metrics.RUNTIME_GAUGES, 'the executing sync job child is exported'
+
+
+# --- drain mechanism 3: in-flight attempts ------------------------------------------------------
+def test_acceptance_is_atomic_against_the_installed_epoch(w, clock):
+    """An epoch that changed between the evaluation and the acceptance is not counted: walk live."""
+    epoch = cert.global_epoch(w.db)
+    w.db.rows[EPOCH] = {'value': 'f' * 32, 'seq': 2, 'frozen': True}
+    clock[0] += cert.EPOCH_CACHE_SECONDS
+    assert cert.global_epoch(w.db) is None
+    assert not cert.register_acceptance(w.transaction(), clock[0], 'store_post_intake', w.db, epoch)
+    assert cert.inflight('txn') == 0
+
+
+def test_a_check_racing_a_freeze_walks_live(w, monkeypatch):
+    w.check()
+    real = cert.evaluate
+
+    def evaluate_then_freeze(*args, **kwargs):
+        result = real(*args, **kwargs)
+        w.db.rows[EPOCH] = {'value': 'f' * 32, 'seq': 2, 'frozen': True}
+        cert._epochs.clear()
+        cert.global_epoch(w.db)  # another thread installs the freeze before the acceptance
+        return result
+
+    monkeypatch.setattr(cert, 'evaluate', evaluate_then_freeze)
+    w.reads.clear()
+    assert w.check() == 7
+    assert w.walked() and cert.inflight('txn') == 0
+
+
+def _commit_fence():
+    from database import batch_privacy_write_fence as fence
+
+    return fence
+
+
+@pytest.mark.parametrize(
+    'error, ambiguous',
+    [
+        (None, False),
+        (google_errors.Aborted('contention'), False),
+        (google_errors.FailedPrecondition('stale'), False),
+        (google_errors.DeadlineExceeded('unknown outcome'), True),
+        (google_errors.ServiceUnavailable('unknown outcome'), True),
+        (ConnectionResetError('transport'), True),
+    ],
+)
+def test_txn_count_ends_on_every_commit_path_and_keeps_ambiguous_commits(w, clock, error, ambiguous):
+    fence = _commit_fence()
+    tx = w.transaction()
+    assert accept(w, tx, clock[0])
+    assert cert.inflight('txn') == 1
+
+    def commit(_client, request=None, **_kwargs):
+        if error is not None:
+            raise error
+        from google.cloud.firestore_v1.types import CommitResponse
+
+        return CommitResponse()
+
+    wrapped = fence._wrap_commit(commit)
+    request = {'database': 'projects/p/databases/(default)', 'writes': [], 'transaction': tx._id}
+    if error is None:
+        wrapped(object(), request=request)
+    else:
+        with pytest.raises(type(error)):
+            wrapped(object(), request=request)
+    fence._wrap_rollback(lambda _client, request=None, **_kwargs: None)(
+        object(), request={'database': 'd', 'transaction': tx._id}
+    )
+    if not ambiguous:
+        assert cert.inflight('txn') == 0
+        return
+    # An ambiguous commit is still counted after the counter would have reached zero,
+    # including after the SDK's rollback, until its server deadline.
+    assert cert.inflight('txn') == 1
+    clock[0] += cert.FIRESTORE_TRANSACTION_LIFETIME_SECONDS - 1
+    assert cert.inflight('txn') == 1
+    clock[0] += 2
+    assert cert.inflight('txn') == 0
+
+
+def test_txn_count_ends_when_the_commit_request_cannot_be_prepared(w, clock, monkeypatch):
+    fence = _commit_fence()
+    tx = w.transaction()
+    assert accept(w, tx, clock[0])
+    monkeypatch.setattr(fence, 'augment_commit', lambda *_a, **_k: (_ for _ in ()).throw(ValueError('refused')))
+    with pytest.raises(ValueError):
+        fence._wrap_commit(lambda *_a, **_k: None)(object(), request={'writes': [], 'transaction': tx._id})
+    assert cert.inflight('txn') == 0
+
+
+def test_txn_count_ends_on_rollback_and_at_the_server_deadline(w, clock):
+    fence = _commit_fence()
+    rolled, abandoned = w.transaction(), w.transaction()
+    assert accept(w, rolled, clock[0]) and accept(w, abandoned, clock[0])
+    assert cert.inflight('txn') == 2
+    with pytest.raises(RuntimeError):
+
+        def rollback(_client, request=None, **_kwargs):
+            raise RuntimeError('rollback RPC failed')
+
+        fence._wrap_rollback(rollback)(object(), request={'database': 'd', 'transaction': rolled._id})
+    assert cert.inflight('txn') == 1, 'a rollback ends its attempt even when the RPC fails'
+    clock[0] += cert.FIRESTORE_TRANSACTION_LIFETIME_SECONDS + 0.1
+    assert cert.inflight('txn') == 0, 'an attempt nobody ended cannot commit past the server lifetime'
+
+
+def test_rollback_and_commit_are_wired_into_the_installed_fence():
+    from google.cloud.firestore_v1.services.firestore import FirestoreAsyncClient, FirestoreClient
+
+    from database import _client  # noqa: F401  installs the fence
+
+    for cls in (FirestoreClient, FirestoreAsyncClient):
+        assert getattr(cls.commit, '_omi_batch_privacy_fence', False)
+        assert getattr(cls.rollback, '_omi_batch_privacy_fence', False)
+
+
+def test_external_hold_ends_with_its_scope_on_success_and_on_raise(w):
+    w.check()
+    with cert.authorize_precall(w.db, UID, ('source',), 'stt_precall') as permit:
+        assert permit.source == 'certificate' and cert.inflight('external') == 1
+    assert cert.inflight('external') == 0
+    with pytest.raises(RuntimeError):
+        with cert.authorize_precall(w.db, UID, ('source',), 'stt_precall'):
+            raise RuntimeError('vendor failed')
+    assert cert.inflight('external') == 0
+    permit.close()
+    assert cert.inflight('external') == 0, 'release is idempotent'
+
+
+def test_a_stale_permit_releases_its_hold_when_rechecked(w, clock):
+    w.check()
+    permit = cert.authorize_precall(w.db, UID, ('source',), 'stt_precall')
+    assert cert.inflight('external') == 1
+    clock[0] += cert.PRECALL_MARGIN_SECONDS + 0.1
+    with cert.ensure_precall(w.db, UID, ('source',), 'stt_precall', permit) as again:
+        assert again is not permit and cert.inflight('external') == 1
+    assert cert.inflight('external') == 0
+
+
+def test_timed_out_request_with_a_late_result_stays_counted_until_the_worker_ends(w):
+    """A client timeout is not proof the work stopped: the worker thread keeps the hold."""
+    import concurrent.futures
+    import threading
+
+    w.check()
+    release = threading.Event()
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        with pytest.raises(concurrent.futures.TimeoutError):
+            with cert.authorize_precall(w.db, UID, ('source',), 'stt_precall') as permit:
+                future = pool.submit(lambda: release.wait(5) and results.append('late result'))
+                permit.track(future)
+                future.result(timeout=0.01)  # the caller gives up
+        assert cert.inflight('external') == 1, 'the scope ended but the vendor call has not'
+        release.set()
+        future.result(timeout=5)
+    assert results == ['late result'] and cert.inflight('external') == 0
+
+
+def test_shadow_and_live_permits_hold_nothing(w, monkeypatch):
+    w.check()
+    monkeypatch.setenv('BPP_CERT_MODE', 'shadow')
+    with cert.authorize_precall(w.db, UID, ('source',), 'stt_precall') as permit:
+        assert permit.source == 'live' and cert.inflight('external') == 0
 
 
 # --- one Redis behaviour: walk live, never raise ----------------------------------------------
@@ -609,15 +950,19 @@ def test_cloud_run_scrapes_keep_the_certificate_metrics(config):
         assert re.fullmatch(pattern, name), (config, name)
 
 
-def test_epoch_operator_script_requires_a_reason_and_dry_runs_by_default():
+def test_epoch_operator_script_requires_a_reason_and_dry_runs_by_default(tmp_path):
     from unittest.mock import MagicMock
 
     from scripts import bpp_cert_epoch as ops
 
     client = MagicMock()
+    receipts = ops.Receipts(tmp_path / 'receipts.jsonl')
     with pytest.raises(SystemExit):
-        ops.run(client, 'freeze', ' ', apply=True)
-    plan = ops.run(client, 'restore', 'drill', apply=False)
-    assert plan == {'action': 'restore', 'fields': ['frozen', 'reason', 'value'], 'applied': False}
+        ops.run(client, 'freeze', ' ', apply=True, receipts=receipts)
+    with pytest.raises(SystemExit):
+        ops.run(client, 'freeze', 'edit', apply=True, receipts=None)
+    for action in ('provision', 'freeze', 'unfreeze', 'restore-finish'):
+        assert ops.run(client, action, 'drill', apply=False, receipts=receipts) == {'action': action, 'applied': False}
     reference = client.collection.return_value.document.return_value
     assert not reference.create.called and not reference.update.called and not reference.get.called
+    assert receipts.entries() == []

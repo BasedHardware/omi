@@ -28,17 +28,28 @@ Acceptance is attempt-local: it is keyed to the Firestore transaction id and
 never carried to a retry, which reads a new token and re-evaluates.
 Fail-safe: an unknown ``BPP_CERT_MODE`` value is ``off``; any Redis, epoch or
 parsing fault walks live; an unreadable token keeps today's behaviour (raise).
+
+Drain (console edits and restores, ``scripts/bpp_cert_epoch.py``): the epoch
+document carries a monotonic ``seq``. A process installs an epoch read only if
+its ``seq`` is not lower than the highest it holds and the read was sent after
+the one it holds, and serves it for at most 60 s from when that read was SENT,
+so authority read before a freeze is unusable 60 s after the freeze commits.
+Acceptance is registered under the same lock against the installed epoch
+(``bpp_cert_inflight``) and ends on every terminal path; a commit with an
+unknown outcome stays counted until its server deadline. Every process exports
+``bpp_global_epoch_seen`` from its cache after each install.
 """
 
 # LIFECYCLE: permanent
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import hashlib
 import logging
 import os
+import socket
 import threading
 import time
 from typing import Any
@@ -117,9 +128,6 @@ for _site in SITES:
         HITS.labels(_site, _cohort)
     for _reason in FALLBACK_REASONS:
         FALLBACKS.labels(_site, _reason)
-_EPOCH_STATES = ('ok', 'frozen', 'missing', 'malformed', 'unreadable')
-for _state in _EPOCH_STATES:
-    EPOCH_STATE.labels(_state)
 for _mode in MODES:
     MODE_STATE.labels(_mode)
 
@@ -247,11 +255,45 @@ def store_site() -> str:
 # --- global epoch -----------------------------------------------------------------------------
 EPOCH_COLLECTION = 'batch_pipeline_privacy_global'
 EPOCH_DOCUMENT = 'epoch'
+EPOCH_FIELDS = frozenset({'value', 'seq', 'frozen', 'updated_at', 'reason'})
+# Authority read from the epoch is served for at most this long after the read
+# was SENT, so every process stops accepting under a superseded epoch within
+# 60 s of the superseding write's commit (the drain's convergence bound).
 EPOCH_CACHE_SECONDS = 60.0
 EPOCH_UNREADABLE_SECONDS = 5.0
 _epoch_lock = threading.Lock()
-# database string -> (monotonic fetch time, value or None, state)
-_epochs: dict[str, tuple[float, str | None, str]] = {}
+
+
+@dataclass(frozen=True)
+class Epoch:
+    """An installed, usable (unfrozen, well-formed) epoch."""
+
+    value: str
+    seq: int
+
+
+@dataclass(frozen=True)
+class _EpochEntry:
+    sent: float  # monotonic time the read that produced this entry was sent
+    expires: float  # monotonic: sent + TTL
+    state: str
+    seq: int | None
+    value: str | None
+    frozen: bool | None
+
+    def usable(self, now: float) -> Epoch | None:
+        if self.state == 'ok' and self.value is not None and self.seq is not None and now < self.expires:
+            return Epoch(self.value, self.seq)
+        return None
+
+
+# database string -> the installed entry; and the highest seq this process ever installed.
+_epochs: dict[str, _EpochEntry] = {}
+_epoch_floors: dict[str, int] = {}
+_EPOCH_STATES = ('ok', 'frozen', 'missing', 'malformed', 'unreadable', 'regressed', 'stale_read')
+for _state in _EPOCH_STATES:
+    EPOCH_STATE.labels(_state)
+    EPOCH_FETCHES.labels(_state)
 
 
 def _epoch_key(client) -> str | None:
@@ -259,50 +301,258 @@ def _epoch_key(client) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def global_epoch(client) -> str | None:
-    """The current usable epoch value, or None (missing, malformed, frozen or unreadable).
+def _parse_epoch(snapshot) -> tuple[str, int | None, str | None, bool | None]:
+    """(state, seq, value, frozen) of one epoch read."""
+    data = (snapshot.to_dict() or {}) if snapshot.exists else None
+    if data is None:
+        return 'missing', None, None, None
+    value, seq, frozen = data.get('value'), data.get('seq'), data.get('frozen')
+    if (
+        isinstance(value, str)
+        and 16 <= len(value) <= 64
+        and type(seq) is int
+        and seq >= 0
+        and type(frozen) is bool
+        and set(data) <= EPOCH_FIELDS
+    ):
+        return ('frozen' if frozen else 'ok'), seq, value, frozen
+    return 'malformed', None, None, None
 
-    None means: accept nothing and mint nothing. An unreadable document is
-    treated as frozen for 5 s and then read again; a last-known value is never
-    served after a failed read, and never past 60 s.
+
+def _install(key: str, entry: _EpochEntry) -> str:
+    """Install one read's result under ``_epoch_lock``; returns the state counted for it.
+
+    A read sent before the installed one never replaces it (an in-flight refresh
+    that returns after a newer read). A seq below the highest installed is never
+    served: it is dropped when a newer read is installed, else it installs as
+    ``regressed`` (accept nothing). An equal seq whose content differs is malformed.
+    """
+    current = _epochs.get(key)
+    if current is not None and entry.sent <= current.sent:
+        return 'stale_read'
+    floor = _epoch_floors.get(key)
+    if entry.seq is not None and floor is not None:
+        if entry.seq < floor:
+            entry = _EpochEntry(entry.sent, entry.sent + EPOCH_UNREADABLE_SECONDS, 'regressed', None, None, None)
+        elif entry.seq == floor and current is not None and current.seq == floor:
+            if (current.value, current.frozen) != (entry.value, entry.frozen):
+                entry = _EpochEntry(entry.sent, entry.sent + EPOCH_UNREADABLE_SECONDS, 'malformed', None, None, None)
+    if entry.seq is not None:
+        _epoch_floors[key] = max(floor or 0, entry.seq)
+    _epochs[key] = entry
+    _export_epoch(key, entry)
+    return entry.state
+
+
+def global_epoch(client) -> Epoch | None:
+    """The installed usable epoch, or None (missing, malformed, frozen, regressed or unreadable).
+
+    None means: accept nothing and mint nothing. A failed read is served as
+    None for 5 s and then read again; a last-known value is never served after
+    a failed read, and never more than 60 s after the read that produced it was sent.
     """
     key = _epoch_key(client)
     if key is None:
         return None
     now = time.monotonic()
     with _epoch_lock:
+        _prune_locked(now)
         cached = _epochs.get(key)
-    if cached is not None:
-        fetched, value, state = cached
-        ttl = EPOCH_UNREADABLE_SECONDS if state == 'unreadable' else EPOCH_CACHE_SECONDS
-        if 0 <= now - fetched < ttl:
-            return value
+    if cached is not None and 0 <= now - cached.sent and now < cached.expires:
+        return cached.usable(now)
+    sent = time.monotonic()
     try:
         snapshot = client.collection(EPOCH_COLLECTION).document(EPOCH_DOCUMENT).get(timeout=2, retry=None)
-        data = (snapshot.to_dict() or {}) if snapshot.exists else None
-        if data is None:
-            state, value = 'missing', None
-        elif (
-            isinstance(data.get('value'), str)
-            and 16 <= len(data['value']) <= 64
-            and type(data.get('frozen')) is bool
-            and set(data) <= {'value', 'frozen', 'updated_at', 'reason'}
-        ):
-            state = 'frozen' if data['frozen'] else 'ok'
-            value = None if data['frozen'] else data['value']
-        else:
-            state, value = 'malformed', None
+        state, seq, value, frozen = _parse_epoch(snapshot)
     except Exception:
-        state, value = 'unreadable', None
+        state, seq, value, frozen = 'unreadable', None, None, None
+    ttl = EPOCH_CACHE_SECONDS if state in ('ok', 'frozen') else EPOCH_UNREADABLE_SECONDS
+    with _epoch_lock:
+        counted = _install(key, _EpochEntry(sent, sent + ttl, state, seq, value, frozen))
+        installed = _epochs.get(key)
+        result = installed.usable(time.monotonic()) if installed is not None else None
     try:
-        EPOCH_FETCHES.labels(state).inc()
-        for name in _EPOCH_STATES:
-            EPOCH_STATE.labels(name).set(1 if name == state else 0)
+        EPOCH_FETCHES.labels(counted).inc()
+        if counted != 'stale_read':
+            for name in _EPOCH_STATES:
+                EPOCH_STATE.labels(name).set(1 if name == counted else 0)
     except Exception:
         pass
+    return result
+
+
+# --- fleet drain telemetry --------------------------------------------------------------------
+INFLIGHT_KINDS = ('txn', 'external')
+
+
+def process_labels() -> tuple[str, str, str]:
+    """(service, revision, pod) of this process. ``pod`` is host:pid, unique per process."""
+    service = os.getenv('K_SERVICE') or os.getenv('CLOUD_RUN_JOB') or os.getenv('DD_SERVICE') or 'unknown'
+    # The serving artifact, as utils.rollout.runtime_percent.runtime_revision names it.
+    revision = (
+        os.getenv('K_REVISION')
+        or os.getenv('ROLLOUT_POD_TEMPLATE_HASH')
+        or os.getenv('OMI_BACKEND_RELEASE_SHA')
+        or os.getenv('CLOUD_RUN_EXECUTION')
+        or 'unknown'
+    )
+    host = os.getenv('HOSTNAME') or socket.gethostname() or 'unknown'
+    return service, revision, f'{host}:{os.getpid()}'
+
+
+EPOCH_SEEN = Gauge(
+    'bpp_global_epoch_seen',
+    'This process: the epoch seq it serves from its cache; the value is the unix time its authority expires',
+    ['service', 'revision', 'pod', 'seq', 'frozen'],
+    multiprocess_mode='liveall',
+)
+INFLIGHT = Gauge(
+    'bpp_cert_inflight',
+    'This process: attempts that accepted cached authority under epoch seq and have not ended',
+    ['service', 'revision', 'pod', 'kind', 'seq'],
+    multiprocess_mode='liveall',
+)
+_exported_epoch: dict[str, tuple[str, ...]] = {}
+# (kind, seq) -> open attempts; the series of the current seq is always exported.
+_inflight: dict[tuple[str, int], int] = {}
+_exported_inflight: set[tuple[str, ...]] = set()
+
+
+def _retire(gauge, labels: tuple[str, ...]) -> None:
+    try:
+        gauge.labels(*labels).set(0)  # multiprocess files keep a removed series; 0 marks it retired
+        gauge.remove(*labels)
+    except Exception:
+        pass
+
+
+def _export_epoch(key: str, entry: _EpochEntry) -> None:
+    """Called under ``_epoch_lock`` after the cache changed, so it never runs ahead of the cache."""
+    try:
+        labels = (
+            *process_labels(),
+            str(entry.seq) if entry.state in ('ok', 'frozen') else 'none',
+            ('true' if entry.frozen else 'false') if entry.state in ('ok', 'frozen') else 'none',
+        )
+        previous = _exported_epoch.get(key)
+        initial = _exported_epoch.pop('', None)
+        if initial is not None and initial != labels:
+            _retire(EPOCH_SEEN, initial)
+        expires = time.time() + max(0.0, entry.expires - time.monotonic()) if entry.state == 'ok' else 0.0
+        EPOCH_SEEN.labels(*labels).set(expires if entry.state == 'ok' else 1.0)
+        _exported_epoch[key] = labels
+        if previous is not None and previous != labels:
+            _retire(EPOCH_SEEN, previous)
+        _export_inflight_locked()
+    except Exception:
+        pass
+
+
+def _current_seqs() -> set[int]:
+    return {entry.seq for entry in _epochs.values() if entry.seq is not None}
+
+
+def _export_inflight_locked() -> None:
+    try:
+        identity = process_labels()
+        wanted: dict[tuple[str, ...], int] = {}
+        for seq in _current_seqs():
+            for kind in INFLIGHT_KINDS:
+                wanted[(*identity, kind, str(seq))] = 0
+        if not wanted:
+            for kind in INFLIGHT_KINDS:
+                wanted[(*identity, kind, 'none')] = 0
+        for (kind, seq), count in _inflight.items():
+            wanted[(*identity, kind, str(seq))] = count
+        for labels, count in wanted.items():
+            INFLIGHT.labels(*labels).set(count)
+        for labels in _exported_inflight - set(wanted):
+            _retire(INFLIGHT, labels)
+        _exported_inflight.clear()
+        _exported_inflight.update(wanted)
+    except Exception:
+        pass
+
+
+def _acquire_locked(client, epoch: 'Epoch | None', kind: str) -> bool:
+    """Count one acceptance under ``epoch`` iff it is still the installed usable epoch."""
+    key = _epoch_key(client)
+    if epoch is None or key is None:
+        return False
+    entry = _epochs.get(key)
+    if entry is None or entry.usable(time.monotonic()) != epoch:
+        return False
+    _inflight[(kind, epoch.seq)] = _inflight.get((kind, epoch.seq), 0) + 1
+    _export_inflight_locked()
+    return True
+
+
+def _release_locked(kind: str, seq: int) -> None:
+    count = _inflight.get((kind, seq), 0) - 1
+    if count > 0:
+        _inflight[(kind, seq)] = count
+    else:
+        _inflight.pop((kind, seq), None)
+    _export_inflight_locked()
+
+
+def inflight(kind: str) -> int:
+    """Open attempts of ``kind`` in this process (tests and the drain receipt)."""
     with _epoch_lock:
-        _epochs[key] = (now, value, state)
-    return value
+        _prune_locked(time.monotonic())
+        return sum(count for (name, _seq), count in _inflight.items() if name == kind)
+
+
+class ExternalHold:
+    """One external call (STT vendor request, summary LLM) that accepted cached authority.
+
+    Counted from acceptance until the scope that runs the call ends AND every
+    tracked future finished, so a timed-out call whose worker is still running
+    (and could still deliver a late result) stays counted. Release is idempotent.
+    """
+
+    def __init__(self, seq: int):
+        self.seq = seq
+        self._lock = threading.Lock()
+        self._pending = 1  # the owning scope
+        self._released = False
+        self._closed = False
+
+    def track(self, future) -> None:
+        with self._lock:
+            if self._released:
+                return
+            self._pending += 1
+        future.add_done_callback(lambda _future: self._done())
+
+    def _done(self) -> None:
+        with self._lock:
+            self._pending -= 1
+            release = self._pending == 0 and not self._released
+            if release:
+                self._released = True
+        if release:
+            with _epoch_lock:
+                _release_locked('external', self.seq)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        self._done()
+
+
+def _export_initial() -> None:
+    """Every process that loads this module reports from start: no epoch, no authority."""
+    with _epoch_lock:
+        try:
+            labels = (*process_labels(), 'none', 'none')
+            EPOCH_SEEN.labels(*labels).set(1.0)
+            _exported_epoch[''] = labels
+            _export_inflight_locked()
+        except Exception:
+            pass
 
 
 # --- evaluation and minting -------------------------------------------------------------------
@@ -320,7 +570,7 @@ def _server_seconds(value) -> float | None:
     return None
 
 
-def evaluate(client, owner: str, ids, expected_generation, snapshot, site: str, *, epoch: str | None) -> Evaluation:
+def evaluate(client, owner: str, ids, expected_generation, snapshot, site: str, *, epoch: Epoch | None) -> Evaluation:
     """Decide whether the stored certificate may serve this check. Never raises."""
     try:
         lifetime, transactional = SITES[site]
@@ -344,7 +594,7 @@ def evaluate(client, owner: str, ids, expected_generation, snapshot, site: str, 
             return Evaluation(site, False, 'redis_down')
         if entry is None:
             return Evaluation(site, False, 'miss')
-        if entry.epoch != epoch:
+        if entry.epoch != epoch.value:
             return Evaluation(site, False, 'epoch')
         if entry.version != version or entry.generation != generation:
             return Evaluation(site, False, 'mismatch')
@@ -386,7 +636,7 @@ def mint(client, owner: str, site: str, *, verified, version, generation, issued
         stored = storage.store_certificate(
             client,
             owner,
-            storage.Certificate(issued_at, tuple(version), generation, storage.coverage(verified), epoch),
+            storage.Certificate(issued_at, tuple(version), generation, storage.coverage(verified), epoch.value),
             ttl_seconds=POST_INTAKE_LIFETIME_SECONDS + 60,
         )
         MINTS.labels(site, 'stored' if stored else 'redis_down').inc()
@@ -397,10 +647,22 @@ def mint(client, owner: str, site: str, *, verified, version, generation, issued
 
 # --- commit-boundary budget (attempt-local acceptance) ---------------------------------------
 _ACCEPTED_MAX = 10_000
-_ACCEPTED_PRUNE_SECONDS = 300.0
-_accepted_lock = threading.Lock()
-# Firestore transaction id -> monotonic time the earliest accepting token read was sent.
-_accepted: dict[bytes, tuple[float, str]] = {}
+# Firestore transaction id -> (monotonic time the earliest accepting token read was sent, site, epoch seq).
+# Guarded by ``_epoch_lock`` so an acceptance is counted atomically against the installed epoch.
+_accepted: dict[bytes, tuple[float, str, int]] = {}
+# Commits whose outcome is unknown: transaction id -> (server deadline on the monotonic clock, seq).
+_ambiguous: dict[bytes, tuple[float, int]] = {}
+# Errors after which the Commit certainly did not apply. Anything else (deadline,
+# unavailable, internal, cancelled, transport) may have applied.
+_DEFINITE_COMMIT_FAILURES = (
+    google_errors.Aborted,
+    google_errors.FailedPrecondition,
+    google_errors.InvalidArgument,
+    google_errors.AlreadyExists,
+    google_errors.NotFound,
+    google_errors.PermissionDenied,
+    google_errors.Unauthenticated,
+)
 
 
 def transaction_id(transaction) -> bytes | None:
@@ -413,22 +675,42 @@ def can_accept_in(transaction) -> bool:
     return transaction_id(transaction) is not None and not getattr(transaction, '_read_only', False)
 
 
-def register_acceptance(transaction, sent: float, site: str) -> bool:
-    """Record an accepting check on this transaction attempt; False means walk live."""
+def _prune_locked(now: float) -> None:
+    """End attempts past Firestore's server transaction lifetime: they can no longer commit."""
+    for tid, (sent, _site, seq) in list(_accepted.items()):
+        if now - sent > FIRESTORE_TRANSACTION_LIFETIME_SECONDS:
+            del _accepted[tid]
+            _release_locked('txn', seq)
+    for tid, (deadline, seq) in list(_ambiguous.items()):
+        if now > deadline:
+            del _ambiguous[tid]
+            _release_locked('txn', seq)
+
+
+def register_acceptance(transaction, sent: float, site: str, client=None, epoch: Epoch | None = None) -> bool:
+    """Record an accepting check on this transaction attempt; False means walk live.
+
+    Counted in ``bpp_cert_inflight{kind="txn"}`` atomically with the check that
+    ``epoch`` is still this process's installed usable epoch.
+    """
     tid = transaction_id(transaction)
     if tid is None or getattr(transaction, '_read_only', False):
         return False
     now = time.monotonic()
-    with _accepted_lock:
-        if len(_accepted) >= _ACCEPTED_MAX:
-            for key, (started, _site) in list(_accepted.items()):
-                if now - started > _ACCEPTED_PRUNE_SECONDS:
-                    _accepted.pop(key, None)
-            if len(_accepted) >= _ACCEPTED_MAX:
-                return False
+    with _epoch_lock:
+        _prune_locked(now)
         previous = _accepted.get(tid)
-        if previous is None or sent < previous[0]:
-            _accepted[tid] = (sent, site)
+        if previous is not None:
+            if epoch is None or previous[2] != epoch.seq:
+                return False
+            if sent < previous[0]:
+                _accepted[tid] = (sent, site, previous[2])
+            return True
+        if len(_accepted) >= _ACCEPTED_MAX:
+            return False
+        if not _acquire_locked(client, epoch, 'txn'):
+            return False
+        _accepted[tid] = (sent, site, epoch.seq)
     return True
 
 
@@ -440,43 +722,98 @@ def _request_transaction(request) -> bytes | None:
     return value if isinstance(value, bytes) and value else None
 
 
-def enforce_commit(request, kwargs: dict) -> None:
+def end_attempt(tid: bytes | None, error: BaseException | None = None) -> None:
+    """End an accepted attempt at its Commit (``error`` is the RPC's) or Rollback. Never raises.
+
+    A Commit whose outcome is unknown stays counted until its server deadline,
+    even if the caller rolls back afterwards.
+    """
+    if tid is None:
+        return
+    try:
+        with _epoch_lock:
+            accepted = _accepted.pop(tid, None)
+            if accepted is None:
+                return
+            sent, _site, seq = accepted
+            if error is not None and not isinstance(error, _DEFINITE_COMMIT_FAILURES):
+                _ambiguous[tid] = (sent + FIRESTORE_TRANSACTION_LIFETIME_SECONDS, seq)
+                return
+            _release_locked('txn', seq)
+    except Exception:
+        pass
+
+
+def rollback_attempt(request, kwargs: dict) -> bytes | None:
+    """The accepted attempt a Rollback ends, if any (``end_attempt`` it after the RPC)."""
+    tid = _request_transaction(request if request is not None else kwargs)
+    with _epoch_lock:
+        return tid if tid in _accepted else None
+
+
+def enforce_commit(request, kwargs: dict) -> bytes | None:
     """At the Commit RPC: abort a slow attempt, else bound the Commit and forbid resends.
 
     Raises ``Aborted`` so the SDK or the store's contention retry starts a new
-    attempt, which reads a new token and re-evaluates the certificate.
+    attempt, which reads a new token and re-evaluates the certificate. Returns
+    the accepted attempt's id, which the caller must pass to ``end_attempt``
+    with the RPC's outcome on every path.
     """
     tid = _request_transaction(request)
     if tid is None:
-        return
-    with _accepted_lock:
-        accepted = _accepted.pop(tid, None)
+        return None
+    with _epoch_lock:
+        accepted = _accepted.get(tid)
     if accepted is None:
-        return
-    sent, site = accepted
+        return None
+    sent, site, _seq = accepted
     if time.monotonic() - sent > COMMIT_BUDGET_SECONDS:
+        end_attempt(tid)  # nothing is sent: this attempt certainly does not commit
         fallback(site, 'commit_budget')
         raise google_errors.Aborted('batch privacy certificate commit budget exceeded')
     timeout = kwargs.get('timeout')
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout > COMMIT_DEADLINE_SECONDS:
         kwargs['timeout'] = COMMIT_DEADLINE_SECONDS
     kwargs['retry'] = None
+    return tid
 
 
 # --- nontransactional pre-call checks ---------------------------------------------------------
 @dataclass(frozen=True)
 class Permit:
-    """A pre-call authorization. The guarded call must start before ``deadline`` (monotonic)."""
+    """A pre-call authorization. The guarded call must start before ``deadline`` (monotonic).
+
+    Use it as a context manager around the guarded call and its result handling:
+    a certificate permit holds ``bpp_cert_inflight{kind="external"}`` until then.
+    """
 
     deadline: float
-    source: str  # 'certificate' or 'live'
+    source: str  # 'certificate', 'live' or 'off'
+    hold: ExternalHold | None = field(default=None, compare=False, repr=False)
 
     def fresh(self) -> bool:
         return time.monotonic() <= self.deadline
 
+    def track(self, future) -> None:
+        """Keep the hold until ``future`` (worker running the call) finishes, even past a caller timeout."""
+        if self.hold is not None:
+            self.hold.track(future)
+
+    def close(self) -> None:
+        if self.hold is not None:
+            self.hold.close()
+
+    def __enter__(self) -> 'Permit':
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
 
 def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, expected_generation=None) -> Permit:
     """Check privacy right before a provider call (STT vendor request, summary LLM).
+
+    ``client`` is a Firestore client or a zero-argument factory for one.
 
     Off: unchanged behaviour (callers keep their existing checks; this returns
     without reading). Shadow: the live walk decides and the certificate is
@@ -495,19 +832,28 @@ def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, exp
     current = owner_mode(uid)
     if current == 'off' or site not in SITES or SITES[site][1]:
         return Permit(float('inf'), 'off')
+    if callable(client):
+        client = client()  # a client factory: built only when the check reads
     ids = tuple(value for value in conversation_ids if value)
     owner = privacy_owner_key(uid)
     evaluation = Evaluation(site, False, 'redis_down')
+    epoch = None
     sent = time.monotonic()
     if storage.available(client):
         snapshot = metrics.read_snapshot(
             'batch', client.collection(PRIVACY_COLLECTION).document(owner), timeout=2, retry=None
         )
-        evaluation = evaluate(client, owner, ids, expected_generation, snapshot, site, epoch=global_epoch(client))
+        epoch = global_epoch(client)
+        evaluation = evaluate(client, owner, ids, expected_generation, snapshot, site, epoch=epoch)
     if current == 'on' and evaluation.accepted:
-        HITS.labels(site, 'on').inc()
-        metrics.decision('batch')
-        return Permit(sent + PRECALL_MARGIN_SECONDS, 'certificate')
+        with _epoch_lock:
+            hold = ExternalHold(epoch.seq) if _acquire_locked(client, epoch, 'external') else None
+        if hold is not None:
+            HITS.labels(site, 'on').inc()
+            metrics.decision('batch')
+            return Permit(sent + PRECALL_MARGIN_SECONDS, 'certificate', hold)
+        # The epoch changed between the evaluation and the acceptance: walk live.
+        evaluation = Evaluation(site, False, 'epoch')
     if not evaluation.accepted:
         fallback(site, evaluation.reason)
     else:
@@ -530,11 +876,15 @@ def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, exp
 
 
 def ensure_precall(client: Any, uid: str, conversation_ids, site: str, permit: Permit | None, **kwargs) -> Permit:
-    """Return ``permit`` if the call can still start inside its window, else check again."""
+    """Return ``permit`` if the call can still start inside its window, else check again.
+
+    A stale permit's hold ends here: its call never started.
+    """
     if permit is not None and permit.fresh():
         return permit
     if permit is not None:
         fallback(site, 'precall_stale')
+        permit.close()
     return authorize_precall(client, uid, conversation_ids, site, **kwargs)
 
 
@@ -553,3 +903,6 @@ def precall_for_item(store: Any, item: Any, permit: Permit | None = None) -> Per
         permit,
         expected_generation=item.privacy_generation,
     )
+
+
+_export_initial()

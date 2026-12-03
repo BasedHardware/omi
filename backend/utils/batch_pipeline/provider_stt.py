@@ -991,7 +991,8 @@ class ProviderSttStage:
         if plan.skip_vendor or not plan.inspected[2]:
             return silence_payload(plan.inspected[1])
         # SCA-3508 (c'): privacy check right before the vendor request; a refusal raises BatchPrivacyBlocked.
-        batch_privacy_cert.precall_for_item(self.protocol.store, plan.item)
+        # The permit stays open (drain count) until the vendor call has returned or failed.
+        permit = batch_privacy_cert.precall_for_item(self.protocol.store, plan.item)
         from utils.stt.allowance_session import Operation, current
 
         scope = Operation(
@@ -1003,7 +1004,8 @@ class ProviderSttStage:
         )
         scope_token = current.set(scope)
         try:
-            return self.stt(plan.item, plan.route.language, plan.inspected, service=plan.service)
+            with permit:
+                return self.stt(plan.item, plan.route.language, plan.inspected, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:
@@ -1028,7 +1030,9 @@ class ProviderSttStage:
         # Off the event loop; the vendor request must start within 5 s of the token read.
         permit = await run_blocking(db_executor, batch_privacy_cert.precall_for_item, self.protocol.store, plan.item)
         if not permit.fresh():
-            await run_blocking(db_executor, batch_privacy_cert.precall_for_item, self.protocol.store, plan.item, permit)
+            permit = await run_blocking(
+                db_executor, batch_privacy_cert.precall_for_item, self.protocol.store, plan.item, permit
+            )
         from utils.stt.allowance_session import Operation, current
 
         scope = Operation(
@@ -1040,7 +1044,10 @@ class ProviderSttStage:
         )
         scope_token = current.set(scope)
         try:
-            return await self.stt_async(plan.item, plan.route.language, plan.inspected, service=plan.service)
+            # The vendor call runs on this event loop (no executor thread), so the
+            # permit's drain count ends only when the call itself has ended.
+            with permit:
+                return await self.stt_async(plan.item, plan.route.language, plan.inspected, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:

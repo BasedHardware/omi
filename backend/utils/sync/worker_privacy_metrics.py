@@ -42,6 +42,9 @@ RUNTIME_GAUGES = frozenset(
         'omi_runtime_percent_source',
         'omi_runtime_percent_read_error_seconds',
         'privacy_ttl_cache_disabled',
+        # SCA-3508 (c') drain: the executing child's epoch cache and open certificate attempts.
+        'bpp_global_epoch_seen',
+        'bpp_cert_inflight',
     }
 )
 
