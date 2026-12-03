@@ -265,6 +265,11 @@ void main() {
     await tester.enterText(_promoField, '');
     await tester.pump();
     expect(_regularNote, findsNothing);
+
+    // A pasted or autofilled code sets the text without onChanged: the note follows it too.
+    tester.widget<TextField>(_promoField).controller!.text = 'PASTED';
+    await tester.pump();
+    expect(_regularNote, findsOneWidget);
   });
 
   testWidgets('local currency: the footer shows the catalog amount and checkout sends that price and currency',

@@ -1129,16 +1129,22 @@ class _PlansSheetState extends State<PlansSheet> {
               textAlign: TextAlign.center,
               style: OmiType.headline,
             ),
-            // A code goes to Stripe, which works out the discount: this is not the amount charged.
-            if (_promoCodeController.text.trim().isNotEmpty) ...[
-              const SizedBox(height: OmiSpacing.xxs),
-              Text(
-                l10n.planRegularPriceWithCode,
-                key: const ValueKey('plans_sheet_regular_price_note'),
-                textAlign: TextAlign.center,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-              ),
-            ],
+            // A code goes to Stripe, which works out the discount: this is not the amount charged. It follows the
+            // field itself, so a pasted or autofilled code (no onChanged) shows it too.
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _promoCodeController,
+              builder: (context, value, _) => value.text.trim().isEmpty
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: OmiSpacing.xxs),
+                      child: Text(
+                        l10n.planRegularPriceWithCode,
+                        key: const ValueKey('plans_sheet_regular_price_note'),
+                        textAlign: TextAlign.center,
+                        style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                      ),
+                    ),
+            ),
             const SizedBox(height: OmiSpacing.sm),
             _primaryAction(
               key: const ValueKey('plans_sheet_upgrade_button'),
