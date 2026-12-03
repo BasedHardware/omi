@@ -18,6 +18,7 @@ import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
+import 'package:omi/services/capture/end_request_timing.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -766,11 +767,11 @@ void main() {
     setUp(() {
       previousWait = CaptureController.endDiskWait;
       timings = [];
-      CaptureController.endTimingForTesting = timings.add;
+      EndRequestTiming.observerForTesting = timings.add;
     });
     tearDown(() {
       CaptureController.endDiskWait = previousWait;
-      CaptureController.endTimingForTesting = null;
+      EndRequestTiming.observerForTesting = null;
       ReliabilityExperiments.overrideForTesting(null);
     });
 
