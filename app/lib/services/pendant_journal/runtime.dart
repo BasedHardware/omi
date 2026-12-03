@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:uuid/uuid.dart';
 
 import 'package:flutter/services.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -87,6 +88,31 @@ class PendantJournal {
     }
   }
 
+  /// Old listen servers do not advertise v1. A capable phone can explicitly
+  /// negotiate with the REST receiver while legacy capture continues.
+  Future<Object?> register(String owner, String device, bool Function() eligible) async {
+    final base = Env.apiBaseUrl;
+    final auth = AuthService.instance;
+    final principal = auth.captureSessionSnapshot(expectedUid: owner);
+    if (!enabled || principal == null || base == null || !Env.journalAuthority(base) || !eligible()) return null;
+    bool current() => Env.apiBaseUrl == base && auth.isSessionSnapshotCurrent(principal) && eligible();
+    final existing = _key;
+    final epoch = _source != null && existing?.owner == owner && existing?.device == device
+        ? existing!.epoch
+        : const Uuid().v4().replaceAll('-', '');
+    final response = await executeApi<Object?>(
+        request: ApiRequest(
+            url: Uri.parse(base).resolve('v1/pendant-journal/epochs').toString(),
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'version': 1, 'device': device, 'epoch': epoch})),
+        decode: jsonDecode,
+        canSend: current);
+    if (!current() || response is! ApiSuccess<Object?>) return null;
+    final data = response.data;
+    return data is Map && data['epoch'] == epoch ? data : null;
+  }
+
   /// The ready message describes a registered, funded epoch and the current
   /// privacy generation. No cached advertisement is replayed after restart.
   Future<void> advertise(
@@ -134,7 +160,7 @@ class PendantJournal {
     if (gen < 0 || gen >= 9007199254740992) return;
     final session = AuthService.instance.captureSessionSnapshot(expectedUid: owner);
     final base = Env.apiBaseUrl;
-    if (session == null || base != Env.profile.defaultApiBaseUrl || Uri.parse(base!).scheme != 'https') return;
+    if (session == null || base == null || !Env.journalAuthority(base)) return;
     final key = (owner: owner, device: device, epoch: capability['epoch'] as String, generation: gen);
     _retryAfter = 0;
     _controller = controller;
@@ -286,8 +312,7 @@ class PendantJournal {
       final session = auth.captureSessionSnapshot(expectedUid: owner);
       final base = Env.apiBaseUrl;
       final revision = _revision;
-      if (session == null || base == null || base != Env.profile.defaultApiBaseUrl || !base.startsWith('https://'))
-        return;
+      if (session == null || base == null || !Env.journalAuthority(base)) return;
       bool current() =>
           revision == _revision &&
           auth.isSessionSnapshotCurrent(session) &&

@@ -3,10 +3,10 @@
 part of 'capture_controller.dart';
 
 extension _PendantJournalCapture on CaptureController {
-  void _journalAdvertisement(Object? capability) {
+  void _journalAdvertisement(Object? capability, {required bool negotiate, required bool Function() currentSocket}) {
     final device = _recordingDevice;
     final lane = PendantJournal.instance;
-    if (device == null || capability == null) {
+    if (device == null || (capability == null && !negotiate)) {
       lane.disconnect(this);
       return;
     }
@@ -31,14 +31,21 @@ extension _PendantJournalCapture on CaptureController {
       return user != null && user.privateCloudSyncKnown && user.privateCloudSyncEnabled;
     }
 
-    unawaited(lane.advertise(this, capability,
-        owner: owner,
-        device: ringDeviceKey(device.id),
-        firmware: device.firmwareRevision,
-        eligible: eligible,
-        stream: () =>
-            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
-            _socket?.state == SocketServiceState.connected));
+    Future<void> activate() async {
+      final key = ringDeviceKey(device.id);
+      final offer = capability ?? await lane.register(owner, key, () => currentSocket() && eligible());
+      if (!currentSocket()) return;
+      await lane.advertise(this, offer,
+          owner: owner,
+          device: key,
+          firmware: device.firmwareRevision,
+          eligible: eligible,
+          stream: () =>
+              WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
+              _socket?.state == SocketServiceState.connected);
+    }
+
+    unawaited(activate());
   }
 
   bool _journalPacket(int counter, int fragment, List<int> payload) {

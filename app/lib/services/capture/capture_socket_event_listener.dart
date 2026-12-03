@@ -15,7 +15,8 @@ class _CaptureSocketEventListener implements ITransctiptSegmentSocketServiceList
   void onMessageEventReceived(MessageEvent event) {
     if (!_isCurrent) return;
     if (event is MessageServiceStatusEvent && (event.status == 'ready' || event.status == 'pendant_journal_policy')) {
-      controller._journalAdvertisement(event.pendantJournal);
+      controller._journalAdvertisement(event.pendantJournal,
+          negotiate: event.status == 'ready', currentSocket: () => _isCurrent);
     }
     controller.onMessageEventReceived(event);
   }
