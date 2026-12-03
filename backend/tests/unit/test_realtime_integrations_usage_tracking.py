@@ -335,8 +335,9 @@ async def test_audio_app_lookup_uses_db_executor_without_blocking_loop(integrati
     calls = []
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='test-app-lookup')
 
-    def blocking_get_apps(uid):
+    def blocking_get_apps(uid, **kwargs):
         assert uid == 'user-audio'
+        assert kwargs == {'enabled_only': True}  # SCA-3508 L2: creator checks only for enabled apps.
         started.set()
         assert release.wait(timeout=2)
         return []
