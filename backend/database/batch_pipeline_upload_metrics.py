@@ -22,6 +22,11 @@ DELIVERED = Histogram(
     ['entitlement', 'hold_state', 'recovered', 'app_platform', 'timing_origin'],
     buckets=(1, 5, 15, 30, 60, 120, 300, 360, 600, 900, 1800, 3600, 7200, 14400, 86400),
 )
+FRESH_JOURNAL_DELIVERED = Histogram(
+    'omi_batch_pipeline_fresh_journal_seal_to_transcript_seconds',
+    'Fresh mobile batch journal seal to durable transcript publication per original',
+    buckets=(5, 15, 30, 60, 120, 300, 900, 1800, 3600, 21600, 86400),
+)
 INTER_UPLOAD_GAP = Histogram(
     'omi_batch_pipeline_inter_upload_gap_seconds',
     'Request-arrival gaps between accepted originals on the same coalescing owner/session/key; '
@@ -51,6 +56,7 @@ FULL_COMPLETIONS = Counter(
 COLLECTORS = (
     CREATED,
     DELIVERED,
+    FRESH_JOURNAL_DELIVERED,
     INTER_UPLOAD_GAP,
     PRIORITY_ASSIGNED,
     TAIL_PRIORITY_CANDIDATES,
@@ -96,6 +102,15 @@ def observe_delivery(row, now, *, published_at=None):
             and published_at >= arrived
         ):
             DELIVERED.labels(*labels, 'wal_seal').observe(age / 1000 + (published_at - arrived))
+        fresh_age = row.get('upload_fresh_journal_seal_age_ms')
+        if (
+            type(fresh_age) is int
+            and 0 <= fresh_age <= MAX_UPLOAD_AGE_MS
+            and published_at is not None
+            and math.isfinite(published_at)
+            and published_at >= arrived
+        ):
+            FRESH_JOURNAL_DELIVERED.observe(fresh_age / 1000 + (published_at - arrived))
 
 
 def inter_upload_gap(member, predecessors):

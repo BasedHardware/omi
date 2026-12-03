@@ -80,3 +80,19 @@ def test_fallback_zero_baseline_covers_the_alert_matrix_but_not_transcript_token
         },
     ):
         assert tuple(sorted(probe.items())) in labels, probe
+
+
+def test_capture_transport_admission_series_budget():
+    from utils.sync.capture_end import ADMISSION_LATENCY_BUCKETS, _UPLOAD_PROVENANCE
+
+    assert set(_UPLOAD_PROVENANCE.values()) == {
+        ('batch_journal', 'fresh'),
+        ('batch_journal', 'recovery'),
+        ('batch_journal', 'mixed'),
+        ('safety_wal', 'fresh'),
+        ('safety_wal', 'recovery'),
+        ('safety_wal', 'mixed'),
+        ('device_storage', 'recovery'),
+    }
+    # Per pair: nine finite buckets, +Inf, sum and count.
+    assert len(_UPLOAD_PROVENANCE) * (len(ADMISSION_LATENCY_BUCKETS) + 3) == 84

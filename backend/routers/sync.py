@@ -867,6 +867,10 @@ async def sync_local_files_v2(
     x_omi_wal_coverage: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
     x_omi_wal_coverage_recovery: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
     x_omi_upload_trace: Optional[str] = Header(None, alias='X-Omi-Upload-Trace', include_in_schema=False),
+    x_omi_upload_provenance: Optional[str] = Header(None, alias='X-Omi-Upload-Provenance', include_in_schema=False),
+    x_omi_upload_measurement_seal_age_ms: Optional[List[str]] = Header(
+        None, alias='X-Omi-Upload-Measurement-Seal-Age-Ms', include_in_schema=False
+    ),
     x_omi_upload_hold: Optional[str] = Header(None, alias='X-Omi-Upload-Hold', include_in_schema=False),
     x_omi_upload_recovered: Optional[str] = Header(None, alias='X-Omi-Upload-Recovered', include_in_schema=False),
     x_omi_upload_journal_recovery: Optional[str] = Header(
@@ -1537,6 +1541,19 @@ async def sync_local_files_v2(
                 if isinstance(x_omi_upload_wal_seal_age_ms, list) and len(x_omi_upload_wal_seal_age_ms) == 1
                 else None
             )
+            measurement_seal_age = (
+                parse_upload_age_ms(x_omi_upload_measurement_seal_age_ms[0], maximum=30 * 86_400_000)
+                if isinstance(x_omi_upload_measurement_seal_age_ms, list)
+                and len(x_omi_upload_measurement_seal_age_ms) == 1
+                else None
+            )
+            admission_measurement = capture_end.admission_measurement(
+                x_omi_upload_provenance,
+                measurement_seal_age,
+                x_omi_upload_trace if isinstance(x_omi_upload_trace, str) else None,
+                arrived_at=upload_arrived_at,
+                fresh_lane=lane_decision.lane is SyncLane.FRESH and not (upload_recovered or repair_identity),
+            )
             batch_response = await accept_batch_upload(
                 uid=uid,
                 job_id=job_id,
@@ -1567,6 +1584,11 @@ async def sync_local_files_v2(
                             'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
                             'upload_app_platform': x_app_platform,
                             'upload_wal_seal_age_ms': seal_age,
+                            'upload_fresh_journal_seal_age_ms': (
+                                measurement_seal_age
+                                if admission_measurement and admission_measurement[:2] == ('batch_journal', 'fresh')
+                                else None
+                            ),
                             **({'upload_hold_state': x_omi_upload_hold} if isinstance(x_omi_upload_hold, str) else {}),
                             'upload_recovered': upload_recovered,
                         }
@@ -1617,6 +1639,7 @@ async def sync_local_files_v2(
                 # owner is a follow-on, not a batch landing).
                 if intake_evidence.batch_accepted and not intake_evidence.final_pass_owner_followed:
                     record_upload_outcome('batch')
+                    capture_end.observe_admission(admission_measurement, time.time() - upload_arrived_at)
                     observe_hold_age(
                         x_omi_upload_hold_age_ms,
                         x_omi_upload_hold,

@@ -125,6 +125,7 @@ void main() {
       sealedAtMs: null,
       recovered: false,
       journalRecovery: null,
+      provenance: null,
     );
     expect(trace.holdHeadersAtSend(held, holdEnabled: true)['X-Omi-Upload-Hold-Age-Ms'], '0');
     clock = at(200000);
@@ -136,8 +137,26 @@ void main() {
       sealedAtMs: null,
       recovered: false,
       journalRecovery: null,
+      provenance: null,
     );
     expect(trace.holdHeadersAtSend(unheld, holdEnabled: true), {'X-Omi-Upload-Hold': 'none'});
+  });
+
+  test('measurement uses the journal seal even when upload hold is disabled', () {
+    trace.prepare(
+      firstFilePath: '/a.bin',
+      oldestId: 'w1',
+      sealedAtSeconds: 1900,
+      sealedAtMs: 1999500,
+      provenance: 'batch_journal:fresh',
+    );
+    final upload = trace.take('/a.bin');
+    expect(trace.measurementHeadersAtSend(upload), {
+      'X-Omi-Upload-Provenance': 'batch_journal:fresh',
+      'X-Omi-Upload-Measurement-Seal-Age-Ms': '500',
+    });
+    clock = at(2002);
+    expect(trace.measurementHeadersAtSend(upload)['X-Omi-Upload-Measurement-Seal-Age-Ms'], '2500');
   });
 
   test('a first attempt with no gate reports none and one attempt', () {
