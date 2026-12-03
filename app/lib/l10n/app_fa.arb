@@ -11484,7 +11484,7 @@
     "syncDetailsWaitingOnPhone": "در انتظار این گوشی",
     "syncDetailsTranscribing": "در حال تبدیل گفتار به متن",
     "syncDetailsAudioFiles": "فایل‌های صوتی",
-    "syncDetailsServerJobs": "کارهای سرور (انجام‌شده / کل)",
+    "syncDetailsUploadedFilesAwaitingResults": "فایل‌های بارگذاری‌شده در انتظار نتیجه",
     "syncDetailsCopy": "کپی جزئیات برای پشتیبانی",
     "chatAppsChannelPlanRequired": "در Omi Pro در دسترس است",
     "chatAppsAtCapacity": "ظرفیت {app} تکمیل است",

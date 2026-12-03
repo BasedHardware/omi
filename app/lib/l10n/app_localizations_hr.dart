@@ -13415,7 +13415,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audio datoteke';
 
   @override
-  String get syncDetailsServerJobs => 'Poslovi na poslužitelju (gotovo / ukupno)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Prenesene datoteke koje čekaju rezultate';
 
   @override
   String get syncDetailsCopy => 'Kopiraj detalje za podršku';

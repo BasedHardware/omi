@@ -13201,7 +13201,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncDetailsAudioFiles => '오디오 파일';
 
   @override
-  String get syncDetailsServerJobs => '서버 작업 (완료 / 전체)';
+  String get syncDetailsUploadedFilesAwaitingResults => '업로드 후 결과를 기다리는 파일';
 
   @override
   String get syncDetailsCopy => '지원팀용 상세 정보 복사';

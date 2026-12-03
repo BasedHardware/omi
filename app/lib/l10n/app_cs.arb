@@ -4115,7 +4115,7 @@
     "syncDetailsWaitingOnPhone": "Čeká v tomto telefonu",
     "syncDetailsTranscribing": "Přepisuje se",
     "syncDetailsAudioFiles": "Zvukové soubory",
-    "syncDetailsServerJobs": "Úlohy serveru (hotovo / celkem)",
+    "syncDetailsUploadedFilesAwaitingResults": "Nahrané soubory čekající na výsledky",
     "syncDetailsCopy": "Zkopírovat podrobnosti pro podporu",
     "chatAppsChannelPlanRequired": "K dispozici v Omi Pro",
     "chatAppsAtCapacity": "{app} je plně obsazen",

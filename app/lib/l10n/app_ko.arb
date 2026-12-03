@@ -4115,7 +4115,7 @@
     "syncDetailsWaitingOnPhone": "이 휴대폰에서 대기 중",
     "syncDetailsTranscribing": "텍스트 변환 중",
     "syncDetailsAudioFiles": "오디오 파일",
-    "syncDetailsServerJobs": "서버 작업 (완료 / 전체)",
+    "syncDetailsUploadedFilesAwaitingResults": "업로드 후 결과를 기다리는 파일",
     "syncDetailsCopy": "지원팀용 상세 정보 복사",
     "chatAppsChannelPlanRequired": "Omi Pro에서 사용 가능",
     "chatAppsAtCapacity": "{app} 정원이 찼습니다",

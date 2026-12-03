@@ -11484,7 +11484,7 @@
     "syncDetailsWaitingOnPhone": "Čaka na tem telefonu",
     "syncDetailsTranscribing": "Prepisovanje",
     "syncDetailsAudioFiles": "Zvočne datoteke",
-    "syncDetailsServerJobs": "Opravila strežnika (končana / skupaj)",
+    "syncDetailsUploadedFilesAwaitingResults": "Naložene datoteke, ki čakajo na rezultate",
     "syncDetailsCopy": "Kopiraj podrobnosti za podporo",
     "chatAppsChannelPlanRequired": "Na voljo v paketu Omi Pro",
     "chatAppsAtCapacity": "{app} je zaseden",

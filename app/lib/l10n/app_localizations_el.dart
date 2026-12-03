@@ -13468,7 +13468,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Αρχεία ήχου';
 
   @override
-  String get syncDetailsServerJobs => 'Εργασίες διακομιστή (ολοκληρωμένες / σύνολο)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Μεταφορτωμένα αρχεία σε αναμονή αποτελεσμάτων';
 
   @override
   String get syncDetailsCopy => 'Αντιγραφή λεπτομερειών για υποστήριξη';

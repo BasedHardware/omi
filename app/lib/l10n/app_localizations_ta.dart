@@ -13475,7 +13475,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ஆடியோ கோப்புகள்';
 
   @override
-  String get syncDetailsServerJobs => 'சர்வர் பணிகள் (முடிந்தவை / மொத்தம்)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'முடிவுகளுக்காகக் காத்திருக்கும் பதிவேற்றிய கோப்புகள்';
 
   @override
   String get syncDetailsCopy => 'ஆதரவுக்காக விவரங்களை நகலெடுக்கவும்';

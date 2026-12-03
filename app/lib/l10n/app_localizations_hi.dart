@@ -13366,7 +13366,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ऑडियो फ़ाइलें';
 
   @override
-  String get syncDetailsServerJobs => 'सर्वर जॉब (पूर्ण / कुल)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'नतीजों की प्रतीक्षा में अपलोड की गई फ़ाइलें';
 
   @override
   String get syncDetailsCopy => 'सपोर्ट के लिए विवरण कॉपी करें';

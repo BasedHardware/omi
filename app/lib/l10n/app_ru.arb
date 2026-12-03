@@ -4150,7 +4150,7 @@
     "syncDetailsWaitingOnPhone": "Ожидает на этом телефоне",
     "syncDetailsTranscribing": "Расшифровка",
     "syncDetailsAudioFiles": "Аудиофайлы",
-    "syncDetailsServerJobs": "Задачи сервера (выполнено / всего)",
+    "syncDetailsUploadedFilesAwaitingResults": "Загруженные файлы, для которых ещё нет результатов",
     "syncDetailsCopy": "Скопировать данные для поддержки",
     "chatAppsChannelPlanRequired": "Доступно в Omi Pro",
     "chatAppsAtCapacity": "{app} заполнен",

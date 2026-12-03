@@ -13393,7 +13393,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncDetailsAudioFiles => 'File audio';
 
   @override
-  String get syncDetailsServerJobs => 'Tugas server (selesai / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'File yang diunggah dan menunggu hasil';
 
   @override
   String get syncDetailsCopy => 'Salin detail untuk dukungan';

@@ -13367,7 +13367,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audio files';
 
   @override
-  String get syncDetailsServerJobs => 'Server jobs (done / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uploaded files awaiting results';
 
   @override
   String get syncDetailsCopy => 'Copy details for support';
@@ -15833,7 +15833,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
 
   @override
-  String get permissionPrimingNotificationsCta => 'Allow notifications';
+  String get permissionPrimingNotificationsCta => 'Allow Notifications';
 
   @override
   String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';

@@ -13439,7 +13439,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Fișiere audio';
 
   @override
-  String get syncDetailsServerJobs => 'Joburi pe server (finalizate / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Fișiere încărcate în așteptarea rezultatelor';
 
   @override
   String get syncDetailsCopy => 'Copiază detaliile pentru asistență';

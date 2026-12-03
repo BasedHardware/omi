@@ -22040,5 +22040,5 @@ public enum OmiAPI {
     return try JSONDecoder().decode(OmiAnyCodable.self, from: data)
   }
 
-  // Total: 561 Swift client methods generated.
+  // Total: 562 Swift client methods generated.
 }

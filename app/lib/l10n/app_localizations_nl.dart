@@ -13419,7 +13419,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audiobestanden';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobs (klaar / totaal)';
+  String get syncDetailsUploadedFilesAwaitingResults =>
+      'Geüploade bestanden waarvan de resultaten nog niet binnen zijn';
 
   @override
   String get syncDetailsCopy => 'Details kopiëren voor support';

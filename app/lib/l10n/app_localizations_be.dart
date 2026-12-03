@@ -13420,7 +13420,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аўдыяфайлы';
 
   @override
-  String get syncDetailsServerJobs => 'Заданні сервера (гатова / усяго)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Адпраўленыя файлы ў чаканні вынікаў';
 
   @override
   String get syncDetailsCopy => 'Скапіяваць дэталі для падтрымкі';

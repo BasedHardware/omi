@@ -23937,11 +23937,11 @@ abstract class AppLocalizations {
   /// **'Audio files'**
   String get syncDetailsAudioFiles;
 
-  /// Sync details row label: server processing jobs, shown as done / total.
+  /// Copied Sync Details diagnostics label. Counts uploaded audio files in the current phone inventory that still await a server result. Multiple files can share one server job.
   ///
   /// In en, this message translates to:
-  /// **'Server jobs (done / total)'**
-  String get syncDetailsServerJobs;
+  /// **'Uploaded files awaiting results'**
+  String get syncDetailsUploadedFilesAwaitingResults;
 
   /// Sync details button that copies the diagnostics text to the clipboard.
   ///
@@ -27936,7 +27936,7 @@ abstract class AppLocalizations {
   /// Button on the first-run notifications screen that opens the system permission prompt.
   ///
   /// In en, this message translates to:
-  /// **'Allow notifications'**
+  /// **'Allow Notifications'**
   String get permissionPrimingNotificationsCta;
 
   /// Example notification text shown in an illustration of a phone notification. Sam is a sample first name.

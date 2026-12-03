@@ -4115,7 +4115,7 @@
     "syncDetailsWaitingOnPhone": "Очікує на цьому телефоні",
     "syncDetailsTranscribing": "Транскрибування",
     "syncDetailsAudioFiles": "Аудіофайли",
-    "syncDetailsServerJobs": "Завдання сервера (виконано / усього)",
+    "syncDetailsUploadedFilesAwaitingResults": "Завантажені файли, що очікують на результати",
     "syncDetailsCopy": "Скопіювати дані для підтримки",
     "chatAppsChannelPlanRequired": "Доступно в Omi Pro",
     "chatAppsAtCapacity": "{app} заповнено",

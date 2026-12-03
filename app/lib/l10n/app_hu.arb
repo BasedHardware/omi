@@ -4211,7 +4211,7 @@
     "syncDetailsWaitingOnPhone": "Ezen a telefonon vár",
     "syncDetailsTranscribing": "Átirat készül",
     "syncDetailsAudioFiles": "Hangfájlok",
-    "syncDetailsServerJobs": "Szerverfeladatok (kész / összes)",
+    "syncDetailsUploadedFilesAwaitingResults": "Eredményre váró feltöltött fájlok",
     "syncDetailsCopy": "Részletek másolása az ügyfélszolgálatnak",
     "chatAppsChannelPlanRequired": "Elérhető az Omi Pro csomagban",
     "chatAppsAtCapacity": "A(z) {app} megtelt",

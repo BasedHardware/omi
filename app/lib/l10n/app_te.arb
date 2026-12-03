@@ -11484,7 +11484,7 @@
     "syncDetailsWaitingOnPhone": "ఈ ఫోన్‌లో వేచి ఉంది",
     "syncDetailsTranscribing": "ట్రాన్స్‌క్రైబ్ అవుతోంది",
     "syncDetailsAudioFiles": "ఆడియో ఫైళ్లు",
-    "syncDetailsServerJobs": "సర్వర్ జాబ్‌లు (పూర్తైనవి / మొత్తం)",
+    "syncDetailsUploadedFilesAwaitingResults": "ఫలితాల కోసం వేచి ఉన్న అప్‌లోడ్ చేసిన ఫైళ్లు",
     "syncDetailsCopy": "సపోర్ట్ కోసం వివరాలను కాపీ చేయండి",
     "chatAppsChannelPlanRequired": "Omi Pro లో అందుబాటులో ఉంది",
     "chatAppsAtCapacity": "{app} నిండిపోయింది",

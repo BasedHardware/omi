@@ -4115,7 +4115,7 @@
     "syncDetailsWaitingOnPhone": "इस फ़ोन पर प्रतीक्षारत",
     "syncDetailsTranscribing": "ट्रांसक्राइब हो रहा है",
     "syncDetailsAudioFiles": "ऑडियो फ़ाइलें",
-    "syncDetailsServerJobs": "सर्वर जॉब (पूर्ण / कुल)",
+    "syncDetailsUploadedFilesAwaitingResults": "नतीजों की प्रतीक्षा में अपलोड की गई फ़ाइलें",
     "syncDetailsCopy": "सपोर्ट के लिए विवरण कॉपी करें",
     "chatAppsChannelPlanRequired": "Omi Pro पर उपलब्ध",
     "chatAppsAtCapacity": "{app} की क्षमता पूरी हो गई है",
