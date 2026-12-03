@@ -5,7 +5,6 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
@@ -19,6 +18,7 @@ import 'package:omi/services/wals.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'widgets/sync_error_card.dart';
@@ -97,10 +97,11 @@ class WalListItem extends StatelessWidget {
     }
   }
 
-  Widget _trailing(BuildContext context, SyncProvider syncProvider, bool hasError) {
+  Widget _trailing(BuildContext context, SyncProvider syncProvider, bool hasError, {required bool showBar}) {
     final state = wal.syncDisplayState;
     if (state == WalSyncDisplayState.syncing) {
-      return const OmiSpinner(size: OmiSpinnerSize.small);
+      // The row's progress bar is the indicator when it shows; a spinner beside it repeats it.
+      return showBar ? const SizedBox.shrink() : const OmiSpinner(size: OmiSpinnerSize.small);
     }
     // Refusals recover through the daily policy, including stale error banners.
     // An explicit removal remains available in the full inventory.
@@ -213,7 +214,7 @@ class WalListItem extends StatelessWidget {
                         ),
                         const SizedBox(width: 10),
                         if (displayState != WalSyncDisplayState.outsideRecoveryWindow)
-                          _trailing(context, syncProvider, hasError),
+                          _trailing(context, syncProvider, hasError, showBar: showBar),
                       ],
                     ),
                     if (displayState == WalSyncDisplayState.outsideRecoveryWindow) ...[
@@ -354,8 +355,6 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildSettingsCard() {
-    final isPhoneStorageOn = SharedPreferencesUtil().unlimitedLocalStorageEnabled;
-
     return Container(
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(20)),
       child: Column(
@@ -365,7 +364,7 @@ class _SyncPageState extends State<SyncPage> {
               return _buildSettingsItem(
                 icon: FontAwesomeIcons.mobile,
                 title: context.l10n.storeAudioOnPhone,
-                status: isPhoneStorageOn ? context.l10n.on : context.l10n.off,
+                status: keepAudioOnPhoneValue(context.l10n),
                 onTap: () {
                   routeToPage(context, const LocalStoragePage()).then((_) => setState(() {}));
                 },
@@ -425,7 +424,8 @@ class _SyncPageState extends State<SyncPage> {
       builder: (sheetContext) => OfflineSyncStorageSheet(
         amounts: amounts,
         onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
-        onDeletePending: () => clear(sheetContext, StorageClearScope.notUploaded),
+        onDeletePendingOnPhone: () => clear(sheetContext, StorageClearScope.notUploadedPhone),
+        onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
         onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
       ),
     );
@@ -493,6 +493,7 @@ class _SyncPageState extends State<SyncPage> {
     String? subtitle;
     Color titleColor = OmiColors.textPrimary;
     Widget? action;
+    final pipeline = syncProvider.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     if (isActive) {
       final speed = syncProvider.syncSpeedKBps;
@@ -537,13 +538,18 @@ class _SyncPageState extends State<SyncPage> {
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title = l.syncCardNeedsAttention(syncProvider.needsAttentionWalsCount);
       titleColor = Colors.orangeAccent;
-    } else if (readyToSync > 0 &&
-        pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy) &&
-        walSeconds(pending.where(walIsConversationCopy)) > 0) {
-      // Only copies of conversations the server already created: being checked, not ready to sync.
-      title = '${l.onTheWayCheckingTitle} · ${dur(walSeconds(pending.where(walIsConversationCopy)))}';
-      subtitle = l.onTheWayCheckingFootnote;
+    } else if (readyToSync > 0 && pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy)) {
+      // Only backup copies of conversations the server already has: nothing is on its way
+      // (ruling David 2026-11-29), but they have not uploaded, so no completion claim either. The
+      // sync details sheet still lists them.
+      title = l.syncCardNoNewRecordings;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
+    } else if (readyToSync > 0 && pipeline.state == AudioPipelineState.notUploading) {
+      // A server or account error, named as one; Sync stays available for a deliberate retry.
+      title = l.uploadsNotGoingThrough;
+      subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
+      titleColor = Colors.orangeAccent;
+      action = statusActionPill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
     } else if (readyToSync > 0) {
       final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss && !walIsConversationCopy(w)));
       title = seconds > 0 ? l.syncCardReadyAmount(dur(seconds)) : l.syncCardReadyCount(readyToSync);

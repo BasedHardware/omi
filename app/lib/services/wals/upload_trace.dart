@@ -4,6 +4,7 @@ typedef UploadTraceSnapshot = ({
   String trace,
   String? holdState,
   int? holdSealedAtMs,
+  int? sealedAtMs,
   bool recovered,
   WalJournalRecovery? journalRecovery,
 });
@@ -33,6 +34,7 @@ class UploadTrace {
     'other',
   };
   static const int _maxTracked = 256;
+  static const int _maxAgeMs = 86400000;
 
   final DateTime Function() _now;
   String? _lastGate;
@@ -54,6 +56,7 @@ class UploadTrace {
     required int sealedAtSeconds,
     String? holdState,
     int? holdSealedAtMs,
+    int? sealedAtMs,
     bool recovered = false,
     WalJournalRecovery? journalRecovery,
   }) {
@@ -72,6 +75,7 @@ class UploadTrace {
       trace: 'sealed=$sealedAtSeconds;first=${entry.first};gate=$gate;attempts=${entry.attempts}',
       holdState: holdState,
       holdSealedAtMs: holdSealedAtMs,
+      sealedAtMs: sealedAtMs,
       recovered: recovered,
       journalRecovery: journalRecovery,
     );
@@ -84,15 +88,23 @@ class UploadTrace {
   Map<String, String> holdHeadersAtSend(UploadTraceSnapshot? upload, {required bool holdEnabled}) {
     final state = upload?.holdState;
     if (state == null) return const {};
-    final sealedAtMs = upload?.holdSealedAtMs;
+    final reportedState = holdEnabled ? state : 'none';
+    final holdSealedAtMs = upload?.holdSealedAtMs;
+    final sealedAtMs = upload?.sealedAtMs;
+    final now = _now().millisecondsSinceEpoch;
+    final sealAge = sealedAtMs != null && sealedAtMs > 0 && sealedAtMs <= now ? now - sealedAtMs : null;
     final journalRecovery = holdEnabled ? upload?.journalRecovery : null;
+    // A flag-off drain may report none for a WAL previously delayed by a hold.
+    final matchesHoldState = reportedState != 'none' || (state == 'none' && holdSealedAtMs == null);
     return {
-      'X-Omi-Upload-Hold': holdEnabled ? state : 'none',
+      'X-Omi-Upload-Hold': reportedState,
       if (upload?.recovered == true || journalRecovery != null)
         'X-Omi-Upload-Recovered': upload?.recovered == true ? '1' : '0',
       if (journalRecovery != null) 'X-Omi-Upload-Journal-Recovery': journalRecovery.name,
-      if (holdEnabled && state != 'none' && sealedAtMs != null)
-        'X-Omi-Upload-Hold-Age-Ms': (_now().millisecondsSinceEpoch - sealedAtMs).clamp(0, 86400000).toString(),
+      if (holdEnabled && state != 'none' && holdSealedAtMs != null)
+        'X-Omi-Upload-Hold-Age-Ms': (now - holdSealedAtMs).clamp(0, _maxAgeMs).toString(),
+      if (matchesHoldState && sealAge != null && sealAge <= _maxAgeMs)
+        'X-Omi-Upload-Wal-Seal-Age-Ms': sealAge.toString(),
     };
   }
 

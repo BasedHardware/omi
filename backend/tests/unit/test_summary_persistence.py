@@ -1,7 +1,7 @@
 """The actual lifecycle writer emits only after its transaction commits."""
 
 from unittest.mock import Mock
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from google.api_core.exceptions import InvalidArgument
@@ -69,7 +69,10 @@ def test_terminal_receipt_after_fenced_commit_and_expired_transaction_retry(writ
 def test_summary_commit_preserves_record_lane_owner(writer, record_owner):
     writer.document['record_lane_owner'] = record_owner
     assert db.persist_processing_result_with_lifecycle('u', {**payload(), 'record_lane_owner': 'legacy_final_pass_v1'})
-    assert writer.commits[0]['record_lane_owner'] == record_owner
+    # The stored lane owner wins: an unchanged authority field is omitted from the
+    # masked update (SCA-3508 step a) or rewritten with the stored value (kill switch).
+    assert writer.commits[0].get('record_lane_owner', record_owner) == record_owner
+    assert writer.document['record_lane_owner'] == record_owner
     assert writer.commits[0]['summary_completed_at']
 
 
@@ -289,7 +292,7 @@ def test_user_title_remains_authoritative_even_if_it_mentions_mechanics(writer):
 
 
 def test_preserved_title_checkpoints_and_home_projection_match_the_committed_output(writer):
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     from models.structured import Structured
     from utils.conversations.llm_input_dedupe import NOTES_OUTPUT_HASH, output_fingerprint
     from utils.home_feed.projection import DISPLAY, reveal_display
@@ -363,3 +366,62 @@ def test_manual_title_wins_even_after_material_growth(writer):
     notes['structured']['title'] = 'Launch decision'
     assert db.persist_processing_result_with_lifecycle('u', notes)
     assert writer.commits[0]['structured']['title'] == 'My title'
+
+
+@pytest.mark.parametrize(
+    'state,expected',
+    [
+        ({}, True),
+        ({'backfilled': True}, False),
+        ({'v3_rewrites': 1}, False),
+        ({'summary_output_present': True}, True),  # The builder's outline has an overview.
+        ({'v3_first_summary_stored': True}, False),
+        ({'summary_completed_at': 100}, False),
+        ({'v3_notes_written': True}, False),
+    ],
+)
+def test_v3_first_summary_observation_uses_only_the_committed_write(writer, monkeypatch, state, expected):
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+    from utils.conversations.v3 import metrics
+
+    end = datetime.now(timezone.utc) - timedelta(hours=2)
+    landing = datetime.now(timezone.utc) - timedelta(seconds=15)
+    writer.document.update({'v3_derived': True, 'finished_at': end, SPEECH_LANDED_FIELD: landing, **state})
+    writer.commit_errors = [InvalidArgument(EXPIRED_MESSAGE)]
+    samples = []
+
+    def observe(seconds):
+        # Record the commit count instead of asserting here: safe_metric swallows a failed assert.
+        samples.append((seconds, len(writer.commits)))
+
+    monkeypatch.setattr(metrics.SERVER_TO_SUMMARY.labels('auto'), 'observe', observe)
+    assert db.persist_processing_result_with_lifecycle('u', payload())
+    if expected:
+        assert len(samples) == 1 and 15 <= samples[0][0] < 30
+        assert samples[0][1] == 1, 'observed before the write committed'
+        writer.document.update(writer.commits[0])
+        assert db.persist_processing_result_with_lifecycle('u', payload())
+        assert len(samples) == 1
+    else:
+        assert not samples
+
+
+def test_stale_v3_summary_write_has_no_latency_sample(writer, monkeypatch):
+    from utils.conversations.v3 import metrics
+
+    writer.document['v3_derived'] = True
+    observe = Mock()
+    monkeypatch.setattr(metrics, 'observe_server_to_summary', observe)
+    assert not db.persist_processing_result_with_lifecycle('u', {**payload(), 'sync_content_revision': 2})
+    observe.assert_not_called()
+
+
+def test_an_existing_outline_is_not_measured_when_processing_returns_empty_notes(writer, monkeypatch):
+    from utils.conversations.v3 import metrics
+
+    writer.document.update(v3_derived=True, summary_output_present=True, structured={'overview': 'Outline'})
+    observe = Mock()
+    monkeypatch.setattr(metrics, 'observe_server_to_summary', observe)
+    assert db.persist_processing_result_with_lifecycle('u', payload(overview=''))
+    observe.assert_not_called()
+    assert not writer.commits[0].get(metrics.FIRST_SUMMARY_STORED_FIELD)

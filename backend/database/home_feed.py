@@ -25,7 +25,7 @@ from utils.conversations import transcribing_hold
 from utils.conversations.fragment_visibility import SETTLING_FIELDS, is_relevance_discarded
 from utils.conversations.home_titles import SUMMARY_DEBT_FIELDS, display_title
 from database.home_feed_writer import CONTROL, SCHEMA
-from database.home_feed_queries import EPISODES, CONVERSATIONS, STANDALONE
+from database.home_feed_queries import CONVERSATIONS
 from utils.encryption import ENCRYPTION_SECRET
 from utils.home_feed.projection import stamp, reveal_display, seal_display, utc
 from utils.home_feed.paging import decode_cursor, encode_cursor, merge_page
@@ -366,7 +366,6 @@ def feed(
     *,
     limit: int = 50,
     cursor: str | None = None,
-    episodes_admitted: bool = False,
     firestore_client: Any = None,
 ):
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -391,15 +390,15 @@ def feed(
     ):
         raise PreparationRequired('home_feed_preparation_required')
     generation = control.get('generation', '')
-    policy = f'home:{SCHEMA}:{int(episodes_admitted)}'
+    # Policy string is part of every issued cursor; the trailing 0 is the retired episodes-admitted flag.
+    policy = f'home:{SCHEMA}:0'
     state = decode_cursor(uid, cursor, policy, ENCRYPTION_SECRET)
-    if not episodes_admitted:
-        state['episode']['done'] = True
+    # The cursor state still carries the retired 'episode' stream, always done, so issued cursors keep their bytes.
+    state['episode']['done'] = True
 
     def fetch(kind, after, size):
-        collection = user.collection('episodes') if kind == 'episode' else user.collection('conversations')
-        spec = EPISODES if kind == 'episode' else STANDALONE if episodes_admitted else CONVERSATIONS
-        query = spec.build(collection, {'visible': True, 'standalone': True}, field_filter_factory=FieldFilter)
+        collection = user.collection('conversations')
+        query = CONVERSATIONS.build(collection, {'visible': True, 'standalone': True}, field_filter_factory=FieldFilter)
         query = query.order_by('home_sort_at', direction=firestore.Query.DESCENDING).order_by(
             '__name__', direction=firestore.Query.DESCENDING
         )

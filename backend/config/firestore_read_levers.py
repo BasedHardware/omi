@@ -56,6 +56,7 @@ KNOWN_LEVERS = frozenset(
         'finjob_candidate_queries',  # conversation_finalization_jobs:{scan_in_progress,get_abandoned_byok,get_stale_processing}
         'bpp_shared_owner_cache',  # Redis owner memo, certified by the transactional token
         'bpp_shared_owner_shadow',  # sampled tokenless comparison; never authorizes
+        'bpp_tokenless_owner_shadow',  # sampled projection outcome comparison; never authorizes
         'bpp_tokenless_write_cache',  # opt in only after write-side shadow qualification
         'bpp_tokenless_write_audit',  # 0–100 basis points of enforced hits
         'bpp_tokenless_write_shadow',  # sampled comparison for write authority
@@ -71,6 +72,8 @@ KNOWN_LEVERS = frozenset(
         'lifecycle_record_pending_head',  # lifecycle_metrics_queries:record_pending head(1)+count, key=serving replica
         'admission_frontier_hint',  # ship-on: owner activation reads the service frontier outside the txn; 0 restores the txn query
         'sync_allowance_single_resolve',  # ship-on: one admission answer; 0 restores the legacy two-call race
+        'projection_attempt_hint_reuse',  # ship-on: reuse discovery snapshots and immutable projection policy
+        'projection_check_lazy_owner',  # ship-on: defer owners reads in read-only projection checks
     }
 )
 
@@ -80,6 +83,8 @@ DEFAULT_PERCENTAGES = {
     'batch_timeliness_leader': 100,
     'admission_frontier_hint': 100,
     'sync_allowance_single_resolve': 100,
+    'projection_attempt_hint_reuse': 100,
+    'projection_check_lazy_owner': 100,
     'bpp_owner_memo': 100,
     # SCA-3508 phase 1 merges dark for the shared owner cache: Release ramps
     # shadow, then enforcement, by config after per-route shadow evidence and

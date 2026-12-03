@@ -49,6 +49,9 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   BtDevice? get pairedDevice => paired;
 
   @override
+  BtDevice? get capabilityNormalizedDevice => paired;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -63,6 +66,9 @@ class _Usage extends ChangeNotifier implements UsageProvider {
 class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get hasNativeBackgroundStreamRoute => true;
+
+  @override
+  BtDevice? get recordingDevice => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -158,6 +164,16 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Transcribe Later is retired: Recording has no switch for it', (tester) async {
+    final wearable = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+    await pumpSheet(tester, device: _Device(connected: false, paired: wearable));
+    await tester.tap(find.byKey(const ValueKey('settings_group_recording')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('settings_row_transcribeLater')), findsNothing);
+    expect(find.text(en.transcribeLaterTitle), findsNothing);
+  });
+
   testWidgets(
       'the sheet is Account, Plan, Referral, the groups, Connect an Agent, Memories, Goals and Feedback, in order, keyed',
       (
@@ -178,6 +194,7 @@ void main() {
       'settings_group_privacy',
       'settings_row_memories',
       'settings_row_goals',
+      'settings_row_people',
       'settings_group_help',
       'settings_row_feedback', // where Intercom is supported (the host test is)
       'settings_group_developer',
@@ -197,6 +214,7 @@ void main() {
       en.dataAndPrivacy,
       en.memories,
       en.goals,
+      en.people,
       en.helpAndAbout,
       en.feedbackBug,
       en.developerSettings,
@@ -280,11 +298,15 @@ void main() {
       SettingsDestination.language,
       SettingsDestination.customVocabulary,
       SettingsDestination.voiceProfile,
-      SettingsDestination.people,
       SettingsDestination.deleteAccount,
     ];
     for (final destination in wasOnProfile) {
       expect(keyDepth['settings_row_${destination.name}'], 1, reason: '${destination.name} stays one tap deep');
+    }
+    // People was on Profile too, and moved up onto the sheet (2026-12-01); Recording keeps its row.
+    const promotedToSheet = {SettingsDestination.people: 'settings_row_people'};
+    for (final entry in promotedToSheet.entries) {
+      expect(keyDepth[entry.value], 0, reason: '${entry.key.name} is on the sheet');
     }
 
     // Every Profile row title, by its visible English text, is still one tap below the sheet.
@@ -296,7 +318,6 @@ void main() {
       en.speechProfile,
       en.identifyingOthers,
       en.voiceResponseMode,
-      en.transcribeLaterTitle,
       en.userId,
       en.deleteAccountTitle,
     ];
@@ -310,6 +331,7 @@ void main() {
       ...wasOnSheet.keys,
       ...movedOffSheet,
       ...wasOnProfile,
+      ...promotedToSheet.keys,
       SettingsDestination.creatorPayouts,
       // New child of Integrations. task_delivery_test.dart verifies its localized
       // search destination and opens the real TaskIntegrationsPage with zero tasks.
@@ -350,7 +372,6 @@ void main() {
       en.identifyingOthers,
       en.voiceResponseMode,
       en.conversationTimeout,
-      en.transcribeLaterTitle,
     ]);
     expect(pageTitles['settings_page_notifications'], [en.notifications, en.conversationDisplay, en.appearance]);
     expect(pageTitles['settings_page_privacy'], [en.dataProtection, en.exportAllData, en.importData]);

@@ -54,7 +54,8 @@ def stored(monkeypatch):
     row = long_conversation()
     reads = []
 
-    def fetch(uid, conversation_id, extra_field_paths=None):
+    def fetch(uid, conversation_id, *, extra_field_paths=None, expected_transcript_revision=None):
+        assert expected_transcript_revision in (None, '')
         reads.append(extra_field_paths)
         return {**row, 'transcript_segments': [dict(s) for s in row['transcript_segments']]}
 

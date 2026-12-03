@@ -72,9 +72,10 @@ it before callers drain is unsafe.
 
 6. Apply the reviewed Parakeet chart and its off overlay, preserving the
    serving image tag. Both prod and bare chart defaults set `fleetRetired=true`:
-   deployments stay at zero, HPAs and dedicated ingresses are omitted even with
-   stale positive replica/HPA/ingress overrides, and optional Japanese streaming
-   stays at zero. Dev and the CPU LID release explicitly opt out. Do not apply
+   deployments stay at zero, and HPAs and dedicated ingresses are omitted even
+   with stale positive replica/HPA/ingress overrides. The chart's Japanese
+   window deployment was deleted on 2026-11-30. Dev and the CPU LID release
+   explicitly opt out. Do not apply
    the VAD chart or its off overlay in this pass.
 
 7. Review the offline plan, then execute under the approved `prod-operator` tier:

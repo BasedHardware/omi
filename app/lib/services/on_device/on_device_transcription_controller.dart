@@ -14,6 +14,8 @@ import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_schedule_policy.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
+import 'package:omi/services/experiments/phone_first_gate.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 /// State every on-device transcription surface reads: whether the feature is on for this reader,
 /// their settings, the speech model, the latest scheduling decision and per-conversation
@@ -34,6 +36,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     OnDeviceSchedulePolicy policy = const OnDeviceSchedulePolicy(),
     Future<bool> Function()? readGate,
     Future<bool> Function()? readStorefrontGate,
+    Future<bool> Function()? readPhoneFirstGate,
     this.canSummarizeOnPhone = false,
     this.manageNativeCustody = true,
     DateTime Function()? clock,
@@ -43,6 +46,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
         _policy = policy,
         _readGate = readGate ?? OnDeviceRunnerGate.enabled,
         _readStorefrontGate = readStorefrontGate ?? OnDeviceOverflowGate.read,
+        _readPhoneFirstGate = readPhoneFirstGate ?? PhoneFirstGate.enabled,
         _clock = clock ?? DateTime.now;
 
   static OnDeviceTranscriptionController _instance = OnDeviceTranscriptionController();
@@ -57,8 +61,25 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   final OnDeviceSchedulePolicy _policy;
   final Future<bool> Function() _readGate;
   final Future<bool> Function() _readStorefrontGate;
+  final Future<bool> Function() _readPhoneFirstGate;
   final DateTime Function() _clock;
   bool _storefront = false;
+  bool _phoneFirst = false;
+
+  /// Phone-first free tier (SCA-6157 C): the runner is on and `mobile-phone-first-disabled` is not
+  /// set. Audio the server kept on this phone is transcribed here automatically (no opt-in, while
+  /// charging by default), independent of the held storefront gate ([OnDeviceOverflowGate]).
+  bool get phoneFirstActive => _runnerOn && _phoneFirst;
+
+  /// The phone can honour a `kept_on_device` answer: phone-first is active and this phone can run
+  /// a speech engine. Only then does sync advertise [PhoneFirst.header].
+  bool get phoneFirstCapable =>
+      phoneFirstActive && model.engineResolved && !model.detectionFailed && model.status.isSupported;
+
+  Future<void> _syncPhoneFirstCapability() async {
+    if (!manageNativeCustody) return;
+    PhoneFirst.update(active: phoneFirstActive, capable: phoneFirstCapable);
+  }
 
   /// The runner is on and the held storefront flag is on too: the at-cap offer, the held-audio
   /// phone choices and the Plus meter shortcut.
@@ -118,8 +139,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   Future<void> _syncNativeCustody() async {
     if (!manageNativeCustody) return;
     // The headless worker also runs drained pendant audio for on-device STT users (charging).
-    await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured',
-        _runnerOn && ((_storefront && _settings.enabled) || SharedPreferencesUtil().onDeviceSttSelected));
+    await SharedPreferencesUtil().saveBool(
+        'onDeviceOverflowConfigured',
+        _runnerOn &&
+            ((_storefront && _settings.enabled) || SharedPreferencesUtil().onDeviceSttSelected || _phoneFirst));
     await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', shouldKeepAudioLocal);
     if (shouldKeepAudioLocal) await SharedPreferencesUtil().saveBool('nativeBleStreamingEnabled', false);
     if (Platform.isAndroid) {
@@ -147,6 +170,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     if (manageNativeCustody) {
       await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', false);
       await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', false);
+      PhoneFirst.update(active: false, capable: false);
     }
   }
 
@@ -164,6 +188,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
       if (manageNativeCustody) {
         await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', false);
         await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', false);
+        PhoneFirst.update(active: false, capable: false);
       }
       return;
     }
@@ -173,10 +198,20 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     } catch (_) {
       _storefront = false;
     }
+    try {
+      _phoneFirst = await _readPhoneFirstGate();
+    } catch (_) {
+      _phoneFirst = false;
+    }
     _runnerOn = true;
     model.addListener(notifyListeners);
+    model.addListener(_onModelChanged);
     await _syncNativeCustody();
+    // The kill gates are evaluated: the subscription read can ask for cloud_held_audio now; uploads
+    // carry the header once the model check below says this phone can run an engine.
+    await _syncPhoneFirstCapability();
     await model.refresh();
+    await _syncPhoneFirstCapability();
     try {
       canSummarizeOnPhone = await AppleBatchEngine().canSummarize();
     } catch (_) {
@@ -218,16 +253,47 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     return decision;
   }
 
+  void _onModelChanged() => unawaited(_syncPhoneFirstCapability());
+
+  /// Re-reads the phone-first kill (cached ten minutes) so a kill reaches a running app: the
+  /// header stops at once. Kept recordings stay on the phone and still transcribe.
+  Future<void> refreshPhoneFirst() async {
+    if (!_runnerOn) return;
+    bool next;
+    try {
+      next = await _readPhoneFirstGate();
+    } catch (_) {
+      return;
+    }
+    if (next == _phoneFirst) return;
+    _phoneFirst = next;
+    notifyListeners();
+    await _syncNativeCustody();
+    await _syncPhoneFirstCapability();
+  }
+
   /// Provenance for a conversation transcribed on this phone, or null.
   OnDeviceProvenance? provenanceFor(String conversationId) {
-    if (!isActive) return null;
+    if (!isActive && !phoneFirstActive) return null;
     final known = _provenance[conversationId];
     if (known != null) return known;
-    for (final row in SharedPreferencesUtil().cachedConversations) {
-      if (row.id == conversationId) return OnDeviceProvenance.fromConversation(row);
+    // Every Home row asks during build; decode the cached list once per change, not once per row.
+    final prefs = SharedPreferencesUtil();
+    final revision = prefs.cachedConversationsRevision;
+    if (_cachedProvenance == null || revision != _cachedProvenanceRevision) {
+      final byId = <String, OnDeviceProvenance?>{};
+      for (final row in prefs.cachedConversations) {
+        byId.putIfAbsent(row.id, () => OnDeviceProvenance.fromConversation(row));
+      }
+      _cachedProvenance = byId;
+      // A read can migrate legacy rows, which is a write: key the cache by the revision after it.
+      _cachedProvenanceRevision = prefs.cachedConversationsRevision;
     }
-    return null;
+    return _cachedProvenance![conversationId];
   }
+
+  Object? _cachedProvenanceRevision;
+  Map<String, OnDeviceProvenance?>? _cachedProvenance;
 
   /// Called by the on-device pipeline when it finishes a conversation.
   void recordProvenance(String conversationId, OnDeviceProvenance provenance) {
@@ -248,10 +314,12 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   void debugActivate(
       {OnDeviceSettings settings = const OnDeviceSettings(enabled: true),
       bool transcribing = false,
-      bool storefront = true}) {
+      bool storefront = true,
+      bool phoneFirst = false}) {
     _loading = Future.value();
     _runnerOn = true;
     _storefront = storefront;
+    _phoneFirst = phoneFirst;
     _settings = settings;
     _isTranscribing = transcribing;
     model.addListener(notifyListeners);
@@ -261,6 +329,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   @override
   void dispose() {
     _model?.removeListener(notifyListeners);
+    _model?.removeListener(_onModelChanged);
     super.dispose();
   }
 }

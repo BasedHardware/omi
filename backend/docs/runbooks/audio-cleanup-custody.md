@@ -33,6 +33,59 @@ archive (including consent-off paths and historical receipts) do not acquire
 routine source-deletion authority. Zero-VAD early completions currently retain
 staging too. No long timer or bucket lifecycle is introduced as a substitute.
 
+## Chat voice staging
+
+Chat voice audio is single-request STT transport scratch, not a durable chat
+attachment, recovery copy or playback source. Uploading and signing no longer
+starts its 480-second deletion clock. The synchronous consumer that owns
+VAD, backend signed-URL download and bounded provider retries schedules cleanup
+only when that work reaches success, expected silence or a terminal failure.
+Cancelling an async SSE caller does not cancel its executor worker, so cleanup
+remains pending until the worker actually exits. The unchanged signed URL
+expires after 15 minutes; exceeding it is a terminal consumption failure, not
+a reason to renew the URL or retain the object for another consumer.
+
+Every cohort uses `BUCKET_TEMPORAL_SYNC_LOCAL` for this staging traffic. Chat
+multipart paths no longer acquire an owner UID merely to participate in the
+regional-cache cohort, and decoded chat paths no longer redirect to
+`BUCKET_AUDIO_DERIVED`; there is no cohort-dependent storage-location change.
+Erasure still checks both configured destinations for supported layouts.
+
+Each URL preparation returns the admitted bucket and uploaded GCS generation.
+Ordinary cleanup deletes only that generation, so a stale attempt cannot remove
+a replacement staged at the same path. Signing failure schedules the admitted
+generation immediately; an upload exception without generation proof has no
+routine deletion authority. Local/offline providers without GCS generations
+retain their existing path-delete behavior.
+
+Account erasure stays authoritative and immediate across the `syncing/{uid}/…`
+and `/tmp/{uid}_…` chat layouts in each configured temporary/derived bucket.
+Those uploads are owner-fenced against account deletion. The multipart wipe
+parses the generated UUID separator to distinguish UIDs containing underscores,
+then verifies no exact-owner objects remain without treating another owner's
+shared text prefix as a deletion target or a failed verification. That owner
+predicate covers the erase listing and the verification listing; every selected
+generation still uses the account-erasure hold checks and generation
+preconditions, never a second unfiltered prefix expansion. Derived transcript
+messages keep their existing chat-retention semantics.
+
+New chat scratch uploads carry a per-object GCS `customTime` one day after
+upload. The process-local janitor remains early, best-effort cleanup, while the
+checked-in `deploy/storage-lifecycle/voice-scratch-lifecycle.json` supplies the
+durable backstop: only objects with that explicit stamp match its
+`daysSinceCustomTime: 0` Delete rule once the stamped date is reached. Legacy
+sync/capture objects without `customTime` do not match, and no historical sweep,
+consent change or retroactive deletion is permitted.
+
+The source declaration and tests do not establish a live backstop by themselves.
+Before promotion, the release owner must ensure that exactly this scoped rule is
+present on the serving `BUCKET_TEMPORAL_SYNC_LOCAL` target and retain a passing
+`--require-voice-scratch-backstop` metadata receipt. Privacy erasure
+continues to bypass the stamped date and removes selected generations
+immediately. Soft-delete/versioning and serving-metric readbacks below also
+remain release prerequisites; missing policy, retention holds or failed readback
+block any bounded-retention claim and shipment.
+
 ## Capture-window hold
 
 `AUDIO_CLEANUP_HOLD_ENABLED` defaults to `true`; only the explicit value `false`
@@ -95,17 +148,45 @@ a read-only metadata check on 2026-10-24 at 21:24Z found `syncing-local`
 metageneration 15 with no lifecycle rule. Recheck policy before promotion;
 source tests cannot establish live bucket configuration.
 
+### Install and verify the chat voice backstop
+
+From the repository root, export `BUCKET_TEMPORAL_SYNC_LOCAL` as the bare bucket
+name resolved from the release candidate. For each distinct serving target, use
+Release Application Default Credentials with `storage.buckets.get` and
+`storage.buckets.update` on that bucket. Preview first and record the starting
+rule count and scratch rule count in the release record.
+
+```bash
+backend/.venv/bin/python -m backend.scripts.voice_scratch_lifecycle --bucket "${BUCKET_TEMPORAL_SYNC_LOCAL:?}"
+backend/.venv/bin/python -m backend.scripts.voice_scratch_lifecycle --bucket "${BUCKET_TEMPORAL_SYNC_LOCAL:?}" --write
+```
+
+The command reads raw lifecycle rules, appends the exact checked-in rule if
+absent, and patches only lifecycle with a metageneration precondition. It
+reads back the rule list and verifies that every prior rule is preserved. If
+the precondition fails, preview the current policy before retrying. Repeat
+the preview and confirm `no_change` with `scratch_rules_before: 1`. Repeating
+the apply also returns `no_change` without a write.
+[Cloud Storage bucket PATCH reference](https://docs.cloud.google.com/storage/docs/json_api/v1/buckets/patch)
+
 Run `backend/scripts/check_sync_staging_lifecycle.py` through a read-only agent
 tier, with the release candidate's resolved bucket configuration. The guard
 audits every configured `BUCKET_TEMPORAL_SYNC_LOCAL`, `BUCKET_AUDIO_DERIVED`
 and `BUCKET_BATCH_PIPELINE`; repeated `--bucket` arguments supplement those
-targets. Include any configured target absent from the audit environment.
-For the known temporal target:
+targets. Include any additional configured staging target absent from the
+audit environment.
 
 ```bash
 source ~/.local/bin/gcp-agent-env.sh ro-prod
-backend/.venv/bin/python backend/scripts/check_sync_staging_lifecycle.py --bucket syncing-local
+# Export BUCKET_TEMPORAL_SYNC_LOCAL from the release candidate in this shell.
+backend/.venv/bin/python backend/scripts/check_sync_staging_lifecycle.py --require-voice-scratch-backstop
 ```
+
+`--require-voice-scratch-backstop` additionally requires the exact permitted
+`daysSinceCustomTime` Delete rule on `BUCKET_TEMPORAL_SYNC_LOCAL`. The audit
+requires that variable in this mode and accepts an unset `BUCKET_AUDIO_DERIVED`.
+The voice target fails on an ordinary age Delete, a widened Custom-Time
+condition or a missing backstop.
 
 Keep its timestamped JSON receipt before the lead-owned post-T3b promotion. It reads bucket
 metadata only and emits counts, metagenerations and policy digests, with no
@@ -125,6 +206,23 @@ Do not substitute a GCS retention lock or object hold for this application
 hold: privacy erasure must remain possible immediately. The rollout lead owns
 any separately authorized policy remediation and must not promote an unsafe
 or unaudited staging target.
+
+### Roll back the chat voice backstop
+
+Roll back the code that stamps scratch uploads through Release. If the release
+record shows this rollout added the rule, use the Release credentials and the
+same bucket to preview and remove that exact rule from the current policy.
+
+```bash
+backend/.venv/bin/python -m backend.scripts.voice_scratch_lifecycle --bucket "${BUCKET_TEMPORAL_SYNC_LOCAL:?}" --remove
+backend/.venv/bin/python -m backend.scripts.voice_scratch_lifecycle --bucket "${BUCKET_TEMPORAL_SYNC_LOCAL:?}" --remove --write
+```
+
+Repeat the removal preview and confirm `no_change` with `scratch_rules_before: 0`.
+Keep the readback receipt and rerun the read-only policy audit without
+`--require-voice-scratch-backstop`. Cloud Storage can take up to 24 hours to
+stop executing the previous lifecycle configuration.
+[Cloud Storage lifecycle configuration delays](https://docs.cloud.google.com/storage/docs/lifecycle)
 
 ## Privacy precedence and release
 

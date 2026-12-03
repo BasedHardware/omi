@@ -12,12 +12,12 @@ from cryptography.exceptions import InvalidTag
 from google.api_core.exceptions import GoogleAPICallError
 from prometheus_client import Counter as Metric
 
-from config.record_wal_duplicate import ARCHIVE_BUCKET, SHADOW_CONTENT_MODULUS, mode
+from config.record_wal_duplicate import ARCHIVE_BUCKET, SHADOW_CONTENT_MODULUS, mode, positions_enabled
 from config.record_wal_sample import ATTEMPT_SECONDS
 from database import record_wal_duplicate as ledger
 from database.record_wal_handoff import identity
 from database.record_wal_sample import claim_slot
-from utils.batch_pipeline import record_wal_sample as sample
+from utils.batch_pipeline import record_wal_sample as sample, record_wal_positions as positions
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.record_wal_alignment import Packet, index_live, overlap
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
@@ -46,12 +46,14 @@ class Inventory:
     fingerprints: tuple[str, ...] = ()
 
 
-def _inventory(request, attestation, budget):
+def _inventory(request, attestation, budget, *, positioned=False):
     bucket = get_private_cloud_sync_bucket()
     if attestation['bucket'] != ARCHIVE_BUCKET or bucket.name != ARCHIVE_BUCKET:
         raise ValueError('duplicate WAL bucket differs from attestation')
     versions: list = []
-    runs, _ = sample.read_manifest_inventory(request.uid, request.cid, False, budget, versions=versions)
+    runs, _ = sample.read_manifest_inventory(
+        request.uid, request.cid, False, budget, versions=versions, positions=positioned
+    )
     ordered = sorted(versions, key=lambda item: item[2][0].start)
     slices = defaultdict(list)
     for entry in attestation['slices']:
@@ -190,8 +192,32 @@ def _placements(layout, descriptors, claims, inventory, budget, shadow):
     return results, disagreements
 
 
+def has_positions(claims):
+    return any('position' in claim for claim in claims.values())
+
+
+def legacy_claims(claims, file_count):
+    if len(claims) != file_count or any('capture_root' not in claim for claim in claims.values()):
+        return {}
+    return {name: {k: v for k, v in claim.items() if k != 'position'} for name, claim in claims.items()}
+
+
 def _request(uid, cid, source, device, content_id, session, claims):
-    return ledger.Request(uid, cid, source, device, content_id, session, identity(claims) if claims else None)
+    legacy = legacy_claims(claims, len(claims)) if has_positions(claims) else {}
+    return ledger.Request(
+        uid,
+        cid,
+        source,
+        device,
+        content_id,
+        session,
+        identity(claims) if claims else None,
+        legacy_claim_digest=identity(legacy) if legacy else None,
+    )
+
+
+def position_mode(uid):
+    return mode(uid, time.time(), positioned=True)[0] if positions_enabled() else 'off'
 
 
 def _budget():
@@ -212,7 +238,11 @@ async def replay(store, uid, cid, source, device, content_id, session, claims):
         async with asyncio.timeout(ATTEMPT_SECONDS):
             request = await run_blocking(sync_executor, _request, uid, cid, source, device, content_id, session, claims)
             state = await run_blocking(db_executor, ledger.reconcile, store, reads, request)
-        return state.reply if state and state.prior else None
+        if state and state.prior:
+            if isinstance(claims, positions.ObservedClaims):
+                claims.measured.clear()
+            return state.reply
+        return None
     finally:
         proof_io.labels('replay', 'point_reads').inc(reads.issued)
 
@@ -233,9 +263,11 @@ def _claim_process(slot):
         return True
 
 
-async def evaluate(store, uid, cid, source, device, content_id, session, paths, claims, current, slot=None):
+async def evaluate(
+    store, uid, cid, source, device, content_id, session, paths, claims, current, slot=None, *, positioned=False
+):
     """The shadow observes a refused reply. Only active mode can write an alias."""
-    if not claims or len(claims) != len(paths):
+    if not claims or (not positioned and len(claims) != len(paths)):
         return None
     budget = _budget()
     prepare, finish = None, None
@@ -243,6 +275,7 @@ async def evaluate(store, uid, cid, source, device, content_id, session, paths, 
     counted = False
     proof_started = False
     commit_fence = CommitFence() if current == 'settle' else None
+    position_args = {'positions': True} if positioned else {}
     try:
         async with asyncio.timeout(ATTEMPT_SECONDS):
             prepare, finish = await run_blocking(sync_executor, _views, budget, current)
@@ -257,9 +290,10 @@ async def evaluate(store, uid, cid, source, device, content_id, session, paths, 
             files_seen.labels(current, 'evaluated').inc(len(paths))
             descriptors: dict = {}
             layout = await run_blocking(
-                sync_executor, sample.read_staged_packets, paths, budget, descriptors=descriptors
+                sync_executor, sample.read_staged_packets, paths, budget, descriptors=descriptors, **position_args
             )
-            if len(descriptors) != len(paths) or set(descriptors) != claims.keys() or len(layout) != len(paths):
+            complete = len(descriptors) == len(paths) == len(layout) and set(descriptors) == claims.keys()
+            if not descriptors or (not complete and not positioned):
                 return None
             request = await run_blocking(sync_executor, _request, uid, cid, source, device, content_id, session, claims)
             entries = [descriptors[name] for name in sorted(descriptors)]
@@ -269,17 +303,30 @@ async def evaluate(store, uid, cid, source, device, content_id, session, paths, 
             if before.prior:
                 outcome = 'replay'
                 return before.reply if current == 'settle' else None
-            data = await run_blocking(storage_executor, _inventory, request, before.scope.source, budget)
-            placements, disagree = await run_blocking(
-                sync_executor, _placements, layout, descriptors, claims, data, budget, current == 'shadow'
-            )
+            if positioned:
+                data = await run_blocking(
+                    storage_executor, _inventory, request, before.scope.source, budget, positioned=True
+                )
+                placements, measured = await run_blocking(
+                    sync_executor, positions.placements, layout, descriptors, claims, data, budget
+                )
+                if isinstance(claims, positions.ObservedClaims):
+                    claims.measured = measured
+                disagree = False
+            else:
+                data = await run_blocking(storage_executor, _inventory, request, before.scope.source, budget)
+                placements, disagree = await run_blocking(
+                    sync_executor, _placements, layout, descriptors, claims, data, budget, current == 'shadow'
+                )
             files_seen.labels(current, 'covered').inc(sum(value is not None for value in placements))
             if current == 'shadow' and any(placements):
                 shadow_checks.labels('disagree' if disagree else 'agree').inc()
-            if disagree or any(value is None for value in placements):
+            if not complete or disagree or any(value is None for value in placements):
+                return None
+            if positioned and current != 'settle':
                 return None
             await run_blocking(storage_executor, _recheck, data, budget)
-            if select(uid, content_id)[0] != current:
+            if (position_mode(uid) if positioned else select(uid, content_id)[0]) != current:
                 return None
             settled = await run_blocking(
                 db_executor,
@@ -324,7 +371,7 @@ async def evaluate(store, uid, cid, source, device, content_id, session, paths, 
         return None
     except Exception:
         outcome = 'unavailable'
-        if current == 'settle':
+        if current == 'settle' and (not positioned or commit_fence is None or not commit_fence.cancel()):
             raise
         return None
     finally:
@@ -334,6 +381,8 @@ async def evaluate(store, uid, cid, source, device, content_id, session, paths, 
             proof_io.labels(current, 'point_reads').inc(prepare.issued + finish.issued)
             proof_io.labels(current, 'gcs_requests').inc(budget.objects)
             proof_io.labels(current, 'manifest_bytes').inc(budget.received_bytes)
+        if outcome == 'replay' and isinstance(claims, positions.ObservedClaims):
+            claims.measured.clear()
         if counted:
             decisions.labels(current, outcome).inc()
 

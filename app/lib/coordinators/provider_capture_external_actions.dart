@@ -168,8 +168,10 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
   void onEndAccepted(ServerConversation saved, {String? liveConversationId}) {
     final v3 = conversationsV3;
     if (v3 == null || saved.discarded || saved.status == ConversationStatus.in_progress) return;
-    v3.awaitSummaryAfterEnd(
-        summaryWaitTarget(saved, liveConversationId, v3.liveWindowIdFor, openConversationId: v3.openConversationId),
+    final target =
+        summaryWaitTarget(saved, liveConversationId, v3.liveWindowIdFor, openConversationId: v3.openConversationId);
+    v3.rememberEndTitle(saved, conversationId: target);
+    v3.awaitSummaryAfterEnd(target,
         refreshRows: conversationProvider.forceRefreshConversations,
         showRow: (row) => conversationProvider.upsertConversation(row, preserveHomeStep: false));
   }

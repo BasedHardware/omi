@@ -77,7 +77,8 @@ async def committed_rows(builder_fixture, monkeypatch, sources, *, derive):
 
 
 def comparable(row):
-    return {k: v for k, v in row.items() if k not in BACKFILL_ONLY}
+    # The checked encoding is the encoded row itself (per-encode nonces and stamps), not planning output.
+    return {k: v for k, v in row.items() if k not in BACKFILL_ONLY and k != '_v3_checked_encoding'}
 
 
 SCENARIOS = {

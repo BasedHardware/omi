@@ -13,6 +13,11 @@ OPERATIONS = frozenset({'create', 'set', 'update', 'delete'})
 # Count sites by enclosing function so adding a raw call to an existing writer
 # still needs review. See the reason on every admitted site.
 KNOWN_RAW = {
+    ('database/apps.py', 'record_paid_app_subscription_id', 'users', 'update'): (
+        1,
+        'Exists-only atomic append to paid-app billing receipts. The update cannot create an account '
+        'or write privacy, entitlement, or deletion authority fields.',
+    ),
     ('utils/support/transcription_credit.py', 'grant.write', 'users', 'update'): (
         1,
         'Operator-only support credit grant: one field (support_transcription_credit) in a transaction that '
@@ -82,6 +87,11 @@ KNOWN_RAW = {
     ('database/users.py', 'record_user_platform', 'users', 'set'): (
         1,
         'Client platform registration can provision a profile. Keep its current request-path read/write budget.',
+    ),
+    ('database/users.py', 'record_user_platform', 'users', 'update'): (
+        1,
+        'Existing profile only: exists-precondition update of last-active telemetry and signup_* set-once '
+        'fields, no privacy field, so it keeps the batch privacy token (SCA-3508 step a).',
     ),
     ('database/users.py', 'set_user_cancellation_feedback', 'users', 'set'): (
         1,

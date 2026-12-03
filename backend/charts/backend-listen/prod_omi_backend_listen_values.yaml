@@ -161,6 +161,8 @@ env:
       configMapKeyRef: {name: prod-omi-backend-config, key: RECORD_TOKEN_LEASE_DEPLOYED_AT}
   - name: BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED
     value: "false"
+  - name: BPP_FENCE_PRECONDITION_EXEMPT
+    value: "true"
   - name: CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED
     value: "off"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
@@ -265,8 +267,6 @@ env:
     value: "based-hardware-batch-pipeline-staging"
   - name: BATCH_PIPELINE_UNIT_SECONDS
     value: "3600"
-  - name: BATCH_PIPELINE_SHARED_LIVE_ENABLED
-    value: "false"
   - name: PLAYBACK_ON_DEMAND_ENABLED
     value: "true"
   - name: STALE_IN_PROGRESS_RECOVERY_ENABLED
@@ -313,16 +313,12 @@ env:
     value: "true"
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
-  - name: AUDIO_ARCHIVE_STOP_PCM_ENABLED
-    value: "false"
   - name: AUDIO_ARCHIVE_SYNC_ENABLED
     value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
     value: "false"
   - name: AUDIO_ARCHIVE_PERCENT
     value: "100"
-  - name: AUDIO_ARCHIVE_STOP_PCM_PERCENT
-    value: "0"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
     value: "0"
   - name: BUCKET_AUDIO_DERIVED
@@ -397,6 +393,10 @@ env:
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
     value: "off"
   - name: CAPTURE_GROUP_CONTAINMENT_MODE
+    value: "off"
+  - name: NOTES_PACKET_V2_MODE
+    value: "off"
+  - name: CALLS_RECAP_MODE
     value: "off"
   - name: LIFECYCLE_V2_MODE
     value: "shadow"
@@ -473,8 +473,6 @@ env:
     value: "off"
   - name: SPEAKER_GROUPING_SHADOW_PERCENT
     value: "0"
-  - name: SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST
-    value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
   - name: OMI_SHAPED_AGENT_MODE
     value: "on"
   - name: DREAM_AGENT_ENABLED

@@ -8,7 +8,7 @@ import pytest
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
 from config import batch_pipeline
 from config.policy import kill_switch
-from database.batch_pipeline_store import projection_page
+from database.batch_pipeline_store import projection_page, projection_pending
 from tests.unit.test_batch_pipeline_followup_desync import ResultQuery
 from utils.batch_pipeline import projection_discovery
 
@@ -79,6 +79,42 @@ def test_failed_query_retries_cursor_without_losing_page(monkeypatch):
         (2.0, 'head'),
         (2.0, 'head'),
     ]
+
+
+@pytest.mark.parametrize('paginated', [True, False])
+def test_discovery_returns_snapshots_from_the_existing_reads(monkeypatch, paginated):
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', str(paginated).lower())
+    rows = {'main': {'projection_state': 'pending', 'committed_at': 1}}
+    query = ResultQuery(rows)
+    store = Mock()
+    store.projection_page.side_effect = lambda **kwargs: projection_page(query, 'synthetic', **kwargs)
+    store.projection_pending.side_effect = lambda **kwargs: projection_pending(query, 'synthetic', **kwargs)
+    snapshots = {}
+    assert ProjectionDiscovery(store).next(snapshots=snapshots) == ['main']
+    assert snapshots['main'].to_dict() == rows['main']
+    assert len(query.calls) == 1
+
+
+def test_recent_and_main_discovery_keep_snapshots_for_the_combined_page(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', 'true')
+    monkeypatch.setattr(projection_discovery, 'projection_recent_discovery_seconds', lambda: 20)
+    monkeypatch.setattr(projection_discovery.time, 'time', lambda: 100.0)
+    rows = {
+        sid: {'projection_state': 'pending', 'committed_at': at}
+        for sid, at in [('main', 20), ('already-offered', 90), ('recent', 95)]
+    }
+    query = ResultQuery(rows)
+    store = Mock()
+    store.projection_page.side_effect = lambda **kwargs: projection_page(query, 'synthetic', **kwargs)
+    scan = ProjectionDiscovery(store, recent=True)
+    scan.random = lambda: 0
+    scan.offered['already-offered'] = 95
+    snapshots = {}
+    assert scan.next(limit=4, snapshots=snapshots) == ['recent', 'main', 'already-offered']
+    assert {sid: snap.to_dict() for sid, snap in snapshots.items()} == rows
+    assert len(query.calls) == 2
 
 
 def test_coverage_loss_rebases_cursor_before_the_next_legacy_page(monkeypatch):

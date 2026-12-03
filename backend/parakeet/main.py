@@ -619,7 +619,11 @@ async def stream_transcribe(
                 for seg in segments:
                     await websocket.send_json(seg)
             elif "text" in msg:
-                if msg["text"] == "finalize":
+                if msg["text"] == "flush":
+                    for segment in await session.flush_checkpoint():
+                        await websocket.send_json(segment)
+                    await websocket.send_json({'type': 'flushed'})
+                elif msg["text"] == "finalize":
                     finalize_requested = True
                     break
     except WebSocketDisconnect:

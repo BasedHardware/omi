@@ -97,7 +97,9 @@ on:
 # lock, so a Cloud Run train keeps prod-train while Pusher qualifies and rolls.
 # This is a concurrency carve-out only: every admission gate is unchanged, the
 # protected job still refuses break-glass options, and the ordinary full Pusher
-# deploy (canary_only=false, pusher_image_only=disabled) keeps prod-train.
+# deploy (canary_only=false, pusher_image_only=disabled) keeps prod-train: it applies
+# the shared backend-config ConfigMap (deploy-backend-config.sh), as Listen does, so
+# the 2026-12-02 per-surface prod locks leave it on the shared lock.
 concurrency:
   group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') != 'llm-gateway' && (github.event.inputs.pusher_canary_only == 'true' || (github.event.inputs.pusher_image_only || 'disabled') != 'disabled') && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false

@@ -431,7 +431,7 @@ def test_prepare_excludes_recordings_and_home_hidden_rows(store, hidden_field):
     store.put('users/u/conversations/visible', conversation())
     store.put('users/u/conversations/hidden', conversation(**{hidden_field: True}))
     drain(store)
-    result = home_feed.feed('u', firestore_client=store, episodes_admitted=False)
+    result = home_feed.feed('u', firestore_client=store)
     assert [item['detail_id'] for item in result['items']] == ['visible']
 
 

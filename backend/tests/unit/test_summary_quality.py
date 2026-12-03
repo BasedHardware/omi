@@ -5,7 +5,6 @@ import pytest
 from utils.summary_quality import (
     NOTE_QUALITY_RULES,
     clean_structured,
-    episode_quality,
     safe_body,
     stable_title,
     title_or_fallback,
@@ -104,36 +103,6 @@ def test_stability_is_independent_of_word_growth_repetition_and_proposed_rewordi
     assert stable_title('Discussion notes', 'Pilot budget') == ('Pilot budget', 'invalid_title_repaired')
 
 
-def test_episode_moment_identity_preserves_title_and_filters_nested_points():
-    old = {'title': 'Pilot budget', 'moments': [{'conversation_id': 'a', 'start_offset': 0, 'heading': 'Approval'}]}
-    new = {
-        'title': 'Renamed budget',
-        'bullets': ['Transcript is missing.', 'Approval is due Friday.'],
-        'moments': [
-            {
-                'conversation_id': 'a',
-                'start_offset': 0,
-                'heading': 'New approval wording',
-                'points': [
-                    {
-                        'text': 'Approval is due Friday.',
-                        'details': ['Audio gaps prevent a recap.', 'Riley will review.'],
-                    },
-                    {'text': 'Transcript is missing.'},
-                ],
-            },
-            {'conversation_id': 'b', 'start_offset': 0, 'heading': ''},
-        ],
-    }
-    result = episode_quality(old, new)
-    assert result['title'] == 'Pilot budget'
-    assert result['bullets'] == ['Approval is due Friday.']
-    assert result['moments'][0]['heading'] == 'Approval'
-    assert result['moments'][0]['points'] == [{'text': 'Approval is due Friday.', 'details': ['Riley will review.']}]
-    assert result['moments'][1]['heading'] == 'Discussion 2'
-    assert new['moments'][0]['heading'] == 'New approval wording'  # caller snapshot stays intact
-
-
 def test_all_prompt_paths_carry_specificity_and_no_mechanics_contract():
     from utils.llm.conversation_notes_prompts import conversation_notes_static_instructions
     from utils.llm.notes_agent_prompt import instructions_for_run
@@ -146,37 +115,6 @@ def test_all_prompt_paths_carry_specificity_and_no_mechanics_contract():
         assert NOTE_QUALITY_RULES in prompt
         assert 'number with its referent' in prompt
         assert 'Do not invent names' in prompt
-
-
-def test_composer_boundary_drift_keeps_visible_heading_and_identity_once():
-    previous = {
-        'title': 'Pilot budget',
-        'moments': [
-            {'id': 'stable', 'conversation_id': 'a', 'start_offset': 10, 'end_offset': 110, 'heading': 'Approval'},
-        ],
-    }
-    proposal = {
-        'title': 'Pilot spending',
-        'moments': [
-            {
-                'id': 'fresh',
-                'conversation_id': 'a',
-                'start_offset': 15,
-                'end_offset': 115,
-                'heading': 'Approval rephrased',
-            },
-            {
-                'id': 'fresh2',
-                'conversation_id': 'a',
-                'start_offset': 30,
-                'end_offset': 100,
-                'heading': 'A distinct chapter',
-            },
-        ],
-    }
-    moments = episode_quality(previous, proposal)['moments']
-    assert moments[0]['id'] == 'stable' and moments[0]['heading'] == 'Approval'
-    assert moments[1]['id'] == 'fresh2' and moments[1]['heading'] == 'A distinct chapter'
 
 
 @pytest.mark.parametrize('trusted', [False, True])
@@ -265,52 +203,10 @@ def test_same_call_signal_cannot_remove_tasks_or_whole_chapters():
     assert filter_output({**payload, 'quality_flags': flags}) == payload
 
 
-def test_material_growth_replaces_titles_but_minor_changes_do_not():
-    assert stable_title('Budget planning', 'Launch decision', previous_units=100, current_units=120) == (
-        'Budget planning',
-        None,
-    )
-    assert stable_title('Budget planning', 'Launch decision', previous_units=100, current_units=200) == (
-        'Launch decision',
-        'material_content_growth',
-    )
-    assert stable_title('Budget planning', 'Launch decision', previous_units=0, current_units=200) == (
-        'Budget planning',
-        None,
-    )
-    old = {'title': 'Budget planning', 'content_word_units': 100, 'title_content_units': 100}
-    minor = episode_quality(old, {'title': 'New headline', 'content_word_units': 120})
-    assert minor['title'] == old['title'] and minor['title_content_units'] == 100
-    changed = episode_quality(minor, {'title': 'Launch decision', 'content_word_units': 200})
-    assert changed['title'] == 'Launch decision' and changed['title_change_reason'] == 'material_content_growth'
-    assert changed['title_content_units'] == 200
-    edited = episode_quality(
-        {**old, 'user_title': 'My headline'}, {'title': 'Launch decision', 'content_word_units': 200}
-    )
-    assert edited['title'] == 'My headline'
-
-
 def test_growth_threshold_is_forty_percent_of_current_content_and_has_a_small_edit_floor():
     assert stable_title('Old', 'New', previous_units=60, current_units=100) == ('New', 'material_content_growth')
     assert stable_title('Old', 'New', previous_units=61, current_units=100) == ('Old', None)
     assert stable_title('Old', 'New', previous_units=1, current_units=2) == ('Old', None)
-
-
-def test_matched_chapter_growth_allows_a_new_heading_with_an_audit_reason():
-    old = {
-        'title': 'Session',
-        'moments': [{'id': 'm', 'conversation_id': 'c', 'start_offset': 0, 'end_offset': 60, 'heading': 'Budget'}],
-    }
-    proposed = {
-        'title': 'Session',
-        'moments': [
-            {'id': 'm', 'conversation_id': 'c', 'start_offset': 0, 'end_offset': 100, 'heading': 'Launch decision'}
-        ],
-    }
-    result = episode_quality(old, proposed)
-    assert result['moments'][0]['heading'] == 'Launch decision'
-    assert result['moments'][0]['title_change_reason'] == 'material_content_growth'
-    assert result['moments'][0]['id'] == 'm'
 
 
 def test_generic_signal_preserves_real_facts_in_a_mixed_non_english_section():

@@ -1519,8 +1519,8 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'conversation_llm_input_dedupe_misses_total',
         'conversation_llm_input_dedupe_checkpoint_errors_total',
         # Enrichment LLM cost/usage (SCA-2067, 2026-11-13): the SCA-1960 guardrail
-        # regression readout — attributable calls, shaped input tokens, notes-agent
-        # cost and episode-moment cost. Estimates, not billed dollars.
+        # regression readout — attributable calls, shaped input tokens and notes-agent
+        # cost. Estimates, not billed dollars.
         'omi_conversation_llm_calls_total',
         'omi_shaped_agent_input_tokens_total',
         'omi_notes_agent_runs_total',
@@ -1529,9 +1529,6 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'omi_notes_agent_estimated_cost_usd_sum',
         'omi_notes_agent_tokens_total',
         'omi_notes_agent_transport_skips_total',
-        'omi_episode_moment_cost_usd_total',
-        'omi_episode_moment_tokens_total',
-        'omi_episode_moment_updates_total',
     ):
         assert kept(name), name
     for component in ('sync', 'summary_delivery', 'storage'):
@@ -1599,3 +1596,49 @@ def test_prepared_config_rejects_aliases_before_cloud_calls(monkeypatch, version
     )
     with pytest.raises(SystemExit, match='positive numeric version'):
         module.main()
+
+
+@pytest.mark.parametrize('profile', ('sidecar', 'sync', 'projection_pump'))
+def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    endpoint = config['spec']['endpoints'][0]
+    # The pump also projects batch transcripts, but does not own v3 admission, grouping or summaries.
+    histograms = [
+        'omi_batch_pipeline_admitted_to_text_by_priority_seconds',
+        'omi_batch_pipeline_sync_tail_admitted_to_text_seconds',
+        'omi_batch_pipeline_sync_tail_pcm_end_to_text_seconds',
+    ]
+    counters = ['omi_batch_pipeline_sync_tail_sibling_order_total']
+    if profile != 'projection_pump':
+        counters += [
+            'omi_batch_pipeline_sync_priority_assigned_total',
+            'omi_batch_pipeline_sync_tail_priority_candidates_total',
+        ]
+    if profile != 'projection_pump':
+        histograms += [
+            'omi_conversations_v3_end_or_landing_to_summary_seconds',
+            'omi_conversations_v3_end_to_summary_by_arm_seconds',
+            'omi_conversations_v3_finish_to_visible_by_arm_seconds',
+            'omi_conversations_v3_end_to_done_shown_seconds',
+            'omi_conversations_v3_speech_gap_seconds',
+            'omi_conversations_v3_group_max_speech_gap_seconds',
+        ]
+        counters += ['omi_conversations_v3_summary_wait_total', 'omi_conversations_v3_fast_finish_skipped_total']
+
+    if profile == 'sync':
+        histograms += [
+            'omi_conversations_v3_finish_landing_to_builder_seconds',
+            'omi_conversations_v3_finish_landing_to_release_by_arm_seconds',
+        ]
+        counters += [
+            'omi_conversations_v3_finish_landing_wakes_total',
+            'omi_conversations_v3_finish_landing_held_cuts_total',
+            'omi_conversations_v3_finish_landing_extra_tasks_total',
+        ]
+
+    samples = counters + [f'{family}_{suffix}' for family in histograms for suffix in ('bucket', 'count', 'sum')]
+    for sample in samples:
+        for rule in endpoint['metricRelabeling']:
+            value = ';'.join(sample if label == '__name__' else '' for label in rule['sourceLabels'])
+            matched = re.fullmatch(rule['regex'], value) is not None
+            assert matched == (rule['action'] == 'keep'), (profile, sample, rule['action'])

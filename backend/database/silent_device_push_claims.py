@@ -1,0 +1,49 @@
+"""Redis claims of the 48 h silent-device push (utils/other/silent_device_push.py).
+
+  users:{uid}:silent_device_push       the one push an account may get per gap; SET NX, TTL = gap
+  silent_device_push:day:{YYYY-MM-DD}  pushes taken that UTC day, all accounts; INCR, TTL 2 days
+
+Unlike most of ``database/redis_db.py`` nothing here fails open: a Redis error propagates, so
+no confirmed claim means no push. The client is read off ``redis_db`` at call time, so importing
+this module opens no connection.
+"""
+
+import database.redis_db as redis_db
+
+_DAY_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60
+
+
+def _account_key(uid: str) -> str:
+    return f'users:{uid}:silent_device_push'
+
+
+def _day_key(day: str) -> str:
+    return f'silent_device_push:day:{day}'
+
+
+def claim_account(uid: str, gap_seconds: int) -> bool:
+    """Atomically claim the one push an account may get per ``gap_seconds``.
+
+    Claimed before the send and never refunded, so a failed delivery costs the push rather
+    than risking a second one.
+    """
+    return bool(redis_db.r.set(_account_key(uid), '1', nx=True, ex=gap_seconds))
+
+
+def account_claimed(uid: str) -> bool:
+    """Read-only twin of ``claim_account``."""
+    return bool(redis_db.r.exists(_account_key(uid)))
+
+
+def reserve_daily_slot(day: str, cap: int) -> bool:
+    """Atomically take one of the ``cap`` pushes of UTC day ``day`` (YYYY-MM-DD). Never refunded."""
+    key = _day_key(day)
+    pipe = redis_db.r.pipeline()
+    pipe.incr(key)
+    pipe.expire(key, _DAY_COUNT_TTL_SECONDS)
+    return int(pipe.execute()[0]) <= cap
+
+
+def daily_count(day: str) -> int:
+    """How many of the day's pushes are taken. Read-only."""
+    return int(redis_db.r.get(_day_key(day)) or 0)

@@ -21,17 +21,21 @@ from google.api_core.exceptions import Aborted
 
 from database import _client as firestore_client
 from database import firestore_transaction_retry
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
 from database.outbox_firestore import ENRICHMENT_OUTBOX
 from database.summary_processing import EmptyFailureOutcome
 import database.summary_processing as summary_processing
-from routers import enrichment as route
+from routers import conversation_finalization, enrichment as route
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.test_conversation_smart_merge import UID as MERGE_UID, world  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: F401
+from utils.batch_pipeline import enrichment as batch_enrichment
 from utils.enrichment import callback  # noqa: F401 (heavy import at collection time, not in a test call)
 from utils.enrichment.admission import TRANSCRIPT_DECODE_FAILURES
 from utils.enrichment import consumer as consumer_module
 from utils.enrichment import custody
 from utils.enrichment import outbox as reprocess
+from utils.metrics_smart_merge import CONVERSATION_SMART_MERGE_REFRESH_TOTAL
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from utils.workers.consumer import run_push
 
@@ -63,6 +67,8 @@ def client(rows, monkeypatch):
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[route.verify_enrichment_task] = lambda: 0
+    app.include_router(conversation_finalization.router)
+    app.dependency_overrides[conversation_finalization.verify_listen_finalization_cloud_tasks_oidc] = lambda: 0
     return TestClient(app)
 
 
@@ -86,6 +92,101 @@ def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monke
     assert response.status_code == 409
     assert response.json() == {'status': 'retry', 'reason': 'callback_pending'}
     assert rows[0][KEY]['lease_until'] == 0 and rows[0][KEY]['task_token'] == token  # the queue retry reclaims
+
+
+@pytest.mark.parametrize(
+    'endpoint, kind, deferred_body, stale_body, processed_body',
+    [
+        (
+            '/v2/enrichment/run',
+            'enrichment',
+            {'status': 'deferred', 'reason': 'not_due'},
+            {'status': 'stale', 'reason': 'stale_token'},
+            {'status': 'done', 'reason': 'processed'},
+        ),
+        (
+            '/v1/conversation-finalization-jobs/run',
+            'sync_reprocess',
+            {'status': 'deferred'},
+            {'status': 'stale'},
+            {'status': 'processed'},
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    'fence_error', [DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable]
+)
+def test_survivor_vector_replays_after_the_write_fence_clears(
+    rows,
+    client,
+    world,
+    monkeypatch,
+    endpoint,
+    kind,
+    deferred_body,
+    stale_body,
+    processed_body,
+    fence_error,  # noqa: F811
+):
+    survivor = world.add(
+        'survivor',
+        0,
+        10,
+        smart_merge={'role': 'survivor', 'revision': 1, 'refreshed_revision': 0},
+        sync_content_revision=1,
+    )
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_args: True)
+    monkeypatch.setattr(batch_enrichment, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true')
+    now = 7200.0
+    monkeypatch.setattr(time, 'time', lambda: now)
+    reprocess.mark(MERGE_UID, survivor['id'], 'en', now=0, sync_hold=True)
+    key = reprocess.key(MERGE_UID, survivor['id'])
+    token = rows[0][key]['task_token']
+    payload = {'kind': kind, 'key': key, 'task_token': token}
+    world.vector_error = fence_error('synthetic write fence')
+    deferred = CONVERSATION_SMART_MERGE_REFRESH_TOTAL.labels(outcome='deferred')
+    failed = CONVERSATION_SMART_MERGE_REFRESH_TOTAL.labels(outcome='failed')
+    deferred_before, failed_before = deferred._value.get(), failed._value.get()
+
+    response = client.post(endpoint, json=payload)
+
+    assert response.status_code == 200
+    assert response.json() == deferred_body
+    pending = rows[0][key]
+    assert pending['lease_until'] == 0 and pending['owner'] is None
+    assert pending['deferred_reason'] == 'survivor_vector_fenced'
+    assert pending['task_due_at'] == now + reprocess.LIVE_DEFER_SECONDS
+    assert pending['task_token'] != token and rows[1][-1]['task_token'] == pending['task_token']
+    assert deferred._value.get() == deferred_before + 1
+    assert failed._value.get() == failed_before
+    state = world.raw(survivor['id'])['smart_merge']
+    assert state['processed_revision'] == 1 and state['refreshed_revision'] == 0
+    assert 'refresh_lease' not in state
+    assert world.vectors == []
+
+    world.vector_error = None
+    now = pending['task_due_at']
+    pending_snapshot = deepcopy(pending)
+    wake_count = len(rows[1])
+
+    # The original delivery can arrive even after its replacement is due.
+    redelivery = client.post(endpoint, json=payload)
+
+    assert redelivery.status_code == 200
+    assert redelivery.json() == stale_body
+    assert rows[0][key] == pending_snapshot
+    assert len(rows[1]) == wake_count
+    assert world.vectors == []
+
+    response = client.post(endpoint, json={**payload, 'task_token': pending['task_token']})
+
+    assert response.status_code == 200
+    assert response.json() == processed_body
+    assert world.vectors == [survivor['id']]
+    assert [cid for cid, _ in world.processed] == [survivor['id']]
+    assert world.raw(survivor['id'])['smart_merge']['refreshed_revision'] == 1
 
 
 @pytest.fixture
@@ -112,7 +213,16 @@ def wrong_key_conversation(monkeypatch):
     return store, path, conversation
 
 
-def test_wrong_key_transcript_keeps_ciphertext_and_retries(rows, client, monkeypatch, wrong_key_conversation):
+def test_wrong_key_transcript_parks_in_one_delivery_with_ciphertext_kept(
+    rows, client, monkeypatch, wrong_key_conversation
+):
+    """SCA-4178: an undecodable stored transcript is permanent, not a pending callback.
+
+    One delivery reaches a counted terminal park: the row keeps its reason without being
+    retired or re-woken, the ciphertext is byte-for-byte intact, no provider step runs, and
+    a redelivery does no work. The old shape answered 409 ``callback_pending``, which the
+    queue retried 868 times into the 72 h age gate (13,890 Firestore operations).
+    """
     store, path, conversation = wrong_key_conversation
     ciphertext = conversation['transcript_segments']
     assert isinstance(ciphertext, str) and ciphertext
@@ -124,19 +234,67 @@ def test_wrong_key_transcript_keeps_ciphertext_and_retries(rows, client, monkeyp
     monkeypatch.setattr(callback.lifecycle_service, 'rule_discard_outcome', discard)
     monkeypatch.setattr(callback, 'occasion_relevance_enabled', lambda: False)
     decode_failures_before = TRANSCRIPT_DECODE_FAILURES._value.get()
+    state_rows, tasks = rows
+    wakes_before = len(tasks)
 
-    token = rows[0][KEY]['task_token']
-    response = client.post('/v2/enrichment/run', json={'kind': 'enrichment', 'key': KEY, 'task_token': token})
+    token = state_rows[KEY]['task_token']
+    payload = {'kind': 'enrichment', 'key': KEY, 'task_token': token}
+    response = client.post('/v2/enrichment/run', json=payload)
 
-    assert response.status_code == 409
-    assert response.json() == {'status': 'retry', 'reason': 'callback_pending'}
-    assert rows[0][KEY]['lease_until'] == 0 and rows[0][KEY]['task_token'] == token
+    assert response.status_code == 200
+    assert response.json() == {'status': 'discarded', 'reason': 'transcript_unreadable'}
+    row = state_rows[KEY]
+    assert row['dormant'] and row['due_at'] is None and row['task_due_at'] is None
+    assert row['lease_until'] == 0 and row['owner'] is None
+    assert row['held_reason'] == 'transcript_unreadable' and row['held_at'] is not None
+    assert row['uid'] == 'u' and row['conversation_id'] == 'c'  # kept findable for a later revision
+    assert len(tasks) == wakes_before  # terminal: no successor wake
     assert store.rows[path]['transcript_segments'].encode('utf-8') == ciphertext.encode('utf-8')
     assert store.rows[path] == conversation
     assert TRANSCRIPT_DECODE_FAILURES._value.get() == decode_failures_before + 1
     process.assert_not_called()
     claim_summary.assert_not_called()
     discard.assert_not_called()
+
+    # A Cloud Tasks redelivery of the parked row is consumed as stale without another attempt.
+    redelivery = client.post('/v2/enrichment/run', json=payload)
+    assert redelivery.status_code == 200
+    assert redelivery.json()['status'] == 'stale'
+    assert TRANSCRIPT_DECODE_FAILURES._value.get() == decode_failures_before + 1
+    assert state_rows[KEY]['held_reason'] == 'transcript_unreadable'
+    assert store.rows[path] == conversation
+
+
+def test_wrong_key_transcript_parks_the_legacy_handler_row_too(rows, wrong_key_conversation):
+    """The batch/finalization binding parks the same row on its first delivery."""
+    store, path, conversation = wrong_key_conversation
+    ciphertext = conversation['transcript_segments']
+    state_rows, tasks = rows
+    token = state_rows[KEY]['task_token']
+
+    assert reprocess.run(KEY, token, callback.enrich_conversation, now=10_000.0) == 'held'
+    row = state_rows[KEY]
+    assert row['dormant'] and row['due_at'] is None and row['lease_until'] == 0 and row['owner'] is None
+    assert row['held_reason'] == 'transcript_unreadable'
+    assert len(tasks) == 1  # no successor wake
+    assert store.rows[path]['transcript_segments'].encode('utf-8') == ciphertext.encode('utf-8')
+    assert store.rows[path] == conversation
+    assert reprocess.run(KEY, token, callback.enrich_conversation, now=10_001.0) == 'stale'
+    assert len(tasks) == 1
+
+
+def test_a_new_content_revision_reopens_the_unreadable_park(rows, client, wrong_key_conversation):
+    """The guard still never discards: new bytes get their own classification."""
+    state_rows, tasks = rows
+    token = state_rows[KEY]['task_token']
+    client.post('/v2/enrichment/run', json={'kind': 'enrichment', 'key': KEY, 'task_token': token})
+    assert state_rows[KEY]['dormant'] and state_rows[KEY]['held_reason'] == 'transcript_unreadable'
+
+    reprocess.mark('u', 'c', 'en', now=10_500.0)
+    row = state_rows[KEY]
+    assert not row['dormant'] and row.get('held_reason') is None and row.get('held_at') is None
+    assert row['due_at'] is not None
+    assert tasks[-1]['task_token'] == row['task_token']
 
 
 @pytest.mark.parametrize('reuse_snapshot', ['true', 'false'])
@@ -1339,6 +1497,14 @@ def test_maintenance_sweeps_the_outbox_and_admits_summary_debt(rows, monkeypatch
         'summary_debt_admitted': 3,
         'summary_debt_near_expiry_admitted': near_expiry or 0,
         'summary_debt_errors': 0,
+        'first_week_scanned': 0,
+        'first_week_closed': 0,
+        'first_week_errors': 0,
+        'first_week_lease_busy': 0,
+        'first_week_forced': 0,
+        'first_week_force_skipped': 0,
+        'first_week_force_errors': 0,
+        'first_week_force_disabled': 0,
     }
 
 
@@ -1352,6 +1518,87 @@ def test_maintenance_counts_a_summary_debt_failure_without_5xx(rows, client, mon
     response = client.post('/v2/enrichment/sweep')
     assert response.status_code == 200
     assert response.json()['counts']['summary_debt_errors'] == 1
+
+
+def _first_week_mocks(monkeypatch, *, enabled):
+    from config import summary_guarantee
+    from database.outbox import SweepCounts
+    from services import first_week_forced_close, first_week_summary_closeout, summary_debt_repair
+
+    monkeypatch.setattr(ENRICHMENT_OUTBOX, 'sweep', lambda *, now, limit=100: SweepCounts(0, 0, 0, 0))
+    _provider_sweep(monkeypatch, lambda *, now, limit=100: SweepCounts(0, 0, 0, 0))
+    monkeypatch.setattr(
+        summary_debt_repair,
+        'tick',
+        lambda *, now: {'scanned': 0, 'admitted': 0, 'near_expiry_admitted': 0, 'errors': 0, 'expired_seen': 0},
+    )
+    monkeypatch.setattr(summary_guarantee, 'first_week_enabled', lambda: enabled)
+    closeout = Mock(return_value={'scanned': 3, 'closed': 2, 'errors': 0, 'lease_busy': 0})
+    forced = Mock(return_value={'examined': 1, 'forced': 1, 'skipped': 0, 'errors': 0, 'disabled': 0})
+    monkeypatch.setattr(first_week_summary_closeout, 'tick', closeout)
+    monkeypatch.setattr(first_week_forced_close, 'tick', forced)
+    return closeout, forced
+
+
+def test_maintenance_runs_the_first_week_phases_behind_their_flag(rows, monkeypatch):
+    """SCA-6268: the enrichment-maintenance pass carries the close-out and forced close."""
+    closeout, forced = _first_week_mocks(monkeypatch, enabled=True)
+
+    counts = route.maintain(1000.0)
+
+    closeout.assert_called_once_with(now=1000.0)
+    forced.assert_called_once_with(now=1000.0)
+    assert counts['first_week_scanned'] == 3
+    assert counts['first_week_closed'] == 2
+    assert counts['first_week_errors'] == 0
+    assert counts['first_week_forced'] == 1
+    assert counts['first_week_force_disabled'] == 0
+
+
+def test_first_week_closeout_failure_is_counted_and_does_not_block_forced_close(rows, client, monkeypatch):
+    closeout, forced = _first_week_mocks(monkeypatch, enabled=True)
+    closeout.side_effect = RuntimeError('synthetic')
+
+    response = client.post('/v2/enrichment/sweep')
+
+    assert response.status_code == 200
+    counts = response.json()['counts']
+    assert counts['first_week_errors'] == 1
+    assert counts['first_week_forced'] == 1
+    forced.assert_called_once()
+
+
+def test_maintenance_first_week_phase_is_inert_and_logged_when_the_flag_is_off(rows, monkeypatch, caplog):
+    closeout, forced = _first_week_mocks(monkeypatch, enabled=False)
+
+    with caplog.at_level(logging.INFO, logger=route.logger.name):
+        counts = route.maintain(1000.0)
+
+    closeout.assert_not_called()
+    forced.assert_not_called()
+    for key in (
+        'first_week_scanned',
+        'first_week_closed',
+        'first_week_errors',
+        'first_week_lease_busy',
+        'first_week_forced',
+        'first_week_force_skipped',
+        'first_week_force_errors',
+        'first_week_force_disabled',
+    ):
+        assert counts[key] == 0
+    assert any('phase=first_week_closeout enabled=0' in record.getMessage() for record in caplog.records)
+
+
+def test_the_sequencer_sweep_no_longer_owns_the_first_week_phases():
+    """One scheduled owner: a future merge must not quietly re-add the dead trigger."""
+    from pathlib import Path
+
+    import routers
+
+    source = (Path(routers.__file__).parent / 'sync.py').read_text()
+    assert 'first_week_summary_closeout' not in source
+    assert 'first_week_forced_close' not in source
 
 
 def test_maintenance_isolates_a_provider_stt_sweep_failure(rows, monkeypatch):

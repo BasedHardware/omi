@@ -1,5 +1,7 @@
 # Pre-registration: mobile first-run onboarding A/B/C (`onboarding-variant`)
 
+**Archived.** Pocket is the mobile first-run flow after sign-in and consent. The other app routes and the Reid deploy workflow were removed. This change leaves the hosted prototype and remote PostHog flag in place. The design below is historical.
+
 **Question.** Which first-run onboarding gets more new mobile readers to finish onboarding and to
 pay: today's steps, a device-first onboarding, or one that ends in a first real conversation?
 
@@ -35,4 +37,4 @@ falls back to the shipped steps without a release.
 
 **Owner.** nik. Created 2026-10-14. Review by 2026-11-13.
 
-**Outcome (2026-11-17).** Retired as stale, by David's ruling. The `pocket` arm served 100% in PostHog and has been fixed in code since commit 8999d3730d9 (#24485, merged 2026-11-04), so it is the shipped flow and is recorded as graduated. The other arms and the exposure tracking are deleted in a follow-up.
+**Outcome (2026-11-17).** Retired as stale, by David's ruling. The `pocket` arm served 100% in PostHog and has been fixed in code since commit 8999d3730d9 (#24485, merged 2026-11-04), so it is the shipped flow and is recorded as graduated. The mobile app no longer dispatches the other arms or emits the experiment exposure event.

@@ -28,7 +28,7 @@ from utils.llm.gateway_error_contract import conversation_processing_http_except
 from utils.other.raise_site import raise_site_of
 from utils.other import request_deadline
 from utils.other.from_segments_timing import FromSegmentsTiming
-from utils.other.request_deadline import RequestDeadlineExceeded
+from utils.other.request_deadline import FromSegmentsEnrichmentSaturated, RequestDeadlineExceeded
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 from utils.conversations.processing_steps import AsyncStep
 from utils.conversations import process_conversation as conversation_pipeline
@@ -726,7 +726,16 @@ def test_client_session_id_stale_claim_is_deleted_and_reprocessed(monkeypatch):
         pytest.param({'legacy': 'unparseable'}, id='incompatible-display-projection'),
     ],
 )
-def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, stored_projection):
+@pytest.mark.parametrize(
+    ('first_failure', 'expected_raise_site'),
+    [
+        ('budget', 'request_budget_exhausted'),
+        ('enrichment_saturation', 'from_segments_enrichment_saturated'),
+    ],
+)
+def test_retryable_cut_keeps_claim_and_next_upload_resumes_same_row(
+    monkeypatch, stored_projection, first_failure, expected_raise_site
+):
     row = {}
     process_kwargs = []
     persisted_payloads = []
@@ -760,7 +769,9 @@ def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, st
     def process(_uid, _language, conversation, **kwargs):
         process_kwargs.append(kwargs)
         if processor.call_count == 1:
-            raise conversation_processing_http_exception(RequestDeadlineExceeded('budget spent'))
+            if first_failure == 'budget':
+                raise conversation_processing_http_exception(RequestDeadlineExceeded('budget spent'))
+            raise FromSegmentsEnrichmentSaturated('pool full')
         assert conversation.id == row['id']
         assert conversation.transcript_segments[0].text == 'hello world'
         assert conversation.client_processing is None
@@ -793,7 +804,7 @@ def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, st
         developer._create_conversation_from_segments('uid1', initial_request)
     assert cut.value.status_code == 503
     assert cut.value.headers == {'Retry-After': '2'}
-    assert raise_site_of(cut.value) == 'request_budget_exhausted'
+    assert raise_site_of(cut.value) == expected_raise_site
     assert row['status'] == ConversationStatus.in_progress
     event.assert_not_called()
     if stored_projection.get('schema_version') == 1:
@@ -851,8 +862,17 @@ def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, st
     event.assert_called_once_with('conversation_created', client_kind='ios', app_build='12574', uid='uid1')
 
 
-@pytest.mark.parametrize('mode', ['off', 'serve'])
-async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monkeypatch, segment_api_app, caplog, mode):
+@pytest.mark.parametrize(
+    ('mode', 'platform', 'source', 'client_kind'),
+    [
+        ('off', 'ios', 'phone', 'mobile_ios'),
+        ('serve', 'ios', 'phone', 'mobile_ios'),
+        ('serve', 'macos', 'desktop', 'desktop_macos'),
+    ],
+)
+async def test_notes_continue_after_http_deadline_and_same_row_replays(
+    monkeypatch, segment_api_app, caplog, mode, platform, source, client_kind
+):
     row = {}
     entered_notes = Event()
     release_notes = Event()
@@ -915,9 +935,9 @@ async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monke
         finished.set()
 
     monkeypatch.setattr(developer, 'record_product_event', record_event)
-    body = _request(source='phone', client_session_id='ondevice-test').model_dump(mode='json')
+    body = _request(source=source, client_session_id='ondevice-test').model_dump(mode='json')
     path = '/v1/conversations/from-segments'
-    headers = {'X-App-Platform': 'ios', 'X-App-Build': '12574'}
+    headers = {'X-App-Platform': platform, 'X-App-Build': '12574'}
 
     start_background_task = developer.start_background_task
 
@@ -954,7 +974,7 @@ async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monke
     assert row['status'] == ConversationStatus.completed
     claim.assert_called_once()
     processor.assert_called_once()
-    event.assert_called_once_with('conversation_created', client_kind='mobile_ios', app_build='12574', uid='uid1')
+    event.assert_called_once_with('conversation_created', client_kind=client_kind, app_build='12574', uid='uid1')
     rollback.assert_not_called()
     delete.assert_not_called()
     assert [
@@ -997,7 +1017,7 @@ async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monke
         'worker_finished_ms',
     }
     assert all(entry.keys() <= allowed_fields for entry in timing_entries)
-    assert all(entry['client_kind'] == 'mobile_ios' and entry['keyed'] is True for entry in timing_entries)
+    assert all(entry['client_kind'] == client_kind and entry['keyed'] is True for entry in timing_entries)
 
 
 def test_timing_emits_closed_label_and_one_http_entry_when_worker_finishes_first(caplog):
@@ -1252,7 +1272,8 @@ def test_ios_retryable_cut_retains_claim_and_fast_retry_returns_completed(
         for record in caplog.records
         if getattr(record, 'event', None) == 'from_segments_503'
     ]
-    assert attributions == [(raise_site, 'timeout')]
+    failure_class = 'request_budget_exhausted' if failure == 'admission_budget' else 'timeout'
+    assert attributions == [(raise_site, failure_class)]
     assert not any('synthetic' in record.getMessage() or record.exc_info for record in caplog.records)
 
     replay = _request(

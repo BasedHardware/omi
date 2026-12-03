@@ -1,4 +1,4 @@
-"""Server request clocks and closed upload metadata; no client-supplied clock or storage IO."""
+"""Server request clocks and bounded upload metadata without storage IO."""
 
 from contextvars import ContextVar
 import math
@@ -7,6 +7,7 @@ started_at: ContextVar[float | None] = ContextVar('omi_request_started_at', defa
 
 CLASSES = frozenset({'paid', 'trial', 'free', 'unknown'})
 HOLD_STATES = frozenset({'none', 'bg300', 'fg_preview300', 'fg60', 'unknown'})
+MAX_UPLOAD_AGE_MS = 86_400_000
 
 
 def bounded_class(value):
@@ -19,6 +20,21 @@ def bounded_hold_state(value):
 
 def recovered_label(value):
     return 'true' if value is True else 'false'
+
+
+def bounded_app_platform(value):
+    return 'ios' if value == 'ios' else 'unknown'
+
+
+def parse_upload_age_ms(value):
+    if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
+        return None
+    # Bound conversion even for clients that send extra leading zeroes.
+    digits = value.lstrip('0')
+    if len(digits) > 8:
+        return None
+    age = int(digits or '0')
+    return age if age <= MAX_UPLOAD_AGE_MS else None
 
 
 def clock_fields(arrived_at, entitlement):
@@ -34,4 +50,13 @@ def context_fields(context):
         fields['upload_hold_state'] = bounded_hold_state(context['upload_hold_state'])
     if context.get('upload_recovered') is True:
         fields['upload_recovered'] = True
+    if bounded_app_platform(context.get('upload_app_platform')) == 'ios':
+        fields['upload_app_platform'] = 'ios'
+        age = context.get('upload_wal_seal_age_ms')
+        if (
+            type(age) is int
+            and 0 <= age <= MAX_UPLOAD_AGE_MS
+            and fields.get('upload_hold_state', 'unknown') != 'unknown'
+        ):
+            fields['upload_wal_seal_age_ms'] = age
     return fields

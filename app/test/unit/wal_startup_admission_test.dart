@@ -225,6 +225,10 @@ void main() {
     });
     sync.start();
     await sync.walReady.timeout(const Duration(seconds: 2));
+    // Expiry runs after the ready gate so a large ledger never holds startup.
+    for (var i = 0; i < 200 && saves < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     expect(saves, 2, reason: 'inconsistent-state repair and expiry must both finish');
     expect(timers, hasLength(3), reason: 'repeated start must not duplicate capture timers');
     await sync.stop();

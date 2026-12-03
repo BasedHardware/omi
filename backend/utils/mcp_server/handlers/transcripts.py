@@ -21,7 +21,7 @@ from utils.mcp_memories import parse_mcp_int
 from utils.mcp_server import search_views
 from utils.mcp_server.constants import MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
 from utils.mcp_server.errors import ToolExecutionError
-from utils.mcp_server.handlers.conversations import fetch_conversation_for_detail
+from utils.mcp_server.handlers.conversations import fetch_conversation_for_detail, require_available_transcript
 from utils.mcp_server.helpers import public_transcript_timing
 from utils.mcp_server.payloads import tool_response_serialized_chars
 from utils.memory.product_authorization import ProductAuthorizationContext
@@ -73,6 +73,7 @@ def search_transcripts(
             )
         if row.get('is_locked', False):
             raise ToolExecutionError('A paid plan is required to access this conversation.', code=-32002)
+        require_available_transcript(row)
         entries: List[tuple] = [(row, None)]
         exhausted, unreadable = True, 0
     else:

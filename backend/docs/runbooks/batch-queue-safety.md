@@ -73,8 +73,9 @@ live alert UID, page tier, receiver and absence of the agent mute interval.
 Do not test notification delivery by notifying users.
 
 Rollback: restore the prior worker image and guard chart and restore the Grafana
-rule backup through the documented importer. Preserve the approved worker HPA
-min 6 / max 16 and baseline 6 (David, 2026-11-20, superseding D4); see
+rule backup through the documented importer. Preserve the worker HPA
+min 12 and baseline 12 (2026-12-01, superseding 6 of 2026-11-20) and the HPA maximum in force
+(target 24, applied only once the pool's total maximum is 24; 12 until then, never above the pool maximum); see
 `batch-vendor-routing-capacity.md` for the node minimum and roll strategy.
 D4's conditional restore ("baseline/min 6 and max 12 if GPU queue depth or
 ready_units climbs back past 50k") is retired: the current bounds already meet

@@ -15,6 +15,7 @@ Layout:
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
@@ -67,8 +68,7 @@ def flags_client() -> Any | None:
 
 def read_version(client: Any) -> int:
     snap = client.collection(META_COLLECTION).document(META_DOC).get(timeout=READ_TIMEOUT_SECONDS)
-    data = snap.to_dict() if snap.exists else None
-    return int((data or {}).get('version') or 0)
+    return _snapshot_version(snap)
 
 
 def read_all(client: Any) -> tuple[int, dict[str, dict[str, Any]]]:
@@ -132,6 +132,69 @@ def _rule_identity(rule: dict[str, Any] | None) -> tuple[bool, Any]:
     return (True, ('version', version) if version is not None else ('rule', rule))
 
 
+@dataclass(frozen=True)
+class RuleWritePlan:
+    before: dict[str, Any] | None
+    previous_version: int
+    writes: tuple[tuple[Any, dict[str, Any] | None], ...]
+
+    @property
+    def version(self) -> int:
+        return self.previous_version + 1
+
+
+def _snapshot_version(snapshot: Any) -> int:
+    data = snapshot.to_dict() if snapshot.exists else None
+    return int((data or {}).get('version') or 0)
+
+
+def plan_rule_write(
+    client: Any,
+    key: str,
+    rule: dict[str, Any] | None,
+    *,
+    actor: str,
+    reason: str,
+    expected: dict[str, Any] | None,
+    transaction: Any = None,
+) -> RuleWritePlan:
+    """Read the current state and build the writes without queuing them."""
+    meta_ref = client.collection(META_COLLECTION).document(META_DOC)
+    flag_ref = client.collection(FLAGS_COLLECTION).document(key)
+    audit_ref = client.collection(AUDIT_COLLECTION).document()
+    if transaction is None:
+        meta = meta_ref.get(timeout=READ_TIMEOUT_SECONDS)
+        current = flag_ref.get(timeout=READ_TIMEOUT_SECONDS)
+    else:
+        meta = meta_ref.get(transaction=transaction)
+        current = flag_ref.get(transaction=transaction)
+    previous_version = _snapshot_version(meta)
+    # Every flag write bumps the global version atomically. Without a
+    # transaction, bracket the flag read to verify a consistent snapshot.
+    if transaction is None and previous_version != read_version(client):
+        raise StaleRuleError(key)
+    before = current.to_dict() if current.exists else None
+    if expected is not _UNCHECKED and _rule_identity(before) != _rule_identity(expected):
+        raise StaleRuleError(key)
+    version = previous_version + 1
+    now = datetime.now(timezone.utc)
+    after = None if rule is None else {**rule, 'key': key, 'version': version, 'updated_at': now, 'updated_by': actor}
+    audit = {
+        'key': key,
+        'version': version,
+        'actor': actor,
+        'reason': reason,
+        'at': now,
+        'before': before,
+        'after': after,
+    }
+    return RuleWritePlan(
+        before,
+        previous_version,
+        ((flag_ref, after), (meta_ref, {'version': version, 'updated_at': now}), (audit_ref, audit)),
+    )
+
+
 def write_rule(
     client: Any,
     key: str,
@@ -149,39 +212,17 @@ def write_rule(
     """
     if rule is not None:
         parse_platforms(rule.get('platforms', ()))
-    meta_ref = client.collection(META_COLLECTION).document(META_DOC)
-    flag_ref = client.collection(FLAGS_COLLECTION).document(key)
-    audit_ref = client.collection(AUDIT_COLLECTION).document()
 
     @firestore.transactional
     def apply(transaction: Any) -> int:
-        meta = meta_ref.get(transaction=transaction)
-        current = flag_ref.get(transaction=transaction)
-        version = int(((meta.to_dict() if meta.exists else None) or {}).get('version') or 0) + 1
-        before = current.to_dict() if current.exists else None
-        if expected is not _UNCHECKED and _rule_identity(before) != _rule_identity(expected):
-            raise StaleRuleError(key)
-        now = datetime.now(timezone.utc)
-        after = (
-            None if rule is None else {**rule, 'key': key, 'version': version, 'updated_at': now, 'updated_by': actor}
+        plan = plan_rule_write(
+            client, key, rule, actor=actor, reason=reason, expected=expected, transaction=transaction
         )
-        if after is None:
-            transaction.delete(flag_ref)
-        else:
-            transaction.set(flag_ref, after)
-        transaction.set(meta_ref, {'version': version, 'updated_at': now})
-        transaction.set(
-            audit_ref,
-            {
-                'key': key,
-                'version': version,
-                'actor': actor,
-                'reason': reason,
-                'at': now,
-                'before': before,
-                'after': after,
-            },
-        )
-        return version
+        for ref, fields in plan.writes:
+            if fields is None:
+                transaction.delete(ref)
+            else:
+                transaction.set(ref, fields)
+        return plan.version
 
     return apply(client.transaction())

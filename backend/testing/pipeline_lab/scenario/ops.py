@@ -29,10 +29,12 @@ Stand-ins (each is listed in the README's gap table with its follow-up):
   the lines are the scenario's speech, or for an ``audio_file`` recording the cassette words the batch lane
   turned into segments (``scenario/audio.py``);
 - ``STAND_IN_PROJECTION``: the canonical batch transcript lands through the live transcript writer and then
-  stamps ``record_projection_revision``; the projection transaction (replace_record, its own manual-end
+  stamps ``record_projection_revision`` and, as the sibling completion does, the seal whose units all landed
+  (``capture_end.UNITS_LANDED_FIELD``); the projection transaction (replace_record, its own manual-end
   promotion ``_v3_finish_update``, receipts) is not run;
-- ``STAND_IN_SYNC``: a device-sync fragment is written as a completed recording with its transcript and woken
-  as the projection would; ``/v2/sync-local-files`` intake and its batch job are not run.
+- ``STAND_IN_SYNC``: a device-sync fragment is written as a completed recording with its transcript and the content
+  revision sync intake stamps, and woken as the projection would; ``/v2/sync-local-files`` intake and its batch
+  job are not run.
 
 The fast-finish privacy check (``store.run(check_privacy)``) is part of ``STAND_IN_ADMISSION``: it reads the
 account's sync setting through the product reader ``users.get_user_private_cloud_sync_enabled`` and refuses
@@ -51,6 +53,9 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import ExitStack
+import hashlib
+import json
+import os
 from typing import Any, Callable, Optional
 from unittest.mock import patch
 
@@ -71,6 +76,7 @@ STAND_IN_CAPTURE_CLOSE = 'capture_close'
 STAND_IN_ADMISSION = 'record_admission'
 STAND_IN_PROJECTION = 'batch_projection'
 STAND_IN_SYNC = 'sync_intake'
+STAND_IN_MEMORY_FAULT = 'memory_fault'
 PROJECTION_REVISION = 1
 LAB_AUDIO_BUCKET = 'scenario-lab-audio'  # the admission stand-in's reference: read as silence, never from storage
 
@@ -98,8 +104,25 @@ class LabBatchStore:
         return fn(_LabPrivacy())
 
 
+def appended_transcript(scenario: Scenario, rec: Recording) -> tuple[list[dict[str, Any]], float]:
+    """The recording's stored segments and audio end (scenario seconds) once the sync file ``rec`` has landed on it:
+    the fragment that made the recording and every file appended since stay, and its end never moves back."""
+    made, *appended = scenario.landed_on(rec)
+    origin = made.audio[0]
+    segments = segment_dicts(made, origin)
+    for later in appended:
+        segments += [
+            {**segment, 'id': f'{made.doc_id}-{later.label.lower()}-{index}'}
+            for index, segment in enumerate(segment_dicts(later, origin))
+        ]
+    return segments, max(fragment.audio[1] for fragment in (made, *appended))
+
+
 def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
-    """The recording's scripted lines as stored segments, seconds from ``origin`` (scenario seconds)."""
+    """The recording's scripted lines as stored segments, seconds from ``origin`` (scenario seconds).
+
+    A device-sync fragment's lines carry a ``sync:`` speaker scope, as the sync pipeline stamps every segment
+    it writes (``utils/sync/pipeline.py``: ``sync:<file timestamp>`` or ``sync:<segment id>``)."""
     from models.transcript_segment import TranscriptSegment
 
     out = []
@@ -116,9 +139,48 @@ def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
             is_user=line.is_user,
             start=round(line.start - origin, 3),
             end=round(line.end - origin, 3),
+            speaker_id_scope=f'sync:{rec.doc_id}' if rec.lane == 'sync' else None,
         )
         out.append(segment.model_dump())
     return out
+
+
+# Fields that differ between two runs of the same story without the conversation being different: ids minted at
+# random and wall-clock stamps.
+_VOLATILE_INPUT_KEYS = frozenset({'id', 'updated_at', 'update_time'})
+# The summary pass's own state. Inside the pass the extraction runs before the settle writes these; as its own
+# task it reads the row after it. The extraction reads none of them.
+_PASS_STATE_KEYS = frozenset({'summary_covers_through', 'summary_retryable', 'tile_state', 'v3_process_pending'})
+
+
+def _stable(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _stable(v) for k, v in sorted(value.items()) if k not in _VOLATILE_INPUT_KEYS}
+    if isinstance(value, (list, tuple)):
+        return [_stable(v) for v in value]
+    return value
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def memory_input_digests(conversation: Any) -> dict[str, str]:
+    """Digests of what one memory extraction was given, so the same story can be shown to extract from the same
+    input whichever task runs the extraction: ``segments`` (each transcript line's text, times and speaker
+    attribution), ``fields`` (every other field of the conversation) and ``participants``.
+
+    Left out of all three: random ids and wall-clock stamps. Left out of ``fields``: the summary pass's own
+    state (``_PASS_STATE_KEYS``) and ``structured.participants``, which gets its own digest because the stored
+    row's list differs from the one the pass holds in memory (measured 2026-11-30 on every committed scenario);
+    the extraction reads neither.
+    """
+    data = _stable(conversation.model_dump(mode='json'))
+    segments = data.pop('transcript_segments', None)
+    structured = data.get('structured')
+    participants = structured.pop('participants', None) if isinstance(structured, dict) else None
+    fields = {key: value for key, value in data.items() if key not in _PASS_STATE_KEYS}
+    return {'segments': _digest(segments), 'fields': _digest(fields), 'participants': _digest(participants)}
 
 
 class ScenarioOps(ProductV3Ops):
@@ -138,19 +200,54 @@ class ScenarioOps(ProductV3Ops):
         self.stand_ins: dict[str, int] = {}
         self.stand_in_sources: dict[str, dict[str, int]] = {}  # stand-in -> words source -> count
         self.stt_sources: dict[str, str] = {}  # label -> cassette source, for audio_file recordings
+        self.stt_routes: dict[str, dict[str, Any]] = {}  # label -> what STT routing decided, when routing is on
         self.finish_taps: list[dict[str, Any]] = []  # one row per Finish tap (checks.finish_tap_row)
+        self.end_at: Any = None  # the instant of the scenario's ``end`` once stored (``@end`` checks)
         self.transcribe_calls = 0  # fast-finish STT provider calls (budget vendor_calls.stt)
         self.seeded: set[str] = set()  # handles of ``seed`` history rows: not the run's conversations
         # speakers/scenario.SpeakerScoring: adds a numbers-only ``speakers`` scorecard to each conversation row
         # that holds the truth's recording (a ``speakers`` expect field reads it).
         self.speaker_scoring: Any = None
+        # Every run of the product's memory extraction, by conversation id: the words it read and whether it
+        # ran to its end (``memory_runs`` / ``memory_final`` on conversation rows).
+        self.memory_log: dict[str, list[dict[str, Any]]] = {}
+        self.memory_faults_left = scenario.memory_faults
+        self.tasks: Any = None  # v3/tasks.LoopbackTasks, set by the runner: ``queue`` checks read its counts
 
     # ---- seams installed for the run ----------------------------------------------------------
+
+    def _install_memory_record(self, stack: ExitStack) -> None:
+        """Record each run of the product's memory extraction (inline in the summary pass or as its own task):
+        nothing is replaced, the product function runs unchanged inside the wrapper. The scenario's
+        ``faults.memory_extraction`` makes the first runs raise instead (``STAND_IN_MEMORY_FAULT``)."""
+        from testing.pipeline_lab.stack.patching import replace_everywhere
+        from utils.conversations import process_conversation as processor
+        from utils.conversations.v3.word_floor import text_word_count
+
+        original = processor.extract_memories
+
+        def recorded(uid: str, conversation: Any, *args: Any, **kwargs: Any) -> Any:
+            words = sum(
+                text_word_count(str(getattr(s, 'text', '') or '')) for s in conversation.transcript_segments or []
+            )
+            entry = {'words': words, 'done': False, 'input': memory_input_digests(conversation)}
+            self.memory_log.setdefault(str(conversation.id), []).append(entry)
+            if self.memory_faults_left > 0:
+                self.memory_faults_left -= 1
+                self._stand_in(STAND_IN_MEMORY_FAULT)
+                raise RuntimeError('scenario fault: memory extraction')
+            result = original(uid, conversation, *args, **kwargs)
+            entry['done'] = True
+            return result
+
+        replace_everywhere(stack, original, recorded)
 
     def install(self, stack: ExitStack) -> None:
         from utils.conversations.v3 import fast_finish
         from utils.batch_pipeline import live
         from utils.stt import pre_recorded
+
+        self._install_memory_record(stack)
 
         original_run = fast_finish.run
         original_window = fast_finish.window_pcm
@@ -278,16 +375,16 @@ class ScenarioOps(ProductV3Ops):
     def _stt(self, rec: Recording) -> dict[str, str]:
         return {'stt': self.stt_sources[rec.label]} if rec.label in self.stt_sources else {}
 
-    def _wake(self, uid: str, rec: Recording) -> None:
+    def _wake(self, uid: str, rec: Recording, **projection: Any) -> None:
         from utils.conversations.v3 import triggers
 
-        triggers.committed_sync_assignment(uid, {'recording': True, 'id': rec.doc_id})
+        triggers.committed_sync_assignment(uid, {'recording': True, 'id': rec.doc_id, **projection})
 
     # ---- events ---------------------------------------------------------------------------------
 
     async def arrive(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:  # type: ignore[override]
         handler = getattr(self, '_on_' + event.kind)
-        if event.kind in ('finish', 'checkpoint', 'account'):
+        if event.kind in ('finish', 'end', 'checkpoint', 'account', 'env'):
             return await handler(uid, event)
         rec = self.scenario.recording(event.ref)
         with capture_scope(rec.doc_id, 'scenario_' + event.kind):
@@ -329,6 +426,11 @@ class ScenarioOps(ProductV3Ops):
         if current:
             # Production: finalize_conversation -> client_finalize job -> capture close stores the request.
             label = self.scenario.label_of(str(current.get('id')))
+            if self.scenario.finish and self.scenario.finish.checkpoint:
+                await asyncio.to_thread(
+                    self._ref(uid, self.scenario.recording(label)).update,
+                    {'end_checkpoint_at': self.scenario.at(self.scenario.finish.at)},
+                )
             self.requested.add(label)
             if self.finish_label is None:  # a later tap does not move the Finish target
                 self.finish_label = label
@@ -358,6 +460,39 @@ class ScenarioOps(ProductV3Ops):
             'tap': tap,
         }
 
+    async def _on_end(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
+        """The owner's End as ``POST /v1/conversations`` handles it for a stored cut, in the route's order:
+        store the End with its live words, keep the listening recording's attributes with it, wake the
+        builder. The response and the listening session's own finalization are not played."""
+        from utils.conversations.process_conversation import retrieve_in_progress_conversation
+        from utils.conversations.v3 import end_record, manual_cuts
+
+        end = self.scenario.end
+        assert end is not None
+        at = self.scenario.at(end.at)
+        tail = end.live_tail(self.scenario)
+
+        def run() -> tuple[Any, Any]:
+            cut_id = (
+                manual_cuts.record_end(uid, ended_at=at, now=at)
+                if tail is None
+                else manual_cuts.record_end(uid, ended_at=at, now=at, live_tail=tail)
+            )
+            current = retrieve_in_progress_conversation(uid)
+            end_record.note_recording(uid, cut_id, current, tail)
+            # The product names the wake after the stored End's id, which the database draws at random; a
+            # name from the scenario instant keeps the run's task log the same on every repeat.
+            manual_cuts.wake(uid, cut_id and f'scenario-end-{end.at}', now=at)
+            return cut_id, current
+
+        cut_id, current = await asyncio.to_thread(run)
+        self.end_at = at if cut_id else None
+        return {
+            'outcome': 'stored' if cut_id else 'not_stored',
+            'live_words': end.words,
+            'recording': self.scenario.label_of(str(current.get('id'))) if current else None,
+        }
+
     async def _on_account(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
         from database import users as users_db
 
@@ -367,6 +502,13 @@ class ScenarioOps(ProductV3Ops):
 
         await asyncio.to_thread(turn_off)
         return {'outcome': 'sync_off'}
+
+    async def _on_env(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
+        """A ``switches`` entry: the product's environment changes from this instant (the lab environment
+        restores the process environment when the run ends)."""
+        switch = self.scenario.switches[event.check_index or 0]
+        os.environ.update(switch.env)
+        return {'outcome': 'env', 'names': sorted(switch.env)}
 
     async def _on_admission(self, uid: str, rec: Recording) -> dict[str, Any]:
         from utils.batch_pipeline import live
@@ -402,7 +544,9 @@ class ScenarioOps(ProductV3Ops):
         return detail
 
     async def _on_transcript(self, uid: str, rec: Recording) -> dict[str, Any]:
+        from config.conversations_v3 import SPEECH_LANDED_FIELD
         from database import conversations as conversations_db
+        from utils.sync import capture_end
 
         self._stand_in(STAND_IN_PROJECTION, rec)
         segments = segment_dicts(rec, rec.audio[0])
@@ -413,21 +557,54 @@ class ScenarioOps(ProductV3Ops):
             segments,
             finished_at=self.scenario.at(rec.audio[1]),
         )
+        # One event lands the whole recording: the sibling completion's proof names the seal it covered.
+        landed = {capture_end.UNITS_LANDED_FIELD: self.scenario.at(rec.sealed_at or rec.audio[1]).timestamp()}
         await asyncio.to_thread(
-            self._ref(uid, rec).update, {'record_projection_revision': PROJECTION_REVISION, 'has_content': True}
+            self._ref(uid, rec).update,
+            {'record_projection_revision': PROJECTION_REVISION, 'has_content': True, **landed},
         )
-        await asyncio.to_thread(self._wake, uid, rec)
+        projection = {}
+        if wrote is not False:
+            row = await asyncio.to_thread(self._raw, uid, rec)
+            projection = {
+                'record_projection_revision': PROJECTION_REVISION,
+                SPEECH_LANDED_FIELD: row.get(SPEECH_LANDED_FIELD),
+            }
+        await asyncio.to_thread(self._wake, uid, rec, **projection)
         return {'outcome': 'landed' if wrote is not False else 'refused', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_sync(self, uid: str, rec: Recording) -> dict[str, Any]:
         self._stand_in(STAND_IN_SYNC, rec)
+        if rec.appends_to:
+            return await self._on_sync_append(uid, rec)
         row = self._row(rec, created=rec.audio[1] if rec.arrives_at is None else rec.arrives_at, status='completed')
         recording = await asyncio.to_thread(self._seed, uid, row)
+        # Sync intake stamps the content revision on every recording it assigns (utils/sync/assignment.py).
         await asyncio.to_thread(
-            self._ref(uid, rec).update, {'record_projection_revision': PROJECTION_REVISION, 'has_content': True}
+            self._ref(uid, rec).update,
+            {'record_projection_revision': PROJECTION_REVISION, 'has_content': True, 'sync_content_revision': 1},
         )
         await asyncio.to_thread(self._wake, uid, rec)
         return {'outcome': 'recording' if recording else 'legacy', 'words': rec.words(), **self._stt(rec)}
+
+    async def _on_sync_append(self, uid: str, rec: Recording) -> dict[str, Any]:
+        """A later file of the talk lands on the recording an earlier file made (``appends_to``), as sync intake
+        appends it: the recording's transcript and end grow, its content revision moves, and the builder is woken.
+        The transcript writer refuses a projected recording, so the projection stamp is lifted around the write."""
+        from database import conversations as conversations_db
+        from google.cloud import firestore
+
+        await asyncio.to_thread(self._ref(uid, rec).update, {'record_projection_revision': firestore.DELETE_FIELD})
+        segments, end = appended_transcript(self.scenario, rec)
+        await asyncio.to_thread(
+            conversations_db.update_conversation_segments, uid, rec.doc_id, segments, finished_at=self.scenario.at(end)
+        )
+        await asyncio.to_thread(
+            self._ref(uid, rec).update,
+            {'record_projection_revision': PROJECTION_REVISION, 'sync_content_revision': firestore.Increment(1)},
+        )
+        await asyncio.to_thread(self._wake, uid, rec)
+        return {'outcome': 'appended', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_checkpoint(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
         check = self.scenario.checks[event.check_index or 0]
@@ -448,8 +625,14 @@ class ScenarioOps(ProductV3Ops):
             return self.home.write_home_snapshot(at)
 
     def facts(self) -> dict[str, Any]:
-        """What the non-snapshot checks read (``checks.evaluate``): fast-finish outcomes and Finish taps."""
-        return {'fast_finish': dict(self.fast_finish_outcomes), 'finish_taps': list(self.finish_taps)}
+        """What the non-snapshot checks read (``checks.evaluate``): fast-finish outcomes, STT routes, Finish taps."""
+        return {
+            'fast_finish': dict(self.fast_finish_outcomes),
+            'stt_routes': dict(self.stt_routes),
+            'finish_taps': list(self.finish_taps),
+            'end_at': self.end_at.isoformat() if self.end_at is not None else None,
+            'queues': self.tasks.stats() if self.tasks is not None else {},
+        }
 
     def snapshot(self, uid: str) -> list[dict[str, Any]]:
         """Every v3 conversation now, summarized (labels, words, visibility; no text)."""
@@ -465,8 +648,14 @@ class ScenarioOps(ProductV3Ops):
         for row in derived:
             if str(row.get('id') or '')[:8] in self.seeded:
                 continue
-            words = sum(text_word_count(str(s.get('text') or '')) for s in row.get('transcript_segments') or [])
-            summary = conversation_row(row, self.scenario.label_of, words)
+            segments = [s for s in row.get('transcript_segments') or [] if str(s.get('text') or '').strip()]
+            words = sum(text_word_count(str(s.get('text') or '')) for s in segments)
+            summary = conversation_row(row, self.scenario.label_of, words, lines=len(segments))
+            runs = [run for run in self.memory_log.get(str(row.get('id') or ''), []) if run['done']]
+            summary['memory_runs'] = len(runs)
+            summary['memory_final'] = bool(runs) and runs[-1]['words'] == words
+            # What the last run was given, as digests (never text): see memory_input_digests.
+            summary['memory_input'] = runs[-1]['input'] if runs else None
             if self.speaker_scoring is not None and self.speaker_scoring.label in summary['recordings']:
                 summary['speakers'] = self.speaker_scoring.card(row)
             rows.append(summary)

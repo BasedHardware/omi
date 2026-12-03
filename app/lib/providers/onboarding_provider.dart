@@ -19,6 +19,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/pages/onboarding/permissions/onboarding_permission_decision.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/pairing_failure.dart';
@@ -184,7 +185,13 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       surface: ProductSurface.onboarding,
     );
     try {
-      if (Platform.isIOS) {
+      if (Platform.isIOS && await AccessorySetup.instance.isActive()) {
+        // iOS 18+ AccessorySetupKit: there is no Bluetooth permission to ask for (the request returns
+        // denied without a prompt, and would create a second CoreBluetooth central). Apple's
+        // accessory picker authorizes each device instead.
+        _bluetoothPermissionNeedsSettings = false;
+        updateBluetoothPermission(true);
+      } else if (Platform.isIOS) {
         PermissionStatus bleStatus = await Permission.bluetooth.request();
         Logger.debug('bleStatus: $bleStatus');
         _bluetoothPermissionNeedsSettings = permissionStatusIsPermanentDenial(bleStatus);
@@ -221,7 +228,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// Whether Omi may scan for and connect to Bluetooth devices, read without prompting.
   Future<bool> readBluetoothPermission() async {
     final granted = Platform.isIOS
-        ? await Permission.bluetooth.isGranted
+        ? (await AccessorySetup.instance.isActive() || await Permission.bluetooth.isGranted)
         : await Permission.bluetoothScan.isGranted && await Permission.bluetoothConnect.isGranted;
     if (granted != hasBluetoothPermission) updateBluetoothPermission(granted);
     return granted;
@@ -231,6 +238,8 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// already allowed. "Connect your Omi" then shows the device the moment it opens.
   Future<void> startQuietDeviceScan() async {
     if (_isDisposed || isConnected) return;
+    // iOS 18+: devices are found by Apple's accessory picker, not by the app's scan.
+    if (await AccessorySetup.instance.isActive()) return;
     if (!await readBluetoothPermission()) return;
     // Only when the radio is already on: an off adapter would raise the shared "Enable Bluetooth"
     // guidance over an unrelated step. "Connect your Omi" handles that case itself.
@@ -462,6 +471,16 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     }
 
     notifyListeners();
+  }
+
+  /// iOS 18+: connects a device Apple's accessory picker just authorized, by its identifier, through
+  /// the same path as a tap in the list ([handleTap]: saving, settling and failure reasons behave the
+  /// same). No scan and no Bluetooth permission are involved. True once connected and saved.
+  Future<bool> connectAuthorizedDevice(BtDevice device) async {
+    ServiceManager.instance().device.addAuthorizedDevice(device);
+    var connected = false;
+    await handleTap(device: device, isFromOnboarding: true, goNext: () => connected = true);
+    return connected;
   }
 
   void deviceAlreadyUnpaired() {

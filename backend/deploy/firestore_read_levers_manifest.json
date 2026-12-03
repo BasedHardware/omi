@@ -25,6 +25,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -47,6 +48,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 0,
         "request_read_dedupe": 0,
         "serving_config_cache": 0,
@@ -83,6 +86,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -105,6 +109,8 @@
         "privacy_negative_lookup_cache",
         "privacy_session_token",
         "privacy_ttl60",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "queue_age_sample_budget",
         "request_read_dedupe",
         "serving_config_cache",
@@ -234,6 +240,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -256,6 +263,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -307,6 +316,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -316,12 +326,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -344,6 +356,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -366,6 +379,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 0,
         "request_read_dedupe": 0,
         "serving_config_cache": 0,
@@ -402,6 +417,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -424,6 +440,8 @@
         "privacy_negative_lookup_cache",
         "privacy_session_token",
         "privacy_ttl60",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "queue_age_sample_budget",
         "request_read_dedupe",
         "serving_config_cache",
@@ -541,6 +559,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -563,6 +582,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -614,6 +635,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -623,12 +645,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -651,6 +675,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -673,6 +698,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -724,6 +751,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -733,12 +761,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -761,6 +791,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -783,6 +814,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -835,6 +868,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -843,6 +877,8 @@
         "listen_credit_backoff",
         "listen_poll",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
@@ -866,6 +902,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -888,6 +925,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -939,6 +978,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -948,12 +988,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -976,6 +1018,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -998,6 +1041,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 0,
         "request_read_dedupe": 0,
         "serving_config_cache": 0,
@@ -1019,6 +1064,8 @@
         "bpp_shared_owner_cache": 0,
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "sync_allowance_single_resolve": 100
       },
       "inherited": [
@@ -1029,6 +1076,7 @@
         "bpp_decision_cache",
         "bpp_generation_memo",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -1081,6 +1129,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -1103,6 +1152,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -1154,6 +1205,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -1163,12 +1215,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -1191,6 +1245,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -1213,6 +1268,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -1264,6 +1321,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -1273,12 +1331,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -1301,6 +1361,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -1323,6 +1384,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -1374,6 +1437,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -1383,12 +1447,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -1411,6 +1477,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -1433,6 +1500,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -1484,6 +1553,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -1493,12 +1563,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -1521,6 +1593,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -1543,6 +1616,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -1594,6 +1669,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -1603,12 +1679,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -1631,6 +1709,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -1653,6 +1732,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -1704,6 +1785,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -1713,12 +1795,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -1741,6 +1825,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -1763,6 +1848,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -1814,6 +1901,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -1823,12 +1911,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -1851,6 +1941,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -1873,6 +1964,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -1924,6 +2017,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -1933,12 +2027,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -1961,6 +2057,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -1983,6 +2080,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -2034,6 +2133,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -2043,12 +2143,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -2071,6 +2173,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -2093,6 +2196,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -2144,6 +2249,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -2153,12 +2259,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -2181,6 +2289,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -2203,6 +2312,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -2254,6 +2365,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -2263,12 +2375,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -2291,6 +2405,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -2313,6 +2428,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -2364,6 +2481,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -2373,12 +2491,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -2401,6 +2521,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -2423,6 +2544,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -2474,6 +2597,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -2483,12 +2607,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -2511,6 +2637,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -2533,6 +2660,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -2584,6 +2713,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -2593,12 +2723,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -2621,6 +2753,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -2643,6 +2776,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -2694,6 +2829,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -2703,12 +2839,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -2731,6 +2869,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -2753,6 +2892,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -2805,6 +2946,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -2813,6 +2955,8 @@
         "listen_credit_backoff",
         "listen_poll",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
@@ -2836,6 +2980,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -2858,6 +3003,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -2910,6 +3057,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -2918,6 +3066,8 @@
         "listen_credit_backoff",
         "listen_poll",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
@@ -2941,6 +3091,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -2963,6 +3114,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -3015,6 +3168,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -3023,6 +3177,8 @@
         "listen_credit_backoff",
         "listen_poll",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
@@ -3046,6 +3202,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -3068,6 +3225,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -3120,6 +3279,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -3128,6 +3288,8 @@
         "listen_credit_backoff",
         "listen_poll",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
@@ -3151,6 +3313,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -3173,6 +3336,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -3225,6 +3390,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -3233,16 +3399,18 @@
         "listen_credit_backoff",
         "listen_poll",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         },
         "privacy_checks_shadow": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 10
         }
       }
@@ -3265,6 +3433,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -3287,6 +3456,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -3338,6 +3509,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -3347,12 +3519,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -3375,6 +3549,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -3397,6 +3572,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -3448,6 +3625,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -3457,12 +3635,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }
@@ -3485,6 +3665,7 @@
         "bpp_shared_owner_shadow": 0,
         "bpp_status_skip": 100,
         "bpp_token_mint": 0,
+        "bpp_tokenless_owner_shadow": 0,
         "bpp_tokenless_write_audit": 0,
         "bpp_tokenless_write_cache": 0,
         "bpp_tokenless_write_shadow": 0,
@@ -3507,6 +3688,8 @@
         "privacy_negative_lookup_cache": 0,
         "privacy_session_token": 0,
         "privacy_ttl60": 0,
+        "projection_attempt_hint_reuse": 100,
+        "projection_check_lazy_owner": 100,
         "queue_age_sample_budget": 100,
         "request_read_dedupe": 100,
         "serving_config_cache": 100,
@@ -3558,6 +3741,7 @@
         "bpp_shared_owner_shadow",
         "bpp_status_skip",
         "bpp_token_mint",
+        "bpp_tokenless_owner_shadow",
         "bpp_tokenless_write_audit",
         "bpp_tokenless_write_cache",
         "bpp_tokenless_write_shadow",
@@ -3567,12 +3751,14 @@
         "listen_poll",
         "privacy_negative_lookup_cache",
         "privacy_session_token",
+        "projection_attempt_hint_reuse",
+        "projection_check_lazy_owner",
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
         "lifecycle_record_pending_head": {
-          "expires": "2026-12-01",
+          "expires": "2026-12-08",
           "value": 5
         }
       }

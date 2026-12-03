@@ -34,6 +34,7 @@ STORE_QUERIES = frozenset(
         'oldest',
         'oldest_retry',
         'oldest_admissible_ready',
+        'aged_ready',
         'ready_for_capacity',
         'control_candidate',
         'control_candidates',

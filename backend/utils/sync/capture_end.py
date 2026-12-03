@@ -41,6 +41,10 @@ HOLD_FIELD = 'sync_processing_hold'
 LEDGER_TRANSCRIBED = 'transcribed'
 # Key in the hold state: the ``record_sealed_at`` whose units all landed or are held for recovery.
 UNITS_SETTLED_FIELD = 'units_settled_seal_at'
+# On the recording, stamped by the transaction that completes its projection after every sibling unit's receipt
+# (database/batch_pipeline_projection.py): the ``record_sealed_at`` whose units all landed. Durable, unlike the
+# ledger's best-effort ``transcribed``; a reseal moves ``record_sealed_at``, so an older stamp proves nothing.
+UNITS_LANDED_FIELD = 'record_units_landed_seal_at'
 CLOCK_END_MATCH_SECONDS = 1.0
 MAX_CLOCK_SPAN_SECONDS = 7 * 86400
 CLIENT_END_TYPES = {'user_initiated': 'user_initiated', 'silence_backstop': 'silence_backstop', 'disconnect': 'unknown'}
@@ -271,6 +275,12 @@ def units_settled(row: Mapping[str, Any]) -> bool:
     state = row.get(HOLD_FIELD)
     sealed_at = _seconds(row.get('record_sealed_at'))
     return isinstance(state, Mapping) and sealed_at > 0 and _seconds(state.get(UNITS_SETTLED_FIELD)) == sealed_at
+
+
+def units_landed(row: Mapping[str, Any]) -> bool:
+    """Whether projection stamped every unit of the row's latest seal landed (``UNITS_LANDED_FIELD``)."""
+    sealed_at = _seconds(row.get('record_sealed_at'))
+    return sealed_at > 0 and _seconds(row.get(UNITS_LANDED_FIELD)) == sealed_at
 
 
 def seal_proof(row: Mapping[str, Any], ledger: Mapping[str, Any] | None) -> str:

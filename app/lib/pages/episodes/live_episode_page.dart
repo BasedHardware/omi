@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -18,6 +19,7 @@ import 'package:omi/pages/conversation_detail/widgets/conversation_detail_tabs.d
 import 'package:omi/pages/conversations/capture_state_labels.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
+import 'package:omi/pages/episodes/live_preview_setup_row.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/episode_content.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
@@ -39,7 +41,6 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/utils/live_start_anchor.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/capture_sources.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart';
 import 'package:omi/widgets/footer_glass.dart';
@@ -185,13 +186,10 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     setState(() => _mutePending = true);
     try {
       OmiHaptics.medium();
-      final phone = provider.liveCaptureSource == 'phone';
       if (provider.isPaused) {
         await provider.resumeCapture();
-        if (phone && !provider.isPaused) PlatformManager.instance.analytics.phoneMicRecordingStarted();
       } else {
         await provider.pauseCapture();
-        if (phone) PlatformManager.instance.analytics.phoneMicRecordingStopped();
       }
     } catch (_) {
       if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
@@ -356,13 +354,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     });
   }
 
-  // Home can open this page while the phone recorder is active but is still establishing
-  // coordinator ownership, before either the capture source or its transcript is available.
   static bool _hasCapture(CaptureProvider capture) =>
-      capture.liveCaptureSource != null ||
-      EpisodePresentation.streamingSource(capture) != null ||
-      capture.segments.isNotEmpty ||
-      capture.photos.isNotEmpty;
+      capture.liveCaptureSource != null || capture.segments.isNotEmpty || capture.photos.isNotEmpty;
 
   // One group for the page's frosted controls, top bar and footer: one read of the page for all.
   @override
@@ -449,6 +442,13 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     return _episodePage(context, episodes, listening, hasCapture, canPause);
   }
 
+  Widget _previewSetupRow(BuildContext context) {
+    if (!Platform.isIOS || _handedOver != null) return const SizedBox.shrink();
+    final active =
+        !_finishing && _held == null && context.select<CaptureProvider, bool>((c) => c.livePreviewNeedsSetup);
+    return LivePreviewSetupRow(active: active);
+  }
+
   // --------------------------------------------------------------------------- episodes off
 
   Widget _legacyPage(BuildContext context, _LegacyShell shell) {
@@ -461,7 +461,6 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         bufferingFor: shell.bufferingFor,
         sourceLabel: switch (shell.source) {
           null => null,
-          'phone' => context.l10n.captureSourcePhoneMic,
           final source => CaptureSources.label(context, source),
         },
       ),
@@ -469,6 +468,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const _V3LiveTitle(),
+          _previewSetupRow(context),
           Expanded(
             child: LiveTranscriptView(
               topConversationId: widget.topConversationId,
@@ -598,6 +598,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                     const _V3LiveTitle(padded: false),
                     const SizedBox(height: 14),
                     _liveTag(context),
+                    _previewSetupRow(context),
                   ],
                 ),
               ),
@@ -790,7 +791,13 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                 // title would otherwise leave the tab content a sliver of the screen.
                 MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 2,
-                  child: _header(context, episode, now, listening: listening),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _header(context, episode, now, listening: listening),
+                      _previewSetupRow(context),
+                    ],
+                  ),
                 ),
                 ConversationDetailTabs(controller: _tabs, onTap: (_) {}, showVisibility: false),
               ],
@@ -807,9 +814,6 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                   now: now,
                   unavailable: episodes.notesUnavailable(
                     captureStart: context.select<CaptureProvider, DateTime?>((c) => c.liveCaptureStartedAt),
-                    captureId: context.select<CaptureProvider, String?>(
-                      (c) => c.liveCaptureSource == 'phone' ? c.activeRecordingId : null,
-                    ),
                   ),
                   // The admitted preview session, when this capture has one: its on-device notes
                   // (So far) hang off it.

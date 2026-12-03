@@ -470,9 +470,13 @@ class Telemetry:
             responses[revision][trace] = status
 
         slack = REFUSAL_RECORD_SLACK_SECONDS
+        # SCA-6161: the record may be the structured guard form
+        # ``sync_upload_refused status=503 class=designed reason=... trace=...`` (no uid)
+        # or the older ``sync_upload_refused uid=... status=503 reason=... trace=...``
+        # emitted by a revision that predates it. Both name the same request trace.
         pattern = re.compile(
-            rf"(?:^|[\s:]){re.escape(record)} uid=\S+ status=(\d{{3}}) "
-            rf"reason=[a-z0-9_]+ trace=([0-9a-f]{{32}})\s*$"
+            rf"(?:^|[\s:]){re.escape(record)}(?: uid=\S+)? status=(\d{{3}}) "
+            rf"(?:class=designed )?reason=[a-z0-9_]+ trace=([0-9a-f]{{32}})\s*$"
         )
         text_status = " OR ".join(f'textPayload:"status={status}"' for status in statuses)
         filters = [

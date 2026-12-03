@@ -236,6 +236,8 @@ def _transcript_writer_violations(tree: ast.Module, relative_path: str) -> list[
     policies = {
         'upsert_conversation_with_lifecycle': '_reapply_current_manual_assignments',
         'persist_processing_result_with_lifecycle': '_reapply_current_manual_assignments',
+        # Apply the snapshot's receipt before encoding so the normal offload path still runs once.
+        '_update_conversation_once': 'apply_manual_assignments',
         'update_conversation_segments': 'apply_manual_assignments',
         # Revision-fenced final-pass replacement remaps and reapplies current receipts.
         'promote_final_pass_if_current': 'apply_manual_assignments',

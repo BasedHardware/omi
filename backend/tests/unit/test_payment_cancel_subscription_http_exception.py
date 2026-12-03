@@ -36,7 +36,10 @@ def _source() -> str:
 
 
 def test_cancel_app_subscription_reraises_404_when_subscription_not_found():
-    with patch('routers.payment.find_app_subscription', return_value=None):
+    with (
+        patch('routers.payment.find_app_subscription', return_value=None),
+        patch.object(payment.apps_db, 'get_paid_app_subscription_ids', return_value=[]),
+    ):
         with pytest.raises(HTTPException) as exc_info:
             payment.cancel_app_subscription('test_app_id', 'test_uid')
         assert exc_info.value.status_code == 404

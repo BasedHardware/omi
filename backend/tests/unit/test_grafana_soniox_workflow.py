@@ -28,9 +28,12 @@ def test_soniox_scope_is_prod_gated_and_skips_every_dashboard_write():
     assert job['concurrency']['group'] == 'grafana-alert-provisioning-${{ matrix.environment }}'
 
     assert step_by_name(steps, 'Provision dashboards')['if'] == "inputs.alert_scope != 'soniox-alert'"
-    assert step_by_name(steps, 'Provision private Business board (prod only)')['if'] == (
-        "matrix.environment == 'prod' && inputs.alert_scope != 'soniox-alert'"
-    )
+    # A Soniox dispatch owns no dashboard, and a scoped census dispatch owns no
+    # Business board (SCA-2119); both exclusions must hold together.
+    business_if = step_by_name(steps, 'Provision private Business board (prod only)')['if']
+    assert business_if.startswith("matrix.environment == 'prod'")
+    assert "inputs.alert_scope != 'soniox-alert'" in business_if
+    assert "(github.event_name != 'workflow_dispatch' || github.event.inputs.scope == 'full')" in business_if
 
     full_apply = step_by_name(steps, 'Apply production alert definitions and check drift')
     soniox_apply = step_by_name(steps, 'Apply only the Soniox daily-hours alert')
@@ -88,3 +91,29 @@ def test_soniox_scope_requires_prod_main_and_valid_restore_coordinates():
     assert 'SOURCE_RUN_ID' in validate['run']
     assert 'SOURCE_SHA' in validate['run']
     assert 'soniox-alert-only --lint' in validate['run']
+
+
+def test_scoped_dispatch_wiring_is_pinned():
+    """A scoped census dispatch is prod-only and passes --scope to both provisioners."""
+    workflow = load_workflow()
+    inputs = workflow['on']['workflow_dispatch']['inputs']
+    steps = workflow['jobs']['provision']['steps']
+
+    assert inputs['scope']['options'] == ['full', 'census']
+    assert inputs['scope']['default'] == 'full'
+
+    refusal = step_by_name(steps, 'Refuse a scoped dispatch outside production')
+    assert refusal['if'] == (
+        "github.event_name == 'workflow_dispatch' && github.event.inputs.scope != 'full' "
+        '&& matrix.environment != \'prod\''
+    )
+    assert 'production-only reviewed subset' in refusal['run']
+
+    assert step_by_name(steps, 'Provision dashboards')['env']['MONITORING_SCOPE'] == (
+        "${{ github.event.inputs.scope || 'full' }}"
+    )
+    assert 'selection=(--scope "$MONITORING_SCOPE")' in step_by_name(steps, 'Provision dashboards')['run']
+    assert (
+        'scope_args=(--scope "$MONITORING_SCOPE")'
+        in step_by_name(steps, 'Apply production alert definitions and check drift')['run']
+    )

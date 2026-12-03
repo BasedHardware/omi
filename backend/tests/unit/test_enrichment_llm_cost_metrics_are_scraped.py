@@ -2,10 +2,9 @@
 
 SCA-2057 (2026-11-13) proved the blind spot: ``backend-integration`` runs the
 enrichment consumer, but the sync collector's ``__name__`` keep rule dropped
-``omi_conversation_llm_calls_total``, ``omi_shaped_agent_input_tokens_total``,
-``omi_notes_agent_*`` and ``omi_episode_moment_cost_usd_total``. The SCA-1960
-guardrail regression therefore had no attributable cost readout
-(FC-metric-dropped-by-scrape-allowlist).
+``omi_conversation_llm_calls_total``, ``omi_shaped_agent_input_tokens_total``
+and ``omi_notes_agent_*``. The SCA-1960 guardrail regression therefore had no
+attributable cost readout (FC-metric-dropped-by-scrape-allowlist).
 
 The families are derived from the producer registrations, not copied by hand, so
 a rename in the emitter fails here instead of silently emptying the readout.
@@ -132,11 +131,9 @@ def test_unrelated_families_stay_dropped():
         'omi_subscription_events_total',
         'omi_product_event_total',
         'omi_vertex_non_dream_flash_after_cutover_attempts_total',
-        # Near misses: the addition is explicit names, not a notes_agent_/episode_moment_ catch-all.
+        # Near misses: the addition is explicit names, not a notes_agent_ catch-all.
         'omi_notes_agent_other_total',
         'omi_notes_agent_runs',
-        'omi_episode_moment_cost_usd',
-        'omi_episode_moment_update_latency_seconds_bucket',
         'omi_conversation_llm_calls',
         'omi_shaped_agent_input_tokens',
     ):

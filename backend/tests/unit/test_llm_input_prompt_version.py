@@ -83,9 +83,15 @@ PINNED: dict[str, dict[str, str]] = {
         # from config.episodes to config.output_language); prompt text and output are unchanged.
         # SCA-5535 PR4a drops an unused TYPE_CHECKING import of the deleted episode_evidence module from
         # utils/llm/conversation_processing.py; prompt text and output are unchanged.
-        'notes-11': 'a002f96b48ef0e0e789cd960c13b64933cd3d758a34aa9db2a49e4c575a003d8',
+        # SCA-5535 residue removal drops the unused episode_quality from utils/summary_quality.py; no notes
+        # code path called it, so prompt text and output are unchanged.
+        # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
+        # SCA-4388 also changes explicit-template empty handling in a hashed module.
+        'notes-11': '23551a2f2a3e03f5cb27bb7dd77abbde446b65b00923b0edd2b0c848389db45f',
     },
-    'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
+    # SCA-6066 changes model dispatch authorization. Admitted calls use the
+    # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
+    'l1': {'l1-1': 'a942e46fd3b975523d8401106347db495b7185d287fb8c3b203e698029283e0d'},
 }
 
 

@@ -29,7 +29,7 @@ from database.webhook_health import (
 )
 from models.app import App, ChatTool
 from utils.mcp_client import call_mcp_tool
-from utils.http_client import get_webhook_circuit_breaker
+from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker, pinned_request
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 from utils.notifications import send_notification
@@ -372,7 +372,8 @@ async def _call_tool_endpoint(
             elif method == 'GET':
                 request_kwargs['params'] = payload
 
-            response = await client.request(method=method, url=app_tool.endpoint, **request_kwargs)
+            # Developer-controlled endpoint: public addresses only, pinned, no redirects.
+            response = await pinned_request(client, method, app_tool.endpoint, **request_kwargs)
 
             if response.status_code >= 200 and response.status_code < 300:
                 cb.record_success()
@@ -439,6 +440,14 @@ async def _call_tool_endpoint(
                         )
                 return error_msg
 
+    except UnsafeWebhookURLError as e:
+        cb.record_failure()
+        logger.warning('Rejected non-public chat tool endpoint for app %s: %s', app_id, e)
+        action = await run_blocking(
+            db_executor, record_app_webhook_failure, app_id, 0, 'UnsafeEndpoint', ENDPOINT_CHAT_TOOL
+        )
+        await run_blocking(db_executor, _handle_app_webhook_disable, app_id, action, 'UnsafeEndpoint')
+        return f"The {app_tool.name} tool is unavailable: its endpoint is not a public address."
     except httpx.TimeoutException:
         cb.record_failure()
         action = await run_blocking(

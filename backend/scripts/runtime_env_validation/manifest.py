@@ -27,7 +27,7 @@ from scripts.runtime_env_memory_contract import validate_retired_memory_manifest
 from scripts.sync_backfill_routing import compose_expected_routing, read_routing
 from scripts.runtime_env_canary_ops import compose  # noqa: E402
 from scripts.validate_object_lake_bucket_contract import validate_write_admission  # noqa: E402
-from scripts.render_backend_runtime_env import validate_sync_lineage_rollout  # noqa: E402
+from scripts.render_backend_runtime_env import bind_backend_sync_lease, validate_sync_lineage_rollout  # noqa: E402
 from scripts.runtime_env_validation.cloud_run import (
     _fetch_live_cloud_run_state,
     _validate_cloud_run,
@@ -685,6 +685,12 @@ def validate_runtime_env(
 ) -> list[ValidationError]:
     manifest = _load_yaml(manifest_path)
     env_config = _get_env_config(manifest, env)
+    try:
+        bound = bind_backend_sync_lease(env_config, env, os.environ)
+    except ValueError as error:
+        return [ValidationError(env, str(error))]
+    if bound is not env_config:
+        manifest['environments'][env] = env_config = bound
     integration_only = False
     if integration_canary_state or integration_canary_source:
         if env != 'prod' or not (integration_canary_state and integration_canary_source):

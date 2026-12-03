@@ -20,6 +20,13 @@ from tests.unit.test_conversations_v3_live_passes import T0, derived, reconcile_
 ORIGIN = 'origin-1'
 
 
+@pytest.fixture(autouse=True)
+def _predecessor_hold(monkeypatch):
+    # These contracts predate late speech absorption; they pin its kill-switch path.
+    # test_conversations_v3_late_speech_absorb covers the default.
+    monkeypatch.setenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', 'off')
+
+
 def turns(count, *, words, step=4.5, start=0.0, prefix='t'):
     return [
         {
@@ -528,10 +535,12 @@ def test_the_cut_waits_for_a_predecessor_named_by_the_loader_or_loaded(loaded):
     assert group['finish_held_until'] == cut + policy.FINISH_WAIT
     finishing = next(m for m in members if m['id'] == 'b')
     assert finishing[outline.HOLD_UNTIL] == cut + policy.FINISH_WAIT
+    assert finishing[outline.HELD_TRANSCRIPTS] == ('a',)
     assert preview_wakes([], {'b': finishing}) == {'b': cut + policy.FINISH_WAIT}
     (group,) = outline.stretches(members, cut + policy.FINISH_WAIT, continuity=True)
     assert group['manual_end'] and group['locked'] and 'finish_held_until' not in group
     assert outline.HOLD_UNTIL not in finishing
+    assert outline.HELD_TRANSCRIPTS not in finishing
 
 
 @pytest.mark.parametrize(

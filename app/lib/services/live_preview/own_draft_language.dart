@@ -16,6 +16,11 @@ final class OwnDraftLanguage {
 
   static String code(String language) => language.trim().toLowerCase().split(RegExp('[-_]')).first;
 
+  static bool isAutomatic(String language) {
+    final spoken = language.trim().toLowerCase();
+    return spoken.isEmpty || spoken == 'auto' || spoken == 'multi';
+  }
+
   static bool allowed(String language, LivePreviewPlatform platform) {
     final spoken = code(language);
     if (spoken.isEmpty || spoken == 'multi') return false;

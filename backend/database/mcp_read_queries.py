@@ -51,6 +51,7 @@ MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS = MCP_CONVERSATION_CARD_FIELD_PATHS + (
     'transcript_segments',
     'transcript_segments_compressed',
     'has_transcript_corrections',
+    'transcript_correction_overlay',
 )
 
 MCP_DAILY_RECORDINGS_QUERY = FirestoreQuerySpec(

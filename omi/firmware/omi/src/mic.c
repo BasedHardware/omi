@@ -13,6 +13,8 @@
 #include <zephyr/sys/atomic.h>
 
 #include "diagnostics.h"
+#include "lib/core/config.h"
+#include "lib/core/end_checkpoint.h"
 #include "lib/core/settings.h"
 
 #ifdef CONFIG_OMI_ENABLE_T5838_AAD
@@ -36,17 +38,55 @@ LOG_MODULE_REGISTER(mic, CONFIG_LOG_DEFAULT_LEVEL);
 /* Milliseconds to wait for a block to be read. */
 #define READ_TIMEOUT 1000
 
-/* Size of a block for 100 ms of audio data. */
-#define BLOCK_SIZE(sample_rate, number_of_channels) (BYTES_PER_SAMPLE * (sample_rate / 10) * number_of_channels)
+/* One DMA block per Opus frame, so a PDM STARTED event identifies its capture boundary. */
+#define BLOCK_SIZE(number_of_channels) (BYTES_PER_SAMPLE * CODEC_PACKAGE_SAMPLES * number_of_channels)
 
 /* Driver will allocate blocks from this slab to receive audio data into them.
  * Application, after getting a given block from the driver and processing its
  * data, needs to free that block.
  */
-#define MAX_BLOCK_SIZE BLOCK_SIZE(MAX_SAMPLE_RATE, 2)
-#define BLOCK_COUNT 4
+#define MAX_BLOCK_SIZE BLOCK_SIZE(2)
+#define BLOCK_COUNT 20
 
 K_MEM_SLAB_DEFINE_STATIC(mem_slab, MAX_BLOCK_SIZE, BLOCK_COUNT, 4);
+
+/* NCS 2.9's nrfx driver makes a software request to prime the first DMA
+ * buffer, then requests its successor on each hardware STARTED interrupt.
+ * Record the released slab's ordinal before Zephyr enqueues it for dmic_read.
+ * A blocked mic thread therefore cannot move a tap to a different frame. */
+static nrfx_pdm_event_handler_t dmic_event;
+static struct capture_cursor cursor;
+static uint32_t slab_frames[BLOCK_COUNT];
+
+static size_t slab_index(void *buffer)
+{
+    return ((uint8_t *) buffer - (uint8_t *) mem_slab.buffer) / MAX_BLOCK_SIZE;
+}
+
+static void capture_event(const nrfx_pdm_evt_t *event)
+{
+    if (event->buffer_released) {
+        slab_frames[slab_index(event->buffer_released)] = capture_at_tap(&cursor, false);
+    }
+    capture_pdm_request(&cursor, event->buffer_requested);
+    dmic_event(event);
+}
+
+nrfx_err_t __real_nrfx_pdm_init(const nrfx_pdm_t *, const nrfx_pdm_config_t *, nrfx_pdm_event_handler_t);
+nrfx_err_t
+__wrap_nrfx_pdm_init(const nrfx_pdm_t *instance, const nrfx_pdm_config_t *config, nrfx_pdm_event_handler_t handler)
+{
+    dmic_event = handler;
+    return __real_nrfx_pdm_init(instance, config, capture_event);
+}
+
+uint32_t mic_capture_frame(void)
+{
+    /* Called with interrupts masked. A STARTED edge may already be
+     * latched while its ISR is pending; use the hardware boundary then. */
+    return capture_at_tap(&cursor,
+                          nrf_pdm_event_check((NRF_PDM_Type *) DT_REG_ADDR(DT_ALIAS(dmic0)), NRF_PDM_EVENT_STARTED));
+}
 
 static const struct device *dmic_dev;
 static volatile mix_handler callback_func = NULL;
@@ -58,7 +98,7 @@ static volatile bool mic_running = false;
 static K_SEM_DEFINE(mic_stopped_sem, 0, 1);
 static atomic_t mic_stop_req = ATOMIC_INIT(0);
 
-#define MAX_FRAMES (MAX_SAMPLE_RATE / 10)
+#define MAX_FRAMES CODEC_PACKAGE_SAMPLES
 static int16_t mono_buffer[MAX_FRAMES];
 
 #ifdef CONFIG_OMI_ENABLE_T5838_AAD
@@ -115,9 +155,9 @@ static void process_audio_buffer(void *buffer, uint32_t size)
     int16_t *inter = (int16_t *) buffer;
 
     /* Verify we don't exceed static buffer size */
-    if (frames > MAX_FRAMES) {
+    if (frames != MAX_FRAMES) {
         omi_diagnostics_inc_mic_overrun();
-        LOG_ERR("Frame count %zu exceeds MAX_FRAMES %d", frames, MAX_FRAMES);
+        LOG_ERR("Frame count %zu differs from MAX_FRAMES %d", frames, MAX_FRAMES);
         k_mem_slab_free(&mem_slab, buffer);
         return;
     }
@@ -129,7 +169,7 @@ static void process_audio_buffer(void *buffer, uint32_t size)
 #endif
 
     if (callback_func) {
-        callback_func(mono_buffer);
+        callback_func(mono_buffer, slab_frames[slab_index(buffer)]);
     }
 
     k_mem_slab_free(&mem_slab, buffer);
@@ -214,7 +254,7 @@ int mic_start()
         .pcm_width = SAMPLE_BIT_WIDTH,
         .mem_slab = &mem_slab,
         .pcm_rate = MAX_SAMPLE_RATE,
-        .block_size = BLOCK_SIZE(MAX_SAMPLE_RATE, CHANNELS),
+        .block_size = BLOCK_SIZE(CHANNELS),
     };
 
     struct dmic_cfg cfg = {
@@ -334,19 +374,6 @@ static void pdm_hw_disable(void)
 #endif
 }
 
-static uint32_t avg_abs_amplitude(const int16_t *buf, size_t n)
-{
-    if (n == 0) {
-        return 0;
-    }
-    uint64_t sum = 0;
-    for (size_t i = 0; i < n; i++) {
-        int32_t s = buf[i];
-        sum += (uint32_t) (s < 0 ? -s : s);
-    }
-    return (uint32_t) (sum / n);
-}
-
 static void aad_wake_irq(bool enable)
 {
     gpio_pin_interrupt_configure_dt(&aad_wake, enable ? GPIO_INT_EDGE_RISING : GPIO_INT_DISABLE);
@@ -433,12 +460,26 @@ static void aad_thread_fn(void *p1, void *p2, void *p3)
 /* Called per mic frame: track silence and request AAD sleep after a hold. */
 static void aad_track_silence(const int16_t *buf, size_t n)
 {
+    /* Keep the 100-ms AAD decision window despite the smaller DMA blocks. */
+    static uint32_t sum;
+    static size_t samples;
+    for (size_t i = 0; i < n; ++i) {
+        int32_t sample = buf[i];
+        sum += sample < 0 ? -sample : sample;
+    }
+    samples += n;
+    if (samples < MAX_SAMPLE_RATE / 10) {
+        return;
+    }
+    uint32_t average = sum / samples;
+    sum = 0;
+    samples = 0;
     int64_t now = k_uptime_get();
 
     if (atomic_cas(&aad_woke, 1, 0)) {
         aad_last_voice_ms = now;
     }
-    if (avg_abs_amplitude(buf, n) >= CONFIG_OMI_VAD_ABS_THRESHOLD) {
+    if (average >= CONFIG_OMI_VAD_ABS_THRESHOLD) {
         aad_last_voice_ms = now;
     }
     /* Sleep after a long silence whether online or offline. When connected, the

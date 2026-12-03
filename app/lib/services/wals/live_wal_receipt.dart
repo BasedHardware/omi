@@ -16,11 +16,17 @@ import 'wal.dart';
 
 typedef LiveWalBinding = ({String id, String owner, String digest});
 typedef LiveWalIndexEntry = ({LiveWalBinding binding, Object row});
-typedef LiveWalReceiptPurgeResult = ({int removed, bool referenceScanIncomplete});
+typedef LiveWalReceiptPurgeResult = ({
+  int removed,
+  bool referenceScanIncomplete,
+});
 
 class LiveWalDirectorySyncException extends FileSystemException {
-  LiveWalDirectorySyncException(this.cause, {required this.circuitOpened, required this.reportFailure})
-      : super('live WAL directory sync failed');
+  LiveWalDirectorySyncException(
+    this.cause, {
+    required this.circuitOpened,
+    required this.reportFailure,
+  }) : super('live WAL directory sync failed');
   final Object cause;
   final bool circuitOpened;
   final bool reportFailure;
@@ -54,12 +60,26 @@ class _LiveWalMemoryProof {
   final LiveWalBinding binding;
 }
 
+typedef RetirementBindings = Map<String, LiveWalBinding?>;
+typedef RetirementCandidate = ({
+  String name,
+  LiveWalBinding? binding,
+  bool readable,
+});
+
 enum LiveWalWithheld { invalid, deletedOwner, missingAudio, contentMismatch }
 
-typedef LiveWalReplay = ({List<Wal> rows, Map<LiveWalWithheld, int> withheld, bool budgetExhausted, String? nextAfter});
+typedef LiveWalReplay = ({
+  List<Wal> rows,
+  Map<LiveWalWithheld, int> withheld,
+  bool budgetExhausted,
+  String? nextAfter,
+});
 
 class LiveWalReceipt {
-  static const MethodChannel _durabilityChannel = MethodChannel('com.omi/live_wal_receipt_durability');
+  static const MethodChannel _durabilityChannel = MethodChannel(
+    'com.omi/live_wal_receipt_durability',
+  );
   static const _directorySyncFailureLimit = 3;
   static const _initialDirectorySyncBackoffSeconds = 30;
   static const _maxDirectorySyncBackoffSeconds = 1800;
@@ -73,12 +93,15 @@ class LiveWalReceipt {
   static Future<void> Function(Directory directory)? syncDirectoryForTesting;
   static const directoryName = '.wal-live-receipts';
   static const writeEnabled = !bool.fromEnvironment('OMI_LIVE_WAL_RECEIPT_OFF');
-  static const purgeEnabled = !bool.fromEnvironment('OMI_LIVE_WAL_RECEIPT_PURGE_OFF');
+  static const purgeEnabled = !bool.fromEnvironment(
+    'OMI_LIVE_WAL_RECEIPT_PURGE_OFF',
+  );
   static Future<void> Function(File file, String body)? writeReceiptForTesting;
   static Future<void> Function(File file, List<int> bytes)? writeAudioForTesting;
   static const _pending = '.json';
   static const _stagingDirectory = 'staging';
   static const _retiredDirectory = 'retired';
+  static const _retirementCursorName = '.retire-cursor';
   static const _maxEntries = 128;
   static const maxUnindexedPurgeBatchEntries = _maxEntries;
   static const maxInventorySourceEntries = _maxEntries;
@@ -93,8 +116,10 @@ class LiveWalReceipt {
   // Keep the reference scan bounded while allowing ordinary repair history.
   static const _maxPurgeIndexBytes = 128 * 1024 * 1024;
   static final _idPattern = RegExp(r'^[a-f0-9]{32}$');
-  static final _managedNamePattern =
-      RegExp(r'_wr([a-f0-9]{32})(?:_clke[0-9a-z]{1,32})?_[^_]+\.bin$', caseSensitive: false);
+  static final _managedNamePattern = RegExp(
+    r'_wr([a-f0-9]{32})(?:_clke[0-9a-z]{1,32})?_[^_]+\.bin$',
+    caseSensitive: false,
+  );
   static final _clockSuffix = RegExp(r'_clke[0-9a-z]{1,32}$');
   static final _digestPattern = RegExp(r'^[a-f0-9]{64}$');
   static final Set<String> _confirmedDirectoryParents = <String>{};
@@ -127,10 +152,16 @@ class LiveWalReceipt {
   static String uniqueName(String basename, String id) {
     if (!_safeName(basename) || !_idPattern.hasMatch(id)) throw const FormatException('invalid live WAL name');
     final timestampStart = basename.lastIndexOf('_');
-    final timestamp = basename.substring(timestampStart + 1, basename.length - 4);
+    final timestamp = basename.substring(
+      timestampStart + 1,
+      basename.length - 4,
+    );
     final originalFields = basename.substring(0, timestampStart);
     final clock = _clockSuffix.firstMatch(originalFields);
-    final fields = originalFields.substring(0, clock?.start ?? originalFields.length);
+    final fields = originalFields.substring(
+      0,
+      clock?.start ?? originalFields.length,
+    );
     // Both Opus variants use the same codec on the wire. Its packet duration
     // is already carried by the explicit fs field.
     final wireFields = fields.replaceFirst('_opus_fs320_', '_opus_');
@@ -151,7 +182,9 @@ class LiveWalReceipt {
     if (override != null) {
       await override(directory);
     } else {
-      await _durabilityChannel.invokeMethod<void>('syncDirectory', {'path': directory.path});
+      await _durabilityChannel.invokeMethod<void>('syncDirectory', {
+        'path': directory.path,
+      });
     }
   }
 
@@ -175,8 +208,11 @@ class LiveWalReceipt {
 
   static Future<void> _syncDirectory(Directory directory) async {
     if (_directorySyncBackoffActive) {
-      throw LiveWalDirectorySyncException(StateError('directory sync circuit is open'),
-          circuitOpened: false, reportFailure: false);
+      throw LiveWalDirectorySyncException(
+        StateError('directory sync circuit is open'),
+        circuitOpened: false,
+        reportFailure: false,
+      );
     }
     if (_directorySyncCircuitOpen) {
       try {
@@ -186,7 +222,13 @@ class LiveWalReceipt {
       } catch (error, stackTrace) {
         _scheduleDirectorySyncRetry();
         Error.throwWithStackTrace(
-            LiveWalDirectorySyncException(error, circuitOpened: false, reportFailure: true), stackTrace);
+          LiveWalDirectorySyncException(
+            error,
+            circuitOpened: false,
+            reportFailure: true,
+          ),
+          stackTrace,
+        );
       }
     }
     try {
@@ -201,7 +243,13 @@ class LiveWalReceipt {
         _scheduleDirectorySyncRetry();
       }
       Error.throwWithStackTrace(
-          LiveWalDirectorySyncException(error, circuitOpened: circuitOpened, reportFailure: true), stackTrace);
+        LiveWalDirectorySyncException(
+          error,
+          circuitOpened: circuitOpened,
+          reportFailure: true,
+        ),
+        stackTrace,
+      );
     }
   }
 
@@ -248,8 +296,11 @@ class LiveWalReceipt {
       // is no new directory entry that cleanup would also be unable to sync.
       if (_directorySyncCircuitOpen) await _syncDirectory(audio.parent);
       if (_directorySyncBackoffActive) {
-        throw LiveWalDirectorySyncException(StateError('directory sync circuit is open'),
-            circuitOpened: false, reportFailure: false);
+        throw LiveWalDirectorySyncException(
+          StateError('directory sync circuit is open'),
+          circuitOpened: false,
+          reportFailure: false,
+        );
       }
       audioWriteStarted = true;
       await writeAudio(audio, bytes);
@@ -298,7 +349,11 @@ class LiveWalReceipt {
     await _syncDirectory(audio.parent);
   }
 
-  static Future<bool> matchesPublishedAudio(File audio, int length, String digest) =>
+  static Future<bool> matchesPublishedAudio(
+    File audio,
+    int length,
+    String digest,
+  ) =>
       _matchesPurgeAudio(audio, length, digest);
 
   static Future<void> flushAudio(File audio) async {
@@ -313,7 +368,10 @@ class LiveWalReceipt {
   /// Retire a partial post-publication write before its WAL is retried from RAM.
   /// Both directory entries must be durable before the receipt stops reserving
   /// the failed audio transaction.
-  static Future<void> retireIncompleteAudioWrite(File audio, LiveWalBinding expected) async {
+  static Future<void> retireIncompleteAudioWrite(
+    File audio,
+    LiveWalBinding expected,
+  ) async {
     final type = await FileSystemEntity.type(audio.path, followLinks: false);
     if (type == FileSystemEntityType.file) {
       await audio.delete();
@@ -347,15 +405,26 @@ class LiveWalReceipt {
     return directory;
   }
 
-  static Future<String> _digest(List<int> bytes) => offUiIsolate(() => sha256.convert(bytes).toString(),
-      size: bytes.length, threshold: 64 * 1024, debugName: 'live_wal_receipt_digest');
+  static Future<String> _digest(List<int> bytes) => offUiIsolate(
+        () => sha256.convert(bytes).toString(),
+        size: bytes.length,
+        threshold: 64 * 1024,
+        debugName: 'live_wal_receipt_digest',
+      );
 
-  static Future<String> prepare(File audio, Wal wal, String id, List<int> bytes) async {
+  static Future<String> prepare(
+    File audio,
+    Wal wal,
+    String id,
+    List<int> bytes,
+  ) async {
     final name = path.basename(audio.path);
     final digest = await _digest(bytes);
     final pending = _receipt(audio.parent, name);
     await _checkedDirectory(pending.parent);
-    final staging = await _checkedDirectory(Directory(path.join(pending.parent.path, _stagingDirectory)));
+    final staging = await _checkedDirectory(
+      Directory(path.join(pending.parent.path, _stagingDirectory)),
+    );
     // A new reserved audio entry is created for each flush, so persist its
     // parent before receipt publication. Cache the stable receipt directory
     // only after a successful barrier; retries still sync an unconfirmed dir.
@@ -372,7 +441,11 @@ class LiveWalReceipt {
       ..['live_file_write_id'] = id
       ..['file_sha256'] = digest
       ..['captured_on_device_only'] = wal.capturedOnDeviceOnly ?? wal.onDeviceOnly;
-    final body = jsonEncode({'version': 1, 'length': bytes.length, 'wal': fields});
+    final body = jsonEncode({
+      'version': 1,
+      'length': bytes.length,
+      'wal': fields,
+    });
     if (utf8.encode(body).length > _maxReceiptBytes) throw const FormatException('live WAL receipt too large');
     if (await pending.exists()) throw const FileSystemException('live WAL receipt already exists');
     try {
@@ -403,7 +476,10 @@ class LiveWalReceipt {
         // Any surviving final sidecar is still content-checked and fail-closed.
       }
       if (cleanupSyncFailure != null) {
-        Error.throwWithStackTrace(LiveWalReceiptPublicationException(error, cleanupSyncFailure), stackTrace);
+        Error.throwWithStackTrace(
+          LiveWalReceiptPublicationException(error, cleanupSyncFailure),
+          stackTrace,
+        );
       }
       Error.throwWithStackTrace(error, stackTrace);
     }
@@ -426,29 +502,10 @@ class LiveWalReceipt {
     return (id: id, owner: owner, digest: digest);
   }
 
-  static Map<String, LiveWalIndexEntry> indexBindings(Object? envelope) =>
-      envelope is Map ? bindings(envelope['wals']) : {};
-
-  static Map<String, LiveWalIndexEntry> bindings(Object? rows) {
-    final result = <String, LiveWalIndexEntry>{};
-    final collisions = <String>{};
-    if (rows is! Iterable) return result;
-    for (final row in rows) {
-      if (row is! Map || row['file_path'] is! String) continue;
-      final name = row['file_path'] as String;
-      if (!name.contains('_wr') || !_safeName(name)) continue;
-      final binding = _binding(name, row);
-      if (result.containsKey(name) || binding == null) {
-        collisions.add(name);
-        continue;
-      }
-      result[name] = (binding: binding, row: row);
-    }
-    collisions.forEach(result.remove);
-    return result;
-  }
-
-  static Future<({Wal wal, int length, LiveWalBinding binding})?> _read(File entry, String name) async {
+  static Future<({Wal wal, int length, LiveWalBinding binding})?> _read(
+    File entry,
+    String name,
+  ) async {
     if (await FileSystemEntity.type(entry.path, followLinks: false) != FileSystemEntityType.file ||
         await entry.length() > _maxReceiptBytes) {
       return null;
@@ -479,7 +536,11 @@ class LiveWalReceipt {
     return name != null && await _read(entry, name) != null;
   }
 
-  static Future<bool> _matchesAudio(File audio, int length, String expectedDigest) async {
+  static Future<bool> _matchesAudio(
+    File audio,
+    int length,
+    String expectedDigest,
+  ) async {
     final handle = await audio.open();
     final List<int> bytes;
     try {
@@ -490,7 +551,11 @@ class LiveWalReceipt {
     return bytes.length == length && await _digest(bytes) == expectedDigest && await audio.length() == length;
   }
 
-  static Future<bool> _matchesPurgeAudio(File audio, int length, String digest) async {
+  static Future<bool> _matchesPurgeAudio(
+    File audio,
+    int length,
+    String digest,
+  ) async {
     if (await FileSystemEntity.type(audio.path, followLinks: false) != FileSystemEntityType.file) return false;
     final before = await audio.stat();
     if (before.size != length || !await _matchesAudio(audio, length, digest)) return false;
@@ -503,8 +568,16 @@ class LiveWalReceipt {
 
   /// Validates an unindexed purge against a writer-owned snapshot and, when a
   /// receipt has since disappeared, this process's exact write proof.
-  static Future<LiveWalPurgeSnapshot> capturePurgeSnapshot(File primary, File backup, int revision) async =>
-      LiveWalPurgeSnapshot(await _indexedBasenames(primary, backup), revision, primary.parent.path);
+  static Future<LiveWalPurgeSnapshot> capturePurgeSnapshot(
+    File primary,
+    File backup,
+    int revision,
+  ) async =>
+      LiveWalPurgeSnapshot(
+        await _indexedBasenames(primary, backup),
+        revision,
+        primary.parent.path,
+      );
 
   static Future<bool> hasPendingReceiptEntries(Directory documents) async {
     final pending = directory(documents);
@@ -519,7 +592,11 @@ class LiveWalReceipt {
     return false;
   }
 
-  static Future<bool> matchesPendingPurgeInSnapshot(File audio, Wal wal, LiveWalPurgeSnapshot snapshot) async {
+  static Future<bool> matchesPendingPurgeInSnapshot(
+    File audio,
+    Wal wal,
+    LiveWalPurgeSnapshot snapshot,
+  ) async {
     final name = path.basename(audio.path);
     if (!purgeEnabled ||
         !isManagedBasename(name) ||
@@ -533,7 +610,11 @@ class LiveWalReceipt {
     final pending = _receipt(audio.parent, name);
     int? length;
     try {
-      if (await FileSystemEntity.type(pending.parent.path, followLinks: false) == FileSystemEntityType.directory) {
+      if (await FileSystemEntity.type(
+            pending.parent.path,
+            followLinks: false,
+          ) ==
+          FileSystemEntityType.directory) {
         final record = await _read(pending, name);
         if (record != null && record.binding == expected) length = record.length;
       }
@@ -553,13 +634,26 @@ class LiveWalReceipt {
     return await _matchesPurgeAudio(audio, length, digest);
   }
 
-  static void rememberWriterProof(Wal wal, String basename, int length, LiveWalBinding binding) {
+  static void rememberWriterProof(
+    Wal wal,
+    String basename,
+    int length,
+    LiveWalBinding binding,
+  ) {
     _writerProofs[wal] = _LiveWalMemoryProof(basename, length, binding);
   }
 
-  static Future<Set<String>> _indexedBasenames(File primary, File backup) async {
+  static Future<Set<String>> _indexedBasenames(
+    File primary,
+    File backup,
+  ) async {
     final names = <String>{};
-    final indexes = [primary, backup, File('${primary.path}.tmp'), File('${backup.path}.tmp')];
+    final indexes = [
+      primary,
+      backup,
+      File('${primary.path}.tmp'),
+      File('${backup.path}.tmp'),
+    ];
     // Index repair can discard a malformed row while retaining its file
     // reference in the quarantine copy. Missing canonical files alone do
     // not establish that the basename was unreferenced.
@@ -568,12 +662,16 @@ class LiveWalReceipt {
     var quarantineCount = 0;
     await for (final entry in primary.parent.list(followLinks: false)) {
       if (++directoryEntries > _maxIndexDirectoryEntries) {
-        throw const FileSystemException('WAL index reference scan exceeded directory entry limit');
+        throw const FileSystemException(
+          'WAL index reference scan exceeded directory entry limit',
+        );
       }
       if (quarantinePrefixes.any((prefix) => entry.path.startsWith(prefix))) {
         if (entry is! File) throw const FileSystemException('invalid quarantined WAL index path');
         if (++quarantineCount > _maxQuarantineIndexes) {
-          throw const FileSystemException('WAL index reference scan exceeded quarantine limit');
+          throw const FileSystemException(
+            'WAL index reference scan exceeded quarantine limit',
+          );
         }
         indexes.add(entry);
       }
@@ -584,20 +682,30 @@ class LiveWalReceipt {
       if (type == FileSystemEntityType.notFound) continue;
       if (type != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index path');
       final length = await index.length();
-      if (length > bytesRemaining) throw const FileSystemException('WAL index reference scan exceeded byte limit');
+      if (length > bytesRemaining)
+        throw const FileSystemException(
+          'WAL index reference scan exceeded byte limit',
+        );
       bytesRemaining -= length;
       final content = await index.readAsString();
-      names.addAll(await offUiIsolate(() {
-        final decoded = jsonDecode(content);
-        if (decoded is! Map || decoded['wals'] is! List) throw const FormatException('invalid WAL index schema');
-        final rows = decoded['wals'] as List;
-        final basenames = <String>[];
-        for (final row in rows) {
-          final filePath = (row as Map)['file_path'];
-          if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
-        }
-        return basenames;
-      }, size: content.length, threshold: 0, debugName: 'live_wal_purge_index'));
+      names.addAll(
+        await offUiIsolate(
+          () {
+            final decoded = jsonDecode(content);
+            if (decoded is! Map || decoded['wals'] is! List) throw const FormatException('invalid WAL index schema');
+            final rows = decoded['wals'] as List;
+            final basenames = <String>[];
+            for (final row in rows) {
+              final filePath = (row as Map)['file_path'];
+              if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
+            }
+            return basenames;
+          },
+          size: content.length,
+          threshold: 0,
+          debugName: 'live_wal_purge_index',
+        ),
+      );
     }
     return names;
   }
@@ -633,11 +741,18 @@ class LiveWalReceipt {
         if (indexedNames.contains(name.toLowerCase())) continue;
         try {
           final audio = File(path.join(documents.path, name));
-          if (!await _matchesPurgeAudio(audio, record.length, record.binding.digest) || !mayDelete(name)) continue;
+          if (!await _matchesPurgeAudio(
+                audio,
+                record.length,
+                record.binding.digest,
+              ) ||
+              !mayDelete(name)) continue;
           await audio.delete();
           removed++;
           await retireAfterFileDeletion(audio, record.wal);
-        } catch (_) {/* Keep uncertain files and leave failed cleanup for a later purge. */}
+        } catch (_) {
+          /* Keep uncertain files and leave failed cleanup for a later purge. */
+        }
       }
     } catch (_) {
       scanComplete = false;
@@ -680,7 +795,12 @@ class LiveWalReceipt {
     final pending = directory(documents);
     final type = await FileSystemEntity.type(pending.path, followLinks: false);
     if (type == FileSystemEntityType.notFound) {
-      return (rows: rows, withheld: withheld, budgetExhausted: false, nextAfter: null);
+      return (
+        rows: rows,
+        withheld: withheld,
+        budgetExhausted: false,
+        nextAfter: null,
+      );
     }
     if (type != FileSystemEntityType.directory) throw const FileSystemException('invalid live WAL receipt directory');
 
@@ -753,13 +873,65 @@ class LiveWalReceipt {
         reject(LiveWalWithheld.invalid);
       }
     }
-    return (rows: rows, withheld: withheld, budgetExhausted: exhausted, nextAfter: exhausted ? lastAttempted : null);
+    return (
+      rows: rows,
+      withheld: withheld,
+      budgetExhausted: exhausted,
+      nextAfter: exhausted ? lastAttempted : null,
+    );
   }
 
-  static Future<Map<String, LiveWalIndexEntry>> _readIndexBindings(File file) async {
-    final content = await file.readAsString();
-    return offUiIsolate(() => indexBindings(jsonDecode(content)),
-        size: content.length, threshold: 0, debugName: 'live_wal_receipt_index');
+  static RetirementCandidate? retirementCandidate(
+    Object? row, {
+    bool? readable,
+  }) {
+    if (row is! Map || row['file_path'] is! String) return null;
+    final name = row['file_path'] as String;
+    if (!name.contains('_wr') || !_safeName(name)) return null;
+    final binding = _binding(name, row);
+    if (readable == null && binding != null) {
+      try {
+        decodeWalIndexRow(row);
+        readable = true;
+      } catch (_) {
+        readable = false;
+      }
+    }
+    return (name: name, binding: binding, readable: readable ?? false);
+  }
+
+  static RetirementBindings retirementBindings(
+    Iterable<RetirementCandidate?> candidates,
+  ) {
+    final result = <String, LiveWalBinding?>{};
+    final collisions = <String>{};
+    for (final candidate in candidates.nonNulls) {
+      if (candidate.binding == null || result.containsKey(candidate.name)) {
+        collisions.add(candidate.name);
+      } else {
+        // An unreadable bound row still counts for cursor progression.
+        result[candidate.name] = candidate.readable ? candidate.binding : null;
+      }
+    }
+    collisions.forEach(result.remove);
+    return result;
+  }
+
+  static int indexBindingReadsForTesting = 0;
+  static Future<RetirementBindings> readIndexBindings(File file) {
+    indexBindingReadsForTesting++;
+    final filename = file.path;
+    return offUiIsolate(
+      () {
+        // omi-perf-allow: sync-file-io -- dedicated receipt index isolate.
+        final envelope = jsonDecode(File(filename).readAsStringSync());
+        final rows = envelope is Map ? envelope['wals'] : null;
+        return rows is List ? retirementBindings(rows.map(retirementCandidate)) : <String, LiveWalBinding?>{};
+      },
+      size: 1,
+      threshold: 0,
+      debugName: 'live_wal_receipt_index',
+    );
   }
 
   static Future<void> _flushIndexCopy(File file) async {
@@ -771,32 +943,114 @@ class LiveWalReceipt {
     }
   }
 
-  /// Run only after both restart index generations have durably committed the
-  /// matching record. Best effort: a later startup can try again.
-  static Future<void> retireCommitted(
+  static Future<({String? after, bool wrapping})> _readRetirementCursor(
+    Directory pending,
+  ) async {
+    try {
+      final raw = (await File(
+        path.join(pending.path, _retirementCursorName),
+      ).readAsString())
+          .trim();
+      if (raw.startsWith('{')) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded['version'] == 1 && decoded['wrapping'] is bool) {
+          final after = decoded['after'];
+          if (after != null && (after is! String || !_safeName(after) || !isManagedBasename(after))) {
+            return (after: null, wrapping: false);
+          }
+          return (
+            after: after as String?,
+            wrapping: decoded['wrapping'] as bool,
+          );
+        }
+      }
+      // Older builds persisted the cursor as a plain basename.
+      return _safeName(raw) && isManagedBasename(raw) ? (after: raw, wrapping: false) : (after: null, wrapping: false);
+    } catch (_) {
+      return (after: null, wrapping: false);
+    }
+  }
+
+  static Future<bool> _writeRetirementCursor(
+    Directory pending, {
+    required String? after,
+    required bool wrapping,
+  }) async {
+    final file = File(path.join(pending.path, _retirementCursorName));
+    try {
+      if (after == null && !wrapping) {
+        if (await file.exists()) await file.delete();
+        return true;
+      }
+      if (after != null && (!_safeName(after) || !isManagedBasename(after))) return false;
+      final temporary = File('${file.path}.tmp');
+      await temporary.writeAsString(
+        jsonEncode({'version': 1, 'after': after, 'wrapping': wrapping}),
+        flush: true,
+      );
+      await temporary.rename(file.path);
+      return true;
+    } catch (_) {
+      // Losing the cursor only repeats a safe page; it cannot retire audio.
+      return false;
+    }
+  }
+
+  /// Run after both restart index generations have durably committed the
+  /// matching record. One bounded page is processed per call. The cursor is
+  /// durable so repeated calls and app launches eventually visit the full set.
+  /// Completing a cursor range starts one persisted wrap pass, so receipts
+  /// that became eligible behind the cursor are revisited after a restart.
+  static Future<bool> retireCommitted(
     File primaryFile,
     File backupFile, {
     void Function()? onDirectorySyncFailure,
+    Future<RetirementBindings> Function(File) loadBindings = readIndexBindings,
   }) async {
     try {
-      if (path.normalize(primaryFile.parent.path) != path.normalize(backupFile.parent.path)) return;
+      if (path.normalize(primaryFile.parent.path) != path.normalize(backupFile.parent.path)) return false;
       final pending = directory(backupFile.parent);
-      if (!await pending.exists() || !await primaryFile.exists() || !await backupFile.exists()) return;
-      final main = await _readIndexBindings(primaryFile);
-      final backup = await _readIndexBindings(backupFile);
-      if (main.isEmpty || backup.isEmpty) return;
-      var visited = 0;
-      var indexesDurable = false;
+      if (await FileSystemEntity.type(pending.path, followLinks: false) != FileSystemEntityType.directory ||
+          !await primaryFile.exists() ||
+          !await backupFile.exists()) {
+        return false;
+      }
+      final cursor = await _readRetirementCursor(pending);
+      final after = cursor.after;
+      final candidates = SplayTreeMap<String, ({File file, String name})>();
       await for (final entry in pending.list(followLinks: false)) {
         final name = _receiptBasename(entry.path);
-        if (entry is! File || name == null) continue;
+        if (entry is! File || name == null || (after != null && name.compareTo(after) <= 0)) continue;
+        candidates[name] = (file: entry, name: name);
+        if (candidates.length > _maxEntries + 1) candidates.remove(candidates.lastKey());
+      }
+
+      final hasMore = candidates.length > _maxEntries;
+      final page = candidates.entries.take(_maxEntries).toList();
+      // No cursor file and nothing pending: there is nothing to retire or reset,
+      // so neither index is read. Every other path reads both first, as before,
+      // so unusable indexes still leave any cursor file (even a malformed one) as is.
+      if (page.isEmpty && !await File(path.join(pending.path, _retirementCursorName)).exists()) return false;
+      final main = await loadBindings(primaryFile);
+      final backup = await loadBindings(backupFile);
+      if (main.isEmpty || backup.isEmpty) return false;
+      if (page.isEmpty) {
+        if (cursor.wrapping) {
+          await _writeRetirementCursor(pending, after: null, wrapping: false);
+          return false;
+        }
+        if (after != null) return _writeRetirementCursor(pending, after: null, wrapping: true);
+        await _writeRetirementCursor(pending, after: null, wrapping: false);
+        return false;
+      }
+      var indexesDurable = false;
+      for (final candidate in page) {
+        final entry = candidate.value.file;
+        final name = candidate.value.name;
         final primary = main[name], previous = backup[name];
-        if (primary == null || previous == null || primary.binding != previous.binding) continue;
-        if (++visited > _maxEntries) break;
+        if (primary == null || previous == null || primary != previous) continue;
         try {
-          decodeWalIndexRow(primary.row);
-          decodeWalIndexRow(previous.row);
-          if ((await _read(entry, name))?.binding != primary.binding) continue;
+          if ((await _read(entry, name))?.binding != primary) continue;
           if (!indexesDurable) {
             // A file flush alone does not make the index renames durable.
             // Keep the receipt until both index files and their shared parent
@@ -813,13 +1067,32 @@ class LiveWalReceipt {
             if (error.reportFailure || circuitTrip) {
               try {
                 onDirectorySyncFailure?.call();
-              } catch (_) {/* Telemetry never changes receipt custody. */}
+              } catch (_) {
+                /* Telemetry never changes receipt custody. */
+              }
             }
           }
           // Keep uncertain receipts for a later retry.
         }
       }
-    } catch (_) {/* Receipt maintenance never invalidates an index commit. */}
+      if (hasMore) {
+        return _writeRetirementCursor(
+          pending,
+          after: page.last.key,
+          wrapping: cursor.wrapping,
+        );
+      }
+      if (cursor.wrapping) {
+        await _writeRetirementCursor(pending, after: null, wrapping: false);
+        return false;
+      }
+      if (after != null) return _writeRetirementCursor(pending, after: null, wrapping: true);
+      await _writeRetirementCursor(pending, after: null, wrapping: false);
+      return false;
+    } catch (_) {
+      /* Receipt maintenance never invalidates an index commit. */
+    }
+    return false;
   }
 
   /// A shared file remains on disk after a row is deleted. First retire the
@@ -830,7 +1103,9 @@ class LiveWalReceipt {
     if (wal.liveFileWriteId == null || !await pending.exists()) return true;
     final expected = _binding(name, wal.toJson());
     if (expected == null || (await _read(pending, name))?.binding != expected) return false;
-    final retired = await _checkedDirectory(Directory(path.join(pending.parent.path, _retiredDirectory)));
+    final retired = await _checkedDirectory(
+      Directory(path.join(pending.parent.path, _retiredDirectory)),
+    );
     await pending.rename(path.join(retired.path, name + _pending));
     return true;
   }
@@ -844,6 +1119,8 @@ class LiveWalReceipt {
     final pending = _receipt(audio.parent, name);
     try {
       if ((await _read(pending, name))?.binding == expected) await pending.delete();
-    } catch (_) {/* Missing audio cannot be replayed. */}
+    } catch (_) {
+      /* Missing audio cannot be replayed. */
+    }
   }
 }

@@ -70,7 +70,7 @@ Process Now, ladder debit and the full dark soak, are unchanged.
 |---|---|---|---|
 | `on` | today | today | today |
 | `draining` | no new legacy job: `admit_or_legacy` admits batch, recent unbound fresh promotion is disabled, intake never falls back to legacy (BYOK and unsupported languages go to `provider_stt`) | dispatches only already-accepted `sync_backfill_pending` entries; registers no new owner | running legacy tasks finish; `sr-` rows on the old binding drain |
-| `dark` | as `draining` | sweep and wake return 200 `legacy_dark` without claiming or dispatching; the sweep still runs enrichment repair (`reprocess.sweep`) and `summary_debt_repair.tick` until C4 moves them to `enrichment-maintenance` (lead ruling 10-19) | none (entry precondition) |
+| `dark` | as `draining` | sweep and wake return 200 `legacy_dark` without claiming or dispatching; the sweep still runs enrichment repair (`reprocess.sweep`) and `summary_debt_repair.tick` until C4 moves them to `enrichment-maintenance` (lead ruling 10-19); the first-week close-out and forced close already moved there in SCA-6268 | none (entry precondition) |
 
 A process that has never read the mode serves `on`; a later read error keeps the last-known-good mode. Writing `on` to `_ramp` is the rollback while the legacy image and queues exist. The sequencer Scheduler job is no longer declared in `jobs.yaml` or reconciled by the deploy (SCA-2965); see "Retiring the sequencer Scheduler job" below.
 

@@ -19,6 +19,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:uuid/uuid.dart';
@@ -695,18 +696,114 @@ Future<bool> setTranscriptionPreferences({bool? singleLanguageMode, List<String>
 Future<UserSubscriptionResponse?> getUserSubscription() async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/me/subscription',
-    headers: {},
+    headers: PhoneFirst.subscriptionHeaders(),
     method: 'GET',
     body: '',
   );
   if (response == null) return null;
   Logger.debug('getUserSubscription response: ${response.body}');
   if (response.statusCode == 200) {
-    return UserSubscriptionResponse.fromGenerated(
-      subscription_wire.GeneratedUserSubscriptionResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
-    );
+    // fromJson also reads `cloud_held_audio` (SCA-6157 C), which the generated wire does not carry yet.
+    return UserSubscriptionResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
   return null;
+}
+
+/// What `POST /v1/users/cloud-held-audio/process` answered (SCA-6157 C, contract §4).
+sealed class CloudHeldProcessOutcome {
+  const CloudHeldProcessOutcome();
+}
+
+/// Held units released newest first within this month's remaining minutes; [leftCount] stay held.
+class CloudHeldProcessReleased extends CloudHeldProcessOutcome {
+  const CloudHeldProcessReleased({
+    required this.releasedCount,
+    required this.releasedSeconds,
+    required this.leftCount,
+    required this.leftSeconds,
+    this.remainingSeconds,
+    this.truncated = false,
+  });
+
+  final int releasedCount;
+  final int releasedSeconds;
+  final int leftCount;
+  final int leftSeconds;
+
+  /// Minutes left after the run; null means unlimited.
+  final int? remainingSeconds;
+
+  /// The server stopped at its per-request bound; another request (new key) may release more.
+  final bool truncated;
+
+  static CloudHeldProcessReleased fromJson(Map<String, dynamic> json) {
+    int readInt(Object? value) => value is num ? value.toInt() : 0;
+    final remaining = json['remaining_seconds'];
+    return CloudHeldProcessReleased(
+      releasedCount: readInt(json['released_count']),
+      releasedSeconds: readInt(json['released_seconds']),
+      leftCount: readInt(json['left_count']),
+      leftSeconds: readInt(json['left_seconds']),
+      remainingSeconds: remaining is num ? remaining.toInt() : null,
+      truncated: json['truncated'] == true,
+    );
+  }
+}
+
+/// 402: no minutes left this month and nothing was released.
+class CloudHeldProcessNoMinutes extends CloudHeldProcessOutcome {
+  const CloudHeldProcessNoMinutes();
+}
+
+/// 404: nothing is held (for that conversation).
+class CloudHeldProcessNothingHeld extends CloudHeldProcessOutcome {
+  const CloudHeldProcessNothingHeld();
+}
+
+/// 409: another process run for this owner is already going.
+class CloudHeldProcessInProgress extends CloudHeldProcessOutcome {
+  const CloudHeldProcessInProgress();
+}
+
+/// Transport failure, 503 or an unexpected answer; the same idempotency key may be retried.
+class CloudHeldProcessFailed extends CloudHeldProcessOutcome {
+  const CloudHeldProcessFailed();
+}
+
+/// Explicit, idempotent: process held cloud audio newest first within this month's minutes, or
+/// only [conversationId]'s held audio.
+Future<CloudHeldProcessOutcome> postCloudHeldAudioProcess(
+    {required String idempotencyKey, String? conversationId}) async {
+  if (idempotencyKey.length < 8 || idempotencyKey.length > 128) {
+    throw ArgumentError.value(idempotencyKey, 'idempotencyKey', 'Must contain 8..128 characters');
+  }
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v1/users/cloud-held-audio/process',
+    headers: {'Idempotency-Key': idempotencyKey},
+    method: 'POST',
+    body: jsonEncode({if (conversationId != null) 'conversation_id': conversationId}),
+  );
+  return cloudHeldProcessOutcome(response?.statusCode, response?.body);
+}
+
+@visibleForTesting
+CloudHeldProcessOutcome cloudHeldProcessOutcome(int? statusCode, String? body) {
+  switch (statusCode) {
+    case 200:
+      try {
+        final decoded = jsonDecode(body ?? '');
+        if (decoded is Map<String, dynamic>) return CloudHeldProcessReleased.fromJson(decoded);
+      } catch (_) {}
+      return const CloudHeldProcessFailed();
+    case 402:
+      return const CloudHeldProcessNoMinutes();
+    case 404:
+      return const CloudHeldProcessNothingHeld();
+    case 409:
+      return const CloudHeldProcessInProgress();
+    default:
+      return const CloudHeldProcessFailed();
+  }
 }
 
 /// Explicit, authenticated and idempotent backlog choice. Reset alone never calls this.

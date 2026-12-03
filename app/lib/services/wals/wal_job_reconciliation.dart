@@ -138,6 +138,25 @@ extension _WalJobCompletion on LocalWalSyncImpl {
             break;
           case SyncJobFetchOutcome.ok:
             final s = fetch.status!;
+            if (s.keptOnDevice) {
+              // Phone-first (SCA-6157 C): over this month's cloud minutes, the server kept nothing.
+              // The recording stays on the phone for on-device transcription; never re-uploaded.
+              final kept = members.where((w) => _stillUploadedUnder(w, jobId)).toList();
+              if (kept.isNotEmpty) {
+                heldChanged |= kept.any((w) => w.holdForUser);
+                for (final w in kept) {
+                  w.holdForUser = false;
+                }
+                await keepOnPhoneForAllowance(kept, generation);
+                if (!_isCurrent(generation)) return resp;
+              }
+              DebugLogManager.logEvent('reconcile_poll', {
+                'jobId': jobId,
+                'memberWalIds': memberWalIds,
+                'outcome': 'kept_on_device',
+              });
+              break;
+            }
             final terminalPolicy = syncJobTerminalPolicy(status: s.status, isTerminal: s.isTerminal);
             if (terminalPolicy == SyncJobTerminalPolicy.wait) {
               // Only an authoritative pending reply renews the card's span.

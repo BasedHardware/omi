@@ -8,5 +8,6 @@
   "scope_hints": [
     "backend/utils/sync/"
   ],
-  "status": "open"
+  "status": "dormant",
+  "dormant_since": "2026-11-29T14:04:49Z"
 }

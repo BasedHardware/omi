@@ -85,6 +85,8 @@ export const LEDGER_DETAIL: Record<string, string> = {
   stt_modulate_run_rate: "modulate",
   stripe_fees_subscription: "stripeSubscription",
   pinecone: "pinecone",
+  saas_engineering_tooling: "engineeringTooling",
+  saas_coding_plans: "codingPlansMemo",
   gcp_vertex_provisioned_throughput: "ptMemo",
   gcp_dev: "devMemo",
   // basis_class `crosscheck`: a model beside a measured line, never a cost.

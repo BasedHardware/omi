@@ -16,6 +16,12 @@ starts when a task ends, so an owner's only settle still gets its drain.
 
 The wake is a hint held in memory. A lost task (instance stop) delays that owner until its next
 settle or the maintenance page, as before this module existed; the job rows stay the only state.
+
+``retry_delays`` (empty for the provider route) lets a drain ask for another try: when it returns
+``True`` the round sleeps the next delay and drains again, at most once per delay. The sleep is
+taken outside the drain gate, so a retrying owner holds no drain slot while it waits, and a request
+that arrives before a retry starts is served by that retry. ``fold_settle`` does the same for a
+request that arrives during the settle delay. Both are off for the provider route.
 """
 
 import asyncio
@@ -40,17 +46,26 @@ DRAIN_CONCURRENCY = 4
 class OwnerDrainCoalescer:
     def __init__(
         self,
-        drain: Callable[[str], Awaitable[None]],
+        drain: Callable[[str], Awaitable[object]],
         *,
         head_wait: Callable[[], float],
         delay: float = DRAIN_DELAY_SECONDS,
         max_owners: int = MAX_OWNERS,
         concurrency: int = DRAIN_CONCURRENCY,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        retry_delays: tuple[float, ...] = (),
+        task_name: str = TASK_NAME,
+        fold_settle: bool = False,
     ):
         self._drain = drain
         self._head_wait = head_wait
         self._delay = delay
+        self._retry_delays = retry_delays
+        # True: a request that arrives during the settle delay is served by the drain that follows it,
+        # not by a further round. The provider route keeps its further round (False).
+        self._fold_settle = fold_settle
+        # Also the Firestore read origin of everything the drain reads (``task:<name>``).
+        self._task_name = task_name
         self._max_owners = max_owners
         self._concurrency = concurrency
         self._sleep = sleep
@@ -79,24 +94,35 @@ class OwnerDrainCoalescer:
 
     def _start(self, owner_id: str) -> None:
         # Tracked: shutdown cancels it with the other background tasks, and a failure is logged.
-        self._tasks[owner_id] = start_background_task(self._run(owner_id), name=TASK_NAME)
+        self._tasks[owner_id] = start_background_task(self._run(owner_id), name=self._task_name)
 
-    async def _once(self, owner_id: str) -> None:
+    async def _once(self, owner_id: str) -> bool:
+        """One gated drain. True only when the drain itself asked for another try."""
         if self._gate is None:
             self._gate = asyncio.Semaphore(self._concurrency)
         async with self._gate:
             try:
-                await self._drain(owner_id)
+                return await self._drain(owner_id) is True
             except Exception as error:
                 # The rows stay result_ready; the next round, settle or maintenance pass retries.
                 logger.warning('event=batch_provider_drain outcome=retry exception_type=%s', type(error).__name__)
+                return False
 
     async def _run(self, owner_id: str) -> None:
         try:
             while True:
                 self._again.discard(owner_id)
                 await self._sleep(self._delay)
-                await self._once(owner_id)
+                if self._fold_settle:
+                    self._again.discard(owner_id)
+                again = await self._once(owner_id)
+                for pause in self._retry_delays:
+                    if not again:
+                        break
+                    await self._sleep(pause)
+                    # This try starts after any request that arrived meanwhile, so it serves it.
+                    self._again.discard(owner_id)
+                    again = await self._once(owner_id)
                 wait = self._head_wait()
                 if wait > 0:
                     await self._sleep(wait + HEAD_WAIT_MARGIN_SECONDS)
