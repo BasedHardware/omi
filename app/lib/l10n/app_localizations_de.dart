@@ -9,6 +9,13 @@ class AppLocalizationsDe extends AppLocalizations {
   AppLocalizationsDe([String locale = 'de']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Berichte zur Aufnahmezuverlässigkeit teilen';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Teile etwa alle 12 Stunden die genauen Aufnahmezeiten einzelner Abschnitte, den Upload- und Bestätigungsstatus sowie den Gerätezustand mit dem Omi-Support. Die Berichte sind mit deinem Konto verknüpft, werden 30 Tage gespeichert und enthalten weder Audio noch Gesprächstexte. Auch beim Öffnen dieses Bildschirms wird ein Bericht gesendet, höchstens einmal pro Minute.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Deine Sitzung ist abgelaufen — melde dich erneut an.';
 
   @override

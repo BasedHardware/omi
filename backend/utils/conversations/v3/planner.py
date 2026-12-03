@@ -1194,6 +1194,10 @@ def _contains_line(row, line, spans):
     return _holds_line(row, line)
 
 
+# Late speech joins the published card after it only across pauses up to this long (``_absorb_unowned``).
+ABSORB_REACH = timedelta(minutes=5)
+
+
 def _absorbing(owner, now):
     """A published finished card that may take late speech: never a deleted or discarded one (its speech stays
     gone), never one still open (``is_unlocked``: ordinary planning and the size check own its extent), and only
@@ -1205,19 +1209,30 @@ def _absorbing(owner, now):
     return owner.get('v3_rewrites', 0) == 0 and fresh
 
 
-def _absorb_unowned(owners, now=None):
+def _absorb_unowned(owners, now=None, lines=None):
     """Give each unowned line of one planned window the next published owner after it in the window. The
     outline planned the window as one conversation, so late speech before or inside a published card
     belongs with it. Speech after the window's last published line stays its own (it is the live
-    continuation, not late speech). A deleted or discarded owner is a barrier: nothing joins it."""
+    continuation, not late speech). A deleted or discarded owner is a barrier: nothing joins it.
+
+    With ``lines``, late speech reaches its owner only through pauses of at most ``ABSORB_REACH``, line to
+    line. A pass loads only the recordings it plans, so a stretch can bridge half an hour that other published
+    cards fill: unbounded, a late piece joined a card 30 minutes after it and that card then spanned them all."""
     result = list(owners)
-    carry = None
+    carry, edge = None, None
     for index in range(len(owners) - 1, -1, -1):
         owner = owners[index]
+        line = lines[index] if lines is not None else None
         if owner is not None:
             carry = owner if _absorbing(owner, now) else None
+            edge = line['start'] if line is not None else None
         elif carry is not None:
+            if line is not None and edge is not None and edge - line['end'] > ABSORB_REACH:
+                carry = None
+                continue
             result[index] = carry
+            if line is not None:
+                edge = line['start']
     return result
 
 
@@ -1315,7 +1330,7 @@ def preserve_finished_windows(
             owners.append(owner if owner is not None and owner['id'] in protected else None)
         absorbed = set()
         if absorb and any(owners):
-            filled = _absorb_unowned(owners, now)
+            filled = _absorb_unowned(owners, now, window['lines'])
             absorbed = {owner['id'] for before, owner in zip(owners, filled) if before is None and owner is not None}
             owners = filled
         for line, owner in zip(window['lines'], owners):
