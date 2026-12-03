@@ -1,5 +1,9 @@
 # Standard phone files follow the listen connection mode
 
+> Historical experiment results. The current client only suppresses frames appended to the granted
+> file journal. It streams on refusal or while awaiting the server's answer.
+> [Current routing and recovery](2026-12-03-one-transport-only-on-uploading-phones.md).
+
 > **Key since 2026-12-03: `one_capture_transport_v2`.** This note keeps the name the experiment had when it
 > was written. The key `one_capture_transport` is retired and its flag store rule must stay inactive; see
 > [one transport only on uploading phones](2026-12-03-one-transport-only-on-uploading-phones.md).

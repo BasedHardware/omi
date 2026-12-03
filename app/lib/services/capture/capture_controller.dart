@@ -252,8 +252,6 @@ class CaptureController extends ChangeNotifier
 
   /// Reliability experiment one_capture_transport_v2 (capture_one_transport.dart).
   final _socketMode = _SocketMode();
-  @visibleForTesting
-  bool get withholdsSocketAudioForTesting => _withholdsSocketAudio;
 
   /// End-of-recording clock for pendant audio the batch lane journals. Fed by
   /// the lane's VAD; reports through [captureEndReporter] when one is installed.
@@ -324,7 +322,10 @@ class CaptureController extends ChangeNotifier
   bool get liveWordsShown => localPreviewAdmitted || _liveWordsInFront;
   bool _liveWordsInFront = false;
   @override
-  bool get allowsLiveWordsOverlay => _socket?.state != SocketServiceState.connected || _journalBatchOnly != false;
+  bool get allowsLiveWordsOverlay =>
+      _socket?.state != SocketServiceState.connected ||
+      !_preferences.uploadsHeldAudioUnasked ||
+      _journalBatchOnly != false;
 
   /// The codec of the pendant packets on the device audio tap.
   BleAudioCodec get pendantTapCodec => _localPreview.pendantCodec;
@@ -1915,8 +1916,7 @@ class CaptureController extends ChangeNotifier
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
       _socketMode.reset();
-      _localPreview.socketPublished(
-          declared: socket.localPreview, awaitMode: _oneCaptureTransport, send: _sendRoutedPendant);
+      _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
       _beginWedgeSession(socket);
       if (_sessionStartSeconds == 0) {
         liveHeldAudio.reset();
@@ -2407,12 +2407,12 @@ class CaptureController extends ChangeNotifier
         // Send WS. A local-preview socket may hold the frame until its verdict.
         if (_socket?.state == SocketServiceState.connected &&
             !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
-          if (_keepsOffSocket(walAccepted)) return; // one_capture_transport_v2: the safety copy is its transport.
           _localPreview.routePendant(
             HeldPendantFrame(blePayload ?? source?.getSocketPayload(snapshot) ?? snapshot, positionedFrame, walAccepted,
                 _now(), packetIndex),
-            socketDeclared: _socket?.localPreview == true || _awaitsSocketMode,
-            send: _sendRoutedPendant,
+            // The file journal already had first refusal. A RAM-only safety copy cannot own delivery.
+            socketDeclared: _socket?.localPreview == true && !_oneTransportAccount,
+            send: _sendPendantToSocket,
           );
         }
       },
@@ -2447,14 +2447,14 @@ class CaptureController extends ChangeNotifier
     final refusal = _localPreviewRefusal(codec, customStt: _socket?.customSttMode == true);
     if (refusal == null) return;
     _localPreview.preview?.clientRefused(refusal.wireName, midSession: true);
-    _localPreview.refuseForSocket(send: _sendRoutedPendant);
+    _localPreview.refuseForSocket(send: _sendPendantToSocket);
     _mobileStandardBatch?.dropLocalPreview();
   }
 
   void _checkLocalPreviewEngine() => _localPreview.refuseUnavailableEngine(
       sendControl: (reason) =>
           _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
-      send: _sendRoutedPendant,
+      send: _sendPendantToSocket,
       dropLocalPreview: () => _mobileStandardBatch?.dropLocalPreview());
 
   /// The pendant sender while a transcription socket is still connected.
@@ -2559,7 +2559,7 @@ class CaptureController extends ChangeNotifier
     if (end.isReached) return;
     if (_mobileBatchOwnsSocketAudio && _mobileStandardBatch != null) {
       _closeEndInBatch(end);
-    } else if (_localPreview.holdsFrames || _withholdsSocketAudio) {
+    } else if (_localPreview.holdsFrames) {
       if (identical(_pendingEnd, end)) _pendingEnd = null;
       _completeEndBoundary(end, EndLane.pending);
     } else {
@@ -4011,14 +4011,14 @@ class CaptureController extends ChangeNotifier
     if (event is MessageServiceStatusEvent) {
       if (event.status == 'ready' || event.status == 'mobile_batch_admission') {
         final allowedOverlay = allowsLiveWordsOverlay;
-        _learnSocketMode(event); // Before the held frames are settled below.
+        _socketMode.learn(event); // Before the held frames are settled below.
         // Local preview counts only on a socket that asked for it and with a
         // preview model installed; absent/false is today's cloud transcript.
         final localPreview = _localPreview.verdict(
           granted: event.localPreview && _journalBatchOnly != false,
           socketDeclared: _socket?.localPreview == true,
           // A refusal streams the held frames, in order, before any new one.
-          send: _sendRoutedPendant,
+          send: _sendPendantToSocket,
         );
         _mobileStandardBatchAllowed = event.mobileStandardBatch;
         _mobileStandardBatch?.authorize(event.mobileStandardBatch, localPreview: localPreview);

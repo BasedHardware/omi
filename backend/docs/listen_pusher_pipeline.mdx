@@ -6812,10 +6812,10 @@ transcribes the session in batch (`server_batch_only`): a session it recognises
 live is refused with outcome `live_session`, opens its ordinary provider stream
 at once and gets no grant on renewal. `mobile_batch_admission` then also carries
 the boolean `server_batch_only` on every renewal, true or false; off, the field
-is absent there. A client with both this experiment and `end_open_conversation` enabled for the account sends no pendant audio on
-a socket whose latest `server_batch_only` is true when its journal or safety WAL has the frame.
-That client rule applies only on a phone that uploads by itself (Auto-Sync on, Omi transcription): with
-Auto-Sync off nothing uploads, so the socket stays that phone's one transport and every frame is sent on it.
+is absent there. A client with this experiment, `end_open_conversation`, Auto-Sync and Omi transcription
+uses the granted phone-file journal on batch-only sessions. A successful file append owns that frame.
+Before the grant or after a refused append, the open socket carries the frame and the ordinary safety WAL
+keeps its recovery copy. With Auto-Sync off the phone streams from the first frame.
 The Standard cohort grant also requires a batch session, at startup and on renewal.
 An eligible pendant journal then continues across transcript visibility changes. A live session
 keeps its main audio stream and uses its live transcript for display. See the

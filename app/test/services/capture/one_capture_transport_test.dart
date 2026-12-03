@@ -1,5 +1,5 @@
-// Reliability experiment one_capture_transport_v2: pendant audio is not sent on a listening connection
-// the server only keeps for batch. Each case runs the production CaptureController, phone-file
+// Reliability experiment one_capture_transport_v2: only journaled frames skip the socket.
+// Each case runs the production CaptureController, phone-file
 // journal and safety copy over a scripted pendant and socket.
 import 'dart:io';
 import 'dart:typed_data';
@@ -163,7 +163,7 @@ void main() {
     expect(published.single.totalFrames, 1);
   });
 
-  test('live ready overrides a stale preview grant and releases held audio', () async {
+  test('live ready overrides a stale preview grant and preserves socket ordering', () async {
     await boot();
     await packet(1);
     await server(_status('ready', grant: true, preview: true));
@@ -178,7 +178,6 @@ void main() {
   test('batch-only connection: a packet the journal takes is a phone file and nothing is sent', () async {
     await boot();
     await server(_status('ready', grant: true, preview: true, batchOnly: true));
-    expect(world.controller.withholdsSocketAudioForTesting, isTrue);
     await packet(7);
     await packet(8);
     expect(onSocket(), isEmpty);
@@ -188,14 +187,14 @@ void main() {
     expect(published, hasLength(1));
   });
 
-  test('batch-only connection: a packet the journal declines stays in the safety copy and is not sent', () async {
+  test('batch-only connection: a refused frame reaches the socket before the safety WAL flushes', () async {
     await boot();
     await server(_status('ready', grant: true, preview: true, batchOnly: true));
     _Vad.fail = true;
     await packet(10); // The journal took this one; its model then failed and switched the route off.
     await packet(9);
     await packet(11);
-    expect(onSocket(), isEmpty);
+    expect(onSocket(), [9, 11]);
     expect(inSafetyCopy(), [9, 11]);
   });
 
@@ -203,7 +202,6 @@ void main() {
     ReliabilityExperiments.overrideForTesting(const {});
     await boot();
     await server(_status('ready', grant: true, preview: true, batchOnly: true));
-    expect(world.controller.withholdsSocketAudioForTesting, isFalse);
     _Vad.fail = true;
     await packet(10);
     await packet(9);
@@ -218,7 +216,6 @@ void main() {
     await packet(1);
     expect(onSocket(), [1], reason: 'not held: sent from the first packet, as today');
     await server(_status('ready', batchOnly: true));
-    expect(world.controller.withholdsSocketAudioForTesting, isFalse);
     await packet(2);
     expect(onSocket(), [1, 2]);
     expect(inSafetyCopy(), [1, 2]);
@@ -232,7 +229,6 @@ void main() {
       await packet(1);
       expect(onSocket(), [1], reason: 'not held: sent from the first packet, as today');
       await server(_status('ready', batchOnly: true));
-      expect(world.controller.withholdsSocketAudioForTesting, isFalse);
       await packet(2);
       expect(onSocket(), [1, 2]);
       expect(inSafetyCopy(), [1, 2]);
@@ -254,135 +250,77 @@ void main() {
 
     test('turned off and on during a connection: sending follows the setting from the next packet', () async {
       await boot(withPreview: false);
-      await server(_status('ready', batchOnly: true));
+      await server(_status('ready', grant: true, batchOnly: true));
       await packet(1);
       expect(onSocket(), isEmpty);
       SharedPreferencesUtil().autoSyncOfflineRecordings = false;
-      expect(world.controller.withholdsSocketAudioForTesting, isFalse);
       await packet(2);
       await packet(3);
       expect(onSocket(), [2, 3]);
       SharedPreferencesUtil().autoSyncOfflineRecordings = true;
       await packet(4);
       expect(onSocket(), [2, 3]);
-      expect(inSafetyCopy(), [1, 2, 3, 4]);
+      expect(inSafetyCopy(), [2, 3]);
     });
 
     // The other half of the same switch: with a transcription service of the owner's choice the upload
     // queue does not run either, whatever Auto-Sync says.
     test('a custom transcription service chosen during a connection: every later packet is sent', () async {
       await boot(withPreview: false);
-      await server(_status('ready', batchOnly: true));
+      await server(_status('ready', grant: true, batchOnly: true));
       await packet(1);
       expect(onSocket(), isEmpty);
       await SharedPreferencesUtil().saveCustomSttConfig(const CustomSttConfig(provider: SttProvider.deepgram));
       expect(SharedPreferencesUtil().autoSyncOfflineRecordings, isTrue);
       expect(SharedPreferencesUtil().uploadsHeldAudioUnasked, isFalse);
-      expect(world.controller.withholdsSocketAudioForTesting, isFalse);
       await packet(2);
       expect(onSocket(), [2]);
       await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
       await packet(3);
       expect(onSocket(), [2]);
-      expect(inSafetyCopy(), [1, 2, 3]);
+      expect(inSafetyCopy(), [2]);
     });
   });
 
-  test('a phone that never asks for the preview is held until the first answer, then sends nothing', () async {
-    await boot(withPreview: false);
-    expect(world.localPreviewRequests.last, false);
-    await packet(1);
-    await packet(2);
-    expect(onSocket(), isEmpty, reason: 'held: the mode of this connection is not known yet');
-    expect(inSafetyCopy(), [1, 2]);
-    // No grant at all: every packet falls to the safety copy.
-    await server(_status('ready', batchOnly: true));
-    await packet(3);
-    expect(onSocket(), isEmpty);
-    expect(inSafetyCopy(), [1, 2, 3]);
-  });
-
-  test('off: a phone that never asks for the preview streams from the first packet', () async {
-    ReliabilityExperiments.overrideForTesting(const {});
-    await boot(withPreview: false);
-    await packet(1);
-    expect(onSocket(), [1]);
-  });
-
-  test('live connection: held packets go out in order at the first answer, then every packet as today', () async {
-    await boot(withPreview: false);
-    await packet(1);
-    await packet(2);
-    expect(onSocket(), isEmpty);
-    await server(_status('ready'));
-    expect(world.controller.withholdsSocketAudioForTesting, isFalse);
-    expect(onSocket(), [1, 2]);
-    await packet(3);
-    expect(onSocket(), [1, 2, 3]);
-    expect(inSafetyCopy(), [1, 2, 3], reason: 'a live connection keeps its safety copy');
-  });
-
-  test('live connection that asked for the preview and was refused streams as today', () async {
+  test('before ready and after a batch-only verdict without a file grant, every frame streams', () async {
     await boot();
     await packet(1);
-    expect(onSocket(), isEmpty);
-    await server(_status('ready'));
     expect(onSocket(), [1]);
-    await packet(2);
-    expect(onSocket(), [1, 2]);
-  });
-
-  test('no first answer within the hold: the held packets are sent, as for an unanswered preview request', () async {
-    await boot(withPreview: false);
-    await packet(1);
-    await world.elapse(const Duration(seconds: 11));
-    await packet(2);
-    expect(onSocket(), [1, 2]);
-  });
-
-  test('a renewal can turn sending back on and off', () async {
-    await boot(withPreview: false);
     await server(_status('ready', batchOnly: true));
-    await packet(1);
-    expect(onSocket(), isEmpty);
-    await server(_status('mobile_batch_admission', batchOnly: false));
     await packet(2);
-    expect(onSocket(), [2]);
-    // A renewal from a server without the experiment says nothing about the mode and changes nothing.
-    await server(_status('mobile_batch_admission'));
-    await packet(3);
-    expect(onSocket(), [2, 3]);
-    await server(_status('mobile_batch_admission', batchOnly: true));
+    expect(onSocket(), [1, 2]);
+    expect(inSafetyCopy(), [1, 2]);
+  });
+
+  test('a new socket starts streaming until its own file grant', () async {
+    await boot(withPreview: false);
+    await server(_status('ready', grant: true, batchOnly: true));
     await packet(4);
-    expect(onSocket(), [2, 3]);
-    expect(inSafetyCopy(), [1, 2, 3, 4]);
-  });
-
-  test('a new connection starts unknown: nothing carries over from the batch-only one before it', () async {
-    await boot(withPreview: false);
-    await server(_status('ready', batchOnly: true));
     final first = world.socket!;
     first.emitClose(1006);
     await world.settle();
-    expect(world.controller.withholdsSocketAudioForTesting, isFalse);
     await world.elapse(const Duration(seconds: 16));
     expect(world.socket, isNot(same(first)));
     await packet(5);
-    expect(onSocket(), isEmpty, reason: 'held until this connection answers');
-    await server(_status('ready'));
+    expect(onSocket(), [5]);
+    await server(_status('ready', grant: true, batchOnly: true));
+    await packet(6);
     expect(onSocket(), [5]);
   });
 
-  test('capture end hands copies the safety copy may hold only in memory to the open connection', () async {
-    // Custody before the rule: these two packets were kept off the batch-only connection, and the safety
-    // copy has not written them yet. An account change would discard that unwritten tail.
-    await boot();
-    await packet(1);
-    await packet(2);
-    await server(_status('ready', grant: true, preview: true, batchOnly: true));
+  test('a packet withheld from the socket can be recovered from an unsealed journal', () async {
+    await boot(withPreview: false);
+    await server(_status('ready', grant: true, batchOnly: true));
+    await packet(31);
     expect(onSocket(), isEmpty);
-    world.controller.updateRecordingState(RecordingState.stop);
-    expect(onSocket(), [1, 2]);
+    expect(inSafetyCopy(), isEmpty);
+    expect(published, isEmpty);
+    final recovered = await MobileBatchBuffer.recover(directory, []);
+    final wal = recovered.single;
+    expect(wal.totalFrames, 1);
+    expect(wal.ownerUid, 'owner');
+    final bytes = await File('${directory.path}/${wal.filePath}').readAsBytes();
+    expect(bytes.sublist(4), List.filled(80, 31));
   });
 
   group('safety copies of a batch-only stretch', () {
@@ -425,84 +363,34 @@ void main() {
       return copies;
     }
 
-    /// 140 s of pendant audio on one connection, [midWindow] after the first 70 s, then the close.
-    Future<List<Wal>> copiesAfterClose(
-        {required bool batchOnly, bool autoSync = true, Future<void> Function()? midWindow}) async {
-      await boot(withPreview: false, autoSync: autoSync);
-      await server(_status('ready', batchOnly: batchOnly));
-      final origin = world.clock.now();
-      await pendantSeconds(70);
-      await midWindow?.call();
-      await pendantSeconds(70);
-      return close('row-1', origin);
-    }
-
-    test('are not tagged with the server recording row, so they upload as ordinary files', () async {
-      final copies = await copiesAfterClose(batchOnly: true);
-      expect(world.socket!.sentBinary, isEmpty);
-      expect(copies.where((wal) => wal.conversationId != null), isEmpty);
-    });
-
-    test('Auto-Sync off on a batch-only connection: sent and tagged as today', () async {
-      final copies = await copiesAfterClose(batchOnly: true, autoSync: false);
-      expect(world.socket!.sentBinary, isNotEmpty);
-      expect(copies.where((wal) => wal.conversationId == 'row-1'), isNotEmpty);
-    });
-
-    test('Auto-Sync turned off mid-window: the window had audio the row never got, so no copy is tagged', () async {
-      final copies = await copiesAfterClose(
-          batchOnly: true, midWindow: () async => SharedPreferencesUtil().autoSyncOfflineRecordings = false);
-      expect(world.socket!.sentBinary, isNotEmpty, reason: 'the second half was sent');
-      expect(copies.where((wal) => wal.conversationId != null), isEmpty);
-    });
-
-    test('live connection: tagged as today', () async {
-      final copies = await copiesAfterClose(batchOnly: false);
-      expect(world.socket!.sentBinary, isNotEmpty);
-      expect(copies.where((wal) => wal.conversationId == 'row-1'), isNotEmpty);
-    });
-
-    // The mode can change on a renewal inside one conversation window. Whichever way it turns, the
-    // window had audio the recording row never got, so none of its copies is tagged; and none is a
-    // "sent" copy (pendant audio is never marked so), so every one stays an ordinary pending upload.
-    for (final (name, first, second) in [
-      ('live, then batch-only', false, true),
-      ('batch-only, then live', true, false),
-    ]) {
-      test('a renewal changes the mode mid-window ($name): no copy is tagged and every copy still uploads', () async {
-        final copies = await copiesAfterClose(
-            batchOnly: first, midWindow: () => server(_status('mobile_batch_admission', batchOnly: second)));
-        expect(world.socket!.sentBinary, isNotEmpty, reason: 'the live half was sent');
-        expect(copies.where((wal) => wal.conversationId != null), isEmpty);
-        expect(copies.where((wal) => wal.status != WalStatus.miss), isEmpty);
+    for (final autoSync in [false, true]) {
+      test('socket fallback keeps its recording binding, Auto-Sync $autoSync', () async {
+        await boot(withPreview: false, autoSync: autoSync);
+        await server(_status('ready', batchOnly: true));
+        final origin = world.clock.now();
+        await pendantSeconds(140);
+        final copies = await close('row-1', origin);
+        expect(world.socket!.sentBinary, isNotEmpty);
+        expect(copies.where((wal) => wal.conversationId == 'row-1'), isNotEmpty);
       });
     }
 
-    test('the next window on a connection that turned live is tagged again', () async {
-      await copiesAfterClose(batchOnly: true, midWindow: () => server(_status('mobile_batch_admission')));
-      await server(_status('mobile_batch_admission', batchOnly: false));
+    test('a window spanning socket and journal binds only the socket safety copies', () async {
+      await boot(withPreview: false);
       final origin = world.clock.now();
-      await pendantSeconds(140);
-      final copies = await close('row-2', origin);
-      expect(copies.where((wal) => wal.conversationId == 'row-1'), isEmpty);
-      expect(copies.where((wal) => wal.conversationId == 'row-2'), isNotEmpty);
-    });
-
-    test('packets held for the first answer and then kept as copies by a grant are not tagged either', () async {
-      await boot();
-      final origin = world.clock.now();
-      await packet(1);
-      await packet(2);
-      await server(_status('ready', grant: true, preview: true, batchOnly: true));
-      expect(onSocket(), isEmpty);
-      expect(inSafetyCopy(), [1, 2]);
-      // Later packets go to the journal as phone files: the two held ones are the only safety copy.
-      await packet(3);
-      expect(inSafetyCopy(), [1, 2]);
-      await world.elapse(const Duration(seconds: 140));
+      await server(_status('ready', batchOnly: false));
+      await pendantSeconds(70);
+      await server(_status('mobile_batch_admission', grant: true, batchOnly: true));
+      await pendantSeconds(70);
+      final streamed = onSocket().length;
+      buffer.seal();
+      await buffer.pending;
+      final journaled = published.fold<int>(0, (n, wal) => n + wal.totalFrames);
+      expect(journaled, greaterThan(0));
+      expect(journaled + streamed, 14000);
       final copies = await close('row-1', origin);
-      expect(world.socket!.sentBinary, isEmpty);
-      expect(copies.where((wal) => wal.conversationId != null), isEmpty);
+      expect(
+          copies.where((wal) => wal.conversationId == 'row-1').fold<int>(0, (n, wal) => n + wal.totalFrames), streamed);
     });
   });
 }

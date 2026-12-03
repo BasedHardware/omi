@@ -15,32 +15,29 @@ decision of the pipeline owners.
 
 ## The rule now
 
-Each session has one transport, chosen by what already carries its audio:
+For an account with both experiment flags, the open socket carries pendant audio until
+the server declares a batch-only session and grants the phone-file journal. The phone uses the
+journal only with Auto-Sync on and Omi transcription. The routing decision is per frame.
 
-| Session and phone | Transport |
+| Phone and session | Primary delivery |
 | --- | --- |
-| The server recognises the session live | the connection |
-| The server only keeps the audio for batch, and the phone uploads by itself | the upload |
-| The server only keeps the audio for batch, and the phone does not upload by itself | the connection |
+| Auto-Sync off or custom transcription | Socket from the first frame |
+| Live, awaiting mode, or no file grant | Socket |
+| Batch-only, grant active, append succeeds | Upload the journal file |
+| Journal warming up, at capacity, or append refused | Socket and ordinary local safety copy |
 
-The third row is the change. The app half of the experiment acts only while
-`SharedPreferencesUtil.uploadsHeldAudioUnasked` is true (Auto-Sync on and Omi's transcription), the
-same switch the upload queue reads (`SyncProvider`, `autoUploadEnabled`). With it false the phone
-behaves exactly as with the experiment off: no hold for the connection's first answer, every packet
-sent on the connection, safety copies tagged with the server's recording row. It is read per packet,
-so turning Auto-Sync off or on takes effect with the next packet. A conversation window in which some
-audio was kept off the connection before the setting changed still closes with untagged safety
-copies, as any window with a mode change does.
+A file-owned frame has its owner sidecar and original bytes on disk before capture skips the
+socket. Complete frames can be recovered after process death, including from an unsealed file.
+The writer syncs at seal and periodically while open. This protects against app termination;
+sudden device power loss has the journal's existing sync interval.
 
-Accepted limit: audio kept off the connection just before the owner turns Auto-Sync off, and not
-uploaded yet, stays in the phone's safety copies and is uploaded by a manual sync or when Auto-Sync
-is turned on again. Normally that is the last file or two, more on a phone with a waiting queue. It
-is what the setting means for any audio the phone holds, and uploading it regardless would mean
-overriding the setting.
+A socket send does not release its safety WAL. Those copies retain their existing recording
+binding and confirmation/repair policy across mode changes. Journal frames never entered that
+WAL. The client does not untag an entire mixed window and re-upload its streamed prefix.
 
-Auto-Sync itself is unchanged: it still decides only whether audio the phone holds is uploaded
-without being asked. A phone with it off never had a second copy in flight, so there was nothing for
-the experiment to remove there.
+Turning Auto-Sync off takes effect for subsequent frames. Files already waiting for upload
+require manual sync or re-enabling the setting. The setting also applies to an offline gap:
+reconnecting the socket sends new frames; it does not itself upload the outstanding WAL.
 
 ## New key
 
