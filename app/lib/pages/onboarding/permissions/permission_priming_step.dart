@@ -81,27 +81,22 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
     final canAsk = status == OmiPermissionStatus.askable;
     final actions = [
       const SizedBox(height: OmiSpacing.xl),
-      _WholeWords(
+      // Labels stay at the reader's size and wrap; a word wider than the button breaks inside itself.
+      OmiButton(
+        key: Key('permission_priming_allow_${widget.permission.name}'),
         label: canAsk ? copy.cta : l10n.openSettings,
-        child: OmiButton(
-          key: Key('permission_priming_allow_${widget.permission.name}'),
-          label: canAsk ? copy.cta : l10n.openSettings,
-          expand: true,
-          maxLines: null,
-          isLoading: _asking,
-          onPressed: _allow,
-        ),
+        expand: true,
+        maxLines: null,
+        isLoading: _asking,
+        onPressed: _allow,
       ),
       const SizedBox(height: OmiSpacing.xxs),
-      _WholeWords(
+      OmiButton.tertiary(
+        key: Key('permission_priming_not_now_${widget.permission.name}'),
         label: l10n.notNow,
-        child: OmiButton.tertiary(
-          key: Key('permission_priming_not_now_${widget.permission.name}'),
-          label: l10n.notNow,
-          expand: true,
-          maxLines: null,
-          onPressed: _next,
-        ),
+        expand: true,
+        maxLines: null,
+        onPressed: _next,
       ),
     ];
     // At the accessibility text sizes the buttons scroll with the copy instead of pinning under it,
@@ -165,39 +160,6 @@ class _PrimingCopy {
   final String body;
   final String cta;
   final Widget illustration;
-}
-
-/// A button label at the reader's text size, wrapping between words. Only when one word alone is
-/// wider than the button at that size does the label shrink, to the size where that word fits, so a
-/// word like "Notifications" never breaks inside itself.
-class _WholeWords extends StatelessWidget {
-  const _WholeWords({required this.label, required this.child});
-
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) {
-      // OmiButton's label: callout, semibold, inside its default horizontal padding.
-      final room = constraints.maxWidth - 2 * OmiSpacing.xl;
-      final style = DefaultTextStyle.of(context).style.merge(OmiType.callout.copyWith(fontWeight: FontWeight.w600));
-      var widest = 0.0;
-      for (final word in label.split(RegExp(r'\s+'))) {
-        final painter = TextPainter(
-          text: TextSpan(text: word, style: style),
-          textDirection: Directionality.of(context),
-          maxLines: 1,
-        )..layout();
-        if (painter.width > widest) widest = painter.width;
-        painter.dispose();
-      }
-      if (widest <= 0 || room <= 0) return child;
-      final fits = room / widest * 0.98;
-      if (MediaQuery.textScalerOf(context).scale(1) <= fits) return child;
-      return MediaQuery.withClampedTextScaling(maxScaleFactor: fits, child: child);
-    });
-  }
 }
 
 /// The picture at the top of a priming screen. No panel of its own: on the light theme a white box

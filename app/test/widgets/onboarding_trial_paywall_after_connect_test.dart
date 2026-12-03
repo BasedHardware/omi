@@ -59,6 +59,7 @@ String _placementKey(String uid) => 'onboarding/trialPaywallPlacement/$uid';
 String _paywallKey(String uid) => 'onboarding/signupPaywall/$uid';
 String _upsellKey(String uid) => 'onboarding/trialUpsell/$uid';
 String _resumeKey(String uid) => 'onboarding/pocket/v3/resumeStep/$uid';
+String _bypassKey(String uid) => 'onboarding/pocket/v3/voiceStepBypassed/$uid';
 
 final class _SignedInGateway implements AuthTokenGateway {
   _SignedInGateway(this.uid);
@@ -241,6 +242,9 @@ class _World {
   /// The pendant connection as the app sees it; it lives as long as one launch, like the app's.
   late DeviceProvider devices;
 
+  /// The Omi is connected when the next launch starts.
+  bool omiAtLaunch = false;
+
   /// A phone-sized surface. The first-memory step's rows are laid out in the test font, whose glyphs
   /// are wider than the app's, so tests that open it use a wider one.
   Size surface = const Size(1179, 2556);
@@ -298,6 +302,7 @@ Future<void> _boot(WidgetTester tester, _World world, {bool subscriptionRead = t
   AuthService.installLocalHarnessTokenGateway(_SignedInGateway(world.uid));
   world.usage = _Usage(world);
   world.devices = DeviceProvider();
+  if (world.omiAtLaunch) world.omi(true);
   if (world.catalog != null) world.usage.debugSetAvailablePlans(world.catalog);
   if (subscriptionRead) await world.usage.fetchSubscription();
   await tester.pumpWidget(MultiProvider(
@@ -885,7 +890,7 @@ void main() {
       await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
       expect(find.byType(FoundOmiWidget), findsOneWidget);
-      expect(await world.keys(), {_paywallKey(world.uid), _upsellKey(world.uid)});
+      expect(await world.keys(), {_paywallKey(world.uid), _upsellKey(world.uid), _bypassKey(world.uid)});
       expect(world.flags.reloads, 0);
       await _deliver(tester);
       expect(world.exposures, isEmpty);
@@ -1088,12 +1093,58 @@ void main() {
       expect(world.resumeStep, _foundOmiStep);
 
       // The Omi reconnects before the next launch: the reader already reached the survey and stays there.
+      world.omiAtLaunch = true;
       await _relaunch(tester, world);
-      world.omi(true);
-      await _relaunch(tester, world);
+      expect(world.devices.isConnected, isTrue);
       expect(find.byType(FirstMemoryStep), findsNothing);
       expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(world.resumeStep, _foundOmiStep);
+    });
+  });
+
+  group('Back after going past the first-memory step', () {
+    testWidgets('an Omi that connects on the survey: Back opens Connect and Connect stays', (tester) async {
+      final world =
+          await _launch(tester, step: _pairingStep, stored: {_paywallKey: 'closed', _upsellKey: true}, arrange: _wide);
+      SharedPreferencesUtil().deviceOnboardingCompleted = true;
+      await _skipPairing(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      world.omi(true);
+
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(world.resumeStep, _pairingStep);
+      await _deliver(tester);
+      expect(world.count('Onboarding Step Pairing Completed'), 1);
+
+      // Leaving Connect again is a new choice, made from the connection now.
+      await _skipPairing(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+      expect(SharedPreferencesUtil().getBool(_bypassKey(world.uid)), isFalse);
+    });
+
+    testWidgets('relaunched on the survey with an Omi connected: Back opens Connect and Connect stays', (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: {_paywallKey: 'closed', _upsellKey: true});
+      await _skipPairing(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(SharedPreferencesUtil().getBool(_bypassKey(world.uid)), isTrue);
+
+      world.omiAtLaunch = true;
+      await _relaunch(tester, world);
+      expect(world.devices.isConnected, isTrue);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+
+      // Killed on Connect: the next launch keeps it open too.
+      await _relaunch(tester, world);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      expect(find.byType(FirstMemoryStep), findsNothing);
     });
   });
 

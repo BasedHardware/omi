@@ -286,6 +286,7 @@ void main() {
   const resume = 'onboarding/pocket/v3/resumeStep/$_uid';
   const paywall = 'onboarding/signupPaywall/$_uid';
   const downsell = 'onboarding/trialUpsell/$_uid';
+  const bypassed = 'onboarding/pocket/v3/voiceStepBypassed/$_uid';
   const consent = ['Onboarding Step AI Consent Completed', 'Onboarding Step Completed'];
   const opened = ['Paywall Variant Shown', 'Paywall Opened'];
 
@@ -325,7 +326,7 @@ void main() {
     expect(find.byType(TrialPaywallPage), findsNothing);
     expect(find.byType(TrialUpsellContent), findsNothing);
     expect(find.byType(FoundOmiWidget), findsOneWidget);
-    expect(await world.stored(), {resume: _pairingStep + 2, paywall: 'closed', downsell: true});
+    expect(await world.stored(), {resume: _pairingStep + 2, paywall: 'closed', downsell: true, bypassed: true});
     expect(await world.events(tester), [...offered, 'Onboarding Step Pairing Completed']);
     // The rule was never asked.
     expect(world.flags.reloads, 0);

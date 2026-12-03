@@ -68,14 +68,16 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// An Omi was connected when the first-memory step opened; the step listens through it.
   bool _deviceConnected = false;
 
-  /// This run reached the survey through the first-memory step (true) or past it (false); null
-  /// after a relaunch that resumed at the survey.
-  bool? _taughtOnTheWay;
-
   /// v3: the name moved from last to first. v2: permissions split, language before pairing, first
   /// memory added.
   static String resumeKey(String uid) => 'onboarding/pocket/v3/resumeStep/$uid';
   static String firstMemoryKey(String uid) => 'onboarding/pocket/v3/firstMemoryMade/$uid';
+
+  /// Set when the flow went past the first-memory step for want of an Omi; cleared when the step
+  /// opens. Kept on disk so Back takes the same path after a relaunch.
+  static String voiceStepBypassedKey(String uid) => 'onboarding/pocket/v3/voiceStepBypassed/$uid';
+
+  bool get _voiceStepBypassed => SharedPreferencesUtil().getBool(voiceStepBypassedKey(SharedPreferencesUtil().uid));
 
   /// Sign-in usually brings a name; the name step only runs when it did not.
   static bool get needsName => SharedPreferencesUtil().givenName.trim().isEmpty;
@@ -109,8 +111,13 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   int _resolve(int index) {
     if (index != kFirstMemoryPage) return index;
     final teach = _canTeach;
-    _taughtOnTheWay = teach;
-    if (teach) _deviceConnected = _omiConnected;
+    final key = voiceStepBypassedKey(SharedPreferencesUtil().uid);
+    if (teach) {
+      _deviceConnected = _omiConnected;
+      SharedPreferencesUtil().remove(key);
+    } else {
+      SharedPreferencesUtil().saveBool(key, true);
+    }
     return teach ? kFirstMemoryPage : kFoundOmiPage;
   }
 
@@ -202,6 +209,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     if (saved) {
       SharedPreferencesUtil().remove(resumeKey(uid));
       SharedPreferencesUtil().remove(firstMemoryKey(uid));
+      SharedPreferencesUtil().remove(voiceStepBypassedKey(uid));
     }
     _finishing = false;
   }
@@ -239,7 +247,9 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
       case kPrimaryLanguagePage:
         return PrimaryLanguageWidget(goNext: () => _step('Primary Language', kPairingPage));
       case kPairingPage:
-        return PocketPairingStep(onDone: _leavePairing);
+        // Back from a survey reached past the first-memory step: Connect stays open even if an Omi
+        // connected since; leaving it again picks the next step from the connection then.
+        return PocketPairingStep(onDone: _leavePairing, advanceOnReconnect: !_voiceStepBypassed);
       case kFirstMemoryPage:
         return FirstMemoryStep(deviceConnected: _deviceConnected, onDone: _leaveFirstMemory);
       case kFoundOmiPage:
@@ -262,10 +272,10 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
         _show(_afterLocation == kBackgroundPage ? kBackgroundPage : kLocationPage);
       case kFirstMemoryPage:
         _show(kPairingPage);
-      // Back the way the reader came: past the first-memory step goes to pairing; through it (or
-      // unknown after a relaunch) reopens it only while an Omi is still there to listen.
+      // Back the way the reader came: past the first-memory step goes to pairing; through it reopens
+      // it only while an Omi is still there to listen.
       case kFoundOmiPage:
-        _show(_taughtOnTheWay != false && _canTeach ? kFirstMemoryPage : kPairingPage);
+        _show(!_voiceStepBypassed && _canTeach ? kFirstMemoryPage : kPairingPage);
       default:
         break;
     }
