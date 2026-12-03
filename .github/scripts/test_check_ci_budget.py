@@ -182,6 +182,86 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(totals(data)[0]["linux"], row["budget_p50_minutes"] * 5)
         self.assertEqual(refresh(self.root)["jobs"]["fixture.yml/test"]["expected_merge_group_runs_per_day"], 4)
 
+    def test_fail_fast_merge_group_gate_preserves_existing_run_forecast(self):
+        old_if = "${{ !cancelled() }}"
+        fail_fast_if = "${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}"
+        job = "  test:\n    runs-on: ubuntu-latest\n"
+        old_workflow = MERGE_GROUP_WORKFLOW.replace(
+            job, f"  merge-gate:\n    if: {old_if}\n    runs-on: ubuntu-latest\n"
+        )
+        self.path.write_text(old_workflow)
+        refresh(self.root)
+        base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        key = "fixture.yml/merge-gate"
+        base["jobs"][key]["rationale"] = "Required gate runs once for each existing workflow event"
+        self.save(base)
+        self.base = copy.deepcopy(base)
+
+        fail_fast_workflow = old_workflow.replace(f"if: {old_if}", f"if: {fail_fast_if}")
+        self.path.write_text(fail_fast_workflow)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = (
+            "Required gate survives merge-group fail-fast cancellation without adding workflow runs"
+        )
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+        # Keep the exception narrow: an unrelated always-on broadening still
+        # needs an explicit run or budget forecast.
+        self.path.write_text(fail_fast_workflow.replace(fail_fast_if, "${{ always() }}"))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = "Unconditionally active gate"
+        self.save(data)
+        self.assertIn(
+            "expanded job needs explicit budget or expected-runs change",
+            " ".join(validate(self.root, self.base)),
+        )
+
+    def test_fail_fast_merge_group_budget_exception_does_not_cover_other_jobs(self):
+        old_if = "${{ !cancelled() }}"
+        fail_fast_if = "${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}"
+        job = "  test:\n    runs-on: ubuntu-latest\n"
+        old_workflow = MERGE_GROUP_WORKFLOW.replace(job, f"  test:\n    if: {old_if}\n    runs-on: ubuntu-latest\n")
+        self.path.write_text(old_workflow)
+        refresh(self.root)
+        base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        key = "fixture.yml/test"
+        base["jobs"][key]["rationale"] = "Required test job retains its existing run forecast"
+        self.save(base)
+        self.base = copy.deepcopy(base)
+
+        self.path.write_text(old_workflow.replace(f"if: {old_if}", f"if: {fail_fast_if}"))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = "Unrelated test job condition was widened"
+        self.save(data)
+        self.assertIn(
+            "expanded job needs explicit budget or expected-runs change",
+            " ".join(validate(self.root, self.base)),
+        )
+
+    def test_failure_only_merge_group_job_can_have_no_pr_frequency(self):
+        fail_if = "${{ failure() && github.event_name == 'merge_group' }}"
+        workflow = MERGE_GROUP_WORKFLOW.replace(
+            "  test:\n    runs-on: ubuntu-latest\n",
+            f"  test:\n    if: {fail_if}\n    runs-on: ubuntu-latest\n",
+        )
+        self.path.write_text(workflow)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        key = "fixture.yml/test"
+        data["jobs"][key]["expected_runs_per_day"] = 0
+        data["jobs"][key]["expected_runs_class"] = "merge-group-only"
+        data["jobs"][key]["expected_merge_group_runs_per_day"] = 2
+        data["jobs"][key]["budget_p50_minutes"] = 1
+        data["jobs"][key]["rationale"] = "Failure-only coordinator has a reviewed merge-group forecast"
+        self.save(data)
+        self.base = copy.deepcopy(data)
+
+        self.assertEqual(validate(self.root, self.base), [])
+
     def test_merge_group_selected_and_noop_forecasts_have_separate_costs(self):
         self.path.write_text(MERGE_GROUP_WORKFLOW)
         refresh(self.root)

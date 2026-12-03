@@ -199,11 +199,12 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
-    # `!cancelled()` (not `always()`): a run cancelled by cancel-in-progress
-    # must leave the gate neutral instead of executing against `cancelled`
-    # upstream results and minting a red check with no code cause.
-    assert 'if: ${{ !cancelled() }}' in gate
-    assert 'if: ${{ always() }}' not in gate
+    # Keep a cancelled merge-group gate alive so the required check fails
+    # closed; superseded PR runs still go neutral through the event condition.
+    assert "if: ${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}" in gate
+    assert 'if: ${{ always() }}' in gate
+    assert 'if: ${{ !cancelled() }}' not in gate
+    assert 'if [[ "$result" != success ]]' in gate
     gate_needs = next(line for line in gate.splitlines() if line.strip().startswith('needs:'))
     for job_name in (
         'scope',
