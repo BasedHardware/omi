@@ -652,6 +652,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
         r'\n        {"name": "BPP_FENCE_PRECONDITION_EXEMPT", "value": "true"},'
         r'\n        {"name": "BATCH_READY_COUNT_CAP_ENABLED", "value": "true"},'
+        r'\n        {"name": "BPP_CERT_MODE", "value": "shadow"},'
         r'\n        {"name": "CAPTURE_CLOCK_PREFIX_PROBE_ENABLED", "value": "false"},'
         r'\n        {"name": "CONVERSATION_TERMINAL_FAMILY_MODE", "value": "on"},',
         payload,

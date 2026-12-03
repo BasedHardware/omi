@@ -40,6 +40,7 @@ from database import batch_pipeline_projection_outbox as outbox
 from database.firestore_read_origin import read_origin
 from database._client import get_data_plane_firestore_client
 from database import record_recovery_gate
+from database import batch_privacy_cert
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
@@ -284,7 +285,7 @@ class FirestoreTransaction:
             uid,
             conversation_ids=ids,
             expected_generation=expected_generation,
-            shared_owner_cache=True,
+            cert_site=batch_privacy_cert.store_site(),
             **({'read_budget': self.read_budget} if self.read_budget is not None else {}),
         )
 
