@@ -187,6 +187,48 @@ async def test_reader_defers_journal_but_never_skips_conversation_delete(serving
     assert not marker.get().exists
 
 
+@pytest.mark.parametrize('committed', [False, True], ids=['before-commit', 'lost-commit-reply'])
+def test_begin_erasure_failure_preserves_legacy_purge_and_requires_retry(serving, monkeypatch, committed):
+    from database import _client, pendant_journal_erasure as erasure, users
+    from database.batch_pipeline_privacy import privacy_owner_key
+    from database.pendant_journal_intake import erasure_queue, owners
+
+    uid, source, client, bucket = serving
+    generation = service.capability(uid, source)['generation']
+    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(users, 'db', client)
+    owner = privacy_owner_key(uid)
+    marker = erasure_queue(client, 'dev').document(owner)
+    root = owners(client, 'dev').document(owner)
+    conversation = bucket.blob(uid + '/conversation.wav')
+    conversation.upload_from_string(b'synthetic conversation')
+    begin = erasure._begin_erasure
+
+    def interrupted(*args, **kwargs):
+        if committed:
+            begin(*args, **kwargs)
+        raise TimeoutError('journal transaction unavailable')
+
+    def purge_legacy(principal):
+        assert principal == uid
+        assert client.collection('users').document(uid).get().get('store_recording_permission') is False
+        if conversation.exists():
+            conversation.delete()
+
+    with monkeypatch.context() as failure:
+        failure.setattr(erasure, '_begin_erasure', interrupted)
+        with pytest.raises(TimeoutError, match='journal transaction unavailable'):
+            erasure.revoke_journal_recordings(uid, delete_recordings=purge_legacy)
+    assert not conversation.exists()
+    assert marker.get().exists is committed
+    with pytest.raises(IntakeDenied):
+        service.capability(uid, source)
+    erasure.revoke_journal_recordings(uid, delete_recordings=purge_legacy)
+    assert root.get().get('generation') == generation + 1
+    assert root.get().get('state') == 'erased'
+    assert not marker.get().exists
+
+
 def test_transports_distinguish_rate_limits_and_privacy_refusals():
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient

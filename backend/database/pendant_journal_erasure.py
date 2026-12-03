@@ -63,7 +63,16 @@ def batch_input(uid, uri, stage):
 def revoke_journal_recordings(uid, *, delete_recordings):
     # Both journal namespaces are fenced before the legacy purge. If storage
     # is busy or unavailable, each committed journal marker is independently recoverable.
-    pending = _begin_erasure(uid, client=None, revoke=True, expected=None, stage=None)
+    try:
+        pending = _begin_erasure(uid, client=None, revoke=True, expected=None, stage=None)
+    except Exception:
+        # Preserve the original consent-and-purge path when only journal initialization fails.
+        # The caller must still retry because the journal marker may not have committed.
+        from database.users import set_user_store_recording_permission
+
+        set_user_store_recording_permission(uid, False)
+        delete_recordings(uid)
+        raise
     delete_recordings(uid)
     try:
         _erase_pending(uid, pending, None)
