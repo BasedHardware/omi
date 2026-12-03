@@ -1800,6 +1800,7 @@ admission.
 | `SONIOX_ORDERED_FINALIZE` | 2026-11-23 | SCA-3889 retired the Soniox ordered-finalize runtime reader in #26136. Reserve the name so live configuration adoption cannot restore the binding. |
 | `clients_boundary_evidence` | 2026-11-22 | SCA-3689 retires the dormant macOS meeting boundary evidence producer. The server intake is retained for released builds. |
 | `DREAM_HUNT_BACKOFF_MODE` | 2026-11-22 | SCA-3686: Nov 17 retirement ruling; Nov 22 serving readback confirmed shadow defaults and no serving cohort. |
+| `one_capture_transport` | 2026-12-03 | Replaced by one_capture_transport_v2 after issue 27127. TestFlight 1.0.603 still reads this key and its app half keeps audio off the connection on a phone that uploads nothing by itself (Auto-Sync off), so the name stays reserved: no code reads it again and its flag store rule stays inactive. |
 | `DREAM_HUNT_BACKOFF_MODE_SERVE_PERCENT` | 2026-11-22 | SCA-3686: Nov 17 retirement ruling; Nov 22 serving readback confirmed shadow defaults and no serving cohort. |
 | `DREAM_MATERIAL_BUDGET_MODE` | 2026-11-22 | SCA-3686: Nov 17 retirement ruling; Nov 22 serving readback confirmed shadow defaults and no serving cohort. |
 | `DREAM_MATERIAL_BUDGET_MODE_SERVE_PERCENT` | 2026-11-22 | SCA-3686: Nov 17 retirement ruling; Nov 22 serving readback confirmed shadow defaults and no serving cohort. |

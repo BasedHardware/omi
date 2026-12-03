@@ -6,7 +6,12 @@ checked that an upload would run. A phone with Auto-Sync off (or a custom transc
 uploads nothing by itself, so an admitted account on such a phone had no transport at all and
 recorded nothing while Home showed "Listening"
 ([issue 27127](https://github.com/BasedHardware/omi/issues/27127)). The rule was set inactive on
-2026-12-02.
+2026-12-02 and the experiment's code was removed the same night
+([removal note](2026-12-02-one-capture-transport-removed.md)).
+
+This change brings the code back as it was, with the missing rule added and under a new key. Nothing
+is switched on by it: the new key has no flag store rule, and admitting accounts is a separate
+decision of the pipeline owners.
 
 ## The rule now
 
@@ -27,6 +32,12 @@ so turning Auto-Sync off or on takes effect with the next packet. A conversation
 audio was kept off the connection before the setting changed still closes with untagged safety
 copies, as any window with a mode change does.
 
+Accepted limit: audio kept off the connection just before the owner turns Auto-Sync off, and not
+uploaded yet, stays in the phone's safety copies and is uploaded by a manual sync or when Auto-Sync
+is turned on again. Normally that is the last file or two, more on a phone with a waiting queue. It
+is what the setting means for any audio the phone holds, and uploading it regardless would mean
+overriding the setting.
+
 Auto-Sync itself is unchanged: it still decides only whether audio the phone holds is uploaded
 without being asked. A phone with it off never had a second copy in flight, so there was nothing for
 the experiment to remove there.
@@ -36,7 +47,8 @@ the experiment to remove there.
 The experiment is now `one_capture_transport_v2`, for the app and the server. TestFlight 1.0.603
 contains the app half without this rule and reads only the old key, which has no rule reader left on
 the server and must not be activated again. The flag store has no per-build condition, so a new key
-is the only way to keep those builds on the baseline. The server half is unchanged apart from the
+is the only way to keep those builds on the baseline. The old key is listed under `retired:` in
+`config/feature-flags.yaml`, so the registry check refuses code that reads it again. The server half is unchanged apart from the
 key.
 
 ## Not covered

@@ -12,6 +12,8 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/models/custom_stt_config.dart';
+import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
@@ -264,6 +266,25 @@ void main() {
       await packet(4);
       expect(onSocket(), [2, 3]);
       expect(inSafetyCopy(), [1, 2, 3, 4]);
+    });
+
+    // The other half of the same switch: with a transcription service of the owner's choice the upload
+    // queue does not run either, whatever Auto-Sync says.
+    test('a custom transcription service chosen during a connection: every later packet is sent', () async {
+      await boot(withPreview: false);
+      await server(_status('ready', batchOnly: true));
+      await packet(1);
+      expect(onSocket(), isEmpty);
+      await SharedPreferencesUtil().saveCustomSttConfig(const CustomSttConfig(provider: SttProvider.deepgram));
+      expect(SharedPreferencesUtil().autoSyncOfflineRecordings, isTrue);
+      expect(SharedPreferencesUtil().uploadsHeldAudioUnasked, isFalse);
+      expect(world.controller.withholdsSocketAudioForTesting, isFalse);
+      await packet(2);
+      expect(onSocket(), [2]);
+      await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      await packet(3);
+      expect(onSocket(), [2]);
+      expect(inSafetyCopy(), [1, 2, 3]);
     });
   });
 
