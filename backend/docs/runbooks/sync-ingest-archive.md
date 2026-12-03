@@ -23,7 +23,7 @@ because COALESCE pins the shared `AUDIO_ARCHIVE_PERCENT` at 100 fleet-wide:
 | `AUDIO_ARCHIVE_READ_ENABLED` (default on) | Prefer checksum-verified raw coverage for span-bearing legacy chunks in merge, playback, and final-pass consumers of the shared decoder. Missing/incomplete raw keeps PCM. |
 | `AUDIO_ARCHIVE_SYNC_ENABLED` | v1/v2 SD/offline uploads archive original file bytes before decode/acceptance; lossy backend Opus chunks become derived renditions. Existing mobile-batch archival remains mandatory. |
 | `AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED` + `AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT` (default off/0) | Route merged/playback caches, sync renditions and new intake staging to `BUCKET_AUDIO_DERIVED`. Canonical raw stays multi-region. Ramps against its own percent (not `AUDIO_ARCHIVE_PERCENT`, which COALESCE pins at 100, or the enable flag would be an instant 100% cutover). |
-| `AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT` (default 0; pusher only; also needs `AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED`) | Route new pusher PCM chunk batches (`chunks/…batch.*`) to `BUCKET_AUDIO_DERIVED`. These are renditions of the canonical raw-live packs, which stay multi-region. Readers list and resolve both buckets; the merge copies inside the chunk's own bucket, deletes sweep both, and the v2 collision check covers both. Before admitting anyone: the derived bucket has no lifecycle `Delete` rule and has soft delete, and the batch worker has `audioDerivedBucket` set with read IAM on that bucket. Otherwise retained-audio references to it are refused. Roll back the percent to 0 and keep `BUCKET_AUDIO_DERIVED` configured. |
+| `AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT` (default 0; pusher only; also needs `AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED`) | Route new pusher PCM chunk batches (`chunks/…batch.*`) to `BUCKET_AUDIO_DERIVED`. These are renditions of raw-live packs. Canonical raw-live routing has its own destination and percentage. Readers list and resolve both buckets; the merge copies inside the chunk's own bucket, deletes sweep both, and the v2 collision check covers both. Before admitting anyone: the derived bucket has no lifecycle `Delete` rule and has soft delete, and the batch worker has `audioDerivedBucket` set with read IAM on that bucket. Otherwise retained-audio references to it are refused. Roll back the percent to 0 and keep `BUCKET_AUDIO_DERIVED` configured. |
 | COALESCE (always on; `AUDIO_ARCHIVE_COALESCE_ENABLED` retired 2026-11-09) | Share concurrent identical file rebuild results, including failures; released admission permits retry. Existing fingerprint-named Cloud Tasks and distributed conversation leases still cover cross-instance rebuilds. |
 
 Stored-format decode support is permanent, with raw playback gated by READ.
@@ -132,6 +132,32 @@ Conversation deletion also purges linked originals (including a shared multi-con
 raw-live packs, chunks, merged and playback objects in both buckets and all generations.
 Missing regional destinations log and retain the existing bucket/handler.
 Consent-off mobile uploads are accepted without cloud archival.
+
+## Canonical raw-live custody routing
+
+Keep `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT` at 0 during preparation.
+`BUCKET_AUDIO_CANONICAL_REGIONAL` names the separate us-central1 successor
+with versioning enabled, soft delete disabled, and the approved canonical
+retention and hold policy. WAL can use the destination independently. Enable route reservations and
+discovery with `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` on custody writers,
+playback, recovery, batch, and privacy workers before assigning any writes.
+The cohort applies to new conversation-linked custody packs and their
+manifests. Retries keep the destination reserved before the first PUT.
+Unlinked and non-custody archive writes continue on the private bucket.
+
+Playback discovers earlier objects from the private bucket and regional
+objects from committed Firestore receipts with both generations. Roll back
+new assignments with the percentage at 0. Keep route discovery enabled and
+the destination configured.
+The privacy sweep checks both destinations for live, noncurrent, and
+unreceipted copies of the media and manifest. Exercise mixed history, a
+manifest failure across rollback, and conversation and account deletion under
+a held and later released canary before ramping.
+
+Compare native GCS requests (WriteObject, ReadObject and ListObjects), bytes
+and replication spend per committed audio hour. Include the Firestore route
+reservations, receipt publications, and reads in the cost of the cohort.
+Track the derived-chunk LIST retry fix independently.
 
 ## Coexistence with verified owner packs (#21544)
 

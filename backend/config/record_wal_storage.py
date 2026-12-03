@@ -20,17 +20,36 @@ def canonical_archive_buckets() -> tuple[str, ...]:
     return (private, regional) if regional else (private,)
 
 
-def new_record_wal_route(uid: str) -> str | None:
-    """Choose a destination only while reserving a new logical WAL file."""
+def _new_canonical_route(uid: str, env: str, cohort: str) -> str | None:
     from config.policy.batch import cohort_bucket
 
     regional = canonical_regional_bucket()
     if not regional:
         return None
     try:
-        percent = float(os.getenv('AUDIO_CANONICAL_REGIONAL_WAL_PERCENT', '0'))
+        percent = float(os.getenv(env, '0'))
     except ValueError:
         return None
-    if 0 < percent <= 100 and cohort_bucket(uid, 'canonical-regional-wal', bits=64) < percent:
+    if 0 < percent <= 100 and cohort_bucket(uid, cohort, bits=64) < percent:
         return regional
     return None
+
+
+def new_record_wal_route(uid: str) -> str | None:
+    """Choose a destination only while reserving a new logical WAL file."""
+    return _new_canonical_route(uid, 'AUDIO_CANONICAL_REGIONAL_WAL_PERCENT', 'canonical-regional-wal')
+
+
+def raw_live_regional_bucket() -> str:
+    # WAL may provision the shared destination independently. Raw-live
+    # reservations and discovery are separate and stay enabled across rollback.
+    if os.getenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED', '').lower() == 'true':
+        return canonical_regional_bucket()
+    return ''
+
+
+def new_raw_live_route(uid: str) -> str | None:
+    """Choose a destination only while reserving a conversation-linked raw-live pack."""
+    if not raw_live_regional_bucket():
+        return None
+    return _new_canonical_route(uid, 'AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', 'canonical-regional-raw-live')

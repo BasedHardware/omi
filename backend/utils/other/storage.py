@@ -286,7 +286,10 @@ def delete_all_user_storage_objects(uid: str) -> int:
                 for p in (audio_packs.SOURCE_PREFIX, audio_packs.PACK_PREFIX, audio_packs.INDEX_PREFIX)
             ),
         ),
-        (canonical_regional_bucket(), (f'record-wal/{uid}/',)),
+        (
+            canonical_regional_bucket(),
+            tuple(f'{prefix}/{uid}/' for prefix in ('record-wal', 'raw-live', 'audio-outbox')),
+        ),
         (syncing_local_bucket, (f'syncing/{uid}/', f'/tmp/{uid}_')),
         (
             os.getenv('BUCKET_AUDIO_DERIVED'),
@@ -1335,6 +1338,10 @@ def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> i
         listing_kwargs = {'versions': True} if _uses_real_gcs_bucket(bucket) else {}
         for prefix in ('chunks', 'audio', 'raw-live'):
             count += sum(1 for _ in bucket.list_blobs(prefix=f'{prefix}/{uid}/{conversation_id}/', **listing_kwargs))
+    if regional := canonical_regional_bucket():
+        bucket = _get_storage_client().bucket(regional)
+        listing_kwargs = {'versions': True} if _uses_real_gcs_bucket(bucket) else {}
+        count += sum(1 for _ in bucket.list_blobs(prefix=f'raw-live/{uid}/{conversation_id}/', **listing_kwargs))
     return count
 
 
@@ -1383,12 +1390,17 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
     regional = canonical_regional_bucket()
     if regional and regional not in bucket_names:
         bucket = _get_storage_client().bucket(regional)
-        delete_owner_bucket_prefix(
-            bucket,
-            f'record-wal/{uid}/{conversation_id}/',
-            real_gcs=_uses_real_gcs_bucket(bucket),
-            tolerate_object_races=False,
-        )
+        for prefix in ('record-wal', 'raw-live', 'audio-outbox'):
+            delete_owner_bucket_prefix(
+                bucket,
+                f'{prefix}/{uid}/{conversation_id}/',
+                real_gcs=_uses_real_gcs_bucket(bucket),
+                tolerate_object_races=False,
+            )
+        from database.raw_live_routes import delete_conversation_routes
+
+        delete_conversation_routes(uid, conversation_id)
+        invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
 
 
 @object_get_reader(Reader.PLAYBACK_MEDIA)
@@ -1569,7 +1581,11 @@ def download_audio_chunks_and_merge(
             path,
             uid,
             sample_rate,
-            download_kwargs={'if_generation_match': entry['generation']} if strict_sources else None,
+            download_kwargs=(
+                {'if_generation_match': entry['generation']}
+                if strict_sources or (entry.get('bucket') and path.startswith(f'raw-live/{uid}/'))
+                else None
+            ),
             raw_memo=raw_memo,
         )
 
