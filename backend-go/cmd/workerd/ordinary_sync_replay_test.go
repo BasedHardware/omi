@@ -100,7 +100,10 @@ func TestOrdinarySyncReplay(t *testing.T) {
 		},
 	}, nil, true)
 	// Export independent resolver attempts from the worker, not from the stored document.
-	documents := runtime.family.Documents.(finalizationDocuments)
+	documents, ok := runtime.family.Documents.(finalizationDocuments)
+	if !ok {
+		t.Fatal("missing serving finalization adapter")
+	}
 	var resolverMu sync.Mutex
 	var resolverExits []map[string]any
 	var resolverClock []float64

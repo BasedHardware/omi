@@ -53,19 +53,9 @@ func (s Store) stageSyncSpeakers(ref Ref, fields, row map[string]any) error {
 	if err != nil {
 		return err
 	}
-	segments := make([]captureSegment, len(raw))
-	scopes := make([]string, 0, 8)
-	for i, item := range raw {
-		seg := &segments[i]
-		if err := json.Unmarshal(item, seg); err != nil {
-			return ErrUndecodable
-		}
-		if strings.HasPrefix(seg.Scope, "final:batch:") || strings.HasPrefix(seg.Provider.Scope, "final:batch:") {
-			return nil
-		}
-		if scope := resolverIdentifier(seg.Scope); scope != "" && len(scopes) < 8 && !slices.Contains(scopes, scope) {
-			scopes = append(scopes, scope)
-		}
+	segments, scopes, err := captureSegments(raw)
+	if err != nil || segments == nil {
+		return err
 	}
 
 	reason, status := "empty_transcript", "absent"
@@ -80,22 +70,47 @@ func (s Store) stageSyncSpeakers(ref Ref, fields, row map[string]any) error {
 			"status": status, "version": 2, "participant_speaker_ids": resolution.Participants,
 		}
 		if resolution.Changed {
-			encoded, err := json.Marshal(raw)
-			if err != nil {
+			if err := s.stageCaptureTranscript(ref, fields, row, raw); err != nil {
 				return err
 			}
-			blob, err := s.Codec.ProtectJSON(ref.Owner, encoded, row["data_protection_level"] != "standard")
-			if err != nil {
-				return err
-			}
-			fields["transcript_segments"] = blob
-			fields["transcript_segments_compressed"] = true
 		}
 	} else if old := field[map[string]any](row, "speaker_resolution"); old != nil {
 		status = field[string](old, "status")
 	}
 	ended := s.Clock.Now()
 	stageSyncResolver(ref, fields, row, reason, status, len(segments), scopes, began, ended, s.ObserveSyncResolver)
+	return nil
+}
+
+func captureSegments(raw []json.RawMessage) ([]captureSegment, []string, error) {
+	segments := make([]captureSegment, len(raw))
+	scopes := make([]string, 0, 8)
+	for i, item := range raw {
+		seg := &segments[i]
+		if err := json.Unmarshal(item, seg); err != nil {
+			return nil, nil, ErrUndecodable
+		}
+		if strings.HasPrefix(seg.Scope, "final:batch:") || strings.HasPrefix(seg.Provider.Scope, "final:batch:") {
+			return nil, nil, nil
+		}
+		if scope := resolverIdentifier(seg.Scope); scope != "" && len(scopes) < 8 && !slices.Contains(scopes, scope) {
+			scopes = append(scopes, scope)
+		}
+	}
+	return segments, scopes, nil
+}
+
+func (s Store) stageCaptureTranscript(ref Ref, fields, row map[string]any, raw []json.RawMessage) error {
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	blob, err := s.Codec.ProtectJSON(ref.Owner, encoded, row["data_protection_level"] != "standard")
+	if err != nil {
+		return err
+	}
+	fields["transcript_segments"] = blob
+	fields["transcript_segments_compressed"] = true
 	return nil
 }
 
@@ -135,21 +150,28 @@ func captureSyncSpeakers(raw []json.RawMessage, segments []captureSegment) (capt
 		slices.Sort(result.Participants)
 	}
 
+	changed, err := updateCaptureIdentities(raw, segments, len(ownerVoices) > 1)
+	result.Changed = changed
+	return result, err
+}
+
+func updateCaptureIdentities(raw []json.RawMessage, segments []captureSegment, conflicting bool) (bool, error) {
+	changed := false
 	for i, seg := range segments {
 		var doc map[string]json.RawMessage
 		if err := json.Unmarshal(raw[i], &doc); err != nil || doc == nil {
-			return result, ErrUndecodable
+			return false, ErrUndecodable
 		}
-		if !applyCaptureIdentity(doc, seg, len(ownerVoices) > 1) {
+		if !applyCaptureIdentity(doc, seg, conflicting) {
 			continue
 		}
 		updated, err := json.Marshal(doc)
 		if err != nil {
-			return result, err
+			return false, err
 		}
-		raw[i], result.Changed = updated, true
+		raw[i], changed = updated, true
 	}
-	return result, nil
+	return changed, nil
 }
 
 func (s captureSegment) id() int {
@@ -157,7 +179,10 @@ func (s captureSegment) id() int {
 		return *s.SpeakerID
 	}
 	_, suffix, _ := strings.Cut(s.Speaker, "_")
-	id, _ := strconv.Atoi(strings.TrimSpace(suffix))
+	id, err := strconv.Atoi(strings.TrimSpace(suffix))
+	if err != nil {
+		return 0
+	}
 	return id
 }
 
@@ -199,8 +224,9 @@ func stageSyncResolver(ref Ref, fields, row map[string]any, reason, status strin
 		scope = scopes[0]
 	}
 	if len(live) > 0 {
-		last, _ := live[len(live)-1].(map[string]any)
-		socket = resolverIdentifier(field[string](last, "socket"))
+		if last, ok := live[len(live)-1].(map[string]any); ok {
+			socket = resolverIdentifier(field[string](last, "socket"))
+		}
 	}
 	scores := field[map[string]any](row, "speaker_match_scores")
 	current := map[string]any{
