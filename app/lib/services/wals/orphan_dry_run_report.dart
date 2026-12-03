@@ -96,7 +96,8 @@ class OrphanDryRunReporter {
   Future<void> finish(Directory dir, SharedPreferences prefs, DateTime now, Map<String, Object?>? counts,
       {required bool interrupted,
       String? interruptionReason,
-      Future<void> Function(Map<String, Object?>) emit = _emit}) async {
+      Future<void> Function(Map<String, Object?>) emit = _emit,
+      void Function(WalIndexMix) emitIndexMix = _emitIndexMix}) async {
     if (!_busy) return;
     try {
       if (counts == null) {
@@ -122,6 +123,9 @@ class OrphanDryRunReporter {
       await tmp.create(exclusive: true);
       await tmp.writeAsString(jsonEncode(report), flush: true);
       await tmp.rename('${dir.path}/${complete ? filename : incompleteFilename}');
+      // The index mix is read from the main index itself, so it rides every written pass.
+      final mix = indexMixEventFor(report);
+      if (mix != null) emitIndexMix(mix);
       if (!complete) {
         // Counts only, on the device. The daily report and its event wait for a clean census.
         _incomplete++;
@@ -148,6 +152,42 @@ class OrphanDryRunReporter {
     } finally {
       const TypedEvents().emit(eventFor(report));
     }
+  }
+
+  static void _emitIndexMix(WalIndexMix event) => const TypedEvents().emit(event);
+
+  static WalIndexMix? indexMixEventFor(Map<String, Object?> report) {
+    final mix = report['wal_index_mix'];
+    if (mix is! Map) return null;
+    final classes = mix['by_class'] as Map;
+    int count(String kind, String metric) => (classes[kind] as Map)[metric] as int;
+    return WalIndexMix(
+        rows: mix['rows'] as int,
+        encodedBytes: mix['encoded_bytes'] as int,
+        invalidRows: count('invalid', 'rows'),
+        invalidBytes: count('invalid', 'bytes'),
+        notDiskRows: count('not_disk', 'rows'),
+        notDiskBytes: count('not_disk', 'bytes'),
+        playbackCopyRows: count('playback_copy', 'rows'),
+        playbackCopyBytes: count('playback_copy', 'bytes'),
+        emptyRingMarkerRows: count('empty_ring_marker', 'rows'),
+        emptyRingMarkerBytes: count('empty_ring_marker', 'bytes'),
+        protectedRows: count('protected', 'rows'),
+        protectedBytes: count('protected', 'bytes'),
+        pendingRows: count('pending', 'rows'),
+        pendingBytes: count('pending', 'bytes'),
+        syncedUnconfirmedRows: count('synced_unconfirmed', 'rows'),
+        syncedUnconfirmedBytes: count('synced_unconfirmed', 'bytes'),
+        syncedRecentRows: count('synced_recent', 'rows'),
+        syncedRecentBytes: count('synced_recent', 'bytes'),
+        syncedOldRows: count('synced_old', 'rows'),
+        syncedOldBytes: count('synced_old', 'bytes'),
+        duplicateGroups: mix['duplicate_groups'] as int,
+        duplicateExtraRows: mix['duplicate_extra_rows'] as int,
+        duplicateExtraBytes: mix['duplicate_extra_bytes'] as int,
+        duplicateFileMissingRows: mix['duplicate_file_missing_rows'] as int,
+        samePathVariantRows: mix['same_path_variant_rows'] as int,
+        censusComplete: report['census_complete'] == true);
   }
 
   static OrphanReclaimDryRun eventFor(Map<String, Object?> report) {
