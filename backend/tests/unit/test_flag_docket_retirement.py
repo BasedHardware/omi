@@ -51,31 +51,23 @@ def test_ladder_retirement_keeps_stt_cap_admission_identical(monkeypatch, value,
 
 def test_migrated_membership_has_no_environment_fallback(monkeypatch):
     monkeypatch.setenv('AUDIO_ARCHIVE_UID_ALLOWLIST', 'synthetic-owner')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_UIDS', 'synthetic-owner')
-    for cohort in ('audio-archive', 'mobile-standard-batch'):
-        assert rollout_cohorts.COHORT_ENVS[cohort]() == ''
-        assert not rollout_cohorts.legacy_membership('synthetic-owner', cohort)
+    assert rollout_cohorts.COHORT_ENVS['audio-archive']() == ''
+    assert not rollout_cohorts.legacy_membership('synthetic-owner', 'audio-archive')
     assert 'first-summary' not in rollout_cohorts.COHORT_ENVS
 
 
 def test_injected_cohorts_keep_member_admission_and_revocation(monkeypatch):
     from config import audio_archive
-    from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled
 
     monkeypatch.setenv('AUDIO_ARCHIVE_SYNC_ENABLED', 'true')
     monkeypatch.setenv('AUDIO_ARCHIVE_PERCENT', '0')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'true')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_PERCENT', '0')
-    members = {'audio-archive', 'mobile-standard-batch'}
+    members = {'audio-archive'}
     monkeypatch.setattr(
         rollout_cohorts,
         '_membership_resolver',
         lambda uid, name, **kwargs: uid == 'synthetic-owner' and name in members,
     )
     assert audio_archive.admitted('synthetic-owner', 'SYNC')
-    assert mobile_standard_batch_enabled('synthetic-owner')
     assert not audio_archive.admitted('synthetic-nonmember', 'SYNC')
-    assert not mobile_standard_batch_enabled('synthetic-nonmember')
     members.clear()
     assert not audio_archive.admitted('synthetic-owner', 'SYNC')
-    assert not mobile_standard_batch_enabled('synthetic-owner')

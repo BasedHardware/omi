@@ -295,10 +295,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             # against a user-day.
             "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED",
             "UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS",
-            # Only listen's runtime reads these to advertise mobile control-channel
-            # admission. Pusher never grants permission; sync archives unconditionally.
-            "MOBILE_STANDARD_BATCH_ENABLED",
-            "MOBILE_STANDARD_BATCH_PERCENT",
             # Only listen reads the mobile/web server-batch-only cohorts: server_batch.selected via
             # request_eligible and via eligible <- create_in_progress_conversation, both called only
             # from routers/listen. Pusher's finalizer uses owned/has_audio and never admits capture.

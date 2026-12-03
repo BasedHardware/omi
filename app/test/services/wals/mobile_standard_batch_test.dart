@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/message_event.dart';
@@ -15,7 +14,6 @@ import 'package:omi/services/wals/wal_frame_encoder.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/capture/capture_end.dart';
 import 'package:omi/services/experiments/mobile_batch_file_cap_gate.dart';
-import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import '../../support/on_device_fakes.dart';
 import '../../support/faulting_wal_writer.dart';
@@ -62,27 +60,6 @@ class _PausedDirectory implements Directory {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class RecordingWedgeMonitor extends CaptureWedgeMonitor {
-  RecordingWedgeMonitor()
-      : super(
-            featureGate: () async => true,
-            track: (_, __) {},
-            bleRetry: (_) async {},
-            appBuild: () => 'test',
-            platform: () => 'test');
-  int connected = 0;
-  final List<bool> endedIntentionally = [];
-  final List<bool> transcriptExpected = [];
-  @override
-  void setTranscriptExpected(int handle, bool expected) => transcriptExpected.add(expected);
-  @override
-  int onCaptureSessionConnected({required String deviceId, required String source}) => ++connected;
-  @override
-  void onCaptureSessionEnded(int handle, {required int binaryBytesSent, bool intentional = false}) {
-    endedIntentionally.add(intentional);
-  }
 }
 
 List<List<int>> readFrames(File file) {
@@ -214,30 +191,6 @@ void main() {
     expect(published.single.ownerUid, 'owner');
     expect(published.single.recordingSessionId, 'old-recording');
     expect(cappedBuffer.append([9], uid: uid, codec: BleAudioCodec.opus, now: clock), isFalse);
-  });
-
-  test('hidden batch retains original speech AND silence; visible frames never replay', () async {
-    await enable();
-    final streamed = <int>[];
-    for (final value in [0, 2, 0]) {
-      if (!route(value)) streamed.add(value);
-      await lane.pendingInference;
-    }
-    state.capturePageOpened();
-    lane.visibilityChanged();
-    if (!route(3)) streamed.add(3);
-    state.capturePageClosed();
-    if (!route(4)) streamed.add(4);
-    await lane.close();
-    final saved = published.expand((w) => readFrames(File('${directory.path}/${w.filePath}'))).toList();
-    expect(saved, [
-      [0],
-      [2],
-      [0],
-      [4]
-    ]);
-    expect(streamed, [3]);
-    expect(saved.expand((frame) => frame).where((v) => streamed.contains(v)), isEmpty);
   });
 
   test('voice command / realtime demand overrides hidden transcript', () async {
@@ -689,46 +642,31 @@ void main() {
     ]);
   });
 
-  test('real pendant controller selects exactly one WAL / socket owner per packet', () async {
-    final monitor = RecordingWedgeMonitor();
+  test('legacy Standard-only grants leave hidden pendant frames on the WAL and socket', () async {
     final world = await CaptureReplayWorld.boot(
-        tempDir: directory,
-        pendantCodec: BleAudioCodec.opus,
-        initialPrefs: {'uid': 'owner'},
-        captureWedgeMonitor: monitor);
+        tempDir: directory, pendantCodec: BleAudioCodec.opus, initialPrefs: {'uid': 'owner'});
     world.deviceConnection = ScriptedDeviceConnection();
     world.controller.installMobileStandardBatch(lane);
     try {
       await world.controller
           .streamDeviceRecording(device: BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40));
       await world.settle();
-      world.socket!.emitServerMessage('{"type":"service_status","status":"ready","mobile_standard_batch":true}');
-      await lane.pendingInitialization;
-      final endedBeforeBatch = monitor.endedIntentionally.length;
-      world.deviceConnection!.emitAudio(value: 7);
-      await world.settle();
-      await lane.pendingInference;
-      expect(monitor.endedIntentionally.length, endedBeforeBatch);
-      expect(monitor.transcriptExpected.last, false);
-      final startsDuringBatch = monitor.connected;
-      expect(world.socket!.sentBinary, isEmpty);
-      expect(world.wal.syncs.phone.testFrames, isEmpty);
-      state.capturePageOpened();
-      world.deviceConnection!.emitAudio(value: 8);
-      await world.settle();
-      await buffer.pending;
-      expect(monitor.connected, startsDuringBatch);
-      expect(monitor.transcriptExpected.last, true);
-      expect(world.socket!.sentBinary.single, List.filled(80, 8));
-      expect(world.wal.syncs.phone.testFrames.single.payload, List.filled(80, 8));
-      expect(readFrames(File('${directory.path}/${published.single.filePath}')), [List.filled(80, 7)]);
+      expect(state.value.transcriptVisible, false);
+      for (final (status, packet) in [('ready', 7), ('mobile_batch_admission', 8)]) {
+        world.socket!.emitServerMessage('{"type":"service_status","status":"$status","mobile_standard_batch":true}');
+        await lane.pendingInitialization;
+        world.deviceConnection!.emitAudio(value: packet);
+        await world.settle();
+      }
+      expect(world.socket!.sentBinary, [List.filled(80, 7), List.filled(80, 8)]);
+      expect(world.wal.syncs.phone.testFrames.map((frame) => frame.payload.first), [7, 8]);
+      expect(published, isEmpty);
     } finally {
       await world.dispose();
-      monitor.dispose();
     }
   });
 
-  test('phone-only overflow wins over an unexpired Standard batch authorization', () async {
+  test('phone-only overflow retains custody when an old server grants Standard batch', () async {
     final previous = OnDeviceTranscriptionController.instance;
     final onPhone = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), manageNativeCustody: false);
     onPhone.debugActivate();
@@ -757,40 +695,23 @@ void main() {
     }
   });
 
-  test('local-preview grant ignores transcript visibility; ordinary grant keeps the visibility rule', () async {
-    lane.authorize(true, localPreview: true);
-    expect(lane.warmingUp, true);
-    await lane.pendingInitialization;
-    expect(lane.warmingUp, false);
-    state.capturePageOpened();
-    expect(state.value.transcriptVisible, true);
-    expect(route(1), true, reason: 'visible audio still journals in local-preview mode');
+  test('preview journals visible and hidden frames until revoke or lease expiry', () async {
+    await enable();
+    expect(route(1), true);
     await lane.pendingInference;
+    state.capturePageOpened();
     lane.visibilityChanged();
     expect(route(2), true);
     await lane.pendingInference;
+    lane.authorize(false);
+    expect(route(3), false);
+    await buffer.pending;
+    expect(readFrames(File('${directory.path}/${published.single.filePath}')), [
+      [1],
+      [2]
+    ]);
     lane.authorize(true);
-    expect(lane.localPreview, false);
-    expect(route(3), false, reason: 'ordinary Standard batch hands visible audio back to live');
-    lane.authorize(false, localPreview: true);
-    expect(lane.localPreview, false, reason: 'a revoked grant is never a local-preview grant');
-    clock = clock.add(const Duration(minutes: 3));
-    lane.authorize(true, localPreview: true);
     clock = clock.add(const Duration(minutes: 2));
-    expect(route(4), false, reason: 'same two-minute expiry as any authorization');
-  });
-
-  testWidgets('existing visibility signal drives foreground/background routing', (tester) async {
-    await tester.runAsync(() async {
-      await enable();
-      state.capturePageOpened();
-      expect(route(1), false);
-      state.onLifecycle(AppLifecycleState.paused);
-      expect(route(2), true);
-      await lane.pendingInference;
-      state.onLifecycle(AppLifecycleState.resumed);
-      expect(route(3), false);
-      await lane.close();
-    });
+    expect(route(4), false);
   });
 }

@@ -79,11 +79,9 @@ kill switches, eligibility checks and already-admitted durable work retain their
 contracts. Removing membership does not override a separate percentage rollout.
 
 Cloud Run manifests omit private UID entries so a merge keeps current live
-values. Audio archive and mobile Standard batch now use only injected Firestore
-membership, without environment fallbacks. Their retirement deploy must first
-confirm the existing production member is seeded in `audio-archive` and
-`mobile-standard-batch`. The migration tool excludes these already-migrated
-cohorts so it cannot replace stored membership with an empty env inventory.
+values. Audio archive uses injected Firestore membership without an
+environment fallback. The migration tool excludes `audio-archive` to preserve
+its stored membership.
 First-summary no longer reads a cohort: its percent/deadline admission remains.
 
 Other legacy allowlists remain, including live demand, Dream, sync lineage,

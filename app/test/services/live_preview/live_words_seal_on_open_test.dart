@@ -51,7 +51,7 @@ void main() {
   });
 
   Future<void> speakIntoALocalPreviewSession() async {
-    lane.authorize(true, localPreview: true);
+    lane.authorize(true);
     await lane.pendingInitialization;
     for (var i = 0; i < 5; i++) {
       expect(lane.route([1], codec: BleAudioCodec.opus, realtimeConsumer: false), true);

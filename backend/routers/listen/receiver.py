@@ -2461,12 +2461,12 @@ class ListenReceiver(ReplayFilterMixin):
             if payload.get('mobile_batch_capability_v1') is True:
                 # Client renews its bounded authorization lease. No audio is
                 # consumed here; legacy state reports keep their current shape.
-                await self.host.refresh_mobile_batch_admission()
+                local_preview = self.host.refresh_mobile_batch_admission()
                 await self.host.asend_event(
                     MessageServiceStatusEvent(
                         status='mobile_batch_admission',
-                        mobile_standard_batch=self.host.mobile_standard_batch,
-                        local_preview=True if getattr(self.host, 'local_preview_batch', False) else None,
+                        mobile_standard_batch=local_preview,
+                        local_preview=True if local_preview else None,
                         end_silence_seconds=capture_end_silence_seconds(),
                     )
                 )

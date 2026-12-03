@@ -11,7 +11,6 @@ from config.cloud_live_stt import local_preview_batch_enabled
 from models.message_event import MessageServiceStatusEvent
 from routers.listen import local_preview as local_preview_module
 from routers.listen import receiver as receiver_module
-from routers.listen import runtime as runtime_module
 from routers.listen.local_preview import (
     OMI_LISTEN_DEFERRED_STREAM_OPEN_SECONDS,
     OMI_LISTEN_LOCAL_PREVIEW_ENGINE_UNAVAILABLE_TOTAL,
@@ -139,7 +138,6 @@ def make_receiver(host):
 @pytest.mark.asyncio
 async def test_server_batch_only_publishes_local_preview_admission(monkeypatch, language, declared, enabled, reason):
     monkeypatch.setenv(KILL, str(enabled).lower())
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'false')
     monkeypatch.setattr(receiver_module, 'server_batch_suppresses_live', lambda host: True)
     monkeypatch.setattr(receiver_module, 'capture_batch_preview', Mock(side_effect=AssertionError('provider selected')))
     monkeypatch.setattr(receiver_module, 'attach_live_demand', Mock(side_effect=AssertionError('demand attached')))
@@ -159,8 +157,8 @@ async def test_server_batch_only_publishes_local_preview_admission(monkeypatch, 
     assert fake.cloud_live_suppressed is True
     assert host.local_preview_batch is (reason == 'admitted')
     assert counter(OMI_LISTEN_LOCAL_PREVIEW_SESSIONS_TOTAL, outcome=reason, client_platform='ios') == before + 1
-    await host.refresh_mobile_batch_admission()
     ready = ListenSessionRuntime._ready_event(host).to_json()
+    assert ready['mobile_standard_batch'] is (reason == 'admitted')
     assert ready.get('local_preview') is (True if reason == 'admitted' else None)
     assert 'provider' not in ready
 
@@ -170,8 +168,8 @@ async def test_server_batch_only_publishes_local_preview_admission(monkeypatch, 
     payload = host.asend_event.call_args.args[0].to_json()
     assert payload['status'] == 'mobile_batch_admission'
     assert payload.get('local_preview') is ready.get('local_preview')
+    assert payload['mobile_standard_batch'] is (reason == 'admitted')
     if reason == 'admitted':
-        assert payload['mobile_standard_batch'] is True
         monkeypatch.setenv(KILL, 'false')
         await ListenReceiver._handle_text(fake, renewal)
         revoked = host.asend_event.call_args.args[0].to_json()
@@ -400,31 +398,25 @@ async def test_not_batch_lane_keeps_todays_stream(monkeypatch):
     selected.assert_called_with(fake.host)
 
 
-@pytest.mark.asyncio
-async def test_local_preview_grants_mobile_batch_without_inventory_reads(monkeypatch):
+def test_local_preview_lease_does_not_read_inventory(monkeypatch):
     runtime = object.__new__(ListenSessionRuntime)
     runtime.request = ListenRequest(websocket=None, uid='batch-owner', local_preview=True)
     runtime.receiver = make_receiver(runtime)
     runtime.local_preview_batch = True
     runtime.persistence = SimpleNamespace(call=AsyncMock(side_effect=AssertionError('inventory read')))
-    monkeypatch.setattr(runtime_module, 'warm_rollout_cohorts', AsyncMock(side_effect=AssertionError('cohort')))
-    await runtime.refresh_mobile_batch_admission()
-    assert runtime.mobile_standard_batch is True
+    assert runtime.refresh_mobile_batch_admission() is True
 
-    # Kill switch: the next renewal revokes and falls back to the ordinary admission (off here).
+    # Kill switch: the next renewal revokes the preview grant.
     monkeypatch.setenv(KILL, 'false')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'false')
     runtime.private_cloud_sync_enabled = True
     runtime.use_custom_stt = False
-    await runtime.refresh_mobile_batch_admission()
+    assert runtime.refresh_mobile_batch_admission() is False
     assert runtime.local_preview_batch is False
-    assert runtime.mobile_standard_batch is False
 
 
 def test_ready_event_for_deferred_session_names_no_provider():
     runtime = object.__new__(ListenSessionRuntime)
     runtime.use_custom_stt = False
-    runtime.mobile_standard_batch = True
     runtime.local_preview_batch = True
     runtime.receiver = SimpleNamespace(cloud_live_suppressed=True)
     payload = runtime._ready_event().to_json()

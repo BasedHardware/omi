@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def private_key(name):
-    return name.endswith('_UID_ALLOWLIST') or name in {'MOBILE_STANDARD_BATCH_UIDS', 'OMI_MESSAGING_CHANNELS_UIDS'}
+    return name.endswith('_UID_ALLOWLIST') or name == 'OMI_MESSAGING_CHANNELS_UIDS'
 
 
 def assert_private_bindings_absent(value):
@@ -38,7 +38,6 @@ def test_helm_retains_legacy_fallbacks(component, stage):
     path = ROOT / f'backend/charts/{component}/{stage}_omi_{component.replace("-", "_")}_values.yaml'
     env = {row['name']: row.get('value', '') for row in yaml.load(path.read_text(), Loader=yaml.CSafeLoader)['env']}
     assert 'AUDIO_ARCHIVE_UID_ALLOWLIST' not in env
-    assert 'MOBILE_STANDARD_BATCH_UIDS' not in env
     assert 'DREAM_AGENT_UID_ALLOWLIST' in env
     if stage == 'prod':
         assert env['DREAM_AGENT_UID_ALLOWLIST']

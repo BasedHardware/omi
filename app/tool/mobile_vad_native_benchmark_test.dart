@@ -1,5 +1,5 @@
 // Opt-in host verification of the real native decoder + ONNX binding. Not in
-// test/: native libraries must be available. See mobile-standard-batch.md.
+// test/: native Opus and ONNX libraries must be available.
 import 'dart:ffi';
 import 'dart:io';
 

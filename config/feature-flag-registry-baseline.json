@@ -68,8 +68,6 @@
   {"key": "MEDIA_NOISE_MODE_SERVE_PERCENT", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "MEDIA_NOISE_MODE_SERVE_UID_SHA256S", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "MEDIA_NOISE_MODE_SHADOW_PERCENT", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
-  {"key": "MOBILE_STANDARD_BATCH_ENABLED", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
-  {"key": "MOBILE_STANDARD_BATCH_PERCENT", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "NOTES_PACKET_V2_MODE", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "NOTES_PACKET_V2_MODE_SERVE_PERCENT", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "NOTES_PACKET_V2_MODE_SERVE_UID_SHA256S", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
