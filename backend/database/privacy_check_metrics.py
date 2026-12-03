@@ -97,7 +97,8 @@ def observe_post_window_pending(collection, schedule_field: str, phase: str) -> 
     try:
         result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)
         count = result[0][0].value
-        if type(count) is not int or count < 0:
+        # The Firestore SDK decodes zero COUNT through its double-value fallback.
+        if not (type(count) is int or (type(count) is float and count.is_integer())) or count < 0:
             raise ValueError('invalid delayed erasure count')
         POST_WINDOW_PENDING.labels(phase).set(count)
         POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())

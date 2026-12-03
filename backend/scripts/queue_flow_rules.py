@@ -24,6 +24,7 @@ DEPTH_ADMISSIONS = frozenset(
         'vector_repair_outbox',
         'dream_due',
         'conversation_batch_purge',
+        'conversation_finalization',
     }
 )
 
@@ -97,7 +98,8 @@ def recording_rules():
     final_status = f'listen_finalization_jobs{{{PROJECT},namespace=~"prod-.*",status=~"queued|leased"}}'
     depths.append(
         _sample(
-            'conversation_finalization', f'sum(max by(status) ({final_status} and ignoring(status) ({fresh_final})))'
+            'conversation_finalization',
+            f'sum(max by(status) ({final_status} and ignoring(job,status) ({fresh_final})))',
         )
     )
     rules.append(dict(record=DEPTH, expr='max by (queue) (' + ' or '.join(depths) + ')'))
@@ -173,7 +175,7 @@ def flow_alerts():
             if 'privacy_late_erasure' in names:
                 counts = 'omi_batch_pipeline_privacy_post_window_pending' + PRIVACY_LABELS
                 latest = f'({PRIVACY_CLOCK} == on(phase) group_left max by(phase) ({PRIVACY_CLOCK}))'
-                pending = f'{counts} and {latest} and ({PRIVACY_CLOCK} > time()-1800)'
+                pending = f'{counts} and ignoring(job) {latest} and ignoring(job) ({PRIVACY_CLOCK} > time()-1800)'
                 expr += f' or ({_sample("privacy_late_erasure", f"max({pending}) > 0")} unless on(queue) (sum by(queue) ({_rows("done", hours, "privacy_late_erasure")}) > 0))'
             if 'batch_backlog_release' in names:
                 refused = f'omi_batch_pipeline_backlog_refused_total{{{PROJECT},reason=~"missing|closed|stale"}}'

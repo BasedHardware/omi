@@ -320,7 +320,7 @@ def test_privacy_pending_observation_advances_only_on_success(monkeypatch):
         [[SimpleNamespace(value=9)]],
         TimeoutError(),
         [[SimpleNamespace(value=None)]],
-        [[SimpleNamespace(value=0)]],
+        [[SimpleNamespace(value=0.0)]],
     ]
     monkeypatch.setattr(privacy, 'time', SimpleNamespace(time=iter((101, 104)).__next__))
     phase = 'artifact_proof'
