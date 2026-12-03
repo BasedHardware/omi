@@ -358,3 +358,30 @@ def test_whole_capture_hour_firestore_operations(world, tmp_path, monkeypatch):
         assert repo.read_for_processing(bucket, uid, k, claim) == list(leaves)
     print(f'capture_hour frames=180000 packs=60 reads={counter["reads"]} writes={counter["writes"]}')
     assert dict(counter) == {'reads': 2280, 'writes': 600}
+
+
+def test_largest_fragmented_page_fits_and_replays_last_ordinal(world):
+    from dataclasses import asdict
+
+    from database.pendant_journal_page import admit, decisions
+    from utils.batch_pipeline.pendant_journal_wire import MAX_ORDINAL, PAGE_FRAMES
+
+    _, key, _, owner = world
+    key = replace(key, page=MAX_ORDINAL // PAGE_FRAMES - 1)
+    start = key.page * PAGE_FRAMES
+    frames = [encode(key.source, start + i, (b'\xf8\xff\xfe',))[0] for i in range(PAGE_FRAMES)]
+    # A distinct original and obligation per ordinal exercises the largest
+    # supported page without requiring 3,000 independent uploads in CI.
+    entries = [
+        {'extent': asdict(extent), 'pack': identity(['pack', i]), 'obligation': identity(['work', i])}
+        for i, extent in enumerate(frames[:-1])
+    ]
+    prior = {'schema': 1, 'key': key.payload, 'entries': entries}
+    page, work, states = admit(key, prior, (frames[-1],), identity(['pack', PAGE_FRAMES - 1]))
+    assert work and page and states == ['stored']
+    ref = owner.collection('pages').document(key.id)
+    ref.set(page)
+    saved = ref.get().to_dict()
+    assert len(saved['entries']) == PAGE_FRAMES
+    assert saved['entries'][-1]['obligation'] == work['id']
+    assert decisions(key, saved, (frames[0], frames[-1])) == ['stored', 'stored']

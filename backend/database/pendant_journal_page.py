@@ -14,8 +14,6 @@ import re
 
 from utils.batch_pipeline.pendant_journal_wire import PAGE_FRAMES, Extent, Source, manifest, placement
 
-MAX_PAGE_BYTES = 700_000
-
 
 @dataclass(frozen=True)
 class Key:
@@ -57,10 +55,14 @@ def _descriptors(key, page):
     if page.get('schema') != 1 or page.get('key') != key.payload or not isinstance(page.get('entries'), list):
         raise PageConflict('incompatible coverage page')
     entries = page['entries']
-    if not 1 <= len(entries) <= PAGE_FRAMES or len(json.dumps(entries)) > MAX_PAGE_BYTES:
+    # One ordinal per entry is the largest legal page. Its fixed fields fit
+    # Firestore even at the largest ordinal; JSON length is not its storage size.
+    if not 1 <= len(entries) <= PAGE_FRAMES:
         raise PageConflict('invalid coverage page size')
     descriptors = []
     for entry in entries:
+        if not isinstance(entry, dict) or entry.keys() != {'extent', 'pack', 'obligation'}:
+            raise PageConflict('invalid coverage entry fields')
         e = Extent(**entry['extent'])
         if e.page != key.page or descriptors and e.start < descriptors[-1].end:
             raise PageConflict('overlapping or foreign page entry')
