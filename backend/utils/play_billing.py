@@ -327,7 +327,9 @@ def _live_stripe_evidence(uid: str) -> tuple[bool, tuple[str, ...]]:
         # Every page and every state Stripe can still bill or recover (unpaid, incomplete, paused too).
         for sub in stripe.Subscription.list(customer=customer_id, status='all', limit=100).auto_paging_iter():
             data = sub.to_dict()
-            if (data.get('metadata') or {}).get('app_id'):
+            if (data.get('metadata') or {}).get('app_id') or not billing_recovery_owners.stripe_owner_matches(
+                uid, data.get('id')
+            ):
                 continue
             if data.get('status') not in TERMINAL_SUBSCRIPTION_STATUSES:
                 live = True
@@ -421,6 +423,8 @@ def _paid_stripe_subscription_ids(uid: str) -> tuple[list[str], list[str], bool]
             data = sub.to_dict()
             metadata = data.get('metadata') or {}
             if metadata.get('app_id') or metadata.get('uid') not in (None, uid):
+                continue
+            if not billing_recovery_owners.stripe_owner_matches(uid, data.get('id')):
                 continue
             if str(data.get('id') or '').startswith('sub_') and data.get('status') in ('active', 'trialing'):
                 ids.append(data['id'])

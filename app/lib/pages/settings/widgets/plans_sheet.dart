@@ -932,12 +932,9 @@ class _PlansSheetState extends State<PlansSheet> {
             recovery.status == 'available' &&
             recovery.message != null &&
             provider.subscription?.subscription.plan.isPaid != true) {
-          return Padding(
-            padding: const EdgeInsets.all(OmiSpacing.xl),
-            child: OmiButton(
-              label: recovery.message!,
-              onPressed: () => showPaidPlanRecovery(context, recovery),
-            ),
+          return PaidPlanRecoveryOffer(
+            message: recovery.message!,
+            onContinue: () => showPaidPlanRecovery(context, recovery),
           );
         }
         Widget withEnrollment(Widget child) {

@@ -1,4 +1,5 @@
 // Guides proof of both account sign-ins without replacing the active app session.
+// The server verifies billing ownership and transfers only the entitlement.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:omi/backend/http/api/payment.dart';
@@ -10,20 +11,19 @@ import 'package:provider/provider.dart';
 
 Future<String?> _chooseProvider(BuildContext context, String title) {
   final l10n = context.l10n;
-  return showDialog<String>(
+  return showOmiSheet<String>(
     context: context,
-    builder: (dialog) => SimpleDialog(
-      title: Text(title),
+    title: l10n.accountSignInMethods,
+    builder: (sheet) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: OmiSpacing.md,
       children: [
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(dialog, 'google'),
-          child: Text(l10n.signInWithGoogle),
-        ),
+        Text(title),
+        OmiButton.secondary(label: l10n.signInWithGoogle, onPressed: () => Navigator.pop(sheet, 'google')),
         if (defaultTargetPlatform == TargetPlatform.iOS)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(dialog, 'apple'),
-            child: Text(l10n.signInWithApple),
-          ),
+          OmiButton.secondary(label: l10n.signInWithApple, onPressed: () => Navigator.pop(sheet, 'apple')),
+        const SizedBox(height: OmiSpacing.md),
       ],
     ),
   );
@@ -31,20 +31,24 @@ Future<String?> _chooseProvider(BuildContext context, String title) {
 
 Future<String?> _readCode(BuildContext context, String message) {
   String value = '';
-  return showDialog<String>(
+  return showOmiSheet<String>(
     context: context,
-    builder: (dialog) => AlertDialog(
-      title: Text(message),
-      content: TextField(
-        autofocus: true,
-        autocorrect: false,
-        enableSuggestions: false,
-        obscureText: true,
-        onChanged: (input) => value = input,
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dialog), child: Text(dialog.l10n.cancel)),
-        TextButton(onPressed: () => Navigator.pop(dialog, value.trim()), child: Text(dialog.l10n.confirm)),
+    title: context.l10n.email,
+    builder: (sheet) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: OmiSpacing.md,
+      children: [
+        Text(message),
+        TextField(
+          autofocus: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          obscureText: true,
+          onChanged: (input) => value = input,
+        ),
+        OmiButton(label: sheet.l10n.continueText, onPressed: () => Navigator.pop(sheet, value.trim())),
+        const SizedBox(height: OmiSpacing.md),
       ],
     ),
   );
@@ -85,17 +89,13 @@ Future<void> showPaidPlanRecovery(BuildContext context, PlanRecoveryResponse off
     final sourceToken = await auth.proveBillingAccount(source, originalAccount: true);
     if (!context.mounted || !canSend()) return;
     if (sourceToken == null) throw StateError('Missing original account proof');
-    final consent = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(message),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.cancel)),
-          TextButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.confirm)),
-        ],
-      ),
+    final consent = await showOmiConfirm(
+      context,
+      title: l10n.paywallYourPlan,
+      message: message,
+      confirmLabel: l10n.continueText,
     );
-    if (consent != true || offer.offerKey == null || !canSend()) return;
+    if (!consent || offer.offerKey == null || !canSend()) return;
     await requestPlanRecovery(
       action: '/link',
       data: {'source_token': sourceToken, 'consent': true, 'offer_key': offer.offerKey},
@@ -112,6 +112,27 @@ Future<void> showPaidPlanRecovery(BuildContext context, PlanRecoveryResponse off
   } catch (_) {
     if (context.mounted && canSend()) OmiFeedback.error(context, l10n.restorePurchasesFailed);
   }
+}
+
+class PaidPlanRecoveryOffer extends StatelessWidget {
+  const PaidPlanRecoveryOffer({super.key, required this.message, required this.onContinue});
+
+  final String message;
+  final VoidCallback onContinue;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(OmiSpacing.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: OmiSpacing.md,
+          children: [
+            Text(message, style: OmiType.body),
+            OmiButton(label: context.l10n.continueText, onPressed: onContinue),
+          ],
+        ),
+      );
 }
 
 Future<void> showMatchedPlanRecovery(BuildContext context) async {

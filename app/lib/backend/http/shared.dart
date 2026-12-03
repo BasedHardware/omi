@@ -305,7 +305,6 @@ bool _isRequiredAuthCheck(String url) {
 /// parsing avoids substring matches such as `api.omi.me.attacker.example`.
 /// A debug hermetic journey may additionally trust its registered loopback
 /// fixture; that registry stays empty for user-configured overrides.
-@visibleForTesting
 bool shouldAttachOmiCredentials(String url) {
   final uri = Uri.tryParse(url);
   if (uri == null || uri.host.isEmpty) return false;
