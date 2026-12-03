@@ -12491,5 +12491,6 @@
     "onDeviceModelLowMemory": "Mas mababa sa 6 GB ang memorya ng teleponong ito, kaya Whisper base ang ginagamit nito sa halip na mas malalaking modelo.",
     "onDeviceModelSwitchTitle": "Palitan ang modelo ng speech?",
     "onDeviceModelSwitchMessage": "Mabubura sa teleponong ito ang kasalukuyang modelo, at ida-download ang {model} ({size}).",
-    "onDeviceModelSwitch": "Palitan"
+    "onDeviceModelSwitch": "Palitan",
+    "firmwareBatteryNeedsCharger": "Ilagay ang Omi sa charger nito para i-update. Posibleng luma na ang battery reading nito."
 }

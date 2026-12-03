@@ -12491,5 +12491,6 @@
     "onDeviceModelLowMemory": "या फोनमध्ये ६ GB पेक्षा कमी मेमरी आहे, त्यामुळे मोठ्या मॉडेलऐवजी Whisper base वापरले जाते.",
     "onDeviceModelSwitchTitle": "भाषण मॉडेल बदलायचे?",
     "onDeviceModelSwitchMessage": "सध्याचे मॉडेल या फोनवरून हटवले जाईल आणि {model} ({size}) डाउनलोड होईल.",
-    "onDeviceModelSwitch": "बदला"
+    "onDeviceModelSwitch": "बदला",
+    "firmwareBatteryNeedsCharger": "अपडेटसाठी Omi चार्जरवर ठेवा. बॅटरीची माहिती जुनी असू शकते."
 }

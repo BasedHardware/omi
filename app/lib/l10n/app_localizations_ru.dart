@@ -16611,4 +16611,8 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Сменить';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Положите Omi на зарядное устройство для обновления. Показание батареи может быть устаревшим.';
 }

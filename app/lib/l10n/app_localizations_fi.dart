@@ -16561,4 +16561,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Vaihda';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut.';
 }

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
+from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.summary_quality import content_units
 
@@ -261,6 +262,9 @@ def created_eligible(row):
         and not row.get('discarded')
         and not row.get('is_locked')
         and not row.get('home_hidden')
+        # A conversation under the Home word minimum never fanned out; listed on Home
+        # (CONVERSATIONS_V3_HOME_LIST_SHORT) it still does not.
+        and row.get('home_hidden_reason') not in BELOW_MINIMUM_REASONS
         and not row.get('backfilled')
         and not row.get('terminal_no_derived_effects')
         and row.get('data_protection_level') != 'private'

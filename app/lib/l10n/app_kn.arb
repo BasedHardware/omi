@@ -12491,5 +12491,6 @@
     "onDeviceModelLowMemory": "ಈ ಫೋನ್‌ನಲ್ಲಿ 6 GB ಗಿಂತ ಕಡಿಮೆ ಮೆಮೊರಿ ಇದೆ, ಆದ್ದರಿಂದ ದೊಡ್ಡ ಮಾದರಿಗಳ ಬದಲಿಗೆ Whisper base ಬಳಸುತ್ತದೆ.",
     "onDeviceModelSwitchTitle": "ಧ್ವನಿ ಮಾದರಿಯನ್ನು ಬದಲಾಯಿಸಬೇಕೇ?",
     "onDeviceModelSwitchMessage": "ಪ್ರಸ್ತುತ ಮಾದರಿಯನ್ನು ಈ ಫೋನ್‌ನಿಂದ ಅಳಿಸಲಾಗುತ್ತದೆ ಮತ್ತು {model} ({size}) ಡೌನ್‌ಲೋಡ್ ಆಗುತ್ತದೆ.",
-    "onDeviceModelSwitch": "ಬದಲಾಯಿಸಿ"
+    "onDeviceModelSwitch": "ಬದಲಾಯಿಸಿ",
+    "firmwareBatteryNeedsCharger": "ನವೀಕರಿಸಲು Omi ಅನ್ನು ಚಾರ್ಜರ್‌ನಲ್ಲಿ ಇರಿಸಿ. ಬ್ಯಾಟರಿ ಮಾಹಿತಿ ಹಳೆಯದಾಗಿರಬಹುದು."
 }

@@ -16547,4 +16547,8 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Skift';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Læg Omi på opladeren for at opdatere. Batteriaflæsningen kan være forældet.';
 }

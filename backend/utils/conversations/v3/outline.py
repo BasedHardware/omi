@@ -877,8 +877,11 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline
             continue
-        # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
-        if now < deadline and not _audio_covers(members, end, cover_until):
+        # Recorded silence after it proves it ended; audio not yet landed may still carry its speech. Its own
+        # recordings' extent past its lines is the next file still joining (its transcript not yet planned), never
+        # silence: only other recordings can cover the gap.
+        others = [row for row in members if row['id'] not in rids]
+        if now < deadline and not _audio_covers(others, end, cover_until):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline
             continue
