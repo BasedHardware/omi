@@ -263,6 +263,9 @@ class _LiveCapture extends CaptureProvider {
   String? get liveCaptureSource => streaming ? source : null;
 
   @override
+  bool get showPhoneMicStart => canStartPhoneMic;
+
+  @override
   bool get canStartPhoneMic => !streaming;
 
   bool streaming = true;

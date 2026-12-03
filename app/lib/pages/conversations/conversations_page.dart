@@ -796,6 +796,10 @@ class _ConversationsPageState extends State<ConversationsPage>
           PhoneCallState.active || PhoneCallState.connecting || PhoneCallState.ringing => true,
           _ => false,
         });
+    final showPhoneMicStart = defaultView &&
+        !callActive &&
+        !streaming &&
+        context.select<CaptureProvider, bool>((capture) => capture.showPhoneMicStart);
     final usage = context.watch<UsageProvider?>()?.subscription;
     final held =
         defaultView ? lockedHeldRecordings(usage?.heldAudio, usage?.processingBacklog) : const <HeldAudioRecording>[];
@@ -953,7 +957,7 @@ class _ConversationsPageState extends State<ConversationsPage>
             // At most one prompt: payment, then device, then voice profile, then Review.
             if (defaultView) const SliverToBoxAdapter(child: HomePromptSlot()),
             // The phone mic's explicit Start, only while nothing captures: the live row replaces it.
-            if (defaultView && !callActive) const SliverToBoxAdapter(child: HomePhoneMicStartRow()),
+            if (showPhoneMicStart) const SliverToBoxAdapter(child: RepaintBoundary(child: HomePhoneMicStartRow())),
             // A live capture (or a finish) with nothing else listed yet still opens Today.
             if (!hasListRows && model.days.isNotEmpty) SliverList(delegate: SliverChildListDelegate([...items])),
             if (hasListRows && showTypedStatus && apiPhase != ApiViewPhase.empty)

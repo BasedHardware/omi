@@ -63,13 +63,23 @@ class _HomePhoneMicStartRowState extends State<HomePhoneMicStartRow> {
       key: const Key('home_phone_mic_start_row'),
       tile: HomeRowTile(child: Icon(Icons.fiber_manual_record_rounded, size: 14, color: OmiColors.danger)),
       title: l10n.recordWithPhoneMic,
-      trailing: HomeRowAction(
+      semanticsLabel: '${l10n.start}, ${l10n.recordWithPhoneMic}',
+      // The card is one button. Its trailing label shares that tap target and stays the same
+      // width while the permission prompt is open.
+      trailing: Container(
         key: const Key('home_phone_mic_start'),
-        label: l10n.start,
-        busy: _starting,
-        onPressed: _start,
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
+        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
+        child: Stack(alignment: Alignment.center, children: [
+          Opacity(
+            opacity: _starting ? 0 : 1,
+            child: Text(l10n.start,
+                style: OmiType.subhead.copyWith(color: OmiColors.textPrimary, fontWeight: FontWeight.w600)),
+          ),
+          if (_starting) OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textDisabled),
+        ]),
       ),
-      actionTrailing: true,
       onTap: _starting ? null : _start,
     );
   }

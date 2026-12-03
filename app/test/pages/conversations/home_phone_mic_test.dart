@@ -242,6 +242,17 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('the Start row offers a single screen-reader action that starts the mic', (tester) async {
+      final capture = _FakeCapture();
+      await pump(tester, capture);
+      final button = find.semantics.byLabel('Start, Record with Phone Mic');
+      expect(button, findsOneWidget);
+      tester.semantics.tap(button);
+      await tester.pump();
+      expect(capture.starts, 1);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('draws nothing while another owner holds capture', (tester) async {
       final capture = _FakeCapture()..canStartPhoneMic = false;
       await pump(tester, capture, body: const Column(children: [HomePhoneMicStartRow()]));

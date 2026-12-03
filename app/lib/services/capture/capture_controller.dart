@@ -481,9 +481,7 @@ class CaptureController extends ChangeNotifier
   bool get canStartPhoneMic =>
       !_captureControllerDisposed &&
       !_micStarting &&
-      _auth.isSignedIn() &&
       _preferences.uid.isNotEmpty &&
-      _phoneEnabled &&
       _preferences.uid != _deletingCaptureOwner &&
       !_preferences.batchModeEnabled &&
       MicrophoneAccess.available &&
@@ -491,7 +489,12 @@ class CaptureController extends ChangeNotifier
       _capture.state.suspended.isEmpty &&
       !_omiCallActive &&
       !isPendantAwaitingReconnect &&
-      recordingState != RecordingState.systemAudioRecord;
+      recordingState != RecordingState.systemAudioRecord &&
+      _auth.isSignedIn() &&
+      _phoneEnabled;
+
+  /// Keep the pending Start mounted until permission and microphone admission settle.
+  bool get showPhoneMicStart => _micStarting || canStartPhoneMic;
 
   Future<void> startPhoneMic() async {
     if (!canStartPhoneMic) throw StateError('Capture unavailable');
