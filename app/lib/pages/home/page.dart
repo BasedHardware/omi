@@ -10,6 +10,7 @@ import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/time_zone_sync.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'dart:async';
 import 'dart:io';
@@ -167,6 +168,7 @@ class _HomePageProductState extends State<_HomePageProduct> {
       if (mounted) {
         context.read<DeviceProvider>().initiateConnection('HomePageWrapper', boundDeviceOnly: true);
       }
+      unawaited(TimeZoneSync.instance.syncIfChanged());
       // Check actual system permission state — the SharedPreferences flag may
       // be stale (e.g. user granted via Settings > Permissions, or reinstall).
       final notifGranted = await Permission.notification.isGranted;
@@ -425,6 +427,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       _homePromptShownThisOpen = false;
       unawaited(_maybeOfferHomePrompts());
       unawaited(_syncNotificationsTurnedOnElsewhere());
+      unawaited(TimeZoneSync.instance.syncIfChanged());
 
       // Reload convos
       if (mounted) {

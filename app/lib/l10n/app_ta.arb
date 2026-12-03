@@ -12504,5 +12504,11 @@
     "pairingDeviceStillConnecting": "இன்னும் இணைக்கப்படுகிறது · அதை உங்கள் தொலைபேசிக்கு அருகில் வைக்கவும்",
     "pairingDeviceTapToRetry": "மீண்டும் முயல தட்டவும்",
     "pairingStopConnecting": "இணைப்பதை நிறுத்தவும்",
-    "pairingNotNearbyCount": "அருகில் இல்லை ({count})"
+    "pairingNotNearbyCount": "அருகில் இல்லை ({count})",
+    "recapRecordedTitle": "பதிவு நேரம்",
+    "recapRecordedExplainer": "இந்தச் சுருக்கத்தின் உரையாடல்களில் பதிவு செய்யப்பட்ட பேச்சு.",
+    "recapScreenTimeTitle": "திரை நேரம்",
+    "recapScreenTimeExplainer": "Mac-க்கான Omi இலிருந்து. 5 நிமிடத்திற்கு மேலான இடைவேளைகள் கணக்கில் எடுக்கப்படாது.",
+    "recapNoMemories": "இந்தச் சுருக்கத்தில் புதிய நினைவுகள் இல்லை.",
+    "recapNoTasks": "இந்தச் சுருக்கத்தில் புதிய பணிகள் இல்லை."
 }

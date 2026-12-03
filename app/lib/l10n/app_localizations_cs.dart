@@ -16628,4 +16628,22 @@ class AppLocalizationsCs extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Mimo dosah ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Nahráno';
+
+  @override
+  String get recapRecordedExplainer => 'Řeč nahraná v konverzacích tohoto souhrnu.';
+
+  @override
+  String get recapScreenTimeTitle => 'Čas u obrazovky';
+
+  @override
+  String get recapScreenTimeExplainer => 'Z Omi pro Mac. Přestávky delší než 5 minut se nezapočítávají.';
+
+  @override
+  String get recapNoMemories => 'Žádné nové vzpomínky v tomto souhrnu.';
+
+  @override
+  String get recapNoTasks => 'Žádné nové úkoly v tomto souhrnu.';
 }

@@ -16627,4 +16627,22 @@ class AppLocalizationsFa extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'نزدیک نیست ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'ضبط‌شده';
+
+  @override
+  String get recapRecordedExplainer => 'صدای ضبط‌شده در گفتگوهای این خلاصه.';
+
+  @override
+  String get recapScreenTimeTitle => 'زمان استفاده از صفحه‌نمایش';
+
+  @override
+  String get recapScreenTimeExplainer => 'از Omi برای Mac. وقفه‌های بیش از ۵ دقیقه محاسبه نمی‌شوند.';
+
+  @override
+  String get recapNoMemories => 'در این خلاصه خاطرهٔ جدیدی وجود ندارد.';
+
+  @override
+  String get recapNoTasks => 'وظیفه جدیدی در این خلاصه وجود ندارد.';
 }
