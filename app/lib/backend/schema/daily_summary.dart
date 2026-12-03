@@ -110,9 +110,6 @@ class DayStats {
   final int? watchingMinutes;
   final int? proactiveMoments;
 
-  /// Conversations the recap was written from (a subset of [totalConversations]).
-  final int? summarizedConversations;
-
   /// Mac screen estimate per clock hour of the recap window. Empty on older recaps.
   final List<HourMinutes> watchingByHour;
 
@@ -124,7 +121,6 @@ class DayStats {
     this.actionItemsCreated,
     this.watchingMinutes,
     this.proactiveMoments,
-    this.summarizedConversations,
     this.watchingByHour = const [],
   });
 
@@ -141,7 +137,6 @@ class DayStats {
       actionItemsCreated: generated.actionItemsCreated,
       watchingMinutes: generated.watchingMinutes,
       proactiveMoments: generated.proactiveMoments,
-      summarizedConversations: generated.summarizedConversations,
       watchingByHour: generated.watchingByHour
               ?.where((h) => h.hour != null)
               .map((h) => HourMinutes(hour: h.hour!.toLocal(), minutes: h.minutes ?? 0))
@@ -151,8 +146,6 @@ class DayStats {
   }
 
   String get formattedDuration => _formatMinutes(totalDurationMinutes);
-
-  static String formatMinutes(int minutes) => _formatMinutes(minutes);
 
   String? get formattedWatchingDuration => watchingMinutes == null ? null : _formatMinutes(watchingMinutes!);
 

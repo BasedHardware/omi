@@ -34,8 +34,19 @@ _UNFINISHED = ('in_progress', 'processing', 'merging')
 WINDOW_KEYS = ('window_start', 'window_end', 'window_basis', 'carry_conversation_ids', 'covers_until')
 
 
+_CALENDAR_DAY = {'calendar_day', 'off', 'false', 'no', '0'}
+_SINCE_LAST = {'since_last', 'on', 'true', 'yes', '1', ''}
+_warned: set = set()
+
+
 def since_last_enabled() -> bool:
-    return os.getenv(MODE_ENV, 'since_last').strip().lower() != 'calendar_day'
+    value = os.getenv(MODE_ENV, 'since_last').strip().lower()
+    if value in _CALENDAR_DAY:
+        return False
+    if value not in _SINCE_LAST and value not in _warned:
+        _warned.add(value)
+        logger.warning('recap_window_mode_unrecognized value=%s keeping=since_last', value[:32])
+    return True
 
 
 def parse_utc(value: Any) -> Optional[datetime]:
@@ -64,29 +75,32 @@ def previous_recap(uid: str, date_str: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def recap_end(row: Dict[str, Any]) -> Optional[datetime]:
+def recap_end(row: Dict[str, Any], day_start_utc: datetime, date_str: str) -> Optional[datetime]:
     """Where a stored recap's input stopped.
 
     A calendar-day recap stopped at its generation, but never past the end of its own
-    date in any zone: one created on demand today for an older date covered that date only.
+    local date: one created on demand today for an older date covered that date only.
+    ``day_start_utc`` is local midnight of ``date_str`` (today); the recap's local day
+    ends that many whole days earlier (a DST change in between moves it by an hour).
     """
     stored = parse_utc(row.get('window_end'))
     if stored:
         return stored
     created = parse_utc(row.get('generated_at')) or parse_utc(row.get('created_at'))
     try:
-        day = datetime.strptime(str(row.get('date')), '%Y-%m-%d').replace(tzinfo=timezone.utc)
+        day = datetime.strptime(str(row.get('date')), '%Y-%m-%d').date()
+        today = datetime.strptime(date_str, '%Y-%m-%d').date()
     except ValueError:
         return created
-    latest_day_end = day + timedelta(days=1, hours=12)
-    return min(created, latest_day_end) if created else latest_day_end
+    day_end = day_start_utc - timedelta(days=(today - day).days - 1)
+    return min(created, day_end) if created else day_end
 
 
 def resolve_window(
-    previous: Optional[Dict[str, Any]], day_start_utc: datetime, now: datetime
+    previous: Optional[Dict[str, Any]], day_start_utc: datetime, now: datetime, date_str: str
 ) -> Tuple[datetime, datetime, List[str]]:
     """``[start, end)`` and the previous recap's unfinished ids to carry."""
-    start = (recap_end(previous) if previous else None) or day_start_utc
+    start = (recap_end(previous, day_start_utc, date_str) if previous else None) or day_start_utc
     start = max(start, now - MAX_SPAN)
     if start >= now:
         start = min(day_start_utc, now - timedelta(minutes=1))
@@ -95,19 +109,29 @@ def resolve_window(
 
 
 def _read_all(uid: str, start: datetime, end: datetime) -> List[Dict[str, Any]]:
+    # A short page is not the end: hidden rows can cut a page short with more behind it.
+    # Advance by the storage rows the page reports and stop only when it says it is done.
     rows: List[Dict[str, Any]] = []
     offset = 0
     while offset < MAX_ROWS_PER_READ:
+        paging: Dict[str, Any] = {}
         page = (
             conversations_db.get_conversations(
-                uid, limit=PAGE_SIZE, offset=offset, start_date=start, end_date=end, date_field='started_at'
+                uid,
+                limit=PAGE_SIZE,
+                offset=offset,
+                start_date=start,
+                end_date=end,
+                date_field='started_at',
+                cursor_page=paging,
             )
             or []
         )
         rows.extend(page)
-        if len(page) < PAGE_SIZE:
+        advanced = int(paging.get('storage_rows') or 0)
+        if not paging.get('has_more') or advanced <= 0:
             return rows
-        offset += PAGE_SIZE
+        offset += advanced
     logger.warning('recap_window_rows_capped rows=%d', len(rows))
     return rows
 
@@ -139,6 +163,18 @@ def regenerate_inputs(uid: str, summary: Dict[str, Any]) -> Tuple[datetime, date
     assert start is not None and end is not None
     rows, _carry = read_window_conversations(uid, start, end, list(summary.get('carry_conversation_ids') or []))
     return start, end, rows
+
+
+# Detail a share link must not expose: the hourly screen-use timeline.
+_PRIVATE_STATS = ('watching_by_hour',)
+
+
+def public_projection(summary: Dict[str, Any], fields: set) -> Dict[str, Any]:
+    """The allowlisted fields of a shared recap, without private nested stats."""
+    public = {key: value for key, value in summary.items() if key in fields}
+    if isinstance(public.get('stats'), dict):
+        public['stats'] = {key: value for key, value in public['stats'].items() if key not in _PRIVATE_STATS}
+    return public
 
 
 def window_fields(start: datetime, end: datetime, carry_ids: List[str]) -> Dict[str, Any]:

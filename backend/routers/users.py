@@ -2512,7 +2512,7 @@ def get_shared_daily_summary(summary_id: str):
     }
     try:
         return require_daily_summary(
-            {k: v for k, v in summary.items() if k in _PUBLIC_FIELDS}, uid=uid, operation='shared'
+            recap_window.public_projection(summary, _PUBLIC_FIELDS), uid=uid, operation='shared'
         )
     except DailySummaryUnavailable:
         raise HTTPException(status_code=404, detail='Daily summary not found') from None

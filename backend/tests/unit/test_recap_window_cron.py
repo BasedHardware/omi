@@ -35,7 +35,7 @@ def fakes(monkeypatch):
     )
     reads = []
 
-    def get_conversations(uid, *, start_date, end_date, date_field, limit=100, offset=0):
+    def get_conversations(uid, *, start_date, end_date, date_field, limit=100, offset=0, cursor_page=None):
         reads.append((date_field, start_date, end_date))
         return [{'id': 'c1', 'status': 'completed'}, {'id': 'c2', 'status': 'processing'}]
 

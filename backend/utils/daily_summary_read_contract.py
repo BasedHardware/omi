@@ -16,7 +16,8 @@ def union_interval_minutes(intervals: list[tuple[datetime, datetime]], start: da
         elif b > tail:
             seconds += (b - tail).total_seconds()
         tail = max(tail, b) if tail is not None else b
-    return min(1440, max(0, int(round(seconds / 60))))
+    # Never more than the window itself: 1440 for a day, longer for a multi-day recap window.
+    return min(int(round((end - start).total_seconds() / 60)), max(0, int(round(seconds / 60))))
 
 
 def _screen_intervals(rows: list[dict]) -> list[tuple[datetime, datetime]]:

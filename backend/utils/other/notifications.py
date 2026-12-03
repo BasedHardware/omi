@@ -239,7 +239,7 @@ def _legacy_generate_and_store_daily_summary(
         next_carry: List[str] = []
         if since_last:
             start_date_utc, end_date_utc, carry = recap_window.resolve_window(
-                recap_window.previous_recap(uid, date_str), start_date_utc, datetime.now(pytz.utc)
+                recap_window.previous_recap(uid, date_str), start_date_utc, datetime.now(pytz.utc), date_str
             )
             conversations_data, next_carry = recap_window.read_window_conversations(
                 uid, start_date_utc, end_date_utc, carry

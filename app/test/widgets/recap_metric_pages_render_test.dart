@@ -60,7 +60,6 @@ DailySummary _summary() {
       actionItemsCount: 3,
       memoriesCreated: 4,
       watchingMinutes: 547,
-      summarizedConversations: 6,
       watchingByHour: [
         for (var i = 0; i < 25; i++)
           HourMinutes(
