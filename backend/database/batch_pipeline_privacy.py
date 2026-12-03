@@ -95,7 +95,7 @@ def matches_live_privacy_version(client: Any, uid: str, generation: int, version
         return False
     try:
         with metrics.census_check(None):
-            metrics.called('batch')
+            metrics.census_token_check()
             reference = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
             snapshot = metrics.read_snapshot('batch', reference, timeout=2, retry=None)
         actual = (snapshot.to_dict() or {}).get('generation', 0)

@@ -196,7 +196,6 @@ FULL_WALK_READS = Counter(
     'Non-token authority documents read by live batch privacy walks, by calling site',
     ['site'],
 )
-CENSUS_CLASSES = frozenset({'full_walk', 'partial_walk', 'token_only', 'unavailable'})
 # Frames that only carry a check to its authority, never decide where it comes from.
 _CENSUS_PLUMBING = frozenset(
     {
@@ -229,7 +228,7 @@ class _CensusCheck:
 _CENSUS: ContextVar['_CensusCheck | None'] = ContextVar('bpp_check_census', default=None)
 
 
-def census_site(skip: int = 1) -> str:
+def census_site() -> str:
     """``module:function`` of the first frame outside privacy and store plumbing.
 
     Static code identity only, never arguments or identifiers. A process keeps
@@ -238,9 +237,7 @@ def census_site(skip: int = 1) -> str:
     current = frame = None
     try:
         current = inspect.currentframe()
-        frame = current
-        for _ in range(skip):
-            frame = frame.f_back if frame is not None else None
+        frame = current.f_back if current is not None else None
         for _ in range(48):
             if frame is None:
                 return 'other'
@@ -301,6 +298,13 @@ def census_check(transaction):
 def _is_privacy_refusal(error) -> bool:
     # Avoid importing the authority module here (it imports this one).
     return type(error).__name__ == 'BatchPrivacyBlocked'
+
+
+def census_token_check() -> None:
+    """Mark the current census record as a check without touching privacy_check_calls_total."""
+    record = _CENSUS.get()
+    if record is not None:
+        record.called = True
 
 
 def census_walk(docs: int, *, partial: bool = False) -> None:

@@ -157,3 +157,42 @@ def test_batch_worker_exports_the_census_counters():
     from utils.sync.worker_privacy_metrics import COUNTERS
 
     assert {'bpp_check', 'bpp_full_walk_reads'} <= COUNTERS
+
+
+def test_token_only_follow_up_check_is_counted_without_changing_call_totals(monkeypatch):
+    """Panel F3: the census marks the projection follow-up check; privacy_check_calls_total keeps its meaning."""
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({'bpp_generation_memo': 100, 'bpp_owner_memo': 0}))
+    monkeypatch.setattr(privacy, 'ttl_disabled', lambda: False)
+    db = _db()
+    calls = metrics.CALLS.labels('batch', 'live')._value.get()
+    before = _checks('token_only', txn='false')
+    _run_from_site('privacy.matches_live_privacy_version(db, UID, 0, ("x",))', db=db, UID=UID)
+    assert _checks('token_only', txn='false') == before + 1
+    assert metrics.CALLS.labels('batch', 'live')._value.get() == calls
+
+
+@pytest.mark.parametrize(
+    'config',
+    [
+        'cloud_run_gmp_sidecar.yaml',
+        'cloud_run_gmp_sync.yaml',
+        'cloud_run_gmp_backend_sync.yaml',
+        'cloud_run_gmp_projection_pump.yaml',
+    ],
+)
+def test_cloud_run_scrapes_keep_the_census(config):
+    """Panel F1/F2: every Cloud Run GMP keep rule that keeps privacy metrics keeps the census too."""
+    import re
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[2] / 'deploy' / config).read_text()
+    (line,) = [line for line in text.splitlines() if 'privacy_ttl_cache_disabled' in line]
+    pattern = line.split('regex:', 1)[1].strip().strip("'")
+    for name in (
+        'bpp_check_total',
+        'bpp_full_walk_reads_total',
+        'bpp_full_walk_docs_bucket',
+        'bpp_full_walk_docs_count',
+        'bpp_full_walk_docs_sum',
+    ):
+        assert re.fullmatch(pattern, name), (config, name)
