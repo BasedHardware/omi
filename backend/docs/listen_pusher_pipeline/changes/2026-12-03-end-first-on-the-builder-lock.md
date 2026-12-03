@@ -26,7 +26,7 @@ would still write the same state. The rule changes who gets the lock next
 - **The End's task waits.** The first pass of a user-lane delivery that finds the lock held claims it again
   every 0.5 s for at most 8 s (at most 16 further claims, one read of the lock document each), then answers
   busy exactly as before. While it waits it keeps a Redis key that says an End is waiting for this account
-  (two-second life, set again at every step, removed when the wait ends). The delivery's pass budget is
+  (two-second life, set again at every step, removed when the wait ends). An in-flight Firestore claim can finish after the retry deadline. A successful claim then runs under the usual release guard. The delivery's pass budget is
   checked at every step. Follow-up passes of the same delivery do not wait.
 - **A background pass steps aside.** A pass nobody waits for (an ordinary or settlement wake on the builder
   queue; not the user lane, not an app-open pass, not a backfill, not a native Finish or held-End wake) reads
@@ -117,7 +117,7 @@ the lock.
 ## Cost
 
 Per End that finds the lock held (about one in six user-lane deliveries on the sampled day): at most 16
-lock-document reads and 18 Redis commands, against which it saves the task deliveries the queue would
+lock-document reads, 16 Redis transactions of two commands each, and one waiter removal, against which it saves the task deliveries the queue would
 have retried. Per background pass of an admitted account: one Redis `EXISTS` per outline model call, no
 Firestore operation. Per pass that steps aside: the reads of the load it throws away and one next-minute
 wake. No model call is added. At full rollout this is well under a hundredth of a percent of

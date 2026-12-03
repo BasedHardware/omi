@@ -226,7 +226,9 @@ async def wait_for_lock(uid, attempt, held, *, ended):
     marking = True
     outcome = STOPPED
     try:
-        while True:
+        for _ in range(int(WAIT_SECONDS / STEP_SECONDS)):
+            if _now() - began >= WAIT_SECONDS:
+                break
             if marking:
                 marking = await run_blocking(db_executor, announce, uid, waiter)
             remaining = WAIT_SECONDS - (_now() - began)
@@ -235,11 +237,15 @@ async def wait_for_lock(uid, attempt, held, *, ended):
                 return held
             pass_budget.checkpoint()
             await _pause(min(STEP_SECONDS, remaining))
+            if _now() - began > WAIT_SECONDS:
+                break
             answer = await attempt()
             how = ended(answer)
             if how is not None:
                 outcome = how
                 return answer
+        outcome = GAVE_UP
+        return held
     finally:
         if marking:
             _withdraw_unawaited(uid, waiter)

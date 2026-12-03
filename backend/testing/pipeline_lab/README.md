@@ -729,3 +729,5 @@ $HEAVY run -- python -m testing.pipeline_lab run --day "$DAY" --ref <branch|sha>
 python -m testing.pipeline_lab serve --port 8765 --allow-login "$TAILNET_LOGIN" &   # stop it by PID when done
 tailscale serve --bg --https=8765 http://127.0.0.1:8765
 ```
+
+The `summary_speed.json` comparison preserves each scenario’s prerequisite flags in both arms. The treatment adds the four summary rules to that same configuration.

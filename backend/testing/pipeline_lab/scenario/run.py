@@ -78,7 +78,7 @@ def scenario_overlay(
         # more experiment on top of whatever each scenario already runs with.
         for name in [name for name in merged if name.endswith('+')]:
             if not name[:-1].isidentifier() or name[:-1] in extra.env:
-                raise ValueError(f'invalid or conflicting additive environment key: {name!r}')
+                raise ValueError('invalid or conflicting additive environment key', name)
             added = merged.pop(name)
             merged[name[:-1]] = ','.join(part for part in (env.get(name[:-1], ''), added) if part)
         payload['env'] = merged
