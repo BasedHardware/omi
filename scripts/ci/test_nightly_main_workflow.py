@@ -144,6 +144,12 @@ class WorkflowTests(unittest.TestCase):
         for name in ("changes", "mobile-release-eligibility"):
             self.assertIn("needs.admit.outputs.priority", worker[name])
 
+    def test_skipped_optional_admission_keeps_selected_mobile_suites_runnable(self):
+        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
+        for name, body in worker.items():
+            if "    needs: changes\n" in body:
+                self.assertIn("    if: >-\n      !cancelled() && needs.changes.result == 'success'\n      && (", body, name)
+
     def test_pr_schema_writers_stay_outside_the_offline_nightly_graph(self):
         self.assertTrue(PR_SCHEMA_WRITERS.isdisjoint(self.calls.values()))
         for filename in PR_SCHEMA_WRITERS:
