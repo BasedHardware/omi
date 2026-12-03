@@ -27,6 +27,7 @@ class PlanOptionCard extends StatelessWidget {
     this.featureSummary,
     this.features = const [],
     this.desktopAccess,
+    this.wrapPrice = false,
   });
 
   final bool isSelected;
@@ -41,6 +42,9 @@ class PlanOptionCard extends StatelessWidget {
   final String? featureSummary;
   final List<String> features;
   final bool? desktopAccess;
+
+  /// The free sheet: the price drops under the title when both do not fit on one line (long translations).
+  final bool wrapPrice;
 
   @override
   Widget build(BuildContext context) {
@@ -106,8 +110,7 @@ class PlanOptionCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [titleBlock, const SizedBox(height: OmiSpacing.xs), priceBlock],
                     )
-                  else
-                    // The price goes under the title when both do not fit on one line (long translations).
+                  else if (wrapPrice)
                     SizedBox(
                       width: double.infinity,
                       child: Wrap(
@@ -116,6 +119,11 @@ class PlanOptionCard extends StatelessWidget {
                         runSpacing: OmiSpacing.xs,
                         children: [titleBlock, priceBlock],
                       ),
+                    )
+                  else
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [Expanded(child: titleBlock), const SizedBox(width: OmiSpacing.sm), priceBlock],
                     ),
                 ],
               ),

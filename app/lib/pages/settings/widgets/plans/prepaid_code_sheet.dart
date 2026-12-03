@@ -28,7 +28,6 @@ class PrepaidCodeEntry extends StatelessWidget {
     this.onRedeemed,
     this.onDiscountCode,
     this.canOpen,
-    this.onRedeemingChanged,
   });
 
   final TextStyle? style;
@@ -36,11 +35,8 @@ class PrepaidCodeEntry extends StatelessWidget {
   final VoidCallback? onRedeemed;
   final ValueChanged<String>? onDiscountCode;
 
-  /// Read at tap time; false keeps the sheet closed (a checkout is already pending).
+  /// Read at tap time; false keeps the sheet closed (a checkout or a code request is already pending).
   final ValueGetter<bool>? canOpen;
-
-  /// True while a redemption request is in flight, including after the sheet was dismissed.
-  final ValueChanged<bool>? onRedeemingChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -55,8 +51,7 @@ class PrepaidCodeEntry extends StatelessWidget {
             ? null
             : () async {
                 if (canOpen?.call() == false) return;
-                final redeemed = await showPrepaidCodeSheet(context,
-                    onDiscountCode: onDiscountCode, onRedeemingChanged: onRedeemingChanged);
+                final redeemed = await showPrepaidCodeSheet(context, onDiscountCode: onDiscountCode);
                 if (redeemed) onRedeemed?.call();
               },
         borderRadius: OmiRadius.smAll,
@@ -82,7 +77,6 @@ Future<bool> showPrepaidCodeSheet(
   BuildContext context, {
   ValueChanged<String>? onDiscountCode,
   PrepaidCodeRedeem? redeem,
-  ValueChanged<bool>? onRedeemingChanged,
 }) async {
   final usage = context.read<UsageProvider>();
   final send = redeem ?? prepaidCodeRedeemer;
@@ -92,16 +86,8 @@ Future<bool> showPrepaidCodeSheet(
     context: context,
     title: context.l10n.prepaidCodeTitle,
     builder: (sheetContext) => PrepaidCodeSheet(
-      redeem: onRedeemingChanged == null
-          ? send
-          : (code) async {
-              onRedeemingChanged(true);
-              try {
-                return await send(code);
-              } finally {
-                onRedeemingChanged(false);
-              }
-            },
+      // Held in UsageProvider, so it outlives this sheet and the plans sheet (prepaidRedemptionInFlight).
+      redeem: (code) => usage.trackPrepaidRedemption(() => send(code)),
       onRedeemed: () {
         redeemed = true;
         // The Stripe webhook grants Pro a moment after the subscription exists: read now and once more.

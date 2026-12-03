@@ -112,8 +112,8 @@ class _PlansSheetState extends State<PlansSheet> {
   // The offer a free reader's footer showed when Upgrade was tapped, until that checkout ends. While set,
   // the plan and period cannot change and the footer keeps showing this price.
   Map<String, dynamic>? _submittedOffer;
-  // A prepaid code request from "Have a code?" is in flight, even after its sheet was dismissed.
-  bool _prepaidRedeeming = false;
+  // A prepaid code request from "Have a code?" is in flight, even after this sheet was dismissed.
+  bool get _prepaidRedeeming => context.read<UsageProvider>().prepaidRedemptionInFlight;
 
   bool get _checkoutPending => _isUpgrading || _submittedOffer != null;
 
@@ -936,7 +936,12 @@ class _PlansSheetState extends State<PlansSheet> {
       selectedPlan = selectedPlan == 'yearly' ? 'monthly' : 'yearly';
     }
     final tierIds = plans.map((p) => p['plan_id'] as String? ?? '').toSet();
-    if (tierIds.length <= 1) return;
+    if (tierIds.length <= 1) {
+      // A refresh down to one tier: a free reader's selection moves to it, so the footer and Upgrade find it.
+      final only = plans.first['plan_id'] as String?;
+      if (free && selectedTierId != only) selectedTierId = only;
+      return;
+    }
     // A tier with no price for this billing period renders no card, so it cannot stay selected.
     // Select the current plan's tier, or the first tier, among those shown for this period.
     final interval = selectedPlan == 'yearly' ? 'year' : 'month';
@@ -1090,10 +1095,7 @@ class _PlansSheetState extends State<PlansSheet> {
         final codeEntry = provider.canRedeemPrepaidCode && !_showPromoField
             ? PrepaidCodeEntry(
                 // A pending checkout and a code redemption never run together.
-                canOpen: () => !_checkoutPending && !_isRedeemingCode,
-                onRedeemingChanged: (busy) {
-                  if (mounted) setState(() => _prepaidRedeeming = busy);
-                },
+                canOpen: () => !_checkoutPending && !_isRedeemingCode && !_prepaidRedeeming,
                 onDiscountCode: (code) {
                   if (_checkoutPending) return;
                   setState(() {
@@ -1653,6 +1655,7 @@ class _PlansSheetState extends State<PlansSheet> {
       featureSummary: featureSummary,
       features: features,
       desktopAccess: free && desktopAccess == true ? null : desktopAccess,
+      wrapPrice: free,
     );
   }
 

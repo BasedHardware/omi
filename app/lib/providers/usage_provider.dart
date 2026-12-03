@@ -923,6 +923,24 @@ class UsageProvider with ChangeNotifier {
     }
   }
 
+  int _prepaidRedemptionsInFlight = 0;
+
+  /// A prepaid code request is waiting for the server, even after its sheet or the plans sheet closed. Checkout
+  /// and code entry wait for it: until it settles the server can still create a plan for the account.
+  bool get prepaidRedemptionInFlight => _prepaidRedemptionsInFlight > 0;
+
+  /// Runs one prepaid code request under that lock, taken before the request starts.
+  Future<T> trackPrepaidRedemption<T>(Future<T> Function() request) async {
+    _prepaidRedemptionsInFlight++;
+    notifyListeners();
+    try {
+      return await request();
+    } finally {
+      _prepaidRedemptionsInFlight--;
+      notifyListeners();
+    }
+  }
+
   /// The server offers it (its switch, or any Google Play build) and no live paid plan: "Have a code?"
   /// redeems a prepaid code with no card. On a Play build it only redeems a code the reader already has,
   /// and never shows to a paid reader (Play or Stripe) or before Android knows its billing provider.

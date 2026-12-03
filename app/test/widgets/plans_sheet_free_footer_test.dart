@@ -2,7 +2,9 @@
 // screen, submits only the offer it showed, and holds the plan while that checkout is pending.
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,6 +22,9 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+
+import '../helpers/real_fonts.dart';
+import '../helpers/sfpro_font_fixtures.dart';
 
 Map<String, dynamic> _price(
   String interval,
@@ -393,6 +398,83 @@ void main() {
     expect(usage.checkoutPrices, ['price_unlimited_v2_year']);
   });
 
+  testWidgets('two prepaid codes in flight across a dismiss and reopen: code entry and Upgrade wait for both',
+      (tester) async {
+    final first = Completer<ApiResult<PrepaidCodeRedemption>>();
+    prepaidCodeRedeemer = (_) => first.future;
+    addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+    final usage = await _pump(tester, prepaidCodes: true, inSheet: true);
+
+    // Code A, then dismiss its sheet and the plans sheet before the server answers.
+    await tester.tap(_prepaidEntry);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMI-A');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+    await tester.pump();
+    Navigator.of(tester.element(find.byType(PrepaidCodeSheet))).pop();
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(PlansSheet))).pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(PlansSheet), findsNothing);
+
+    // Reopened: the lock lives outside the sheet.
+    await tester.tap(find.byKey(const ValueKey('open_plans')));
+    await tester.pumpAndSettle();
+    expect(_upgradeEnabled(tester), isFalse);
+    await tester.tap(_prepaidEntry, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.byType(PrepaidCodeSheet), findsNothing, reason: 'no second code while one is in flight');
+    await tester.tap(_upgrade, warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(usage.checkouts, isEmpty);
+
+    // Code B from another surface (the trial paywall shares the lock). A fails while B is still pending.
+    final second = Completer<ApiResult<PrepaidCodeRedemption>>();
+    final b = usage.trackPrepaidRedemption(() => second.future);
+    first.complete(const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'invalid_code')));
+    await tester.pumpAndSettle();
+    expect(usage.prepaidRedemptionInFlight, isTrue);
+    expect(_upgradeEnabled(tester), isFalse);
+    await tester.tap(_upgrade, warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(usage.checkouts, isEmpty, reason: 'A settling does not release B');
+
+    second.complete(const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'invalid_code')));
+    await b;
+    await tester.pumpAndSettle();
+    expect(usage.prepaidRedemptionInFlight, isFalse);
+    expect(_upgradeEnabled(tester), isTrue);
+    await tester.tap(_upgrade);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(usage.checkoutPrices, ['price_unlimited_v2_year']);
+  });
+
+  testWidgets('a refresh down to one tier moves the selection to it and keeps the period', (tester) async {
+    final usage = await _pump(tester, plans: [
+      _price('year', 26991),
+      _price('month', 2999),
+      _price('year', 9999, planId: 'plus'),
+      _price('month', 999, planId: 'plus'),
+    ]);
+    final l10n = _l10n(tester);
+    tester.widget<PlanBillingPeriodToggle>(find.byType(PlanBillingPeriodToggle)).onChanged(false);
+    await tester.pump();
+    await _reveal(tester, find.text('Plus'));
+    await tester.tap(find.text('Plus'));
+    await tester.pump();
+    expect(_priceText(tester), 'Plus · ${l10n.billingRecurringPrice(formatBillingPrice(999, 'usd'), 'month')}');
+
+    usage.debugSetAvailablePlans({'plans': _usdPlans});
+    await tester.pump();
+    expect(_selected(tester, 'Omi Pro · ${l10n.billingMonthly}'), isTrue);
+    expect(_priceText(tester), _footerPrice(l10n, 2999, 'month'));
+    expect(_upgradeEnabled(tester), isTrue);
+    await tester.tap(_upgrade);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(usage.checkoutPrices, ['price_unlimited_v2_month']);
+  });
+
   testWidgets('a refresh that removes the selected tier selects another before cards and footer render',
       (tester) async {
     final usage = await _pump(tester, plans: [
@@ -536,5 +618,49 @@ void main() {
     expect(find.text(l10n.worksOnDesktop), findsNWidgets(2));
     await _reveal(tester, _upgrade);
     expect(find.descendant(of: _inList, matching: find.text(l10n.continueText)), findsOneWidget);
+  });
+
+  // Last in the file: the phone's fonts stay loaded for the rest of the run.
+  group('real fonts', () {
+    setUpAll(() async {
+      await loadFonts();
+      // iOS's default text families, as the trial paywall's real-font test loads them.
+      for (final family in ['CupertinoSystemText', 'CupertinoSystemDisplay']) {
+        final loader = FontLoader(family);
+        for (final weight in ['REGULAR', 'MEDIUM', 'BOLD']) {
+          loader.addFont(sfProFont('SFPRODISPLAY$weight.OTF'));
+        }
+        await loader.load();
+      }
+    });
+
+    testWidgets('a paid owner in German at 375 points and 1.25x text keeps the annual price beside its title',
+        (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      await _pump(
+        tester,
+        size: const Size(375, 667),
+        textScale: 1.25,
+        locale: const Locale('de'),
+        subscription: Subscription(
+          plan: PlanType.unlimitedV2,
+          status: SubscriptionStatus.active,
+          stripeSubscriptionId: 'sub_1',
+          currentPriceId: 'price_unlimited_v2_month',
+        ),
+        plans: [_price('year', 26991), _price('month', 2999, active: true)],
+      );
+      final l10n = _l10n(tester);
+      expect(tester.takeException(), isNull);
+      final title = find.text('Omi Pro · ${l10n.billingYearly}');
+      final price = find.text(l10n.billingRecurringPrice(formatBillingPrice(26991, 'usd'), 'year'));
+      await _reveal(tester, title);
+      final card = tester.widget<PlanOptionCard>(find.ancestor(of: title, matching: find.byType(PlanOptionCard)));
+      expect(card.wrapPrice, isFalse);
+      expect(find.ancestor(of: price, matching: find.byType(Wrap)), findsNothing);
+      expect(tester.getTopLeft(price).dy, tester.getTopLeft(title).dy, reason: 'same line as on main');
+      expect(tester.getTopLeft(price).dx, greaterThan(tester.getTopRight(title).dx));
+      debugDefaultTargetPlatformOverride = null;
+    });
   });
 }
