@@ -755,9 +755,7 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
 
     middle = len(items) // 2
     return (
-        decisions
-        + plan_observation_intake(items[:middle], llm=llm)
-        + plan_observation_intake(items[middle:], llm=llm)
+        decisions + plan_observation_intake(items[:middle], llm=llm) + plan_observation_intake(items[middle:], llm=llm)
     )
 
 
