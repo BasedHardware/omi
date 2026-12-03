@@ -1,4 +1,4 @@
-// The Home model (SCA-5226): every row kind, the order, the live row's place, and the deadlines.
+// The Home model (SCA-5226): every row kind, the order, and the live row's place.
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
