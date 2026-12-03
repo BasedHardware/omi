@@ -2808,6 +2808,7 @@ FIELD_SITES = {
                 'dispatch_protocol',
                 'expires_at',
                 'pending_cap_hold_ids',
+                'raw_capture_paths',
                 'result',
                 'status',
                 'updated_at',
@@ -3319,6 +3320,65 @@ FIELD_SITES = {
         ('_fresh_pick', 'state', "rows[0].get('state')", ('gone', 'segment_ids', 'state', 'waited')),
         ('_fresh_pick', 'state', "rows[0].get('state')", ('segment_ids', 'state', 'waited')),
     ],
+    'utils/sync/admission_responses.py': [
+        (
+            'owner_cancelled_response',
+            'status',
+            "'failed'",
+            ('job_id', 'lane', 'poll_after_ms', 'reason_code', 'status', 'total_files', 'total_segments'),
+        ),
+    ],
+    'utils/sync/owner_cancel_legacy.py': [
+        (
+            '_fence',
+            'status',
+            "LEDGER_STATUS; literal aliases=[('LEDGER_STATUS', ('owner_cancelled',))]",
+            ('owner_cancelled_at', 'pending_cap_hold_ids', 'status', 'updated_at'),
+        ),
+    ],
+    'utils/batch_pipeline/owner_cancel.py': [
+        (
+            '_fence',
+            'state',
+            "FENCED_STATE; literal aliases=[('FENCED_STATE', ('privacy_blocked',))]",
+            (
+                'lease_until',
+                'merge_pending',
+                'next',
+                'owner_cancelled_at',
+                'owner_cancelled_from',
+                'privacy_blocked_at',
+                'privacy_blocked_reason',
+                'state',
+                'token',
+            ),
+        ),
+        (
+            '_fence',
+            'status',
+            "LEDGER_STATUS; literal aliases=[('LEDGER_STATUS', ('owner_cancelled',))]",
+            ('status', 'updated_at'),
+        ),
+        (
+            'cancelled_status',
+            'status',
+            "'failed'",
+            (
+                'errors',
+                'failed_segments',
+                'job_id',
+                'lane',
+                'poll_after_ms',
+                'processed_segments',
+                'reason_code',
+                'result',
+                'status',
+                'successful_segments',
+                'total_files',
+                'total_segments',
+            ),
+        ),
+    ],
     'utils/batch_pipeline/provider_stt.py': [
         ('ProviderSttStore.hold.commit', 'state', 'VENDOR_HELD', ('state',)),
         ('ProviderSttStore.redrive.commit', 'state', 'PENDING', ('state',)),
@@ -3684,7 +3744,6 @@ FIELD_SITES = {
             ),
         ),
         ('run_session', 'status', "'failed'", ('error_code', 'error_type', 'status')),
-        ('run_session', 'status', "'intake_deferred'", ('key', 'kind', 'status')),
         ('run_session', 'status', "'verifier_' + decision", ('key', 'kind', 'status')),
         ('run_session', 'status', "'verifier_unverified'", ('key', 'kind', 'status')),
         ('run_session', 'status', "'waiting'", ('reason', 'status', 'wait_cause')),
@@ -3749,14 +3808,6 @@ FIELD_SITES = {
                 'trigger',
                 'vocabulary',
             ),
-        )
-    ],
-    'utils/dream_required_intake.py': [
-        (
-            '_apply',
-            'status',
-            "'completed_duplicate'",
-            ('processing_status', 'rationale', 'route', 'status', 'target_memory_id'),
         )
     ],
     'utils/dream_telemetry.py': [
@@ -3889,14 +3940,6 @@ FIELD_SITES = {
                 'retryable',
                 'status',
             ),
-        )
-    ],
-    'utils/llm/action_item_v2.py': [
-        (
-            'contradicted_capture',
-            'status',
-            "'cancelled'",
-            ('stale', 'stale_evidence_conversation_id', 'stale_reason', 'status'),
         )
     ],
     'utils/llm/goals.py': [

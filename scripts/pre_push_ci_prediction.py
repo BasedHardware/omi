@@ -104,22 +104,21 @@ PR_LIKE_EVENTS = {"pull_request", "merge_group"}
 # current after unrelated commits land (#12275).
 FULL_DESKTOP_HEALTH_EVENTS = frozenset({"schedule", "workflow_dispatch"})
 
-ROUTING_INPUTS = {
+SHARED_ROUTING_INPUTS = {
     ".github/checks-manifest.yaml",
     ".github/scripts/run_checks.py",
     ".github/scripts/test_run_checks.py",
-    ".github/scripts/test_desktop_manifest_routes.py",
-    ".github/scripts/test_desktop_swift_ci_contract.py",
-    ".github/actions/detect-changes/action.yml",
-    ".github/workflows/desktop-swift-ci.yml",
-    ".github/workflows/mobile-app-checks.yml",
     "scripts/pre_push_ci_prediction.py",
     ".github/scripts/test_pre_push_ci_prediction.py",
 }
 
-FLUTTER_GENERATION_DEFINITION_INPUTS = {
-    ".github/workflows/mobile-app-checks.yml",
+DESKTOP_ROUTING_INPUTS = {
+    ".github/scripts/test_desktop_manifest_routes.py",
+    ".github/scripts/test_desktop_swift_ci_contract.py",
+    ".github/workflows/desktop-swift-ci.yml",
 }
+
+MOBILE_WORKFLOW = ".github/workflows/mobile-app-checks.yml"
 
 FLUTTER_GENERATION_DEFINITION_PREFIXES = (".github/actions/detect-changes/",)
 
@@ -272,16 +271,18 @@ def _is_app_l10n_input(path: str) -> bool:
 
 def _defines_flutter_generation(
     path: str,
-    source: str | None = None,
-    base_source: str | None = None,
+    read_text: Callable[[str], str | None],
+    read_base_text: Callable[[str], str | None],
 ) -> bool:
     # Routing metadata cannot make a committed generated file stale, but the
     # files that define the regeneration commands or forward their outputs can:
     # they must keep waking the regeneration lanes they own.
-    if path in FLUTTER_GENERATION_DEFINITION_INPUTS:
+    if path == MOBILE_WORKFLOW:
         return True
     if not path.startswith(FLUTTER_GENERATION_DEFINITION_PREFIXES):
         return False
+    source = read_text(path)
+    base_source = read_base_text(path)
     if source is None or base_source is None:
         return True
 
@@ -513,16 +514,21 @@ def resolve_impact(
     read_base_text = read_base_text or read_text
     selected: set[str] = set()
     normalized_paths = [raw_path.strip() for raw_path in paths if raw_path.strip()]
-    selector_changed = any(
-        path in ROUTING_INPUTS or path.startswith(".github/actions/detect-changes/") for path in normalized_paths
+    shared_routing = any(
+        path in SHARED_ROUTING_INPUTS or path.startswith(".github/actions/detect-changes/") for path in normalized_paths
     )
+    desktop_routing = shared_routing or not DESKTOP_ROUTING_INPUTS.isdisjoint(normalized_paths)
+    mobile_routing = shared_routing or MOBILE_WORKFLOW in normalized_paths
+    if event not in PR_LIKE_EVENTS:
+        # Preserve full main, nightly, manual and local routing evidence.
+        desktop_routing = mobile_routing = desktop_routing or mobile_routing
 
     desktop_paths = [path for path in normalized_paths if path.startswith("desktop/macos/")]
     # Selection edits must exercise the existing full lane too.
     generated_only_pr = (
         event in PR_LIKE_EVENTS
         and bool(desktop_paths)
-        and not selector_changed
+        and not desktop_routing
         and all(_is_generated_desktop_swift_client(path) for path in desktop_paths)
     )
 
@@ -536,6 +542,13 @@ def resolve_impact(
         # before the component blocks.
         if _is_app_journey_input(path):
             selected.add("app-journeys-hermetic")
+        # These files have their own documentation and release checks. Keep a
+        # conservative fallback for unknown app inputs, including changelog tools.
+        if event in PR_LIKE_EVENTS and (
+            path in {"app/AGENTS.md", "app/README.md", "app/changelog/README.md"}
+            or re.fullmatch(r"app/changelog/(?:unreleased|releases)/[^/]+\.json", path)
+        ):
+            continue
         if path.startswith("app/"):
             # Unknown paths within a component remain conservative: they wake
             # its normal analyzer/test lane rather than silently doing nothing.
@@ -574,10 +587,10 @@ def resolve_impact(
         if path in WINDOWS_KGWORKER_NATIVE_CLOSURE_INPUTS:
             selected.add("windows-kgworker-native-closure")
 
-    if any(_defines_flutter_generation(path, read_text(path), read_base_text(path)) for path in normalized_paths):
+    if any(_defines_flutter_generation(path, read_text, read_base_text) for path in normalized_paths):
         selected.update({"flutter-codegen", "flutter-l10n"})
 
-    if selector_changed:
+    if mobile_routing:
         # The selector is the boundary. A change to it conservatively wakes each
         # component lane it can influence. It deliberately excludes the
         # generated-artifact regeneration lanes (flutter-codegen, flutter-l10n):
@@ -593,11 +606,10 @@ def resolve_impact(
                 "app-compile-smoke",
                 "app-android-pr",
                 "app-ios-compile",
-                "desktop-ci-only",
-                "desktop-flow-lint",
-                "desktop-swift-tests",
             }
         )
+    if desktop_routing:
+        selected.update({"desktop-ci-only", "desktop-flow-lint", "desktop-swift-tests"})
         if event not in PR_LIKE_EVENTS or ".github/workflows/desktop-swift-ci.yml" in normalized_paths:
             selected.add("desktop-swift-release-test-compile")
 
@@ -614,7 +626,7 @@ def resolve_impact(
             }
         )
 
-    releasable_desktop = any(_is_releasable_desktop_path(path) for path in normalized_paths) or selector_changed
+    releasable_desktop = any(_is_releasable_desktop_path(path) for path in normalized_paths) or desktop_routing
     release_pr_input = any(
         _is_desktop_release_pr_input(path) and not (generated_only_pr and _is_generated_desktop_swift_client(path))
         for path in normalized_paths

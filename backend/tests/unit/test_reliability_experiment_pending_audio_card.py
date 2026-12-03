@@ -67,7 +67,6 @@ def test_the_newest_stretch_that_qualifies_is_the_card():
     [
         [],
         [unit(600, 59.0)],  # under a minute of audio
-        [unit(400, 90.0, queued_ago=30)],  # uploaded 30 s ago: it usually lands before a card is read
         [unit(200, 90.0, queued_ago=150)],  # ended 110 s ago: it may still be arriving
         [unit(600, 90.0, state='allowance_held')],
         [unit(600, 90.0, state='dead')],
@@ -81,9 +80,20 @@ def test_no_card_without_a_waiting_stretch(units):
     assert pending_audio.newest_stretch(units, T) is None
 
 
-@pytest.mark.parametrize('state', ['ready', 'leased', 'retry', 'result_ready'])
+def test_audio_has_its_card_from_the_moment_it_is_queued():
+    # Uploaded this second: the row does not wait for the audio to have queued for a while.
+    assert pending_audio.newest_stretch([unit(400, 90.0, queued_ago=0)], T) == (T - 400, T - 310)
+
+
+@pytest.mark.parametrize('state', ['ready', 'leased', 'retry'])
 def test_every_waiting_state_counts(state):
     assert pending_audio.newest_stretch([unit(600, 90.0, state=state)], T) is not None
+
+
+def test_transcribed_audio_is_not_waiting_however_long_its_merge_takes():
+    # A silent result keeps merge_pending for hours: no row says "Transcribing…" over it.
+    assert pending_audio.newest_stretch([unit(3600, 90.0, state='result_ready')], T) is None
+    assert pending_audio.newest_stretch([unit(600, 90.0, state='result_ready'), unit(500, 30.0)], T) is None
 
 
 def at(ago):
@@ -140,6 +150,16 @@ def test_the_card_is_a_processing_row_the_wire_model_accepts():
     wire = Conversation(**row).model_dump(mode='json', exclude_none=True)
     assert (wire['status'], wire['tile_state'], wire['structured']['title']) == ('processing', 'transcribing', '')
     assert wire['transcript_segments'] == [] and 'recording' not in wire and wire['discarded'] is False
+
+
+def test_audio_that_arrived_late_has_only_now_begun_to_wait():
+    # Recorded an hour ago, uploaded 30 s ago: the app counts its "taking longer" deadline from finished_at.
+    kwargs, _ = readers([unit(3600, 200.0, queued_ago=40), unit(3390, 90.0, queued_ago=30)])
+    row = pending_audio.card(UID, now=NOW, **kwargs)
+    assert (row['started_at'], row['finished_at']) == (at(3600), at(30))
+    # A unit that is no longer waiting, or one outside the stretch, does not move it.
+    late = [unit(3600, 200.0, queued_ago=40), unit(3390, 90.0, queued_ago=5, state='result_ready')]
+    assert pending_audio.arrived_at(late + [unit(100, 30.0, queued_ago=1)], (T - 3600, T - 3300)) == T - 40
 
 
 def test_conversations_are_read_only_when_a_stretch_qualifies():

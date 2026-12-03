@@ -94,6 +94,8 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
   Future<void> _recoverOrphanAudioOnce() async {
     final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
     RecordingOrphanCensus? census;
+    Directory? auditDirectory;
+    SharedPreferences? auditPrefs;
     final counts = <String, int>{};
     var result = 'completed', published = false;
     String? fence() {
@@ -131,10 +133,26 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       if (_orphanCensusOverride != null) {
         census = await _orphanCensusOverride!();
       } else {
+        bool? reclaimOff;
+        int? freeBytes;
+        if (const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true) &&
+            await OrphanDryRunReporter.shared.begin(documents, prefs, _now())) {
+          auditDirectory = documents;
+          auditPrefs = prefs;
+          try {
+            reclaimOff = await (_orphanReclaimOffOverride ?? OrphanAudioReclaimPolicy.isOff)()
+                .timeout(const Duration(seconds: 2), onTimeout: () => true);
+            freeBytes = await _freeDiskBytes().timeout(const Duration(seconds: 2), onTimeout: () => null);
+          } catch (_) {
+            reclaimOff = true; // Same fail-closed default as reclaim.
+          }
+        }
         // The full stat walk, JSON and frame parsing never hold _bufferQueue.
         census = await captureRecordingCensus(
             documents: documents.path,
             memoryBuckets: recordingInventorySnapshot,
+            dryRunObservation: reclaimOff == null ? null : (at: _now(), reclaimOff: reclaimOff),
+            freeBytes: freeBytes,
             phoneSeconds: _now().millisecondsSinceEpoch ~/ 1000,
             currentOwner: uid,
             frameCache: _orphanFrameCache,
@@ -321,6 +339,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     } finally {
       if (published) result = 'completed';
       _emitOrphanRecovery(census, counts, result);
+      // Publishing into Documents changes its directory stamp. Finish all
+      // recovery decisions using the snapshot before writing the report.
+      if (auditDirectory != null && auditPrefs != null) {
+        try {
+          await OrphanDryRunReporter.shared.finish(auditDirectory, auditPrefs, _now(), census?.dryRun,
+              interrupted: fence() != null || result == 'failed', interruptionReason: fence());
+        } catch (_) {/* Reporting never changes recovery or reclaim eligibility. */}
+      }
     }
   }
 
