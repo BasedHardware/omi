@@ -1348,7 +1348,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "New durable dead-letter jobs over the selected range, estimated from the change in the global Firestore projection (max across replicas before delta, sampled each minute). This survives pod restarts and includes events before a new pod is first scraped, unlike the per-process counter. The projection generation starts 2026-07-25; older jobs are not backfilled. Includes exhausted retries and abandoned BYOK credential waits. Dead-letter jobs are not a count of lost conversations: some already finalized inline, and BYOK abandonment preserves the conversation. Delta extrapolates range edges; short ranges or missing summary samples can be blank. A telemetry gap is not zero. A missing current summary or no successful summary in 15 minutes suppresses the stat.",
+      "description": "New durable dead-letter jobs over the selected range, estimated from the change in the global Firestore projection (sampled each minute from the pod with the newest summary). This survives pod restarts and includes events before a new pod is first scraped, unlike the per-process counter. The projection generation starts 2026-07-25; older jobs are not backfilled. Includes exhausted retries and abandoned BYOK credential waits. Dead-letter jobs are not a count of lost conversations: some already finalized inline, and BYOK abandonment preserves the conversation. Delta extrapolates range edges; short ranges or missing summary samples can be blank. A telemetry gap is not zero. A missing current summary or no successful summary in 15 minutes suppresses the stat.",
       "fieldConfig": {
         "defaults": {
           "noValue": "not reporting",
@@ -1398,7 +1398,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "round(clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"}))[$__range:1m]), 0)) and on() (time() - max(listen_finalization_summary_last_success_timestamp_seconds) < 900)",
+          "expr": "round(clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))))[$__range:1m]), 0)) and on() (time() - max(listen_finalization_summary_last_success_timestamp_seconds) < 900)",
           "instant": true,
           "refId": "A"
         }
@@ -1847,7 +1847,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"}))[$__interval:1m]), 0) / (${__interval_ms} / 3600000)",
+          "expr": "clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))))[$__interval:1m]), 0) / (${__interval_ms} / 3600000)",
           "range": true,
           "refId": "A"
         }

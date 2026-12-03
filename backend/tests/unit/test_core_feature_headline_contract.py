@@ -52,12 +52,14 @@ def test_capture_coverage_is_visible_without_redefining_settled_success():
     assert {'id': 'unit', 'value': 'percent'} in overrides[0]['properties']
 
 
-def test_dead_letter_tile_uses_one_durable_global_history_across_pod_churn():
-    panel = _panels()[31]
+def test_dead_letter_tile_and_trend_use_the_latest_durable_summary_across_pod_churn():
+    panels = _panels()
+    panel = panels[31]
     expr = panel['targets'][0]['expr']
-    # Collapse replica identity BEFORE computing the change. Per-process counters
-    # cannot recover events before first scrape or after a worker disappears.
-    assert 'delta((max(listen_finalization_jobs{status="dead_letter"}))[$__range:1m])' in expr
+    # Select the newest summary before collapsing replica identity and computing the change.
+    latest_stock = 'max(listen_finalization_jobs{status="dead_letter"}' + LATEST_SUMMARY + ')'
+    assert f'delta(({latest_stock})[$__range:1m])' in expr
+    assert f'delta(({latest_stock})[$__interval:1m])' in panels[122]['targets'][0]['expr']
     assert 'listen_finalization_dead_letter_total' not in expr
     assert 'sum(' not in expr and 'increase(' not in expr
     assert 'or vector(0)' not in expr
