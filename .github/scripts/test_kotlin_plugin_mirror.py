@@ -41,6 +41,18 @@ class KotlinPluginMirrorTests(unittest.TestCase):
         self.assert_filtered_mirror_before_central(plugin_management, "KotlinPluginMirror")
         self.assert_filtered_mirror_before_central(dependency_resolution, "KotlinDependencyMirror")
 
+    def test_manifest_triggers_cover_all_resolution_surfaces(self) -> None:
+        manifest = (ROOT / ".github/checks-manifest.yaml").read_text(encoding="utf-8")
+        mirror_check = manifest.split("- id: kotlin-plugin-mirror-contract", 1)[1].split("\n\n", 1)[0]
+        for path in (
+            "app/android/settings.gradle",
+            "app/android/build.gradle",
+            "app/integration_test/android_fgs_probe/settings.gradle",
+            "app/integration_test/android_fgs_probe/build.gradle",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(f'"{path}"', mirror_check)
+
 
 if __name__ == "__main__":
     unittest.main()

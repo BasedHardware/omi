@@ -669,7 +669,7 @@ checks:
     reason: "run 39680972837 failed the burst case as 'a queued stop terminated the later active transfer' because a slow emulator delivered 201 queued commands past the activity's wall-clock stop; the runner must verify the live service and acknowledge before the activity stops, and must save the ACTIVE snapshots before failing"
   - id: kotlin-plugin-mirror-contract
     command: ["python3", ".github/scripts/test_kotlin_plugin_mirror.py"]
-    triggers: ["app/android/settings.gradle", "app/android/build.gradle", "app/integration_test/android_fgs_probe/settings.gradle", ".github/scripts/test_kotlin_plugin_mirror.py", ".github/checks-manifest.yaml"]
+    triggers: ["app/android/settings.gradle", "app/android/build.gradle", "app/integration_test/android_fgs_probe/settings.gradle", "app/integration_test/android_fgs_probe/build.gradle", ".github/scripts/test_kotlin_plugin_mirror.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Runs 47011653888, 47030748135 and 47071187814 failed Android checks after Kotlin plugin artifacts hit Maven Central HTTP 429; Android checks in 47032488015 saw the same resolution error, but that queue build also had an independent Dart assertion failure. Both app/android and android_fgs_probe builds need filtered Kotlin plugin and project-dependency mirrors."
 
