@@ -16696,6 +16696,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get onDeviceModelSwitch => 'Palitan';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Ilagay ang Omi sa charger nito para i-update. Posibleng luma na ang battery reading nito.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Nagkokonekta pa rin · panatilihin itong malapit sa iyong telepono';
 
   @override

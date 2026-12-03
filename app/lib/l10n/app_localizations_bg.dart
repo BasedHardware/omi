@@ -16617,6 +16617,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get onDeviceModelSwitch => 'Смяна';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Поставете Omi на зарядното устройство за актуализация. Показанието на батерията може да е остаряло.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Все още се свързва · дръжте го до телефона ви';
 
   @override

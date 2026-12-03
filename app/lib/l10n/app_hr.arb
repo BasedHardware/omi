@@ -12492,6 +12492,7 @@
     "onDeviceModelSwitchTitle": "Promijeniti govorni model?",
     "onDeviceModelSwitchMessage": "Trenutačni model izbrisat će se s ovog telefona, a preuzet će se {model} ({size}).",
     "onDeviceModelSwitch": "Promijeni",
+    "firmwareBatteryNeedsCharger": "Za ažuriranje postavite Omi na punjač. Očitanje baterije može biti zastarjelo.",
     "pairingDeviceStillConnecting": "Još se spaja · drži ga uz telefon",
     "pairingDeviceTapToRetry": "Dodirni za ponovni pokušaj",
     "pairingStopConnecting": "Zaustavi spajanje",

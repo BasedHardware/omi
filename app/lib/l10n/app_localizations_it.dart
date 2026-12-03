@@ -16645,6 +16645,10 @@ class AppLocalizationsIt extends AppLocalizations {
   String get onDeviceModelSwitch => 'Cambia';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Metti Omi sul caricatore per aggiornarlo. La lettura della batteria potrebbe non essere aggiornata.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Connessione in corso · tienilo vicino al telefono';
 
   @override

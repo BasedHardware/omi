@@ -4986,6 +4986,7 @@
     "onDeviceModelSwitchTitle": "Αλλαγή μοντέλου αναγνώρισης ομιλίας;",
     "onDeviceModelSwitchMessage": "Το τρέχον μοντέλο θα διαγραφεί από αυτό το τηλέφωνο και θα γίνει λήψη του {model} ({size}).",
     "onDeviceModelSwitch": "Αλλαγή",
+    "firmwareBatteryNeedsCharger": "Τοποθετήστε το Omi στον φορτιστή του για να ενημερωθεί. Η ένδειξη μπαταρίας μπορεί να μην είναι ενημερωμένη.",
     "pairingDeviceStillConnecting": "Η σύνδεση συνεχίζεται · κρατήστε το δίπλα στο τηλέφωνό σας",
     "pairingDeviceTapToRetry": "Πατήστε για να δοκιμάσετε ξανά",
     "pairingStopConnecting": "Διακοπή σύνδεσης",

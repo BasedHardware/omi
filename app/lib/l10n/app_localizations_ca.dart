@@ -16643,6 +16643,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get onDeviceModelSwitch => 'Canvia';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Encara s\'està connectant · manteniu-lo al costat del telèfon';
 
   @override

@@ -91,7 +91,11 @@ class MobileStandardBatch {
     var all = true;
     for (final (payload, capturedAt) in frames) {
       all = buffer.append(payload,
-              uid: ownerUid(), codec: codec, now: capturedAt, recordingSessionId: recordingSessionId) &&
+              uid: ownerUid(),
+              codec: codec,
+              now: capturedAt,
+              recordingSessionId: recordingSessionId,
+              preserveAccountChangeFrames: true) &&
           all;
     }
     buffer.seal();

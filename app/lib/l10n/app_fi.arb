@@ -4986,6 +4986,7 @@
     "onDeviceModelSwitchTitle": "Vaihdetaanko puhemalli?",
     "onDeviceModelSwitchMessage": "Nykyinen malli poistetaan tästä puhelimesta, ja {model} ({size}) ladataan tilalle.",
     "onDeviceModelSwitch": "Vaihda",
+    "firmwareBatteryNeedsCharger": "Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut.",
     "pairingDeviceStillConnecting": "Yhdistetään yhä · pidä laite puhelimen vieressä",
     "pairingDeviceTapToRetry": "Yritä uudelleen napauttamalla",
     "pairingStopConnecting": "Lopeta yhdistäminen",

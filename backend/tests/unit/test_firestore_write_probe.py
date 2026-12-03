@@ -600,3 +600,19 @@ def test_batch_privacy_fence_preserves_writer_attribution(client, transport, mon
 )
 def test_privacy_authority_labels_drop_document_identifiers(parts, expected):
     assert probe.collection_pattern(parts) == expected
+
+
+@pytest.mark.parametrize(
+    'function',
+    [
+        'run_preloaded_operation',
+        'run_preloaded_transactional',
+        'run_preloaded_transaction_with_contention_retry',
+        'run',
+    ],
+)
+def test_transcript_pointer_runners_name_their_conversation_writer(function):
+    # SCA-3508: ~45 conversation writers shared one runner label (1.52M token rotations/day).
+    assert probe._is_write_plumbing('database.transcript_pointer', function)
+    assert probe._is_write_plumbing('database.transcript_multipart', 'read')
+    assert not probe._is_write_plumbing('database.transcript_pointer', 'offload_inline_transcript')

@@ -116,6 +116,9 @@ spec:
                 - {name: RECORD_SEAL_REPAIR_SERVER_FLAGS, value: {{ .Values.recordSealRepair.serverFlags | toJson | quote }}}
                 - {name: OMI_ENV_STAGE, value: prod}
                 - {name: OMI_FIRESTORE_DATA_PLANE_PROJECT, value: {{ .Values.dataPlaneProject | quote }}}
+{{- if .Values.firestoreDatabaseId }}
+                - {name: FIRESTORE_DATABASE_ID, value: {{ .Values.firestoreDatabaseId | quote }}}
+{{- end }}
                 - {name: BUCKET_BATCH_PIPELINE, value: {{ .Values.bucket | quote }}}
                 - {name: BATCH_PIPELINE_ENABLED, value: "false"}
                 - {name: BATCH_PIPELINE_WORKER_ENABLED, value: "false"}

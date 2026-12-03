@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'custody_index.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -18,6 +20,8 @@ import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+
+part 'pendant_custody_validation.dart';
 
 class CustodyWalRef {
   final String fileName;
@@ -317,113 +321,6 @@ class CustodyProofMemo {
   CustodyReadValidation? _validator;
 }
 
-Future<bool> walFileManagerCustodyValidator(CustodyWalRef ref) async {
-  try {
-    Wal? indexed;
-    for (final wal in await WalFileManager.loadIndexedWals()) {
-      final name = (wal.filePath ?? wal.getFileName()).split('/').last;
-      if (name == ref.fileName) {
-        indexed = wal;
-        break;
-      }
-    }
-    return _validateIndexedWal(ref, indexed);
-  } catch (_) {
-    return false;
-  }
-}
-
-Future<bool> _validateIndexedWal(CustodyWalRef ref, Wal? indexed, {Future<String> Function(File)? fileDigest}) async {
-  try {
-    if (indexed == null || indexed.status == WalStatus.corrupted) return false;
-    if (ref.ownerUid == null ||
-        ref.ownerUid!.isEmpty ||
-        ref.ownerUid == 'legacy' ||
-        indexed.ownerUid != ref.ownerUid ||
-        SharedPreferencesUtil().uid != ref.ownerUid) {
-      return false;
-    }
-    if (ref.fileSha256 == null ||
-        !RegExp(r'^[a-f0-9]{64}$').hasMatch(ref.fileSha256!) ||
-        indexed.fileSha256 != ref.fileSha256) {
-      return false;
-    }
-    if (ref.downloadRingId == null && ref.liveRingId == null) return false;
-    if (ref.liveRingId != null &&
-        (ref.liveDeviceId == null ||
-            ref.liveDeviceId!.isEmpty ||
-            indexed.liveDeviceId != ref.liveDeviceId ||
-            (ref.batchLiveSession == null && indexed.device != ref.liveDeviceId) ||
-            ref.liveOrdinalStart == null ||
-            ref.liveOrdinalEnd == null ||
-            ref.liveOrdinalEnd! <= ref.liveOrdinalStart!)) {
-      return false;
-    }
-    if (indexed.storage != WalStorage.disk || indexed.totalFrames != ref.frames) return false;
-    if (ref.ownerUid != null && (indexed.ownerUid != ref.ownerUid || SharedPreferencesUtil().uid != ref.ownerUid)) {
-      return false;
-    }
-    if (ref.downloadRingId != null &&
-        (!ringDrainRecoveryEnabled ||
-            ref.ownerUid == null ||
-            ref.ownerUid!.isEmpty ||
-            ref.downloadDeviceId == null ||
-            ref.downloadDeviceId!.isEmpty ||
-            ref.downloadSeqStart == null ||
-            ref.downloadSeqEnd == null ||
-            ref.downloadSeqEnd! <= ref.downloadSeqStart! ||
-            indexed.downloadFileBytes != ref.bytes ||
-            indexed.downloadRingId != ref.downloadRingId ||
-            indexed.downloadSeqStart != ref.downloadSeqStart ||
-            indexed.downloadSeqEnd != ref.downloadSeqEnd ||
-            indexed.device != ref.downloadDeviceId)) {
-      return false;
-    }
-    if (ref.batchLiveSession != null &&
-        (!batchRingProofEnabled ||
-            indexed.batchLiveSession != ref.batchLiveSession ||
-            indexed.liveDeviceId != ref.liveDeviceId ||
-            ref.ownerUid == null ||
-            ref.ownerUid!.isEmpty ||
-            indexed.ownerUid != ref.ownerUid ||
-            SharedPreferencesUtil().uid != ref.ownerUid)) {
-      return false;
-    }
-    if (ref.liveRingId != null && indexed.liveRingId != ref.liveRingId) return false;
-    if (ref.liveOrdinalStart != null && indexed.liveOrdinalStart != ref.liveOrdinalStart) return false;
-    if (ref.liveOrdinalEnd != null && indexed.liveOrdinalEnd != ref.liveOrdinalEnd) return false;
-    final path = await Wal.getFilePath(ref.fileName);
-    if (path == null) return false;
-    final file = File(path);
-    if (!file.existsSync()) return false;
-    final matches = (await file.length()) == ref.bytes;
-    if (!matches ||
-        (await (fileDigest?.call(file) ?? sha256.bind(file.openRead()).first.then((hash) => hash.toString()))) !=
-            ref.fileSha256) {
-      return false;
-    }
-    // Zero-frame proof is an explicit durable index row + canonical marker,
-    // never the vacuous truth of an empty list of audio WALs.
-    if (ref.frames == 0) {
-      if (ref.downloadRingId == null || !ref.fileName.endsWith('.ring-empty')) return false;
-      final marker = jsonDecode(await file.readAsString());
-      if (marker is! Map ||
-          marker['kind'] != 'empty_ring_records_v1' ||
-          marker['device'] != ref.downloadDeviceId ||
-          marker['ring'] != ref.downloadRingId ||
-          marker['start'] != ref.downloadSeqStart ||
-          marker['end'] != ref.downloadSeqEnd ||
-          marker['owner'] != ref.ownerUid) {
-        return false;
-      }
-    }
-    return SharedPreferencesUtil().uid == ref.ownerUid;
-  } catch (e) {
-    Logger.debug('PendantRingCustody: WAL validation failed for ${ref.fileName}: $e');
-    return false;
-  }
-}
-
 class LivePacketOrdinals {
   final sourceMarks = RingSourceMarks();
   int? _lastCounter;
@@ -532,7 +429,7 @@ class PendantRingCustody {
   final PendantCustodyStore _store;
   final CustodyWalValidator _walValidator;
   final CustodyWalValidatorSnapshot? _customSnapshot;
-  final Future<List<Wal>> Function() _indexLoader;
+  final Future<List<Wal>> Function()? _indexLoader;
   final Future<String> Function(File)? _fileDigest;
 
   Future<void> _saveQueue = Future.value();
@@ -545,7 +442,7 @@ class PendantRingCustody {
       Future<String> Function(File)? fileDigest})
       : _store = store ?? PendantCustodyStore(),
         _customSnapshot = walValidatorSnapshot,
-        _indexLoader = indexLoader ?? WalFileManager.loadIndexedWals,
+        _indexLoader = indexLoader,
         _fileDigest = fileDigest,
         _walValidator = walValidator ?? walFileManagerCustodyValidator;
 
@@ -557,8 +454,14 @@ class PendantRingCustody {
     try {
       // One persisted index snapshot per operation, or per owned READ.
       // Only index rows are reused; file bytes are hashed on every decision.
+      if (_indexLoader == null && _useCustodyLookup) {
+        final snapshot = await WalFileManager.loadCustodyIndex();
+        return (ref) =>
+            _validateSnapshot(ref, snapshot.index.last(ref.fileName), snapshot.revision, fileDigest: _fileDigest);
+      }
       final indexed = <String, Wal>{
-        for (final wal in await _indexLoader()) (wal.filePath ?? wal.getFileName()).split('/').last as String: wal,
+        for (final wal in await (_indexLoader ?? WalFileManager.loadIndexedWals)())
+          (wal.filePath ?? wal.getFileName()).split('/').last as String: wal,
       };
       return (ref) => _validateIndexedWal(ref, indexed[ref.fileName], fileDigest: _fileDigest);
     } catch (_) {
@@ -959,7 +862,7 @@ class PendantRingCustody {
     if (!_customValidation) {
       // The index is itself the crash journal for the interval between audio /
       // index commit and the separate custody checkpoint write.
-      for (final wal in await WalFileManager.loadIndexedWals()) {
+      for (final wal in await _recoveryRows()) {
         final start = wal.downloadSeqStart, end = wal.downloadSeqEnd;
         if (wal.ownerUid == null ||
             wal.ownerUid!.isEmpty ||
@@ -975,7 +878,7 @@ class PendantRingCustody {
             wal.storage != WalStorage.disk) {
           continue;
         }
-        final name = (wal.filePath ?? wal.getFileName()).split('/').last as String;
+        final name = wal.custodyPath.split('/').last;
         final ref = CustodyWalRef(
             fileName: name,
             bytes: wal.downloadFileBytes!,
@@ -1276,7 +1179,7 @@ class PendantRingCustody {
     await _recordBatchWal(s, device!, s.epoch, token, wal);
   }
 
-  Future<void> _recordBatchWal(_DeviceCustody s, String device, int epoch, Object token, Wal wal) async {
+  Future<void> _recordBatchWal(_DeviceCustody s, String device, int epoch, Object token, CustodyIndexRow wal) async {
     final checkpoint = s.checkpoint;
     final session = checkpoint._batchSessions[wal.batchLiveSession];
     final start = wal.liveOrdinalStart, end = wal.liveOrdinalEnd;
@@ -1296,7 +1199,7 @@ class PendantRingCustody {
       return;
     }
     final ref = CustodyWalRef(
-        fileName: wal.filePath ?? wal.getFileName(),
+        fileName: wal.custodyPath,
         bytes: wal.storageTotalBytes,
         frames: wal.totalFrames,
         liveRingId: wal.liveRingId,
@@ -1334,7 +1237,7 @@ class PendantRingCustody {
         if (!valid) session.chunks.remove(chunk);
       }
     }
-    final indexed = await WalFileManager.loadIndexedWals();
+    final indexed = await _recoveryRows();
     if (!_isSession(s, device, epoch, token)) return;
     for (final wal in indexed) {
       if (wal.batchLiveSession != null && wal.liveDeviceId == device) {

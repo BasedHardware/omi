@@ -16475,6 +16475,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onDeviceModelSwitch => 'เปลี่ยน';
 
   @override
+  String get firmwareBatteryNeedsCharger => 'วาง Omi บนที่ชาร์จเพื่ออัปเดต ค่าแบตเตอรี่อาจไม่เป็นปัจจุบัน';
+
+  @override
   String get pairingDeviceStillConnecting => 'ยังเชื่อมต่ออยู่ · วางไว้ข้างโทรศัพท์ของคุณ';
 
   @override

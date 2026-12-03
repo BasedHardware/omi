@@ -16570,6 +16570,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get onDeviceModelSwitch => 'تبدیل کریں';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'اپڈیٹ کے لیے Omi کو اس کے چارجر پر رکھیں۔ اس کی بیٹری کی ریڈنگ پرانی ہو سکتی ہے۔';
+
+  @override
   String get pairingDeviceStillConnecting => 'جوڑنے کی کوشش جاری ہے · اسے اپنے فون کے پاس رکھیں';
 
   @override

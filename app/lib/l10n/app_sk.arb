@@ -4986,6 +4986,7 @@
     "onDeviceModelSwitchTitle": "Prepnúť rečový model?",
     "onDeviceModelSwitchMessage": "Aktuálny model sa z tohto telefónu odstráni a stiahne sa {model} ({size}).",
     "onDeviceModelSwitch": "Prepnúť",
+    "firmwareBatteryNeedsCharger": "Pre aktualizáciu položte Omi na nabíjačku. Údaj batérie môže byť neaktuálny.",
     "pairingDeviceStillConnecting": "Stále sa pripája · držte ho pri telefóne",
     "pairingDeviceTapToRetry": "Ťuknutím to skúste znova",
     "pairingStopConnecting": "Zastaviť pripájanie",

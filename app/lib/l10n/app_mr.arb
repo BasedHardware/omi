@@ -12492,6 +12492,7 @@
     "onDeviceModelSwitchTitle": "भाषण मॉडेल बदलायचे?",
     "onDeviceModelSwitchMessage": "सध्याचे मॉडेल या फोनवरून हटवले जाईल आणि {model} ({size}) डाउनलोड होईल.",
     "onDeviceModelSwitch": "बदला",
+    "firmwareBatteryNeedsCharger": "अपडेटसाठी Omi चार्जरवर ठेवा. बॅटरीची माहिती जुनी असू शकते.",
     "pairingDeviceStillConnecting": "अजून कनेक्ट होत आहे · ते तुमच्या फोनजवळ ठेवा",
     "pairingDeviceTapToRetry": "पुन्हा प्रयत्न करण्यासाठी टॅप करा",
     "pairingStopConnecting": "कनेक्ट होणे थांबवा",

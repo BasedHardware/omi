@@ -16564,6 +16564,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get onDeviceModelSwitch => 'बदला';
 
   @override
+  String get firmwareBatteryNeedsCharger => 'अपडेटसाठी Omi चार्जरवर ठेवा. बॅटरीची माहिती जुनी असू शकते.';
+
+  @override
   String get pairingDeviceStillConnecting => 'अजून कनेक्ट होत आहे · ते तुमच्या फोनजवळ ठेवा';
 
   @override

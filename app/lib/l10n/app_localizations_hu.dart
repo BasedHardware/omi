@@ -16620,6 +16620,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onDeviceModelSwitch => 'Váltás';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'A frissítéshez helyezze az Omi eszközt a töltőjére. Az akkumulátor kijelzett értéke elavult lehet.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Még csatlakozik · tartsd a telefonod közelében';
 
   @override

@@ -12492,6 +12492,7 @@
     "onDeviceModelSwitchTitle": "Да се смени моделот за говор?",
     "onDeviceModelSwitchMessage": "Тековниот модел ќе се избрише од телефонот, а ќе се преземе {model} ({size}).",
     "onDeviceModelSwitch": "Смени",
+    "firmwareBatteryNeedsCharger": "За ажурирање, стави го Omi на полначот. Отчитањето на батеријата можеби е застарено.",
     "pairingDeviceStillConnecting": "Сè уште се поврзува · држете го до телефонот",
     "pairingDeviceTapToRetry": "Допрнете за повторен обид",
     "pairingStopConnecting": "Запрете го поврзувањето",

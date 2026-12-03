@@ -16553,6 +16553,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get onDeviceModelSwitch => 'تعویض';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد.';
+
+  @override
   String get pairingDeviceStillConnecting => 'همچنان در حال اتصال · آن را کنار گوشی خود نگه دارید';
 
   @override

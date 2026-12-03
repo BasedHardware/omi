@@ -16633,6 +16633,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onDeviceModelSwitch => 'Schimbă';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Încă se conectează · ține-l lângă telefonul tău';
 
   @override

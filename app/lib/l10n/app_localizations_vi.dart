@@ -16562,6 +16562,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get onDeviceModelSwitch => 'Chuyển';
 
   @override
+  String get firmwareBatteryNeedsCharger => 'Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Vẫn đang kết nối · hãy giữ thiết bị cạnh điện thoại của bạn';
 
   @override

@@ -16581,6 +16581,10 @@ class AppLocalizationsBs extends AppLocalizations {
   String get onDeviceModelSwitch => 'Promijeni';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Stavi Omi na punjač za ažuriranje. Očitanje baterije može biti zastarijelo.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Još se povezuje · držite ga uz telefon';
 
   @override

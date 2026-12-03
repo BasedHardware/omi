@@ -16598,6 +16598,10 @@ class AppLocalizationsBe extends AppLocalizations {
   String get onDeviceModelSwitch => 'Пераключыць';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Пакладзіце Omi на зарадную прыладу для абнаўлення. Паказанне батарэі можа быць неактуальным.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Усё яшчэ падключаем · трымаеце побач з тэлефонам';
 
   @override

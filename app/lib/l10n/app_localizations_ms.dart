@@ -16599,6 +16599,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get onDeviceModelSwitch => 'Tukar';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Masih menyambung · letakkan ia di sebelah telefon anda';
 
   @override

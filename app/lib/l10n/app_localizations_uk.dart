@@ -16593,6 +16593,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get onDeviceModelSwitch => 'Змінити';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Покладіть Omi на зарядний пристрій, щоб оновити. Показання батареї можуть бути застарілими.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Триває підключення · тримайте пристрій поруч із телефоном';
 
   @override

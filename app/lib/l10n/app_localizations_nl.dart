@@ -16603,6 +16603,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onDeviceModelSwitch => 'Wijzigen';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Zet Omi op de oplader om bij te werken. De batterijstatus is mogelijk verouderd.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Nog steeds aan het verbinden · houd hem bij je telefoon';
 
   @override

@@ -12492,6 +12492,7 @@
     "onDeviceModelSwitchTitle": "பேச்சு மாதிரியை மாற்றவா?",
     "onDeviceModelSwitchMessage": "தற்போதைய மாதிரி இந்தத் தொலைபேசியிலிருந்து நீக்கப்படும்; {model} ({size}) பதிவிறக்கப்படும்.",
     "onDeviceModelSwitch": "மாற்று",
+    "firmwareBatteryNeedsCharger": "புதுப்பிப்பதற்கு Omi ஐ அதன் சார்ஜரில் வைக்கவும். பேட்டரி அளவீடு பழையதாக இருக்கலாம்.",
     "pairingDeviceStillConnecting": "இன்னும் இணைக்கப்படுகிறது · அதை உங்கள் தொலைபேசிக்கு அருகில் வைக்கவும்",
     "pairingDeviceTapToRetry": "மீண்டும் முயல தட்டவும்",
     "pairingStopConnecting": "இணைப்பதை நிறுத்தவும்",

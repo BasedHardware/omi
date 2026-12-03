@@ -4986,6 +4986,7 @@
     "onDeviceModelSwitchTitle": "Schimbi modelul vocal?",
     "onDeviceModelSwitchMessage": "Modelul actual va fi șters de pe acest telefon, iar {model} ({size}) va fi descărcat.",
     "onDeviceModelSwitch": "Schimbă",
+    "firmwareBatteryNeedsCharger": "Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit.",
     "pairingDeviceStillConnecting": "Încă se conectează · ține-l lângă telefonul tău",
     "pairingDeviceTapToRetry": "Apasă pentru a încerca din nou",
     "pairingStopConnecting": "Oprește conectarea",

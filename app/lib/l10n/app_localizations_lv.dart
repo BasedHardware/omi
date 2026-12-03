@@ -16595,6 +16595,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onDeviceModelSwitch => 'Pārslēgt';
 
   @override
+  String get firmwareBatteryNeedsCharger =>
+      'Lai atjauninātu, novietojiet Omi uz lādētāja. Akumulatora rādījums var būt novecojis.';
+
+  @override
   String get pairingDeviceStillConnecting => 'Vēl savienojas · turiet to blakus tālrunim';
 
   @override

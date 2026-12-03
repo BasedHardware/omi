@@ -167,6 +167,8 @@ env:
     value: "true"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
+  - name: BPP_FENCE_PRECONDITION_EXEMPT
+    value: "true"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
     value: "true"
   - name: HOME_TRANSCRIPTION_DEADLINE_SECONDS

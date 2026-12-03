@@ -5028,6 +5028,7 @@
     "onDeviceModelSwitchTitle": "Skift talegenkendelsesmodel?",
     "onDeviceModelSwitchMessage": "Den nuværende model slettes fra denne telefon, og {model} ({size}) downloades.",
     "onDeviceModelSwitch": "Skift",
+    "firmwareBatteryNeedsCharger": "Læg Omi på opladeren for at opdatere. Batteriaflæsningen kan være forældet.",
     "pairingDeviceStillConnecting": "Tilslutter stadig · hold den tæt på telefonen",
     "pairingDeviceTapToRetry": "Tryk for at prøve igen",
     "pairingStopConnecting": "Stop tilslutningen",

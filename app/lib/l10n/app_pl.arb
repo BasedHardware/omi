@@ -5021,6 +5021,7 @@
     "onDeviceModelSwitchTitle": "Zmienić model mowy?",
     "onDeviceModelSwitchMessage": "Obecny model zostanie usunięty z tego telefonu, a {model} ({size}) zostanie pobrany.",
     "onDeviceModelSwitch": "Zmień",
+    "firmwareBatteryNeedsCharger": "Połóż Omi na ładowarce, aby zaktualizować. Odczyt baterii może być nieaktualny.",
     "pairingDeviceStillConnecting": "Nadal trwa łączenie · trzymaj urządzenie przy telefonie",
     "pairingDeviceTapToRetry": "Dotknij, aby spróbować ponownie",
     "pairingStopConnecting": "Zatrzymaj łączenie",
