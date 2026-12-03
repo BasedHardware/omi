@@ -92,6 +92,11 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
             old = isinstance(created, datetime) and (now - created).total_seconds() >= NO_OBJECTS_MAX_AGE_SECONDS
             retire_empty = result == 'no_objects' and old
             if retire_empty:
+                from utils.other.storage import has_retained_raw_conversation_objects
+
+                if has_retained_raw_conversation_objects(uid, cid, timeout=budget.timeout()):
+                    counts['deferred'] += 1
+                    continue
                 counts[
                     jobs.retire_empty(
                         uid, cid, observed_update_time=attempt.update_time, allow_legacy=True, firestore_client=client
