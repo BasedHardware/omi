@@ -282,6 +282,37 @@ async def test_late_audio_metadata_gives_a_finished_conversation_its_pieces(buil
     assert rebuilt['recording_pieces'] == [{'recording_id': 'r', 'audio_file_id': 'f', 'start': 0.0, 'end': 10.0}]
 
 
+@pytest.mark.asyncio
+async def test_a_regrouped_audio_file_replaces_the_finished_conversations_old_piece(builder, monkeypatch):
+    # A batch sync recording's chunk group grows with a later upload part, so its audio file id changes.
+    # The finished card must play the span once, from the current file, not twice.
+    from datetime import datetime
+
+    committed, _calls = builder
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return AT + timedelta(minutes=10)
+
+    monkeypatch.setattr(service, 'datetime', Clock)
+    existing, cache = {}, []
+    recording = source(transcript_segments=[{'text': 'greenhouse plan ' * 160, 'start': 0, 'end': 10}])
+    recording['audio_files'] = [{'id': 'f1', 'duration': 6, 'chunk_timestamps': [AT.timestamp()]}]
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, existing, cache))
+    await service.reconcile('u')
+    row = committed[-1][4][0]
+    assert [p['audio_file_id'] for p in row['recording_pieces']] == ['f1']
+    row.update(status='completed', tile_state='done', v3_process_pending=False)
+    existing[row['id']] = row
+    cache[:] = committed[-1][5]
+    recording['audio_files'] = [{'id': 'f2', 'duration': 10, 'chunk_timestamps': [AT.timestamp()]}]
+    await service.reconcile('u')
+    rebuilt = committed[-1][4][0]
+    assert rebuilt['recording_pieces'] == [{'recording_id': 'r', 'audio_file_id': 'f2', 'start': 0.0, 'end': 10.0}]
+    assert [af['recording_file_id'] for af in rebuilt['audio_files']] == ['f2']
+
+
 def test_short_tasks_requests_no_response_format_and_parses_fenced_json(monkeypatch):
     # 2026-11-18: the conv_action_items gateway lane rejects response_format json_object (400
     # capability_not_supported), which failed every short v3 tile.

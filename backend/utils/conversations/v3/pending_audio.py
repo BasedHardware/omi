@@ -2,9 +2,9 @@
 
 From the moment a capture's audio reaches the server until its transcript is merged, Home has nothing to
 show for it: the recording row is never listed and the conversation does not exist yet. The batch store
-knows that audio, because every unit not merged yet carries ``merge_pending``. This reads the owner's
-pending units captured in the last ``WINDOW`` and, when a stretch of them has waited long enough, answers
-one unstored row: on the first default Home page of the phone app, and for a read of that row by id (the
+knows that audio: a unit that is queued, leased or at the vendor has no transcript yet. This reads the
+owner's pending units captured in the last ``WINDOW`` and, when a stretch of untranscribed ones has waited
+long enough, answers one unstored row: on the first default Home page of the phone app, and for a read of that row by id (the
 app re-reads a processing row by id and drops it on a 404). The row has one id per owner, so it is the
 same row while units land and new ones arrive. Nothing is written. Off, nothing is read or served.
 """
@@ -20,7 +20,6 @@ from uuid import NAMESPACE_URL, uuid5
 from config import reliability_experiments
 from config.home import home_step_projection_enabled
 from database import batch_pipeline_store, conversations_v3_live
-from utils.batch_pipeline.scheduler import owner_key
 from utils.executors import conversation_list_executor
 from utils.observability.fallback import record_fallback
 from utils.sync.stage import current_stage
@@ -46,7 +45,9 @@ READ_TIMEOUT_SECONDS = 1.5
 WINDOW_READ_LIMIT = 100
 # The phone app renders a processing row with this tile; other clients keep their list as it is.
 PLATFORMS = frozenset({'ios', 'android'})
-_WAITING_STATES = frozenset({'ready', 'leased', 'retry', 'result_ready', 'provider_pending', 'provider_running'})
+# Not ``result_ready``: that audio is transcribed. A silent result, or one the merge leaves aside, keeps
+# ``merge_pending`` for hours, and a row for it would say "Transcribing…" over nothing.
+_WAITING_STATES = frozenset({'ready', 'leased', 'retry', 'provider_pending', 'provider_running'})
 _BLOCKED_RECOVERY = frozenset({'held', 'failed_held', 'cancelled'})
 
 
@@ -63,7 +64,7 @@ def _number(value: Any) -> Optional[float]:
 
 
 def _waiting(unit: Mapping[str, Any]) -> bool:
-    """A unit the queue will serve: not held by the allowance, not dead, not parked by recovery."""
+    """A unit the queue has yet to transcribe: not held by the allowance, not dead, not parked by recovery."""
     decision = unit.get('compute_decision')
     return bool(
         unit.get('state') in _WAITING_STATES
@@ -144,6 +145,9 @@ def _read_units(uid: str, now: datetime) -> list[dict[str, Any]]:
     stage = current_stage()
     if stage not in {'prod', 'dev'}:
         return []
+    # Imported here: the scheduler pulls in the queue's Firestore modules, which the route's importers need not load.
+    from utils.batch_pipeline.scheduler import owner_key
+
     store = batch_pipeline_store.FirestoreStore(f'batch_pipeline_{stage}')
     owner, since = owner_key(uid), (now - WINDOW).timestamp()
     units: dict[tuple[Any, ...], dict[str, Any]] = {}
