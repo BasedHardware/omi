@@ -104,6 +104,12 @@ Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` to disable this floor.
 With `CONVERSATIONS_V3_HOME_LIST_SHORT=on` (default `off`, `on` in prod) a finished automatic conversation
 under a word minimum stays on Home with the title and notes it has; its notes are the ones it got while
 hidden, and it owes no conversation-created delivery. Media and recognized background stay hidden.
+With the flag-store rule `pending_audio_card` on for an account, the first default Home page of the phone
+app carries one unstored `processing` row (`tile_state: transcribing`) for audio that is on the server
+and not a conversation yet: batch units not merged, captured in the last 2 hours, at least 60 s of audio
+in one stretch whose oldest unit has waited 60 s and whose last unit ended 120 s ago. The row is left out
+when one of the account's conversations covers that time or an open one's last speech is within 5 minutes
+of it, and `GET /v1/conversations/{id}` answers it for its id from the same decision.
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 
@@ -6766,20 +6772,6 @@ degrade for these sessions by ruling (David, 2026-10-25). The client then
 journals every pendant frame, visible or not, through the mobile Standard batch
 route above (lossless WAL, `/v2/sync-local-files`, batch record), so the batch
 lane owns the transcript.
-
-With reliability experiment `one_capture_transport` on for the account (an Omi
-flag store rule, default off), admission also requires that the server itself
-transcribes the session in batch (`server_batch_only`): a session it recognises
-live is refused with outcome `live_session`, opens its ordinary provider stream
-at once and gets no grant on renewal. `mobile_batch_admission` then also carries
-the boolean `server_batch_only` on every renewal, true or false; off, the field
-is absent there. A client with both this experiment and `end_open_conversation` enabled for the account sends no pendant audio on
-a socket whose latest `server_batch_only` is true when its journal or safety WAL has the frame.
-The Standard cohort grant also requires a batch session, at startup and on renewal.
-An eligible pendant journal then continues across transcript visibility changes. A live session
-keeps its main audio stream and uses its live transcript for display. See the
-[initial transport change](listen_pusher_pipeline/changes/2026-11-30-one-capture-transport.md) and
-[Standard grant follow-up](listen_pusher_pipeline/changes/2026-12-01-standard-grant-session-mode.md).
 
 Listen opens no cloud provider socket at session start. With
 `LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED` (default on), the first decoded audio that

@@ -21,7 +21,6 @@ extension _CaptureFrameRouting on CaptureController {
     if (journalEligible && _mobileStandardBatch != null) {
       final batched = _mobileStandardBatch!.route(
         payload,
-        sessionBatchOnly: _journalBatchOnly,
         codec: codec,
         realtimeConsumer: OnDeviceTranscriptionController.instance.shouldKeepAudioLocal ||
             // Command audio is already copied into _commandBytes above; a
@@ -91,11 +90,10 @@ extension _CaptureFrameRouting on CaptureController {
     // Send WS. A local-preview socket may hold the frame until its verdict.
     if (_socket?.state == SocketServiceState.connected &&
         !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
-      if (_keepsOffSocket(walAccepted)) return; // one_capture_transport: the safety copy is its transport.
       _localPreview.routePendant(
         HeldPendantFrame(payload, positionedFrame, walAccepted, _now(), packetIndex),
-        socketDeclared: _socket?.localPreview == true || _awaitsSocketMode,
-        send: _sendRoutedPendant,
+        socketDeclared: _socket?.localPreview == true,
+        send: _sendPendantToSocket,
       );
     }
   }
