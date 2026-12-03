@@ -18,11 +18,11 @@ UNREADABLE_SCOPE_CASE = 'unreadable-ciphertext-dead-letters'
 
 
 def scope_witness(row):
-    index = row.get('recording_speaker_scopes')
+    scope_index = row.get('recording_speaker_scopes')
     segments = row.get('transcript_segments')
     return {
         'index_present': 'recording_speaker_scopes' in row,
-        'index_count': len(index) if isinstance(index, list) else None,
+        'index_count': len(scope_index) if isinstance(scope_index, list) else None,
         'creation_provenance': row.get('recording_speaker_scopes_at_creation'),
         'transcript_encoding': type(segments).__name__,
         'plaintext_segments': len(segments) if isinstance(segments, list) else None,
