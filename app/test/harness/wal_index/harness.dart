@@ -111,7 +111,9 @@ class IndexWorld {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => world.dir.path);
     WalFileManager.liveWalReceiptMaintenanceDelay = const Duration(days: 1);
-    WalIndexSaveMeter.sinkForTesting = (_, fields) => world.writes.add(fields);
+    WalIndexSaveMeter.sinkForTesting = (type, fields) {
+      if (type == 'wal_index_save') world.writes.add(fields);
+    };
     WalIndexWorker.deathHookForTesting = (worker) {
       // A worker the test closed itself is not a crash.
       if (world._closed.contains(worker)) return;

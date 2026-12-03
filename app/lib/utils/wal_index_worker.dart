@@ -68,6 +68,7 @@ class WalIndexWorker {
         if (error == null) {
           pending?.complete(commit);
         } else {
+          WalIndexSaveMeter.failed('save', error, waitMicros: waited?.elapsedMicroseconds);
           pending?.completeError(FileSystemException('WAL index worker: $error'));
         }
       } else if (message is WalIndexWrite) {
@@ -153,6 +154,7 @@ class WalIndexWorker {
   void _fail(FileSystemException error) {
     if (_failure != null) return;
     _failure = error;
+    WalIndexSaveMeter.failed('worker_ended', error.message);
     deathHookForTesting?.call(this);
     if (!_ready.isCompleted) _ready.completeError(error);
     for (final reply in _pending.values) {
@@ -300,9 +302,13 @@ void _runIndexWorker(_WorkerArgs args) async {
       final source = File(seedPath);
       // Journal first, snapshot second, as every reader. The loader assigned row tokens from this same pair.
       final seedJournal = readWalJournalSync(journalFile.path);
-      final bytes = await source.readAsBytes();
-      final decoded = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-      final image = overlayWalJournal(decoded, bytes.length, seedJournal);
+      // The raw bytes are dropped before the text is decoded: only their count is needed afterwards.
+      final (text, byteLength) = await (() async {
+        final bytes = await source.readAsBytes();
+        return (utf8.decode(bytes), bytes.length);
+      })();
+      final decoded = jsonDecode(text) as Map<String, dynamic>;
+      final image = overlayWalJournal(decoded, byteLength, seedJournal);
       // With a journal on either side, the loader's tokens are only right for the exact state it read.
       final stamp = walIndexImageStamp(image);
       if (seedStamp != null && stamp != seedStamp && !(stamp.endsWith('|-') && seedStamp.endsWith('|-'))) {
@@ -317,7 +323,7 @@ void _runIndexWorker(_WorkerArgs args) async {
       journalOnDisk = journalOnDisk || scan != null;
       if (seedPath == path) {
         snapshotId = image.snapshotId;
-        snapshotBytes = bytes.length;
+        snapshotBytes = byteLength;
         if (image.journalApplies) {
           snapshotTokens = scan!.tokens;
           try {

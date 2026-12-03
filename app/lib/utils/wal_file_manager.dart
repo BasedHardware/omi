@@ -272,15 +272,19 @@ class WalFileManager {
     return offUiIsolate(() {
       // Journal first, snapshot second: see readWalJournalSync.
       final journal = readWalJournalSync(walIndexJournalPath(path));
-      // omi-perf-allow: sync-file-io -- runs inside wal_index_decode with a zero threshold.
-      final bytes = File(path).readAsBytesSync();
-      final envelope = jsonDecode(utf8.decode(bytes));
+      // The raw bytes are dropped before the text is decoded: only their count is needed afterwards.
+      final (text, byteLength) = (() {
+        // omi-perf-allow: sync-file-io -- runs inside wal_index_decode with a zero threshold.
+        final bytes = File(path).readAsBytesSync();
+        return (utf8.decode(bytes), bytes.length);
+      })();
+      final envelope = jsonDecode(text);
       if (envelope is! Map<String, dynamic> || envelope['wals'] is! List) {
         throw const FormatException('invalid_schema');
       }
       // A journal that names this snapshot holds the commits made since it was written. They are part of
       // the index whatever the experiment says now: a build with the journal off must fold it in, not skip it.
-      final image = overlayWalJournal(envelope, bytes.length, journal);
+      final image = overlayWalJournal(envelope, byteLength, journal);
       final result = _decodeIndex(image.entries, image.tokens, path);
       // Bindings describe what this snapshot file itself holds; receipt retirement wants two such files.
       final entries = envelope['wals'] as List;

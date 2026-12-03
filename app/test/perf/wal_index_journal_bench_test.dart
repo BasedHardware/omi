@@ -65,7 +65,9 @@ void main() {
     await WalFileManager.init();
     WalFileManager.liveWalReceiptMaintenanceDelay = const Duration(days: 1);
     writes.clear();
-    WalIndexSaveMeter.sinkForTesting = (_, fields) => writes.add(fields);
+    WalIndexSaveMeter.sinkForTesting = (type, fields) {
+      if (type == 'wal_index_save') writes.add(fields);
+    };
   });
   tearDown(() async {
     WalIndexSaveMeter.sinkForTesting = null;

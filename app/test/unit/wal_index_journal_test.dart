@@ -65,7 +65,9 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     writes.clear();
-    WalIndexSaveMeter.sinkForTesting = (_, fields) => writes.add(fields);
+    WalIndexSaveMeter.sinkForTesting = (type, fields) {
+      if (type == 'wal_index_save') writes.add(fields);
+    };
     await use(await Directory.systemTemp.createTemp('wal_journal_'));
   });
   tearDown(() async {
@@ -520,6 +522,22 @@ void main() {
   });
 
   group('full disk', () {
+    test('a failed save and an ended worker are reported, without any path', () async {
+      final reports = <Map<String, Object?>>[];
+      WalIndexSaveMeter.sinkForTesting = (type, fields) {
+        if (type == 'wal_index_save_failed') reports.add(fields);
+      };
+      await main().writeAsString(_snapshot([_row(0)]));
+      final worker = await start(fault: 'fail:append');
+      await worker.apply({1: _row(1)}, [], journal: true);
+      await expectLater(worker.apply({2: _row(2)}, [], journal: true), throwsA(isA<FileSystemException>()));
+      worker.close();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(reports.map((r) => r['what']), ['save', 'worker_ended']);
+      expect(reports.first['reason'], contains('No space left'));
+      expect(reports.map((r) => '${r['reason']}').join(), isNot(contains(dir.path)));
+    });
+
     test('a failed append leaves no partial record, and the rows it carried reach the next record', () async {
       final model = {for (var i = 0; i < 4; i++) i: _row(i)};
       await main().writeAsString(_snapshot(model.values));
