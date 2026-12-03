@@ -21,7 +21,6 @@ from database import conversation_tombstones
 from database.privacy_check_metrics import with_session_census, flush_session_census, reset_session_census
 from database.firestore_read_metrics import FirestoreReadSite
 from database.live_language_profile import get_live_language_sessions
-from config.rollout_cohorts import warm_rollout_cohorts
 from models.capture_coverage import CaptureCommittedEvent
 from models.message_event import (
     FREEMIUM_ACTION_SETUP_ON_DEVICE_STT,
@@ -29,17 +28,14 @@ from models.message_event import (
     MessageEvent,
     MessageServiceStatusEvent,
 )
-from models.users import PlanType, WebhookType
-from database.redis_db import user_webhook_status_db
+from models.users import PlanType
 from utils.analytics import billable_transcription_seconds, billable_transcription_window_seconds, record_usage
 from utils.usage_provenance import live_usage_metadata
-from utils.apps import is_audio_bytes_app_enabled, get_enabled_apps
-from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled, mobile_standard_batch_rollout_enabled
+from utils.apps import is_audio_bytes_app_enabled
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
 from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
-from utils.observability.fallback import record_fallback
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
 from utils.byok import get_byok_keys
 from utils.client_device import resolve_client_device_from_headers
@@ -1027,56 +1023,16 @@ class ListenSessionRuntime:
                 await scope.reserve_async(scope.provider, customer_funded=scope.customer_funded)
         return seconds
 
-    async def refresh_mobile_batch_admission(self) -> None:
+    def refresh_mobile_batch_admission(self) -> bool:
+        """Renew the pinned local-preview grant and restore routing on revocation."""
         was_local_preview = bool(getattr(self, 'local_preview_batch', False))
-        if renew_local_preview(self):
-            # Local-preview admission is pinned; integrations degrade by ruling.
-            self.mobile_standard_batch = True
-            return
-        if was_local_preview:
+        admitted = renew_local_preview(self)
+        if was_local_preview and not admitted:
             restore_non_preview_path(self.receiver)
-        if mobile_standard_batch_rollout_enabled():
-            await warm_rollout_cohorts(self.request.uid)
-        # Keep live delivery for any enabled integration; inventory errors retain live.
-        checked = getattr(self, '_mobile_batch_checked_at', -float('inf'))
-        now = time.monotonic()
-        if now - checked < 30:
-            if not mobile_standard_batch_enabled(self.request.uid):
-                self.mobile_standard_batch = False
-            return
-        self._mobile_batch_checked_at = now
-        self.mobile_standard_batch = False
-        if mobile_standard_batch_enabled(self.request.uid) and self.private_cloud_sync_enabled:
-            try:
-                private_enabled = bool(
-                    await self.persistence.call(user_db.get_user_private_cloud_sync_enabled, self.request.uid)
-                )
-                has_apps = bool(await self.persistence.call(get_enabled_apps, self.request.uid))
-                has_webhook = bool(await self.persistence.call(get_audio_bytes_webhook_seconds, self.request.uid))
-                transcript_webhook = bool(
-                    await self.persistence.call(
-                        user_webhook_status_db, self.request.uid, WebhookType.realtime_transcript
-                    )
-                )
-                self.mobile_standard_batch = (
-                    private_enabled
-                    and not has_apps
-                    and not has_webhook
-                    and not transcript_webhook
-                    and not self.use_custom_stt
-                )
-            except Exception:
-                record_fallback(
-                    component='stt_selection',
-                    from_mode='batch',
-                    to_mode='live',
-                    reason='other',
-                    outcome='recovered',
-                    log=logger,
-                )
+        return admitted
 
     async def _start_pusher(self) -> None:
-        await self.refresh_mobile_batch_admission()
+        self.refresh_mobile_batch_admission()
         if not PUSHER_ENABLED:
             return
         audio_bytes_enabled = (
@@ -1156,12 +1112,13 @@ class ListenSessionRuntime:
         if self.use_custom_stt:
             # Custom-STT clients produce their own transcripts; no backend provider serves.
             return MessageServiceStatusEvent(status='ready')
+        local_preview = bool(getattr(self, 'local_preview_batch', False))
         if getattr(self.receiver, 'cloud_live_suppressed', False):
             # Deferred stream: nothing serves yet, so name no provider.
             return MessageServiceStatusEvent(
                 status='ready',
-                mobile_standard_batch=getattr(self, 'mobile_standard_batch', False),
-                local_preview=True if getattr(self, 'local_preview_batch', False) else None,
+                mobile_standard_batch=local_preview,
+                local_preview=True if local_preview else None,
                 server_batch_only=True if getattr(self, 'server_batch_only', False) else None,
             )
         serving = self.receiver._serving_provider()
@@ -1170,7 +1127,8 @@ class ListenSessionRuntime:
         return MessageServiceStatusEvent(
             status='ready',
             provider=serving,
-            mobile_standard_batch=getattr(self, 'mobile_standard_batch', False),
+            mobile_standard_batch=local_preview,
+            local_preview=True if local_preview else None,
             reason=f'fallback_from_{selected}' if fell_back else None,
         )
 

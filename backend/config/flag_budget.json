@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 159,
+  "budget": 157,
   "names": {
     "ENRICHMENT_AGE_GATE_UNPARK_ENABLED": {
       "owner": "refactor-lead",
@@ -838,12 +838,6 @@
     "MIN_EMBEDDING_AUDIO_DURATION": {
       "seeded": "2026-10-25"
     },
-    "MOBILE_STANDARD_BATCH_ENABLED": {
-      "seeded": "2026-10-25"
-    },
-    "MOBILE_STANDARD_BATCH_PERCENT": {
-      "seeded": "2026-10-25"
-    },
     "MODULATE_API_KEY": {
       "seeded": "2026-10-25"
     },
@@ -1376,6 +1370,14 @@
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
   "retired": {
+    "MOBILE_STANDARD_BATCH_ENABLED": {
+      "on": "2026-12-03",
+      "replaced_by": null
+    },
+    "MOBILE_STANDARD_BATCH_PERCENT": {
+      "on": "2026-12-03",
+      "replaced_by": null
+    },
     "BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY": {
       "on": "2026-11-09",
       "replaced_by": null

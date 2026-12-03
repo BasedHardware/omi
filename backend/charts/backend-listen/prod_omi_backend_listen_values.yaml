@@ -709,10 +709,6 @@ env:
     value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
   - name: STT_LIVE_DEMAND_MIN_DWELL_SECONDS
     value: "15"
-  - name: MOBILE_STANDARD_BATCH_ENABLED
-    value: "true"
-  - name: MOBILE_STANDARD_BATCH_PERCENT
-    value: "0"
   - name: STT_FAILOVER_RECOVERY_ENABLED
     value: "true"
   - name: STT_ROUTING_MODE
