@@ -3150,7 +3150,8 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/eligible-allowance-blocks.sql"
-   ]
+   ],
+   "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
   },
   "Upgrade Succeeded Attributed": {
    "est_events_per_day": 90,
