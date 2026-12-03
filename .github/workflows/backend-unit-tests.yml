@@ -102,13 +102,26 @@ jobs:
     outputs:
       full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.resolve.outputs.full_ci) }}
       applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies || 'true') }}
-      unit_mode: ${{ steps.unit-plan.outputs.mode }}
+      unit_mode: ${{ steps.unit-shards.outputs.mode }}
       unit_main_base: ${{ steps.unit-plan.outputs.main_base }}
       unit_rotation: ${{ steps.unit-plan.outputs.rotation }}
+      unit_shards: ${{ steps.unit-shards.outputs.shards }}
+      unit_shard_count: ${{ steps.unit-shards.outputs.shard_count }}
+      unit_has_changed_files: ${{ steps.unit-shards.outputs.has_changed_files }}
+      unit_history_required: ${{ steps.unit-shards.outputs.history_required }}
+      unit_artifact_attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # Resolve a PR merge base or the last green main SHA once here. The
+          # eight (or fewer) test jobs use shallow checkouts below.
+          fetch-depth: 0
+          filter: blob:none
+      - name: Set up Python for test selection planning
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: backend/.python-version
       - id: resolve
         uses: ./.github/actions/ci-tier
       # Missing or failed scope output means the suite applies (see the job output above).
@@ -120,7 +133,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/actions/ci-tier/backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml
-      # One plan per run so all eight shards partition the same selection.
+      # One plan per run so every shard consumes the same changed-path list.
       # Main pushes select from the diff since the last green main run plus
       # a rotating 1/8 slice of the suite instead of --all every push; the
       # nightly (workflow_call) and the ci:full label still run everything.
@@ -135,22 +148,46 @@ jobs:
           MAIN_SELECTION: ${{ vars.BACKEND_UNIT_MAIN_SELECTION }}
           GH_TOKEN: ${{ github.token }}
         run: bash .github/actions/ci-tier/plan_backend_unit_selection.sh
+      - id: unit-shards
+        name: Resolve changed files and backend unit shard count
+        env:
+          APPLIES: ${{ steps.scope.outputs.applies || 'true' }}
+          FULL_CI: ${{ steps.resolve.outputs.full_ci }}
+          BASE_REF: ${{ github.base_ref }}
+          UNIT_MODE: ${{ steps.unit-plan.outputs.mode }}
+          UNIT_MAIN_BASE: ${{ steps.unit-plan.outputs.main_base }}
+          UNIT_ROTATION: ${{ steps.unit-plan.outputs.rotation }}
+          BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
+          BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"
+          BACKEND_UNIT_SHARD_TARGET_FRACTION: "0.8"
+        run: bash backend/scripts/prepare_backend_unit_shards.sh
+      - name: Upload backend unit changed-file list
+        if: steps.unit-shards.outputs.has_changed_files == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-unit-changed-files-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backend-unit-selection/changed-files.txt
+          if-no-files-found: error
+          retention-days: 1
 
   # The suite's measured cost is per-file pytest process startup (2026-09-10,
   # run 34430370667: 1126 files each in its own session, 19m18s of a 21m53s
   # run, only two files above 4.5s of test time), and sharing processes
   # across files is blocked by dense sys.modules contamination (see the
-  # BACKEND_PYTEST_PARALLEL_SESSION measurement in backend/test.sh). So the
-  # SAME selection fans out to eight parallel shard jobs with weighted LPT
-  # dealing and per-file isolation; their union is exactly the full selection.
+  # BACKEND_PYTEST_PARALLEL_SESSION measurement in backend/test.sh). Each
+  # shard uses weighted LPT dealing and per-file isolation; the union remains
+  # exactly the selection. Unlabeled fork PRs use the smallest 1..8 count
+  # whose estimated shard load is at most 80% of the 900s wall gate. Main,
+  # nightly, ci:full, and full-CI tiers keep eight shards.
   # By 2026-11-03 the suite grew to ~2,540 files (+47% since the six-shard
   # sizing), and otherwise-green shard walls reached 729s against the 720s
   # regression gate (run 41672443401). Eight shards project ~555s at the
   # measured 740s six-shard upper wall, leaving ~165s of headroom without
   # changing the gate or the 25-minute job hang bound. Standard runners on
-  # this public repository are free; the cost is two more jobs per run.
+  # this public repository are free; selection-sized PR matrices avoid paying
+  # setup for empty shards while full-CI tiers retain all eight.
   backend-unit-shard:
-    name: Backend unit shard ${{ matrix.shard }}/8
+    name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}
     needs: ci-tier
     if: needs.ci-tier.outputs.applies == 'true'
     runs-on: ubuntu-latest
@@ -171,18 +208,34 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # The planner emits at most eight indexes; this bound also keeps the
+      # static CI budget inventory conservative for the dynamic matrix.
+      max-parallel: 8
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}
     steps:
-      - name: Checkout code
+      - name: Checkout code with history for backend unit test baselines
+        if: needs.ci-tier.outputs.unit_history_required == 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          # Full history is required: the pull_request path resolves the merge base
-          # live via scripts/changed-files. blob:none keeps the history without
-          # downloading every historical file blob.
           fetch-depth: 0
           filter: blob:none
+
+      - name: Shallow checkout code
+        if: needs.ci-tier.outputs.unit_history_required != 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          fetch-depth: 1
+          filter: blob:none
+
+      - name: Download backend unit changed-file list
+        if: needs.ci-tier.outputs.unit_has_changed_files == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: backend-unit-changed-files-${{ github.run_id }}-${{ needs.ci-tier.outputs.unit_artifact_attempt }}
+          path: ${{ runner.temp }}/backend-unit-selection
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -302,10 +355,9 @@ jobs:
         env:
           # Publish failing node IDs in this shard's summary when it finishes.
           BACKEND_UNIT_SHARD_SUMMARY: "1"
-          # Regression budget: a shard carries ~1/8 of the selection since
-          # the weighted eight-shard rebalance (#23767), and includes
-          # preflight/typecheck plus per-file sessions. Setup is outside
-          # this timer. 2026-10-26 recalibration, measured under the prior
+          # Regression budget: a shard carries its weighted LPT share and
+          # includes preflight/typecheck plus per-file sessions. Setup is
+          # outside this timer. 2026-10-26 recalibration, measured under the prior
           # six-shard split: the full selection grew 1727 -> 2319 files
           # since the six-shard rebalance (#21259, 2026-10-11) put ~288
           # files per shard under the 720s line set on 2026-10-03, so
@@ -328,28 +380,26 @@ jobs:
           UNIT_MODE: ${{ needs.ci-tier.outputs.unit_mode }}
           UNIT_MAIN_BASE: ${{ needs.ci-tier.outputs.unit_main_base }}
           UNIT_ROTATION: ${{ needs.ci-tier.outputs.unit_rotation }}
+          UNIT_CHANGED_FILES: ${{ runner.temp }}/backend-unit-selection/changed-files.txt
+          UNIT_SHARD_COUNT: ${{ needs.ci-tier.outputs.unit_shard_count }}
+          UNIT_SHARD: ${{ matrix.shard }}
         run: |
           step_started=$SECONDS
           if [[ "$UNIT_MODE" == "pr" && "${{ github.event_name }}" == "pull_request" ]]; then
-            # Resolve the base live against the checkout (matching detect-changes)
-            # rather than the event-payload base.sha, which can be stale for a
-            # queued run (FC-stale-event-payload-diff-base, #10785).
-            ../scripts/changed-files "origin/${{ github.base_ref }}"...HEAD > /tmp/backend-changed-files.txt
-            bash scripts/run-unit-ci.sh --changed-files /tmp/backend-changed-files.txt --shard 8/${{ matrix.shard }}
-          elif [[ "$UNIT_MODE" == "main" ]] && git merge-base --is-ancestor "$UNIT_MAIN_BASE" HEAD; then
+            bash scripts/run-unit-ci.sh --changed-files "$UNIT_CHANGED_FILES" --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
+          elif [[ "$UNIT_MODE" == "main" ]]; then
             # Everything merged since the last green main run, so a replaced
             # pending run or a red run cannot drop a commit from main coverage.
-            ../scripts/changed-files "$UNIT_MAIN_BASE" HEAD > /tmp/backend-changed-files.txt
-            echo "main selection since $UNIT_MAIN_BASE ($(wc -l < /tmp/backend-changed-files.txt) changed paths), rotation $UNIT_ROTATION"
+            echo "main selection since $UNIT_MAIN_BASE ($(wc -l < "$UNIT_CHANGED_FILES") changed paths), rotation $UNIT_ROTATION"
             # Main keeps its every-push Pyright run, as under --all.
-            BACKEND_UNIT_FORCE_TYPECHECK=1 bash scripts/run-unit-ci.sh --changed-files /tmp/backend-changed-files.txt --rotation "$UNIT_ROTATION" --shard 8/${{ matrix.shard }}
+            BACKEND_UNIT_FORCE_TYPECHECK=1 bash scripts/run-unit-ci.sh --changed-files "$UNIT_CHANGED_FILES" --rotation "$UNIT_ROTATION" --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
           else
-            bash scripts/run-unit-ci.sh --all --shard 8/${{ matrix.shard }}
+            bash scripts/run-unit-ci.sh --all --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
           fi
           elapsed=$((SECONDS - step_started))
           echo "backend unit shard wall: ${elapsed}s (budget ${BACKEND_UNIT_STEP_BUDGET_SECONDS}s)"
           if [ "${BACKEND_UNIT_STEP_BUDGET_SECONDS}" -gt 0 ] && [ "$elapsed" -gt "${BACKEND_UNIT_STEP_BUDGET_SECONDS}" ]; then
-            echo "FAIL: backend unit shard ${{ matrix.shard }} took ${elapsed}s, over its ${BACKEND_UNIT_STEP_BUDGET_SECONDS}s regression budget. Fix the regression or raise the budget with measured evidence." >&2
+            echo "FAIL: backend unit shard $UNIT_SHARD took ${elapsed}s, over its ${BACKEND_UNIT_STEP_BUDGET_SECONDS}s regression budget. Fix the regression or raise the budget with measured evidence." >&2
             exit 1
           fi
 

@@ -4,7 +4,7 @@ part of 'recording_inventory.dart';
 
 final _custodyProofLogName = RegExp(r'^capture_committed_([0-9a-f]{64})\.jsonl(?:\.tmp)?$');
 
-_Decoded _decode(Uint8List bytes, String kind, String name) {
+_Decoded _decode(Uint8List bytes, String kind, String name, {int? indexMixAt, void Function()? checkpoint}) {
   try {
     if (kind == 'index_journal') {
       // Every row a journal record names is a reference, whichever snapshot the journal belongs to. A cut
@@ -95,7 +95,9 @@ _Decoded _decode(Uint8List bytes, String kind, String name) {
             ? _row(row)
             : const RecordingInventoryRow(
                 status: 'unknown', captureSeconds: null, audioSeconds: null, indexBytes: 0, disk: false)
-    ], null, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+    ], null,
+        invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length,
+        indexMix: indexMixAt == null ? null : _IndexMix.tryOf(rows, indexMixAt, checkpoint));
   } catch (_) {
     return _Decoded([], 'unreadable');
   }

@@ -40,29 +40,31 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
 
   Future<void> _writeIndexDelta(WalIndexDelta delta) async {
     // Hermetic tests and the kill switch take full snapshots; normal saves send deltas.
-    final persist = _persistWalsOverride ?? (await _deltaIndexAllowed ? null : _saveFullSnapshot);
-    if (persist != null) {
-      await persist([
+    final persist = _persistWalsOverride;
+    if (persist != null || !await _deltaIndexAllowed) {
+      final wals = [
         ..._retiredWals.where((w) => w.storage != WalStorage.mem),
         ..._foreignWals.where((w) => w.storage != WalStorage.mem),
         ..._wals.where((w) => w.storage != WalStorage.mem),
-      ]);
+      ];
+      if (persist != null) {
+        await persist(wals);
+      } else {
+        _legacyIndex = await WalFileManager.saveLedgerSnapshot(wals, delta, _indexInventory.seedRow, _legacyIndex);
+      }
     } else {
       WalIndexWorker? worker;
       try {
         final rebuild = _rebuildIndexWorker;
-        // Capture before awaiting startup; later mutations remain dirty for the
-        // next save. Recovery includes admitted deltas even if disk is stale.
-        final snapshot = rebuild ? _indexInventory.recoverySnapshot() : null;
         worker = await (_indexWorker ??= WalFileManager.createIndexWorker(
-            seedFromDisk: !rebuild && _indexInventory.seedsExistingIndex,
-            seedPath: rebuild ? null : _indexInventory.seedPath,
-            seedRow: rebuild ? null : _indexInventory.seedRow));
-        // A replacement can survive a failed disk write with its rows cached.
-        // Keep sending removals on retry even when rebuilding a full snapshot.
-        // Read at every save: the journal can be switched on or off between any two of them.
-        await worker.apply(snapshot ?? delta.changed, delta.removed,
-            journal: ReliabilityExperiments.enabled('wal_index_journal'));
+            recover: rebuild,
+            seedFromDisk: _indexInventory.seedsExistingIndex,
+            seedPath: _indexInventory.seedPath,
+            seedRow: _indexInventory.seedRow));
+        final recovery = worker.needsRecoverySnapshot ? _indexInventory.recoverySnapshot() : null;
+        await worker.apply(delta.changed, delta.removed,
+            recovery: recovery, original: delta.original, journal: ReliabilityExperiments.enabled('wal_index_journal'));
+        worker.needsRecoverySnapshot = false;
         _rebuildIndexWorker = false;
       } catch (_) {
         if (worker == null || worker.isDead) {
@@ -72,10 +74,6 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
         rethrow;
       }
     }
-  }
-
-  static Future<void> _saveFullSnapshot(List<Wal> wals) async {
-    if (!await WalFileManager.saveWals(wals)) throw const FileSystemException('wal index save failed');
   }
 }
 

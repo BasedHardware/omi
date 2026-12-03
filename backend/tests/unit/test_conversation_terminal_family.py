@@ -227,6 +227,28 @@ def test_persist_flips_content_and_status_in_one_write(store):
 
 
 @pytest.mark.parametrize('mode', ['off', 'on'])
+def test_persist_never_writes_v3_processing_state_from_its_snapshot(store, monkeypatch, mode):
+    # A user retry snapshots the row, begin_processing then owes it a pass (pending, writing). The result
+    # carries the snapshot's values; writing them back cleared the obligation, so a failed settle left the
+    # row at 'writing' forever.
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update(v3_derived=True, v3_process_pending=True, tile_state='writing', summary_covers_through=None)
+    stale = {
+        'status': 'completed',
+        'title': 'new content',
+        'v3_process_pending': False,
+        'tile_state': 'done',
+        'summary_covers_through': NOW,
+    }
+    assert persist(stale)
+    patch = store.transactions[-1].updates[0][1]
+    assert patch['title'] == 'new content'
+    assert not {'tile_state', 'v3_process_pending', 'summary_covers_through'} & set(patch)
+    assert store.rows[PATH]['v3_process_pending'] is True
+    assert store.rows[PATH]['tile_state'] == 'writing'
+
+
+@pytest.mark.parametrize('mode', ['off', 'on'])
 @pytest.mark.parametrize(
     'existing, patch, visible',
     [

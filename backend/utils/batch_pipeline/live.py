@@ -41,7 +41,10 @@ from config.record_drain import (
     record_drain_privacy_defer_seconds,
     record_drain_idle_without_progress_enabled,
     barrier_retry_delay,
+    failure_backs_off,
+    failure_retry_delay,
     record_drain_barrier_backoff_enabled,
+    record_drain_failure_backoff_enabled,
 )
 from database.batch_pipeline_policy import load_job_policy
 from database.batch_ramp import ramp_admission_policy
@@ -887,7 +890,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
     async def admit_and_defer(segment, pending, lease):
         nonlocal partial_count, privacy_blocked, admitted
         partial_count += bool(pending.get('partial_coordinator'))
-        failed = barrier_open = False
+        failed = barrier_open = not_ready = False
         barrier_error = None
         try:
             if provider_outbox_factory is None:
@@ -904,6 +907,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         except Exception as error:
             failed = True
             barrier_open = isinstance(error, ValueError) and str(error) == BARRIER_NOT_CLOSED
+            not_ready = failure_backs_off(error)
             barrier_error = error
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, run=pending.get('partial_run'))
@@ -946,17 +950,25 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                     )
                     expired = True
             delay = 60
+            enqueued = latest.get('enqueued_at')
+            age = (
+                max(0.0, now - enqueued)
+                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
+                else 0.0
+            )
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
             elif barrier_open and record_drain_barrier_backoff_enabled():
                 # The capture is not finalized yet: back off by how long it has waited.
-                enqueued = latest.get('enqueued_at')
-                age = (
-                    max(0.0, now - enqueued)
-                    if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
-                    else 0.0
-                )
                 delay = barrier_retry_delay(age)
+            elif not_ready and not barrier_open and record_drain_failure_backoff_enabled():
+                # A not-ready or deterministic refusal re-lists the conversation and
+                # re-downloads each pack's custody manifest on every attempt: at a
+                # flat 60 s that was ~1.1k manifests/s fleet-wide (2026-12-03,
+                # SCA-6215). Young rows keep the fast retry, the delay is capped at
+                # 15 min, transient failures stay at 60 s, and a seal wake still
+                # pulls a row forward.
+                delay = failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.
             current = latest.get('available_at', 0)

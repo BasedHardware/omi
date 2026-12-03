@@ -168,7 +168,7 @@ class WalIndexImage {
 
 /// Names what a reader saw: the snapshot, and how much of a journal applied to it. The loader hands it to the
 /// index worker, which seeds itself from the same files later: if another writer changed them in between, the
-/// two would give rows different tokens, so the worker refuses the seed and is rebuilt from memory instead.
+/// two can give rows different tokens. The worker then reconciles edits by recording identity.
 String walIndexImageStamp(WalIndexImage image) =>
     '${image.snapshotId}|${image.journalApplies ? image.journal!.validLength : '-'}';
 

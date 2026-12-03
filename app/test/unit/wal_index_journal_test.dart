@@ -95,6 +95,70 @@ void main() {
     return worker;
   }
 
+  group('overlapping recording writers', () {
+    for (final journalMode in [false, true]) {
+      for (final foregroundFirst in [false, true]) {
+        test('journal=$journalMode foregroundFirst=$foregroundFirst preserves rows and disjoint fields', () async {
+          final base = _row(1);
+          await main().writeAsString(_snapshot([base]));
+          final fg = await start();
+          final bg = await start();
+          final fgRow = {...base, 'conversation_id': 'foreground'};
+          final bgRow = {
+            ...base,
+            'on_device_conversation': {'id': 'background'}
+          };
+          final capture = _row(2), transcription = _row(3);
+          Future<void> captureWrite() =>
+              fg.apply({0: fgRow, 1: capture}, [], journal: journalMode, original: {0: base, 1: null});
+          Future<void> resultWrite() =>
+              bg.apply({0: bgRow, 1: transcription}, [], journal: journalMode, original: {0: base, 1: null});
+          await Future.wait(foregroundFirst ? [captureWrite(), resultWrite()] : [resultWrite(), captureWrite()]);
+          // Both new recordings used token 1 before the writes. Later changes
+          // must still reach the right recording even after the namespace diverges.
+          await fg.apply(
+              {
+                1: {...capture, 'retry_count': 7}
+              },
+              [],
+              journal: journalMode,
+              original: {1: capture});
+          await bg.apply({}, [1], journal: journalMode, original: {1: transcription});
+          final read = await load();
+          expect(read.values.map((r) => r['file_path']), ['audio_1.bin', 'audio_2.bin']);
+          expect(read.values.first['conversation_id'], 'foreground');
+          expect(read.values.first['on_device_conversation'], {'id': 'background'});
+          expect(read.values.last['retry_count'], 7);
+        });
+      }
+    }
+
+    test('same-field conflict rejects the whole delta and repeated stale retries preserve the durable result',
+        () async {
+      final base = _row(1);
+      await main().writeAsString(_snapshot([base]));
+      final first = await start(), second = await start();
+      await first.apply({
+        0: {...base, 'conversation_id': 'saved'}
+      }, [], original: {
+        0: base
+      }, journal: true);
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await expectLater(
+            second.apply({
+              1: _row(2),
+              0: {...base, 'conversation_id': 'stale'}
+            }, [], original: {
+              0: base,
+              1: null
+            }, journal: true),
+            throwsA(isA<FileSystemException>()));
+        final read = await load();
+        expect(read.values.single['conversation_id'], 'saved');
+      }
+    });
+  });
+
   group('format', () {
     test('the checksum is CRC-32', () {
       expect(walJournalCrc32(ascii.encode('123456789')), 0xCBF43926);
@@ -391,7 +455,7 @@ void main() {
       expect(read(early), rowsOf(model));
     });
 
-    test('another writer that touched the journal makes the next save write everything', () async {
+    test('a foreign torn journal tail is repaired before appending the pending edit', () async {
       final model = {for (var i = 0; i < 4; i++) i: _row(i)};
       await main().writeAsString(_snapshot(model.values));
       final worker = await start();
@@ -400,7 +464,7 @@ void main() {
       await journal().writeAsBytes([0, 0, 0, 1], mode: FileMode.append);
       model[5] = _row(5);
       await worker.apply({5: model[5]!}, [], journal: true);
-      expect(writes.map((w) => w['kind']), ['adopt', 'checkpoint']);
+      expect(writes.map((w) => w['kind']), ['adopt', 'append']);
       expect(await loadedRows(), rowsOf(model));
       expect(scanWalJournal(await journal().readAsBytes()).torn, isFalse);
     });

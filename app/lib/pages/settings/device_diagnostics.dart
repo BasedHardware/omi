@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:convert';
 import 'dart:io';
@@ -11,6 +12,9 @@ import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:posthog_flutter/posthog_flutter.dart';
+import 'package:omi/services/telemetry/chunk_diagnostics.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:omi/gen/pigeon_communicator.g.dart';
@@ -58,6 +62,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     PlatformManager.instance.analytics.track('Diagnostics Opened');
     _loadAll();
     _startRssiStreaming();
+    ChunkDiagnostics.instance.screenOpened();
   }
 
   @override
@@ -286,7 +291,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             children: [
               Text(context.l10n.deviceDiagnosticsUploadDescription),
               const SizedBox(height: 12),
-              Expanded(child: SingleChildScrollView(child: SelectableText(json))),
+              Expanded(child: SingleChildScrollView(child: PostHogMaskWidget(child: SelectableText(json)))),
             ],
           ),
         ),
@@ -341,7 +346,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       context: context,
       builder: (context) => OmiAlertDialog(
         title: context.l10n.deviceDiagnosticsTicket,
-        content: SelectableText(ticket),
+        content: PostHogMaskWidget(child: SelectableText(ticket)),
         actions: [OmiDialogAction(label: context.l10n.ok, isDefault: true, onPressed: () => Navigator.pop(context))],
       ),
     );
@@ -377,7 +382,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PostHogMaskWidget(
+        child: Scaffold(
       appBar: AppBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.deviceDiagnostics),
@@ -402,6 +408,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  _buildTimelineConsent(),
                   _buildRightNow(),
                   const SizedBox(height: OmiSpacing.xl),
                   _buildWeek(),
@@ -415,7 +422,34 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
                 ],
               ),
             ),
+    ));
+  }
+
+  Widget _buildTimelineConsent() {
+    return ValueListenableBuilder<String?>(
+      valueListenable: AnalyticsManager.settledIdentity,
+      builder: (context, uid, _) {
+        if (uid == null) return const SizedBox.shrink();
+        final sender = ChunkDiagnostics.instance;
+        return SwitchListTile.adaptive(
+          title: Text(context.l10n.chunkTimelineSharing),
+          subtitle: Text(context.l10n.chunkTimelineSharingDescription),
+          value: sender.enabledSince(uid) > 0,
+          onChanged: (enabled) => _setTimelineConsent(uid, enabled),
+        );
+      },
     );
+  }
+
+  Future<void> _setTimelineConsent(String uid, bool enabled) async {
+    final saved = await ChunkDiagnostics.instance.setEnabled(uid, enabled);
+    if (!mounted) return;
+    if (saved && enabled) ChunkDiagnostics.instance.screenOpened();
+    if (!saved) {
+      OmiFeedback.error(context, context.l10n.somethingWentWrong,
+          actionLabel: context.l10n.tryAgain, onAction: () => _setTimelineConsent(uid, enabled));
+    }
+    setState(() {});
   }
 
   Widget _buildRightNow() {

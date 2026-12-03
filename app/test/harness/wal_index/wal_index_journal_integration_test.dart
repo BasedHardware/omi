@@ -206,20 +206,16 @@ void main() {
       await other.apply({}, [], journal: true);
       other.close();
 
-      // This ledger's first save: its worker sees files it did not load, refuses to seed from them, and is
-      // rebuilt from the ledger's own rows. Last writer wins, as with two whole-file writers.
-      await expectLater(world.touch(world.allRows.last), throwsA(isA<FileSystemException>()),
-          reason: 'the first save fails closed instead of writing with tokens that no longer fit');
-      // The harness took the refused start for a kill; it was not one.
-      world.workerDied = false;
-      world.arm(null);
-      await world.touch(world.allRows.first);
-      expect(world.workerDied, isFalse);
-      expect(world.writes.last['kind'], 'checkpoint', reason: 'the rebuilt worker writes every row');
-      world.acked = world.memoryRows();
-      await world.checkDisk();
-      world.checkLedger();
-      await world.restart();
+      final removedPath = (image.entries.first as Map)['file_path'];
+      final survivor = world.allRows.last;
+      await world.touch(survivor);
+      final expected = world.memoryRows().where((row) => rowName(row) != removedPath).toList();
+      expect((await world.load()).rows, expected);
+      // A stale attempt to change the deleted recording must never reinsert it.
+      await expectLater(world.touch(world.allRows.first), throwsA(isA<FileSystemException>()));
+      expect((await world.load()).rows, expected);
+      await world.abandon();
+      await world.boot(expected: expected, files: false);
     });
 
     test('the experiment flipped while saves are queued', () async {

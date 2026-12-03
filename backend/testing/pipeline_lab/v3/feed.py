@@ -44,6 +44,7 @@ from typing import Any, Iterable, Mapping
 
 from testing.pipeline_lab.chain.order import CAPTURE_FIELDS, pre_finalization_row
 from testing.pipeline_lab.stack.io import parse_time
+from utils.conversations.v3.outline import device_sync_landing
 from utils.conversations.v3.word_floor import text_word_count
 
 DEFAULT_LAG = timedelta(seconds=60)
@@ -115,6 +116,12 @@ def arrival_instant(row: Mapping[str, Any], *, lag: timedelta = DEFAULT_LAG, mod
         return stamp is not None and (finished is None or stamp - finished <= MAX_STAMP_LAG)
 
     if mode == 'production':
+        if device_sync_landing(row):
+            # A device-sync landing (outline.device_sync_landing) arrives when sync lands it, often long after its
+            # speech: a synced backlog. Its own landing stamp is that moment, so no lag bound applies.
+            landed = parse_time(row.get('v3_speech_landed_at')) or parse_time(row.get('arrival_at'))
+            if landed is not None:
+                return landed, 'sync_landing'
         terminal = parse_time(row.get('terminal_family_at'))
         if plausible(terminal):
             return terminal, 'terminal_family_at'
