@@ -649,6 +649,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_HELD_DEAD_LETTER_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
+        r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
         r'\n        {"name": "BPP_FENCE_PRECONDITION_EXEMPT", "value": "true"},'
         r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'

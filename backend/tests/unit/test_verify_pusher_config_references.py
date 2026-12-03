@@ -211,6 +211,11 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "PUSHER_STORAGE_PCM_BUDGET_MB": "512",
         # SCA-6366: the listen lifecycle epoch ships on (kill switch: shadow or off).
         "LISTEN_LIFECYCLE_EPOCH": "on",
+        # SCA-3508 L1 ships shadow; tombstone reuse and found-status caching ship off.
+        "LIVE_PRIVACY_LEASE": "shadow",
+        "LIVE_PRIVACY_LEASE_SERVE_PERCENT": "0",
+        "LIVE_PRIVACY_LEASE_TOMBSTONES": "false",
+        "DELETION_MARKER_FOUND_CACHE": "false",
         "BPP_FENCE_PRECONDITION_EXEMPT": "true",
         "CONVERSATION_TERMINAL_FAMILY_MODE": "on",
         "BPP_FENCE_PRECONDITION_EXEMPT": "true",
