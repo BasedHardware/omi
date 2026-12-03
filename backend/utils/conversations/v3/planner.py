@@ -621,6 +621,18 @@ def _unowned_spans(start, end, occupied):
         yield cursor, end
 
 
+def _source_file_current(recordings, piece):
+    """False only when the piece's loaded recording lists audio files and none is this one.
+
+    A recording's file id follows its chunk group, so a group that grew under a later upload gets a new id;
+    the planner then emits the new piece, and the old one would play the same span twice. A recording that
+    is not loaded, or lists no files, keeps what the card already holds.
+    """
+    recording = recordings.get(piece.get('recording_id'))
+    current = {af.get('id') for af in (recording or {}).get('audio_files') or []}
+    return not current or piece.get('audio_file_id') in current
+
+
 def nonoverlapping_pieces(pieces):
     result = []
     occupied = {}
@@ -767,13 +779,26 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         already_present = present_in(old_segments)
         segments = old_segments + [s for s in segments if not already_present(s)]
         segments.sort(key=lambda s: s['start'])
-        previous_pieces = existing.get('recording_pieces') or []
+        previous_pieces = [
+            piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
+        ]
         if existing.get('v3_refined'):
             pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
         else:
             pieces.extend(piece for piece in previous_pieces if piece not in pieces)
         known_files = {af['id'] for af in files}
-        files.extend(af for af in existing.get('audio_files') or [] if af['id'] not in known_files)
+        files.extend(
+            af
+            for af in existing.get('audio_files') or []
+            if af['id'] not in known_files
+            and (
+                not af.get('recording_id')
+                or _source_file_current(
+                    recordings,
+                    {'recording_id': af['recording_id'], 'audio_file_id': af.get('recording_file_id') or af['id']},
+                )
+            )
+        )
     prior = existing or {}
     structured = prior.get('structured', {})
     preview = bool(window.get('_title_preview') or prior.get('v3_unlocked'))

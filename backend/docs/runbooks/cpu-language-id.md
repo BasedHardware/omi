@@ -77,8 +77,7 @@ not prove low busy/fallback rates when requests arrive in bursts.
    The dev declaration remains empty. Do not deploy this backend overlay first.
 5. Keep `omi_stt_language_gate_shadow_total` dangerous-direction disagreement
    (self Parakeet, vendor unsupported at >=0.9 confidence) at or below the existing
-   0.1% threshold; keep `omi_stt_language_gate_enforced_total` route distribution
-   and vendor_fallback share no worse than baseline. Watch
+   0.1% threshold. Watch
    `omi_stt_language_gate_self_total{outcome}` and
    `parakeet_language_id_requests_total{status}` for unavailable, busy and timeout
    regressions, and `parakeet_language_id_duration_seconds` p95/p99. Compare route
