@@ -23,7 +23,8 @@ from database.batch_account_authority_schema import (
 )
 from database.batch_privacy_attempt import SCHEMA_FIELD, TOKEN_FIELD, TOKEN_SCHEMA, current_attempt, token_version
 from database import privacy_check_metrics as metrics
-from database import batch_privacy_owner_cache as shared_cache
+from database import batch_privacy_cert as cert_module
+from database import batch_privacy_owner_cache as cert_storage
 from database.batch_privacy_projection_shadow import observe_authority_read
 from database import batch_privacy_negative_cache as negative_cache
 from database.privacy_ttl_cache import BoundedTTLCache, disabled as ttl_disabled, enabled as ttl_enabled, is_missing
@@ -142,7 +143,7 @@ def assert_batch_write_allowed(
     read_budget=None,
     verified_out: set | None = None,
     live_version_out: list | None = None,
-    shared_owner_cache: bool = False,
+    cert_site: str | None = None,
 ) -> int:
     """Measure the authorizing decision; shadow always runs after live authority.
 
@@ -159,21 +160,22 @@ def assert_batch_write_allowed(
     live walk that issued its reads without the negative cache.
     """
     metrics.called('batch')
-    shared_eligible = (
-        shared_owner_cache
-        and transaction is not None
-        and snapshots is None
-        and live_version_out is None
-        and lever_percent('privacy_checks_shadow') == 0
-    )
-    shared_shadow = shared_eligible and lever_enabled('bpp_shared_owner_shadow', uid)
-    shared_enforce = (
-        shared_eligible
-        and lever_percent('bpp_shared_owner_shadow') == 0
-        and lever_enabled('bpp_shared_owner_cache', uid)
-    )
-    if (shared_shadow or shared_enforce) and (not shared_cache.available(client) or ttl_disabled()):
-        shared_shadow = shared_enforce = False
+    # SCA-3508 (c'): the shared owner certificate (BPP_CERT_MODE off|shadow|on).
+    # Only listed sites, inside a begun read-write transaction, deciding without
+    # a row export, and outside the older comparison window may consult it.
+    cert = None
+    if cert_site is not None and transaction is not None and snapshots is None and live_version_out is None:
+        cert_mode = cert_module.owner_mode(uid)
+        if cert_mode != 'off' and lever_percent('privacy_checks_shadow') == 0:
+            if cert_site not in cert_module.SITES or not cert_module.can_accept_in(transaction):
+                cert_module.fallback(cert_site, 'ineligible')
+            elif ttl_disabled():
+                # The existing privacy cache kill document also stops certificates.
+                cert_module.fallback(cert_site, 'ineligible')
+            elif not cert_storage.available(client):
+                cert_module.fallback(cert_site, 'redis_down')
+            else:
+                cert = (cert_site, cert_mode)
     # A generation-memo hit would hide the live lookups needed for shadow proof.
     negative_shadow = lever_enabled('privacy_negative_lookup_cache', uid) and lever_enabled(
         'privacy_checks_shadow', uid
@@ -191,16 +193,15 @@ def assert_batch_write_allowed(
     shadow = lever_enabled('privacy_checks_shadow', uid) and not negative_shadow
     enforce = (
         (
-            shared_enforce
+            cert is not None
             or lever_enabled('bpp_generation_memo', uid)
             or (lever_enabled('bpp_owner_memo', uid) and lever_enabled('bpp_owner_memo_enforce', uid))
         )
         and not shadow
         and not negative_shadow
-        and not shared_shadow
     )
     # Materialize once when comparing, including one-shot source generators.
-    ids = tuple(conversation_ids) if shadow or shared_shadow else conversation_ids
+    ids = tuple(conversation_ids) if shadow else conversation_ids
     kwargs: dict[str, Any] = dict(
         conversation_ids=ids,
         expected_generation=expected_generation,
@@ -212,52 +213,7 @@ def assert_batch_write_allowed(
         kwargs['live_version_out'] = live_version_out
     if enforce:
         kwargs['allow_token_mint'] = allow_token_mint
-        kwargs['shared_owner_cache'] = shared_enforce
-    if shared_shadow:
-        # Observe against a fresh walk, even if the process memo would hit.
-        # Reuse this snapshot for the walk so each sample pays one token read.
-        owner = privacy_owner_key(uid)
-        started = time.time()
-        candidate = shared_cache.read(client, owner, frozenset(ids), expected_generation, shadow=True)
-        reference = client.collection(PRIVACY_COLLECTION).document(owner)
-        snapshot = metrics.read_snapshot('batch', reference, transaction=transaction, read_budget=read_budget)
-        version = token_version(snapshot)
-        kwargs['privacy_snapshot'] = snapshot
-        kwargs['walk_out'] = shared_walk = {}
-
-        def compare_shared(generation: int | None) -> None:
-            # This comparison and refill are observational and cannot replace
-            # the authoritative allow or refusal, even with malformed metadata.
-            try:
-                shared_cache.compare(candidate, version, generation)
-            except Exception:
-                shared_cache.SHADOW.labels('unavailable').inc()
-                return
-            if version is not None and generation is not None:
-                try:
-                    shared_cache.store(
-                        client,
-                        owner,
-                        frozenset(ids) | shared_walk.get('verified', set()),
-                        version,
-                        generation,
-                        started=started,
-                    )
-                except Exception:
-                    shared_cache.OUTCOMES.labels('set_error').inc()
-
-        try:
-            generation = _assert_batch_write_allowed_live(client, transaction, uid, **kwargs)
-        except BatchPrivacyBlocked as error:
-            metrics.decision('batch', error.reason.value)
-            compare_shared(None)
-            raise
-        except Exception:
-            metrics.decision('batch', 'authority_unavailable')
-            raise
-        metrics.decision('batch')
-        compare_shared(generation)
-        return generation
+        kwargs['cert'] = cert
     # The candidate always gets a throwaway export: a comparison may fill its
     # own copy but can never publish rows or perturb the caller's export. It
     # also decides with the owner path ON (owner_candidate): it must compute
@@ -345,7 +301,7 @@ def _assert_batch_write_allowed_memo(
     verified_out: set | None = None,
     live_version_out: list | None = None,
     owner_candidate: bool = False,
-    shared_owner_cache: bool = False,
+    cert: tuple[str, str] | None = None,
 ):
     # Keep the disabled path's live read order and counts unchanged.
     # A served owner decision exports no rows for ids the entry has already
@@ -384,7 +340,7 @@ def _assert_batch_write_allowed_memo(
         attempt is None and transaction is not None and snapshots is None and ttl_enabled('bpp_decision_cache', uid)
     )
     if (
-        (attempt is None and not process_on and not owner_on and not shared_owner_cache)
+        (attempt is None and not process_on and not owner_on and cert is None)
         or transaction is None
         or (snapshots is not None and not owner_on)
     ):
@@ -412,12 +368,15 @@ def _assert_batch_write_allowed_memo(
         process_on = idset_on and ttl_enabled('bpp_decision_cache', uid)
     started = PROCESS_DECISIONS.clock()
     owner_started = PROCESS_OWNERS.clock()
-    shared_started = time.time() if shared_owner_cache else 0.0
     evidence = metrics.current_evidence()
+    candidate = None
+    epoch = None
     try:
         # Every decision reads this token afresh, including repeated checks in one transaction.
         # Every authorizing transaction enrolls the token in its conflict set.
         try:
+            # B is measured from when this read was SENT (monotonic, attempt-local).
+            token_sent = time.monotonic()
             snapshot = metrics.read_snapshot('batch', reference, transaction=transaction, read_budget=read_budget)
             observe_authority_read(snapshot)
         except Exception:
@@ -454,33 +413,49 @@ def _assert_batch_write_allowed_memo(
             evidence.certification = 'miss' if eligible else 'unavailable'
             if generation is not None:
                 evidence.source, evidence.certification = 'session_hit', 'matched'
-        if owner_on and eligible:
-            served = _owner_decision(
-                client,
-                transaction,
-                uid,
-                ids=ids,
-                expected_generation=expected_generation,
-                version=version,
-                authority_generation=authority_generation,
-                snapshots=snapshots,
-                read_budget=read_budget,
-                attempt=attempt,
-                evidence=evidence,
-                started=owner_started,
-                verified_out=verified_out,
-                shared_owner=reference.id if shared_owner_cache and generation is None else None,
+        if cert is not None:
+            # The epoch is read (or taken from the 60 s process cache) BEFORE
+            # any walk below, so a mint is stamped with a value that predates it.
+            epoch = cert_module.global_epoch(client)
+            candidate = cert_module.evaluate(
+                client, reference.id, ids, expected_generation, snapshot, cert[0], epoch=epoch
             )
+            if not candidate.accepted:
+                cert_module.fallback(cert[0], candidate.reason)
+            if cert[1] == 'on' and candidate.accepted and candidate.generation is not None and generation is None:
+                if cert_module.register_acceptance(transaction, token_sent, cert[0]):
+                    cert_module.HITS.labels(cert[0], 'on').inc()
+                    metrics.memo_result('batch', 'hit')
+                    return candidate.generation
+                cert_module.fallback(cert[0], 'ineligible')
+                candidate = cert_module.Evaluation(cert[0], False, 'ineligible')
+            elif cert[1] == 'shadow' and candidate.accepted:
+                cert_module.HITS.labels(cert[0], 'shadow').inc()
+        if owner_on and eligible:
+            try:
+                served = _owner_decision(
+                    client,
+                    transaction,
+                    uid,
+                    ids=ids,
+                    expected_generation=expected_generation,
+                    version=version,
+                    authority_generation=authority_generation,
+                    snapshots=snapshots,
+                    read_budget=read_budget,
+                    attempt=attempt,
+                    evidence=evidence,
+                    started=owner_started,
+                    verified_out=verified_out,
+                )
+            except BatchPrivacyBlocked:
+                _cert_observe(cert, candidate, allowed=False)
+                raise
             if served is not None:
+                _cert_observe(cert, candidate, allowed=True)
                 return served
             # The owner entry could not certify this call; the id-set memo and
             # the live walk below decide it, and a fresh owner entry is stored.
-        if shared_owner_cache and not owner_on and eligible and generation is None:
-            served = _shared_owner_decision(
-                client, reference.id, ids, expected_generation, version, authority_generation
-            )
-            if served is not None:
-                return served
         if generation is None and eligible and process_on:
             # Process-wide reuse across attempts (lever bpp_decision_cache), at most
             # 60s old, and still certified by THIS transaction's token read: any
@@ -509,6 +484,7 @@ def _assert_batch_write_allowed_memo(
                 metrics.ttl_result('batch', 'miss')
         if generation is not None and (expected_generation is None or generation == expected_generation):
             metrics.memo_result('batch', 'hit')
+            _cert_observe(cert, candidate, allowed=True)
             return generation
         metrics.memo_result('batch', 'miss' if eligible else 'ineligible')
         if allow_token_mint and not eligible and _mintable(snapshot):
@@ -522,21 +498,45 @@ def _assert_batch_write_allowed_memo(
         if evidence is not None:
             evidence.source = 'fresh_read'
         walk_out: dict[str, Any] = {}
-        generation = _assert_batch_write_allowed_live(
-            client,
-            transaction,
-            uid,
-            conversation_ids=ids,
-            expected_generation=expected_generation,
-            # An export caller admitted by the owner memo still gets its rows
-            # from the walk it actually paid for.
-            snapshots=snapshots,
-            privacy_snapshot=snapshot,
-            read_budget=read_budget,
-            walk_out=walk_out,
-            verified_out=verified_out,
-            live_version_out=live_version_out,
-        )
+        try:
+            generation = _assert_batch_write_allowed_live(
+                client,
+                transaction,
+                uid,
+                conversation_ids=ids,
+                expected_generation=expected_generation,
+                # An export caller admitted by the owner memo still gets its rows
+                # from the walk it actually paid for.
+                snapshots=snapshots,
+                privacy_snapshot=snapshot,
+                read_budget=read_budget,
+                walk_out=walk_out,
+                verified_out=verified_out,
+                live_version_out=live_version_out,
+            )
+        except BatchPrivacyBlocked:
+            _cert_observe(cert, candidate, allowed=False)
+            raise
+        _cert_observe(cert, candidate, allowed=True)
+        if cert is not None and candidate is not None and not candidate.accepted:
+            # Only a candidate that would itself refresh mints, and only from
+            # this transactional, fully live walk that allowed. Never after a
+            # negative-cache lookup, an epoch problem or a Redis fault.
+            if (
+                candidate.reason in {'miss', 'expired', 'scope', 'mismatch'}
+                and not walk_out.get('negative')
+                and walk_out.get('read_times') is not None
+            ):
+                cert_module.mint(
+                    client,
+                    reference.id,
+                    cert[0],
+                    verified=ids | walk_out.get('verified', set()),
+                    version=version,
+                    generation=generation,
+                    issued_at=cert_module.earliest_read_seconds([snapshot, *walk_out['read_times']]),
+                    epoch=epoch,
+                )
         if eligible:
             if idset_on:
                 if attempt is not None:
@@ -545,15 +545,6 @@ def _assert_batch_write_allowed_memo(
                     key, (version, generation, dict(evidence.markers) if evidence else {}), started=started
                 ):
                     metrics.ttl_result('batch', 'store')
-            if shared_owner_cache:
-                shared_cache.store(
-                    client,
-                    reference.id,
-                    ids | walk_out.get('verified', set()),
-                    version,
-                    generation,
-                    started=shared_started,
-                )
             if owner_on:
                 _owner_store(
                     owner_key,
@@ -594,16 +585,15 @@ def _owner_store(owner_key, version, generation, certified_ids, user_sync_enable
         metrics.ttl_result('batch', 'store')
 
 
-def _shared_owner_decision(client, owner, ids, expected_generation, version, authority_generation) -> int | None:
-    candidate = shared_cache.read(client, owner, ids, expected_generation)
-    if candidate is None:
-        return None
-    if candidate.version != version or candidate.generation != authority_generation:
-        shared_cache.OUTCOMES.labels('invalidated').inc()
-        return None
-    shared_cache.OUTCOMES.labels('certified_hit').inc()
-    metrics.memo_result('batch', 'hit')
-    return candidate.generation
+def _cert_observe(cert, candidate, *, allowed: bool) -> None:
+    """Shadow comparison of the certificate candidate with the decision that served."""
+    if cert is None or candidate is None:
+        return
+    if candidate.accepted and not allowed:
+        cert_module.decision(cert[0], 'cert_allow_full_deny')
+    else:
+        # A fallback candidate would have walked live, so it decides as the walk does.
+        cert_module.decision(cert[0], 'agree')
 
 
 def _owner_decision(
@@ -621,7 +611,6 @@ def _owner_decision(
     evidence,
     started: float,
     verified_out: set | None = None,
-    shared_owner: str | None = None,
 ) -> int | None:
     """Serve one check from the owner-level memo; None when it cannot certify.
 
@@ -649,10 +638,6 @@ def _owner_decision(
                 attempt.owner_put(owner_key, entry)
         else:
             entry = None
-    if shared_owner is not None and (entry is None or not ids <= entry[2]):
-        served = _shared_owner_decision(client, shared_owner, ids, expected_generation, version, authority_generation)
-        if served is not None:
-            return served
     if entry is None:
         if evidence is not None:
             evidence.certification = 'miss'
@@ -761,11 +746,16 @@ def _assert_batch_write_allowed_live(
     key = privacy_owner_key(uid)
     # Census (SCA-3508): non-token documents this walk actually read.
     walk_docs = [0]
+    # Every snapshot this walk read live; a certificate's issued_at is the earliest server read_time.
+    read = [] if walk_out is not None else None
 
     def live_read(reference, *, token=False):
         if not token:
             walk_docs[0] += 1
-        return metrics.read_snapshot('batch', reference, transaction=transaction, read_budget=read_budget)
+        snapshot = metrics.read_snapshot('batch', reference, transaction=transaction, read_budget=read_budget)
+        if read is not None:
+            read.append(snapshot)
+        return snapshot
 
     try:
         return _live_walk(
@@ -784,6 +774,8 @@ def _assert_batch_write_allowed_live(
         )
     finally:
         metrics.census_walk(walk_docs[0])
+        if walk_out is not None:
+            walk_out['read_times'] = read
 
 
 def _live_walk(
@@ -807,6 +799,9 @@ def _live_walk(
     negative_on = lever_enabled('privacy_negative_lookup_cache', uid) and transaction is not None and snapshots is None
     negative_shadow = negative_on and lever_enabled('privacy_checks_shadow', uid)
     started = negative_cache.LOOKUPS.clock() if negative_on else None
+    if walk_out is not None:
+        # A negative-cache lookup is not a live read: such a walk never mints a certificate.
+        walk_out['negative'] = negative_on
     if negative_on and privacy_snapshot is None:
         # This per-decision read must enroll the token in the transaction conflict set.
         privacy_snapshot = live_read(client.collection(PRIVACY_COLLECTION).document(key), token=True)

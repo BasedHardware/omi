@@ -239,6 +239,18 @@ def enrich_conversation(
     # Visible rows must not accept again. A prior discard is not a visible
     # finalization, so discarded -> visible still accepts once.
     already_visible_finalized = already_sync_processed and not was_discarded
+    # SCA-3508 (c'): privacy pre-call check right before the summary LLM work
+    # (BPP_CERT_MODE off: no read, unchanged). A refusal sends nothing to the model.
+    from database import batch_privacy_cert
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    try:
+        batch_privacy_cert.authorize_precall(get_firestore_client(), uid, (conversation_id,), 'summary_precall')
+    except BatchPrivacyBlocked as error:
+        if context is not None:
+            context['defer_reason'] = 'privacy_blocked'
+        logger.info('event=sync_reprocess_callback outcome=privacy_blocked reason=%s', error.reason.value)
+        return sync_result('deferred')
     started = time.monotonic()
     try:
         processed_conversation = process_conversation(

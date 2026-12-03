@@ -39,6 +39,7 @@ from database.batch_account_authority_schema import (
     USER_POLICY_FIELDS,
 )
 from database.batch_privacy_masked_writes import masked_writes_enabled
+from database.batch_privacy_cert import enforce_commit as enforce_certificate_commit
 from database.batch_privacy_write_cache import TOKENLESS, invalidate_tokenless
 from database.batch_privacy_late_intents import late_sweep_writes
 from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
@@ -291,6 +292,9 @@ def _wrap_commit(original: Any) -> Any:
         if request is not None and any(value is not None for value in fields.values()):
             raise ValueError('request and flattened commit fields cannot both be supplied')
         source = request if request is not None else fields
+        # SCA-3508 (c'): a transaction attempt that a privacy certificate
+        # authorized commits within its server-time budget or aborts here.
+        enforce_certificate_commit(source, kwargs)
         invalidations: set[str] = set()
         prepared, count = augment_commit(source, invalidations=invalidations)
         return prepared, count, source, invalidations
