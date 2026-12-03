@@ -13,7 +13,7 @@ from socket import socket
 from prometheus_client.multiprocess import mark_process_dead
 from uvicorn import Config, Server
 
-from config.backend_sync_workers import opted_in, sidecar_port
+from config.backend_sync_workers import STAGING_SYNC_SERVICE, opted_in, sidecar_port
 from omi_logging import configure_logging
 
 configure_logging(os.environ.get('K_SERVICE') or 'backend', default_format='text', access_policy='platform')
@@ -108,6 +108,12 @@ def run_workers(app: str, port: int) -> None:
 
 
 def main() -> None:
+    if os.environ.get('K_SERVICE') == STAGING_SYNC_SERVICE:
+        from utils.staging_fence import StagingFenceError, assert_staging_isolation, is_staging
+
+        if not is_staging():
+            raise StagingFenceError([('deployment', 'OMI_DEPLOYMENT')])
+        assert_staging_isolation()
     if not opted_in():
         # Preserve the original executable and PID 1 signal behavior on the shared image.
         os.execvp(
