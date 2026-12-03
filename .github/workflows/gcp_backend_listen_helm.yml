@@ -111,7 +111,7 @@ on:
       # (backend/charts/listen-edge) next to backend-listen. The image comes from
       # the build-only train's role-image publish (gcp_backend.yml, job
       # build-role-images); copy its digest from that run's "Role images" summary.
-      # See backend/docs/runbooks/edge-shadow-rollout.md.
+      # See backend/edge/README.md (its listen-side mirror was removed 2026-12-01).
       listen_edge_image_digest:
         description: 'Plan D D2: listen-edge image to roll, gcr.io/<project>/listen-edge@sha256:<digest> from a build-only train summary; it must have been built from a commit the checked-out source contains (blank leaves the listen-edge release untouched)'
         required: false

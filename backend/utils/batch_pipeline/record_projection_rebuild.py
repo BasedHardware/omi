@@ -1,13 +1,26 @@
 """Socket-independent playback discovery and bounded original validation; no custody authority."""
 
+import logging
+import time
 from typing import Literal
 
-from config import audio_archive
+from prometheus_client import Counter
+
+from config import audio_archive, sync_playback_audio_files
 from database import conversations as conversations_db, conversation_tombstones, record_projection_rebuild as jobs
 from database._client import get_firestore_client
 from utils.other import storage, raw_audio_read
 from utils.other.relay_archive_recovery import validated_uncovered_packs
 from utils.other.relay_recovery_metrics import SAMPLES
+from utils.observability.reasons import ReasonFamily, SyncPlaybackAudioFilesOutcome, reason_label
+
+logger = logging.getLogger(__name__)
+SYNC_PLAYBACK_AUDIO_FILES = Counter(
+    'omi_sync_playback_audio_files_total',
+    'Batch sync uploads projecting their stored chunks into the recording audio_files',
+    ['outcome'],
+)
+SYNC_PLAYBACK_WAKE_KEY = 'sync-playback:'
 
 
 def projection_owner_gone(uid: str, conversation_id: str) -> bool:
@@ -99,3 +112,84 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects'] | None:
         except conversations_db.AudioFilesChanged:
             continue
     raise RuntimeError('audio projection refresh exhausted')
+
+
+def project_sync_playback(uid: str, cid: str, *, recording: bool) -> str:
+    """Turn the chunks a batch sync upload stored into the row's ``audio_files``.
+
+    Pusher does this for the live lane and the legacy sync finalizer did it for legacy sync; the batch
+    lane stored chunks without it, so a v3 card built from a sync recording had no player
+    (``v3/planner.py`` reads ``recording.audio_files``). The prior-projection CAS keeps a concurrent
+    pusher or an earlier part from being overwritten. The assignment's v3 wake ran before the chunks
+    existed, so a changed recording is woken again under its own task name. Consent is checked before
+    any object is listed; a hold, a partial listing or a lost CAS leaves cold repair debt. Returns a
+    closed outcome label.
+    """
+    from database.conversations import audio_files_revision
+
+    if not jobs.preflight_projection(uid, cid):
+        # Consent, privacy or deletion forbids even listing the owner's objects; cold repair rechecks later.
+        jobs.mark_due(uid, cid)
+        return 'held'
+    for _ in range(2):
+        discovery = discover(uid, cid)
+        if discovery is None:
+            return 'gone'
+        expected, _, files, raw_complete = discovery
+        if not files:
+            return 'no_chunks'
+        if not raw_complete:
+            # A failed pack listing is partial coverage: never project it as the row's playback.
+            jobs.mark_due(uid, cid)
+            return 'deferred'
+        payload = [af.model_dump() for af in files]
+        if audio_files_revision(payload) == audio_files_revision(expected):
+            if recording:
+                _wake_v3(uid, cid)  # A replay after a lost wake still owes the card its pieces.
+            return 'unchanged'
+        try:
+            applied = jobs.apply_projection(uid, cid, {'audio_files': payload}, expected_audio_files=expected)
+        except conversations_db.AudioFilesChanged:
+            continue
+        if applied is False:
+            return 'gone'
+        if applied is None:
+            # A privacy hold wrote nothing, or the write committed while a live producer still holds the row.
+            jobs.mark_due(uid, cid)
+        if recording:
+            _wake_v3(uid, cid)
+        return 'applied' if applied else 'deferred'
+    jobs.mark_due(uid, cid)
+    return 'deferred'
+
+
+def _wake_v3(uid: str, cid: str, *, attempts: int = 3) -> None:
+    """The audio_files write is committed: retry the wake as ``committed_sync_assignment`` does, then raise."""
+    from utils.conversations.v3 import triggers as v3_triggers
+
+    for attempt in range(attempts):
+        try:
+            v3_triggers.changed(uid, cid, wake_key=SYNC_PLAYBACK_WAKE_KEY + cid)
+            return
+        except Exception:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(0.2 * (2**attempt))
+
+
+def persist_sync_playback(uid: str, cid: str, row: dict) -> None:
+    """Best effort once the chunks are durable: a failure leaves cold repair debt and never fails the unit."""
+    if not sync_playback_audio_files.enabled() or row.get('v3_derived'):
+        return
+    try:
+        outcome = project_sync_playback(uid, cid, recording=row.get('recording') is True)
+    except Exception as error:
+        outcome = 'error'
+        logger.warning('event=sync_playback_audio_files outcome=error exception_type=%s', type(error).__name__)
+        try:
+            jobs.mark_due(uid, cid)
+        except Exception:
+            pass
+    SYNC_PLAYBACK_AUDIO_FILES.labels(
+        outcome=reason_label(ReasonFamily.SYNC_PLAYBACK_AUDIO_FILES, outcome, SyncPlaybackAudioFilesOutcome)
+    ).inc()
