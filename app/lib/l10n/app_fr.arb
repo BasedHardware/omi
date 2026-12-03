@@ -5039,5 +5039,15 @@
     "recapScreenTimeTitle": "Temps d'écran",
     "recapScreenTimeExplainer": "D'Omi pour Mac. Les pauses de plus de 5 minutes ne sont pas comptées.",
     "recapNoMemories": "Aucun nouveau souvenir dans ce récapitulatif.",
-    "recapNoTasks": "Aucune nouvelle tâche dans ce récapitulatif."
+    "recapNoTasks": "Aucune nouvelle tâche dans ce récapitulatif.",
+    "newOwnerOfferTitle": "Avant de partir",
+    "newOwnerOfferSubtitle": "Profite de ta première année d'Omi Pro à un prix exclusif réservé aux nouveaux propriétaires, une seule fois.",
+    "newOwnerOfferPeriod": "la première année",
+    "newOwnerOfferThen": "Puis {regular}/an. Annulable à tout moment.",
+    "newOwnerOfferEnds": "L'offre se termine le {date}",
+    "newOwnerOfferCta": "Profiter de l'offre",
+    "newOwnerOfferFinePrint": "{price} débités aujourd'hui. Renouvellement à {regular}/an, sauf si tu annules dans Paramètres > Forfait et utilisation.",
+    "newOwnerOfferRowMinutesMeta": "Ta première année de Pro à {price} jusqu'au {date}",
+    "newOwnerOfferLastDayTitle": "Dernier jour pour ton prix nouveau propriétaire",
+    "newOwnerOfferLastDayMeta": "Ton offre à {price} pour la première année de Pro se termine le {date}"
 }

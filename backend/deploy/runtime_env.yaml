@@ -4640,6 +4640,9 @@ environments:
               value: price_1TuIa81F8wnoWYvw0iX0j5M8
             STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID:
               value: price_1TuIap1F8wnoWYvwHWq0EvNU
+            NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
+            NEW_OWNER_OFFER_COUPON_ID:
+              value: omi-new-owner-first-year-199
             PREPAID_CODE_REDEEM: {value: cohort, category: rollout}
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             MCP_OAUTH_CLAUDE_CLIENT_ID:

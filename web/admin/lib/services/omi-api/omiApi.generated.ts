@@ -4067,6 +4067,16 @@ export interface MoveConversationRequest {
   folder_id?: string | null;
 }
 
+export interface NewOwnerOfferResponse {
+  currency?: string | null;
+  expires_at?: number | null;
+  offer_amount?: number | null;
+  price_id?: string | null;
+  promotion_code?: string | null;
+  regular_amount?: number | null;
+  state: string;
+}
+
 export interface NormalizedContextMatch {
   signals: Array<ContextMatchSignal>;
   subject_id: string;
@@ -7460,6 +7470,7 @@ export interface OmiApiSchemas {
   "MobileFeedbackRequest": MobileFeedbackRequest;
   "MonthlySwitchRequest": MonthlySwitchRequest;
   "MoveConversationRequest": MoveConversationRequest;
+  "NewOwnerOfferResponse": NewOwnerOfferResponse;
   "NormalizedContextMatch": NormalizedContextMatch;
   "NormalizedContextSnapshot": NormalizedContextSnapshot;
   "NormalizedRect": NormalizedRect;
@@ -11116,6 +11127,26 @@ export interface OmiApiPaths {
       operationId: "create_customer_portal_endpoint_v1_payments_customer_portal_post";
       responses: {
         "200": CustomerPortalSessionResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/new-owner-offer": {
+    get: {
+      operationId: "get_new_owner_offer_endpoint_v1_payments_new_owner_offer_get";
+      responses: {
+        "200": NewOwnerOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/new-owner-offer/start": {
+    post: {
+      operationId: "start_new_owner_offer_endpoint_v1_payments_new_owner_offer_start_post";
+      responses: {
+        "200": NewOwnerOfferResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -19856,6 +19887,46 @@ export async function create_customer_portal_endpoint_v1_payments_customer_porta
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function get_new_owner_offer_endpoint_v1_payments_new_owner_offer_get(header: { X_App_Platform?: string, X_Omi_Storefront_Region?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<NewOwnerOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/new-owner-offer`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Omi_Storefront_Region !== undefined ? { "X-Omi-Storefront-Region": String(header.X_Omi_Storefront_Region) } : {}),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function start_new_owner_offer_endpoint_v1_payments_new_owner_offer_start_post(header: { X_App_Platform?: string, X_Omi_Storefront_Region?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<NewOwnerOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/new-owner-offer/start`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Omi_Storefront_Region !== undefined ? { "X-Omi-Storefront-Region": String(header.X_Omi_Storefront_Region) } : {}),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function get_overage_info_endpoint_v1_payments_overage_info_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<OverageInfoResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/overage-info`;
@@ -24784,4 +24855,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 563 client methods generated.
+// Total: 565 client methods generated.
