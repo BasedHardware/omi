@@ -2312,7 +2312,7 @@ def _process_pass(uid, row, token, lane, feed):
         metrics.safe_metric(
             lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
         )
-        titled = {**row, 'structured': {'title': getattr(result.structured, 'title', None)}}
+        titled = {**row, 'structured': {'title': getattr(getattr(result, 'structured', None), 'title', None)}}
         metrics.safe_metric(lambda: metrics.observe_end_to_title(titled, row, 'summary'))
     metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
     memory_args: dict[str, Any] = {'memory_hash': writers.processing_hash(row)} if memory_owed else {}

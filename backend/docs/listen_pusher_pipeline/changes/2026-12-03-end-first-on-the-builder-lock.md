@@ -99,9 +99,10 @@ the lock.
   queue's own backoff.
   - Baseline: busy at once, busy again 2 s later, the lock on the third delivery 6.0 s after the End, the
     ended conversation committed 7.1 s after the End.
-  - Rule on: the lock 1.5 s after the End (the rest of the call in flight plus one claim step), the
-    background pass stepped aside after two calls, the ended conversation committed 4.6 s after the End
-    by the End's own pass, 2 s of which were the two inherited calls. One delivery instead of three.
+  - Rule on: the lock 1.0 to 1.5 s after the End (the rest of the call in flight plus at most one claim
+    step), the background pass stepped aside after two calls, the ended conversation committed 4.2 to
+    4.6 s after the End by the End's own pass, 2 s of which were the two inherited calls. One delivery
+    instead of three.
   - Every stretch was put to the model exactly once in every account, and the account's next wake asked
     for nothing.
   - Documents: the rule's account ends with exactly the documents, lock document and stored outlines of
