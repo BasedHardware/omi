@@ -32,7 +32,7 @@ runs:
         case "$EVENT_NAME" in
           pull_request) git fetch --unshallow --filter=blob:none --no-tags --prune origin \
               "+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}" ;;
-          merge_group)  git fetch --unshallow --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA" ;;
+          merge_group)  git fetch --no-tags origin "$MERGE_GROUP_BASE_SHA" ;;
           push)         git fetch --unshallow --filter=blob:none --no-tags origin "${PUSH_BEFORE:-HEAD^}" ;;
         esac
 
@@ -63,9 +63,9 @@ runs:
         fi
 
         case "$EVENT_NAME" in
-          pull_request) base_sha="$PR_BASE_REF" ;;
-          merge_group) base_sha="$MERGE_GROUP_BASE_SHA" ;;
-          push) base_sha="${PUSH_BEFORE:-HEAD^}" ;;
+          pull_request) base_sha="$PR_BASE_REF"; diff_spec="$base_sha...HEAD" ;;
+          merge_group) base_sha="$MERGE_GROUP_BASE_SHA"; diff_spec="$base_sha..HEAD" ;;
+          push) base_sha="${PUSH_BEFORE:-HEAD^}"; diff_spec="$base_sha...HEAD" ;;
           schedule|workflow_dispatch)
             echo "applies=true" >> "$GITHUB_OUTPUT"
             echo "run_listen=true" >> "$GITHUB_OUTPUT"
@@ -86,7 +86,7 @@ runs:
 
         # A failed diff must never yield empty -> applies=false; errexit makes
         # a failed command substitution fatal before the false value is set.
-        changed_files="$(git diff --name-only "$base_sha"...HEAD)"
+        changed_files="$(git diff --name-only "$diff_spec")"
         printf '%s\n' "$changed_files"
         hermetic_applies=false
         if grep -Eq '^(backend/|package\.json$|package-lock\.json$|\.github/workflows/backend-hermetic-e2e\.yml$)' <<<"$changed_files"; then

@@ -170,7 +170,8 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     assert 'fetch-depth: 0' not in scope_action
     assert 'git fetch --unshallow --filter=blob:none --no-tags' in scope_action
     assert '--filter=blob:none' in scope_action
-    assert 'git diff --name-only "$base_sha"...HEAD' in scope_action
+    assert 'merge_group) base_sha="$MERGE_GROUP_BASE_SHA"; diff_spec="$base_sha..HEAD" ;;' in scope_action
+    assert 'git diff --name-only "$diff_spec"' in scope_action
     assert (
         "^(backend/|package\\.json$|package-lock\\.json$|\\.github/workflows/backend-hermetic-e2e\\.yml$)"
         in scope_action
@@ -373,6 +374,10 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
         'GITHUB_OUTPUT': str(output),
     }
     subprocess.run(['bash', '-e', '-c', fetch], cwd=checkout, env=environment, check=True, timeout=15)
+    if event == 'merge_group':
+        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
+    else:
+        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'false'
     result = subprocess.run(
         ['bash', '-e', '-c', scope],
         cwd=checkout,

@@ -205,8 +205,11 @@ def refresh(root: Path, sample_paths: tuple[Path, Path] | None = None, reseed: b
     aliases = sample_names(data) if sample_paths else {}
     counts, durations = sample(*sample_paths) if sample_paths else ({}, {})
     for name, wf in data["workflows"].items():
-        wf["owner"] = old_workflows.get(name, {}).get("owner", "CI maintainers")
-        wf["rationale"] = old_workflows.get(name, {}).get("rationale", "Initial workflow inventory")
+        old = old_workflows.get(name, {})
+        wf["owner"] = old.get("owner", "CI maintainers")
+        wf["rationale"] = old.get("rationale", "Initial workflow inventory")
+        if old.get("pr_scope_uses_push_paths") is True:
+            wf["pr_scope_uses_push_paths"] = True
     for key, job in data["jobs"].items():
         old = old_jobs.get(key, {})
         workflow = key.split("/", 1)[0]
@@ -279,7 +282,7 @@ def trigger_widened(before: dict, after: dict) -> bool:
 
 
 def push_paths_only_widened(before: dict, after: dict) -> bool:
-    """Push-only path additions do not increase the PR-day runner forecast."""
+    """Return whether a trigger change only widens the push path selector."""
     if "push" not in before or set(before) != set(after):
         return False
     if any(before[event] != after[event] for event in before if event != "push"):
@@ -364,6 +367,9 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
             if not row.get("owner") or not row.get("rationale"):
                 errors.append(f"{key}: owner and rationale are required")
     pr_names = pr_workflows(actual)
+    for workflow, row in data.get("workflows", {}).items():
+        if "pr_scope_uses_push_paths" in row and not isinstance(row["pr_scope_uses_push_paths"], bool):
+            errors.append(f"{workflow}: pr_scope_uses_push_paths must be boolean")
     for key, job in data.get("jobs", {}).items():
         if not isinstance(job.get("budget_p50_minutes"), (int, float)) or job["budget_p50_minutes"] <= 0:
             errors.append(f"{key}: positive p50 budget required")
@@ -456,9 +462,28 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
             previous = base.get("workflows", {}).get(workflow)
             if previous and trigger_widened(previous.get("triggers", {}), row["triggers"]):
                 if push_paths_only_widened(previous.get("triggers", {}), row["triggers"]):
-                    # expected_runs_per_day is a PR-day forecast. Push-only
-                    # path coverage is still reviewed through the workflow
-                    # rationale, but it does not consume the PR cap.
+                    if row.get("pr_scope_uses_push_paths") is not True:
+                        # Push-only path coverage does not change PR selection
+                        # unless a PR scope resolver reads that same list.
+                        continue
+                    # Some always-on PR workflows use their push path list as
+                    # the applicability policy for expensive jobs. Only those
+                    # scoped jobs gain PR runs when the list widens; their
+                    # daily forecast and rationale must move explicitly.
+                    for key, job in data["jobs"].items():
+                        if not key.startswith(workflow + "/") or key not in base.get("jobs", {}):
+                            continue
+                        if "needs.ci-tier.outputs.applies" not in str(job.get("if") or ""):
+                            continue
+                        before = base["jobs"][key]
+                        if (
+                            job["budget_p50_minutes"] == before["budget_p50_minutes"]
+                            and job["expected_runs_per_day"] == before["expected_runs_per_day"]
+                        ):
+                            errors.append(
+                                f"{workflow}: push path widening changes PR scope; "
+                                f"{key} needs an updated expected-runs or p50 budget"
+                            )
                     continue
                 added_events = set(row["triggers"]) - set(previous.get("triggers", {}))
                 for key, job in data["jobs"].items():
