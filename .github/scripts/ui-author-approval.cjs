@@ -640,7 +640,10 @@ async function resolveCommentPR(github, context, pull_number) {
 
 async function requestHead({github, context, pr, sha}) {
   return withStatusLock(github,context,sha,async () => {
-    if (pr.state !== 'open' || pr.head.sha !== sha) {
+    // The status belongs to the SHA. An exempt opener can share it with a
+    // gated PR, and a synchronize event also reconciles the previous head.
+    const historical = pr.state !== 'open' || pr.head.sha !== sha;
+    if (historical || EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) {
       let candidates;
       try {
         candidates = await sameHeadCandidates(github,context.repo,sha);
@@ -648,7 +651,11 @@ async function requestHead({github, context, pr, sha}) {
         await publishStatus(github,context.repo,sha,'failure','Unable to verify UI approval; see workflow logs');
         throw error;
       }
-      if (!candidates.length) return false;
+      if (!candidates.length && historical) return false;
+      if (candidates.length && candidates.every(candidate => EXEMPT_PR_AUTHOR_IDS.has(candidate.user?.id))) {
+        await publishStatus(github,context.repo,sha,'success','UI approval skipped for exempt PR authors');
+        return true;
+      }
     }
     await publishStatus(github,context.repo,sha,'pending','Requesting UI approval evaluation');
     try {

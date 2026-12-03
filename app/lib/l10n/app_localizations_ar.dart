@@ -9,6 +9,13 @@ class AppLocalizationsAr extends AppLocalizations {
   AppLocalizationsAr([String locale = 'ar']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'مشاركة تقارير موثوقية التسجيل';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'كل 12 ساعة تقريبًا، شارك مع دعم Omi أوقات تسجيل المقاطع الدقيقة وحالة الرفع والتأكيد وحالة الجهاز. تُحفظ التقارير لمدة 30 يومًا وتُربط بحسابك ولا تشمل الصوت أو نص المحادثات. يُرسل تقرير أيضًا عند فتح هذه الشاشة، بحد أقصى مرة واحدة في الدقيقة.';
+
+  @override
   String get sessionExpiredSignInAgain => 'انتهت صلاحية الجلسة — سجّل الدخول مرة أخرى.';
 
   @override
@@ -9121,7 +9128,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncCardThrottlePaused => 'توقفت المزامنة مؤقتًا — ستُستأنف تلقائيًا';
 
   @override
-  String get syncCardBackendBusy => 'خوادم Omi مشغولة الآن — ستتم مزامنة تسجيلاتك عند توفر السعة';
+  String get syncCardBackendBusy => 'الرفع متوقف مؤقتًا';
+
+  @override
+  String get syncCardPausedOnPhone => 'تسجيلاتك الصوتية محفوظة على هذا الهاتف.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'تعذر تحديد إصدار البرنامج الثابت الحالي';
@@ -16503,4 +16513,18 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'ضع Omi على شاحنته للتحديث. قد تكون قراءة البطارية قديمة.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'لا يزال جارٍ التوصيل · أبقِه بجوار هاتفك';
+
+  @override
+  String get pairingDeviceTapToRetry => 'اضغط للمحاولة مرة أخرى';
+
+  @override
+  String get pairingStopConnecting => 'إيقاف التوصيل';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'ليست في الجوار ($count)';
+  }
 }

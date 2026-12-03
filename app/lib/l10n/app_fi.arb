@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Jaa tallennuksen luotettavuusraportit",
+    "chunkTimelineSharingDescription": "Jaa noin 12 tunnin välein Omin tuen kanssa osien tarkat tallennusajat, lähetyksen ja vahvistuksen tila sekä laitteen kunto. Raportit yhdistetään tiliisi ja säilytetään 30 päivää. Ne eivät sisällä ääntä tai keskustelutekstiä. Raportti lähetetään myös, kun avaat tämän näkymän, enintään kerran minuutissa.",
     "@@locale": "fi",
     "sessionExpiredSignInAgain": "Istunto on vanhentunut — kirjaudu uudelleen.",
     "appTitle": "Omi",
@@ -2946,7 +2948,8 @@
     "syncProcessingBackgroundHint": "Tämä jatkuu taustalla — voit poistua tästä näkymästä.",
     "syncCardRateLimited": "Kohtuullisen käytön raja saavutettu — synkronointi jatkuu automaattisesti",
     "syncCardThrottlePaused": "Synkronointi on keskeytetty hetkeksi — se jatkuu automaattisesti",
-    "syncCardBackendBusy": "Omin palvelimet ovat ruuhkautuneet — tallenteesi synkronoidaan, kun kapasiteettia vapautuu",
+    "syncCardBackendBusy": "Lähetys Omiin on toistaiseksi keskeytetty",
+    "syncCardPausedOnPhone": "Äänesi on tallennettu tähän puhelimeen.",
     "unableToDetermineFirmwareVersion": "Nykyistä laiteohjelmistoversiota ei voida määrittää",
     "applyCodeToCurrentPlan": "Käytä nykyiseen tilaukseen",
     "subscriptionCodeResult": "{result, select, applied{Koodi käytettiin nykyiseen tilaukseesi.} refused{Koodia ei voi käyttää. Tarkista koodi ja vaadittu tilaus.} conflict{Koodi on jo käytetty tai tilauksessasi on jo alennus.} rateLimited{Liian monta yritystä. Odota ja yritä myöhemmin uudelleen.} other{Koodia ei voitu käyttää. Yritä uudelleen.}}",
@@ -4991,5 +4994,9 @@
     "onDeviceModelSwitchTitle": "Vaihdetaanko puhemalli?",
     "onDeviceModelSwitchMessage": "Nykyinen malli poistetaan tästä puhelimesta, ja {model} ({size}) ladataan tilalle.",
     "onDeviceModelSwitch": "Vaihda",
-    "firmwareBatteryNeedsCharger": "Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut."
+    "firmwareBatteryNeedsCharger": "Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut.",
+    "pairingDeviceStillConnecting": "Yhdistetään yhä · pidä laite puhelimen vieressä",
+    "pairingDeviceTapToRetry": "Yritä uudelleen napauttamalla",
+    "pairingStopConnecting": "Lopeta yhdistäminen",
+    "pairingNotNearbyCount": "Ei lähellä ({count})"
 }

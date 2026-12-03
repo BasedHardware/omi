@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Share recording reliability reports",
+    "chunkTimelineSharingDescription": "About every 12 hours, share exact chunk recording times, upload and confirmation status, and device health with Omi support. Reports are kept for 30 days, are linked to your account and exclude audio and conversation text. Opening this screen also sends a report, at most once per minute.",
     "@@locale": "en",
     "sessionExpiredSignInAgain": "Session expired — sign in again.",
     "@sessionExpiredSignInAgain": {
@@ -10949,9 +10951,13 @@
     "@syncCardThrottlePaused": {
         "description": "Offline Sync cooldown after a temporary request throttle; syncing resumes automatically, recording is unaffected."
     },
-    "syncCardBackendBusy": "Omi servers are busy — your recordings will sync once capacity returns",
+    "syncCardBackendBusy": "Uploads paused for now",
     "@syncCardBackendBusy": {
-        "description": "Status card line when the backend stale-guard has flagged queued jobs (i.e. workers are saturated, not the user being rate-limited). Distinct from the 429 fair-use case."
+        "description": "Offline Sync card title, On the Way and Device Settings status while the server paces this account's uploads (backend busy cooldown). Account-wide and location-neutral: it says nothing about where audio is. Must not read as an outage."
+    },
+    "syncCardPausedOnPhone": "Your audio is saved on this phone.",
+    "@syncCardPausedOnPhone": {
+        "description": "Offline Sync card subtitle under 'Uploads paused for now', shown only when every recording still waiting to upload has its audio file on this phone. Count-free on purpose: it must read correctly for one recording or many. No promise about when or how upload resumes."
     },
     "unableToDetermineFirmwareVersion": "Unable to determine current firmware version",
     "@unableToDetermineFirmwareVersion": {
@@ -19495,7 +19501,7 @@
     "@permissionPrimingNotificationsBody": {
         "description": "Body of the first-run notifications permission screen: what notifications Omi sends."
     },
-    "permissionPrimingNotificationsCta": "Allow notifications",
+    "permissionPrimingNotificationsCta": "Allow Notifications",
     "@permissionPrimingNotificationsCta": {
         "description": "Button on the first-run notifications screen that opens the system permission prompt."
     },
@@ -20573,5 +20579,26 @@
     "firmwareBatteryNeedsCharger": "Put Omi on its charger to update. Its battery reading may be out of date.",
     "@firmwareBatteryNeedsCharger": {
         "description": "Firmware update blocked: the pendant's low battery reading is not believable (stuck or unconfirmed), so the app asks the user to charge it instead of quoting the number."
+    },
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "@pairingDeviceStillConnecting": {
+        "description": "Subtitle on a device row in the 'Your devices' list when connecting to that pendant has taken more than 20 seconds. Short; shown under the device name."
+    },
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "@pairingDeviceTapToRetry": {
+        "description": "Second part of a device row's subtitle after 'Couldn't connect', joined with ' · '. Tapping the row retries the connection."
+    },
+    "pairingStopConnecting": "Stop connecting",
+    "@pairingStopConnecting": {
+        "description": "Button shown while a slow connection to a device from the 'Your devices' list is running; stops the attempt and returns to the list."
+    },
+    "pairingNotNearbyCount": "Not nearby ({count})",
+    "@pairingNotNearbyCount": {
+        "description": "Row in the 'Your devices' list that expands to show the set-up devices that are not near the phone. {count} is how many there are.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
     }
 }

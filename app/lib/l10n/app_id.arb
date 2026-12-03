@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Bagikan laporan keandalan perekaman",
+    "chunkTimelineSharingDescription": "Sekitar setiap 12 jam, bagikan waktu perekaman yang tepat untuk tiap segmen, status unggahan dan konfirmasi, serta kondisi perangkat kepada dukungan Omi. Laporan dikaitkan dengan akun Anda dan disimpan selama 30 hari, tanpa audio atau teks percakapan. Membuka layar ini juga mengirim laporan, paling sering sekali per menit.",
     "@@locale": "id",
     "sessionExpiredSignInAgain": "Sesi berakhir — masuk lagi.",
     "appTitle": "Omi",
@@ -2981,7 +2983,8 @@
     "syncProcessingBackgroundHint": "Ini berlanjut di latar belakang — Anda dapat meninggalkan layar ini.",
     "syncCardRateLimited": "Batas penggunaan wajar tercapai — sinkronisasi akan dilanjutkan secara otomatis",
     "syncCardThrottlePaused": "Sinkronisasi dijeda sebentar — akan dilanjutkan secara otomatis",
-    "syncCardBackendBusy": "Server Omi sedang sibuk — rekamanmu akan disinkronkan setelah kapasitas tersedia kembali",
+    "syncCardBackendBusy": "Unggahan dijeda untuk sementara",
+    "syncCardPausedOnPhone": "Audio Anda tersimpan di ponsel ini.",
     "unableToDetermineFirmwareVersion": "Tidak dapat menentukan versi firmware saat ini",
     "applyCodeToCurrentPlan": "Terapkan ke Paket Saat Ini",
     "subscriptionCodeResult": "{result, select, applied{Kode diterapkan ke paket Anda saat ini.} refused{Kode ini tidak dapat diterapkan. Periksa kode dan paket yang diperlukan.} conflict{Kode sudah digunakan atau paket Anda sudah mendapat diskon.} rateLimited{Terlalu banyak percobaan. Tunggu dan coba lagi nanti.} other{Kode tidak dapat diterapkan. Silakan coba lagi.}}",
@@ -5026,5 +5029,9 @@
     "onDeviceModelSwitchTitle": "Ganti model suara?",
     "onDeviceModelSwitchMessage": "Model saat ini akan dihapus dari ponsel ini, lalu {model} ({size}) akan diunduh.",
     "onDeviceModelSwitch": "Ganti",
-    "firmwareBatteryNeedsCharger": "Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru."
+    "firmwareBatteryNeedsCharger": "Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru.",
+    "pairingDeviceStillConnecting": "Masih menghubungkan · jaga agar tetap di dekat ponsel Anda",
+    "pairingDeviceTapToRetry": "Ketuk untuk mencoba lagi",
+    "pairingStopConnecting": "Hentikan penghubungan",
+    "pairingNotNearbyCount": "Tidak di dekat ({count})"
 }
