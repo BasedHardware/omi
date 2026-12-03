@@ -270,6 +270,34 @@ async def test_shadow_bump_landing_between_epoch_and_row_reads_is_signalled_not_
     assert _sample('omi_listen_epoch_shadow_total', outcome='signalled', field='status') == signalled + 1
 
 
+async def test_on_counts_a_change_only_the_fallback_caught(mode):
+    mode('on')
+    caught = _sample('omi_listen_epoch_shadow_total', outcome='fallback_only', field='status')
+    host = _Host(
+        lambda now: _row(now, status='processing' if now >= T0 + timedelta(seconds=10) else 'in_progress'),
+        _steady(),  # the finalizer's bumps were lost
+        iterations=8,
+    )
+    controller = _Controller(host)
+    await controller.lifecycle_loop()
+    # bind at 5 s; the 30 s backstop reads at 35 s and rolls over.
+    assert host.reads == [FirestoreReadSite.LISTEN_LIFECYCLE_EPOCH_REREAD, FirestoreReadSite.LISTEN_LIFECYCLE_FALLBACK]
+    assert controller.created == 1
+    assert _sample('omi_listen_epoch_shadow_total', outcome='fallback_only', field='status') == caught + 1
+
+
+async def test_on_counts_a_signalled_change(mode):
+    mode('on')
+    signalled = _sample('omi_listen_epoch_shadow_total', outcome='signalled', field='status')
+    host = _Host(
+        lambda now: _row(now, status='processing' if now >= T0 + timedelta(seconds=10) else 'in_progress'),
+        lambda i: EpochObservation(value='n:0' if i < 2 else 'n:1'),
+        iterations=4,
+    )
+    await _Controller(host).lifecycle_loop()
+    assert _sample('omi_listen_epoch_shadow_total', outcome='signalled', field='status') == signalled + 1
+
+
 def test_cached_row_keeps_photo_presence_only():
     from routers.listen import lifecycle_epoch
 

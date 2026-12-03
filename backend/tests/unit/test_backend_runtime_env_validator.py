@@ -651,7 +651,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
         r'\n        {"name": "BPP_FENCE_PRECONDITION_EXEMPT", "value": "true"},'
-        r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "shadow"},'
+        r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'
         r'\n        {"name": "CONVERSATION_TERMINAL_FAMILY_MODE", "value": "on"},',
         payload,
         flags=re.DOTALL,

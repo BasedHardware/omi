@@ -10,10 +10,11 @@ conversation row changed elsewhere:
   missing/reset key, a Redis error, a pending writer, a degraded pod or every
   ``FALLBACK_SECONDS``; it confirms with a fresh read before any action.
 
-Unset and unknown values mean ``off`` (an unknown value is logged once). The
-deploy declares ``shadow`` in ``backend/deploy/runtime_env`` and the
-backend-listen charts. Read at the call boundary, so a config roll needs no
-code change.
+Unset and unknown values mean ``off`` (an unknown value is logged once), so a
+typo or a service that never declared the switch keeps the plain poll and its
+writers do not bump. The deploy declares ``on`` in ``backend/deploy/runtime_env``
+and the backend-listen and pusher charts; ``shadow`` or ``off`` is the kill
+switch. Read at the call boundary, so a config roll needs no code change.
 """
 
 from __future__ import annotations

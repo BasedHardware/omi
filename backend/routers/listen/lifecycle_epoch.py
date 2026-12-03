@@ -176,6 +176,22 @@ def shadow_step(
     return bound(conversation_id, observation, now, fresh_row, keep_row=False)
 
 
+def served_change(state: EpochState | None, conversation_id: str, reason: str, row: Any) -> None:
+    """``on``: count row changes a full read found, by what made it read.
+
+    ``signalled`` came from a writer's bump. Any other outcome is a change no bump announced, caught by
+    a Redis fault, the fallback (``fallback_only``) or a confirm (``missed``): the production check for
+    writers the inventory cannot see.
+    """
+    if state is None or state.conversation_id != conversation_id:
+        return
+    outcome = 'missed' if reason == 'confirm' else _OUTCOME.get(reason)
+    if outcome is None:
+        return
+    for name in changed_fields(state.fingerprint, fingerprint(row)):
+        record_shadow(outcome, name)
+
+
 def shadow_needs_late_observation(
     state: EpochState | None, conversation_id: str, observation: EpochObservation, now: datetime, fresh_row: Any
 ) -> bool:

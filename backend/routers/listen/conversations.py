@@ -1539,6 +1539,7 @@ class LiveConversationController:
         record_epoch_reread(epoch_config.ON, reason or 'bind')
         row = await self._read_lifecycle_row(conversation_id, _EPOCH_READ_SITES.get(reason or 'bind', _EPOCH_REREAD))
         plan = await self._lifecycle_plan(conversation_id, row, renewed=renewed)
+        lifecycle_epoch.served_change(self._epoch, conversation_id, reason or 'bind', plan.row)
         self._epoch = lifecycle_epoch.bound(conversation_id, observation, now, plan.row)
         return await self._lifecycle_act(conversation_id, plan)
 

@@ -40,7 +40,7 @@ LISTEN_EPOCH_REREAD_TOTAL = Counter(
 )
 LISTEN_EPOCH_SHADOW_TOTAL = Counter(
     'omi_listen_epoch_shadow_total',
-    'Shadow comparison of the epoch decision against the authoritative 5 s poll',
+    'shadow: the epoch decision against the authoritative 5 s poll; on: row changes a full read found, by trigger',
     ['outcome', 'field'],
 )
 LISTEN_EPOCH_DETECT_DELAY_SECONDS = Histogram(

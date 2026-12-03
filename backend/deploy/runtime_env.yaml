@@ -27,7 +27,7 @@ environments:
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
-          LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -487,7 +487,7 @@ environments:
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
-          LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1001,7 +1001,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1414,7 +1414,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1816,7 +1816,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2208,7 +2208,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2849,7 +2849,7 @@ environments:
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
-          LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -3433,7 +3433,7 @@ environments:
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
-          LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -4006,7 +4006,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4646,7 +4646,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5269,7 +5269,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5874,7 +5874,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6426,7 +6426,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            LISTEN_LIFECYCLE_EPOCH: {value: shadow, category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill

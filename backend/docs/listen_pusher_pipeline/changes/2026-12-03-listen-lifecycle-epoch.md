@@ -49,5 +49,9 @@ and on any bump entry whose owner does not call the helper.
 
 ## Rollout
 
-Declared `shadow` on backend, backend-sync, backend-sync-backfill, backend-integration, backend-listen and
-pusher. `on` for backend-listen after the SCA-6366 go criteria. Rollback: `off`.
+Declared `on` on backend, backend-sync, backend-sync-backfill, backend-integration, backend-listen and
+pusher (on at merge behind the kill switch, Firestore owner 2026-12-03). Unset or unknown stays `off`.
+In `on`, `omi_listen_epoch_shadow_total{outcome,field}` counts each row change a full read found by its
+trigger: `signalled` from a bump; `fallback_only`, `redis_error`, `key_missing`, `nonce_reset`, `degraded`
+or `missed` (a confirm) when no bump announced it. Kill switch: `shadow` (restores the authoritative 5 s
+poll and the shadow comparison) or `off`.

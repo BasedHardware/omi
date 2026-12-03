@@ -170,7 +170,7 @@ env:
   - name: BPP_FENCE_PRECONDITION_EXEMPT
     value: "true"
   - name: LISTEN_LIFECYCLE_EPOCH
-    value: "shadow"
+    value: "on"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
     value: "true"
   - name: HOME_TRANSCRIPTION_DEADLINE_SECONDS
