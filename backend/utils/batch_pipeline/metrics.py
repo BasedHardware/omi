@@ -3,6 +3,7 @@
 import logging
 import math
 import threading
+from functools import partial
 import time
 from enum import Enum
 
@@ -194,6 +195,7 @@ class QueueMetrics:
         capacity_sampling: bool = False,
         min_refresh_seconds: float = 0.0,
         oldest_leader=None,
+        worker_sampler_leader: LeaderLease | None = None,
         live_ready_leader=None,
         timeliness_leader=None,
         oldest_min_refresh_seconds: float = 0.0,
@@ -208,6 +210,7 @@ class QueueMetrics:
         self._timeliness_expires = 0.0
         self.scope = (worker_release, namespace)
         self.oldest_leader = oldest_leader
+        self.worker_sampler_leader = worker_sampler_leader
         self.live_ready_leader = live_ready_leader
         self.oldest_min_refresh_seconds = oldest_min_refresh_seconds
         self._oldest_due = 0.0
@@ -360,8 +363,11 @@ class QueueMetrics:
             registry=registry,
         )
         self._timeliness_due = 0.0
-        self.record_pending = PhaseMetrics('omi_batch_record_pending', ['state'], registry=registry)
-        self.nojob = PhaseMetrics('omi_record_seal_nojob', ['kind'], registry=registry)
+        phase_gauge = partial(_FreshQueueGauge, fresh=self._worker_sample_visible)
+        self.record_pending = PhaseMetrics(
+            'omi_batch_record_pending', ['state'], registry=registry, gauge_factory=phase_gauge
+        )
+        self.nojob = PhaseMetrics('omi_record_seal_nojob', ['kind'], registry=registry, gauge_factory=phase_gauge)
         self.oldest_age = _FreshQueueGauge(
             'omi_batch_pipeline_oldest_age_seconds',
             'Oldest admitted uncommitted item age',
@@ -581,9 +587,15 @@ class QueueMetrics:
                     self._refresh_due = previous
             raise
 
+    def _worker_sample_visible(self) -> bool:
+        leader = self.worker_sampler_leader
+        return leader is None or not lever_enabled('batch_metrics_oldest_leader') or leader.is_current_holder()
+
     def _sample_fresh(self, observed: float | None) -> bool:
         return not lever_enabled('batch_metrics_oldest_leader') or (
-            observed is not None and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
+            self._worker_sample_visible()
+            and observed is not None
+            and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
         )
 
     def _forget_queue_sample(self) -> None:
@@ -609,22 +621,33 @@ class QueueMetrics:
 
     def _refresh(self, store: Store, now: float) -> None:
         elected = lever_enabled('batch_metrics_oldest_leader')
-        # The old serving reservation still bounds all its other samplers.
-        # This independent reservation affects only fleet queue queries.
+        worker_owner = True
+        worker_leader = self.worker_sampler_leader
         with self._oldest_lock:
-            if not elected or now >= self._oldest_due:
+            if elected and worker_leader is not None:
+                # Renew even between queue samples. Expired holders stop
+                # exporting fleet gauges at scrape time, even if stalled.
+                was_owner = worker_leader.is_current_holder()
+                worker_owner = worker_leader.acquire() and worker_leader.is_current_holder()
+                if self._oldest_due and (not was_owner or not worker_owner):
+                    self._forget_queue_sample()
+                    self.record_pending.reset()
+                    self.nojob.reset()
+                    self._oldest_due = 0.0
+            if worker_owner and (not elected or now >= self._oldest_due):
                 if elected and self.oldest_leader is not None and not self.oldest_leader.acquire():
                     self._forget_queue_sample()
                 else:
                     self._refresh_queue(store, now)
                 self._oldest_due = now + self.oldest_min_refresh_seconds
-        # Timeliness elects its own fleet role on serving and worker planes;
-        # lifecycle and projection keep their existing per-instance schedules.
+        # Timeliness has its own role shared with serving. Projection sampling
+        # also keeps its existing schedule.
         if isinstance(store, FirestoreStore):
-            from database.lifecycle_metrics_queries import record_pending, nojob
+            if worker_owner:
+                from database.lifecycle_metrics_queries import record_pending, nojob
 
-            self.record_pending.refresh(now, lambda: record_pending(store.client, store.namespace, now))
-            self.nojob.refresh(now, lambda: nojob(store.client, store.namespace))
+                self.record_pending.refresh(now, lambda: record_pending(store.client, store.namespace, now))
+                self.nojob.refresh(now, lambda: nojob(store.client, store.namespace))
             self.refresh_timeliness(store, now)
             self.refresh_projection(store, now)
         self.sampler_observed_at.labels(*self.scope).set(now)
@@ -673,13 +696,20 @@ class QueueMetrics:
 
     def _live_ready_fresh(self) -> bool:
         observed = self._live_ready_observed
-        return observed is not None and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
+        return (
+            self._worker_sample_visible()
+            and observed is not None
+            and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
+        )
 
     def _refresh_live_ready(self, store: Store, now: float) -> None:
         primary = getattr(store, 'primary', store)
         if not self.capacity_sampling or not isinstance(primary, FirestoreStore):
             return
-        if self.live_ready_leader is None or not self.live_ready_leader.is_current_holder():
+        leader = self.live_ready_leader
+        if self.worker_sampler_leader is not None and lever_enabled('batch_metrics_oldest_leader'):
+            leader = self.worker_sampler_leader
+        if leader is None or not leader.is_current_holder():
             self._live_ready_observed = None
             return
         try:
@@ -737,7 +767,11 @@ class QueueMetrics:
     def _provider_fresh(self) -> bool:
         # Two missed ticks expire the sample; a follower that lost the lease stops exporting it.
         observed = self._provider_observed
-        return observed is not None and time.monotonic() - observed < 2 * VENDOR_HELD_REFRESH_SECONDS + 60
+        return (
+            self._worker_sample_visible()
+            and observed is not None
+            and time.monotonic() - observed < 2 * VENDOR_HELD_REFRESH_SECONDS + 60
+        )
 
     def _timeliness_sample_visible(self) -> bool:
         # A stalled replica must not combine its old breach with another

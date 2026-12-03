@@ -451,6 +451,8 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
     asyncio.run(runtime.run_process(object(), object(), registry, state))
     assert not state.ready and captured['batch_size'] == 4
     assert captured['flights'] == 2
+    assert captured['metrics'].worker_sampler_leader.role == runtime.WORKER_QUEUE_METRICS
+    assert captured['metrics'].live_ready_leader is captured['leader']
     # Profiling defaults off outside the dev stage: no histogram is registered.
     assert 'omi_batch_pipeline_stage_seconds' not in [metric.name for metric in registry.collect()]
 

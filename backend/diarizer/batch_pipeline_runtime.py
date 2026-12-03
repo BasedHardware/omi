@@ -65,7 +65,7 @@ from utils.batch_pipeline.gpu_skip_metrics import register_on as register_gpu_sk
 from utils.batch_pipeline.worker_metrics import COLLECTORS as WORKER_IO_COLLECTORS, commit_wake as commit_wake_count
 from utils.batch_pipeline.errors import FatalGpuError
 from utils.batch_pipeline.merge_wait import COLLECTORS as MERGE_WAIT_COLLECTORS
-from utils.batch_pipeline.leader import PUMP_RECOVERY, LeaderLease
+from utils.batch_pipeline.leader import PUMP_RECOVERY, WORKER_QUEUE_METRICS, LeaderLease
 from utils.batch_pipeline.pump import Pump
 from utils.batch_pipeline.result_protocol import REFUSED as RESULT_PROTOCOL_REFUSED
 from utils.batch_pipeline.scheduler import Scheduler
@@ -318,10 +318,10 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
             capacity_sampling=True,
             live_ready_leader=pump_leader,
-            # The sampler heartbeat gates per-pod GPU busy-time in the adapter;
-            # electing only one pod would hide healthy workers. Bound these
-            # fleet queries independently; lever 0 restores the 15s sampler.
-            oldest_min_refresh_seconds=60,
+            worker_sampler_leader=LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=30),
+            # Keep queue freshness inside the adapter's 60s window. Lease
+            # checks and the per-pod heartbeat still run every 15s.
+            oldest_min_refresh_seconds=3 * METRICS_SAMPLE_SECONDS,
         )
         pump = Pump(
             Scheduler(store, metrics=metrics),
@@ -343,8 +343,8 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.
             on_committed=commit_wake_sender_from_env(count=commit_wake_count),
         )
-        # Sibling processes share the pod's queue view: one sampler per pod
-        # keeps Firestore reads and the HPA's per-pod series as with one process.
+        # One child per pod publishes the local heartbeat and contends for the
+        # fleet sampler. The pod supervisor restarts the pod if that child exits.
         await supervise(pump, state, stop_event, sample_queue=os.getenv(PROCESS_INDEX_ENV, '0') == '0')
     finally:
         for sig in (signal.SIGTERM, signal.SIGINT):

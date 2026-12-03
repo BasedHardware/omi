@@ -42,6 +42,7 @@ PUMP_RECOVERY = 'pump_recovery'
 SERVING_MAINTENANCE = 'serving_maintenance'
 SERVING_LEGACY_METRICS = 'serving_legacy_metrics'
 QUEUE_METRICS = 'queue_metrics'
+WORKER_QUEUE_METRICS = 'worker_queue_metrics'
 TIMELINESS_METRICS = 'timeliness_metrics'
 PROJECTION_OUTBOX_SCAN = 'projection_outbox_scan'
 STRICT_ROLES = frozenset({UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN})
@@ -53,6 +54,7 @@ ROLES = STRICT_ROLES | {
     SERVING_MAINTENANCE,
     SERVING_LEGACY_METRICS,
     QUEUE_METRICS,
+    WORKER_QUEUE_METRICS,
     TIMELINESS_METRICS,
 }
 LEASE_EVENTS = Counter('omi_batch_leader_lease_total', 'Lease checks by static role and outcome', ['role', 'outcome'])

@@ -47,11 +47,20 @@ METRIC_MODULES = (
 
 def phase_metric_gauge_names(tree):
     """Expand literal instances using only Gauge suffixes in the real factory."""
-    factory = ast.parse(function_source('utils/lifecycle_metrics.py:PhaseMetrics.__init__'))
+    factory = ast.parse(function_source('utils/lifecycle_metrics.py:PhaseMetrics.__init__')).body[0]
+    assert isinstance(factory, ast.FunctionDef)
+    gauge_factories = {'Gauge'} | {
+        parameter.arg
+        for parameter, default in zip(factory.args.kwonlyargs, factory.args.kw_defaults)
+        if isinstance(default, ast.Name) and default.id == 'Gauge'
+    }
     suffixes = set()
     for node in ast.walk(factory):
         if not (
-            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'Gauge' and node.args
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in gauge_factories
+            and node.args
         ):
             continue
         name = node.args[0]
