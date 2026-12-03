@@ -9,7 +9,18 @@ import re
 import subprocess
 import sys
 
-ALLOWLIST = ('FSR_*', 'FIRESTORE_READ_*', '*_PERCENT', '*_TTL_SECONDS', '*_ENABLED')
+ALLOWLIST = (
+    'FSR_*',
+    'FIRESTORE_READ_*',
+    '*_PERCENT',
+    '*_TTL_SECONDS',
+    '*_ENABLED',
+    # Exact rollout switches outside the patterns. A dropped kill switch reads as on
+    # in the cleared replay environment, so replay would diverge from what ships (SCA-3508).
+    'DELETION_MARKER_FOUND_CACHE',
+    'LIVE_PRIVACY_LEASE',
+    'LIVE_PRIVACY_LEASE_TOMBSTONES',
+)
 # A broad rollout prefix must never admit a connection/identity/credential setting.
 PROTECTED = re.compile(
     r'(^|_)(SECRET|SECRETS|TOKEN|PASSWORD|CREDENTIALS?|AUTH|API_KEY|PRIVATE_KEY|PROJECT|PROJECT_ID|'

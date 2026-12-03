@@ -36,6 +36,9 @@ _SUM_GAUGES = frozenset(
         'process_resident_memory_bytes',
         'process_virtual_memory_bytes',
         'process_open_fds',
+        # SCA-3508 (c') drain: per-process series (the pod label carries the pid), so a sum is a union.
+        'bpp_global_epoch_seen',
+        'bpp_cert_inflight',
     }
 )
 
