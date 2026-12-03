@@ -21,6 +21,8 @@ class ReleaseAttributionTest(unittest.TestCase):
                     start = hour + offset * 3600 + 5
                     conv = SimpleNamespace(account="owner", started_at=start, finished_at=start + 7200)
                     collect({}, conv, True, SimpleNamespace(bucket="le_5m"), [])
+                missing_start = SimpleNamespace(account="owner", started_at=hour + 3605, finished_at=hour + 3605)
+                collect({}, missing_start, True, SimpleNamespace(bucket="le_5m"), [])
                 return "owner", {}
 
         _, _, releases = score_with_release(
@@ -28,7 +30,7 @@ class ReleaseAttributionTest(unittest.TestCase):
         )
         self.assertEqual(
             {release: c["combined"] for (_, release), c in releases.items()},
-            {"unknown": 2, "ios/100": 1, "mixed": 1, "ios/101": 1},
+            {"unknown": 3, "ios/100": 1, "mixed": 1, "ios/101": 1},
         )
 
     def test_query_reader_splits_truncated_result_and_keeps_both_builds(self):

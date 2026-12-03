@@ -59,7 +59,8 @@ def score_with_release(item, *, store, collect, hours, timezone):
         collect(counts, conv, row_early, outcome, pieces)
         # Freeze evidence before capture starts, even for delayed uploads spanning an upgrade.
         prior_hour = int(conv.started_at // 3600 - 1) * 3600
-        release = hours.get((conv.account, prior_hour), "unknown")
+        # The shared classifier substitutes finish for a missing start to time the transcript.
+        release = hours.get((conv.account, prior_hour), "unknown") if conv.started_at < conv.finished_at else "unknown"
         day = datetime.fromtimestamp(conv.finished_at, timezone).replace(hour=0, minute=0, second=0, microsecond=0)
         text = outcome.bucket == "le_5m"
         release_counts[int(day.timestamp()), release].update(
