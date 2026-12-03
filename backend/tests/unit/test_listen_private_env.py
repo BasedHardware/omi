@@ -19,6 +19,8 @@ SPEC.loader.exec_module(HELPER)
 
 COHORT = "uid:SentinelCohort0123456789"
 DIGEST = "f" * 64
+CANARY_KEY = "CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256"
+CANARY_DIGEST = "a" * 64
 SECRET_NAME = "prod-omi-backend-listen-private-env"
 
 
@@ -129,11 +131,7 @@ def cluster(monkeypatch):
 
 
 def literal_live():
-    return {
-        "STT_CAP_DISPATCH_COHORT": {"value": COHORT},
-        "MEDIA_NOISE_MODE_SERVE_UID_SHA256S": {"value": DIGEST},
-        "STT_CAP_DISPATCH_ENFORCEMENT": {"value": "true"},
-    }
+    return {key: {"value": value} for key, value in full_secret().items()}
 
 
 def full_secret(**changes):
@@ -141,6 +139,7 @@ def full_secret(**changes):
         "STT_CAP_DISPATCH_ENFORCEMENT": "true",
         "STT_CAP_DISPATCH_COHORT": COHORT,
         "MEDIA_NOISE_MODE_SERVE_UID_SHA256S": DIGEST,
+        CANARY_KEY: CANARY_DIGEST,
     }
     secret.update(changes)
     return secret
@@ -153,7 +152,7 @@ def ref(key):
 def guard(capsys, timeout="5"):
     rc = HELPER.main(["guard", "--values-file", str(PROD_VALUES), "--timeout", timeout])
     out = capsys.readouterr()
-    assert COHORT not in out.out + out.err and DIGEST not in out.out + out.err
+    assert all(value not in out.out + out.err for value in (COHORT, DIGEST, CANARY_DIGEST))
     return rc, out.out, out.err
 
 
@@ -161,7 +160,12 @@ def test_prod_chart_declares_the_private_names():
     values = yaml.safe_load(PROD_VALUES.read_text())
     assert HELPER.declared(values) == (
         SECRET_NAME,
-        ["STT_CAP_DISPATCH_ENFORCEMENT", "STT_CAP_DISPATCH_COHORT", "MEDIA_NOISE_MODE_SERVE_UID_SHA256S"],
+        [
+            "STT_CAP_DISPATCH_ENFORCEMENT",
+            "STT_CAP_DISPATCH_COHORT",
+            "MEDIA_NOISE_MODE_SERVE_UID_SHA256S",
+            CANARY_KEY,
+        ],
     )
 
 
@@ -180,6 +184,26 @@ def test_guard_refuses_a_changed_or_missing_value_before_any_roll(cluster, capsy
     assert "key=STT_CAP_DISPATCH_COHORT effect=changed" in out
     assert "key=MEDIA_NOISE_MODE_SERVE_UID_SHA256S effect=missing-from-secret" in out
     assert "nothing deployed" in err
+
+
+@pytest.mark.parametrize(
+    ("canary_value", "effect", "expected_rc"),
+    [
+        (CANARY_DIGEST, "added", 0),
+        (None, "missing-from-secret", 2),
+    ],
+)
+def test_guard_checks_new_private_canary_before_first_roll(cluster, capsys, canary_value, effect, expected_rc):
+    secret = full_secret()
+    live = {key: ref(key) for key in secret if key != CANARY_KEY}
+    if canary_value is None:
+        del secret[CANARY_KEY]
+    cluster(live=live, secret=secret)
+
+    rc, out, _ = guard(capsys)
+
+    assert rc == expected_rc
+    assert f"key={CANARY_KEY} effect={effect}" in out
 
 
 def test_guard_after_cutover_checks_references_and_presence(cluster, capsys):
@@ -236,7 +260,7 @@ def migrate(capsys, monkeypatch, secret_yaml):
     monkeypatch.setenv("LISTEN_PRIVATE_VALUES_YAML", secret_yaml)
     rc = HELPER.main(["migrate", "--values-file", str(PROD_VALUES), "--project", "synthetic-project"])
     out = capsys.readouterr()
-    assert COHORT not in out.out + out.err and DIGEST not in out.out + out.err
+    assert all(value not in out.out + out.err for value in (COHORT, DIGEST, CANARY_DIGEST))
     import os
 
     assert "LISTEN_PRIVATE_VALUES_YAML" not in os.environ
@@ -248,6 +272,7 @@ def full_overlay(**changes):
         "MEDIA_NOISE_MODE": "off",
         "MEDIA_NOISE_MODE_SERVE_PERCENT": "0",
         "MEDIA_NOISE_MODE_SERVE_UID_SHA256S": DIGEST,
+        CANARY_KEY: CANARY_DIGEST,
         "STT_CAP_DISPATCH_COHORT": COHORT,
         "STT_CAP_DISPATCH_ENFORCEMENT": "true",
         "STT_CAP_DISPATCH_LANES": "live",
@@ -260,11 +285,7 @@ def test_migrate_writes_only_the_declared_private_names(cluster, capsys, monkeyp
     fake = cluster(live=literal_live(), secret=None)
     rc, out, _ = migrate(capsys, monkeypatch, full_overlay())
     assert rc == 0, out
-    assert fake.written == {
-        "STT_CAP_DISPATCH_ENFORCEMENT": "true",
-        "STT_CAP_DISPATCH_COHORT": COHORT,
-        "MEDIA_NOISE_MODE_SERVE_UID_SHA256S": DIGEST,
-    }
+    assert fake.written == full_secret()
     assert "new Secret Manager version added" in out
     for key in (
         "MEDIA_NOISE_MODE",
