@@ -310,6 +310,26 @@ def test_privacy_and_wal_counts_cross_the_old_10001_ceiling(monkeypatch):
     count.limit.assert_called_once_with(1)  # Only the oldest-row lookup limits results.
 
 
+def test_privacy_pending_observation_advances_only_on_success(monkeypatch):
+    from unittest.mock import Mock
+    from database import privacy_check_metrics as privacy
+
+    collection = Mock()
+    query = collection.order_by.return_value.count.return_value
+    query.get.side_effect = [
+        [[SimpleNamespace(value=9)]],
+        TimeoutError(),
+        [[SimpleNamespace(value=None)]],
+        [[SimpleNamespace(value=0)]],
+    ]
+    monkeypatch.setattr(privacy, 'time', SimpleNamespace(time=iter((101, 104)).__next__))
+    phase = 'artifact_proof'
+    for depth, observed in ((9, 101), (9, 101), (9, 101), (0, 104)):
+        privacy.observe_post_window_pending(collection, 'due_at', phase)
+        assert privacy.POST_WINDOW_PENDING.labels(phase)._value.get() == depth
+        assert privacy.POST_WINDOW_PENDING_OBSERVED_AT.labels(phase)._value.get() == observed
+
+
 # --- audit coverage ---------------------------------------------------------
 
 

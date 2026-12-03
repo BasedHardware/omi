@@ -86,12 +86,21 @@ POST_WINDOW_PENDING = Gauge(
     'Exact count of durable delayed erasure work by phase',
     ['phase'],
 )
+POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds',
+    'Unix time of the last successful delayed erasure count by phase',
+    ['phase'],
+)
 
 
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
     try:
         result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)
-        POST_WINDOW_PENDING.labels(phase).set(result[0][0].value)
+        count = result[0][0].value
+        if type(count) is not int or count < 0:
+            raise ValueError('invalid delayed erasure count')
+        POST_WINDOW_PENDING.labels(phase).set(count)
+        POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())
     except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
         logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)
 

@@ -399,8 +399,6 @@ class FirestoreStore:
             result = self._run_committed(client, commit, last_view)
         else:
             result = self._run_committed(client, commit, last_view, before_attempt=before_attempt)
-        if last_view:
-            batch_pipeline_queue_flow.observe_commit(last_view[0])
         for hit in last_view[0].tokenless_hits if last_view else ():
             write_audit.submit(client, hit)
         for key, priority in sorted(last_view[0].hinted_activations) if last_view else ():
@@ -419,7 +417,10 @@ class FirestoreStore:
 
         def _observed_commit(transaction):
             with observe_transaction_attempt():
-                return commit(transaction)
+                result = commit(transaction)
+            if last_view:
+                batch_pipeline_queue_flow.observe_commit(last_view[0])
+            return result
 
         if not contention_retry_enabled():
             return _observed_commit(transaction_with_safe_rollback(prepare_transaction(client, before_attempt)))

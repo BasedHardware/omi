@@ -230,7 +230,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreTransaction.service_frontier': '56b1e013fd6925c981be2186d76458211b724187b771ddc5ebb0eaa47820c44b',
     'database.batch_pipeline_store.reseed_hinted_activation': 'b962f088769367e4902876ef9dd91de299238b945f13610829e5f1f1acd8d449',
     # SCA-3508: the sampled post-commit audit uses bounded point reads; the frontier query is unchanged.
-    'database.batch_pipeline_store.FirestoreStore.run': '35649a23fb669ee9daeeb561ca1c3021f23e33aba222ee5db465011874bae2ae',
+    'database.batch_pipeline_store.FirestoreStore.run': 'd484f03ba80272761744eed17c240e6d9bfaf8681a125a162a6eb21593826f5e',
     'database.batch_pipeline_store.FirestoreStore.control_candidates': 'c1ce9e8170a7fde0e6a82c44a2db0c0c18909cba723e9cefd402cfe1f7993df9',
     'database.batch_pipeline_store.FirestoreStore.control_candidate': 'd82ee8b1c03be61b104e25304d6a0a732a9b59453fd302f4e7794a75622d65ad',
     'database.batch_pipeline_store.FirestoreStore.oldest_retry': '8d77904364b37100b5816f0252831ef6cf8807930dba8671cdc56bf603340315',

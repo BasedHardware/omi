@@ -12,6 +12,8 @@ WINDOW_ROWS = 'omi_queue_window_rows'
 SIGNAL = 'omi_queue_input_observed'
 DEPTH = 'omi_queue_runnable_depth'
 MIN_VISITS = 20
+PRIVACY_LABELS = f'{{{PROJECT},phase=~"artifact_proof|artifact_execution"}}'
+PRIVACY_CLOCK = 'omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds' + PRIVACY_LABELS
 LOG_RESOURCES = ('cloud_run_revision', 'cloud_run_job', 'k8s_container')
 # These producers use blind upserts or a time-based due boundary. Only compare
 # equivalent stock snapshots when a change in depth is evidence of admission.
@@ -107,6 +109,7 @@ def recording_rules():
         f'count_over_time(omi_queue_rows_total{{{PROJECT},namespace=~"prod-.*",event="in"}}[10m])',
         *_logs('count_over_time', '10m', ',event="in"'),
         DEPTH,
+        _sample('privacy_late_erasure', f'max({PRIVACY_CLOCK} > time()-1800)'),
         _sample('finalization_dead_letters', f'max({fresh_final})'),
         _sample('summary_debt', f'max(omi_summary_debt_sample_timestamp_seconds{{{PROJECT}}} > time()-1800)'),
         _sample(
@@ -168,7 +171,9 @@ def flow_alerts():
                 arrivals = f'({depth} - {depth} offset {hours}h > 0)'
                 expr += f' or ({arrivals} unless on(queue) (sum by(queue) ({_rows("done", hours, observed)}) > 0))'
             if 'privacy_late_erasure' in names:
-                pending = f'omi_batch_pipeline_privacy_post_window_pending{{{PROJECT},phase=~"artifact_proof|artifact_execution"}}'
+                counts = 'omi_batch_pipeline_privacy_post_window_pending' + PRIVACY_LABELS
+                latest = f'({PRIVACY_CLOCK} == on(phase) group_left max by(phase) ({PRIVACY_CLOCK}))'
+                pending = f'{counts} and {latest} and ({PRIVACY_CLOCK} > time()-1800)'
                 expr += f' or ({_sample("privacy_late_erasure", f"max({pending}) > 0")} unless on(queue) (sum by(queue) ({_rows("done", hours, "privacy_late_erasure")}) > 0))'
             if 'batch_backlog_release' in names:
                 refused = f'omi_batch_pipeline_backlog_refused_total{{{PROJECT},reason=~"missing|closed|stale"}}'
