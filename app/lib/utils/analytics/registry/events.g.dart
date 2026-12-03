@@ -3907,7 +3907,8 @@ enum BatteryReadingHiddenReason {
   chargingLow("charging_low"),
   firstPairing("first_pairing"),
   longCharge("long_charge"),
-  flat("flat");
+  flat("flat"),
+  unconfirmed("unconfirmed");
   const BatteryReadingHiddenReason(this.wireName);
   final String wireName;
 }

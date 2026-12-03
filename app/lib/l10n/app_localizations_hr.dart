@@ -16593,4 +16593,8 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Promijeni';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Za ažuriranje postavite Omi na punjač. Očitanje baterije može biti zastarjelo.';
 }

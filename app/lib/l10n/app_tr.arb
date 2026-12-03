@@ -5020,5 +5020,6 @@
     "onDeviceModelLowMemory": "Bu telefonda 6 GB'tan az bellek var, bu nedenle büyük modeller yerine Whisper base kullanılıyor.",
     "onDeviceModelSwitchTitle": "Konuşma modeli değiştirilsin mi?",
     "onDeviceModelSwitchMessage": "Mevcut model bu telefondan silinecek ve {model} ({size}) indirilecek.",
-    "onDeviceModelSwitch": "Değiştir"
+    "onDeviceModelSwitch": "Değiştir",
+    "firmwareBatteryNeedsCharger": "Güncellemek için Omi'yi şarj cihazına takın. Pil göstergesi güncel olmayabilir."
 }

@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Deze telefoon heeft minder dan 6 GB geheugen en gebruikt daarom Whisper base in plaats van de grotere modellen.",
     "onDeviceModelSwitchTitle": "Spraakmodel wijzigen?",
     "onDeviceModelSwitchMessage": "Het huidige model wordt van deze telefoon verwijderd en {model} ({size}) wordt gedownload.",
-    "onDeviceModelSwitch": "Wijzigen"
+    "onDeviceModelSwitch": "Wijzigen",
+    "firmwareBatteryNeedsCharger": "Zet Omi op de oplader om bij te werken. De batterijstatus is mogelijk verouderd."
 }

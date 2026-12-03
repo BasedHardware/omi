@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "โทรศัพท์เครื่องนี้มีหน่วยความจำน้อยกว่า 6 GB จึงใช้ Whisper base แทนโมเดลขนาดใหญ่",
     "onDeviceModelSwitchTitle": "เปลี่ยนโมเดลเสียงพูดไหม",
     "onDeviceModelSwitchMessage": "โมเดลปัจจุบันจะถูกลบออกจากโทรศัพท์เครื่องนี้ แล้วดาวน์โหลด {model} ({size})",
-    "onDeviceModelSwitch": "เปลี่ยน"
+    "onDeviceModelSwitch": "เปลี่ยน",
+    "firmwareBatteryNeedsCharger": "วาง Omi บนที่ชาร์จเพื่ออัปเดต ค่าแบตเตอรี่อาจไม่เป็นปัจจุบัน"
 }

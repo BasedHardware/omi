@@ -16641,4 +16641,8 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Canvia';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada.';
 }

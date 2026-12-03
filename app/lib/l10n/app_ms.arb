@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Telefon ini mempunyai memori kurang daripada 6 GB, jadi Whisper base digunakan sebagai ganti model yang lebih besar.",
     "onDeviceModelSwitchTitle": "Tukar model pertuturan?",
     "onDeviceModelSwitchMessage": "Model semasa akan dipadamkan daripada telefon ini dan {model} ({size}) akan dimuat turun.",
-    "onDeviceModelSwitch": "Tukar"
+    "onDeviceModelSwitch": "Tukar",
+    "firmwareBatteryNeedsCharger": "Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini."
 }

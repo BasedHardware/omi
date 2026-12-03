@@ -16685,4 +16685,8 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Wechseln';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Legen Sie Omi zum Aktualisieren auf das Ladegerät. Der Batteriewert ist möglicherweise veraltet.';
 }
