@@ -120,11 +120,12 @@ Native batch directory and WAL documents directory must match. A mismatch (for e
 absolute path after an iOS update moves the app container) emits `Native Custody Observed /
 directory_mismatch`, repoints `batchAudioDir` at the documents directory, and scans there.
 
-Chunked on-device transcript exports freeze their prepared segments, language, duration and optional
-projection in the same owner-scoped WAL index before sending the first chunk. A restart reuses
-that immutable input instead of running speech recognition again and changing an accepted chunk.
-The outbox remains on failure and clears only with the durable conversation result. Flag:
-`clients_from_segments_chunks`; guard: `unit/on_device_runner_test.dart` restart test.
+On-device transcript exports send one from-segments request of at most 500 segments; a longer
+transcript keeps its audio and is not uploaded. The chunked continuation export (flag
+`clients_from_segments_chunks`, never served) is retired. A WAL that still carries its prepared
+snapshot (`on_device_prepared_upload`) is rejected once with `continuation_disabled`: the snapshot is
+dropped, the audio file stays, and no speech model or upload runs. Guard:
+`unit/on_device_runner_test.dart` prepared-snapshot test.
 
 ## Synced retention policy (new installs)
 
@@ -426,7 +427,7 @@ clocks older than 67 days (`orphanReclaimAgeSeconds`), under David’s explicit 
 The ledger's explicit foreground resume/15-minute recovery pass runs only after
 startup admission finishes; headless workers skip it. While live audio is arriving
 (a frame in the last minute) the pass runs at most every two hours instead, because
-its census walks every Documents file on the UI isolate (`orphanRecoveryDue`); it
+its census visits every Documents file (`orphanRecoveryDue`); it
 still runs, and the delay only defers adoption, never audio retention. The shared read-only
 inventory census runs outside the capture queue and includes active, retired,
 foreign, main, backup, temporary and quarantined rows, batch journals, native

@@ -16674,4 +16674,8 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Αλλαγή';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Τοποθετήστε το Omi στον φορτιστή του για να ενημερωθεί. Η ένδειξη μπαταρίας μπορεί να μην είναι ενημερωμένη.';
 }

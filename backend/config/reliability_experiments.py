@@ -43,7 +43,6 @@ MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
-ONE_CAPTURE_TRANSPORT_FLAG_KEY = 'one_capture_transport'
 STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
@@ -55,6 +54,7 @@ PARALLEL_SPEAKER_EVIDENCE_FLAG_KEY = 'parallel_speaker_evidence'
 SUMMARY_AS_WRITTEN_FLAG_KEY = 'summary_as_written'
 BUSY_TASK_RETRY_ANSWER_FLAG_KEY = 'busy_task_retry_answer'
 END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
+PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -226,21 +226,6 @@ EXPERIMENTS = {
         'and only there, so the notes (title, summary, proposed action items) can reflect them. Off, the message is ignored, live_tail is dropped unread, nothing is stored and the '
         'summary and the rewrite rule are the baseline.'
     ),
-    ONE_CAPTURE_TRANSPORT_FLAG_KEY: (
-        'One transport per listen session. (1) The phone-file grant (mobile_standard_batch with the on-phone '
-        'preview) is given only to a session the server itself transcribes in batch (server_batch_only). A '
-        'session it recognises live (a language batch does not take, a profile mismatch, a capture it does not '
-        'own) is refused with outcome live_session, keeps its ordinary provider stream from the first frame and '
-        'gets no preview grant on renewal, so its audio does not also arrive as phone files through that grant. '
-        'The Standard cohort grant also requires a batch session at start and on renewal. '
-        '(2) mobile_batch_admission '
-        'carries server_batch_only, true or false, on every renewal, so a phone can keep pendant audio off a '
-        'batch-only socket and resume at once if the session turns live (the app half of this experiment). Off, '
-        'the grant ignores how the session is transcribed and the renewal carries no session mode. The app half '
-        'does nothing unless end_open_conversation is also on for the account: a batch session then has no '
-        'socket audio, so the baseline End, which finalizes the socket\'s recording row, would close nothing and '
-        'leave the conversation open until the silence rule. This half reads its own rule alone.'
-    ),
     STAGE_QUEUES_FLAG_KEY: (
         'A rollout switch, not a behaviour change: it only chooses where the next stage of an account\'s '
         'conversation work runs (utils/conversations/v3/handoff.py is its one reader). On, the grouping task '
@@ -367,6 +352,19 @@ EXPERIMENTS = {
         'in any minute. A Redis fault means nobody is waiting for the background pass, and a wait without the key '
         'for the End. The lock itself, what a pass writes and the busy answer after a wait that ran out are '
         'unchanged. Off, the End\'s task answers busy at once and no pass reads the key.'
+    ),
+    PENDING_AUDIO_CARD_FLAG_KEY: (
+        'The first default Home page of the phone app (GET /v1/conversations, X-App-Platform ios or android) '
+        'carries one unstored row, status processing and tile_state transcribing, while the owner has audio '
+        'on the server that is not transcribed yet: batch units without a result, captured in the last 2 hours, '
+        'at least 60 s of audio in one stretch whose oldest unit has waited at least 60 s and whose last '
+        'unit ended at least 120 s ago, not held by the allowance. The row is left out when one of the '
+        'owner\'s conversations, listed or hidden, covers that time, or an open one\'s last speech is within '
+        '5 minutes of it. GET /v1/conversations/{id} answers the same row for its id (one id per owner) from '
+        'the same decision, so the app keeps it until the list would drop it. One indexed read of the '
+        'owner\'s pending units per such page or read by id, and one bounded read of the owner\'s recent '
+        'conversations only when a stretch qualifies. Nothing is stored. Off, nothing is read and Home shows '
+        'nothing for that audio until its transcript lands.'
     ),
 }
 

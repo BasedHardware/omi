@@ -261,6 +261,21 @@ class PreservationTests(unittest.TestCase):
                     self.deploy()
                 self.assertEqual(self.cluster.writes, 0)
 
+    def test_paused_deployment_refuses_inventory_and_deploy_before_any_write(self):
+        # 2026-12-02: a canary left the worker paused; the image patch was admitted, nothing rolled and the
+        # rollout wait timed out twice. The baseline is captured while paused, so only this gate can refuse.
+        self.cluster = Cluster()
+        self.cluster.target["spec"]["paused"] = True
+        with self.assertRaisesRegex(ValueError, "worker Deployment is paused"):
+            worker.snapshot(self.cluster)
+        with self.assertRaisesRegex(ValueError, "worker Deployment is paused"):
+            self.deploy()
+        self.assertEqual(self.cluster.writes, 0)
+        self.cluster.target["spec"]["paused"] = False
+        self.baseline = worker.snapshot(self.cluster)[1]
+        self.deploy()
+        self.assertEqual(self.cluster.writes, 1)
+
     def test_no_surge_rolling_update_is_admitted_and_preserved(self):
         # SCA-3274: the worker rolls in place with maxSurge 0 so no GPU node empties mid-roll.
         for rolling in ({"maxSurge": 0, "maxUnavailable": "25%"}, {"maxSurge": "0%", "maxUnavailable": 1}):
@@ -1348,7 +1363,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "f3c36d3113b2fc00c0781f63f4be606becc3e74d5ca937f70cc80a6df5319e93"
+    DRY_RUN_CONTEXT_DIGEST = "11ae9c82f1d0880722ababbdfed1d5ace06bcf0b86928fd64669b8deeb3d91fc"
 
     def context_digest(self):
         context = {

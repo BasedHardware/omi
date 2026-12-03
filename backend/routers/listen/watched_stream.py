@@ -219,7 +219,6 @@ class WatchedStream:
                     host.request.sample_rate,
                     host.stt_language,
                     profile=getattr(host, 'language_profile', None),
-                    uid=host.request.uid,
                 )
             if generation != self.generation or not self.visible():
                 return False

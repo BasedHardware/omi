@@ -12491,5 +12491,6 @@
     "onDeviceModelLowMemory": "במכשיר הזה יש פחות מ־6 GB זיכרון, לכן הוא משתמש ב־Whisper base במקום במודלים הגדולים יותר.",
     "onDeviceModelSwitchTitle": "להחליף מודל דיבור?",
     "onDeviceModelSwitchMessage": "המודל הנוכחי יימחק מהמכשיר הזה, ו־{model} ({size}) יורד למכשיר.",
-    "onDeviceModelSwitch": "החלפה"
+    "onDeviceModelSwitch": "החלפה",
+    "firmwareBatteryNeedsCharger": "כדי לעדכן, מקם את Omi על המטען שלו. ייתכן שקריאת הסוללה אינה עדכנית."
 }

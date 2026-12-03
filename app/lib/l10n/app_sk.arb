@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Tento telefón má menej ako 6 GB pamäte, preto používa Whisper base namiesto väčších modelov.",
     "onDeviceModelSwitchTitle": "Prepnúť rečový model?",
     "onDeviceModelSwitchMessage": "Aktuálny model sa z tohto telefónu odstráni a stiahne sa {model} ({size}).",
-    "onDeviceModelSwitch": "Prepnúť"
+    "onDeviceModelSwitch": "Prepnúť",
+    "firmwareBatteryNeedsCharger": "Pre aktualizáciu položte Omi na nabíjačku. Údaj batérie môže byť neaktuálny."
 }

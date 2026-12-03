@@ -16553,4 +16553,8 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Přepnout';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Pro aktualizaci položte Omi na nabíječku. Údaj o baterii může být zastaralý.';
 }

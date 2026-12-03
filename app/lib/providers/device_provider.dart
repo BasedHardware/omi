@@ -170,8 +170,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   Timer? _batteryDisplayTimer;
   final Set<BatteryHideReason> _reportedHideReasons = {};
 
-  /// Whether listeners were last told the number is hidden; null before this connection's first.
-  bool? _publishedBatteryHidden;
+  /// The hide reason listeners were last told (null: shown); [_batteryDisplayUnpublished] before
+  /// this connection's first. A reason change matters even while the number stays hidden: unconfirmed
+  /// turning flat brings up the restart hint in Device Settings.
+  static const Object _batteryDisplayUnpublished = Object();
+  Object? _publishedBatteryHideReason = _batteryDisplayUnpublished;
   bool isCharging = false;
   bool? _observedChargingStatus;
   bool? get observedChargingStatus => _observedChargingStatus;
@@ -738,9 +741,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     _batteryDisplay.onSample(value, charging: isCharging);
     final notified = _updateBatteryLevel(value, refresh: refresh);
     _noteLowBattery(value);
-    // Ordinary changes keep the level throttle; only a number appearing or disappearing forces a rebuild.
-    final visibilityChanged = _noteBatteryDisplay();
-    if ((firstChargeResolved || visibilityChanged) && !notified) notifyListeners();
+    // Ordinary changes keep the level throttle; a number appearing or disappearing, or its hide
+    // reason changing, forces a rebuild.
+    final displayChanged = _noteBatteryDisplay();
+    if ((firstChargeResolved || displayChanged) && !notified) notifyListeners();
   }
 
   void _beginBatteryDisplay(String deviceId, int session) {
@@ -750,7 +754,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     _batteryDisplayTimer?.cancel();
     _batteryDisplayTimer = null;
     _reportedHideReasons.clear();
-    _publishedBatteryHidden = null;
+    _publishedBatteryHideReason = _batteryDisplayUnpublished;
     _batteryDisplay.beginConnection(deviceId);
     if (!_batteryDisplayGuardLoaded) {
       _batteryDisplayGuardLoaded = true;
@@ -767,8 +771,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   }
 
   /// Publishes the shown battery to the iOS widget, reports a newly hidden reading
-  /// once per connection, and wakes the UI when a flat reading turns stale. Returns
-  /// true when the number's visibility differs from what listeners were last told.
+  /// once per connection, and wakes the UI when an unconfirmed reading turns flat. Returns
+  /// true when the shown number or its hide reason differs from what listeners were last told.
   bool _noteBatteryDisplay() {
     final device = connectedDevice;
     if (device == null) return false;
@@ -783,9 +787,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (reason != null && _chargingStatusReady && _reportedHideReasons.add(reason)) {
       _reportBatteryHidden(reason);
     }
-    final hidden = reason != null;
-    final visibilityChanged = _publishedBatteryHidden != hidden;
-    _publishedBatteryHidden = hidden;
+    final displayChanged = _publishedBatteryHideReason != reason;
+    _publishedBatteryHideReason = reason;
     _batteryDisplayTimer?.cancel();
     _batteryDisplayTimer = null;
     final wait = _batteryDisplay.untilFlat(batteryLevel, charging: isCharging);
@@ -797,7 +800,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         if (_noteBatteryDisplay()) notifyListeners();
       });
     }
-    return visibilityChanged;
+    return displayChanged;
   }
 
   static void _emitBatteryHidden(BatteryHideReason reason) =>
@@ -808,15 +811,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         BatteryHideReason.firstPairing => BatteryReadingHiddenReason.firstPairing,
         BatteryHideReason.longCharge => BatteryReadingHiddenReason.longCharge,
         BatteryHideReason.flat => BatteryReadingHiddenReason.flat,
+        BatteryHideReason.unconfirmed => BatteryReadingHiddenReason.unconfirmed,
       };
 
   void _noteLowBattery(int value) {
     if (value > 20) _hasLowBatteryAlerted = false;
     if (value >= 20 || _hasLowBatteryAlerted || _firstChargeDeviceId != null) return;
-    // A stuck or charging reading is not a low battery; alert once it shows. A near-empty reading
-    // that may still turn out flat waits too: a real one falls and then alerts.
+    // A stuck, charging or not-yet-falling near-empty reading is not a low battery; a real one
+    // falls, shows, and then alerts.
     if (batteryHideReason != null) return;
-    if (_batteryGuardApplies && _batteryDisplay.untilFlat(value, charging: isCharging) != null) return;
     _hasLowBatteryAlerted = true;
     final ctx = globalNavigatorKey.currentContext;
     unawaited(NotificationService.instance.createNotification(
@@ -981,8 +984,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     final deviceId = connectedDevice?.id;
     if (deviceId != null) _batteryDisplay.onCharging(deviceId, charging);
     isCharging = charging;
-    final visibilityChanged = _noteBatteryDisplay();
-    if (changed || visibilityChanged) notifyListeners();
+    final displayChanged = _noteBatteryDisplay();
+    if (changed || displayChanged) notifyListeners();
   }
 
   Future<void> _presentFullyChargedNotification(String deviceId) async {
@@ -1434,7 +1437,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       return;
     }
     if (currentLevel >= 0 && currentLevel <= 100) {
-      _batteryDisplay.onSample(currentLevel, charging: isCharging);
+      _batteryDisplay.onSample(currentLevel, charging: isCharging, opening: true);
       _updateBatteryLevel(currentLevel);
       _noteBatteryDisplay();
     }

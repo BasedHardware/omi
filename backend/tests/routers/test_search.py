@@ -4,9 +4,11 @@ Hermetic: every Firestore read is patched at the router's module references or
 served by a MagicMock client injected into the database helpers.
 """
 
+import time
+from threading import Event
 from unittest.mock import MagicMock, patch
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 import database.conversations as conversations_db
@@ -156,11 +158,11 @@ def _patch_overview(**overrides):
     ]
 
 
-def _get_overview(patches):
+def _get_overview(patches, client=None):
     for p in patches:
         p.start()
     try:
-        return _client(search_router).get('/v1/search/overview')
+        return (client or _client(search_router)).get('/v1/search/overview')
     finally:
         for p in patches:
             p.stop()
@@ -207,6 +209,39 @@ def test_one_failing_count_does_not_fail_the_others():
     assert body['places'] == 11
     assert body['recaps'] == 30
     assert [(f['id'], f['count']) for f in body['folders']] == [('f-work', None), ('f-personal', 2)]
+
+
+def test_slow_count_degrades_at_remaining_request_budget(monkeypatch):
+    monkeypatch.setenv('HTTP_GET_TIMEOUT', '30')
+    monkeypatch.delenv('OMI_LIST_READ_BUDGET_SECONDS', raising=False)
+    release_count = Event()
+
+    def slow_count(uid):
+        release_count.wait(timeout=2)
+        return 120
+
+    def authenticate(request: Request):
+        # Simulate time already spent before the route runs, leaving about half a second.
+        request.state.omi_request_started_monotonic = time.monotonic() - 23.5
+        return 'uid1'
+
+    _, patches = _patch_overview(count_default_visible_memories=MagicMock(side_effect=slow_count))
+    client = _client(search_router)
+    client.app.dependency_overrides[search_router.auth.get_current_user_uid] = authenticate
+    try:
+        with patch.object(search_router, 'record_fallback') as record_fallback:
+            response = _get_overview(patches, client=client)
+    finally:
+        release_count.set()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body['memories'] is None
+    assert body['starred'] == 4
+    assert [folder['count'] for folder in body['folders']] == [7, 2]
+    record_fallback.assert_called_once_with(
+        component='firestore_read', from_mode='count', to_mode='none', reason='timeout', outcome='degraded'
+    )
 
 
 def test_folder_read_failure_returns_empty_folders_and_other_counts():

@@ -43,7 +43,6 @@ void main() {
       'no_live_player',
       'title_at_end',
       'live_words_cascade',
-      'one_capture_transport',
       'summary_as_written',
     });
     expect(ReliabilityExperiments.registered.values.every((text) => text.trim().isNotEmpty), isTrue);
@@ -102,7 +101,6 @@ void main() {
       'no_live_player',
       'title_at_end',
       'live_words_cascade',
-      'one_capture_transport',
       'summary_as_written',
     });
     expect(ReliabilityFlags.keys.values.toSet().length, ReliabilityFlags.keys.length);

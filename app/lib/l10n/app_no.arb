@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Denne telefonen har mindre enn 6 GB minne, så den bruker Whisper base i stedet for de større modellene.",
     "onDeviceModelSwitchTitle": "Bytte talmodell?",
     "onDeviceModelSwitchMessage": "Den nåværende modellen slettes fra denne telefonen, og {model} ({size}) lastes ned.",
-    "onDeviceModelSwitch": "Bytt"
+    "onDeviceModelSwitch": "Bytt",
+    "firmwareBatteryNeedsCharger": "Legg Omi på laderen for å oppdatere. Batteriavlesningen kan være utdatert."
 }
