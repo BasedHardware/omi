@@ -53,6 +53,8 @@ KNOWN_LEVERS = frozenset(
         'tombstone_negative_cache',
         'sync_snapshot_resolve_cache',
         'conversation_list_cursor',  # conversations:_collect_visible_conversation_page
+        'conversation_list_bookmark_shadow',  # SCA-6364: count-verified offset bookmarks, measured only
+        'conversation_list_bookmark',  # SCA-6364: serve proven bookmarks; 0 restores the offset query
         'finjob_candidate_queries',  # conversation_finalization_jobs:{scan_in_progress,get_abandoned_byok,get_stale_processing}
         'bpp_shared_owner_cache',  # Redis owner memo, certified by the transactional token
         'bpp_shared_owner_shadow',  # sampled tokenless comparison; never authorizes
