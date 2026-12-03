@@ -9207,7 +9207,10 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncCardThrottlePaused => 'Сінхранізацыя ненадоўга прыпынена — яна адновіцца аўтаматычна';
 
   @override
-  String get syncCardBackendBusy => 'Серверы Omi загружаныя — вашы запісы сінхранізуюцца, калі з\'явіцца магчымасць';
+  String get syncCardBackendBusy => 'Запампоўка пакуль прыпынена';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ваша аўдыя захоўваецца на гэтым тэлефоне.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не ўдалося вызначыць бягучую версію прашыўкі';
@@ -13417,7 +13420,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аўдыяфайлы';
 
   @override
-  String get syncDetailsServerJobs => 'Заданні сервера (гатова / усяго)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Адпраўленыя файлы ў чаканні вынікаў';
 
   @override
   String get syncDetailsCopy => 'Скапіяваць дэталі для падтрымкі';

@@ -9206,8 +9206,10 @@ class AppLocalizationsPl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronizacja jest na chwilę wstrzymana — zostanie wznowiona automatycznie';
 
   @override
-  String get syncCardBackendBusy =>
-      'Serwery Omi są obciążone — twoje nagrania zsynchronizują się, gdy zwolni się przepustowość';
+  String get syncCardBackendBusy => 'Przesyłanie na razie wstrzymane';
+
+  @override
+  String get syncCardPausedOnPhone => 'Twój dźwięk jest zapisany na tym telefonie.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nie można określić bieżącej wersji oprogramowania układowego';
@@ -13423,7 +13425,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Pliki audio';
 
   @override
-  String get syncDetailsServerJobs => 'Zadania serwera (gotowe / razem)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Przesłane pliki oczekujące na wyniki';
 
   @override
   String get syncDetailsCopy => 'Skopiuj szczegóły dla pomocy technicznej';

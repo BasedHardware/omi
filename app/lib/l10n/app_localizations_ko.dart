@@ -9047,7 +9047,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncCardThrottlePaused => '동기화가 잠시 일시 중지되었습니다 — 자동으로 다시 시작됩니다';
 
   @override
-  String get syncCardBackendBusy => 'Omi 서버가 혼잡합니다 — 용량이 확보되는 대로 녹음이 동기화됩니다';
+  String get syncCardBackendBusy => '지금은 업로드가 일시중지됨';
+
+  @override
+  String get syncCardPausedOnPhone => '오디오가 이 휴대폰에 저장되어 있습니다.';
 
   @override
   String get unableToDetermineFirmwareVersion => '현재 펌웨어 버전을 확인할 수 없습니다';
@@ -13198,7 +13201,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncDetailsAudioFiles => '오디오 파일';
 
   @override
-  String get syncDetailsServerJobs => '서버 작업 (완료 / 전체)';
+  String get syncDetailsUploadedFilesAwaitingResults => '업로드 후 결과를 기다리는 파일';
 
   @override
   String get syncDetailsCopy => '지원팀용 상세 정보 복사';

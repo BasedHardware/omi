@@ -9182,8 +9182,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkroniseringen har pausats kort — den återupptas automatiskt';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omis servrar är hårt belastade — dina inspelningar synkroniseras så snart kapacitet frigörs';
+  String get syncCardBackendBusy => 'Uppladdningar pausade tills vidare';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ditt ljud är sparat på den här telefonen.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Det gick inte att fastställa aktuell firmwareversion';
@@ -13388,7 +13390,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Ljudfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobb (klara / totalt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uppladdade filer som väntar på resultat';
 
   @override
   String get syncDetailsCopy => 'Kopiera information för support';

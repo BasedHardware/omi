@@ -9180,8 +9180,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinkronisasi dijeda sebentar — akan dilanjutkan secara otomatis';
 
   @override
-  String get syncCardBackendBusy =>
-      'Server Omi sedang sibuk — rekamanmu akan disinkronkan setelah kapasitas tersedia kembali';
+  String get syncCardBackendBusy => 'Unggahan dijeda untuk sementara';
+
+  @override
+  String get syncCardPausedOnPhone => 'Audio Anda tersimpan di ponsel ini.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Tidak dapat menentukan versi firmware saat ini';
@@ -13391,7 +13393,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncDetailsAudioFiles => 'File audio';
 
   @override
-  String get syncDetailsServerJobs => 'Tugas server (selesai / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'File yang diunggah dan menunggu hasil';
 
   @override
   String get syncDetailsCopy => 'Salin detail untuk dukungan';

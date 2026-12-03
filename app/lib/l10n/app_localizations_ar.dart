@@ -9121,7 +9121,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncCardThrottlePaused => 'توقفت المزامنة مؤقتًا — ستُستأنف تلقائيًا';
 
   @override
-  String get syncCardBackendBusy => 'خوادم Omi مشغولة الآن — ستتم مزامنة تسجيلاتك عند توفر السعة';
+  String get syncCardBackendBusy => 'الرفع متوقف مؤقتًا';
+
+  @override
+  String get syncCardPausedOnPhone => 'تسجيلاتك الصوتية محفوظة على هذا الهاتف.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'تعذر تحديد إصدار البرنامج الثابت الحالي';
@@ -13306,7 +13309,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ملفات صوتية';
 
   @override
-  String get syncDetailsServerJobs => 'مهام الخادم (المكتملة / الإجمالي)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'الملفات المرفوعة التي تنتظر النتائج';
 
   @override
   String get syncDetailsCopy => 'نسخ التفاصيل للدعم';
