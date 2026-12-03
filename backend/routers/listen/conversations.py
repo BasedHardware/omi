@@ -1521,7 +1521,12 @@ class LiveConversationController:
         if mode == epoch_config.SHADOW:
             # The poll stays authoritative; the epoch decision is only compared with it.
             row = await self._read_lifecycle_row(conversation_id, FirestoreReadSite.LISTEN_LIFECYCLE_POLL)
-            self._epoch = lifecycle_epoch.shadow_step(self._epoch, conversation_id, observation, now, row)
+            late = None
+            if lifecycle_epoch.shadow_needs_late_observation(self._epoch, conversation_id, observation, now, row):
+                late = await self.host.persistence.call(
+                    conversation_epoch.observe, self.host.request.uid, conversation_id
+                )
+            self._epoch = lifecycle_epoch.shadow_step(self._epoch, conversation_id, observation, now, row, late)
             return await self._lifecycle_act(conversation_id, await self._lifecycle_plan(conversation_id, row))
         reason = lifecycle_epoch.reread_reason(self._epoch, conversation_id, observation, now)
         renewed: bool | None = None

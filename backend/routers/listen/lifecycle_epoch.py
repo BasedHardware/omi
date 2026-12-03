@@ -21,7 +21,8 @@ from utils.observability.listen_epoch import record_detect_delay, record_reread,
 
 logger = logging.getLogger(__name__)
 
-CLOSED_FLAGS = ('deleted', 'discarded', 'is_locked', 'deferred', 'finalization_job_id', 'server_batch_audio_closed')
+# is_locked is not watched: the lifecycle decision never reads it and unlock writers do not bump.
+CLOSED_FLAGS = ('deleted', 'discarded', 'deferred', 'finalization_job_id', 'server_batch_audio_closed')
 # Shadow outcome and detection path for each serve re-read reason.
 _OUTCOME = {
     'epoch': 'signalled',
@@ -76,13 +77,24 @@ def reread_reason(
     return None
 
 
-def bound(conversation_id: str, observation: EpochObservation, now: datetime, row: Any = None) -> EpochState:
-    """State after a full read. ``seen`` is the value read before that read; an error leaves it unknown."""
+def bound(
+    conversation_id: str, observation: EpochObservation, now: datetime, row: Any = None, *, keep_row: bool = True
+) -> EpochState:
+    """State after a full read. ``seen`` is the value read before that read; an error leaves it unknown.
+
+    Only ``on`` keeps the row. Decoded photos are reduced to their presence, which is all the
+    timing decision reads; transcript segments stay because the speech clock is derived from them.
+    """
+    cached = None
+    if keep_row and isinstance(row, Mapping):
+        cached = dict(row)
+        if 'photos' in cached:
+            cached['photos'] = bool(cached['photos'])
     return EpochState(
         conversation_id=conversation_id,
         seen=None if observation.error else observation.value,
         read_at=now,
-        row=dict(row) if isinstance(row, Mapping) else None,
+        row=cached,
         fingerprint=fingerprint(row),
     )
 
@@ -122,15 +134,23 @@ def shadow_step(
     observation: EpochObservation,
     now: datetime,
     fresh_row: Mapping[str, Any] | None,
+    late_observation: EpochObservation | None = None,
 ) -> EpochState:
-    """Simulate serve against the authoritative poll read ``fresh_row`` and count the difference."""
+    """Simulate serve against the authoritative poll read ``fresh_row`` and count the difference.
+
+    ``late_observation`` is an epoch read taken after ``fresh_row``. A bump that landed between
+    the first observation and the row read is serve's next iteration, not a miss.
+    """
     if state is None or state.conversation_id != conversation_id:
         shadow_finish(state, now)
         record_reread(epoch_config.SHADOW, 'degraded' if observation.pod_degraded else 'bind')
-        return bound(conversation_id, observation, now, fresh_row)
+        return bound(conversation_id, observation, now, fresh_row, keep_row=False)
     reason = reread_reason(state, conversation_id, observation, now)
     current = fingerprint(fresh_row)
     changed = changed_fields(state.fingerprint, current)
+    if reason is None and changed and late_observation is not None:
+        reason = reread_reason(state, conversation_id, late_observation, now)
+        observation = late_observation if reason is not None else observation
     if reason is None:
         if changed and state.change_seen_at is None:
             state.change_seen_at, state.changed = now, changed
@@ -153,7 +173,20 @@ def shadow_step(
         record_shadow('spurious')
     else:
         record_shadow(outcome)
-    return bound(conversation_id, observation, now, fresh_row)
+    return bound(conversation_id, observation, now, fresh_row, keep_row=False)
+
+
+def shadow_needs_late_observation(
+    state: EpochState | None, conversation_id: str, observation: EpochObservation, now: datetime, fresh_row: Any
+) -> bool:
+    """A change the first observation did not explain; re-observe before calling it missed."""
+    return (
+        state is not None
+        and state.conversation_id == conversation_id
+        and state.change_seen_at is None
+        and reread_reason(state, conversation_id, observation, now) is None
+        and bool(changed_fields(state.fingerprint, fingerprint(fresh_row)))
+    )
 
 
 def shadow_finish(state: EpochState | None, now: datetime) -> None:

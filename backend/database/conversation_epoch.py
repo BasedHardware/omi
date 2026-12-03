@@ -34,6 +34,7 @@ from prometheus_client import Counter, Histogram
 
 from config import listen_lifecycle_epoch as config
 from database.redis_connection import create_bounded_redis_client
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,6 @@ class EpochWriter(StrEnum):
     SYNC = 'sync'
     MERGE = 'merge'
     CALENDAR_CONTEXT = 'calendar_context'
-    OTHER = 'other'
 
 
 BUMP_TOTAL = Counter(
@@ -143,10 +143,16 @@ def _bump(uid: str, conversation_id: str, writer: EpochWriter, phase: str) -> No
             args=[_nonce(), config.EPOCH_TTL_SECONDS, phase, config.PENDING_MILLISECONDS],
         )
         outcome = 'ok'
-    except Exception as error:  # noqa: BLE001 - a hint must never fail the write it wraps
+    except Exception:  # noqa: BLE001 - a hint must never fail the write it wraps
         outcome = 'error'
-        logger.warning(
-            'event=listen_epoch_bump outcome=error writer=%s phase=%s type=%s', writer, phase, type(error).__name__
+        # The write proceeds unhinted; the socket's 30 s fallback read bounds the delay.
+        record_fallback(
+            component='firestore_read',
+            from_mode='listen_epoch_bump',
+            to_mode='listen_epoch_fallback_read',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
         )
     BUMP_TOTAL.labels(writer=writer.value, phase=phase, outcome=outcome).inc()
 
@@ -237,7 +243,8 @@ def observe(uid: str, conversation_id: str) -> EpochObservation:
             missing=missing,
         )
     except Exception as error:  # noqa: BLE001 - an unreadable hint means "re-read"
-        logger.warning('event=listen_epoch_observe outcome=error type=%s', type(error).__name__)
+        # Counted per socket as omi_listen_epoch_reread_total{reason="error"}; the pod probe records the fallback.
+        logger.debug('event=listen_epoch_observe outcome=error type=%s', type(error).__name__)
         return EpochObservation(value=None, error=True)
 
 
@@ -264,9 +271,16 @@ class _PodProbe:
             try:
                 _redis().set(f'listen:epoch_probe:{_pod_name()}', '1', ex=config.PROBE_TTL_SECONDS)
                 PROBE_TOTAL.labels(outcome='ok').inc()
-            except Exception as error:  # noqa: BLE001
+            except Exception:  # noqa: BLE001
                 PROBE_TOTAL.labels(outcome='error').inc()
-                logger.warning('event=listen_epoch_probe outcome=error type=%s', type(error).__name__)
+                record_fallback(
+                    component='firestore_read',
+                    from_mode='listen_epoch',
+                    to_mode='listen_lifecycle_poll',
+                    reason='unavailable',
+                    outcome='degraded',
+                    log=logger,
+                )
                 with self._lock:
                     self._degraded_until = now + config.DEGRADE_SECONDS
         with self._lock:

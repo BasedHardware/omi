@@ -31,7 +31,7 @@ SHADOW_OUTCOMES = (
     'fallback_only',
 )
 SHADOW_FIELDS = ('exists', 'status', 'producer', 'closed_flags', 'calendar', 'none')
-DETECT_VIA = ('epoch', 'pending', 'fallback', 'renew', 'flush', 'reset', 'missing', 'error', 'degraded')
+DETECT_VIA = ('epoch', 'pending', 'fallback', 'reset', 'missing', 'error', 'degraded')
 
 LISTEN_EPOCH_REREAD_TOTAL = Counter(
     'omi_listen_epoch_reread_total',

@@ -22,7 +22,7 @@ CID = 'conv-live'
 
 
 class _Host:
-    def __init__(self, rows, observations, *, iterations, timeout=120, renew=None):
+    def __init__(self, rows, observations, *, iterations, timeout=120, renew=None, late=None):
         self.request = SimpleNamespace(uid='uid-1', source='omi')
         self.state = SimpleNamespace(
             current_conversation_id=CID,
@@ -38,6 +38,8 @@ class _Host:
         self.rows = rows  # callable(now) -> row
         self.observations = observations  # callable(iteration) -> EpochObservation
         self.renew = renew or (lambda: True)
+        self.late = late or (lambda _i: None)
+        self.late_reads = 0
         self.iterations = iterations
         self.iteration = 0
         self.now = T0
@@ -51,6 +53,9 @@ class _Host:
             return self.rows(self.now)
         if name == 'tick':
             return self.observations(self.iteration)
+        if name == 'observe':
+            self.late_reads += 1
+            return self.late(self.iteration)
         if name == 'renew':
             self.renews += 1
             return self.renew()
@@ -247,3 +252,27 @@ async def test_shadow_counts_a_signalled_change(mode):
     )
     await _Controller(host).lifecycle_loop()
     assert _sample('omi_listen_epoch_shadow_total', outcome='signalled', field='status') == signalled + 1
+
+
+async def test_shadow_bump_landing_between_epoch_and_row_reads_is_signalled_not_missed(mode):
+    mode('shadow')
+    missed = _sample('omi_listen_epoch_shadow_total', outcome='missed', field='status')
+    signalled = _sample('omi_listen_epoch_shadow_total', outcome='signalled', field='status')
+    host = _Host(
+        lambda now: _row(now, status='processing' if now >= T0 + timedelta(seconds=15) else 'in_progress'),
+        _steady(),  # the iteration's first observation predates the writer's bump
+        iterations=6,
+        late=lambda _i: EpochObservation(value='n:1'),
+    )
+    await _Controller(host).lifecycle_loop()
+    assert host.late_reads == 1
+    assert _sample('omi_listen_epoch_shadow_total', outcome='missed', field='status') == missed
+    assert _sample('omi_listen_epoch_shadow_total', outcome='signalled', field='status') == signalled + 1
+
+
+def test_cached_row_keeps_photo_presence_only():
+    from routers.listen import lifecycle_epoch
+
+    state = lifecycle_epoch.bound(CID, EpochObservation(value='n:0'), T0, {'id': CID, 'photos': [{'base64': 'x' * 10}]})
+    assert state.row['photos'] is True
+    assert lifecycle_epoch.bound(CID, EpochObservation(value='n:0'), T0, {'id': CID}, keep_row=False).row is None
