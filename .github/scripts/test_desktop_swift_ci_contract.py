@@ -945,6 +945,56 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
         self.assertNotIn("xcodebuild -version | head -1", runner)
         self.assertIn("sed -n '1p'", runner)
 
+    # --- partial-clone checkout recovery -----------------------------------
+
+    def _checkout_recovery_gaps(self, job: str) -> list[str]:
+        """Reasons the blob:none checkout recovery can fail open."""
+        gaps: list[str] = []
+        checkout = job.split("\n      - name: Checkout code", 1)[-1].split("\n      - name: ", 1)[0]
+        if "id: checkout" not in checkout:
+            gaps.append("the checkout has no id for the recovery to test")
+        if "continue-on-error: true" not in checkout:
+            gaps.append("a corrupt hydration aborts before the recovery can run")
+        marker = "\n      - name: Recover checkout from a corrupt object pack"
+        if marker not in job:
+            return gaps + ["no recovery step retries the hydration"]
+        recovery = job.split(marker, 1)[1].split("\n      - name: ", 1)[0]
+        if "if: steps.checkout.outcome == 'failure'" not in recovery:
+            gaps.append("the recovery is not gated on the failed checkout")
+        if '"$TARGET_SHA"' not in recovery:
+            gaps.append("the recovery cannot fetch the checked-out SHA")
+        if 'git checkout --progress --force "$TARGET_SHA"' not in recovery:
+            gaps.append("the recovery does not re-checkout the SHA")
+        if "git diff --quiet HEAD --" not in recovery:
+            gaps.append("the completeness test discards git diff's status")
+        if "exit 1" not in recovery:
+            gaps.append("an exhausted recovery does not fail the job")
+        return gaps
+
+    def test_partial_checkout_recovery_cannot_fail_open(self):
+        """Run 46986079365 attempt 1: a corrupt blob pack aborted the checkout.
+
+        The commit passed on attempt 2, so the hydration must be retried. The
+        checkout's ``continue-on-error`` is only safe as one half of that pair:
+        a recovery that is ungated, cannot fetch the SHA, or reads a failed
+        ``git diff`` as a clean tree would let a partial tree reach the checks.
+        """
+        self.assertEqual(self._checkout_recovery_gaps(self.jobs["desktop-swift-verify"]), [])
+
+    def test_adversarial_partial_checkout_recovery_removal_detected(self):
+        """Dropping any half of the recovery pair must be caught."""
+        job = self.jobs["desktop-swift-verify"]
+        self.assertEqual(self._checkout_recovery_gaps(job), [])
+        for tamper, expected in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: false"),
+            ('"$TARGET_SHA"', '"HEAD"'),
+            ("git diff --quiet HEAD --", "true"),
+            ("git checkout --progress --force", "git checkout --force"),
+        ):
+            with self.subTest(tamper=tamper):
+                self.assertTrue(self._checkout_recovery_gaps(job.replace(tamper, expected)), tamper)
+
     # --- adversarial: removing any guard must fail -------------------------
 
     def test_adversarial_remove_runner_mode_detected(self):
