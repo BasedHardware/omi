@@ -106,7 +106,7 @@ under a word minimum stays on Home with the title and notes it has; its notes ar
 hidden, and it owes no conversation-created delivery. Media and recognized background stay hidden.
 With the flag-store rule `pending_audio_card` on for an account, the first default Home page of the phone
 app carries one unstored `processing` row (`tile_state: transcribing`) for audio that is on the server
-and not a conversation yet: batch units not merged, captured in the last 2 hours, at least 60 s of audio
+and not transcribed yet: batch units without a result, captured in the last 2 hours, at least 60 s of audio
 in one stretch whose oldest unit has waited 60 s and whose last unit ended 120 s ago. The row is left out
 when one of the account's conversations covers that time or an open one's last speech is within 5 minutes
 of it, and `GET /v1/conversations/{id}` answers it for its id from the same decision.
@@ -1849,9 +1849,7 @@ transition metrics, classified outcome counters and static/proposed pairs are
 documented with exact PromQL in the runbook. See the [STT design](../utils/stt/ARCHITECTURE.md#cost-ordered-health-gated-live-routing)
 and [live STT routing runbook](runbooks/live-stt-routing.md).
 
-Router-promoted paid spillover validates each configured provider cap (integer
-0–10000); malformed values deny promotion and preserve configured order with one
-warning per provider per process. The recovery terminal-after-text alert aggregates
+The recovery terminal-after-text alert aggregates
 all `backend-listen-metrics` traffic, including stable and former-canary series;
 the pinned recovery flag is enabled across production listen. See the
 [routing runbook](runbooks/live-stt-routing.md#router-on-readiness-controls-default-off).
@@ -6956,8 +6954,9 @@ percent cohort) so the original live Opus packets are captured before they are
 transformed for STT/pusher, using the same `omi-wal-uint32le-opus-v1` container
 and shared canonical writer as the mobile Standard archive. Live packs are
 owner/conversation/hour/channel bounded at 16 MiB; non-Opus PCM uses lossless
-FLAC. v1/v2 offline intake archives original uploaded files before decode and
-acceptance (still behind `AUDIO_ARCHIVE_SYNC_ENABLED`). Raw metadata records
+FLAC. Phone batch uploads archive their original files before decode and
+acceptance; other v1/v2 offline intake is not archived (its dark
+`AUDIO_ARCHIVE_SYNC_ENABLED` phase was retired on 2026-12-01). Raw metadata records
 unknown legacy provenance explicitly; storage consent never authorizes training.
 
 PCM remains available in dual-write: the pusher always writes the decoded PCM16
@@ -9330,10 +9329,10 @@ Conversation locations remain owner locations, with remote participants explicit
 
 V4's boundary publication is serve-only under `CALLS_RECAP_MODE`; shadow
 projects phone/calendar evidence locally and never adds it to the wave-1
-boundary authority for non-cohort users. Soniox initial, reconnect and managed
-legs pass the authenticated request uid explicitly to vocabulary admission;
-no ambient BYOK identity is consulted. Social tasks with a named counterpart
-and a specific place/time survive the owner-alias guard.
+boundary authority for non-cohort users. The per-user Soniox context terms
+(`STT_VOCAB_MODE`) and the V4 action-item rules (`ACTION_ITEMS_V2_MODE`) were
+retired on 2026-12-01 without ever serving: Soniox sessions carry no context
+terms, and the legacy extraction rules and owner guards decide every task.
 
 Scheduled recaps retain the completed-day grace period. An explicit on-demand
 request bypasses that grace to summarize the partial day, while keeping locks,
@@ -9590,26 +9589,10 @@ then retains it as reported without requesting per-row user action.
 The existing notes extraction call asks for self-contained actions and outcomes,
 using cited context and P2's shared speaker-role projection. No second model pass
 or independent identity map is added; a name is not required for "Buy milk".
-The final narrow reference policy runs after `action_item_v2.select_items`.
-It considers extraction context and exact cited transcript rows; it preserves
-context-resolved references and abstains when the earlier desktop prefilter lacks
-the cited capture context. The conversation capture adapter repeats the final
-check with cited transcript context before proposing Candidates. Extraction and
-wake-word capture continue to consume P2's existing shared role-label context;
-the validity heuristic never infers a task's subject from the speaking voice.
-The downstream refresh reconciler receives canonical rows after extraction has
-passed this gate. With source provenance but no retained context/segment text,
-the guard abstains rather than rejecting a previously grounded task. Unrelated
-topic words cannot resolve a speaker-only target: that requires an explicit
-referent/callback relation in the supplied evidence, without guessing a name.
-
-`ACTION_ITEM_VALIDITY_MODE` defaults to `shadow` with zero serving percent and
-empty digest allowlist. Text-free aggregate `event=action_item_validity` receipts
-report unresolved-reference count and serving status. `off` disables the check;
-`shadow` can serve consistent uid cohorts via `_SERVE_PERCENT` and
-`_SERVE_UID_SHA256S` using `config.refactor_modes`; `serve` applies globally.
-This heuristic is conservative qualification evidence, not a population accuracy
-claim. It does not alter explicit manual app/tool descriptions.
+Extraction and wake-word capture consume P2's existing shared role-label
+context. The narrow reference check that ran after extraction
+(`ACTION_ITEM_VALIDITY_MODE`) was retired on 2026-12-01 without ever serving;
+no heuristic rejects an extracted task for an unresolved reference.
 
 Lead owns qualification by **Oct 29 12Z**: protected synthetic/authorized fixtures,
 old/new kept-task comparison, and a full 24-hour shadow window where available.
