@@ -308,7 +308,7 @@ EXPERIMENTS = {
     PENDING_AUDIO_CARD_FLAG_KEY: (
         'The first default Home page of the phone app (GET /v1/conversations, X-App-Platform ios or android) '
         'carries one unstored row, status processing and tile_state transcribing, while the owner has audio '
-        'on the server that is not a conversation yet: batch units not merged, captured in the last 2 hours, '
+        'on the server that is not transcribed yet: batch units without a result, captured in the last 2 hours, '
         'at least 60 s of audio in one stretch whose oldest unit has waited at least 60 s and whose last '
         'unit ended at least 120 s ago, not held by the allowance. The row is left out when one of the '
         'owner\'s conversations, listed or hidden, covers that time, or an open one\'s last speech is within '

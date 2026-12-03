@@ -154,7 +154,6 @@ from routers.listen.stt_callbacks import attach_legacy_capture_window, build_stt
 from utils.stt.speaker_identity import SpeakerProviderEpoch
 from utils.stt.speech_clock import SpeechClock
 from utils.stt.vad_gate import GatedSTTSocket, VADStreamingGate, VAD_GATE_MODE, is_gate_enabled
-from utils.stt import edge_shadow
 from utils.transcribe_decisions import (
     TARGET_SAMPLE_RATE,
     custom_stt_clock_origin,
@@ -349,7 +348,6 @@ class ListenReceiver(ReplayFilterMixin):
         # Batch-only sockets have no transcript; this is their lifecycle's speech signal.
         self.speech_clock: Optional[SpeechClock] = None
         self._opened_at = time.time()
-        self.edge_shadow: Optional[edge_shadow.EdgeShadowMirror] = None  # D2; edge_shadow.session_mirror
         self.image_chunks: OrderedDict[str, Dict[str, Any]] = OrderedDict()
         self.last_image_chunk_cleanup = 0.0
         self.decode_failure_streak = 0
@@ -940,11 +938,6 @@ class ListenReceiver(ReplayFilterMixin):
         if callable(start_transcription):
             start_transcription()
 
-    def edge_shadow_tap(self) -> Any:
-        """A tap for a newly built VAD gate when the session is mirrored (D2), else None."""
-        mirror = edge_shadow.session_mirror(self)
-        return mirror.tap() if mirror is not None else None
-
     def initialize_decoders(self) -> None:
         request = self.host.request
         if self.host.is_multi_channel:
@@ -1054,7 +1047,6 @@ class ListenReceiver(ReplayFilterMixin):
                     self.host.stt_language,
                     profile=self.host.language_profile,
                     idle_budget=self.soniox_idle_budget,
-                    uid=self.host.request.uid,
                 )
             # Soniox identifies language itself, so no language gate on the fallbacks;
             # they inherit the same chain a Modulate primary uses.
@@ -1080,7 +1072,6 @@ class ListenReceiver(ReplayFilterMixin):
                     self.host.stt_language,
                     profile=self.host.language_profile,
                     idle_budget=self.soniox_idle_budget,
-                    uid=self.host.request.uid,
                 ),
                 connect_modulate=(
                     (
@@ -1408,7 +1399,6 @@ class ListenReceiver(ReplayFilterMixin):
                     )
                 except Exception:
                     logger.exception('VAD gate initialization failed; continuing without it')
-                edge_shadow.attach_tap(self.vad_gate, self)
 
             parakeet_callback, modulate_callback, epoch = self._build_stt_callbacks()
             raw = await self._create_stt_socket(
@@ -2624,7 +2614,6 @@ class ListenReceiver(ReplayFilterMixin):
             else None
         )
         frame_timer = FrameTimer(request.codec, multi_channel=self.host.is_multi_channel)
-        shadow = None if getattr(self.host, 'server_batch_only', False) is True else edge_shadow.session_mirror(self)
         try:
             while self.host.state.active:
                 frame_timer.stop()
@@ -2747,8 +2736,6 @@ class ListenReceiver(ReplayFilterMixin):
                             # Ring, STT and pusher share exact capture samples. The
                             # opcode-101 projection is v2-only; flag-off wire stays unchanged.
                             start_sample, end_sample, _ = self.capture_timeline.accept(decoded, now, time.monotonic())
-                            if shadow is not None:  # D2 edge shadow copy, fire-and-forget
-                                shadow.frame(start_sample, end_sample - start_sample, data)
                             if not self.host.use_custom_stt and self.recovery_enabled:
                                 self._live_birth.note(start_sample, end_sample)
                             source_map = self.host.state.source_position_map
@@ -2848,8 +2835,6 @@ class ListenReceiver(ReplayFilterMixin):
             mark_listen_internal_error(self.host.state)
         finally:
             frame_timer.stop()
-            if shadow is not None:
-                shadow.close()
             self.client_closing = True
             self._receiving = False
             for socket in self.stt_sockets_multi if self.host.is_multi_channel else [self.stt_socket]:
