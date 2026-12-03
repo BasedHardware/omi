@@ -83,12 +83,15 @@ def test_peer_projection_race_is_retained_for_retry(client):
     assert client.rows[ROW]['audio_files'] == [{'id': 'peer'}]
 
 
-def consumer_client(monkeypatch):
+def consumer_client(monkeypatch, *, depth=1):
     client = MagicMock()
     client.collection.return_value.limit.return_value.count.return_value.get.return_value = [
-        [SimpleNamespace(value=1)]
+        [SimpleNamespace(value=depth)]
     ]
+    from utils.other import storage
+
     monkeypatch.setattr(jobs, 'retire_terminal', MagicMock(return_value=False))
+    monkeypatch.setattr(storage, 'has_retained_raw_conversation_objects', MagicMock(return_value=False))
     return client
 
 
@@ -293,19 +296,22 @@ def test_deadline_rotates_before_discovery_and_never_clears_marker(monkeypatch):
     doc.reference.delete.assert_not_called()
 
 
-@pytest.mark.parametrize('age_days,over_capacity,retired', [(0, False, False), (8, False, True), (0, True, True)])
-def test_confirmed_empty_markers_retire_by_creation_age_or_collection_pressure(
+@pytest.mark.parametrize('age_days,over_capacity,retired', [(0, False, False), (8, False, True), (0, True, False)])
+def test_confirmed_empty_markers_retire_by_creation_age(
     monkeypatch, age_days, over_capacity, retired
 ):
     from datetime import datetime, timedelta, timezone
 
     client = consumer_client(monkeypatch)
+    timestamp = datetime.now(timezone.utc) - timedelta(days=age_days)
     doc = SimpleNamespace(
         id=jobs.marker_id('u', 'c'),
         reference=MagicMock(),
         update_time='observed',
-        create_time=datetime.now(timezone.utc) - timedelta(days=age_days),
-        to_dict=lambda: {'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c'},
+        create_time=timestamp,
+        to_dict=lambda: {
+            'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c', 'requested_at': timestamp
+        },
     )
     client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = [doc]
     monkeypatch.setattr(consumer, 'MAX_COLLECTION_MARKERS', 0 if over_capacity else 10000)
@@ -318,6 +324,7 @@ def test_confirmed_empty_markers_retire_by_creation_age_or_collection_pressure(
     if retired:
         assert retire.call_args.kwargs == {
             'observed_update_time': doc.reference.update.return_value.update_time,
+            'allow_legacy': True,
             'firestore_client': client,
         }
     assert report['dispositions'] == {'retired_no_objects' if retired else 'deferred': 1}
@@ -345,7 +352,7 @@ def test_collection_pressure_never_discards_privacy_hold_or_incomplete_discovery
 
 
 def test_consumer_caps_work_independently_of_collection_scan(monkeypatch):
-    client = MagicMock()
+    client = consumer_client(monkeypatch, depth=3)
     docs = [
         SimpleNamespace(
             id=jobs.marker_id('u', str(i)),
@@ -474,7 +481,7 @@ def test_old_empty_marker_keeps_producer_minted_after_discovery(retirement_store
 def test_pressure_alerts_when_all_empty_candidates_are_fenced(monkeypatch, clear_one):
     from datetime import datetime, timedelta, timezone
 
-    client = MagicMock()
+    client = consumer_client(monkeypatch, depth=3)
     docs = [
         SimpleNamespace(
             id=jobs.marker_id('u', str(i)),
