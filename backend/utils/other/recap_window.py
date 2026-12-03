@@ -1,0 +1,136 @@
+"""Recap window: everything since the previous recap, not one calendar day.
+
+A calendar-day recap generated at the user's hour (22:00 by default) never saw
+the rest of that day, never saw recordings that synced or finished processing
+later, and read only the newest 100 conversations. The since-last window ends
+at generation time and starts where the previous recap ended, so nothing falls
+between two recaps.
+
+Inputs are conversations that started in the window plus the ones the previous
+recap saw still unfinished (carried by id), deduplicated. A created_at range adds
+nothing: sync and import rows store created_at as the audio start. A recording
+that syncs after the recap covering its start time is still not picked up.
+
+Kill switch: RECAP_WINDOW_MODE=calendar_day restores midnight-to-midnight.
+"""
+
+import logging
+import os
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+import database.conversations as conversations_db
+import database.daily_summaries as daily_summaries_db
+
+logger = logging.getLogger(__name__)
+
+MODE_ENV = 'RECAP_WINDOW_MODE'
+MAX_SPAN = timedelta(days=7)
+PAGE_SIZE = 100
+# A heavy recording day is a few hundred rows; the prompt budget trims further.
+MAX_ROWS_PER_READ = 600
+MAX_CARRY = 200
+_UNFINISHED = ('in_progress', 'processing', 'merging')
+WINDOW_KEYS = ('window_start', 'window_end', 'window_basis', 'carry_conversation_ids', 'covers_until')
+
+
+def since_last_enabled() -> bool:
+    return os.getenv(MODE_ENV, 'since_last').strip().lower() != 'calendar_day'
+
+
+def parse_utc(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _completed(row: Dict[str, Any]) -> bool:
+    return row.get('status') in (None, 'generated')
+
+
+def previous_recap(uid: str, date_str: str) -> Optional[Dict[str, Any]]:
+    """Newest generated recap dated before ``date_str``."""
+    before = (datetime.strptime(date_str, '%Y-%m-%d').date() - timedelta(days=1)).isoformat()
+    for row in daily_summaries_db.get_daily_summaries(uid, limit=3, end_date=before):
+        if _completed(row):
+            return row
+    return None
+
+
+def recap_end(row: Dict[str, Any]) -> Optional[datetime]:
+    """Where a stored recap's input stopped.
+
+    A calendar-day recap stopped at its generation, but never past the end of its own
+    date in any zone: one created on demand today for an older date covered that date only.
+    """
+    stored = parse_utc(row.get('window_end'))
+    if stored:
+        return stored
+    created = parse_utc(row.get('generated_at')) or parse_utc(row.get('created_at'))
+    try:
+        day = datetime.strptime(str(row.get('date')), '%Y-%m-%d').replace(tzinfo=timezone.utc)
+    except ValueError:
+        return created
+    latest_day_end = day + timedelta(days=1, hours=12)
+    return min(created, latest_day_end) if created else latest_day_end
+
+
+def resolve_window(
+    previous: Optional[Dict[str, Any]], day_start_utc: datetime, now: datetime
+) -> Tuple[datetime, datetime, List[str]]:
+    """``[start, end)`` and the previous recap's unfinished ids to carry."""
+    start = (recap_end(previous) if previous else None) or day_start_utc
+    start = max(start, now - MAX_SPAN)
+    if start >= now:
+        start = min(day_start_utc, now - timedelta(minutes=1))
+    carry = list((previous or {}).get('carry_conversation_ids') or [])[:MAX_CARRY]
+    return start, now, carry
+
+
+def _read_all(uid: str, start: datetime, end: datetime) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    offset = 0
+    while offset < MAX_ROWS_PER_READ:
+        page = (
+            conversations_db.get_conversations(
+                uid, limit=PAGE_SIZE, offset=offset, start_date=start, end_date=end, date_field='started_at'
+            )
+            or []
+        )
+        rows.extend(page)
+        if len(page) < PAGE_SIZE:
+            return rows
+        offset += PAGE_SIZE
+    logger.warning('recap_window_rows_capped rows=%d', len(rows))
+    return rows
+
+
+def read_window_conversations(
+    uid: str, start: datetime, end: datetime, carry_ids: List[str]
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Window inputs, plus the ids still unfinished now (the next recap carries them)."""
+    by_id: Dict[str, Dict[str, Any]] = {str(row.get('id')): row for row in _read_all(uid, start, end)}
+    missing = [cid for cid in carry_ids if cid not in by_id]
+    if missing:
+        for row in conversations_db.get_conversations_by_id(uid, missing) or []:
+            by_id.setdefault(str(row.get('id')), row)
+    rows = sorted(by_id.values(), key=lambda r: parse_utc(r.get('started_at')) or end)
+    unfinished = [str(r.get('id')) for r in rows if r.get('status') in _UNFINISHED][:MAX_CARRY]
+    return rows, unfinished
+
+
+def window_fields(start: datetime, end: datetime, carry_ids: List[str]) -> Dict[str, Any]:
+    return {
+        'window_start': start.isoformat(),
+        'window_end': end.isoformat(),
+        'window_basis': 'since_previous_recap',
+        'carry_conversation_ids': carry_ids,
+        'covers_until': end.isoformat(),
+    }

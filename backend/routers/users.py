@@ -187,6 +187,7 @@ from utils.other.daily_recap import delivery_allowed as daily_summary_delivery_a
 from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
 from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
+from utils.other import recap_window
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import finish_list_budget
 from utils.other.storage import (
@@ -2267,8 +2268,12 @@ def create_user_daily_summary(
         )
 
     start_date_utc, end_date_utc = local_day_bounds_utc(target_date, time_zone_name)
+    # Today's recap on demand covers everything since the previous recap, like the scheduled one.
+    since_last = target_date == today and recap_window.since_last_enabled()
     try:
-        record, declined = generate_daily_summary_on_demand(uid, date_str, start_date_utc, end_date_utc)
+        record, declined = generate_daily_summary_on_demand(
+            uid, date_str, start_date_utc, end_date_utc, since_last=since_last
+        )
     except DailySummaryUnavailable:
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     if record:
@@ -2423,9 +2428,20 @@ def regenerate_daily_summary(
         start_date_utc = datetime.combine(target_date, time.min).replace(tzinfo=pytz.utc)
         end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
 
-    conversations_data = conversations_db.get_conversations(
-        uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
-    )
+    # A since-last recap keeps its own window on regenerate; it must not turn back into a day.
+    window_start = recap_window.parse_utc(summary.get('window_start'))
+    window_end = recap_window.parse_utc(summary.get('window_end'))
+    window_kept = None
+    if window_start and window_end:
+        start_date_utc, end_date_utc = window_start, window_end
+        conversations_data, _carry = recap_window.read_window_conversations(
+            uid, start_date_utc, end_date_utc, list(summary.get('carry_conversation_ids') or [])
+        )
+        window_kept = {key: summary[key] for key in recap_window.WINDOW_KEYS if key in summary}
+    else:
+        conversations_data = conversations_db.get_conversations(
+            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+        )
     if conversations_data:
         conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
     if not conversations_data:
@@ -2451,6 +2467,8 @@ def regenerate_daily_summary(
     if 'created_at' in summary:
         summary_data['created_at'] = summary['created_at']
     summary_data['regenerated_at'] = datetime.utcnow().isoformat()
+    if window_kept:
+        summary_data.update(window_kept)
 
     try:
         validated = require_daily_summary({**summary_data, 'id': summary_id}, uid=uid, operation='regenerate_result')

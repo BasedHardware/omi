@@ -2133,6 +2133,14 @@ export interface DailySummaryActionItem {
   source_conversation_id?: string | null;
 }
 
+export interface DailySummaryConversationRef {
+  duration_seconds?: number | null;
+  emoji?: string | null;
+  id?: string | null;
+  started_at?: string | null;
+  title?: string | null;
+}
+
 export interface DailySummaryDayStats {
   action_items_count?: number | null;
   action_items_created?: number | null;
@@ -2143,6 +2151,7 @@ export interface DailySummaryDayStats {
   summarized_conversations?: number | null;
   total_conversations?: number | null;
   total_duration_minutes?: number | null;
+  watching_by_hour?: Array<DailySummaryHourMinutes> | null;
   watching_coverage?: string | null;
   watching_minutes?: number | null;
   watching_minutes_basis?: string | null;
@@ -2152,6 +2161,11 @@ export interface DailySummaryDayStats {
 export interface DailySummaryDecisionMade {
   conversation_id?: string | null;
   decision?: string | null;
+}
+
+export interface DailySummaryHourMinutes {
+  hour?: string | null;
+  minutes?: number | null;
 }
 
 export interface DailySummaryKnowledgeNugget {
@@ -2169,6 +2183,7 @@ export interface DailySummaryLocationPin {
 
 export interface DailySummaryResponse {
   action_items?: Array<DailySummaryActionItem> | null;
+  conversation_refs?: Array<DailySummaryConversationRef> | null;
   created_at?: string | null;
   date?: string | null;
   day_emoji?: string | null;
@@ -2182,6 +2197,8 @@ export interface DailySummaryResponse {
   overview?: string | null;
   stats?: DailySummaryDayStats | null;
   unresolved_questions?: Array<DailySummaryUnresolvedQuestion> | null;
+  window_end?: string | null;
+  window_start?: string | null;
   [key: string]: unknown;
 }
 
@@ -7188,8 +7205,10 @@ export interface OmiApiSchemas {
   "CustomerPortalSessionResponse": CustomerPortalSessionResponse;
   "DailySummariesResponse": DailySummariesResponse;
   "DailySummaryActionItem": DailySummaryActionItem;
+  "DailySummaryConversationRef": DailySummaryConversationRef;
   "DailySummaryDayStats": DailySummaryDayStats;
   "DailySummaryDecisionMade": DailySummaryDecisionMade;
+  "DailySummaryHourMinutes": DailySummaryHourMinutes;
   "DailySummaryKnowledgeNugget": DailySummaryKnowledgeNugget;
   "DailySummaryLocationPin": DailySummaryLocationPin;
   "DailySummaryResponse": DailySummaryResponse;
