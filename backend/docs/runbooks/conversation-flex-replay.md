@@ -40,6 +40,54 @@ the close + 2h deadline, and net spend against matched Standard traffic. Margin
 checks the first full 24-hour cohort window before authorizing expansion.
 Set either key to `off` to roll its arm back.
 
+## Scoped live-close cohort
+
+Deploy the instrumentation with `LISTEN_FINALIZATION_FLEX_COHORT_PERCENT`
+unset on Listen and its finalization worker. Read the caller and gateway
+budget breakdown before setting an experiment percentage. Keep
+`LLM_GATEWAY_BACKGROUND_FLEX_RETRY` in scoped mode on both sides of the
+gateway hop. The rolled-back fleet-wide override is outside this experiment.
+
+Before reading the baseline, verify that the deployed Cloud Run sync GMP
+profile and sync metrics exporter retain `omi_background_flex_budget_total`
+and `omi_live_close_flex_terminal_total`. Confirm the worker counters reach
+Prometheus when the corresponding events occur.
+
+After a separate Release decision, set the same approved percentage on
+Listen and its worker. The range is 1–5% per arm. Stable owner buckets
+split server-rotated live closes into equal treatment and control groups.
+Both require a platform-key close and a configured replay binding. The
+control uses the current inline Pusher path and uses Standard on Cloud Tasks
+replay. Treatment dispatches through the existing Cloud Tasks owner and
+keeps the recorded cohort across redelivery. The worker limits Flex by the
+close deadline, task, HTTP and lease time remaining, with publication reserve.
+An admitted foreground promotion or observed open uses Standard for subsequent
+model dispatches.
+Provider attempts already in flight continue under the existing fences.
+Explicit finalize, open, chat/search and BYOK entry points keep their
+existing routing.
+
+Set the percentage to zero on both surfaces to stop new enrollment and
+suppress Flex on queued treatment jobs. The existing durable worker drains
+those jobs. Confirm binding and revisions with Release ahead of canary.
+
+- Use `omi_background_flex_budget_total` for caller path, first versus retry
+  job, and header construction. Gateway header acceptance, eligibility and
+  first versus retry Flex dispatch are in
+  `llm_gateway_background_flex_header_total`,
+  `llm_gateway_background_flex_decision_total`, and
+  `llm_gateway_background_flex_dispatch_total`.
+- Use `llm_gateway_live_close_flex_attempts_total` and
+  `llm_gateway_live_close_flex_cost_micro_usd_total` for paid attempts and
+  accounted provider cost by arm. Use `omi_live_close_flex_terminal_total`
+  for completed units. Track indeterminate cost separately and include queue,
+  retry, fallback and cache costs in the comparison.
+- Compare concurrent scoped arms over matched 24-hour windows. Historical
+  fleet-wide shares of 18.9% for structure and 38.6% for L1 are reference
+  points. Exclude the rolled-back window. Review provider errors, foreground
+  p95/p99, promotions, freshness and duplicate publications. Keep savings at
+  zero until positive net readback and settled vendor reconciliation.
+
 ## Offline gate
 
 Use approved fixture transcripts or synthetic fixtures. Run the baseline and each

@@ -26,6 +26,7 @@ from utils.conversations.finalizer import (
     finalize_persisted_conversation,
 )
 from utils.durable_queue_policy import ProcessOutcome, QueuePolicy, decide_attempt
+from utils.llm.background_flex import finalization_call
 from utils.executors import db_executor, run_blocking
 from utils.observability.fallback import record_fallback
 from utils.observability.journeys import (
@@ -229,15 +230,16 @@ async def process_conversation_task(
             await send_result({'conversation_id': conversation_id, 'error': 'processing_failed'})
             return
 
-        disposition = await finalize_persisted_conversation(
-            uid,
-            conversation_id,
-            language,
-            finalization_job_id=job_id,
-            dispatch_generation=generation,
-            lease_epoch=lease_epoch,
-            final_attempt=_finalization_attempt_decision(attempt_count, reason='finalization_preflight').terminal,
-        )
+        with finalization_call('pusher', retry=attempt_count > 0, arm=claim.get('flex_arm')):
+            disposition = await finalize_persisted_conversation(
+                uid,
+                conversation_id,
+                language,
+                finalization_job_id=job_id,
+                dispatch_generation=generation,
+                lease_epoch=lease_epoch,
+                final_attempt=_finalization_attempt_decision(attempt_count, reason='finalization_preflight').terminal,
+            )
 
         if disposition == ConversationFinalizationDisposition.deferred:
             await send_result({'conversation_id': conversation_id, 'error': 'job_queued', 'terminal': False})

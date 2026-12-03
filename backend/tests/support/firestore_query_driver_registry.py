@@ -263,7 +263,7 @@ BODY_DIGEST = {
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
     'database.user_data_deletion.purge_user_subtree': '9bb7456a9bfd5d6f77f15cd53f67b717d7c0b797ee5338394d0d8ec51b19d10d',
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '9fad8023fbdcc5a82898573d30afabcf7829ed2b7a992e3c28d3753fa2154136',
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '7beb39ca9920a76e3b51b54e568fb0beee83bc01520b692b938ba97fad71074b',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: positional .where converted to filter=FieldFilter — same field/op/value shape.
@@ -1217,7 +1217,7 @@ _add(
         covered_by=('database.conversation_finalization_jobs._conversation_has_finalization_content',),
         reason='orchestrator whose only collection query is the directly driven content probe; '
         'silent-backfill row/session/owner/privacy/job fences add transaction-bound direct document reads only; '
-        'reconnect expiry changes pure deadline arithmetic without adding any query',
+        'reconnect expiry is deadline arithmetic; live-close cohort assignment adds one field to the existing job write',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversation_finalization_jobs._create_or_get_finalization_intent_txn'],
     )

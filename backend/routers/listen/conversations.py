@@ -494,7 +494,7 @@ class LiveConversationController:
                         log=logger,
                     )
 
-    async def schedule_finalization(self, conversation_id: str) -> bool:
+    async def schedule_finalization(self, conversation_id: str, *, non_waited_live_close: bool = False) -> bool:
         observation = getattr(getattr(self.host, 'speakers', None), 'diagnostics', None)
         if observation:
             observation.checkpoint(conversation_id, self.host.speakers.queue, self.host.speakers.tasks)
@@ -508,6 +508,7 @@ class LiveConversationController:
             conversation_id,
             has_byok_keys=bool(get_byok_keys()),
             client_kind=self.host.client_kind,
+            **({'non_waited_live_close': True} if non_waited_live_close else {}),
         )
         route = finalization['route']
         if route in {'pusher', 'cloud_tasks', 'queued', 'blocked_byok'}:
@@ -549,7 +550,7 @@ class LiveConversationController:
             and getattr(self.host.state, 'first_audio_byte_timestamp', None) is None
         )
 
-    async def process_conversation(self, conversation_id: str) -> bool:
+    async def process_conversation(self, conversation_id: str, *, non_waited_live_close: bool = False) -> bool:
         data = await self.host.persistence.call(
             conversations_db.get_conversation,
             self.host.request.uid,
@@ -565,6 +566,7 @@ class LiveConversationController:
             if data.get(guard):
                 logger.info('Listen finalization skipped conversation=%s outcome=%s', conversation_id, guard)
                 return False
+        close_options = {'non_waited_live_close': True} if non_waited_live_close else {}
         if server_batch_owned(data):
             producer = listen_reconnect.producer(data)
             if producer and producer.get('token') != self.batch_producer_token(conversation_id):
@@ -574,9 +576,9 @@ class LiveConversationController:
             if not data:
                 return False
             if server_batch_has_audio(data):
-                return await self.schedule_finalization(conversation_id)
+                return await self.schedule_finalization(conversation_id, **close_options)
         if data.get('transcript_segments') or data.get('photos'):
-            return await self.schedule_finalization(conversation_id)
+            return await self.schedule_finalization(conversation_id, **close_options)
         if server_batch_owned(data) and getattr(self.host.state, 'active', False) is True:
             # Rollover runs concurrently with receive_data. It cannot certify
             # no input while another first frame can still enter this generation.
@@ -1465,7 +1467,7 @@ class LiveConversationController:
             conversation_id,
             {v3_policy.ROTATION_CAP_FIELD: rotation_seconds()[1]},
         )
-        if not await self.process_conversation(conversation_id):
+        if not await self.process_conversation(conversation_id, non_waited_live_close=True):
             return False
         self._batch_producer_tokens.pop(conversation_id, None)
         return True

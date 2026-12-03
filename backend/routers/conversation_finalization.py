@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
+from functools import partial
+from time import monotonic
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -12,6 +15,7 @@ from fastapi.responses import JSONResponse
 
 from config.conversation_processing_retry import DETERMINISTIC_PROCESSING_FAILURE, PROCESSING_BURST_ATTEMPTS
 from config.listen_finalization import durable_attempt_cap_enabled as _durable_attempt_cap_enabled
+from config.listen_finalization import live_close_flex_arm, worker_http_timeout_seconds
 
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from database import conversation_finalization_jobs as jobs_db
@@ -21,7 +25,7 @@ from services.conversation_finalization import (
     final_attempt_failed,
     get_listen_finalization_tasks_max_attempts_for_worker,
 )
-from utils.cloud_tasks import verify_listen_finalization_cloud_tasks_oidc
+from utils.cloud_tasks import DISPATCH_DEADLINE_SECONDS, verify_listen_finalization_cloud_tasks_oidc
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations import quiet_finalization
@@ -35,6 +39,7 @@ from utils.conversations.finalizer import (
     finalize_persisted_conversation,
 )
 from utils.executors import db_executor, postprocess_executor, run_blocking
+from utils.llm.background_flex import finalization_call
 from utils.llm.gateway_error_contract import byok_failure_class_of
 from utils.metrics import LISTEN_FINALIZATION_RETRIES_TOTAL
 from utils.observability.journeys import (
@@ -113,6 +118,7 @@ async def run_listen_finalization_job(
     request: Request,
     task_retry_count: int = Depends(verify_listen_finalization_cloud_tasks_oidc),
 ):
+    worker_deadline = monotonic() + min(DISPATCH_DEADLINE_SECONDS, worker_http_timeout_seconds())
     try:
         payload = await request.json()
     except Exception:
@@ -171,9 +177,18 @@ async def run_listen_finalization_job(
     if pending_job and isinstance(pending_job.get('uid'), str):
         if await run_blocking(db_executor, account_deletion_blocks_user_work, pending_job['uid']):
             return retry_response(RetryReason.PERSISTENCE_FENCED)
-    from utils.conversations.demand_processing import admit
+    from utils.conversations.demand_processing import admit, enabled as demand_enabled, user_tier
 
-    if not await run_blocking(db_executor, admit, job_id, token=dispatch_generation):
+    foreground = False
+
+    def mark_foreground() -> None:
+        nonlocal foreground
+        foreground = True
+
+    admit_job = (
+        partial(admit, on_foreground=mark_foreground) if (pending_job or {}).get('flex_arm') == 'treatment' else admit
+    )
+    if not await run_blocking(db_executor, admit_job, job_id, token=dispatch_generation):
         return JSONResponse(status_code=200, content={'status': 'priority_wait'})
     lock_key = f'listen-finalization:{job_id}'
     lock_token = await run_blocking(db_executor, try_acquire_job_run_lock, lock_key)
@@ -284,17 +299,52 @@ async def run_listen_finalization_job(
 
         try:
             trigger = trigger_for_finalization_job(job)
-            disposition = await finalize_persisted_conversation(
-                job['uid'],
-                job['conversation_id'],
-                finalization_job_id=job_id,
-                dispatch_generation=dispatch_generation,
-                lease_epoch=claimed_lease_epoch,
-                trigger=trigger,
-                background_flex_eligible=trigger is ProcessingTrigger.CAPTURE_END,
-                final_attempt=max(task_retry_count, failed_attempts)
-                >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
+            arm = job.get('flex_arm')
+            retry_count = max(task_retry_count, failed_attempts, int(job.get('worker_claim_count') or 1) - 1)
+            flex_eligible = (
+                arm != 'control' and trigger is ProcessingTrigger.CAPTURE_END and not job.get('requires_byok')
             )
+            background_only = None
+            deadline = None
+            if arm == 'treatment':
+                lease_expires_at = job.get('lease_expires_at')
+                if (
+                    flex_eligible
+                    and not foreground
+                    and live_close_flex_arm(job['uid']) == 'treatment'
+                    and isinstance(lease_expires_at, datetime)
+                    and lease_expires_at.tzinfo is not None
+                ):
+                    lease_slack = (lease_expires_at - datetime.now(timezone.utc)).total_seconds()
+                    deadline = min(worker_deadline, monotonic() + lease_slack)
+
+                    def still_background() -> bool:
+                        try:
+                            return not demand_enabled(job['uid']) or user_tier(job['uid']) != 0
+                        except Exception:
+                            return False
+
+                    background_only = still_background
+                else:
+                    flex_eligible = False
+            with finalization_call(
+                'cloud_tasks',
+                retry=retry_count > 0,
+                arm=arm,
+                worker_deadline=deadline,
+                background_only=background_only,
+            ):
+                disposition = await finalize_persisted_conversation(
+                    job['uid'],
+                    job['conversation_id'],
+                    finalization_job_id=job_id,
+                    dispatch_generation=dispatch_generation,
+                    lease_epoch=claimed_lease_epoch,
+                    trigger=trigger,
+                    background_flex_eligible=flex_eligible,
+                    final_attempt=max(task_retry_count, failed_attempts)
+                    >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
+                )
         except ConversationFinalizationError as error:
             if recovery_minimum_terminal_enabled() and isinstance(error.__cause__, RecoveryStructureUnavailableError):
                 # A completed fanout wins even if its worker failed before

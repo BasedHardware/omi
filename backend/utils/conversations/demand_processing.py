@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable
 from typing import Any
 
 from prometheus_client import Counter, Gauge
@@ -244,7 +245,13 @@ def observe_surface(uid: str, session: str, payload: dict, *, now: float | None 
         _fallback()
 
 
-def admit(obligation: str, *, now: float | None = None, token: str | int | None = None) -> bool:
+def admit(
+    obligation: str,
+    *,
+    now: float | None = None,
+    token: str | int | None = None,
+    on_foreground: Callable[[], None] | None = None,
+) -> bool:
     """Ready 0 -> 1 -> 2. Overdue debt escapes starvation with one minute headroom.
 
     Scheduling waits happen before any durable claim, so they spend no processing
@@ -305,9 +312,13 @@ def admit(obligation: str, *, now: float | None = None, token: str | int | None 
         p.delete(prefix() + obligation)
         p.execute()
         EVENTS.labels('admitted').inc()
+        if row['tier'] == 0 and on_foreground is not None:
+            on_foreground()
         return True
     except Exception:
         _fallback()
+        if on_foreground is not None:
+            on_foreground()
         return True
 
 

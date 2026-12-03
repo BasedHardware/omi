@@ -1115,3 +1115,43 @@ def valid_request(**overrides):
     }
     request.update(overrides)
     return request
+
+
+@pytest.mark.parametrize(('feature', 'lane'), [('conv_structure', 'conv-structure'), ('memory_l1', 'memory-l1')])
+def test_finalization_budget_crosses_sdk_transport_only_for_background_scope(
+    monkeypatch, gateway_client, feature, lane
+):
+    from datetime import datetime, timezone
+
+    from langchain_core.messages import HumanMessage
+
+    from utils.llm import background_flex
+    from utils.llm.gateway_client import GatewayContextChatOpenAI
+
+    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
+    monkeypatch.delenv('LLM_GATEWAY_FLEX_FIRST_LANES', raising=False)
+    provider = FakeChatCompletionProvider()
+    monkeypatch.setitem(
+        app.dependency_overrides, dependencies.get_provider_registry, lambda: ProviderRegistry({'openai': provider})
+    )
+    model = GatewayContextChatOpenAI(
+        api_key='shared-secret',
+        base_url='http://testserver/v1',
+        model=f'omi:auto:{lane}',
+        omi_gateway_feature=feature,
+        http_client=gateway_client,
+        default_headers=auth_headers(),
+        max_retries=0,
+    )
+    with background_flex.finalization_call('pusher', retry=False, arm='control'):
+        model.invoke([HumanMessage(content='Synthetic close')])
+    with background_flex.finalization_call('cloud_tasks', retry=False, arm='treatment'):
+        with background_flex.background_flex(datetime.now(timezone.utc), features=frozenset({feature})):
+            model.invoke([HumanMessage(content='Synthetic close')])
+    model.invoke([HumanMessage(content='Synthetic waited call')])
+
+    tiers = [call.request.get('service_tier') for call in provider.calls]
+    assert tiers[0] != 'flex'
+    assert tiers[1] == 'flex'
+    assert tiers[2] != 'flex'

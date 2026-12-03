@@ -82,6 +82,35 @@ LUNA_UNSUPPORTED_PARAMS_DROPPED_TOTAL = Counter(
     ['param'],
 )
 
+FINALIZATION_FLEX_LANES = frozenset({'omi:auto:conv-structure', 'omi:auto:memory-l1'})
+LIVE_CLOSE_FLEX_ARMS = frozenset({'control', 'treatment'})
+
+BACKGROUND_FLEX_HEADER_TOTAL = Counter(
+    'llm_gateway_background_flex_header_total',
+    'Finalization-lane request budget header outcomes',
+    ['lane_id', 'outcome'],
+)
+BACKGROUND_FLEX_DECISION_TOTAL = Counter(
+    'llm_gateway_background_flex_decision_total',
+    'Finalization-lane scoped Flex eligibility decisions',
+    ['lane_id', 'outcome'],
+)
+BACKGROUND_FLEX_DISPATCH_TOTAL = Counter(
+    'llm_gateway_background_flex_dispatch_total',
+    'Finalization-lane scoped Flex provider dispatches',
+    ['lane_id', 'attempt'],
+)
+LIVE_CLOSE_FLEX_ATTEMPTS_TOTAL = Counter(
+    'llm_gateway_live_close_flex_attempts_total',
+    'Platform-paid provider attempts in the live-close experiment',
+    ['lane_id', 'arm', 'attempt', 'outcome', 'traffic_type', 'cost_status'],
+)
+LIVE_CLOSE_FLEX_COST_MICRO_USD_TOTAL = Counter(
+    'llm_gateway_live_close_flex_cost_micro_usd_total',
+    'Estimated platform-paid provider cost in the live-close experiment',
+    ['lane_id', 'arm', 'traffic_type'],
+)
+
 FLEX_FIRST_TOTAL = Counter(
     'llm_gateway_flex_first_total',
     'Flex-first provider attempts and terminal outcomes by lane',
@@ -573,6 +602,24 @@ def observe_accounted_spend(event: AccountingEvent) -> None:
         ESTIMATED_COST_MICRO_USD_TOTAL.labels(**labels, rate_card_id=_bounded(event.rate_card_id or 'unknown')).inc(
             max(price, 0)
         )
+    if (
+        event.payer == 'omi'
+        and event.lane_id in FINALIZATION_FLEX_LANES
+        and event.live_close_flex_arm in LIVE_CLOSE_FLEX_ARMS
+    ):
+        cohort = {
+            'lane_id': event.lane_id,
+            'arm': event.live_close_flex_arm,
+            'traffic_type': labels['traffic_type'],
+        }
+        LIVE_CLOSE_FLEX_ATTEMPTS_TOTAL.labels(
+            **cohort,
+            attempt='first' if event.provider_attempt_ordinal == 1 else 'retry',
+            outcome='success' if event.outcome == 'success' else 'error',
+            cost_status=cost_status,
+        ).inc()
+        if price is not None:
+            LIVE_CLOSE_FLEX_COST_MICRO_USD_TOTAL.labels(**cohort).inc(max(price, 0))
     if event.payer == 'omi' and event.lane_id in margin_attribution.LANES:
         margin = {
             'lane_id': event.lane_id,

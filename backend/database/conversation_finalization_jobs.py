@@ -139,6 +139,7 @@ class FinalizationIntent(TypedDict):
     fanout_key: str | None
     created: bool
     replay_dispatch_exhausted: NotRequired[bool]
+    flex_arm: NotRequired[str]
 
 
 class FinalizationAdmission(TypedDict):
@@ -180,6 +181,7 @@ class FinalizationClaim(TypedDict):
     lease_epoch: int | None
     attempt_count: int
     created_at: datetime | None
+    flex_arm: NotRequired[str]
 
 
 def _candidate_queries_enabled() -> bool:
@@ -341,7 +343,7 @@ def _job_id(uid: str, conversation_id: str, revision: int) -> str:
 
 
 def _intent_from_job(job_id: str, data: dict[str, Any], *, created: bool = False) -> FinalizationIntent:
-    return {
+    result: FinalizationIntent = {
         'job_id': job_id,
         'status': str(data.get('status') or 'queued'),
         'dispatch_generation': int(data.get('dispatch_generation') or 1),
@@ -349,6 +351,9 @@ def _intent_from_job(job_id: str, data: dict[str, Any], *, created: bool = False
         'fanout_key': data.get('fanout_key') if isinstance(data.get('fanout_key'), str) else None,
         'created': created,
     }
+    if data.get('flex_arm') in ('control', 'treatment'):
+        result['flex_arm'] = data['flex_arm']
+    return result
 
 
 def _no_finalization_intent(status: str) -> FinalizationIntent:
@@ -597,6 +602,7 @@ def _create_or_get_finalization_intent_txn(
     expected_session_revision: str | None = None,
     account_deletion_ref: Any | None = None,
     require_expired_recording_lease: bool = False,
+    flex_arm: str | None = None,
 ) -> FinalizationIntent:
     """Persist finalization ownership before any pusher or task handoff.
 
@@ -781,6 +787,8 @@ def _create_or_get_finalization_intent_txn(
             'updated_at': now,
             'dispatch_requested_at': now,
         }
+        if trigger is ProcessingTrigger.CAPTURE_END and not requires_byok and flex_arm in ('control', 'treatment'):
+            job['flex_arm'] = flex_arm
         if trigger is ProcessingTrigger.SILENT_BACKFILL:
             job['delivery_policy'] = 'silent_backfill_v1'
             job['backfill_run_id'] = backfill_run_id
@@ -863,6 +871,7 @@ def create_or_get_finalization_intent(
     expected_update_time: datetime | None = None,
     backfill_run_id: str | None = None,
     expected_session_revision: str | None = None,
+    flex_arm: str | None = None,
 ) -> FinalizationIntent:
     client = _client(firestore_client)
     conversation_ref = _conversation_ref(client, uid, conversation_id)
@@ -895,6 +904,7 @@ def create_or_get_finalization_intent(
             expected_session_revision=expected_session_revision,
             account_deletion_ref=client.collection('account_deletions').document(uid),
             require_expired_recording_lease=require_expired_recording_lease,
+            flex_arm=flex_arm,
         )
 
     intent = transcript_pointer.run_preloaded_operation(
@@ -1042,12 +1052,15 @@ def _claim_finalization_job_txn(
     if status == 'queued':
         _record_projection_delta(transaction, projection_collection, job, queued=-1, leased=1)
     created_at = job.get('created_at')
-    return _claim_result(
+    result = _claim_result(
         'claimed',
         lease_epoch,
         attempt_count,
         created_at if isinstance(created_at, datetime) else None,
     )
+    if job.get('flex_arm') in ('control', 'treatment'):
+        result['flex_arm'] = job['flex_arm']
+    return result
 
 
 def claim_finalization_job(

@@ -103,7 +103,8 @@ async def test_frames_in_flight_across_a_rotation_land_in_exactly_one_window(
     archive._write = recording_write
     sealed = {}
 
-    async def schedule_finalization(cid):
+    async def schedule_finalization(cid, *, non_waited_live_close=False):
+        assert non_waited_live_close is True
         row = db.rows[_key(cid)]
         sealed[cid] = (row['server_batch_audio_start'], row['server_batch_audio_end'])
         db.rows[_key(cid)] = {**row, 'status': 'processing'}

@@ -34,7 +34,8 @@ def _connect(harness):
     controller.host.persistence.call = harness.call
     sealed = []
 
-    async def process(cid):
+    async def process(cid, *, non_waited_live_close):
+        assert non_waited_live_close is True
         sealed.append(cid)
         harness.rows[cid]['status'] = 'processing'
         return True

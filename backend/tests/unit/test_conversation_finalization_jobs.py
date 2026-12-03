@@ -109,7 +109,8 @@ def _admit_finalization(_conversation_data: dict) -> jobs.FinalizationAdmission:
     }
 
 
-def test_intent_persists_outbox_before_any_live_handoff_and_omits_byok_material():
+@pytest.mark.parametrize('flex_arm', [None, 'control', 'treatment'])
+def test_intent_persists_outbox_before_any_live_handoff_and_omits_byok_material(flex_arm):
     transaction = _Transaction()
     conversation_ref = _conversation({'client_platform': 'android'})
     collection = _Collection({})
@@ -123,12 +124,14 @@ def test_intent_persists_outbox_before_any_live_handoff_and_omits_byok_material(
         False,
         _admit_finalization,
         _now(),
+        flex_arm=flex_arm,
     )
 
     assert intent['status'] == 'queued'
     assert intent['job_id']
     assert len(transaction.sets) == 1
     job = transaction.sets[0][1]
+    assert intent.get('flex_arm') == job.get('flex_arm') == flex_arm
     assert job['uid'] == 'uid-1'
     assert job['conversation_id'] == 'conversation-1'
     assert job['dispatch_generation'] == 1

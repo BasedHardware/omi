@@ -199,6 +199,7 @@ class AccountingContext:
     idempotency_environment: str | None = None
     margin_revision: str = 'unknown'
     margin_input_size: str = 'unknown'
+    live_close_flex_arm: str | None = None
 
     @classmethod
     def create(
@@ -380,6 +381,9 @@ class AccountingEvent:
     idempotency_environment: str | None = None
     margin_revision: str = 'unknown'
     margin_input_size: str = 'unknown'
+    live_close_flex_arm: str | None = None
+
+    provider_attempt_ordinal: int = 1
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -712,6 +716,8 @@ def build_accounting_event(
         idempotency_environment=context.idempotency_environment,
         margin_revision=context.margin_revision,
         margin_input_size=context.margin_input_size,
+        live_close_flex_arm=context.live_close_flex_arm,
+        provider_attempt_ordinal=attempt.ordinal,
         invocation_id=context.invocation_id,
         occurred_at=now.isoformat(),
         date=now.date().isoformat(),

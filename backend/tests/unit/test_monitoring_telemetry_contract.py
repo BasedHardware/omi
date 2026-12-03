@@ -418,6 +418,8 @@ CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_sync_intake',
     'prometheus.googleapis.com/omi_journey_',
     'prometheus.googleapis.com/omi_client_journey_',
+    'prometheus.googleapis.com/omi_background_flex_budget_total/',
+    'prometheus.googleapis.com/omi_live_close_flex_terminal_total/',
     'prometheus.googleapis.com/omi_owner_recognition_conversations_total/',
     'prometheus.googleapis.com/omi_conversation_duration_seconds/',
     'prometheus.googleapis.com/omi_conversation_relevance_decision_total/',

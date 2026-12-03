@@ -54,6 +54,9 @@ from llm_gateway.gateway.executor import (
     selected_route_serving_class,
 )
 from llm_gateway.gateway.metrics import (
+    BACKGROUND_FLEX_HEADER_TOTAL,
+    FINALIZATION_FLEX_LANES,
+    LIVE_CLOSE_FLEX_ARMS,
     observe_error,
     observe_image_generation,
     observe_request_rejection,
@@ -173,6 +176,20 @@ async def _create_chat_completion(
         ):
             raise GatewayInvalidRequestError('idempotency requires a single-dispatch chat route')
         is_streaming = resolved_route.validated_request.forwarded_params.get('stream') is True
+        flex_budget = None if is_streaming else _background_flex_budget(request, caller.name)
+        if resolved_route.lane.lane_id in FINALIZATION_FLEX_LANES:
+            if is_streaming or caller.name != 'backend':
+                budget_outcome = 'excluded'
+            elif flex_budget is not None:
+                budget_outcome = 'accepted'
+            elif 'x-omi-background-flex-budget-ms' in request.headers:
+                budget_outcome = 'invalid'
+            else:
+                budget_outcome = 'missing'
+            BACKGROUND_FLEX_HEADER_TOTAL.labels(resolved_route.lane.lane_id, budget_outcome).inc()
+            arm = request.headers.get('x-omi-live-close-flex-arm')
+            if caller.name == 'backend' and arm in LIVE_CLOSE_FLEX_ARMS:
+                accounting_context = replace(accounting_context, live_close_flex_arm=arm)
         if proactivity is not None and is_streaming:
             raise GatewayInvalidRequestError(
                 'proactivity requires a nonstreaming exclusive budget', rejection_reason='proactivity_streaming'
@@ -194,7 +211,7 @@ async def _create_chat_completion(
                 provider_registry,
                 attempt_trace=attempt_trace,
                 max_provider_attempts=1 if keyed_request else None,
-                background_flex_budget_ms=_background_flex_budget(request, caller.name),
+                background_flex_budget_ms=flex_budget,
             )
         schedule_attempt_trace(accounting_context, attempt_trace)
         _safe_observe(

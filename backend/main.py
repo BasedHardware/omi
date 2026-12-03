@@ -12,6 +12,7 @@ from utils.firebase_admin_runtime import (
 )
 from config.backend_sync_workers import staging_telemetry_enabled, worker_budget, worker_directory
 from config.chat_first_e2e_fixture import is_chat_first_e2e_harness_runtime
+from config.listen_finalization import worker_http_timeout_seconds
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
 
 load_backend_env()  # No-op if no env files exist (production); stage + local overrides otherwise
@@ -191,7 +192,7 @@ paths_timeout = {
     "/v1/users/account-deletion-wipes/run": os.environ.get('HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT', 1500),
     # Same queue and dispatch deadline; a heavy owner's batch scan runs for minutes.
     "/v1/conversations/deletion-batch-purges/run": os.environ.get('HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT', 1500),
-    "/v1/conversation-finalization-jobs/run": os.environ.get('HTTP_LISTEN_FINALIZATION_RUN_TIMEOUT', 1500),
+    "/v1/conversation-finalization-jobs/run": worker_http_timeout_seconds(),
     # One v3 backfill step: a partition's outline pass, then notes until a 20-minute step deadline.
     "/v1/conversations-v3/backfill": 1500,
     # STT proxy: 30s slot wait + 300s parakeet client budget (get_stt_proxy_client)

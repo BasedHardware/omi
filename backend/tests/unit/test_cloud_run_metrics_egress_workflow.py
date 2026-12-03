@@ -7,6 +7,7 @@ Cloud Monitoring exporter and the Prometheus scrape configuration.
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 
 import pytest
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / '.github/workflows/gcp_cloud_run_metrics_egress.yml'
 EXPORTER_VALUES = ROOT / 'backend/charts/monitoring/prometheus-stackdriver-exporter'
 STACK_VALUES = ROOT / 'backend/charts/monitoring/kube-prometheus-stack'
+LIVE_CLOSE_FLEX_COUNTERS = ('omi_background_flex_budget_total', 'omi_live_close_flex_terminal_total')
 
 
 def _workflow() -> dict:
@@ -279,6 +281,29 @@ def test_workflow_values_exist_for_every_environment() -> None:
         assert (EXPORTER_VALUES / f'{environment}_omi_cloud_run_metrics_exporter.yaml').is_file()
         assert (EXPORTER_VALUES / f'{environment}_sync_omi_cloud_run_metrics_exporter.yaml').is_file()
         assert (STACK_VALUES / f'{environment}_omi_monitoring_values.yaml').is_file()
+
+
+@pytest.mark.parametrize('metric', LIVE_CLOSE_FLEX_COUNTERS)
+@pytest.mark.parametrize('profile_name', ('cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'))
+def test_cloud_run_sync_scrapes_live_close_flex_counters(profile_name: str, metric: str) -> None:
+    profile = ROOT / 'backend/deploy' / profile_name
+    config = yaml.safe_load(profile.read_text(encoding='utf-8'))
+    relabels = config['spec']['endpoints'][0]['metricRelabeling']
+    labels = {'__name__': metric}
+    for rule in relabels:
+        value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
+        if rule['action'] == 'keep':
+            assert re.fullmatch(rule['regex'], value), f'{profile.name} drops {metric}'
+        elif rule['action'] == 'drop':
+            assert not re.fullmatch(rule['regex'], value), f'{profile.name} drops {metric}'
+
+
+@pytest.mark.parametrize('metric', LIVE_CLOSE_FLEX_COUNTERS)
+@pytest.mark.parametrize('environment', ('dev', 'prod'))
+def test_cloud_run_sync_exporter_imports_live_close_flex_counters(environment: str, metric: str) -> None:
+    values = EXPORTER_VALUES / f'{environment}_sync_omi_cloud_run_metrics_exporter.yaml'
+    prefixes = yaml.safe_load(values.read_text(encoding='utf-8'))['stackdriver']['metrics']['prefixes']
+    assert f'prometheus.googleapis.com/{metric}/' in prefixes, f'{values.name} omits {metric}'
 
 
 def test_deadman_is_prod_only_and_cannot_block_the_helm_rollout() -> None:

@@ -385,7 +385,7 @@ async def test_a_refused_seal_does_not_loop(monkeypatch, rotation_on):
 
     controller.create_new_in_progress_conversation = AsyncMock(side_effect=create)
     await asyncio.wait_for(controller.lifecycle_loop(), 1)
-    controller.process_conversation.assert_awaited_once_with('current')
+    controller.process_conversation.assert_awaited_once_with('current', non_waited_live_close=True)
     assert controller.create_new_in_progress_conversation.await_count == 1
     assert host.persistence.call.await_args_list[1].args[1:] == (
         'test-owner',
@@ -497,7 +497,7 @@ async def test_teardown_drains_pending_seals_once(monkeypatch):
     controller, clock = _sealing_controller(AsyncMock(return_value=False))
     controller._unsealed_rotations['old'] = (2, NOW + timedelta(minutes=5))  # not due, still attempted
     await controller.drain_rotations()
-    controller.process_conversation.assert_awaited_once_with('old')
+    controller.process_conversation.assert_awaited_once_with('old', non_waited_live_close=True)
     assert controller._unsealed_rotations == {}
 
 

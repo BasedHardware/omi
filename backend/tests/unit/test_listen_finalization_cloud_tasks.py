@@ -3022,3 +3022,115 @@ async def test_recording_completed_replay_suppresses_fallback_intelligence(monke
     )
     persisted_finalizer.extract_memories.assert_not_called()
     persisted_finalizer.trigger_external_integrations.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ('arm', 'non_waited', 'with_binding', 'expected_route'),
+    [
+        ('treatment', True, True, 'cloud_tasks'),
+        ('control', True, True, 'pusher'),
+        ('treatment', False, True, 'pusher'),
+        ('treatment', True, False, 'pusher'),
+    ],
+)
+def test_live_close_flex_only_routes_eligible_treatment_to_tasks(
+    monkeypatch, arm, non_waited, with_binding, expected_route
+):
+    from config import listen_finalization
+    from utils.conversations import demand_processing
+
+    monkeypatch.setattr(listen_finalization, 'live_close_flex_arm', lambda uid: arm)
+    monkeypatch.setattr(lifecycle_service, 'is_listen_finalization_dispatch_enabled', lambda: False)
+    monkeypatch.setattr(lifecycle_service, 'is_listen_finalization_tasks_configured', lambda: with_binding)
+    monkeypatch.setattr(demand_processing, 'schedule', lambda *args: False)
+
+    def create_intent(*args, **kwargs):
+        return {
+            'job_id': 'job-1',
+            'status': 'queued',
+            'dispatch_generation': 1,
+            'requires_byok': False,
+            'flex_arm': kwargs.get('flex_arm'),
+        }
+
+    monkeypatch.setattr(jobs_db, 'create_or_get_finalization_intent', create_intent)
+    enqueue = MagicMock()
+    monkeypatch.setattr(lifecycle_service, 'enqueue_listen_finalization_job', enqueue)
+
+    result = lifecycle_service.request_finalization(
+        'uid-1', 'conversation-1', has_byok_keys=False, non_waited_live_close=non_waited
+    )
+
+    assert result['route'] == expected_route
+    if expected_route == 'cloud_tasks':
+        enqueue.assert_called_once_with('job-1', 1)
+    else:
+        enqueue.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ('arm', 'task_retry_count', 'approved', 'promoted', 'expired', 'expects_budget'),
+    [
+        ('treatment', 0, True, False, False, True),
+        ('treatment', 0, False, False, False, False),
+        ('treatment', 0, True, True, False, False),
+        ('treatment', 0, True, False, True, False),
+        pytest.param('control', 1, True, False, False, False, id='control-replay'),
+    ],
+)
+async def test_live_close_worker_flex_budget_respects_arm_release_promotion_and_lease(
+    monkeypatch, arm, task_retry_count, approved, promoted, expired, expects_budget
+):
+    from utils.conversations import demand_processing
+    from utils.llm import background_flex
+
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
+    monkeypatch.setattr(finalization_router, 'run_blocking', _inline_run_blocking)
+    monkeypatch.setattr(finalization_router, 'try_acquire_job_run_lock', lambda key: 'lock-token')
+    monkeypatch.setattr(finalization_router, 'release_job_run_lock', lambda key, token: None)
+    monkeypatch.setattr(finalization_router, 'live_close_flex_arm', lambda uid: 'treatment' if approved else None)
+    monkeypatch.setattr(demand_processing, 'enabled', lambda uid: False)
+
+    def admit(job_id, *, token, on_foreground=None):
+        if promoted:
+            on_foreground()
+        return True
+
+    monkeypatch.setattr(demand_processing, 'admit', admit)
+    monkeypatch.setattr(
+        jobs_db, 'claim_finalization_job', lambda *args, **kwargs: {'status': 'claimed', 'lease_epoch': 1}
+    )
+    now = datetime.now(timezone.utc)
+    job = {
+        'uid': 'uid-1',
+        'conversation_id': 'conversation-1',
+        'flex_arm': arm,
+        'lease_expires_at': now + timedelta(seconds=-1 if expired else 70),
+    }
+    monkeypatch.setattr(jobs_db, 'get_finalization_job', lambda job_id: job)
+
+    headers = {}
+
+    async def finalize(*args, background_flex_eligible, **kwargs):
+        with background_flex.background_flex(
+            now if background_flex_eligible else None, features=frozenset({'conv_structure'})
+        ):
+            headers.update(background_flex.gateway_headers('conv_structure'))
+        return ConversationFinalizationDisposition.completed
+
+    finalizer = AsyncMock(side_effect=finalize)
+    monkeypatch.setattr(finalization_router, 'finalize_persisted_conversation', finalizer)
+    monkeypatch.setattr(jobs_db, 'mark_finalization_completed', MagicMock(return_value=True))
+    monkeypatch.setattr(finalization_router, 'record_capture_finalization_terminal', MagicMock())
+
+    response = await finalization_router.run_listen_finalization_job(
+        _Request({'job_id': 'job-1', 'dispatch_generation': 1}), task_retry_count=task_retry_count
+    )
+    assert response.status_code == 200
+    finalizer.assert_awaited_once()
+    assert headers[background_flex.ARM_HEADER] == arm
+    if expects_budget:
+        assert 0 < int(headers[background_flex.BUDGET_HEADER]) <= 55_000
+    else:
+        assert background_flex.BUDGET_HEADER not in headers
