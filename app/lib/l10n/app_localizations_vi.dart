@@ -9,6 +9,13 @@ class AppLocalizationsVi extends AppLocalizations {
   AppLocalizationsVi([String locale = 'vi']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Chia sẻ báo cáo độ tin cậy của bản ghi âm';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Khoảng 12 giờ một lần, chia sẻ thời gian ghi chính xác của từng đoạn, trạng thái tải lên và xác nhận, cùng tình trạng thiết bị với bộ phận hỗ trợ Omi. Báo cáo được liên kết với tài khoản của bạn và lưu trong 30 ngày, không chứa âm thanh hay văn bản hội thoại. Báo cáo cũng được gửi khi bạn mở màn hình này, tối đa một lần mỗi phút.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Phiên đã hết hạn — hãy đăng nhập lại.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Nhấn Đồng bộ để bắt đầu';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Pendant chưa kết nối. Kết nối để đồng bộ.';
@@ -9149,8 +9186,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncCardThrottlePaused => 'Đồng bộ hóa tạm dừng trong giây lát — sẽ tự động tiếp tục';
 
   @override
-  String get syncCardBackendBusy =>
-      'Máy chủ Omi đang quá tải — bản ghi của bạn sẽ được đồng bộ khi dung lượng được khôi phục';
+  String get syncCardBackendBusy => 'Tải lên đang tạm dừng';
+
+  @override
+  String get syncCardPausedOnPhone => 'Âm thanh của bạn được lưu trên điện thoại này.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Không thể xác định phiên bản firmware hiện tại';
@@ -13349,7 +13388,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Tệp âm thanh';
 
   @override
-  String get syncDetailsServerJobs => 'Tác vụ máy chủ (xong / tổng)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Tệp đã tải lên đang chờ kết quả';
 
   @override
   String get syncDetailsCopy => 'Sao chép chi tiết cho bộ phận hỗ trợ';
@@ -15673,6 +15712,24 @@ class AppLocalizationsVi extends AppLocalizations {
       'Một số bản ghi âm vẫn còn trên thiết bị của bạn. Hãy đợi chúng đồng bộ xong lên điện thoại, sau đó bắt đầu cập nhật.';
 
   @override
+  String get deleteFromServerTitle => 'Xóa ở mọi nơi?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Bản ghi này đã được tải lên nhưng chưa được chép lời. Xóa bản ghi cũng sẽ xóa vĩnh viễn bản sao trên máy chủ của Omi, nên nó sẽ không bao giờ được chép lời. Không thể hoàn tác thao tác này.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Đã được chép lời. Hãy xóa cuộc trò chuyện của nó để gỡ bỏ.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Bản ghi này vẫn sẽ được xử lý. Bạn có thể xóa cuộc trò chuyện khi nó xuất hiện.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Xóa tại đây sẽ xóa bản sao trên điện thoại. Cuộc trò chuyện của những bản ghi đã được chép lời vẫn được giữ lại.';
+
+  @override
   String get batteryRestartToRefresh => 'Khởi động lại Omi để làm mới';
 
   @override
@@ -16560,4 +16617,21 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Chuyển';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vẫn đang kết nối · hãy giữ thiết bị cạnh điện thoại của bạn';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Nhấn để thử lại';
+
+  @override
+  String get pairingStopConnecting => 'Dừng kết nối';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Không ở gần ($count)';
+  }
 }

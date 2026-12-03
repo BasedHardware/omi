@@ -58,7 +58,7 @@ def retain(uid, cid, row, paths):
     finally:
         iterator.close()
     protection = row.get('data_protection_level') or gap.users_db.get_data_protection_level(uid)
-    bucket = gap.gap_fill_bucket(uid, client)
+    bucket = gap.gap_fill_bucket(client)
     budget = MAX_FILL_SECONDS * gap.RATE
     for unit in gap.source_units(paths):
         pcm = gap.wav_pcm(unit.wav)
