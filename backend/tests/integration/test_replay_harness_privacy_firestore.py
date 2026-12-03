@@ -137,6 +137,34 @@ def test_deletion_marker_request_scope_rechecks_redis_after_another_request_writ
         assert result.details['cache_events']['deletion_marker_cache:hit'] == marker_hits
 
 
+@pytest.mark.parametrize('kind', ['grace_intent', 'wipe_intent'])
+def test_runtime_env_cli_replays_shipped_found_cache_off(tmp_path, kind):
+    """The real --runtime-env path (CLI, offline render, allowlist) carries the shipped false."""
+    import hashlib
+
+    from testing.replay_harness.cli import main
+
+    case = tmp_path / 'case'
+    case.mkdir()
+    corpus = json.dumps(
+        {'privacy_cache': {'transitions': [{'family': 'deletion_marker', 'kind': kind, 'fault': 'request_memo'}]}}
+    )
+    (case / 'corpus.json').write_text(corpus)
+    manifest = json.loads((FIXTURE / 'manifest.json').read_text())
+    manifest.update(id='found-cache-runtime-env', seed_blob_sha256=[hashlib.sha256(corpus.encode()).hexdigest()])
+    (case / 'manifest.json').write_text(json.dumps(manifest))
+    output = tmp_path / 'out'
+
+    assert main(['run', '--case', str(case), '--runtime-env', 'backend', '--output', str(output)]) == 0
+    item = json.loads((output / 'found-cache-runtime-env.json').read_text())
+    assert 'DELETION_MARKER_FOUND_CACHE' in item['runtime_env']['applied_keys']
+    details = item['stages'][0]['details']
+    assert details['verified_transitions'] == 1, json.dumps(details)
+    # Found caching off: only the absent marker is a cache hit (3 when the key is dropped and the
+    # cleared replay environment reads the kill switch as on).
+    assert details['cache_events']['deletion_marker_cache:hit'] == 1
+
+
 def test_stage_rejects_reintroduced_deletion_marker_request_memo(monkeypatch):
     from database import account_deletion_marker as marker, fsr_read_cache as cache
     from testing.replay_harness.stages.privacy_cache import PrivacyCacheDriver
