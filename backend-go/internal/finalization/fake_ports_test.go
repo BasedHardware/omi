@@ -161,7 +161,7 @@ func (p *fakePorts) ClaimFanout(_ context.Context, g queue.Guarded, claim Claim)
 	return Fanout{State: FanoutAcquired, Key: "fixture-revision-fanout", Conversation: p.conversation}, g.Err()
 }
 
-func (p *fakePorts) CompleteFanout(_ context.Context, g queue.Guarded, _ Claim, dropped bool) (TerminalState, error) {
+func (p *fakePorts) CompleteFanout(_ context.Context, g queue.Guarded, _ Claim, dropped, _ bool) (TerminalState, error) {
 	if err := g.Err(); err != nil {
 		return TerminalPending, err
 	}

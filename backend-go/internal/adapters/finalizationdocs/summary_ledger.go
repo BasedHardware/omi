@@ -45,16 +45,16 @@ func summaryLedgerClock(row document) time.Time {
 // Observe the committed receipt in a separate transaction so a ledger
 // failure cannot change the finalization outcome. Reconciliation can retry
 // this write if the worker stops between the two commits.
-func (s Store) observeSummaryLedger(ctx context.Context, g queue.Guarded, claim finalization.Claim, syncRevision int64) {
+func (s Store) observeSummaryLedger(ctx context.Context, g queue.Guarded, claim finalization.Claim, syncRevision int64, afterNotes bool) bool {
 	if s.SummaryLedgerTTL == 0 || syncRevision == 0 {
-		return
+		return false
 	}
+	var observed bool
 	err := s.withJob(ctx, g, claim, "summary_ledger", func(tx *docstore.Tx, _ jobTarget, job document, now time.Time, bound boundReader) error {
+		observed = false
 		source := bound()
 		receipt := summaryLedgerClock(source.row)
-		state := terminal(job)
-		if (state != finalization.TerminalComplete && (state != finalization.TerminalDeliveryDropped || receipt.IsZero())) ||
-			summaryLedgerRevision(job, source.row) != syncRevision {
+		if !observesSummaryLedger(job, source.row, claim, syncRevision, receipt, afterNotes) {
 			return nil
 		}
 		ref, pathErr := docstore.Doc("users", claim.Intent.Ref.Owner, "pipeline_ledger", claim.Intent.Ref.ID)
@@ -67,10 +67,11 @@ func (s Store) observeSummaryLedger(ctx context.Context, g queue.Guarded, claim 
 		}
 		var next document
 		if !receipt.IsZero() {
-			next = planRichSummaryLedger(current, claim.Intent.Ref.Owner, receipt.UnixMicro(), now, s.SummaryLedgerTTL)
+			next = planRichSummaryLedger(current, claim.Intent.Ref.Owner, receipt.UnixMicro(), s.Clock.Now, s.SummaryLedgerTTL)
 		} else {
 			next = planNoiseLedger(current, claim.Intent.Ref.Owner, source.version.UnixMicro(), now, s.SummaryLedgerTTL)
 		}
+		observed = true
 		if next == nil {
 			return nil
 		}
@@ -80,14 +81,25 @@ func (s Store) observeSummaryLedger(ctx context.Context, g queue.Guarded, claim 
 		!errors.Is(err, queue.ErrLease) && s.ObserveSummaryLedgerFailure != nil {
 		s.ObserveSummaryLedgerFailure()
 	}
+	return err == nil && observed
 }
 
-func planRichSummaryLedger(current document, owner string, revision int64, now time.Time, ttl time.Duration) document {
+func observesSummaryLedger(job, row document, claim finalization.Claim, revision int64, receipt time.Time, afterNotes bool) bool {
+	if afterNotes {
+		return owns(job, claim) && !receipt.IsZero() && field[string](row, "status") == completed &&
+			field[int64](row, "sync_content_revision") == revision
+	}
+	state := terminal(job)
+	return (state == finalization.TerminalComplete || (state == finalization.TerminalDeliveryDropped && !receipt.IsZero())) &&
+		summaryLedgerRevision(job, row) == revision
+}
+
+func planRichSummaryLedger(current document, owner string, revision int64, now func() time.Time, ttl time.Duration) document {
 	if field[int64](current, "revision") >= revision {
 		return nil
 	}
-	noted := ledgerTransition(current, owner, "noted", revision, now, ttl)
-	return ledgerTransition(noted, owner, "done", revision+1, now, ttl)
+	noted := ledgerTransition(current, owner, "noted", revision, now().UTC(), ttl)
+	return ledgerTransition(noted, owner, "done", revision+1, now().UTC(), ttl)
 }
 
 // This is the noise transition from database/pipeline_ledger.py. Its
@@ -102,7 +114,7 @@ func planNoiseLedger(current document, owner string, revision int64, now time.Ti
 }
 
 func ledgerTransition(current document, owner, stage string, revision int64, now time.Time, ttl time.Duration) document {
-	stamp := float64(now.UnixMicro()) / 1e6
+	stamp := float64(now.Unix()) + float64(now.Nanosecond())/1e9
 	digest := sha256.Sum256([]byte(owner))
 	history := field[[]any](current, "transitions")
 	history = history[max(0, len(history)-15):]

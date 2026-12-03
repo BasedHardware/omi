@@ -118,7 +118,7 @@ func testFoldedLedgerReconciliation(t *testing.T, discard bool) {
 	// Simulate a worker exiting after the real commit and before accounting.
 	withoutObserver := store
 	withoutObserver.SummaryLedgerTTL = 0
-	if state, err := withoutObserver.CompleteFanout(t.Context(), guard, claim, false); err != nil || state != finalization.TerminalComplete {
+	if state, err := withoutObserver.CompleteFanout(t.Context(), guard, claim, false, false); err != nil || state != finalization.TerminalComplete {
 		t.Fatalf("fanout: %v %v", state, err)
 	}
 	claim.Epoch++
@@ -205,5 +205,73 @@ func TestNoiseLedgerPreservesExistingTerminalOrNewerStage(t *testing.T) {
 		if next := planNoiseLedger(current, "fixture-owner", 100, now, 26*time.Hour); next != nil {
 			t.Fatalf("unexpected transition from %+v: %+v", current, next)
 		}
+	}
+}
+
+func TestRichSummaryLedgerSamplesEachTransition(t *testing.T) {
+	start := time.Unix(100, 123).UTC()
+	noted := time.Unix(101, 900).UTC()
+	done := noted.Add(13 * time.Microsecond)
+	times := []time.Time{noted, done}
+	calls := 0
+	next := planRichSummaryLedger(document{"stage": "sealed", "end_at": float64(start.Unix())}, "fixture-owner", 7, func() time.Time {
+		sample := times[calls]
+		calls++
+		return sample
+	}, 26*time.Hour)
+	history := field[[]any](next, "transitions")
+	if calls != 2 || len(history) != 2 || next["stage"] != "done" || next["revision"] != int64(8) ||
+		next["end_at"] != float64(start.Unix()) || next["expires_at"] != done.Add(26*time.Hour) ||
+		field[float64](next, "home_ready_at") >= field[float64](next, "episode_done_at") {
+		t.Fatalf("unexpected summary ledger clocks: calls=%d row=%+v", calls, next)
+	}
+}
+
+func TestFoldedRichSummaryObservesHomeBeforeFanout(t *testing.T) {
+	store, bench, req := setup(t)
+	store.SyncOnly = true
+	store.SummaryLedgerTTL = 26 * time.Hour
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
+	}
+	put(t, bench, conversationPath, document{
+		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
+		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+	})
+	intent, err := store.AdmitFoldedSync(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req.Ref, acceptFoldedReservation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	claim := finalization.Claim{Intent: intent, Epoch: 1}
+	if _, _, err := store.BeginSync(t.Context(), guard, claim); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := conversationRef(req.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fanout, err := store.ApplyAndClaimFanout(t.Context(), guard, claim, true, false, func(tx *docstore.Tx, _ map[string]any) (bool, error) {
+		notesAt := store.Clock.Now().UTC()
+		return true, tx.Update(ref, document{
+			"status": completed, "summary_output_present": true, "notes_written_at": notesAt,
+			"summary_completed_at":        float64(notesAt.UnixMicro()) / 1e6,
+			"go_sync_inline_fanout_epoch": claim.Epoch, "go_sync_inline_fanout_revision": int64(1),
+		})
+	})
+	if err != nil || !fanout.SummaryLedgerObserved {
+		t.Fatalf("Home observation before fanout: %+v, %v", fanout, err)
+	}
+	doc := bench.Raw.Doc("users/" + req.Ref.Owner + "/pipeline_ledger/" + req.Ref.ID)
+	first, err := doc.Get(t.Context())
+	if err != nil || first.Data()["stage"] != "done" {
+		t.Fatalf("Home accounting did not precede fanout: %v", err)
+	}
+	if state, err := store.CompleteFanout(t.Context(), guard, claim, false, fanout.SummaryLedgerObserved); err != nil || state != finalization.TerminalComplete {
+		t.Fatalf("fanout: %v %v", state, err)
+	}
+	after, err := doc.Get(t.Context())
+	if err != nil || !after.UpdateTime.Equal(first.UpdateTime) {
+		t.Fatalf("fanout rewrote Home accounting: %v", err)
 	}
 }

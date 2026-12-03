@@ -47,19 +47,22 @@ func claimFanout(tx *docstore.Tx, ref jobTarget, job document, claim finalizatio
 // ApplyAndClaimFanout stages finalization and its fanout intent under the
 // same lease and source checks.
 func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, inline, suppressEffects bool,
-	apply func(*docstore.Tx, map[string]any) error,
+	apply func(*docstore.Tx, map[string]any) (bool, error),
 ) (finalization.Fanout, error) {
 	if !s.SyncOnly {
 		return finalization.Fanout{}, finalization.ErrInvalid
 	}
 	var fanout finalization.Fanout
+	var homeReady bool
 	err := s.withJob(ctx, g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		if !owns(job, claim) || field[string](job, "fanout_status") == completed {
 			return queue.ErrLease
 		}
 		row := bound().row // withJob already checked the exact bound source.
-		if err := apply(tx, row); err != nil {
-			return err
+		var applyErr error
+		homeReady, applyErr = apply(tx, row)
+		if applyErr != nil {
+			return applyErr
 		}
 		snapshot := fanoutSnapshot(row)
 		snapshot.NoDerivedEffects = snapshot.NoDerivedEffects || suppressEffects
@@ -73,6 +76,11 @@ func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim f
 		fanout, stageErr = stageFanout(tx, ref, job, claim, now, snapshot)
 		return stageErr
 	})
+	if err == nil && homeReady {
+		// Python observes the first durable notes receipt immediately after its
+		// commit, before effects. Keep the observation best effort and fenced.
+		fanout.SummaryLedgerObserved = s.observeSummaryLedger(ctx, g, claim, fanout.Conversation.SyncRevision, true)
+	}
 	return fanout, err
 }
 
@@ -100,7 +108,7 @@ func (s Store) SettleEmptyDiscard(ctx context.Context, g queue.Guarded, claim fi
 	if err != nil {
 		return finalization.Fanout{}, err
 	}
-	s.observeSummaryLedger(ctx, g, claim, revision)
+	s.observeSummaryLedger(ctx, g, claim, revision, false)
 	return finalization.Fanout{State: finalization.FanoutSettled}, nil
 }
 
@@ -152,7 +160,7 @@ func fanoutSnapshot(row document) finalization.Conversation {
 
 // CompleteFanout commits only a claim owned by the current lease and only while
 // the conversation remains bound, completed and undiscarded.
-func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, dropped bool) (finalization.TerminalState, error) {
+func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, dropped, summaryLedgerObserved bool) (finalization.TerminalState, error) {
 	state := finalization.TerminalPending
 	var ledgerRevision int64
 	err := s.withJob(ctx, g, claim, "fanout_complete", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
@@ -188,8 +196,8 @@ func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finali
 		ledgerRevision = summaryLedgerRevision(job, row)
 		return settleErr
 	})
-	if err == nil {
-		s.observeSummaryLedger(ctx, g, claim, ledgerRevision)
+	if err == nil && !summaryLedgerObserved {
+		s.observeSummaryLedger(ctx, g, claim, ledgerRevision, false)
 	}
 	return state, err
 }

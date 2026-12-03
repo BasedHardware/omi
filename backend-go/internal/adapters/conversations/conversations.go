@@ -218,7 +218,7 @@ func (s Store) ApplyFinalization(ctx context.Context, g queue.Guarded, revision 
 			return getErr
 		}
 		var stageErr error
-		refused, stageErr = s.StageFinalization(tx, ref, revision, row, patch)
+		refused, _, stageErr = s.StageFinalization(tx, ref, revision, row, patch)
 		return stageErr
 	})
 	if err == nil && refused {
@@ -229,23 +229,23 @@ func (s Store) ApplyFinalization(ctx context.Context, g queue.Guarded, revision 
 
 // StageFinalization applies the revision-checked update inside an already
 // fenced transaction, letting a caller commit dependent job state atomically.
-func (s Store) StageFinalization(tx *docstore.Tx, ref Ref, revision Revision, row map[string]any, patch Finalization) (bool, error) {
+func (s Store) StageFinalization(tx *docstore.Tx, ref Ref, revision Revision, row map[string]any, patch Finalization) (refused, homeReady bool, err error) {
 	if ref != revision.ref {
-		return false, ErrChanged
+		return false, false, ErrChanged
 	}
 	path, err := docstore.Doc("users", ref.Owner, "conversations", ref.ID)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	current, revisionErr := rowRevision(ref, row)
 	if revisionErr != nil {
-		return false, revisionErr
+		return false, false, revisionErr
 	}
 	if current != revision {
-		return false, ErrChanged
+		return false, false, ErrChanged
 	}
 	if statusErr := validateStatus(patch); statusErr != nil {
-		return false, statusErr
+		return false, false, statusErr
 	}
 	fields, lifecycleRefused := finalizationFields(row, patch)
 	if patch.SyncFieldMask && !lifecycleRefused {
@@ -253,13 +253,13 @@ func (s Store) StageFinalization(tx *docstore.Tx, ref Ref, revision Revision, ro
 		// denial. Recheck the lane in the write transaction so batch
 		// sources remain with the producer that owns late-sweep intents.
 		if batchOwned(field[string](row, "record_lane_owner")) {
-			return false, ErrChanged
+			return false, false, ErrChanged
 		}
 		if maskErr := s.stageSyncFields(ref.Owner, fields, row, patch); maskErr != nil {
-			return false, maskErr
+			return false, false, maskErr
 		}
 		if speakerErr := s.stageSyncSpeakers(ref, fields, row); speakerErr != nil {
-			return false, speakerErr
+			return false, false, speakerErr
 		}
 		// The notes replace the structured content for the checked sync
 		// revision even when the existing corrections blob is reused.
@@ -268,9 +268,9 @@ func (s Store) StageFinalization(tx *docstore.Tx, ref Ref, revision Revision, ro
 		}
 	}
 	if len(fields) == 0 {
-		return lifecycleRefused, nil
+		return lifecycleRefused, false, nil
 	}
-	return lifecycleRefused, updateWithHome(tx, ref, path, fields, patch.SyncFieldMask && !lifecycleRefused, time.Time{})
+	return lifecycleRefused, patch.SyncFieldMask && fields["summary_completed_at"] != nil, updateWithHome(tx, ref, path, fields, patch.SyncFieldMask && !lifecycleRefused, time.Time{})
 }
 
 func get(tx *docstore.Tx, ref Ref, path docstore.Ref) (map[string]any, error) {

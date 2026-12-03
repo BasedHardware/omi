@@ -115,7 +115,7 @@ func TestF15AndF38CommitWinsAndTerminalProjectionIsExactlyOnce(t *testing.T) {
 	if err != nil || fanout.State != finalization.FanoutAcquired || fanout.Key == "" || fanout.Conversation.Notes.Title != "Latest title" {
 		t.Fatalf("claim did not return the committed snapshot: %+v %v", fanout, err)
 	}
-	if _, err := store.CompleteFanout(t.Context(), g, claim, true); err != nil {
+	if _, err := store.CompleteFanout(t.Context(), g, claim, true, false); err != nil {
 		t.Fatal(err)
 	}
 	claim.Epoch++

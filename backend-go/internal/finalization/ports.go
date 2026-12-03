@@ -105,9 +105,10 @@ const (
 
 // Fanout is a current document snapshot taken by the claim transaction.
 type Fanout struct {
-	State        FanoutState
-	Key          string
-	Conversation Conversation
+	State                 FanoutState
+	Key                   string
+	Conversation          Conversation
+	SummaryLedgerObserved bool
 }
 
 // TerminalState is the outcome of recovering durable completion or closing an
@@ -136,7 +137,7 @@ type Lifecycle interface {
 	// Begin returns whether the job snapshot requires prior completion reconciliation.
 	Begin(ctx context.Context, g queue.Guarded, claim Claim) (bool, error)
 	ClaimFanout(ctx context.Context, g queue.Guarded, claim Claim) (Fanout, error)
-	CompleteFanout(ctx context.Context, g queue.Guarded, claim Claim, dropped bool) (TerminalState, error)
+	CompleteFanout(ctx context.Context, g queue.Guarded, claim Claim, dropped, summaryLedgerObserved bool) (TerminalState, error)
 	ReconcileCompletion(ctx context.Context, g queue.Guarded, claim Claim) (TerminalState, error)
 	Fence(ctx context.Context, g queue.Guarded, claim Claim) (TerminalState, error)
 	DeadLetter(ctx context.Context, g queue.Guarded, claim Claim, cause queue.Cause, transient bool) (TerminalState, error)

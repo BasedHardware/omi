@@ -52,7 +52,7 @@ func (s Store) finish(ctx context.Context, g queue.Guarded, claim finalization.C
 	if err != nil {
 		return finalization.TerminalPending, err
 	}
-	s.observeSummaryLedger(ctx, g, claim, ledgerRevision)
+	s.observeSummaryLedger(ctx, g, claim, ledgerRevision, false)
 	return state, nil
 }
 
