@@ -122,6 +122,28 @@ class PrePushCiPredictionTests(unittest.TestCase):
             event="pull_request",
         )
 
+    def test_platform_workflow_changes_run_their_own_checks_on_prs_and_merge_groups(self) -> None:
+        desktop = [".github/workflows/desktop-swift-ci.yml", ".github/scripts/test_desktop_swift_ci_contract.py"]
+        mobile = [".github/workflows/mobile-app-checks.yml"]
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                desktop_plan = self.plan(desktop, event=event)
+                self.assertTrue(desktop_plan.includes("desktop-swift-tests"))
+                self.assertFalse(any(phase.startswith("app-") for phase in desktop_plan.ordered()))
+                mobile_plan = self.plan(mobile, event=event)
+                self.assertTrue(mobile_plan.includes("app-analysis-tests"))
+                self.assertFalse(mobile_plan.includes("desktop-swift-tests"))
+                for paths in (
+                    [*desktop, *mobile],
+                    ["scripts/pre_push_ci_prediction.py"],
+                    [*desktop, "app/lib/main.dart"],
+                ):
+                    plan = self.plan(paths, event=event)
+                    self.assertTrue(plan.includes("app-analysis-tests"))
+                    self.assertTrue(plan.includes("desktop-swift-tests"))
+        self.assertTrue(self.plan(desktop, event="push").includes("app-analysis-tests"))
+        self.assertTrue(self.plan(mobile, event="push").includes("desktop-swift-tests"))
+
     def test_mobile_release_text_and_docs_only_skip_dart_on_prs_and_in_the_queue(self) -> None:
         notes = ["app/changelog/unreleased/example.json", "app/changelog/releases/1.2.3.json", "app/README.md"]
         for event in ("pull_request", "merge_group"):
