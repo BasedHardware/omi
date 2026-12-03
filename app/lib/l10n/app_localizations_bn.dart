@@ -9,6 +9,13 @@ class AppLocalizationsBn extends AppLocalizations {
   AppLocalizationsBn([String locale = 'bn']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'রেকর্ডিংয়ের নির্ভরযোগ্যতার রিপোর্ট শেয়ার করুন';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'প্রায় ১২ ঘণ্টা পরপর Omi সাপোর্টকে প্রতিটি অংশ রেকর্ডের সঠিক সময়, আপলোড ও নিশ্চিতকরণের অবস্থা এবং ডিভাইসের অবস্থা জানান। রিপোর্ট আপনার অ্যাকাউন্টের সঙ্গে যুক্ত থাকে এবং ৩০ দিন রাখা হয়। এতে অডিও বা কথোপকথনের লেখা থাকে না। এই স্ক্রিন খুললেও রিপোর্ট পাঠানো হয়, প্রতি মিনিটে সর্বোচ্চ একবার।';
+
+  @override
   String get sessionExpiredSignInAgain => 'সেশনের মেয়াদ শেষ হয়েছে — আবার সাইন ইন করুন।';
 
   @override

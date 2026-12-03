@@ -57,6 +57,7 @@ def admit(
     require_artifacts: bool = False,
     policy: BatchUnitPolicy | None = None,
     enqueue: Callable[..., bool] | None = None,
+    unit_enqueues: dict[str, Callable[..., bool]] | None = None,
     adopt: Callable[[dict], bool] | None = None,
     record_barrier: dict | None = None,
     coalescing_group: dict | None = None,
@@ -70,7 +71,8 @@ def admit(
     """Admit one content upload atomically.
 
     ``enqueue(tx, item, now, *, policy)`` replaces the GPU-ring enqueue for every
-    item (the C8 provider-STT stage writes its units outside the ring) and must
+    item (the C8 provider-STT stage writes its units outside the ring).
+    ``unit_enqueues`` overrides it for individual segments. Both hooks must
     record the admission ``policy`` on the job as the ring does. ``adopt`` lets a caller take over a
     non-batch ledger row it has re-validated inside this transaction (a legacy
     row legacy can no longer finish); the batch ledger write below replaces it.
@@ -82,6 +84,7 @@ def admit(
     ``tail_capture_received_at`` carries the sync router's verified clock provenance.
     """
     enqueue_item = enqueue or Scheduler.enqueue_in_transaction
+    unit_enqueues = unit_enqueues or {}
     # Only the GPU ring has classes to be served in; a provider-stage enqueue takes no such argument.
     ring: dict[str, Any] = (
         {'service_priority': service_priority} if enqueue is None and service_priority is not None else {}
@@ -246,6 +249,8 @@ def admit(
                 retire_upload_reservation(artifact)
                 tx.put('artifacts', key, artifact)
             proposal = (source_aliases or {}).get(item.segment_id)
+            unit_enqueue = unit_enqueues.get(item.segment_id)
+            ring_unit = enqueue is None and proposal is None and unit_enqueue is None
             unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else ring
             if proposal is not None:
                 from database.batch_pipeline_source_reuse import enqueue_alias, attach_alias_artifacts
@@ -253,17 +258,20 @@ def admit(
                 created = enqueue_alias(tx, item, now, policy=admission, proposal=proposal)
                 attach_alias_artifacts(tx, item, proposal)
             else:
-                created = (
-                    Scheduler.enqueue_in_transaction(tx, item, now, policy=admission, park_allowance=True, **ring)
-                    if park_allowance
-                    else enqueue_item(tx, item, now, policy=admission, **unit_ring)
-                )
+                if unit_enqueue is not None:
+                    created = unit_enqueue(tx, item, now, policy=admission)
+                elif park_allowance:
+                    created = Scheduler.enqueue_in_transaction(
+                        tx, item, now, policy=admission, park_allowance=True, **ring
+                    )
+                else:
+                    created = enqueue_item(tx, item, now, policy=admission, **unit_ring)
                 if getattr(item, 'source_reuse_key', None):
                     marked = tx.get('jobs', item.segment_id)
                     stamp(marked, 'source_reuse_version')
                     tx.put('jobs', item.segment_id, marked)
             created_units += int(bool(created) and not item.shadow)
-            if created and sync_gpu and proposal is None:
+            if created and sync_gpu and ring_unit:
                 rule = 'unit_end' if promoted else 'lane_start'
                 # The class the ring serves (Scheduler.enqueue_in_transaction): an earlier service_priority
                 # (tail promotion or experiment fresh_class_for_new_audio) wins over the item's own class.
@@ -322,7 +330,7 @@ def admit(
             if partial_metadata.get('release'):
                 # Readers (hard-3, the 2h alarm) split released backfill from fresh audio per row.
                 job['release'] = partial_metadata['release']
-            if overflow_language and created and enqueue is None and proposal is None:
+            if overflow_language and created and ring_unit:
                 job[OVERFLOW_LANGUAGE_FIELD] = overflow_language
                 job[OVERFLOW_DUE_FIELD] = float(job.get('enqueued_at') or now) + overflow_thresholds()[0]
             tx.put('jobs', item.segment_id, job)
