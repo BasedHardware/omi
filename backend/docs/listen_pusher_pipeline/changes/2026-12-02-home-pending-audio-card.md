@@ -19,8 +19,10 @@ reads the app's Home makes (`GET /v1/conversations`, `GET /v1/conversations/live
 With the rule on for an account, the first default Home page of the phone app starts with one unstored
 row while the owner has waiting audio (`utils/conversations/v3/pending_audio.py`):
 
-- **Source.** The owner's batch units that are not merged yet (`merge_pending`), captured in the last
-  2 hours. One field-masked read, at most 160 rows, on the existing owner pending index
+- **Source.** The owner's batch units that have no transcript yet (queued, leased or at the vendor),
+  captured in the last 2 hours. A unit whose result is ready does not count: a silent result, or one
+  the merge leaves aside, keeps `merge_pending` for hours (prod, 2026-12-03: 9 of 11 rows the first
+  version would have shown were over such units, up to 2 hours old). One field-masked read, at most 160 rows, on the existing owner pending index
   (`database/batch_pipeline_store.recent_pending`). The index is earliest first, so a full page is
   followed from its last capture time, up to 3 reads; past that the card stands on the newest audio
   read. Both lanes put their units there: a sync upload at admission, a live recording at its seal.
