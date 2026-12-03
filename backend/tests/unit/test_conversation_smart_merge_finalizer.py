@@ -56,9 +56,6 @@ def harness(monkeypatch):
     calls = []
     row = {'id': 'n', 'status': 'completed', 'source': 'omi', 'discarded': False, **_BOUND}
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'false')
-    # The live-episode hook runs after fanout completion; its own tests cover it.
-    monkeypatch.setenv('CALLS_RECAP_MODE', 'off')
-    # This row has no live episode; retain the enabled notes-scheduling prelude.
 
     async def fake_run_blocking(_executor, function, *args, **kwargs):
         if function is finalizer.conversations_db.get_conversation:
@@ -66,8 +63,6 @@ def harness(monkeypatch):
             return row
         if function is finalizer.reserve_recording:
             # Exercise the real default-off gate; it must not claim a route or touch Firestore.
-            return function(*args, **kwargs)
-        if function is finalizer.apply_call_metadata:
             return function(*args, **kwargs)
         calls.append(function)
         if function is finalizer.finalization_jobs_db.get_finalization_job:

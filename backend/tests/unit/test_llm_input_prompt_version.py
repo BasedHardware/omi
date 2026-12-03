@@ -87,7 +87,11 @@ PINNED: dict[str, dict[str, str]] = {
         # code path called it, so prompt text and output are unchanged.
         # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
         # SCA-4388 also changes explicit-template empty handling in a hashed module.
-        'notes-11': '23551a2f2a3e03f5cb27bb7dd77abbde446b65b00923b0edd2b0c848389db45f',
+        # notes-11 digest refreshed in place (2026-11-28): deleting the NOTES_PACKET_V2 and
+        # CALLS_RECAP arms removes branches that never ran for any account (no mode or
+        # cohort was ever bound), so prompt inputs and output are unchanged and existing
+        # notes-11 checkpoints stay reusable. Do not bump the version for this.
+        'notes-11': 'f9d3bf0478e6540f396e71d754991a33f533a82def66b68592c5f7d357da5f53',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

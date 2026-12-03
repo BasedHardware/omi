@@ -123,7 +123,6 @@ def test_owner_authority_projection_keeps_unknown_speech(monkeypatch, trusted):
     from utils.conversations.owner_attribution import speaker_role_map
 
     monkeypatch.setenv('SPEAKER_ROLE_PROJECTION_ENABLED', 'true')
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
     segments = [
         {
             'text': 'I will approve the pilot budget.',
