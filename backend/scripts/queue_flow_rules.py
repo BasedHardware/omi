@@ -174,7 +174,7 @@ def flow_alerts():
                 expr += f' or ({arrivals} unless on(queue) (sum by(queue) ({_rows("done", hours, observed)}) > 0))'
             if 'privacy_late_erasure' in names:
                 counts = 'omi_batch_pipeline_privacy_post_window_pending' + PRIVACY_LABELS
-                latest = f'({PRIVACY_CLOCK} == on(phase) group_left max by(phase) ({PRIVACY_CLOCK}))'
+                latest = f'({PRIVACY_CLOCK} == on(phase) group_left() max by(phase) ({PRIVACY_CLOCK}))'
                 pending = f'{counts} and ignoring(job) {latest} and ignoring(job) ({PRIVACY_CLOCK} > time()-1800)'
                 expr += f' or ({_sample("privacy_late_erasure", f"max({pending}) > 0")} unless on(queue) (sum by(queue) ({_rows("done", hours, "privacy_late_erasure")}) > 0))'
             if 'batch_backlog_release' in names:
