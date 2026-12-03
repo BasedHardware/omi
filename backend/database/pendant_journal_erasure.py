@@ -1,6 +1,7 @@
 """Erase originals under a generation fence. A crash leaves a discoverable erasure request."""
 
 from database.pendant_journal_intake import dispatch_queue, erasure_queue, owners
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -75,11 +76,22 @@ def batch_input(uid, uri, stage):
 
 
 def revoke_journal_recordings(uid, *, delete_recordings):
-    erase_owner(uid, revoke=True)
+    # Both journal namespaces are fenced before the legacy purge. If storage
+    # is busy or unavailable, each committed journal marker is independently recoverable.
+    pending = _begin_erasure(uid, client=None, revoke=True, expected=None, stage=None)
     delete_recordings(uid)
+    try:
+        _erase_pending(uid, pending, None)
+    except Exception as error:
+        logging.getLogger(__name__).warning('event=pendant_journal_erasure_deferred type=%s', type(error).__name__)
 
 
 def erase_owner(uid, *, client=None, bucket=None, revoke=False, expected=None, stage=None):
+    pending = _begin_erasure(uid, client=client, revoke=revoke, expected=expected, stage=stage)
+    _erase_pending(uid, pending, bucket)
+
+
+def _begin_erasure(uid, *, client, revoke, expected, stage):
     from database._client import get_data_plane_firestore_client
     from database.pendant_journal_intake import Intake
 
@@ -107,8 +119,12 @@ def erase_owner(uid, *, client=None, bucket=None, revoke=False, expected=None, s
             pending.append((repo, snap.reference, marker, generation))
         return pending
 
-    for repo, root, pending, generation in repos[0].transaction(begin):
-        _erase_generation(uid, owner_key, repo, root, pending, generation, bucket)
+    return repos[0].transaction(begin)
+
+
+def _erase_pending(uid, requests, bucket):
+    for repo, root, pending, generation in requests:
+        _erase_generation(uid, root.id, repo, root, pending, generation, bucket)
 
 
 def _erase_generation(uid, owner_key, repo, root, pending, generation, bucket):

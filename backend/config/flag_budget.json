@@ -1372,6 +1372,14 @@
       "owner": "Goal: Pipeline / GPU efficiency",
       "review_by": "2026-12-31",
       "reason": "Per-client MPS device memory cap required before 3 processes per L4; SCA-5987"
+    },
+    "PENDANT_JOURNAL_ENROLL_PERCENT": {
+      "owner": "Goal: Pipeline / SCA-6380",
+      "review_by": "2026-12-05"
+    },
+    "PENDANT_JOURNAL_SHADOW": {
+      "owner": "Goal: Pipeline / SCA-6380",
+      "review_by": "2026-12-05"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

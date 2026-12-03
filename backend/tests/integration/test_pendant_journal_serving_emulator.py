@@ -149,3 +149,65 @@ def test_delete_recordings_closes_batch_reader_and_staged_only_copy(serving, tmp
     assert service.capability(uid, source)['generation'] > gen
     with pytest.raises(BatchPrivacyBlocked):
         batch_artifact_authorize(store, item)
+
+
+@pytest.mark.asyncio
+async def test_reader_defers_journal_but_never_skips_conversation_delete(serving, monkeypatch):
+    from database import _client
+    from database.batch_pipeline_privacy import privacy_owner_key
+    from database.pendant_journal_erasure import revoke_journal_recordings
+    from database.pendant_journal_intake import erasure_queue, owners
+
+    uid, source, client, bucket = serving
+    generation = service.capability(uid, source)['generation']
+    data = json.dumps(message(source, generation)).encode()
+    service.dispatch(uid, data, 'socket')
+    owner = privacy_owner_key(uid)
+    root = owners(client, 'dev').document(owner)
+    root.update({'readers': {'fixture-reader': time.time() + 45}})
+    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
+    conversation = bucket.blob(uid + '/conversation.wav')
+    conversation.upload_from_string(b'synthetic conversation')
+    marker = erasure_queue(client, 'dev').document(owner)
+
+    def purge_legacy(principal):
+        assert principal == uid
+        assert client.collection('users').document(uid).get().get('store_recording_permission') is False
+        assert marker.get().get('generation') == generation
+        conversation.delete()
+
+    revoke_journal_recordings(uid, delete_recordings=purge_legacy)
+    assert not conversation.exists()
+    assert root.get().get('state') == 'draining'
+    assert marker.get().exists
+    root.update({'readers': {}})
+    marker.update({'available': 0})
+    await worker.sweep(client=client, bucket=bucket)
+    assert root.get().get('state') == 'erased'
+    assert not marker.get().exists
+
+
+def test_transports_distinguish_rate_limits_and_privacy_refusals():
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from utils.batch_pipeline.pendant_journal_routes import routes
+
+    async def refuse(uid, body):
+        if body == b'rate':
+            raise HTTPException(429, headers={'Retry-After': '17'})
+        raise BatchPrivacyBlocked('account_deleted')
+
+    http, ws = routes(refuse, authenticate_http=lambda: 'fixture', authenticate_socket=lambda: 'fixture')
+    app = FastAPI()
+    app.include_router(http)
+    app.include_router(ws)
+    with TestClient(app) as client:
+        limit = client.post('/v1/pendant-journal', content=b'rate')
+        assert limit.status_code == 429 and limit.headers['Retry-After'] == '17'
+        held = client.post('/v1/pendant-journal', content=b'privacy')
+        assert held.status_code == 409 and held.json()['status'] == 'held'
+        with client.websocket_connect('/v1/pendant-journal/stream', subprotocols=['omi.pendant.journal.v1']) as sock:
+            sock.send_bytes(b'privacy')
+            assert sock.receive_json()['status'] == 'held'
