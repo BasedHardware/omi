@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-launch-duty-waits-for-ui-frame-on-background-relaunch",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "Work every process start owes regardless of UI, such as managing the saved pendant so recording resumes, must not be reachable only through a drawn frame or a screen's first build. iOS relaunches the app in the background after ending it, draws no frame there and suspends the process within seconds, so a duty scheduled from a frame callback, or owned by a screen behind an asynchronous gate, does not run until the user opens the app.",
+  "canonical_prevention": "Start launch duties from a frame-independent hook behind the same account and onboarding gates as the screen that used to own them, sharing those gates as one predicate instead of restating them. Natively hold one bounded background task from the background relaunch until Dart has taken over. Cover the Dart hook with a test that never pumps a frame and the hold with the native manager harness.",
+  "canonical_prevention_artifact": [
+    "app/test/unit/launch_pendant_connect_test.dart",
+    "app/ios/test/omi_ble_connection_policy_test.rb"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/core/app_shell.dart",
+    "app/lib/core/launch_pendant_connect.dart",
+    "app/ios/Runner/Ble/OmiBleManager.swift"
+  ],
+  "status": "open"
+}
