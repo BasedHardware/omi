@@ -113,7 +113,7 @@ void main() {
     required bool serverAudio,
     required LocalConversationAudio local,
     required Future<ApiResult<AudioUrlsResponse>> Function(String) fetch,
-    Future<LocalConversationAudio>? localAnswer,
+    Future<LocalConversationAudio> Function()? localAnswer,
   }) async {
     final conversation = ServerConversation(
       id: 'conv-local',
@@ -153,7 +153,7 @@ void main() {
               onStopPressed: () {},
               conversation: conversation,
               fetchAudioUrls: fetch,
-              findLocalAudio: (_) => localAnswer ?? Future.value(local),
+              findLocalAudio: (_) => localAnswer?.call() ?? Future.value(local),
               decodeLocalWal: (wal, dir) async => wav,
             ),
           ),
@@ -263,14 +263,57 @@ void main() {
     expect(fetches, 0);
   });
 
+  testWidgets('phone-only retry stays available after the last matching WAL disappears', (tester) async {
+    var coverage = LocalConversationAudio.partialMissingFile;
+    var probes = 0;
+    await pumpBar(tester,
+        serverAudio: false,
+        local: coverage,
+        localAnswer: () async {
+          probes++;
+          return coverage;
+        },
+        fetch: (_) => throw StateError('phone-only playback contacted the server'));
+    expect(find.text('Audio Unavailable'), findsOneWidget);
+    coverage = LocalConversationAudio.none;
+    final retry = find.byKey(const Key('detail_audio_retry'));
+    await tapInRealZone(tester, retry);
+    await settle(tester);
+    expect(probes, 2);
+    expect(find.text('Audio Unavailable'), findsOneWidget);
+    expect(retry.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('retry picks up phone-only coverage recovered after opening', (tester) async {
+    final player = _FakePlayer()..install(tester);
+    var coverage = LocalConversationAudio.partialMissingFile;
+    await pumpBar(tester,
+        serverAudio: false,
+        local: coverage,
+        localAnswer: () async => coverage,
+        fetch: (_) => throw StateError('phone-only playback contacted the server'));
+    expect(find.text('Audio Unavailable'), findsOneWidget);
+    coverage = _full();
+    await tapInRealZone(tester, find.byKey(const Key('detail_audio_retry')));
+    await settle(tester);
+    expect(player.loads, 1);
+    expect(find.text('Audio Unavailable'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await settle(tester);
+  });
+
   testWidgets('a tap before the open-time probe answers waits for it and plays locally', (tester) async {
     final player = _FakePlayer()..install(tester);
     final answer = Completer<LocalConversationAudio>();
     var fetches = 0;
-    await pumpBar(tester, serverAudio: true, local: _full(), localAnswer: answer.future, fetch: (_) async {
-      fetches++;
-      return ApiSuccess(AudioUrlsResponse(files: []));
-    });
+    await pumpBar(tester,
+        serverAudio: true,
+        local: _full(),
+        localAnswer: () => answer.future,
+        fetch: (_) async {
+          fetches++;
+          return ApiSuccess(AudioUrlsResponse(files: []));
+        });
     await tapInRealZone(tester, find.bySemanticsLabel('Play'));
     answer.complete(_full());
     await settle(tester);
