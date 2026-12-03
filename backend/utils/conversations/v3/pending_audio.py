@@ -151,7 +151,7 @@ def _read_units(uid: str, now: datetime) -> list[dict]:
     )
 
 
-def _read_windows(uid: str, now: datetime, since: datetime) -> list[Mapping[str, Any]]:
+def _read_windows(uid: str, now: datetime, since: datetime) -> Sequence[Mapping[str, Any]]:
     from database import conversations_v3_live
 
     return conversations_v3_live.recent_windows(uid, now=now, max_idle=now - since, max_rows=WINDOW_READ_LIMIT)[0]
