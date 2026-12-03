@@ -217,6 +217,36 @@ class AppLocalizationsTh extends AppLocalizations {
   String get tapSyncToStart => 'แตะซิงค์เพื่อเริ่มต้น';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'ไม่ได้เชื่อมต่อจี้ เชื่อมต่อเพื่อซิงค์';
 
   @override
@@ -13285,7 +13315,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ไฟล์เสียง';
 
   @override
-  String get syncDetailsServerJobs => 'งานบนเซิร์ฟเวอร์ (เสร็จ / ทั้งหมด)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'ไฟล์ที่อัปโหลดแล้วและกำลังรอผล';
 
   @override
   String get syncDetailsCopy => 'คัดลอกรายละเอียดสำหรับฝ่ายสนับสนุน';
@@ -15596,6 +15626,23 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'ไฟล์บันทึกเสียงบางส่วนยังอยู่ในอุปกรณ์ของคุณ รอให้ซิงค์ไปยังโทรศัพท์เสร็จก่อน แล้วจึงเริ่มการอัปเดต';
+
+  @override
+  String get deleteFromServerTitle => 'ลบทุกที่ใช่ไหม';
+
+  @override
+  String get deleteFromServerMessage =>
+      'การบันทึกนี้อัปโหลดแล้วแต่ยังไม่ได้ถอดเสียง การลบจะลบสำเนาบนเซิร์ฟเวอร์ของ Omi อย่างถาวรด้วย จึงจะไม่ถูกถอดเสียงอีกเลย การดำเนินการนี้ไม่สามารถย้อนกลับได้';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'ถอดเสียงแล้ว ลบบทสนทนาของรายการนี้เพื่อนำออก';
+
+  @override
+  String get deletedRecordingWillBeProcessed => 'ระบบจะประมวลผลการบันทึกนี้ต่อไป คุณสามารถลบการสนทนาได้เมื่อปรากฏขึ้น';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'การลบจากที่นี่จะนำสำเนาออกจากโทรศัพท์ การสนทนาจากการบันทึกที่ถอดเสียงแล้วจะยังคงอยู่';
 
   @override
   String get batteryRestartToRefresh => 'รีสตาร์ท Omi เพื่อรีเฟรช';

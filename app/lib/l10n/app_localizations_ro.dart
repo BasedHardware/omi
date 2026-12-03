@@ -219,6 +219,36 @@ class AppLocalizationsRo extends AppLocalizations {
   String get tapSyncToStart => 'Apasă Sincronizează pentru a începe';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Pandantivul nu este conectat. Conectează pentru a sincroniza.';
 
   @override
@@ -13407,7 +13437,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Fișiere audio';
 
   @override
-  String get syncDetailsServerJobs => 'Joburi pe server (finalizate / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Fișiere încărcate în așteptarea rezultatelor';
 
   @override
   String get syncDetailsCopy => 'Copiază detaliile pentru asistență';
@@ -15735,6 +15765,24 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Unele înregistrări sunt încă pe dispozitivul tău. Lasă-le să termine de sincronizat cu telefonul tău, apoi pornește actualizarea.';
+
+  @override
+  String get deleteFromServerTitle => 'Ștergi peste tot?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Această înregistrare a fost încărcată, dar nu a fost încă transcrisă. Ștergerea ei elimină definitiv și copia de pe serverele Omi, așa că nu va fi transcrisă niciodată. Acțiunea nu poate fi anulată.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Deja transcrisă. Șterge conversația ei pentru a o elimina.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Această înregistrare va fi procesată în continuare. Poți șterge conversația când apare.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Ștergerea de aici elimină copia de pe telefon. Conversațiile înregistrărilor deja transcrise rămân.';
 
   @override
   String get batteryRestartToRefresh => 'Repornește Omi pentru a actualiza valoarea';

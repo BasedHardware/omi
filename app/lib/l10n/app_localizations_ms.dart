@@ -218,6 +218,36 @@ class AppLocalizationsMs extends AppLocalizations {
   String get tapSyncToStart => 'Ketik Segerak untuk mula';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Pendant tidak disambungkan. Sambung untuk menyegerakkan.';
 
   @override
@@ -13382,7 +13412,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Fail audio';
 
   @override
-  String get syncDetailsServerJobs => 'Tugas pelayan (selesai / jumlah)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Fail yang dimuat naik dan menunggu hasil';
 
   @override
   String get syncDetailsCopy => 'Salin butiran untuk sokongan';
@@ -15708,6 +15738,24 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Sebahagian rakaman masih berada pada peranti anda. Biarkan ia selesai disegerakkan ke telefon anda, kemudian mulakan kemas kini.';
+
+  @override
+  String get deleteFromServerTitle => 'Padam di semua tempat?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Rakaman ini telah dimuat naik tetapi belum ditranskripsi. Memadamnya turut memadam salinan pada pelayan Omi secara kekal, jadi ia tidak akan ditranskripsi. Tindakan ini tidak boleh dibuat asal.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Sudah ditranskripsi. Padam perbualannya untuk mengalih keluarnya.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Rakaman ini akan terus diproses. Anda boleh memadamkan perbualan selepas ia muncul.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Pemadaman di sini membuang salinan pada telefon. Perbualan daripada rakaman yang sudah ditranskripsikan akan kekal.';
 
   @override
   String get batteryRestartToRefresh => 'Mulakan semula Omi untuk memuat semula';
