@@ -81,9 +81,15 @@ def test_no_card_without_a_waiting_stretch(units):
     assert pending_audio.newest_stretch(units, T) is None
 
 
-@pytest.mark.parametrize('state', ['ready', 'leased', 'retry', 'result_ready'])
+@pytest.mark.parametrize('state', ['ready', 'leased', 'retry'])
 def test_every_waiting_state_counts(state):
     assert pending_audio.newest_stretch([unit(600, 90.0, state=state)], T) is not None
+
+
+def test_transcribed_audio_is_not_waiting_however_long_its_merge_takes():
+    # A silent result keeps merge_pending for hours: no row says "Transcribing…" over it.
+    assert pending_audio.newest_stretch([unit(3600, 90.0, state='result_ready')], T) is None
+    assert pending_audio.newest_stretch([unit(600, 90.0, state='result_ready'), unit(500, 30.0)], T) is None
 
 
 def at(ago):
@@ -211,7 +217,7 @@ def test_a_slow_conversation_read_serves_no_card(monkeypatch):
     from concurrent.futures import Future
 
     monkeypatch.setattr(pending_audio, 'record_fallback', lambda **labels: None)
-    monkeypatch.setattr(pending_audio, 'READ_TIMEOUT_SECONDS', 0.01)
+    monkeypatch.setattr(pending_audio, 'READ_TIMEOUT_SECONDS', 0.5)
     monkeypatch.setattr(pending_audio.conversation_list_executor, 'submit', lambda *a, **k: Future())
     kwargs, _ = readers([unit(900, 200.0)])
     assert pending_audio.card(UID, now=NOW, read_units=kwargs['read_units']) is None
