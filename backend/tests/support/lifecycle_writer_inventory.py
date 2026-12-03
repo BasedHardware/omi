@@ -3697,7 +3697,6 @@ FIELD_SITES = {
             ),
         ),
         ('run_session', 'status', "'failed'", ('error_code', 'error_type', 'status')),
-        ('run_session', 'status', "'intake_deferred'", ('key', 'kind', 'status')),
         ('run_session', 'status', "'verifier_' + decision", ('key', 'kind', 'status')),
         ('run_session', 'status', "'verifier_unverified'", ('key', 'kind', 'status')),
         ('run_session', 'status', "'waiting'", ('reason', 'status', 'wait_cause')),
@@ -3762,14 +3761,6 @@ FIELD_SITES = {
                 'trigger',
                 'vocabulary',
             ),
-        )
-    ],
-    'utils/dream_required_intake.py': [
-        (
-            '_apply',
-            'status',
-            "'completed_duplicate'",
-            ('processing_status', 'rationale', 'route', 'status', 'target_memory_id'),
         )
     ],
     'utils/dream_telemetry.py': [
@@ -3902,14 +3893,6 @@ FIELD_SITES = {
                 'retryable',
                 'status',
             ),
-        )
-    ],
-    'utils/llm/action_item_v2.py': [
-        (
-            'contradicted_capture',
-            'status',
-            "'cancelled'",
-            ('stale', 'stale_evidence_conversation_id', 'stale_reason', 'status'),
         )
     ],
     'utils/llm/goals.py': [

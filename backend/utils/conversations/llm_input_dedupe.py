@@ -6,7 +6,6 @@ objects fail closed instead of silently stringifying two distinct inputs alike.
 
 from __future__ import annotations
 
-from config.refactor_modes import serving_for
 from config.llm_input_versions import NOTES_UNSCALED_PREVIOUS_VERSION, NOTES_REUSABLE_PREVIOUS_VERSIONS, prompt_version
 from config.memory_l1_admission import noise_skip_enabled
 from config.llm_input_legacy import (
@@ -118,7 +117,6 @@ def _legacy_implementation_digest(feature: str) -> str:
         'llm/conversation_processing.py',
         'llm/conversation_notes_prompts.py',
         'llm/notes_packet.py',
-        'llm/action_item_v2.py',
         'llm/notes_output.py',
         'llm/notes_lengths.py',
         'llm/notes_effort.py',
@@ -263,7 +261,9 @@ def _notes_inputs(uid: str, prefix: Any, arguments: dict[str, Any]) -> dict[str,
         'prefix': prefix,
         'arguments': arguments,
         'notes_packet': _notes_packet_identity(uid),
-        'action_items_v2': serving_for('ACTION_ITEMS_V2_MODE', uid),
+        # The retired action-items-v2 serve arm keyed reuse on this flag; no account ever served it.
+        # The literal keeps existing fingerprints valid.
+        'action_items_v2': False,
         'tier_escalation': os.getenv('NOTES_TIER_ESCALATION_ENABLED', ''),
         'shaped_notes_mode': os.getenv('OMI_SHAPED_AGENT_MODE', 'off'),
         'notes_agent': os.getenv('CONVERSATION_NOTES_AGENT_ENABLED', 'true').strip().lower(),

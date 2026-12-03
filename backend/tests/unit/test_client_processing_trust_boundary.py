@@ -211,12 +211,8 @@ _ALLOWED_SCOPES: FrozenSet[tuple[str, str]] = frozenset(
         ('routers/developer.py', '_accepted_client_projection'),
         ('routers/developer.py', '_ingest_conversation_from_segments'),
         ('routers/developer.py', '_process_validated_from_segments'),
-        # Encrypted continuation custody carries only the display projection;
-        # admission clears it when the underlying transcript is filtered.
+        # Admission clears the display projection when the underlying transcript is filtered.
         ('routers/developer_segments.py', 'admit_segments'),
-        ('routers/developer_segments.py', 'common'),
-        ('routers/developer_segments.py', 'assemble_continuation'),
-        ('routers/developer_segments.py', 'stage_chunk'),
         ('utils/conversations/process_conversation.py', '<module>'),
         ('utils/conversations/process_conversation.py', '_process_conversation_steps'),
         ('utils/conversations/process_conversation.py', '_attach_client_projection'),
@@ -290,9 +286,6 @@ PINNED_REFERENCES: FrozenSet[Reference] = frozenset(
         Reference('routers/developer.py', '_process_validated_from_segments', 'ClientProcessing'),
         Reference('routers/developer.py', '_process_validated_from_segments', 'client_projection'),
         Reference('routers/developer_segments.py', 'admit_segments', 'client_processing'),
-        Reference('routers/developer_segments.py', 'common', 'client_processing'),
-        Reference('routers/developer_segments.py', 'assemble_continuation', 'client_processing'),
-        Reference('routers/developer_segments.py', 'stage_chunk', 'client_processing'),
         Reference('routers/conversations.py', '<module>', 'ClientProcessing'),
         Reference('models/conversation.py', 'ProcessConversationRequest', 'client_processing'),
         Reference('routers/conversations.py', '_accepted_client_projection', 'ClientProcessing'),
@@ -515,8 +508,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # serialization derives the digest only; it is not persisted or sent
         # to an intelligence consumer.
         DumpSite('routers/developer.py', '_derived_client_session_id', 'model_dump'),
-        # Request serialization goes only to encrypted staging, never intelligence.
-        DumpSite('routers/developer_segments.py', 'stage_chunk', 'model_dump'),
         DumpSite('routers/developer.py', 'update_goal', 'model_dump'),
         # FolderEntity serialization for the Developer API folder response;
         # this path neither reads a Conversation nor feeds intelligence.
