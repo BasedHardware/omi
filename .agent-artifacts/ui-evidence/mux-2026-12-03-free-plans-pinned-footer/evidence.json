@@ -49,6 +49,13 @@
       "description": "Terms of Service and Privacy Policy open in Safari; the app returns to the live sheet.",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "008-mobile-ios-free-plans-paid-german.png",
+      "platform": "mobile-ios",
+      "description": "Paid monthly owner in German at iOS text size XXL: main | branch. The annual price stays beside its title, as on main.",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
