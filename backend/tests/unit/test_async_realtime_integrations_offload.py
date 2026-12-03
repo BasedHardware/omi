@@ -351,6 +351,8 @@ class TestRealtimeIntegrationsOffload:
         # And it must have been offloaded with the uid, not called directly.
         offloaded_with_uid = [(a, kw) for (fn, a, kw) in calls if fn is get_apps]
         assert offloaded_with_uid and offloaded_with_uid[0][0] == ("uid-1",)
+        # SCA-3508 L2: the transcript path checks creator deletion only for enabled apps.
+        assert offloaded_with_uid[0][1] == {"enabled_only": True}
 
     @pytest.mark.asyncio
     async def test_record_app_usage_offloaded_via_run_blocking(self):
