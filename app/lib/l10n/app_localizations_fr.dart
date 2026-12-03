@@ -9262,8 +9262,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronisation brièvement suspendue — elle reprendra automatiquement';
 
   @override
-  String get syncCardBackendBusy =>
-      'Les serveurs Omi sont saturés — vos enregistrements se synchroniseront dès que la capacité sera rétablie';
+  String get syncCardBackendBusy => 'Enregistrements en file d\'attente, en sécurité sur votre téléphone';
+
+  @override
+  String get syncCardQueuedHint => 'Continuez à porter Omi. Ils seront envoyés automatiquement.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Impossible de déterminer la version actuelle du firmware';

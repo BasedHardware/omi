@@ -9217,8 +9217,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncCardThrottlePaused => 'A szinkronizálás rövid időre szünetel — automatikusan folytatódik';
 
   @override
-  String get syncCardBackendBusy =>
-      'Az Omi szerverei leterheltek — a felvételeid szinkronizálódnak, amint felszabadul a kapacitás';
+  String get syncCardBackendBusy => 'A felvételek sorban állnak, biztonságban a telefonodon';
+
+  @override
+  String get syncCardQueuedHint => 'Viseld tovább az Omit. Maguktól feltöltődnek.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'A jelenlegi firmware verziója nem határozható meg';

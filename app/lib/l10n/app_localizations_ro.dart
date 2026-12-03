@@ -9223,8 +9223,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sincronizarea este întreruptă pentru scurt timp — va fi reluată automat';
 
   @override
-  String get syncCardBackendBusy =>
-      'Serverele Omi sunt aglomerate — înregistrările tale se vor sincroniza imediat ce se eliberează capacitate';
+  String get syncCardBackendBusy => 'Înregistrări în așteptare, în siguranță pe telefon';
+
+  @override
+  String get syncCardQueuedHint => 'Continuă să porți Omi. Se vor încărca singure.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nu se poate determina versiunea curentă a firmware-ului';

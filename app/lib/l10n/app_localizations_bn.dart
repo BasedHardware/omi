@@ -9184,7 +9184,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncCardThrottlePaused => 'সিঙ্ক সাময়িকভাবে থামানো হয়েছে — এটি স্বয়ংক্রিয়ভাবে আবার শুরু হবে';
 
   @override
-  String get syncCardBackendBusy => 'Omi-এর সার্ভার ব্যস্ত — সক্ষমতা ফিরে এলে আপনার রেকর্ডিংগুলি সিঙ্ক হয়ে যাবে';
+  String get syncCardBackendBusy => 'রেকর্ডিং সারিতে আছে, আপনার ফোনে নিরাপদ';
+
+  @override
+  String get syncCardQueuedHint => 'Omi পরে থাকুন। এগুলো নিজে থেকেই আপলোড হবে।';
 
   @override
   String get unableToDetermineFirmwareVersion => 'বর্তমান ফার্মওয়্যার সংস্করণ নির্ধারণ করা যায়নি';

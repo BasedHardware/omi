@@ -30,5 +30,23 @@ void main() {
       expect(title, l.syncCardUploadsPaused);
       expect(title, isNot(l.syncCardBackendBusy));
     });
+
+    test('server pacing reads as a queue with the audio safe, never as an outage', () {
+      // Users read "Omi servers are busy" as an outage, stopped recording and filled the pendant.
+      final title = syncCooldownTitle(RateLimitReason.backendBusy, l);
+      expect(title.toLowerCase(), isNot(contains('busy')));
+      expect(title.toLowerCase(), contains('queued'));
+      expect(syncCooldownHint(RateLimitReason.backendBusy, l), l.syncCardQueuedHint);
+      for (final copy in [title, l.syncCardQueuedHint]) {
+        expect(copy, isNot(matches(RegExp('[\u2013\u2014]'))), reason: 'no em or en dashes');
+      }
+    });
+
+    test('only server pacing gets the keep-wearing line', () {
+      for (final reason in [null, ...RateLimitReason.values]) {
+        if (reason == RateLimitReason.backendBusy) continue;
+        expect(syncCooldownHint(reason, l), isNull, reason: '$reason');
+      }
+    });
   });
 }

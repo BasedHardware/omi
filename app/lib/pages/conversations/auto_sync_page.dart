@@ -199,6 +199,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     } else if (paused) {
       title = syncCooldownTitle(p.rateLimitReason, l);
       titleColor = Colors.orangeAccent;
+      subtitle = syncCooldownHint(p.rateLimitReason, l);
     } else if (isActive && step == null) {
       title = l.syncCardSyncingTitle;
       action = statusActionPill(l.cancel, Colors.redAccent, () => _confirmCancel(context, p));

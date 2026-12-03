@@ -9198,8 +9198,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронізацію ненадовго призупинено — вона відновиться автоматично';
 
   @override
-  String get syncCardBackendBusy =>
-      'Сервери Omi перевантажені — ваші записи синхронізуються, щойно з\'явиться доступна потужність';
+  String get syncCardBackendBusy => 'Записи в черзі й у безпеці на телефоні';
+
+  @override
+  String get syncCardQueuedHint => 'Продовжуйте носити Omi. Вони завантажаться самі.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не вдається визначити поточну версію мікропрограми';

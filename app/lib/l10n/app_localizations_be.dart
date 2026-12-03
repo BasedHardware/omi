@@ -9207,7 +9207,10 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncCardThrottlePaused => 'Сінхранізацыя ненадоўга прыпынена — яна адновіцца аўтаматычна';
 
   @override
-  String get syncCardBackendBusy => 'Серверы Omi загружаныя — вашы запісы сінхранізуюцца, калі з\'явіцца магчымасць';
+  String get syncCardBackendBusy => 'Запісы ў чарзе і ў бяспецы на тэлефоне';
+
+  @override
+  String get syncCardQueuedHint => 'Працягвайце насіць Omi. Яны загрузяцца самі.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не ўдалося вызначыць бягучую версію прашыўкі';

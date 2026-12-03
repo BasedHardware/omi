@@ -9188,8 +9188,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sincronização pausada brevemente — será retomada automaticamente';
 
   @override
-  String get syncCardBackendBusy =>
-      'Os servidores da Omi estão sobrecarregados — as suas gravações serão sincronizadas assim que houver capacidade disponível';
+  String get syncCardBackendBusy => 'Gravações na fila, seguras no seu telefone';
+
+  @override
+  String get syncCardQueuedHint => 'Continue a usar o Omi. Serão enviadas automaticamente.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Não foi possível determinar a versão atual do firmware';

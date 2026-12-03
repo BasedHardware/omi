@@ -10,3 +10,8 @@ String syncCooldownTitle(RateLimitReason? reason, AppLocalizations l) => switch 
       RateLimitReason.edgeThrottle => l.syncCardThrottlePaused,
       _ => l.syncCardRateLimited,
     };
+
+/// The line under a server-pacing title: uploads are queued, not failed, so the
+/// user keeps recording. Other cooldowns already say they resume on their own.
+String? syncCooldownHint(RateLimitReason? reason, AppLocalizations l) =>
+    reason == RateLimitReason.backendBusy ? l.syncCardQueuedHint : null;

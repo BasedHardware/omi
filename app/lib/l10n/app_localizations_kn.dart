@@ -9208,8 +9208,10 @@ class AppLocalizationsKn extends AppLocalizations {
   String get syncCardThrottlePaused => 'ಸಿಂಕ್ ಸ್ವಲ್ಪ ಸಮಯ ನಿಲ್ಲಿಸಲಾಗಿದೆ — ಅದು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಪುನರಾರಂಭಗೊಳ್ಳುತ್ತದೆ';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi ಸರ್ವರ್‌ಗಳು ಬ್ಯುಸಿಯಾಗಿವೆ — ಸಾಮರ್ಥ್ಯ ಲಭ್ಯವಾದ ತಕ್ಷಣ ನಿಮ್ಮ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಸಿಂಕ್ ಆಗುತ್ತವೆ';
+  String get syncCardBackendBusy => 'ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಸರದಿಯಲ್ಲಿವೆ, ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿವೆ';
+
+  @override
+  String get syncCardQueuedHint => 'Omi ಧರಿಸುತ್ತಲೇ ಇರಿ. ಅವು ತಾವಾಗಿಯೇ ಅಪ್‌ಲೋಡ್ ಆಗುತ್ತವೆ.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'ಪ್ರಸ್ತುತ ಫರ್ಮ್‌ವೇರ್ ಆವೃತ್ತಿಯನ್ನು ನಿರ್ಧರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ';

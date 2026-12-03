@@ -535,6 +535,7 @@ class _SyncPageState extends State<SyncPage> {
     } else if (paused) {
       title = syncCooldownTitle(syncProvider.rateLimitReason, l);
       titleColor = Colors.orangeAccent;
+      subtitle = syncCooldownHint(syncProvider.rateLimitReason, l);
     } else if (uploaded > 0) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
       final amounts = SyncPipelineAmounts.fromPending(pending);

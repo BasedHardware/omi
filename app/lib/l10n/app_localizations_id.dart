@@ -9180,8 +9180,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinkronisasi dijeda sebentar — akan dilanjutkan secara otomatis';
 
   @override
-  String get syncCardBackendBusy =>
-      'Server Omi sedang sibuk — rekamanmu akan disinkronkan setelah kapasitas tersedia kembali';
+  String get syncCardBackendBusy => 'Rekaman dalam antrean, aman di ponselmu';
+
+  @override
+  String get syncCardQueuedHint => 'Tetap pakai Omi. Rekaman akan diunggah otomatis.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Tidak dapat menentukan versi firmware saat ini';

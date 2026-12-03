@@ -9200,8 +9200,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronisatie kort gepauzeerd — deze wordt automatisch hervat';
 
   @override
-  String get syncCardBackendBusy =>
-      'De servers van Omi zijn druk — je opnames worden gesynchroniseerd zodra er weer capaciteit is';
+  String get syncCardBackendBusy => 'Opnames in de wachtrij, veilig op je telefoon';
+
+  @override
+  String get syncCardQueuedHint => 'Blijf Omi dragen. Ze worden vanzelf geüpload.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Kan de huidige firmwareversie niet bepalen';

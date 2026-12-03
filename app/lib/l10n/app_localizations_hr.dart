@@ -9208,8 +9208,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinkronizacija je nakratko pauzirana — nastavit će se automatski';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi poslužitelji su zauzeti — vaše snimke će se sinkronizirati čim se oslobodi kapacitet';
+  String get syncCardBackendBusy => 'Snimke su u redu čekanja, sigurne na vašem telefonu';
+
+  @override
+  String get syncCardQueuedHint => 'Nastavite nositi Omi. Prenijet će se same.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nije moguće utvrditi trenutnu verziju firmvera';

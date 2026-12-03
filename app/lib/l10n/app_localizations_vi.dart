@@ -9179,8 +9179,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncCardThrottlePaused => 'Đồng bộ hóa tạm dừng trong giây lát — sẽ tự động tiếp tục';
 
   @override
-  String get syncCardBackendBusy =>
-      'Máy chủ Omi đang quá tải — bản ghi của bạn sẽ được đồng bộ khi dung lượng được khôi phục';
+  String get syncCardBackendBusy => 'Bản ghi đang chờ, an toàn trên điện thoại của bạn';
+
+  @override
+  String get syncCardQueuedHint => 'Cứ tiếp tục đeo Omi. Chúng sẽ tự tải lên.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Không thể xác định phiên bản firmware hiện tại';

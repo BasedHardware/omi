@@ -9194,7 +9194,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get syncCardThrottlePaused => 'سنک تھوڑی دیر کے لیے روک دیا گیا ہے — یہ خود بخود دوبارہ شروع ہوگا';
 
   @override
-  String get syncCardBackendBusy => 'Omi کے سرورز مصروف ہیں — گنجائش بحال ہوتے ہی آپ کی ریکارڈنگز سنک ہو جائیں گی';
+  String get syncCardBackendBusy => 'ریکارڈنگز قطار میں ہیں، آپ کے فون پر محفوظ';
+
+  @override
+  String get syncCardQueuedHint => 'Omi پہنے رکھیں۔ یہ خود بخود اپ لوڈ ہو جائیں گی۔';
 
   @override
   String get unableToDetermineFirmwareVersion => 'موجودہ فرم ویئر ورژن کا تعین نہیں کیا جا سکا';

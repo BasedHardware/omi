@@ -9047,7 +9047,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncCardThrottlePaused => '동기화가 잠시 일시 중지되었습니다 — 자동으로 다시 시작됩니다';
 
   @override
-  String get syncCardBackendBusy => 'Omi 서버가 혼잡합니다 — 용량이 확보되는 대로 녹음이 동기화됩니다';
+  String get syncCardBackendBusy => '녹음이 대기 중이며 휴대폰에 안전하게 저장되어 있습니다';
+
+  @override
+  String get syncCardQueuedHint => 'Omi를 계속 착용하세요. 자동으로 업로드됩니다.';
 
   @override
   String get unableToDetermineFirmwareVersion => '현재 펌웨어 버전을 확인할 수 없습니다';

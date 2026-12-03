@@ -9170,8 +9170,10 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronizácia je na chvíľu pozastavená — automaticky sa obnoví';
 
   @override
-  String get syncCardBackendBusy =>
-      'Servery Omi sú vyťažené — vaše nahrávky sa zosynchronizujú, hneď ako sa uvoľní kapacita';
+  String get syncCardBackendBusy => 'Nahrávky čakajú v poradí, bezpečne v telefóne';
+
+  @override
+  String get syncCardQueuedHint => 'Ďalej noste Omi. Nahrajú sa samy.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nedá sa určiť aktuálna verzia firmvéru';

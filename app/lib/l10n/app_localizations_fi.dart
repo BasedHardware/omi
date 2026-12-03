@@ -9179,8 +9179,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkronointi on keskeytetty hetkeksi — se jatkuu automaattisesti';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omin palvelimet ovat ruuhkautuneet — tallenteesi synkronoidaan, kun kapasiteettia vapautuu';
+  String get syncCardBackendBusy => 'Tallenteet jonossa, turvassa puhelimessasi';
+
+  @override
+  String get syncCardQueuedHint => 'Pidä Omi edelleen päälläsi. Ne latautuvat itsestään.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nykyistä laiteohjelmistoversiota ei voida määrittää';

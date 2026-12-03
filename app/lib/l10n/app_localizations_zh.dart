@@ -9034,7 +9034,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncCardThrottlePaused => '同步暂时暂停 — 将自动恢复';
 
   @override
-  String get syncCardBackendBusy => 'Omi 服务器繁忙 — 容量恢复后将自动同步你的录音';
+  String get syncCardBackendBusy => '录音已排队，安全保存在手机上';
+
+  @override
+  String get syncCardQueuedHint => '继续佩戴 Omi，录音会自动上传。';
 
   @override
   String get unableToDetermineFirmwareVersion => '无法确定当前固件版本';

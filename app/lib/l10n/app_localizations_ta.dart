@@ -9250,8 +9250,10 @@ class AppLocalizationsTa extends AppLocalizations {
   String get syncCardThrottlePaused => 'ஒத்திசைவு சிறிது நேரம் இடைநிறுத்தப்பட்டுள்ளது — அது தானாக மீண்டும் தொடங்கும்';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi சேவையகங்கள் பணிமிகுதியில் உள்ளன — திறன் கிடைத்தவுடன் உங்கள் பதிவுகள் ஒத்திசைக்கப்படும்';
+  String get syncCardBackendBusy => 'பதிவுகள் வரிசையில் உள்ளன, உங்கள் தொலைபேசியில் பாதுகாப்பாக உள்ளன';
+
+  @override
+  String get syncCardQueuedHint => 'Omi-ஐ தொடர்ந்து அணியுங்கள். அவை தானாகவே பதிவேற்றப்படும்.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'தற்போதைய ஃபார்ம்வேர் பதிப்பை தீர்மானிக்க முடியவில்லை';

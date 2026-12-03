@@ -17067,11 +17067,17 @@ abstract class AppLocalizations {
   /// **'Syncing paused briefly — it will resume automatically'**
   String get syncCardThrottlePaused;
 
-  /// Status card line when the backend stale-guard has flagged queued jobs (i.e. workers are saturated, not the user being rate-limited). Distinct from the 429 fair-use case.
+  /// Offline Sync card title while the server is pacing uploads (backend busy cooldown). Uploads are queued, not failed: the audio stays on the phone and uploads resume on their own. Must not read as an outage.
   ///
   /// In en, this message translates to:
-  /// **'Omi servers are busy — your recordings will sync once capacity returns'**
+  /// **'Recordings queued, safe on your phone'**
   String get syncCardBackendBusy;
+
+  /// Offline Sync card subtitle under 'Recordings queued, safe on your phone' while the server paces uploads: tells the user to keep recording; the queued recordings upload automatically.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep wearing Omi. They\'ll upload on their own.'**
+  String get syncCardQueuedHint;
 
   /// Shown when the device firmware revision cannot be read over BLE, so an OTA update offer would be unreliable.
   ///

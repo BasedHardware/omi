@@ -9170,7 +9170,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncCardThrottlePaused => 'Syncing paused briefly — it will resume automatically';
 
   @override
-  String get syncCardBackendBusy => 'Omi servers are busy — your recordings will sync once capacity returns';
+  String get syncCardBackendBusy => 'Recordings queued, safe on your phone';
+
+  @override
+  String get syncCardQueuedHint => 'Keep wearing Omi. They\'ll upload on their own.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Unable to determine current firmware version';

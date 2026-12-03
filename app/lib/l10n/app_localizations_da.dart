@@ -9167,7 +9167,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkronisering er kortvarigt sat på pause — den genoptages automatisk';
 
   @override
-  String get syncCardBackendBusy => 'Omis servere er travle — dine optagelser synkroniseres, når der igen er kapacitet';
+  String get syncCardBackendBusy => 'Optagelser i kø, sikre på din telefon';
+
+  @override
+  String get syncCardQueuedHint => 'Bliv ved med at bære Omi. De uploades af sig selv.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Kan ikke fastslå den aktuelle firmware-version';

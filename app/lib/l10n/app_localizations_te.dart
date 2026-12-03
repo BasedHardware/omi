@@ -9227,8 +9227,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncCardThrottlePaused => 'సింక్ కొద్దిసేపు నిలిపివేయబడింది — ఇది స్వయంచాలకంగా తిరిగి ప్రారంభమవుతుంది';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi సర్వర్‌లు బిజీగా ఉన్నాయి — సామర్థ్యం అందుబాటులోకి వచ్చిన వెంటనే మీ రికార్డింగ్‌లు సింక్ అవుతాయి';
+  String get syncCardBackendBusy => 'రికార్డింగ్‌లు క్యూలో ఉన్నాయి, మీ ఫోన్‌లో సురక్షితంగా ఉన్నాయి';
+
+  @override
+  String get syncCardQueuedHint => 'Omiని ధరిస్తూనే ఉండండి. అవి వాటంతట అవే అప్‌లోడ్ అవుతాయి.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'ప్రస్తుత ఫర్మ్‌వేర్ సంస్కరణను నిర్ధారించలేకపోయాము';

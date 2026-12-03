@@ -9190,7 +9190,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinchronizavimas trumpam pristabdytas — jis bus tęsiamas automatiškai';
 
   @override
-  String get syncCardBackendBusy => 'Omi serveriai užimti — jūsų įrašai bus sinchronizuoti, kai atsilaisvins pajėgumai';
+  String get syncCardBackendBusy => 'Įrašai eilėje, saugūs jūsų telefone';
+
+  @override
+  String get syncCardQueuedHint => 'Toliau nešiokite Omi. Jie įsikels patys.';
 
   @override
   String get unableToDetermineFirmwareVersion =>

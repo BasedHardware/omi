@@ -9046,7 +9046,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncCardThrottlePaused => '同期を一時停止しています — 自動的に再開します';
 
   @override
-  String get syncCardBackendBusy => 'Omi のサーバーが混雑しています — 空き容量が戻り次第、録音が同期されます';
+  String get syncCardBackendBusy => '録音は順番待ち中、スマホに安全に保存されています';
+
+  @override
+  String get syncCardQueuedHint => 'Omi はそのまま着けていてください。自動でアップロードされます。';
 
   @override
   String get unableToDetermineFirmwareVersion => '現在のファームウェアバージョンを特定できません';
