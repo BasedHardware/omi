@@ -708,7 +708,7 @@ def register_acceptance(transaction, sent: float, site: str, client=None, epoch:
             return True
         if len(_accepted) >= _ACCEPTED_MAX:
             return False
-        if not _acquire_locked(client, epoch, 'txn'):
+        if epoch is None or not _acquire_locked(client, epoch, 'txn'):
             return False
         _accepted[tid] = (sent, site, epoch.seq)
     return True
@@ -847,7 +847,8 @@ def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, exp
         evaluation = evaluate(client, owner, ids, expected_generation, snapshot, site, epoch=epoch)
     if current == 'on' and evaluation.accepted:
         with _epoch_lock:
-            hold = ExternalHold(epoch.seq) if _acquire_locked(client, epoch, 'external') else None
+            acquired = epoch is not None and _acquire_locked(client, epoch, 'external')
+            hold = ExternalHold(epoch.seq) if acquired and epoch is not None else None
         if hold is not None:
             HITS.labels(site, 'on').inc()
             metrics.decision('batch')

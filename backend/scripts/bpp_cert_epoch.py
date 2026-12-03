@@ -72,7 +72,7 @@ def external_call_timeouts() -> dict[str, tuple[float, str]]:
             'utils/stt/soniox_batch.py DEADLINE_SECONDS + the 5 s cleanup DELETE timeout',
         ),
         'modulate_batch_stt': (
-            float(modulate.connect + modulate.write + modulate.read + modulate.pool),
+            sum(float(part or 0.0) for part in (modulate.connect, modulate.write, modulate.read, modulate.pool)),
             'utils/stt/modulate_batch.py MODULATE_TIMEOUT (connect + write + read + pool)',
         ),
         'summary_llm': (
@@ -91,7 +91,7 @@ MODE_SWITCHES = ('BPP_CERT_MODE', 'LIVE_PRIVACY_LEASE')
 _OFF_VALUES = frozenset({'', 'off', 'false', '0'})
 
 
-def switch_off(name: str, env: dict[str, str]) -> bool:
+def switch_off(name: str, env: dict[str, str | None]) -> bool:
     """Off exactly as the process reads it. A value the pod spec cannot show is not off."""
     if name not in env:
         return True
@@ -156,6 +156,22 @@ class WallClock:
         time.sleep(seconds)
 
 
+class _NoFleet:
+    """Provision reads no fleet state."""
+
+    def epoch_seen(self) -> list[Sample]:
+        return []
+
+    def inflight(self) -> list[Sample]:
+        return []
+
+    def revisions(self) -> list[Revision]:
+        return []
+
+    def pods(self) -> list[Pod]:
+        return []
+
+
 def label(sample: Sample, name: str) -> str | None:
     """A process-reported label; a scrape target label of the same name renames it ``exported_*``."""
     return sample.labels.get(f'exported_{name}', sample.labels.get(name))
@@ -176,9 +192,9 @@ def _seq(sample: Sample) -> int | None:
     return int(raw) if raw is not None and raw.isdigit() else None
 
 
-def latest(samples: Iterable[Sample]) -> dict[tuple[str, ...], Sample]:
+def latest(samples: Iterable[Sample]) -> dict[tuple[tuple[str, str], ...], Sample]:
     """Per series, the newest sample; retired series (value 0) are dropped."""
-    out: dict[tuple[str, ...], Sample] = {}
+    out: dict[tuple[tuple[str, str], ...], Sample] = {}
     for sample in samples:
         key = tuple(sorted(sample.labels.items()))
         if key not in out or sample.at > out[key].at:
@@ -420,8 +436,10 @@ def run(
     plan: dict = {'action': action, 'applied': False}
     if not apply and action != 'restore-prepare':
         return plan
-    if action != 'provision' and fleet is None:
-        raise SystemExit(f'{action} needs fleet readers')
+    if fleet is None:
+        if action != 'provision':
+            raise SystemExit(f'{action} needs fleet readers')
+        fleet = _NoFleet()
     reference = _reference(client)
     snapshot = reference.get()
     seq = _seq_of(snapshot)
