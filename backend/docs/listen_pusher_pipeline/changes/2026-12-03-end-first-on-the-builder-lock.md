@@ -87,7 +87,7 @@ the lock.
 
 ## Proof
 
-- `tests/unit/test_reliability_experiment_end_lock_priority.py` (36): the wait (cadence, bound, slow
+- `tests/unit/test_reliability_experiment_end_lock_priority.py` (38): the wait (cadence, bound, slow
   claims, the key's life, a Redis fault, the pass budget), the look-out (allowance per account and minute,
   faults), the pass in both arms (off never touches Redis; which passes wait and which step aside; a pass
   that stepped aside and its successor ask the model once per stretch and write what an undisturbed pass

@@ -35,7 +35,7 @@ import time
 from config import reliability_experiments
 from database import redis_db
 from utils.conversations.v3 import Conflict, handoff, metrics, pass_budget
-from utils.executors import db_executor, run_blocking
+from utils.executors import db_executor, run_blocking, submit_with_context
 from utils.sync import stage as sync_stage
 
 logger = logging.getLogger(__name__)
@@ -191,6 +191,16 @@ async def first_claim(uid, ends_first, attempt, *, ended):
     return await wait_for_lock(uid, attempt, first, ended=ended)
 
 
+def _withdraw_unawaited(uid: str) -> None:
+    """Remove the key without waiting for it. The wait may just have taken the lock: nothing may suspend or
+    fail between that claim and the pass's own release guard, or the lock would be left held for its life.
+    A removal that never runs costs the key's two seconds."""
+    try:
+        submit_with_context(db_executor, withdraw, uid)
+    except Exception as error:
+        logger.warning('event=v3_end_lock_priority side=end outcome=mark_error exception_type=%s', type(error).__name__)
+
+
 async def _pause(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
@@ -226,5 +236,5 @@ async def wait_for_lock(uid, attempt, held, *, ended):
                 return answer
     finally:
         if marking:
-            await run_blocking(db_executor, withdraw, uid)
+            _withdraw_unawaited(uid)
         observe(outcome, _now() - began)

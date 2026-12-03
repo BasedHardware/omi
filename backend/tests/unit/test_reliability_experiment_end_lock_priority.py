@@ -100,6 +100,7 @@ def steps(monkeypatch):
     monkeypatch.setattr(end_priority, '_pause', pause)
     monkeypatch.setattr(end_priority, '_now', lambda: now[0])
     monkeypatch.setattr(end_priority, 'run_blocking', blocking)
+    monkeypatch.setattr(end_priority, 'submit_with_context', lambda pool, fn, *args: fn(*args))
     return paused
 
 
@@ -202,6 +203,23 @@ async def test_a_redis_fault_leaves_the_end_waiting_without_the_key(steps, monke
     assert await end_priority.wait_for_lock(UID, claim, None, ended=end_priority.claim_ended) == 'token'
     # One failed command; the wait went on and asked Redis for nothing more, not even to remove the key.
     assert broken.calls == 1 and len(claim.made) == 3
+
+
+@pytest.mark.asyncio
+async def test_the_lock_a_wait_took_is_handed_over_even_when_the_key_cannot_be_removed(redis, steps, monkeypatch):
+    def saturated(pool, fn, *args):
+        raise RuntimeError('synthetic executor fault')
+
+    monkeypatch.setattr(end_priority, 'submit_with_context', saturated)
+    # Between the claim that took the lock and the pass's own release guard nothing may fail or suspend.
+    assert await end_priority.wait_for_lock(UID, claims(None, 'token'), None, ended=end_priority.claim_ended) == 'token'
+    assert redis.ttl(end_priority.mark_key(UID)) <= end_priority.MARK_SECONDS  # it lapses by itself
+
+
+def test_the_key_is_removed_without_an_await_after_the_claim():
+    code = (BACKEND / 'utils/conversations/v3/end_priority.py').read_text()
+    wait = code[code.index('async def wait_for_lock') :]
+    assert 'await ' not in wait[wait.index('    finally:') :]
 
 
 @pytest.mark.asyncio
