@@ -1431,8 +1431,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   /// ring uses (and that [checkpointWatchAudio] uses on demand).
   Future<void> _drainPhoneTail(int generation) => _enqueueBuffer(() async {
         if (!_isCurrent(generation) || _deviceId != 'phone-mic' || _frames.isEmpty) return;
-        await _finalizeCurrentSession(generation);
-        await _flush(generation);
+        try {
+          await _finalizeCurrentSession(generation);
+          await _flush(generation);
+        } on FileSystemException {
+          if (_isCurrent(generation)) _pendantBlockedByStorage = true;
+          rethrow;
+        }
       });
 
   /// Move the complete pendant tail into WAL custody before any I/O yields.
@@ -2871,7 +2876,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   @override
   WalFrame onFrameCaptured(WalFrame frame, {String? captureRoot}) {
-    if (_stopIngressClosed) {
+    final blockedMicrophone = _deviceId == 'phone-mic' &&
+        (_pendantBlockedByStorage || _retentionRisk?.reason == 'disk_reserve') &&
+        _frames.length +
+                _wals
+                    .where((w) => w.device == _deviceId && w.data.isNotEmpty)
+                    .fold<int>(0, (n, w) => n + w.totalFrames) >=
+            _maxPendantBufferedFrames;
+    if (_stopIngressClosed || blockedMicrophone) {
       _lastFrameAccepted = false;
       return frame;
     }

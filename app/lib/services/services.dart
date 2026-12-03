@@ -94,7 +94,8 @@ Future<bool> onIosBackground(ServiceInstance service) async {
 Future onStart(ServiceInstance service) async {
   // Recorder
   MicRecorderService? recorder;
-  service.on('recorder.start').listen((event) async {
+  Future<void>? opening;
+  Future<void> openRecorder() async {
     recorder = MicRecorderService(isInBG: Platform.isAndroid ? true : false);
     try {
       await recorder?.start(
@@ -116,18 +117,22 @@ Future onStart(ServiceInstance service) async {
     } catch (e) {
       service.invoke("recorder.ui.stateUpdate", {"state": 'error', "error": e.toString()});
     }
+  }
+
+  service.on('recorder.start').listen((_) {
+    opening = openRecorder();
   });
 
-  service.on('recorder.stop').listen((event) async {
-    service.invoke("recorder.ui.stateUpdate", {"state": 'stopped'});
-    recorder?.stop();
-  });
+  Future<void> closeRecorder() async {
+    await opening;
+    final active = recorder;
+    if (active == null || active.status == RecorderServiceStatus.stop) return;
+    await active.stopAndClose();
+  }
 
-  service.on('stop').listen((event) async {
-    if (recorder?.status != RecorderServiceStatus.stop) {
-      recorder?.stop();
-    }
-    service.invoke("recorder.ui.stateUpdate", {"state": 'stopped'});
+  service.on('recorder.stop').listen((_) => closeRecorder());
+  service.on('stop').listen((_) async {
+    await closeRecorder();
     service.stopSelf();
   });
 
@@ -477,15 +482,20 @@ class MicRecorderService implements IMicRecorderService {
   }
 
   @override
-  void stop() {
+  void stop() => unawaited(stopAndClose());
+
+  Future<void> stopAndClose() async {
     _stallTimer?.cancel();
     _stallTimer = null;
     _lastByteAt = null;
     _stallReported = false;
 
-    _recorder.stopRecorder();
-    _recorder.closeRecorder();
-    _controller?.close();
+    try {
+      await _recorder.stopRecorder();
+    } finally {
+      await _recorder.closeRecorder();
+    }
+    await _controller?.close();
 
     // callback
     _status = RecorderServiceStatus.stop;

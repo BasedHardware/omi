@@ -4319,7 +4319,8 @@ class CaptureController extends ChangeNotifier
 
     externalActions.upsertConversation(conversation);
     _deliveredExplanationGeneration = _captureExplanationGeneration;
-    PlatformManager.instance.analytics.conversationCreated(conversation, recordingDevice: _sessionRecordingDevice);
+    PlatformManager.instance.analytics.conversationCreated(conversation,
+        recordingDevice: conversation.source == ConversationSource.phone ? null : _sessionRecordingDevice);
     if (conversation.discarded) {
       _announceNoConversation(
         EmptyRecordingReason.discarded,
@@ -4344,6 +4345,7 @@ class CaptureController extends ChangeNotifier
   bool get _conversationDeliveredForCurrentCapture => _deliveredExplanationGeneration == _captureExplanationGeneration;
 
   ConversationSource? _sessionConversationSource() {
+    if (_recordingTelemetry.completionFacts()?.source == 'phone_mic_live') return ConversationSource.phone;
     final raw = conversationSourceForDeviceType(_sessionRecordingDevice?.type ?? _recordingDevice?.type);
     if (raw == null) return null;
     for (final source in ConversationSource.values) {
