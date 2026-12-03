@@ -235,3 +235,162 @@ def test_apply_sends_field_mask_as_the_update_mask_query_parameter():
     assert api.calls == [
         ('PATCH', f'{DST}/collectionGroups/c/fields/x', {'updateMask': 'indexConfig,ttlConfig'}, {'ttlConfig': {}})
     ]
+
+
+# copy_docs: the region-move copier
+
+
+def test_copier_rebases_source_references_in_nested_values_and_leaves_foreign_ones():
+    from scripts.firestore_migration import copy_docs
+
+    other = 'projects/p/databases/omi-flags/documents/flags/f1'
+    fields = {
+        'r': {'referenceValue': f'{SRC}/documents/users/u1'},
+        'm': {'mapValue': {'fields': {'a': {'arrayValue': {'values': [{'referenceValue': f'{SRC}/documents/x/1'}]}}}}},
+        'f': {'referenceValue': other},
+        's': {'stringValue': f'{SRC}/documents/users/u1'},
+    }
+    write = copy_docs.target_write({'name': f'{SRC}/documents/c/1', 'fields': fields}, SRC, DST)
+    assert write['update']['name'] == f'{DST}/documents/c/1'
+    out = write['update']['fields']
+    assert out['r'] == {'referenceValue': f'{DST}/documents/users/u1'}
+    assert out['m']['mapValue']['fields']['a']['arrayValue']['values'][0] == {'referenceValue': f'{DST}/documents/x/1'}
+    assert out['f'] == {'referenceValue': other}
+    assert out['s'] == fields['s']
+    with pytest.raises(ValueError):
+        copy_docs.target_write({'name': f'{DST}/documents/c/1'}, SRC, DST)
+
+
+def test_copier_shards_partition_the_plan():
+    from scripts.firestore_migration import copy_docs
+
+    shards = [copy_docs.shard_indexes(10, k, 3) for k in range(3)]
+    assert sorted(i for s in shards for i in s) == list(range(10))
+    with pytest.raises(ValueError):
+        copy_docs.shard_indexes(10, 3, 3)
+
+
+def test_copier_plan_file_refuses_another_read_time_or_target(tmp_path):
+    from scripts.firestore_migration import copy_docs
+
+    path = tmp_path / 'plan.json'
+    path.write_text(json.dumps({'source': SRC, 'target': DST, 'read_time': 'T1', 'segments': [['c', None, None]]}))
+    plan = copy_docs.load_or_make_plan(str(path), None, SRC, DST, 'T1', [], 5000)
+    assert plan.segments == [['c', None, None]]
+    with pytest.raises(SystemExit):
+        copy_docs.load_or_make_plan(str(path), None, SRC, DST, 'T2', [], 5000)
+    with pytest.raises(SystemExit):
+        copy_docs.load_or_make_plan(str(path), None, SRC, 'projects/p/databases/other', 'T1', [], 5000)
+
+
+def test_copier_throttle_judges_once_per_window():
+    from scripts.firestore_migration import copy_docs
+
+    now = [0.0]
+    throttle = copy_docs.Throttle(20, 64, window=15, clock=lambda: now[0])
+    throttle.acquire()
+    throttle.release(400, 100)  # 20% retried, but the window has not passed: no change yet
+    assert throttle.limit == 20
+    now[0] = 15
+    throttle.acquire()
+    throttle.release(0, 0)
+    assert throttle.limit == 15  # backs off by a quarter
+    now[0] = 30
+    throttle.acquire()
+    throttle.release(950, 50)  # 5% retried: hold
+    assert throttle.limit == 15
+    now[0] = 45
+    throttle.acquire()
+    throttle.release(1000, 10)  # clean: grow by a fifth
+    assert throttle.limit == 18
+    small = copy_docs.Throttle(1, 2, window=0, clock=lambda: now[0])
+    small.acquire()
+    small.release(10, 0)
+    assert small.limit == 2  # grows by at least one, never past the maximum
+    small.acquire()
+    small.release(10, 0)
+    assert small.limit == 2
+
+
+class _BatchWriteApi:
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.bodies = []
+
+    def request(self, method, path, body=None, **_):
+        assert path == f'{DST}/documents:batchWrite'
+        self.bodies.append(body)
+        return {'status': self.answers.pop(0)}
+
+
+def test_copier_retries_only_retryable_writes_and_records_hard_failures():
+    from scripts.firestore_migration import copy_docs
+
+    writes = [{'update': {'name': f'{DST}/documents/c/{i}', 'fields': {}}} for i in range(3)]
+    api = _BatchWriteApi([[{}, {'code': 10}, {'code': 3, 'message': 'bad'}], [{}]])
+    stats = copy_docs.Stats()
+    copy_docs.write_batch(api, DST, writes, stats, copy_docs.Throttle(4, 4), sleep=lambda _s: None)
+    assert api.bodies[1]['writes'] == [writes[1]]
+    assert (stats.written, stats.retried, len(stats.failed)) == (2, 1, 1)
+    assert stats.codes == {10: 1, 3: 1}
+
+    api = _BatchWriteApi([[{'code': 10}], [{'code': 10}]])
+    stats = copy_docs.Stats()
+    copy_docs.write_batch(
+        api,
+        DST,
+        [{'delete': f'{DST}/documents/c/9'}],
+        stats,
+        copy_docs.Throttle(4, 4),
+        attempts=2,
+        sleep=lambda _s: None,
+    )
+    assert stats.failed == [f'{DST}/documents/c/9: retries exhausted'] and stats.deleted == 0
+
+
+def test_copier_delete_extras_only_targets_names_missing_from_the_source():
+    from scripts.firestore_migration import copy_docs
+
+    source = {f'{SRC}/documents/c/1', f'{SRC}/documents/c/2'}
+    target = iter([f'{DST}/documents/c/1', f'{DST}/documents/c/2', f'{DST}/documents/c/3'])
+    assert copy_docs.extras_in_target(source, target, SRC, DST) == [f'{DST}/documents/c/3']
+
+
+def test_copier_resume_reads_finished_segments(tmp_path):
+    from scripts.firestore_migration import copy_docs
+
+    done = tmp_path / 'done.txt'
+    assert copy_docs.read_done(str(done)) == set()
+    done.write_text('3\n7\n')
+    assert copy_docs.read_done(str(done)) == {3, 7}
+
+
+def test_copier_refuses_a_default_target_and_the_same_database(tmp_path):
+    from scripts.firestore_migration import copy_docs
+
+    groups = tmp_path / 'g.txt'
+    groups.write_text('c 1\n')
+    base = ['--project', 'p', '--read-time', 'T', '--groups-file', str(groups)]
+    with pytest.raises(SystemExit):
+        copy_docs.main(base + ['--source', 'omi-uc1', '--target', '(default)'])
+    with pytest.raises(SystemExit):
+        copy_docs.main(base + ['--source', 'x', '--target', 'x'])
+
+
+def test_copier_passes_typed_values_through_unchanged():
+    from scripts.firestore_migration import copy_docs
+
+    fields = {
+        'i': {'integerValue': '9223372036854775807'},
+        'd': {'doubleValue': 1.0},
+        'nan': {'doubleValue': 'NaN'},
+        'inf': {'doubleValue': '-Infinity'},
+        't': {'timestampValue': '2026-12-03T10:00:00.123456Z'},
+        'b': {'bytesValue': 'AAEC/w=='},
+        'g': {'geoPointValue': {'latitude': 1.5, 'longitude': -2.25}},
+        'n': {'nullValue': None},
+        'empty': {'mapValue': {}},
+        'arr': {'arrayValue': {}},
+    }
+    out = copy_docs.target_write({'name': f'{SRC}/documents/c/1', 'fields': fields}, SRC, DST)['update']['fields']
+    assert json.dumps(out, sort_keys=True) == json.dumps(fields, sort_keys=True)
