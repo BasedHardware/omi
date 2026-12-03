@@ -39,8 +39,19 @@ class WalCoverageWaits {
       _key([device, url, ...claims.map(_fileKey).toList()..sort()]);
 
   static String _fileKey(Map<String, String> claim) => _key([claim['name'], claim['sha256']]);
-  static String _nameKey(String name) => _key(name);
-  static String _ownerKey(String owner) => 'walCoverageWaitsV1.${_key(owner)}';
+  // The sync drain checks every WAL's pacing on each batch turn; these hashes
+  // are pure, so each name is hashed once per process (bounded).
+  static final _nameKeys = <String, String>{};
+  static final _ownerKeys = <String, String>{};
+  static String _memoKey(Map<String, String> memo, String value, String Function() compute) {
+    final known = memo[value];
+    if (known != null) return known;
+    if (memo.length >= 8192) memo.clear();
+    return memo[value] = compute();
+  }
+
+  static String _nameKey(String name) => _memoKey(_nameKeys, name, () => _key(name));
+  static String _ownerKey(String owner) => _memoKey(_ownerKeys, owner, () => 'walCoverageWaitsV1.${_key(owner)}');
 
   static final _ticketPattern = RegExp(r'^[0-9]{10}\.[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9]{1,10}\.[0-9a-f]{64}$');
 
