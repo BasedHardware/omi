@@ -143,11 +143,8 @@ Future onStart(ServiceInstance service) async {
   });
   Timer.periodic(const Duration(seconds: 5), (timer) async {
     if (pongAt.isBefore(DateTime.now().subtract(const Duration(seconds: 15)))) {
-      // retire
-      if (recorder?.status != RecorderServiceStatus.stop) {
-        recorder?.stop();
-      }
-      service.invoke("recorder.ui.stateUpdate", {"state": 'stopped'});
+      timer.cancel();
+      await closeRecorder();
       service.stopSelf();
       return;
     }
@@ -404,6 +401,7 @@ class MicRecorderService implements IMicRecorderService {
       throw Exception("Recorder is initialising");
     }
 
+    _closing = null;
     _status = RecorderServiceStatus.initialising;
 
     // callback
@@ -484,7 +482,10 @@ class MicRecorderService implements IMicRecorderService {
   @override
   void stop() => unawaited(stopAndClose());
 
-  Future<void> stopAndClose() async {
+  Future<void>? _closing;
+  Future<void> stopAndClose() => _closing ??= _closeRecorder();
+
+  Future<void> _closeRecorder() async {
     _stallTimer?.cancel();
     _stallTimer = null;
     _lastByteAt = null;
