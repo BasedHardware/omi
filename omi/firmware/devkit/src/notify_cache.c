@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/uuid.h>
 #include <zephyr/fs/fs.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -21,6 +23,7 @@ LOG_MODULE_REGISTER(notify_cache, CONFIG_LOG_DEFAULT_LEVEL);
 #define NOTIFY_CACHE_PLAY_CHUNK 400 /* bytes, matches speaker packet size */
 
 static K_MUTEX_DEFINE(cache_lock);
+static K_MUTEX_DEFINE(audio_mutex);
 static K_THREAD_STACK_DEFINE(cache_work_stack, NOTIFY_CACHE_WORK_Q_STACK);
 static struct k_work_q cache_work_q;
 static struct k_work_delayable sweep_work;
@@ -28,6 +31,8 @@ static struct k_work play_work;
 static bool cache_ready;
 static bool playing;
 static bool stop_requested;
+static uint32_t device_epoch_s;
+static uint32_t device_epoch_uptime_s;
 
 struct manifest_entry {
     bool used;
@@ -192,15 +197,22 @@ static int play_file(const char *path, uint32_t payload_len)
     uint8_t buf[NOTIFY_CACHE_PLAY_CHUNK];
     while (remaining > 0 && !stop_requested) {
         size_t to_read = remaining < sizeof(buf) ? remaining : sizeof(buf);
+        /* Work around main 2.0.10 speaker bug: exact PACKET_SIZE remainder is not handled. */
+        if (to_read == NOTIFY_CACHE_PLAY_CHUNK && remaining == NOTIFY_CACHE_PLAY_CHUNK) {
+            to_read = NOTIFY_CACHE_PLAY_CHUNK / 2;
+        }
         ssize_t n = fs_read(&f, buf, to_read);
         if (n <= 0) {
             break;
         }
-        if ((size_t) n < sizeof(buf)) {
+        if ((size_t) n < NOTIFY_CACHE_PLAY_CHUNK) {
             memset(buf + n, 0, sizeof(buf) - n);
             speak(sizeof(buf), buf);
-            remaining = 0;
-            break;
+            remaining = (remaining > (uint32_t) n) ? remaining - (uint32_t) n : 0;
+            if (remaining == 0) {
+                break;
+            }
+            continue;
         }
         speak(sizeof(buf), buf);
         remaining -= (uint32_t) n;
@@ -239,9 +251,12 @@ static void play_work_handler(struct k_work *work)
     k_mutex_unlock(&cache_lock);
 
     LOG_INF("Playing notification cache clip: %s", meta.id);
-    int rc = play_file(path, meta.payload_len);
-    if (rc) {
-        LOG_WRN("Playback failed (%d) for %s", rc, meta.id);
+    int rc = -EBUSY;
+    if (k_mutex_lock(&audio_mutex, K_MSEC(500)) == 0) {
+        rc = play_file(path, meta.payload_len);
+        k_mutex_unlock(&audio_mutex);
+    } else {
+        LOG_WRN("Audio busy, deferring clip %s", meta.id);
     }
 
     k_mutex_lock(&cache_lock, K_FOREVER);
@@ -268,10 +283,225 @@ static void play_work_handler(struct k_work *work)
 static void sweep_work_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
-    uint32_t now = (uint32_t) (k_uptime_get() / 1000); /* placeholder if no RTC epoch */
-    notify_cache_expire_sweep(now);
+    uint32_t now = notify_cache_get_epoch();
+    if (now != 0) {
+        notify_cache_expire_sweep(now);
+    }
     k_work_reschedule_for_queue(&cache_work_q, &sweep_work, K_MINUTES(15));
 }
+
+/* BLE control service (scaffold) */
+#define NCC_CMD_COUNT 0x01
+#define NCC_CMD_PLAY_NEXT 0x02
+#define NCC_CMD_STOP 0x03
+#define NCC_CMD_DELETE 0x04
+#define NCC_CMD_SET_EPOCH 0x05
+#define NCC_CMD_SWEEP 0x06
+#define NCC_CMD_PUT_BEGIN 0x10
+#define NCC_CMD_PUT_CHUNK 0x11
+#define NCC_CMD_PUT_COMMIT 0x12
+
+static struct bt_uuid_128 ncc_service_uuid =
+    BT_UUID_INIT_128(BT_UUID_128_ENCODE(0xCC10A000, 0x0000, 0x4F4D, 0x4900, 0x000000000001));
+static struct bt_uuid_128 ncc_cmd_uuid =
+    BT_UUID_INIT_128(BT_UUID_128_ENCODE(0xCC10A001, 0x0000, 0x4F4D, 0x4900, 0x000000000001));
+static struct bt_uuid_128 ncc_rsp_uuid =
+    BT_UUID_INIT_128(BT_UUID_128_ENCODE(0xCC10A002, 0x0000, 0x4F4D, 0x4900, 0x000000000001));
+
+static bool ncc_notify_enabled;
+static struct {
+    bool active;
+    struct notify_cache_clip_meta meta;
+    uint32_t received;
+    struct fs_file_t file;
+} put_state;
+
+static void ncc_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+    ncc_notify_enabled = value == BT_GATT_CCC_NOTIFY;
+}
+
+static void ncc_notify_u8(uint8_t op, uint8_t val)
+{
+    if (!ncc_notify_enabled) {
+        return;
+    }
+    uint8_t rsp[2] = {op, val};
+    /* service + cmd(decl,val) + rsp(decl,val,ccc) => rsp value is attrs[4] */
+    bt_gatt_notify(NULL, &ncc_service.attrs[4], rsp, sizeof(rsp));
+}
+
+static void ncc_put_reset(void)
+{
+    if (put_state.active) {
+        fs_close(&put_state.file);
+    }
+    memset(&put_state, 0, sizeof(put_state));
+}
+
+static ssize_t ncc_cmd_write(struct bt_conn *conn,
+                             const struct bt_gatt_attr *attr,
+                             const void *buf,
+                             uint16_t len,
+                             uint16_t offset,
+                             uint8_t flags)
+{
+    ARG_UNUSED(conn);
+    ARG_UNUSED(attr);
+    ARG_UNUSED(offset);
+    ARG_UNUSED(flags);
+    if (len < 1) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    }
+    const uint8_t *d = (const uint8_t *) buf;
+    uint8_t cmd = d[0];
+
+    if (cmd == NCC_CMD_COUNT) {
+        ncc_notify_u8(0x81, (uint8_t) notify_cache_count());
+        return len;
+    }
+    if (cmd == NCC_CMD_PLAY_NEXT) {
+        int rc = notify_cache_play_next();
+        ncc_notify_u8(0x82, (uint8_t) (rc ? 1 : 0));
+        return len;
+    }
+    if (cmd == NCC_CMD_STOP) {
+        notify_cache_stop();
+        ncc_notify_u8(0x83, 0);
+        return len;
+    }
+    if (cmd == NCC_CMD_SET_EPOCH && len >= 5) {
+        uint32_t epoch = (uint32_t) d[1] | ((uint32_t) d[2] << 8) | ((uint32_t) d[3] << 16) | ((uint32_t) d[4] << 24);
+        notify_cache_set_epoch(epoch);
+        ncc_notify_u8(0x85, 0);
+        return len;
+    }
+    if (cmd == NCC_CMD_SWEEP) {
+        uint32_t now = notify_cache_get_epoch();
+        int rc = now ? notify_cache_expire_sweep(now) : -EINVAL;
+        ncc_notify_u8(0x86, (uint8_t) (rc ? 1 : 0));
+        return len;
+    }
+    if (cmd == NCC_CMD_DELETE && len >= 1 + NOTIFY_CACHE_ID_LEN) {
+        char id[NOTIFY_CACHE_ID_LEN];
+        memcpy(id, &d[1], NOTIFY_CACHE_ID_LEN);
+        id[NOTIFY_CACHE_ID_LEN - 1] = '\0';
+        int rc = notify_cache_delete(id);
+        ncc_notify_u8(0x84, (uint8_t) (rc ? 1 : 0));
+        return len;
+    }
+    if (cmd == NCC_CMD_PUT_BEGIN && len >= 1 + 1 + 4 + 4 + 4 + NOTIFY_CACHE_ID_LEN + 4) {
+        ncc_put_reset();
+        memset(&put_state.meta, 0, sizeof(put_state.meta));
+        put_state.meta.magic = NOTIFY_CACHE_MAGIC;
+        put_state.meta.version = NOTIFY_CACHE_VERSION;
+        put_state.meta.format = d[1];
+        put_state.meta.sample_rate = 8000;
+        put_state.meta.channels = 1;
+        memcpy(&put_state.meta.created_at, &d[2], 4);
+        memcpy(&put_state.meta.expires_at, &d[6], 4);
+        memcpy(&put_state.meta.payload_len, &d[10], 4);
+        memcpy(put_state.meta.id, &d[14], NOTIFY_CACHE_ID_LEN);
+        put_state.meta.id[NOTIFY_CACHE_ID_LEN - 1] = '\0';
+        memcpy(&put_state.meta.crc32, &d[14 + NOTIFY_CACHE_ID_LEN], 4);
+
+        if (put_state.meta.payload_len == 0 || put_state.meta.payload_len > NOTIFY_CACHE_MAX_CLIP_BYTES) {
+            ncc_notify_u8(0x90, 1);
+            return len;
+        }
+        char path[64];
+        entry_path_for_id(put_state.meta.id, path, sizeof(path));
+        fs_file_t_init(&put_state.file);
+        int rc = fs_open(&put_state.file, path, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+        if (rc) {
+            ncc_notify_u8(0x90, 2);
+            return len;
+        }
+        rc = fs_write(&put_state.file, &put_state.meta, sizeof(put_state.meta));
+        if (rc < 0) {
+            ncc_put_reset();
+            ncc_notify_u8(0x90, 3);
+            return len;
+        }
+        put_state.active = true;
+        put_state.received = 0;
+        ncc_notify_u8(0x90, 0);
+        return len;
+    }
+    if (cmd == NCC_CMD_PUT_CHUNK && put_state.active && len > 1) {
+        uint16_t chunk = len - 1;
+        if (put_state.received + chunk > put_state.meta.payload_len) {
+            ncc_put_reset();
+            ncc_notify_u8(0x91, 1);
+            return len;
+        }
+        int rc = fs_write(&put_state.file, &d[1], chunk);
+        if (rc < 0) {
+            ncc_put_reset();
+            ncc_notify_u8(0x91, 2);
+            return len;
+        }
+        put_state.received += chunk;
+        return len;
+    }
+    if (cmd == NCC_CMD_PUT_COMMIT) {
+        if (!put_state.active || put_state.received != put_state.meta.payload_len) {
+            ncc_put_reset();
+            ncc_notify_u8(0x92, 1);
+            return len;
+        }
+        fs_close(&put_state.file);
+        put_state.active = false;
+        /* Index it by storing metadata-only path through store flow: simplest is to add manifest entry directly. */
+        k_mutex_lock(&cache_lock, K_FOREVER);
+        struct manifest_entry *e = find_entry_locked(put_state.meta.id);
+        bool is_new = (e == NULL);
+        if (!e) {
+            e = alloc_entry_locked();
+        }
+        int rc = 0;
+        if (!e) {
+            rc = -ENOMEM;
+        } else if (is_new && total_bytes_locked() + put_state.meta.payload_len > NOTIFY_CACHE_MAX_BYTES) {
+            rc = -ENOSPC;
+        } else {
+            memset(e, 0, sizeof(*e));
+            e->used = true;
+            e->meta = put_state.meta;
+            entry_path_for_id(put_state.meta.id, e->path, sizeof(e->path));
+            rc = write_manifest();
+        }
+        if (rc) {
+            char p[64];
+            entry_path_for_id(put_state.meta.id, p, sizeof(p));
+            fs_unlink(p);
+            if (e && e->used && rc == -ENOSPC) {
+                memset(e, 0, sizeof(*e));
+            }
+        }
+        k_mutex_unlock(&cache_lock);
+        ncc_notify_u8(0x92, (uint8_t) (rc ? 1 : 0));
+        if (rc == 0) {
+            k_work_submit_to_queue(&cache_work_q, &play_work);
+        }
+        return len;
+    }
+
+    return len;
+}
+
+static struct bt_gatt_attr ncc_service_attr[] = {
+    BT_GATT_PRIMARY_SERVICE(&ncc_service_uuid),
+    BT_GATT_CHARACTERISTIC(&ncc_cmd_uuid.uuid,
+                           BT_GATT_CHRC_WRITE | BT_GATT_CHRC_WRITE_WITHOUT_RESP,
+                           BT_GATT_PERM_WRITE,
+                           NULL,
+                           ncc_cmd_write,
+                           NULL),
+    BT_GATT_CHARACTERISTIC(&ncc_rsp_uuid.uuid, BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL, NULL),
+    BT_GATT_CCC(ncc_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+};
+static struct bt_gatt_service ncc_service = BT_GATT_SERVICE(ncc_service_attr);
 
 int notify_cache_init(void)
 {
@@ -295,6 +525,7 @@ int notify_cache_init(void)
     cache_ready = true;
     k_mutex_unlock(&cache_lock);
 
+    bt_gatt_service_register(&ncc_service);
     k_work_reschedule_for_queue(&cache_work_q, &sweep_work, K_SECONDS(30));
     LOG_INF("Notification cache initialized");
     return 0;
@@ -454,6 +685,37 @@ void notify_cache_stop(void)
     k_mutex_unlock(&cache_lock);
 }
 
+int notify_cache_audio_lock(k_timeout_t timeout)
+{
+    return k_mutex_lock(&audio_mutex, timeout);
+}
+
+void notify_cache_audio_unlock(void)
+{
+    k_mutex_unlock(&audio_mutex);
+}
+
+void notify_cache_set_epoch(uint32_t epoch_s)
+{
+    k_mutex_lock(&cache_lock, K_FOREVER);
+    device_epoch_s = epoch_s;
+    device_epoch_uptime_s = (uint32_t) (k_uptime_get() / 1000);
+    k_mutex_unlock(&cache_lock);
+}
+
+uint32_t notify_cache_get_epoch(void)
+{
+    k_mutex_lock(&cache_lock, K_FOREVER);
+    uint32_t base = device_epoch_s;
+    uint32_t base_up = device_epoch_uptime_s;
+    k_mutex_unlock(&cache_lock);
+    if (base == 0) {
+        return 0;
+    }
+    uint32_t now_up = (uint32_t) (k_uptime_get() / 1000);
+    return base + (now_up - base_up);
+}
+
 #else
 
 int notify_cache_init(void)
@@ -503,5 +765,19 @@ bool notify_cache_is_playing(void)
     return false;
 }
 void notify_cache_stop(void) {}
+int notify_cache_audio_lock(k_timeout_t timeout)
+{
+    ARG_UNUSED(timeout);
+    return 0;
+}
+void notify_cache_audio_unlock(void) {}
+void notify_cache_set_epoch(uint32_t epoch_s)
+{
+    ARG_UNUSED(epoch_s);
+}
+uint32_t notify_cache_get_epoch(void)
+{
+    return 0;
+}
 
 #endif

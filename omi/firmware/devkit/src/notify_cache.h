@@ -58,5 +58,9 @@ int notify_cache_expire_sweep(uint32_t now_epoch_s);
 size_t notify_cache_count(void);
 bool notify_cache_is_playing(void);
 void notify_cache_stop(void);
+int notify_cache_audio_lock(k_timeout_t timeout);
+void notify_cache_audio_unlock(void);
+void notify_cache_set_epoch(uint32_t epoch_s);
+uint32_t notify_cache_get_epoch(void);
 
 #endif
