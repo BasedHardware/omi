@@ -65,7 +65,7 @@ removed. Typical leaf is `app/lib/pages/chat/widgets/chat_followup_chip.dart`.
 | 3 | `home/page.dart → settings_drawer.dart` | 7 (−380) | (not the real cut) | **Yes.** Parent composing a child. Looks like a lever only because the drawer is on the back-edge path. Do not remove. |
 | 4 | `app_shell.dart → mobile_app.dart` | 2 (−385) | (not the real cut) | **Yes.** Parent composing a child. Do not remove. |
 | 5 | `device_selection.dart → wrapper.dart` | 387 (0 reverse); forward 596 → 53 | 387 (0) | Navigation to onboarding. Invert with a builder from `MobileApp` if you want a cheaper *forward* graph. **Does not move the measured 387.** |
-| 6 | `wrapper.dart → home/page.dart` | 387 (0) | 387 (0) | Other wrapper children already import home (`permissions_checker`). Cutting this edge alone does nothing. Covered by (2). |
+| 6 | `wrapper.dart → home/page.dart` | 387 (0) | 387 (0) | At measurement time, children of the wrapper also imported home through the permissions checker. Cutting this edge alone did not change the measured graph. Covered by (2). |
 
 Single-edge cuts that look tempting and save **zero** on this trigger:
 `settings_drawer → app_shell` alone (profile/delete_account still closes the

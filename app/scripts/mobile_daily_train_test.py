@@ -2051,6 +2051,19 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.assertIn("operator-owned rollout", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
 
+    def test_halted_rollout_with_a_draft_stays_parked(self):
+        self.staged(STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT)
+        self.production["releases"][-1]["status"] = "halted"
+        self.assertIn("staged-halted", self.run_train())
+        self.production["releases"].append({"name": "1.0.555", "versionCodes": ["1350"], "status": "draft"})
+        self.assertIn("multiple staged or draft", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+
+    def test_foreign_draft_stays_parked(self):
+        self.production["releases"].append({"name": "1.0.555", "versionCodes": ["1350"], "status": "draft"})
+        self.assertIn("another production draft exists", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+
     def test_in_review_and_wrong_code_are_never_advanced(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
         self.staged(name)
@@ -2077,10 +2090,32 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.assertIn("@10%", self.run_train())
         release, base = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"]
         self.assertEqual(release["userFraction"], 0.10)
+        self.assertTrue(release["name"].endswith(train.ANDROID_AUTO_REVIEW))
         self.assertEqual(base, self.production["releases"][0])
         self.client.edits().commit.assert_called_once_with(
             packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
         )
+
+    def test_later_fraction_observes_a_full_window_after_delayed_publication(self):
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
+        self.staged(name)
+        self.production["releases"][-1]["userFraction"] = 0.10
+        self.lifecycle(name, "RELEASE_LIFECYCLE_STATE_IN_REVIEW")
+        self.assertIn("IN_REVIEW", self.run_train())
+        update = self.client.edits().tracks().update
+        update.assert_not_called()
+
+        self.lifecycle(name, train.PLAY_PUBLISHED)
+        self.assertIn("first published observation; stamped, holding 4h", self.run_train())
+        observed = update.call_args.kwargs["body"]["releases"][0]
+        self.assertEqual(observed["userFraction"], 0.10)
+        self.assertTrue(observed["name"].endswith(train.ANDROID_AUTO_ROLLOUT))
+
+        self.production["releases"][-1] = observed
+        self.lifecycle(observed["name"], train.PLAY_PUBLISHED)
+        update.reset_mock()
+        self.assertIn("window 4h", self.run_train())
+        update.assert_not_called()
 
     def test_explicit_held_error_falls_back_at_one_percent(self):
         error = RuntimeError("Set the query parameter changesNotSentForReview to true.")
@@ -2119,8 +2154,9 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         error.resp = Mock(status=400)
         self.client.edits().commit().execute.side_effect = error
         self.client.edits().commit.reset_mock()
-        with self.assertRaises(train.TrainError):
-            self.run_train()
+        with patch.object(train, "run_ios", return_value="ios=unchanged"), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(train.main([]), 0)
+        self.assertIn("android=parked (Play requires manual review submission)", output.getvalue())
         self.client.edits().commit.assert_called_once()
 
 if __name__ == "__main__":

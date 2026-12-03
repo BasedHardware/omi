@@ -81,8 +81,11 @@ class PromotionError(ValueError):
     pass
 
 
-class PlayReviewInProgress(PromotionError):
-    """Google refused to commit while it is reviewing another change."""
+class PlayReviewBlocked(PromotionError):
+    """Google requires the current automatic edit to wait or be handled in Console."""
+
+
+PLAY_HELD_REQUIRED = "set the query parameter changesnotsentforreview to true"
 
 
 @dataclass(frozen=True)
@@ -743,7 +746,7 @@ def _submit_android_edit(
                 if (
                     not hold_if_required
                     or getattr(getattr(exc, "resp", None), "status", None) != 400
-                    or "set the query parameter changesnotsentforreview to true" not in str(exc).lower()
+                    or PLAY_HELD_REQUIRED not in str(exc).lower()
                 ):
                     raise
                 commit_kwargs["changesNotSentForReview"] = True
@@ -761,7 +764,9 @@ def _submit_android_edit(
             except (TypeError, ValueError, KeyError, AttributeError):
                 already_in_review = False
             if already_in_review:
-                raise PlayReviewInProgress("Google Play already has changes in review") from exc
+                raise PlayReviewBlocked("Play already has changes in review") from exc
+            if PLAY_HELD_REQUIRED in str(exc).lower():
+                raise PlayReviewBlocked("Play requires manual review submission") from exc
         # Surface Play's own API message (error code + field-level detail) inside
         # the train log; a bare "rejected" line cost a 2026-10-19 1%->10% ladder
         # hop its root cause — the train only printed this static string.

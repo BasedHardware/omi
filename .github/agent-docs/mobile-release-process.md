@@ -172,16 +172,15 @@ While a mode is held, the consequences below apply:
   tool is still the path: `BRAKE_ACTION=stage` in
   `app/scripts/mobile_rollout_brake.md`.
 
-To flip the production writers when Play changes mode (one line plus its
-pinned tests): set `mobile_store_promote.py`'s `CHANGES_NOT_SENT_FOR_REVIEW`,
+To change the legacy manual promotion, tagged and brake lanes when Play changes
+mode, set `mobile_store_promote.py`'s `CHANGES_NOT_SENT_FOR_REVIEW`,
 set or drop `changes_not_sent_for_review` in the `android-prod-internal` Play
 block of `codemagic.yaml` to match (and regenerate the workflow-contract
 fixture digests), and update the tests that pin the mode
 (`test_check_release_process_guards.py`, `app/scripts/mobile_store_promote_test.py`,
 `app/scripts/mobile_daily_train_test.py`,
-`backend/tests/unit/test_mobile_rollout_brake.py`). Turning it off lets the
-train stage and ladder production automatically again; `android-internal-auto`
-needs no change.
+`backend/tests/unit/test_mobile_rollout_brake.py`). The guarded daily train
+and `android-internal-auto` choose their review mode separately.
 
 ## Release notes
 
@@ -247,9 +246,10 @@ start a new automated rollout. The commit uses `ERROR_IF_IN_REVIEW` so it
 cannot cancel an existing Play review. A fresh 1% edit can fall back to held
 mode on Play's explicit held-required error. Approval and exposure are verified
 through Play's release lifecycle API outside the edit, matching the release
-name, track and full set of version codes. The first published observation
-stamps the time at the current fraction. Subsequent hops require that receipt,
-a published lifecycle, and the existing capture-health check and time window.
+name, track and full set of version codes. The first published observation of each
+new fraction starts its observation window at that fraction. Each increase
+requires that receipt, a published lifecycle, and the existing capture-health
+check and time window.
 The train parks operator-owned and legacy staged releases. Set
 `TRAIN_ANDROID_AUTO_SUBMIT=false` for both the daily and advance Codemagic
 lanes to restore held mode.
@@ -280,9 +280,9 @@ stages a candidate):
   (`1.0.554 (gate 2026-10-17-1307)`; legacy date-only receipts still parse).
   A retry inside the window reads the receipt and holds position instead of
   hopping twice; receipts live in server-side Play state and survive
-  ephemeral build machines. A staged release with no receipt (renamed in
-  Play Console, or in flight from before receipts) is not hopped: the train
-  stamps a receipt at the current fraction and holds for the window.
+  ephemeral build machines. A train-owned release awaiting its first published
+  observation is stamped at the current fraction, and waits for the window.
+  Operator-owned or legacy staged releases remain parked in automatic mode.
 
 Audited-candidate pins: the operator release gate audits a specific
 platform/version/build before dispatching. Those identifiers travel with the
@@ -293,8 +293,9 @@ start — when the store no longer matches the audited verdict: a newer build
 that appeared in the audit→dispatch gap is unaudited and refused, and a
 pinned build that vanished fails closed too. The self-driving posture removed
 the old human queue's final interception point; the pin is its replacement.
-An unset pin leaves the platform unpinned (how the gate dispatches today);
-making pins mandatory belongs to the gate, which lives outside this repo.
+An unset pin leaves the iOS dispatch unpinned. The default Android path parks
+when its pin is missing or `none`. The operator gate supplies the Android pin
+from the same successful candidate audit.
 
 Gate receipts: see "Intraday exposure ladder" above — every advancing Android
 action stamps a minute-precision receipt into the Play release name so a
@@ -330,16 +331,12 @@ Recovery, in order of preference:
    manually with `gate_freeze_override=<reason>`. The reason is printed,
    summarized, and emitted as a warning; the default stays frozen.
 
-Held-changes mode is the other half of the same problem. While
-`CHANGES_NOT_SENT_FOR_REVIEW` is on, `mobile_daily_train.py` parks the Android
-ladder instead of hopping: a held hop is invisible to the Play API, so hopping
-blind would stack held steps and one Send-for-review press would then release
-full exposure with no observation window. In that mode Android exposure only
-advances when an operator presses Send for review and moves the fraction in
-Play Console, so Android *cannot* track the iOS schedule automatically — iOS
-submits and ramps with no human step. Restoring platform parity therefore
-requires Play to accept automated review submission again; the flip procedure
-is in "Store and distribution behavior" above.
+With `TRAIN_ANDROID_AUTO_SUBMIT=false` and the legacy
+`CHANGES_NOT_SENT_FOR_REVIEW` setting enabled, the Android train parks the
+ladder. A held edit cannot establish live exposure from the track edit
+endpoint. The operator submits held changes and advances exposure in Play
+Console. For the default automatic mode, the train checks the release
+lifecycle before starting each observation window.
 
 Exposure parity is pinned by a test:
 `test_android_reaches_full_exposure_on_the_ios_clock` asserts that the Android
@@ -412,8 +409,8 @@ A legacy Play draft holding the selected code converts straight into the
 staged rollout. Setting `STAGED_ROLLOUT_FRACTION = None` restores the
 queue-for-human behavior: candidates are written as `draft` releases (a human
 presses Release in Play Console), and any rollout already in flight is parked
-for a human instead of being advanced further. While held-changes mode is on
-(see "Store and distribution behavior"), the staged write lands as a held
+for a human instead of being advanced further. With `TRAIN_ANDROID_AUTO_SUBMIT=false`
+and the legacy held setting enabled, the staged write lands as a held
 change: it goes live only after the human Play Console → Publishing overview
 → Send for review press, and the train parks the ladder — it never hops a
 rollout whose liveness it cannot read; the operator advances exposure in

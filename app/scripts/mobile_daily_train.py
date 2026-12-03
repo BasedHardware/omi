@@ -21,10 +21,11 @@ production release is written to production as a staged rollout at 1% (haltable 
 Console) and promoted one ladder hop per advancing run (1% -> 10% -> 50% -> full, one run
 every ~4 hours — a full ramp in about 12 hours). Every advancing action stamps a
 minute-precision gate receipt into the release name so a retry inside the observation
-window cannot hop twice. While Play holds changes for manual review submission
-(held-changes mode) the ladder parks — except that a train-written held staged release
-is superseded by the gate-pinned newer build at the SAME fraction, so a stale held
-commit cannot wedge production off a fix (plan_held_supersede).
+window cannot hop twice. Automatic Android review requires a matching TRAIN_PIN_ANDROID
+and checks Play publication before starting each observation window. If Play requires a held
+edit, a fresh 1% submission can fall back to held mode and any blocked hop parks.
+TRAIN_ANDROID_AUTO_SUBMIT=false restores the legacy held train, including its guarded
+same-fraction supersede for a strictly newer gate-pinned candidate.
 
 The operator release gate audits the candidate before dispatching; its audited
 platform/version/build identifiers travel as TRAIN_PIN_IOS / TRAIN_PIN_ANDROID and the train
@@ -1127,11 +1128,12 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
         releases = _releases(production, "production")
         statuses = [release.get("status") for release in releases]
         # Never overwrite another staged release or draft in a full track PUT.
-        if any(status not in promote.PLAY_RELEASE_STATUSES for status in statuses) or sum(
-            status != "completed" for status in statuses
-        ) > 1:
+        if any(status not in promote.PLAY_RELEASE_STATUSES for status in statuses):
             promote.discard_play_edit(client, edit_id)
-            raise TrainError("Google Play production track has unknown or conflicting release states")
+            raise TrainError("Google Play production track has unknown release states")
+        if sum(status != "completed" for status in statuses) > 1:
+            promote.discard_play_edit(client, edit_id)
+            return "android=parked (multiple staged or draft production releases)"
         retained_base = tuple(release for release in releases if release.get("status") == "completed")
     live = play_live_version(production)
     candidate = pick_play_candidate(tracks, production)
@@ -1275,17 +1277,19 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
             )
         receipt = _gate_receipt_dt(str(staged.get("name") or ""))
         now = datetime.now(timezone.utc)
-        if receipt is None or (automatic_review and staged_name.endswith(ANDROID_AUTO_REVIEW)):
-            # An automatic submission's commit may predate its approval by days.
-            # On the first PUBLISHED observation, start the clock at its current fraction.
+        awaiting_observation = automatic_review and staged_name.endswith(ANDROID_AUTO_REVIEW)
+        if receipt is None or awaiting_observation:
+            # Play may publish a submitted exposure increase much later than its commit.
+            # Start each fraction's observation window when we first see it PUBLISHED.
             # No receipt means no proof of when this fraction was reached: a
             # rollout started before receipts existed, or a name edited in Play
             # Console. Hopping now could expand exposure minutes after the last
             # step, so fail closed: stamp a receipt at the current fraction
             # (no exposure change) and let the next advance after the
             # observation window take the hop.
+            reason = "first published observation" if awaiting_observation else "no gate receipt"
             log(
-                f"Android production staged {staged_version} {codes[0]} at {current:.0%} has no gate receipt; "
+                f"Android production staged {staged_version} {codes[0]} at {current:.0%}: {reason}; "
                 f"stamping one and holding for the {ROLLOUT_HOP_MIN_HOURS:g}h observation window"
             )
             try:
@@ -1295,7 +1299,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
             except promote.PromotionError as exc:
                 raise TrainError(f"staged {staged_version} has no usable What's-New text: {exc}") from exc
             if dry_run:
-                return f"android=dry-run:staged-stamp {staged_version} {codes[0]} @{current:.0%} (no gate receipt; would stamp and hold)"
+                return f"android=dry-run:staged-stamp {staged_version} {codes[0]} @{current:.0%} ({reason}; would stamp and hold)"
             try:
                 promote.submit_android(
                     client,
@@ -1316,7 +1320,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
                 raise TrainError(str(exc)) from exc
             return (
                 f"android=staged {staged_version} {codes[0]} @{current:.0%} "
-                f"(no gate receipt; stamped, holding {ROLLOUT_HOP_MIN_HOURS:g}h)"
+                f"({reason}; stamped, holding {ROLLOUT_HOP_MIN_HOURS:g}h)"
             )
         age_hours = (now - receipt).total_seconds() / 3600
         if age_hours < ROLLOUT_HOP_MIN_HOURS:
@@ -1398,7 +1402,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
                     extra_codes=codes[1:],
                     base_release=staged,
                     release_name=_staged_name_with_receipt(staged_version)
-                    + (ANDROID_AUTO_ROLLOUT if automatic_review else ""),
+                    + (ANDROID_AUTO_REVIEW if automatic_review else ""),
                     automatic_review=automatic_review,
                     retained_releases=retained_base,
                 )
@@ -1443,7 +1447,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
     draft_codes = promote.release_codes(draft) if draft is not None else None
     if automatic_review and draft is not None and draft_codes != [candidate.version_code]:
         promote.discard_play_edit(client, edit_id)
-        raise TrainError("another production draft exists; refusing to replace it")
+        return "android=parked (another production draft exists)"
     if draft is not None and draft_codes == [candidate.version_code]:
         if STAGED_ROLLOUT_FRACTION is None:
             log(f"Android production draft already carries {candidate.version} ({candidate.version_code})")
@@ -1547,9 +1551,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 runner(dry_run=args.dry_run, release_date=args.date, advance_only=advance_only)
             )
         except TrainError as exc:
-            if isinstance(exc.__cause__, promote.PlayReviewInProgress):
+            if isinstance(exc.__cause__, promote.PlayReviewBlocked):
                 log(str(exc))
-                summaries.append("android=parked (Play already has changes in review)")
+                summaries.append(f"android=parked ({exc})")
                 continue
             log(f"FAIL {platform}: {exc}")
             failures.append(f"{platform}=FAILED")
