@@ -9,6 +9,13 @@ class AppLocalizationsTh extends AppLocalizations {
   AppLocalizationsTh([String locale = 'th']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'แชร์รายงานความน่าเชื่อถือของการบันทึก';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'แชร์เวลาบันทึกที่แน่นอนของแต่ละช่วง สถานะการอัปโหลดและการยืนยัน รวมถึงสถานะอุปกรณ์กับฝ่ายสนับสนุน Omi ทุกประมาณ 12 ชั่วโมง รายงานจะเชื่อมโยงกับบัญชีของคุณและเก็บไว้ 30 วัน โดยไม่มีเสียงหรือข้อความสนทนา เมื่อเปิดหน้าจอนี้ ระบบจะส่งรายงานด้วย โดยส่งไม่เกินหนึ่งครั้งต่อนาที';
+
+  @override
   String get sessionExpiredSignInAgain => 'เซสชันหมดอายุ — ลงชื่อเข้าใช้อีกครั้ง';
 
   @override
@@ -16526,4 +16533,18 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'วาง Omi บนที่ชาร์จเพื่ออัปเดต ค่าแบตเตอรี่อาจไม่เป็นปัจจุบัน';
+
+  @override
+  String get pairingDeviceStillConnecting => 'ยังเชื่อมต่ออยู่ · วางไว้ข้างโทรศัพท์ของคุณ';
+
+  @override
+  String get pairingDeviceTapToRetry => 'แตะเพื่อลองอีกครั้ง';
+
+  @override
+  String get pairingStopConnecting => 'หยุดการเชื่อมต่อ';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'ไม่อยู่ใกล้ ($count)';
+  }
 }

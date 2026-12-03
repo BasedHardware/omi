@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Bagikan laporan keandalan perekaman",
+    "chunkTimelineSharingDescription": "Sekitar setiap 12 jam, bagikan waktu perekaman yang tepat untuk tiap segmen, status unggahan dan konfirmasi, serta kondisi perangkat kepada dukungan Omi. Laporan dikaitkan dengan akun Anda dan disimpan selama 30 hari, tanpa audio atau teks percakapan. Membuka layar ini juga mengirim laporan, paling sering sekali per menit.",
     "@@locale": "id",
     "sessionExpiredSignInAgain": "Sesi berakhir — masuk lagi.",
     "appTitle": "Omi",
@@ -5027,5 +5029,9 @@
     "onDeviceModelSwitchTitle": "Ganti model suara?",
     "onDeviceModelSwitchMessage": "Model saat ini akan dihapus dari ponsel ini, lalu {model} ({size}) akan diunduh.",
     "onDeviceModelSwitch": "Ganti",
-    "firmwareBatteryNeedsCharger": "Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru."
+    "firmwareBatteryNeedsCharger": "Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru.",
+    "pairingDeviceStillConnecting": "Masih menghubungkan · jaga agar tetap di dekat ponsel Anda",
+    "pairingDeviceTapToRetry": "Ketuk untuk mencoba lagi",
+    "pairingStopConnecting": "Hentikan penghubungan",
+    "pairingNotNearbyCount": "Tidak di dekat ({count})"
 }

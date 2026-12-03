@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Kayıt güvenilirliği raporlarını paylaşın",
+    "chunkTimelineSharingDescription": "Yaklaşık 12 saatte bir bölümlerin kesin kayıt zamanlarını, yükleme ve onay durumunu ve cihazın durumunu Omi destek ekibiyle paylaşın. Raporlar hesabınızla ilişkilendirilir, 30 gün saklanır ve ses ya da konuşma metni içermez. Bu ekranı açtığınızda da dakikada en fazla bir kez rapor gönderilir.",
     "@@locale": "tr",
     "sessionExpiredSignInAgain": "Oturumun süresi doldu — tekrar giriş yapın.",
     "appTitle": "Omi",
@@ -5027,5 +5029,9 @@
     "onDeviceModelSwitchTitle": "Konuşma modeli değiştirilsin mi?",
     "onDeviceModelSwitchMessage": "Mevcut model bu telefondan silinecek ve {model} ({size}) indirilecek.",
     "onDeviceModelSwitch": "Değiştir",
-    "firmwareBatteryNeedsCharger": "Güncellemek için Omi'yi şarj cihazına takın. Pil göstergesi güncel olmayabilir."
+    "firmwareBatteryNeedsCharger": "Güncellemek için Omi'yi şarj cihazına takın. Pil göstergesi güncel olmayabilir.",
+    "pairingDeviceStillConnecting": "Hâlâ bağlanıyor · telefonunuzun yanına koyun",
+    "pairingDeviceTapToRetry": "Tekrar denemek için dokunun",
+    "pairingStopConnecting": "Bağlanmayı durdurun",
+    "pairingNotNearbyCount": "Yakında değil ({count})"
 }

@@ -9,6 +9,13 @@ class AppLocalizationsMr extends AppLocalizations {
   AppLocalizationsMr([String locale = 'mr']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'रेकॉर्डिंगच्या विश्वासार्हतेचे अहवाल शेअर करा';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'साधारण दर १२ तासांनी प्रत्येक भागाच्या रेकॉर्डिंगच्या अचूक वेळा, अपलोड आणि पुष्टीची स्थिती तसेच डिव्हाइसची स्थिती Omi सहाय्य टीमसोबत शेअर करा. अहवाल तुमच्या खात्याशी जोडलेले असतात आणि ३० दिवस ठेवले जातात. त्यात ऑडिओ किंवा संभाषणाचा मजकूर नसतो. ही स्क्रीन उघडल्यावरही अहवाल पाठवला जातो, दर मिनिटाला जास्तीत जास्त एकदा.';
+
+  @override
   String get sessionExpiredSignInAgain => 'सत्राची मुदत संपली — पुन्हा साइन इन करा.';
 
   @override
@@ -16616,4 +16623,18 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'अपडेटसाठी Omi चार्जरवर ठेवा. बॅटरीची माहिती जुनी असू शकते.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'अजून कनेक्ट होत आहे · ते तुमच्या फोनजवळ ठेवा';
+
+  @override
+  String get pairingDeviceTapToRetry => 'पुन्हा प्रयत्न करण्यासाठी टॅप करा';
+
+  @override
+  String get pairingStopConnecting => 'कनेक्ट होणे थांबवा';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'जवळ नाही ($count)';
+  }
 }

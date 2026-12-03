@@ -9,6 +9,13 @@ class AppLocalizationsTl extends AppLocalizations {
   AppLocalizationsTl([String locale = 'tl']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Ibahagi ang mga ulat sa pagiging maaasahan ng pag-record';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Humigit-kumulang bawat 12 oras, ibahagi sa Omi support ang eksaktong oras ng pag-record ng bawat bahagi, katayuan ng pag-upload at pagkumpirma, at kondisyon ng device. Nakaugnay sa account mo ang mga ulat at itinatago nang 30 araw. Walang kasamang audio o teksto ng usapan. Nagpapadala rin ng ulat kapag binuksan mo ang screen na ito, hanggang isang beses kada minuto.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Nag-expire ang session — mag-sign in ulit.';
 
   @override
@@ -16748,4 +16755,18 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Ilagay ang Omi sa charger nito para i-update. Posibleng luma na ang battery reading nito.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Nagkokonekta pa rin · panatilihin itong malapit sa iyong telepono';
+
+  @override
+  String get pairingDeviceTapToRetry => 'I-tap para subukan ulit';
+
+  @override
+  String get pairingStopConnecting => 'Itigil ang pagkonekta';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Hindi malapit ($count)';
+  }
 }

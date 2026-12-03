@@ -9,6 +9,13 @@ class AppLocalizationsFi extends AppLocalizations {
   AppLocalizationsFi([String locale = 'fi']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Jaa tallennuksen luotettavuusraportit';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Jaa noin 12 tunnin välein Omin tuen kanssa osien tarkat tallennusajat, lähetyksen ja vahvistuksen tila sekä laitteen kunto. Raportit yhdistetään tiliisi ja säilytetään 30 päivää. Ne eivät sisällä ääntä tai keskustelutekstiä. Raportti lähetetään myös, kun avaat tämän näkymän, enintään kerran minuutissa.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Istunto on vanhentunut — kirjaudu uudelleen.';
 
   @override
@@ -16614,4 +16621,18 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Yhdistetään yhä · pidä laite puhelimen vieressä';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Yritä uudelleen napauttamalla';
+
+  @override
+  String get pairingStopConnecting => 'Lopeta yhdistäminen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ei lähellä ($count)';
+  }
 }

@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Dijelite izvješća o pouzdanosti snimanja",
+    "chunkTimelineSharingDescription": "Otprilike svakih 12 sati pošaljite podršci za Omi točna vremena snimanja dijelova, status prijenosa i potvrde te stanje uređaja. Izvješća su povezana s vašim računom, čuvaju se 30 dana i ne sadrže zvuk ni tekst razgovora. Izvješće se šalje i pri otvaranju ovog zaslona, najviše jednom u minuti.",
     "@@locale": "hr",
     "sessionExpiredSignInAgain": "Sesija je istekla — prijavite se ponovno.",
     "@@last_modified": "2024-12-26",
@@ -12498,5 +12500,9 @@
     "onDeviceModelSwitchTitle": "Promijeniti govorni model?",
     "onDeviceModelSwitchMessage": "Trenutačni model izbrisat će se s ovog telefona, a preuzet će se {model} ({size}).",
     "onDeviceModelSwitch": "Promijeni",
-    "firmwareBatteryNeedsCharger": "Za ažuriranje postavite Omi na punjač. Očitanje baterije može biti zastarjelo."
+    "firmwareBatteryNeedsCharger": "Za ažuriranje postavite Omi na punjač. Očitanje baterije može biti zastarjelo.",
+    "pairingDeviceStillConnecting": "Još se spaja · drži ga uz telefon",
+    "pairingDeviceTapToRetry": "Dodirni za ponovni pokušaj",
+    "pairingStopConnecting": "Zaustavi spajanje",
+    "pairingNotNearbyCount": "Nisu u blizini ({count})"
 }

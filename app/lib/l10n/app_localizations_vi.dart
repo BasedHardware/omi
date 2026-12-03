@@ -9,6 +9,13 @@ class AppLocalizationsVi extends AppLocalizations {
   AppLocalizationsVi([String locale = 'vi']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Chia sẻ báo cáo độ tin cậy của bản ghi âm';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Khoảng 12 giờ một lần, chia sẻ thời gian ghi chính xác của từng đoạn, trạng thái tải lên và xác nhận, cùng tình trạng thiết bị với bộ phận hỗ trợ Omi. Báo cáo được liên kết với tài khoản của bạn và lưu trong 30 ngày, không chứa âm thanh hay văn bản hội thoại. Báo cáo cũng được gửi khi bạn mở màn hình này, tối đa một lần mỗi phút.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Phiên đã hết hạn — hãy đăng nhập lại.';
 
   @override
@@ -16613,4 +16620,18 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vẫn đang kết nối · hãy giữ thiết bị cạnh điện thoại của bạn';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Nhấn để thử lại';
+
+  @override
+  String get pairingStopConnecting => 'Dừng kết nối';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Không ở gần ($count)';
+  }
 }

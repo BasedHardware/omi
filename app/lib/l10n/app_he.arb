@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "שיתוף דוחות על אמינות ההקלטה",
+    "chunkTimelineSharingDescription": "בערך כל 12 שעות יישלחו לתמיכה של Omi זמני ההקלטה המדויקים של המקטעים, מצב ההעלאה והאישור ומצב המכשיר. הדוחות מקושרים לחשבון שלך ונשמרים למשך 30 יום, ללא שמע או טקסט של שיחות. דוח נשלח גם בפתיחת המסך הזה, לכל היותר פעם בדקה.",
     "@@locale": "he",
     "sessionExpiredSignInAgain": "ההפעלה פגה — יש להתחבר שוב.",
     "@@last_modified": "2024-12-26",
@@ -12498,5 +12500,9 @@
     "onDeviceModelSwitchTitle": "להחליף מודל דיבור?",
     "onDeviceModelSwitchMessage": "המודל הנוכחי יימחק מהמכשיר הזה, ו־{model} ({size}) יורד למכשיר.",
     "onDeviceModelSwitch": "החלפה",
-    "firmwareBatteryNeedsCharger": "כדי לעדכן, מקם את Omi על המטען שלו. ייתכן שקריאת הסוללה אינה עדכנית."
+    "firmwareBatteryNeedsCharger": "כדי לעדכן, מקם את Omi על המטען שלו. ייתכן שקריאת הסוללה אינה עדכנית.",
+    "pairingDeviceStillConnecting": "עדיין מתחבר · השאר אותו ליד הטלפון שלך",
+    "pairingDeviceTapToRetry": "הקש כדי לנסות שוב",
+    "pairingStopConnecting": "עצור חיבור",
+    "pairingNotNearbyCount": "לא בסביבה ({count})"
 }

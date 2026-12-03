@@ -1282,7 +1282,7 @@ async def _plan_projection(
         if not (derive or on_open):
             rows.extend(silent_finish.rows_for_sources(uid, recordings, existing, rows))
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
-        return rows
+        return visibility.with_short_beside_hidden(rows, existing)
 
     if not size_cap and not multipart:
         return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard

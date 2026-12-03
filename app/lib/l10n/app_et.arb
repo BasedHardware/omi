@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Jaga salvestamise töökindluse aruandeid",
+    "chunkTimelineSharingDescription": "Jaga umbes iga 12 tunni järel Omi toega lõikude täpseid salvestusaegu, üleslaadimise ja kinnitamise olekut ning seadme seisundit. Aruanded seotakse sinu kontoga, neid säilitatakse 30 päeva ning need ei sisalda heli ega vestluste teksti. Aruanne saadetakse ka selle kuva avamisel, kõige rohkem kord minutis.",
     "@@locale": "et",
     "sessionExpiredSignInAgain": "Seanss aegus — logige uuesti sisse.",
     "appTitle": "Omi",
@@ -4992,5 +4994,9 @@
     "onDeviceModelSwitchTitle": "Kas vahetada kõnemudelit?",
     "onDeviceModelSwitchMessage": "Praegune mudel kustutatakse sellest telefonist ja alla laaditakse {model} ({size}).",
     "onDeviceModelSwitch": "Vaheta",
-    "firmwareBatteryNeedsCharger": "Pane Omi uuendamiseks laadijale. Aku näit võib olla aegunud."
+    "firmwareBatteryNeedsCharger": "Pane Omi uuendamiseks laadijale. Aku näit võib olla aegunud.",
+    "pairingDeviceStillConnecting": "Endiselt ühendatakse · hoidke see telefoni kõrval",
+    "pairingDeviceTapToRetry": "Uuesti proovimiseks puudutage",
+    "pairingStopConnecting": "Peata ühendamine",
+    "pairingNotNearbyCount": "Pole lähedal ({count})"
 }
