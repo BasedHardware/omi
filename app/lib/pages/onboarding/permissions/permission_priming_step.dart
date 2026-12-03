@@ -79,6 +79,34 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
     final l10n = context.l10n;
     final copy = _copy(context);
     final canAsk = status == OmiPermissionStatus.askable;
+    final actions = [
+      const SizedBox(height: OmiSpacing.xl),
+      _WholeWords(
+        label: canAsk ? copy.cta : l10n.openSettings,
+        child: OmiButton(
+          key: Key('permission_priming_allow_${widget.permission.name}'),
+          label: canAsk ? copy.cta : l10n.openSettings,
+          expand: true,
+          maxLines: null,
+          isLoading: _asking,
+          onPressed: _allow,
+        ),
+      ),
+      const SizedBox(height: OmiSpacing.xxs),
+      _WholeWords(
+        label: l10n.notNow,
+        child: OmiButton.tertiary(
+          key: Key('permission_priming_not_now_${widget.permission.name}'),
+          label: l10n.notNow,
+          expand: true,
+          maxLines: null,
+          onPressed: _next,
+        ),
+      ),
+    ];
+    // At the accessibility text sizes the buttons scroll with the copy instead of pinning under it,
+    // so the title and body keep room on a small phone and every line stays reachable.
+    final scrollActions = MediaQuery.textScalerOf(context).scale(1) > 2;
     return OnboardingStep(
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -92,36 +120,9 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
             const SizedBox(height: OmiSpacing.sm),
             Text(l10n.permissionPrimingBlocked, style: OmiType.footnote.copyWith(color: OmiColors.warning)),
           ],
+          if (scrollActions) ...actions,
         ],
-        footer: [
-          const SizedBox(height: OmiSpacing.xl),
-          // The pinned buttons stop growing at 2x, as on sign-in, so a label wraps by whole words and
-          // the copy above keeps room on a small phone.
-          MediaQuery.withClampedTextScaling(
-            maxScaleFactor: 2,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                OmiButton(
-                  key: Key('permission_priming_allow_${widget.permission.name}'),
-                  label: canAsk ? copy.cta : l10n.openSettings,
-                  expand: true,
-                  maxLines: null,
-                  isLoading: _asking,
-                  onPressed: _allow,
-                ),
-                const SizedBox(height: OmiSpacing.xxs),
-                OmiButton.tertiary(
-                  key: Key('permission_priming_not_now_${widget.permission.name}'),
-                  label: l10n.notNow,
-                  expand: true,
-                  maxLines: null,
-                  onPressed: _next,
-                ),
-              ],
-            ),
-          ),
-        ],
+        footer: scrollActions ? const [] : actions,
       ),
     );
   }
@@ -164,6 +165,39 @@ class _PrimingCopy {
   final String body;
   final String cta;
   final Widget illustration;
+}
+
+/// A button label at the reader's text size, wrapping between words. Only when one word alone is
+/// wider than the button at that size does the label shrink, to the size where that word fits, so a
+/// word like "Notifications" never breaks inside itself.
+class _WholeWords extends StatelessWidget {
+  const _WholeWords({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      // OmiButton's label: callout, semibold, inside its default horizontal padding.
+      final room = constraints.maxWidth - 2 * OmiSpacing.xl;
+      final style = DefaultTextStyle.of(context).style.merge(OmiType.callout.copyWith(fontWeight: FontWeight.w600));
+      var widest = 0.0;
+      for (final word in label.split(RegExp(r'\s+'))) {
+        final painter = TextPainter(
+          text: TextSpan(text: word, style: style),
+          textDirection: Directionality.of(context),
+          maxLines: 1,
+        )..layout();
+        if (painter.width > widest) widest = painter.width;
+        painter.dispose();
+      }
+      if (widest <= 0 || room <= 0) return child;
+      final fits = room / widest * 0.98;
+      if (MediaQuery.textScalerOf(context).scale(1) <= fits) return child;
+      return MediaQuery.withClampedTextScaling(maxScaleFactor: fits, child: child);
+    });
+  }
 }
 
 /// The picture at the top of a priming screen. No panel of its own: on the light theme a white box

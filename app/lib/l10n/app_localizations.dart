@@ -27954,7 +27954,7 @@ abstract class AppLocalizations {
   /// Button on the first-run location screen that opens the system permission prompt.
   ///
   /// In en, this message translates to:
-  /// **'Allow Location'**
+  /// **'Allow location'**
   String get permissionPrimingLocationCta;
 
   /// Example label in an illustration: a conversation title and the place it happened. Sam is a sample first name.

@@ -65,8 +65,12 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   late int _index;
   bool _finishing = false;
 
-  /// An Omi connected during pairing (this run); the first-memory step listens through it.
+  /// An Omi was connected when the first-memory step opened; the step listens through it.
   bool _deviceConnected = false;
+
+  /// This run reached the survey through the first-memory step (true) or past it (false); null
+  /// after a relaunch that resumed at the survey.
+  bool? _taughtOnTheWay;
 
   /// v3: the name moved from last to first. v2: permissions split, language before pairing, first
   /// memory added.
@@ -81,19 +85,34 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     super.initState();
     // A run that already got past the name resumes where it was; otherwise it starts at the name
     // (when sign-in gave none) or the first permission.
-    final devices = context.read<DeviceProvider>();
-    _deviceConnected = devices.isConnected && devices.connectedDevice != null;
-    final saved = SharedPreferencesUtil().getInt(resumeKey(SharedPreferencesUtil().uid), defaultValue: -1);
+    // Any offer still open at the kill was answered before this flow opened (the wrapper shows it
+    // first), so a step recovered here is stored at once: the next launch resumes there too.
+    final uid = SharedPreferencesUtil().uid;
+    final saved = SharedPreferencesUtil().getInt(resumeKey(uid), defaultValue: -1);
     final first = needsName ? kNamePage : kNotificationsPage;
-    _index = _resolve(saved >= kNotificationsPage && saved < kNamePage ? saved : first);
+    final resumed = saved >= kNotificationsPage && saved < kNamePage;
+    _index = _resolve(resumed ? saved : first);
+    if (resumed && _index != saved) SharedPreferencesUtil().saveInt(resumeKey(uid), _index);
+  }
+
+  bool get _omiConnected {
+    final devices = context.read<DeviceProvider>();
+    return devices.isConnected && devices.connectedDevice != null;
   }
 
   /// The first-memory step listens through an Omi (the phone microphone no longer records,
   /// SCA-4440). Without one it could only ask to pair again, one screen after the reader said Not
-  /// Now or pairing failed, so the flow goes past it.
-  bool get _canTeach => _deviceConnected || DemoActivationCapture.enabled;
+  /// Now or pairing failed, so the flow goes past it. Read when the step would open, never from
+  /// what pairing reported: a pendant can connect or drop while an offer is on screen.
+  bool get _canTeach => _omiConnected || DemoActivationCapture.enabled;
 
-  int _resolve(int index) => index == kFirstMemoryPage && !_canTeach ? kFoundOmiPage : index;
+  int _resolve(int index) {
+    if (index != kFirstMemoryPage) return index;
+    final teach = _canTeach;
+    _taughtOnTheWay = teach;
+    if (teach) _deviceConnected = _omiConnected;
+    return teach ? kFirstMemoryPage : kFoundOmiPage;
+  }
 
   void _show(int index) {
     if (!mounted) return;
@@ -124,26 +143,25 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
 
   bool _afterPairingRunning = false;
 
-  void _leavePairing(bool connected) {
+  /// Pairing's own answer is not used to pick the next step: [_resolve] reads the connection then.
+  void _leavePairing(bool _) {
     final afterPairing = widget.afterPairing;
     if (afterPairing != null) {
-      unawaited(_leavePairingThen(connected, afterPairing));
+      unawaited(_leavePairingThen(afterPairing));
       return;
     }
     PlatformManager.instance.analytics.onboardingStepCompleted('Pairing');
-    _deviceConnected = connected;
     _show(kFirstMemoryPage);
   }
 
   /// Leaves pairing through [afterPairing]. The step stays on screen while it runs, so a second
   /// tap in that time does nothing: one step completion, one pass. The guard lasts only as long as
   /// the pass, so coming back to Connect (system Back) and leaving it again works.
-  Future<void> _leavePairingThen(bool connected, Future<void> Function() afterPairing) async {
+  Future<void> _leavePairingThen(Future<void> Function() afterPairing) async {
     if (_afterPairingRunning) return;
     _afterPairingRunning = true;
     try {
       PlatformManager.instance.analytics.onboardingStepCompleted('Pairing');
-      _deviceConnected = connected;
       // Connect is done whatever happens to the offer: a relaunch from here resumes at the offer
       // the reader has not answered and then the next step, never at Connect again.
       await SharedPreferencesUtil().saveInt(resumeKey(SharedPreferencesUtil().uid), kFirstMemoryPage);
@@ -244,8 +262,10 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
         _show(_afterLocation == kBackgroundPage ? kBackgroundPage : kLocationPage);
       case kFirstMemoryPage:
         _show(kPairingPage);
+      // Back the way the reader came: past the first-memory step goes to pairing; through it (or
+      // unknown after a relaunch) reopens it only while an Omi is still there to listen.
       case kFoundOmiPage:
-        _show(_canTeach ? kFirstMemoryPage : kPairingPage);
+        _show(_taughtOnTheWay != false && _canTeach ? kFirstMemoryPage : kPairingPage);
       default:
         break;
     }

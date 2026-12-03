@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -121,29 +122,49 @@ void main() {
       expect(next, 1);
     });
 
-    testWidgets('the largest text size fits: the picture keeps its size and Allow Notifications shows whole',
-        (tester) async {
-      tester.view.physicalSize = const Size(1206, 2622);
-      tester.view.devicePixelRatio = 3;
-      tester.platformDispatcher.textScaleFactorTestValue = 3.1;
-      addTearDown(tester.view.reset);
-      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      await tester.pumpWidget(_app(PermissionPrimingStep(
-        permission: OnboardingPermission.notifications,
-        goNext: () {},
-        source: _Source(OmiPermissionStatus.askable),
-      )));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      final cta = tester.widget<Text>(find.descendant(
-        of: find.byKey(const Key('permission_priming_allow_notifications')),
-        matching: find.text('Allow Notifications'),
-      ));
-      expect(cta.maxLines, isNull);
-      // The pinned label stops growing at 2x, so "Notifications" never breaks inside the word.
-      final scale = MediaQuery.textScalerOf(tester.element(find.text('Allow Notifications'))).scale(10) / 10;
-      expect(scale, 2);
-    });
+    for (final next in ['allow', 'not_now']) {
+      testWidgets('largest text on a narrow phone: the copy scrolls to both buttons, $next works, no word breaks',
+          (tester) async {
+        tester.view.physicalSize = const Size(640, 1136);
+        tester.view.devicePixelRatio = 2;
+        tester.platformDispatcher.textScaleFactorTestValue = 3.1;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        var left = 0;
+        final source = _Source(OmiPermissionStatus.askable);
+        await tester.pumpWidget(_app(PermissionPrimingStep(
+          permission: OnboardingPermission.notifications,
+          goNext: () => left++,
+          source: source,
+        )));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // The copy is at the reader's full size.
+        final body = find.textContaining('conversation summaries');
+        expect(MediaQuery.textScalerOf(tester.element(body)).scale(10) / 10, closeTo(3.1, 0.001));
+
+        final button = find.byKey(Key('permission_priming_${next}_notifications'));
+        await tester.scrollUntilVisible(button, 200, scrollable: find.byType(Scrollable).first);
+        await tester.pumpAndSettle();
+
+        // Each word of the label sits whole on one line.
+        final label = next == 'allow' ? 'Allow Notifications' : 'Not Now';
+        final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
+        var at = 0;
+        for (final word in label.split(' ')) {
+          final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: at, extentOffset: at + word.length));
+          expect(boxes.map((box) => box.top).toSet(), hasLength(1), reason: '"$word" breaks inside the word');
+          at += word.length + 1;
+        }
+
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump();
+        expect(left, 1);
+        expect(source.requested, next == 'allow' ? [OnboardingPermission.notifications] : isEmpty);
+      });
+    }
   });
 
   group('FirstMemoryStep', () {

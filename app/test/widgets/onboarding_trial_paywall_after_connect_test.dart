@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
@@ -31,6 +33,7 @@ import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/enums.dart';
 
 // The experiment that offers the trial after the Connect step, through the real wrapper, the real
 // analytics manager and a subscription the test controls:
@@ -83,8 +86,27 @@ class _OfflineHomeProvider extends HomeProvider {
   Future setupHasSpeakerProfile() async {}
 }
 
-/// The first-memory step reads these when an Omi connected; without one the flow goes past it.
+/// The first-memory step reads these when an Omi connected; without one the flow goes past it. A
+/// connected Omi streams, with nothing said yet.
 class _IdleCapture extends ChangeNotifier implements CaptureProvider {
+  @override
+  RecordingState get recordingState => RecordingState.deviceRecord;
+
+  @override
+  List<TranscriptSegment> get segments => const [];
+
+  @override
+  bool get isPaused => false;
+
+  @override
+  bool suppressShortCaptureNotice = false;
+
+  @override
+  Future<void> suspendBatchModeForOnboarding() async {}
+
+  @override
+  Future<void> restoreBatchModeAfterOnboarding() async {}
+
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -216,6 +238,19 @@ class _World {
   final flags = _FlagStore();
   late UsageProvider usage;
 
+  /// The pendant connection as the app sees it; it lives as long as one launch, like the app's.
+  late DeviceProvider devices;
+
+  /// A phone-sized surface. The first-memory step's rows are laid out in the test font, whose glyphs
+  /// are wider than the app's, so tests that open it use a wider one.
+  Size surface = const Size(1179, 2556);
+
+  /// The Omi is connected (true) or gone (false), as when it connects or drops mid-step.
+  void omi(bool connected) {
+    devices.connectedDevice = connected ? BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40) : null;
+    devices.isConnected = connected;
+  }
+
   /// Stripe's catalog as the app can load it; null is a catalog that does not load.
   Map<String, dynamic>? catalog = _plans;
 
@@ -257,18 +292,19 @@ Future<void> _deliver(WidgetTester tester) async {
 /// [subscriptionRead] false leaves that read to the app (the launch-time read has not landed yet).
 Future<void> _boot(WidgetTester tester, _World world, {bool subscriptionRead = true}) async {
   // A phone-sized surface: the wake screen's Not Now sits below the default 800x600 test window.
-  tester.view.physicalSize = const Size(1179, 2556);
+  tester.view.physicalSize = world.surface;
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   AuthService.installLocalHarnessTokenGateway(_SignedInGateway(world.uid));
   world.usage = _Usage(world);
+  world.devices = DeviceProvider();
   if (world.catalog != null) world.usage.debugSetAvailablePlans(world.catalog);
   if (subscriptionRead) await world.usage.fetchSubscription();
   await tester.pumpWidget(MultiProvider(
     providers: [
       ChangeNotifierProvider<UsageProvider>.value(value: world.usage),
       ChangeNotifierProvider<HomeProvider>(create: (_) => _OfflineHomeProvider()),
-      ChangeNotifierProvider<DeviceProvider>(create: (_) => DeviceProvider()),
+      ChangeNotifierProvider<DeviceProvider>.value(value: world.devices),
       ChangeNotifierProvider<OnboardingProvider>(create: (_) => OnboardingProvider()),
       ChangeNotifierProvider<CaptureProvider>(create: (_) => _IdleCapture()),
       ChangeNotifierProvider<ConversationProvider>(create: (_) => _NoConversations()),
@@ -355,6 +391,8 @@ Future<void> _close(WidgetTester tester, [Object? result]) async {
 }
 
 const _afterConnect = <String Function(String), Object>{_placementKey: 'after_connect'};
+
+void _wide(_World world) => world.surface = const Size(2400, 2556);
 
 void main() {
   setUpAll(() async {
@@ -1042,11 +1080,84 @@ void main() {
       expect(find.byType(FirstMemoryStep), findsNothing);
     });
 
-    testWidgets('a relaunch saved on the first-memory step resumes past it', (tester) async {
-      await _launch(tester, step: _firstMemoryStep, stored: {_paywallKey: 'closed', _upsellKey: true});
+    testWidgets('a relaunch saved on the first-memory step resumes past it and stores that', (tester) async {
+      final world = await _launch(tester, step: _firstMemoryStep, stored: {_paywallKey: 'closed', _upsellKey: true});
       expect(find.byType(FirstMemoryStep), findsNothing);
       expect(find.byKey(const Key('voice_profile_needs_device')), findsNothing);
       expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(world.resumeStep, _foundOmiStep);
+
+      // The Omi reconnects before the next launch: the reader already reached the survey and stays there.
+      await _relaunch(tester, world);
+      world.omi(true);
+      await _relaunch(tester, world);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(world.resumeStep, _foundOmiStep);
+    });
+  });
+
+  group('the connection when the next step opens', () {
+    testWidgets('an Omi connected at Connect opens the first-memory step; Back from the survey reopens it',
+        (tester) async {
+      final world =
+          await _launch(tester, step: _pairingStep, stored: {_paywallKey: 'closed', _upsellKey: true}, arrange: _wide);
+      // The button walkthrough was already seen, so Skip goes straight to the survey.
+      SharedPreferencesUtil().deviceOnboardingCompleted = true;
+      world.omi(true);
+      tester.widget<PocketPairingStep>(find.byType(PocketPairingStep)).onDone(true);
+      await _settle(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+      expect(world.resumeStep, _firstMemoryStep);
+
+      await tester.tap(find.byKey(const Key('first_memory_skip')));
+      await _settle(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+
+      // Gone by the next Back: the step could only ask to pair, so Back is Connect.
+      await tester.tap(find.byKey(const Key('first_memory_skip')));
+      await _settle(tester);
+      world.omi(false);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+    });
+
+    testWidgets('an Omi that connects while the offer is open opens the first-memory step', (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect, arrange: _wide);
+      await _skipPairing(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      world.omi(true);
+      await _close(tester);
+      await _close(tester, false);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsNothing);
+      expect(world.resumeStep, _firstMemoryStep);
+    });
+
+    testWidgets('an Omi that drops while the offer is open goes past the first-memory step; Back goes to Connect',
+        (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
+      world.omi(true);
+      tester.widget<PocketPairingStep>(find.byType(PocketPairingStep)).onDone(true);
+      await _settle(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      world.omi(false);
+      await _close(tester);
+      await _close(tester, false);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(world.resumeStep, _foundOmiStep);
+
+      // The reader came past the first-memory step, so Back is Connect.
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
     });
   });
 }
