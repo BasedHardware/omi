@@ -127,6 +127,31 @@ describe('verifyFirebaseIdToken — genuine tokens', () => {
 })
 
 describe('verifyFirebaseIdToken — forged / wrong-key tokens', () => {
+  it('on a self-hosted build (MAIN_VITE_OMI_AUTH_EMULATOR=1) accepts the emulator alg:none token', async () => {
+    vi.stubEnv('MAIN_VITE_OMI_AUTH_EMULATOR', '1')
+    try {
+      const token = `${b64u({ alg: 'none', typ: 'JWT' })}.${b64u(claims({ sub: 'luis' }))}.`
+      expect(await verifyFirebaseIdToken(token, goodCertFetch())).toBe('luis')
+    } finally {
+      vi.unstubAllEnvs()
+      vi.stubEnv('VITE_FIREBASE_PROJECT_ID', PROJECT_ID)
+    }
+  })
+
+  it('even with the emulator flag, rejects alg:none tokens with wrong iss/aud or expired', async () => {
+    vi.stubEnv('MAIN_VITE_OMI_AUTH_EMULATOR', '1')
+    try {
+      const badIss = `${b64u({ alg: 'none' })}.${b64u(claims({ sub: 'luis', iss: 'https://evil' }))}.`
+      const badAud = `${b64u({ alg: 'none' })}.${b64u(claims({ sub: 'luis', aud: 'other' }))}.`
+      const stale = `${b64u({ alg: 'none' })}.${b64u(claims({ sub: 'luis', exp: 1 }))}.`
+      for (const t of [badIss, badAud, stale])
+        expect(await verifyFirebaseIdToken(t, goodCertFetch())).toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+      vi.stubEnv('VITE_FIREBASE_PROJECT_ID', PROJECT_ID)
+    }
+  })
+
   it('rejects a token signed by a DIFFERENT key (bad signature)', async () => {
     const attacker = await generateKeyPair('RS256')
     // Keeps our KID so the good cert is selected — the signature just won't verify.

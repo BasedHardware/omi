@@ -11,6 +11,11 @@ interface ImportMetaEnv {
   readonly MAIN_VITE_OMI_UPDATER_DISABLED?: string
   /** Self-hosted builds: WebSocket base for the STT lane (omiListen.ts). */
   readonly VITE_OMI_LISTEN_WS_BASE?: string
+  /** Self-hosted builds: main accepts the Auth Emulator's unsigned (alg none) ID
+   *  tokens, after checking iss/aud/exp. Never set on a production build. */
+  readonly MAIN_VITE_OMI_AUTH_EMULATOR?: string
+  /** Self-hosted builds: Firebase Auth Emulator URL the renderer SDK connects to. */
+  readonly VITE_FIREBASE_AUTH_EMULATOR_URL?: string
   /** Firebase project id (shared VITE_ prefix — frozen into the main bundle at
    *  build time). Main verifies the relayed Firebase ID token's aud/iss against
    *  it (auth/firebaseIdToken.ts); it must come from here, never the renderer. */

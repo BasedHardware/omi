@@ -27,7 +27,7 @@
 // secret; the trust requirement is only that its source be main-controlled.
 //
 // SECURITY: the token is a live ~1h credential — never logged here.
-import { decodeProtectedHeader, importX509, jwtVerify } from 'jose'
+import { decodeJwt, decodeProtectedHeader, importX509, jwtVerify } from 'jose'
 
 /** Google's public x509 certs for Firebase ID tokens, keyed by the token's `kid`. */
 const SECURETOKEN_CERTS_URL =
@@ -113,6 +113,22 @@ export async function verifyFirebaseIdToken(
     header = decodeProtectedHeader(token)
   } catch {
     return null
+  }
+  // Self-hosted build on an Auth Emulator: its ID tokens are unsigned (alg none)
+  // with the emulator project's iss/aud. Accepted only when the build opted in —
+  // the flag is baked at build time, so a production build still rejects these.
+  if (import.meta.env.MAIN_VITE_OMI_AUTH_EMULATOR === '1') {
+    if (header.alg !== 'none') return null
+    try {
+      const payload = decodeJwt(token)
+      const exp = typeof payload.exp === 'number' ? payload.exp * 1000 : 0
+      if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null
+      if (payload.aud !== projectId) return null
+      if (exp <= Date.now()) return null
+      return typeof payload.sub === 'string' && payload.sub ? payload.sub : null
+    } catch {
+      return null
+    }
   }
   if (header.alg !== 'RS256') return null
   const kid = header.kid

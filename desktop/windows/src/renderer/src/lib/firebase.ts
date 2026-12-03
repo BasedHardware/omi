@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app'
 import {
   initializeAuth,
   getAuth,
+  connectAuthEmulator,
   signInWithCustomToken,
   signOut,
   updateProfile,
@@ -42,6 +43,21 @@ export const auth = (() => {
     return getAuth(app)
   }
 })()
+
+// Self-hosted builds point the Firebase SDK at an Auth Emulator (served through
+// the local backend, so the URL is the build's VITE_OMI_API_BASE). The SDK then
+// never contacts Google: the local identity is minted by the emulator and the
+// signed-in user is whoever the backend says it is. Production builds leave the
+// variable unset and this is a no-op.
+const emulatorUrl = import.meta.env.VITE_FIREBASE_AUTH_EMULATOR_URL as string | undefined
+if (emulatorUrl) {
+  try {
+    connectAuthEmulator(auth, emulatorUrl.replace(/\/+$/, ''), { disableWarnings: true })
+  } catch (e) {
+    // Already connected (HMR / re-init) — harmless.
+    console.warn('[firebase] connectAuthEmulator:', e instanceof Error ? e.message : e)
+  }
+}
 
 // Belt-and-suspenders: once auth init has settled, sweep any lingering plaintext
 // `firebase:authUser:*` key that Firebase's own migration didn't clear (e.g. a
