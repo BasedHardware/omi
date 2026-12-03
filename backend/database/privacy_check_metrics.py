@@ -189,6 +189,13 @@ FULL_WALK_DOCS = Histogram(
     ['site'],
     buckets=(0, 2, 3, 4, 5, 6, 8, 12, 16, 32, 64, 128, 256, 520),
 )
+# The batch worker exports only counters from its job children, so the same
+# per-walk document count is also kept as a sum (mean = reads / full_walk checks).
+FULL_WALK_READS = Counter(
+    'bpp_full_walk_reads',
+    'Non-token authority documents read by live batch privacy walks, by calling site',
+    ['site'],
+)
 CENSUS_CLASSES = frozenset({'full_walk', 'partial_walk', 'token_only', 'unavailable'})
 # Frames that only carry a check to its authority, never decide where it comes from.
 _CENSUS_PLUMBING = frozenset(
@@ -308,7 +315,9 @@ def census_walk(docs: int, *, partial: bool = False) -> None:
             else:
                 record.walks += 1
         if not partial:
-            FULL_WALK_DOCS.labels(record.site if record is not None else census_site()).observe(docs)
+            site = record.site if record is not None else census_site()
+            FULL_WALK_READS.labels(site).inc(docs)
+            FULL_WALK_DOCS.labels(site).observe(docs)
     except Exception:
         pass
 

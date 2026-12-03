@@ -79,6 +79,7 @@ def _levers(monkeypatch):
 def test_full_walk_is_counted_once_with_its_non_token_reads():
     db = _db()
     before_checks, before_walks, before_docs = _checks('full_walk'), _walks(), _walk_sum()
+    before_reads = metrics.FULL_WALK_READS.labels(SITE)._value.get()
     reads_before = len(READS)
     assert (
         _run_from_site(
@@ -90,6 +91,7 @@ def test_full_walk_is_counted_once_with_its_non_token_reads():
     assert _walks() == before_walks + 1
     # account_deletions + users + deleted_conversations + conversations; the token is not a walk document.
     assert _walk_sum() - before_docs == 4
+    assert metrics.FULL_WALK_READS.labels(SITE)._value.get() - before_reads == 4
     assert len(READS) - reads_before == 5  # the census itself reads nothing
 
 
@@ -148,3 +150,10 @@ def test_census_failure_never_changes_the_decision(monkeypatch):
     assert privacy.assert_batch_write_allowed(db, db.transaction(), UID, conversation_ids=['c']) == 0
     with pytest.raises(privacy.BatchPrivacyBlocked):
         privacy.assert_batch_write_allowed(_db(deleted=True), None, UID, conversation_ids=['c'])
+
+
+def test_batch_worker_exports_the_census_counters():
+    """Worker job children export only allowlisted counters; the worker is the largest check origin."""
+    from utils.sync.worker_privacy_metrics import COUNTERS
+
+    assert {'bpp_check', 'bpp_full_walk_reads'} <= COUNTERS

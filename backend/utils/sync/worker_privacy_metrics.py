@@ -32,6 +32,9 @@ COUNTERS = frozenset(
         'privacy_negative_lookup',
         'omi_batch_pipeline_privacy_owner_cache',
         'omi_batch_pipeline_privacy_owner_shadow',
+        # SCA-3508 site census (the worker is the largest check origin).
+        'bpp_check',
+        'bpp_full_walk_reads',
     }
 )
 RUNTIME_GAUGES = frozenset(
