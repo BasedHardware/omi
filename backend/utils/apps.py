@@ -46,6 +46,7 @@ from database.conversations import get_conversations
 from database._client import db as firestore_db
 from utils.memory.memory_service import MemoryService
 from database.redis_db import (
+    POPULAR_APPS_CACHE_KEY,
     get_enabled_apps,
     get_app_reviews,
     get_generic_cache,
@@ -363,7 +364,7 @@ def invalidate_popular_apps_cache() -> None:
     memory_cache = get_memory_cache()
     pubsub_manager = get_pubsub_manager()
 
-    cache_key = 'get_popular_apps_data'
+    cache_key = POPULAR_APPS_CACHE_KEY
 
     # Clear local memory cache
     memory_cache.delete(cache_key)
@@ -376,7 +377,7 @@ def invalidate_popular_apps_cache() -> None:
 
 
 def get_popular_apps() -> List[App]:
-    cache_key = 'get_popular_apps_data'
+    cache_key = POPULAR_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
     def fetch_and_process() -> List[App]:

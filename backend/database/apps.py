@@ -7,15 +7,15 @@ from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
 
 from models.app import App, UsageHistoryType, has_mcp_integration, redact_app_credentials
-from .redis_db import get_generic_cache, set_generic_cache
+from .redis_db import (
+    PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CACHE_KEY,
+    get_generic_cache,
+    set_generic_cache,
+)
 from ._client import db, get_firestore_client
 import logging
 
 logger = logging.getLogger(__name__)
-
-# Shared with utils.apps (list + invalidation). Keep every reader and the invalidation path on this
-# one constant: a second literal is how a cache ends up populated but never cleared.
-PUBLIC_APPROVED_APPS_CACHE_KEY = 'get_public_approved_apps_data'
 
 # BaseCompositeFilter expects Operator enum but accepts 'AND' string at runtime.
 # Typed as Any to satisfy pyright without importing StructuredQuery (which fails

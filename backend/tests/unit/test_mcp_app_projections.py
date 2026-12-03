@@ -116,14 +116,14 @@ def test_marketplace_responses_and_cache_entries_exclude_credentials(marketplace
         _assert_projected(payload[0] if isinstance(payload, list) else payload)
     key = apps_db.PUBLIC_APPROVED_APPS_CACHE_KEY
     _assert_projected(memory[key][0])
-    for key in (f'{key}:reviews=0', 'get_popular_apps_data'):
+    for key in (f'{key}:reviews=0', redis_db.POPULAR_APPS_CACHE_KEY):
         app = memory[key][0]
         _assert_projected(app.model_dump())
         assert not hasattr(app.external_integration, 'mcp_oauth_tokens')
 
 
-def test_private_owner_slice_and_legacy_cache_reads_exclude_credentials(marketplace, app_doc, monkeypatch):
-    client, memory, redis = marketplace
+def test_private_owner_slice_excludes_credentials(marketplace, app_doc, monkeypatch):
+    client, memory, _ = marketplace
     monkeypatch.setattr(apps_utils, 'get_public_approved_apps_db', lambda: [])
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [copy.deepcopy(app_doc)])
     app_doc.update(private=True, approved=False)
@@ -132,9 +132,33 @@ def test_private_owner_slice_and_legacy_cache_reads_exclude_credentials(marketpl
     _assert_projected(response.json()[0])
     _assert_projected(memory['user_apps_slice:owner:0']['private_data'][0])
 
+
+def test_marketplace_bypasses_legacy_redis_app_projections(marketplace, app_doc, monkeypatch):
+    client, _, redis = marketplace
     redis['apps:app-1'] = json.dumps(app_doc)
+    redis_db.set_generic_cache('get_public_approved_apps_data', [app_doc], 600)
+    redis_db.set_generic_cache('get_popular_apps_data', [app_doc], 1800)
+    legacy_keys = set(redis)
+    reads = []
+
+    def read(key):
+        reads.append(key)
+        return redis.get(key)
+
+    monkeypatch.setattr(redis_db.r, 'get', read)
+    for url in ('/v2/apps/search', '/v1/apps', '/v1/approved-apps', '/v1/apps/popular'):
+        response = client.get(url)
+        assert response.status_code == 200
+        data = response.json()
+        _assert_projected((data['data'] if url == '/v2/apps/search' else data)[0])
     _assert_projected(apps_utils.get_available_app_by_id('app-1', 'owner'))
-    assert app_doc['external_integration']['mcp_oauth_tokens'] == _CREDENTIALS
+
+    assert legacy_keys.isdisjoint(reads)
+    new_keys = redis.keys() - legacy_keys
+    assert len(new_keys) == 3
+    for key in new_keys:
+        payload = json.loads(redis[key])
+        _assert_projected(payload[0] if isinstance(payload, list) else payload)
 
 
 @pytest.mark.parametrize('previously_approved', [False, True])
