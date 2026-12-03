@@ -270,17 +270,23 @@ def test_copier_shards_partition_the_plan():
         copy_docs.shard_indexes(10, 3, 3)
 
 
-def test_copier_plan_file_refuses_another_read_time_or_target(tmp_path):
+def test_copier_plan_file_refuses_another_read_time_target_or_group_list(tmp_path):
     from scripts.firestore_migration import copy_docs
 
     path = tmp_path / 'plan.json'
-    path.write_text(json.dumps({'source': SRC, 'target': DST, 'read_time': 'T1', 'segments': [['c', None, None]]}))
-    plan = copy_docs.load_or_make_plan(str(path), None, SRC, DST, 'T1', [], 5000)
+    stored = {'source': SRC, 'target': DST, 'read_time': 'T1', 'groups': ['c'], 'segments': [['c', None, None]]}
+    path.write_text(json.dumps(stored))
+    plan = copy_docs.load_or_make_plan(str(path), None, SRC, DST, 'T1', [('c', 10)], 5000)
     assert plan.segments == [['c', None, None]]
     with pytest.raises(SystemExit):
-        copy_docs.load_or_make_plan(str(path), None, SRC, DST, 'T2', [], 5000)
+        copy_docs.load_or_make_plan(str(path), None, SRC, DST, 'T2', [('c', 10)], 5000)
     with pytest.raises(SystemExit):
-        copy_docs.load_or_make_plan(str(path), None, SRC, 'projects/p/databases/other', 'T1', [], 5000)
+        copy_docs.load_or_make_plan(str(path), None, SRC, 'projects/p/databases/other', 'T1', [('c', 10)], 5000)
+    with pytest.raises(SystemExit):  # a group added to the groups file after the plan was made
+        copy_docs.load_or_make_plan(str(path), None, SRC, DST, 'T1', [('c', 10), ('d', 10)], 5000)
+    path.write_text(json.dumps({**stored, 'segments': []}))
+    with pytest.raises(SystemExit):
+        copy_docs.load_or_make_plan(str(path), None, SRC, DST, 'T1', [('c', 10)], 5000)
 
 
 def test_copier_throttle_judges_once_per_window():
@@ -356,16 +362,22 @@ def test_copier_delete_extras_only_targets_names_missing_from_the_source():
     assert copy_docs.extras_in_target(source, target, SRC, DST) == [f'{DST}/documents/c/3']
 
 
-def test_copier_resume_reads_finished_segments(tmp_path):
+def test_copier_done_file_belongs_to_one_plan(tmp_path):
     from scripts.firestore_migration import copy_docs
 
     done = tmp_path / 'done.txt'
-    assert copy_docs.read_done(str(done)) == set()
-    done.write_text('3\n7\n')
-    assert copy_docs.read_done(str(done)) == {3, 7}
+    assert copy_docs.read_done(str(done), 'aaaa') == set()
+    assert done.read_text() == '# plan aaaa\n'
+    with done.open('a') as handle:
+        handle.write('3\n7\n')
+    assert copy_docs.read_done(str(done), 'aaaa') == {3, 7}
+    with pytest.raises(SystemExit):  # a freeze re-copy (new plan) must not skip the bulk copy's indexes
+        copy_docs.read_done(str(done), 'bbbb')
+    plan = copy_docs.Plan(SRC, DST, 'T1', ['c'], [['c', None, None]])
+    assert plan.fingerprint() != copy_docs.Plan(SRC, DST, 'T2', ['c'], [['c', None, None]]).fingerprint()
 
 
-def test_copier_refuses_a_default_target_and_the_same_database(tmp_path):
+def test_copier_cli_guards(tmp_path):
     from scripts.firestore_migration import copy_docs
 
     groups = tmp_path / 'g.txt'
@@ -375,6 +387,78 @@ def test_copier_refuses_a_default_target_and_the_same_database(tmp_path):
         copy_docs.main(base + ['--source', 'omi-uc1', '--target', '(default)'])
     with pytest.raises(SystemExit):
         copy_docs.main(base + ['--source', 'x', '--target', 'x'])
+    with pytest.raises(SystemExit):
+        copy_docs.main(base + ['--source', 'x', '--target', 'y', '--delete-extras'])
+    groups.write_text('conversations\n')
+    with pytest.raises(SystemExit):  # a group without a count would be one unpartitioned segment
+        copy_docs.main(base + ['--source', 'x', '--target', 'y'])
+
+
+class _SegmentApi:
+    """Source and target runQuery plus batchWrite, for one segment of group c."""
+
+    def __init__(self, source_docs, target_names):
+        self.source_docs = source_docs
+        self.target_names = target_names
+        self.queries = []
+        self.writes = []
+
+    def request(self, method, path, body=None, **_):
+        if path.endswith(':batchWrite'):
+            self.writes.append(body['writes'])
+            return {'status': [{} for _ in body['writes']]}
+        assert path.endswith(':runQuery')
+        self.queries.append((path, body))
+        if path.startswith(SRC):
+            assert body['readTime'] == 'T1'
+            return [{'document': d} for d in self.source_docs]
+        assert 'readTime' not in body
+        return [{'document': {'name': n}} for n in self.target_names]
+
+
+def test_copier_segment_deletes_only_target_extras_inside_its_rebased_bounds():
+    from scripts.firestore_migration import copy_docs
+
+    start = {'values': [{'referenceValue': f'{SRC}/documents/c/1'}]}
+    end = {'values': [{'referenceValue': f'{SRC}/documents/c/5'}]}
+    docs = [{'name': f'{SRC}/documents/c/{i}', 'fields': {}} for i in (1, 2)]
+    api = _SegmentApi(docs, [f'{DST}/documents/c/1', f'{DST}/documents/c/2', f'{DST}/documents/c/3'])
+    plan = copy_docs.Plan(SRC, DST, 'T1', ['c'], [['c', start, end]])
+    stats = copy_docs.Stats()
+    copy_docs.copy_segment(api, plan, plan.segments[0], stats, copy_docs.Throttle(4, 4), copy_docs.DeleteBudget(5))
+    assert api.writes[-1] == [{'delete': f'{DST}/documents/c/3'}]
+    target_query = [b for p, b in api.queries if p.startswith(DST)][0]['structuredQuery']
+    assert target_query['startAt']['values'] == [{'referenceValue': f'{DST}/documents/c/1'}]
+    assert target_query['endAt']['values'] == [{'referenceValue': f'{DST}/documents/c/5'}]
+    assert (stats.written, stats.deleted, stats.names_read) == (2, 1, 3)
+
+    api = _SegmentApi(docs, [f'{DST}/documents/c/{i}' for i in (1, 2, 3, 4)])
+    with pytest.raises(ValueError):  # two extras, cap of one: nothing is deleted
+        copy_docs.copy_segment(
+            api, plan, plan.segments[0], copy_docs.Stats(), copy_docs.Throttle(4, 4), copy_docs.DeleteBudget(1)
+        )
+    assert all('delete' not in w for batch in api.writes for w in batch)
+
+
+def test_copier_flushes_batches_by_bytes_as_well_as_count(monkeypatch):
+    from scripts.firestore_migration import copy_docs
+
+    docs = [{'name': f'{SRC}/documents/c/{i}', 'fields': {'p': {'stringValue': 'x' * 100}}} for i in range(5)]
+    one = len(json.dumps(copy_docs.target_write(docs[0], SRC, DST), separators=(',', ':')))
+    monkeypatch.setattr(copy_docs, 'WRITE_BYTES', 2 * one + 1)  # two documents fit, three do not
+    api = _SegmentApi(docs, [])
+    plan = copy_docs.Plan(SRC, DST, 'T1', ['c'], [['c', None, None]])
+    stats = copy_docs.Stats()
+    copy_docs.copy_segment(api, plan, plan.segments[0], stats, copy_docs.Throttle(4, 4), None)
+    assert [len(batch) for batch in api.writes] == [2, 2, 1]
+    assert stats.written == 5
+
+
+def test_copier_treats_a_map_field_named_referencevalue_as_a_map():
+    from scripts.firestore_migration import copy_docs
+
+    value = {'mapValue': {'fields': {'referenceValue': {'stringValue': 'x'}}}}
+    assert copy_docs.rebase_value(value, SRC, DST) == value
 
 
 def test_copier_passes_typed_values_through_unchanged():

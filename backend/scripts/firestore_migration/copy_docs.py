@@ -15,8 +15,10 @@ are new. In-flight batchWrites are throttled by an additive-increase/multiplicat
 share of retryable write statuses: a cold target answers too many writes with ABORTED.
 
 ``--delete-extras`` additionally deletes target documents in each segment that do not exist in the source at
-the read time, for a re-copy over an earlier copy. Finished segments are appended to ``--done-file``; a rerun
-skips them. The source is only read.
+the read time, for a re-copy over an earlier copy while nothing else writes the target (the freeze). It needs
+``--max-deletes``; a segment whose extras would pass the cap deletes nothing and fails. Batches are bounded by
+count and bytes. Finished segments are appended to ``--done-file``, whose first line names the plan; a rerun
+skips them, and a done file from another plan is refused. The source is only read.
 
     python -m scripts.firestore_migration.copy_docs --project based-hardware-dev --source '(default)' \
         --target rh-copy --read-time 2026-12-02T22:25:00Z --groups-file groups.txt \
@@ -29,6 +31,7 @@ Exits 1 when any document or segment failed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -43,6 +46,9 @@ from scripts.firestore_migration.rest import Api, FirestoreRestError, database_p
 from scripts.firestore_migration.verify import PAGE, bounded_query, partition_cursors, run_query, scan, segments
 
 WRITE_BATCH = 500
+# batchWrite's request limit is 10 MiB; JSON is larger than the wire form, so a JSON budget under it is safe.
+# Some rows sit at the 1 MiB document ceiling (conversations), so 500 of them would not fit in one call.
+WRITE_BYTES = 8 * 1024 * 1024
 # DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED, ABORTED, INTERNAL, UNAVAILABLE
 RETRY_CODES = frozenset({4, 8, 10, 13, 14})
 WRITE_ATTEMPTS = 8
@@ -52,7 +58,7 @@ def rebase_value(value: Any, source_db: str, target_db: str) -> Any:
     """A Firestore value with references to the source database pointed at the target; others unchanged."""
 
     if isinstance(value, dict):
-        if 'referenceValue' in value and len(value) == 1:
+        if len(value) == 1 and isinstance(value.get('referenceValue'), str):
             reference = value['referenceValue']
             prefix = source_db + '/documents/'
             if reference.startswith(prefix):
@@ -147,6 +153,8 @@ class Stats:
     retried: int = 0
     names_read: int = 0
     segments_done: int = 0
+    deletes_reserved: int = 0
+    extras_sample: list[str] = field(default_factory=list)
     codes: dict[int, int] = field(default_factory=dict)
     failed: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
@@ -223,10 +231,6 @@ def scan_names(api: Api, database: str, group: str, start, end, read_time: str |
         first = False
 
 
-def rebase_cursor(cursor, source_db: str, target_db: str):
-    return None if cursor is None else rebase_value(cursor, source_db, target_db)
-
-
 def extras_in_target(source_names: set[str], target_names: Iterator[str], source_db: str, target_db: str) -> list[str]:
     """Target names of a segment that the source does not have at the read time."""
 
@@ -239,7 +243,11 @@ class Plan:
     source: str
     target: str
     read_time: str
+    groups: list[str]
     segments: list[list[Any]]  # [group, start cursor or None, end cursor or None]
+
+    def fingerprint(self) -> str:
+        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()[:16]
 
 
 def load_or_make_plan(
@@ -251,14 +259,22 @@ def load_or_make_plan(
     groups: list[tuple[str, int]],
     docs_per_partition: int,
 ) -> Plan:
+    names = sorted(group for group, _ in groups)
     if path and os.path.exists(path):
         with open(path) as handle:
-            plan = Plan(**json.load(handle))
+            stored = json.load(handle)
+        plan = Plan(
+            stored['source'], stored['target'], stored['read_time'], stored.get('groups', []), stored['segments']
+        )
         if (plan.source, plan.target, plan.read_time) != (source_db, target_db, read_time):
             raise SystemExit(
                 f'plan {path} is for {plan.source} -> {plan.target} at {plan.read_time}, '
                 f'not {source_db} -> {target_db} at {read_time}'
             )
+        if sorted(plan.groups) != names:
+            raise SystemExit(f'plan {path} was built from other collection groups than --groups-file; make a new plan')
+        if not plan.segments:
+            raise SystemExit(f'plan {path} has no segments')
         return plan
     work: list[list[Any]] = []
     for group, count in sorted(groups, key=lambda g: -g[1]):
@@ -266,7 +282,9 @@ def load_or_make_plan(
         for start, end in segments(partition_cursors(api, source_db, group, partitions, read_time)):
             work.append([group, start, end])
     random.Random(7).shuffle(work)  # spread concurrent writes across groups and key ranges
-    plan = Plan(source_db, target_db, read_time, work)
+    if not work:
+        raise SystemExit('the plan has no segments: --groups-file lists no collection groups')
+    plan = Plan(source_db, target_db, read_time, names, work)
     if path:
         temporary = f'{path}.{os.getpid()}.tmp'
         with open(temporary, 'w') as handle:
@@ -288,11 +306,40 @@ def parse_shard(value: str | None) -> tuple[int, int]:
     return int(os.environ.get('CLOUD_RUN_TASK_INDEX', 0)), int(os.environ.get('CLOUD_RUN_TASK_COUNT', 1))
 
 
-def read_done(path: str | None) -> set[int]:
-    if not path or not os.path.exists(path):
+def read_done(path: str | None, fingerprint: str) -> set[int]:
+    """Finished segment indexes of this plan. The file's first line names the plan it belongs to; a done file
+    from another plan (another read time, target or group list) is refused rather than skipping its indexes."""
+
+    if not path:
         return set()
+    header = f'# plan {fingerprint}\n'
+    try:
+        with open(path, 'x') as handle:  # exclusive: shards starting together write the header once
+            handle.write(header)
+    except FileExistsError:
+        pass
     with open(path) as handle:
-        return {int(line) for line in handle if line.strip()}
+        lines = handle.readlines()
+    if not lines or lines[0] != header:
+        found = lines[0].strip() if lines else 'an empty file'
+        raise SystemExit(f'done file {path} belongs to {found}, not plan {fingerprint}; use a new done file')
+    return {int(line) for line in lines[1:] if line.strip()}
+
+
+class DeleteBudget:
+    """A cap on deletes across all segments of a process, reserved before any delete is sent."""
+
+    def __init__(self, maximum: int):
+        self.maximum = maximum
+        self.reserved = 0
+        self.lock = threading.Lock()
+
+    def reserve(self, count: int) -> bool:
+        with self.lock:
+            if self.reserved + count > self.maximum:
+                return False
+            self.reserved += count
+            return True
 
 
 def copy_segment(
@@ -301,38 +348,47 @@ def copy_segment(
     segment: list[Any],
     stats: Stats,
     throttle: Throttle,
-    delete_extras: bool,
+    deletes: DeleteBudget | None,
 ) -> None:
+    """Copy one segment; with a delete budget, then delete target names in the segment the source lacks."""
+
     group, start, end = segment
     source_names: set[str] = set()
     batch: list[dict[str, Any]] = []
+    batch_bytes = 0
     for document in scan(api, plan.source, group, start, end, plan.read_time, None):
-        batch.append(target_write(document, plan.source, plan.target))
-        if delete_extras:
+        write = target_write(document, plan.source, plan.target)
+        size = len(json.dumps(write, separators=(',', ':')))
+        if batch and (len(batch) == WRITE_BATCH or batch_bytes + size > WRITE_BYTES):
+            write_batch(api, plan.target, batch, stats, throttle)
+            batch, batch_bytes = [], 0
+        batch.append(write)
+        batch_bytes += size
+        if deletes is not None:
             source_names.add(document['name'])
         stats.add(read=1)
-        if len(batch) == WRITE_BATCH:
-            write_batch(api, plan.target, batch, stats, throttle)
-            batch = []
     if batch:
         write_batch(api, plan.target, batch, stats, throttle)
-    if not delete_extras:
+    if deletes is None:
         return
-    names = scan_names(
-        api,
-        plan.target,
-        group,
-        rebase_cursor(start, plan.source, plan.target),
-        rebase_cursor(end, plan.source, plan.target),
-        None,
-    )
 
-    def counted(it: Iterator[str]) -> Iterator[str]:
-        for name in it:
+    def rebased(cursor):
+        return None if cursor is None else rebase_value(cursor, plan.source, plan.target)
+
+    def counted(names: Iterator[str]) -> Iterator[str]:
+        for name in names:
             stats.add(names_read=1)
             yield name
 
-    extras = extras_in_target(source_names, counted(names), plan.source, plan.target)
+    target_names = scan_names(api, plan.target, group, rebased(start), rebased(end), None)
+    extras = extras_in_target(source_names, counted(target_names), plan.source, plan.target)
+    if not extras:
+        return
+    with stats.lock:
+        room = 20 - len(stats.extras_sample)
+        stats.extras_sample.extend(extras[: max(0, room)])
+    if not deletes.reserve(len(extras)):
+        raise ValueError(f'{len(extras)} extras would pass --max-deletes {deletes.maximum}; nothing deleted here')
     for offset in range(0, len(extras), WRITE_BATCH):
         write_batch(
             api, plan.target, [{'delete': name} for name in extras[offset : offset + WRITE_BATCH]], stats, throttle
@@ -354,6 +410,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--workers', type=int, default=64, help='scan threads and the in-flight write ceiling')
     parser.add_argument('--start-concurrency', type=int, default=16, help='initial in-flight batchWrite limit')
     parser.add_argument('--delete-extras', action='store_true', help='delete target docs missing from the source')
+    parser.add_argument(
+        '--max-deletes',
+        type=int,
+        help='required with --delete-extras: stop deleting (segment error) once this many deletes would be passed',
+    )
     parser.add_argument('--max-segments', type=int, help='copy at most this many segments (smoke test)')
     parser.add_argument('--allow-default-target', action='store_true', help="allow writing a '(default)' target")
     parser.add_argument('--json', dest='json_out')
@@ -365,22 +426,27 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('source and target are the same database')
     if args.target == '(default)' and not args.allow_default_target:
         parser.error("refusing to write a '(default)' target without --allow-default-target")
+    if args.delete_extras and args.max_deletes is None:
+        parser.error('--delete-extras needs --max-deletes')
     groups: list[tuple[str, int]] = []
     with open(args.groups_file) as handle:
         for line in handle:
             parts = line.split()
-            if parts:
-                groups.append((parts[0], int(parts[1]) if len(parts) > 1 else 0))
+            if not parts:
+                continue
+            if len(parts) < 2 or not parts[1].isdigit():
+                parser.error(f'--groups-file line {line.strip()!r} needs a document count (it sizes the partitions)')
+            groups.append((parts[0], int(parts[1])))
     shard, shards = parse_shard(args.shard)
 
     started = time.monotonic()
     plan = load_or_make_plan(args.plan, Api(), source_db, target_db, args.read_time, groups, args.docs_per_partition)
-    done = read_done(args.done_file)
+    done = read_done(args.done_file, plan.fingerprint())
     pending = [i for i in shard_indexes(len(plan.segments), shard, shards) if i not in done]
     if args.max_segments is not None:
         pending = pending[: args.max_segments]
     print(
-        f'{len(groups)} groups, {len(plan.segments)} segments in plan; shard {shard}/{shards}: '
+        f'{len(plan.groups)} groups, {len(plan.segments)} segments in plan {plan.fingerprint()}; shard {shard}/{shards}: '
         f'{len(pending)} to copy, {len(done)} already done',
         flush=True,
     )
@@ -394,6 +460,7 @@ def main(argv: list[str] | None = None) -> int:
 
     stats = Stats()
     throttle = Throttle(args.start_concurrency, args.workers)
+    deletes = DeleteBudget(args.max_deletes) if args.delete_extras else None
     stop = threading.Event()
     done_lock = threading.Lock()
 
@@ -412,7 +479,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def run(index: int) -> None:
         failed_before = len(stats.failed)
-        copy_segment(api(), plan, plan.segments[index], stats, throttle, args.delete_extras)
+        copy_segment(api(), plan, plan.segments[index], stats, throttle, deletes)
         stats.add(segments_done=1)
         if args.done_file and len(stats.failed) == failed_before:
             with done_lock, open(args.done_file, 'a') as handle:
@@ -426,8 +493,8 @@ def main(argv: list[str] | None = None) -> int:
         for future in as_completed(futures):
             try:
                 future.result()
-            except (FirestoreRestError, ValueError) as error:
-                errors.append(f'segment {futures[future]} ({plan.segments[futures[future]][0]}): {error}')
+            except Exception as error:  # noqa: BLE001 - record every segment failure; the summary must still print
+                errors.append(f'segment {futures[future]} ({plan.segments[futures[future]][0]}): {error!r}')
     stop.set()
     seconds = time.monotonic() - started
     summary = {
@@ -440,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
         'docs_read': stats.read,
         'docs_written': stats.written,
         'docs_deleted': stats.deleted,
+        'extras_sample': stats.extras_sample,
         'target_names_read': stats.names_read,
         'writes_retried': stats.retried,
         'write_status_codes': stats.codes,
