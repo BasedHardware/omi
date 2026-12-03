@@ -1001,6 +1001,9 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1414,6 +1417,9 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1816,6 +1822,9 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2206,6 +2215,9 @@ environments:
               value: 'true'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
               value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -4006,6 +4018,9 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4643,6 +4658,9 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5263,6 +5281,9 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5865,6 +5886,9 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6412,6 +6436,9 @@ environments:
               value: 'false'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
               value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:

@@ -1491,6 +1491,12 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.sync_capture_clock.retained_offsets',
+        base={'uid': UID, 'scopes': ['a' * 64, 'b' * 64]},
+    )
+)
+_add(
+    DriverEntry(
         'database.sync_live_overlap.find_sync_live_overlap_candidates',
         base={
             'user_ref': ref_document(f'users/{UID}'),
