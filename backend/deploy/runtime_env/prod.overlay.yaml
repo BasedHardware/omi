@@ -672,6 +672,8 @@ overlay:
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
+          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
+          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
@@ -1127,6 +1129,8 @@ overlay:
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
+          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
@@ -1635,6 +1639,8 @@ overlay:
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
+          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
+          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -2055,6 +2061,8 @@ overlay:
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
+          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
+          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           # SCA-5555: widen long Finish on the record-admission carrier. The Redis reservation
@@ -2410,6 +2418,8 @@ overlay:
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
           BATCH_VENDOR_ROUTE_TABLE: *soniox_unsupported_1127
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
+          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
+          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           # The pump derives from integration; keep its own fast finish at the code default (cohort).
           CONVERSATIONS_V3_FAST_FINISH: {value: 'cohort', category: ops_kill}
           # Retain the pump's pre-widening values independently of Integration.

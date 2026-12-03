@@ -527,9 +527,6 @@ def _observed_notes_steps(prefix: ConversationPromptPrefix, **kwargs: Any) -> St
 def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwargs):
     """Assemble the serving packet before selecting agentic or one-shot transport."""
     mount = notes_mount()
-    from utils.llm.action_item_v2 import instructions_for
-
-    mount = replace(mount, instructions=instructions_for(uid, mount.instructions))
     if kwargs.get('task_intelligence_capture'):
         mount = replace(mount, instructions=reminder_policy.instructions(mount.instructions))
     if open_loops_enabled():

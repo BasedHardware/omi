@@ -2073,20 +2073,10 @@ def _prepare_conversation_from_segments(
         uid, request.client_session_id
     ):
         return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
-    assembled = developer_segments.assemble_continuation(uid, request, conversation_id)
-    if assembled is None:
-        return ConversationResponse(id=conversation_id, status='processing', discarded=False)
-    prepared = _ingest_conversation_from_segments(uid, assembled, **kwargs)
-    finish = partial(developer_segments.finish_continuation, uid, conversation_id, request.chunk_count)
-    if not callable(prepared):
-        return finish(prepared)
-
-    def finish_processing() -> Steps[ConversationResponse]:
-        result = yield from prepared()
-        yield
-        return finish(result)
-
-    return finish_processing
+    # Chunked continuation uploads are retired and no released client sends them. This is
+    # the refusal the server gave while the continuation mode was off, so a client never
+    # treats a first chunk as the whole recording.
+    raise HTTPException(status_code=409, detail='Continuation uploads are not enabled')
 
 
 def _ingest_conversation_from_segments(
@@ -2105,7 +2095,7 @@ def _ingest_conversation_from_segments(
     if not request.transcript_segments or len(request.transcript_segments) == 0:
         raise HTTPException(status_code=422, detail="transcript_segments cannot be empty")
 
-    if request.chunk_count is None and len(request.transcript_segments) > 500:
+    if len(request.transcript_segments) > 500:
         raise HTTPException(status_code=422, detail="Maximum 500 transcript segments allowed")
 
     # A sent-blank client_session_id must not take the unkeyed create path: these
