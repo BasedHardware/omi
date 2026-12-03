@@ -12,9 +12,11 @@ import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
+import 'package:omi/services/wals/sync_transfer_keep_alive.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
+import 'package:omi/utils/error_message.dart';
 
 class _Listener implements IWalSyncListener {
   @override
@@ -112,6 +114,9 @@ class _FakeRingDevice implements DeviceConnection {
 
   @override
   Future<RingInfo?> getRingInfo() async => ringInfo;
+
+  @override
+  Future<BleAudioCodec> getAudioCodec() async => BleAudioCodec.opus;
 
   @override
   Future<RingStatus?> getRingStatus() async {
@@ -238,13 +243,13 @@ void main() {
     return sync;
   }
 
-  Wal ringWal() => Wal(
+  Wal ringWal({String device = 'devkit-1'}) => Wal(
         timerStart: 1000,
         codec: BleAudioCodec.opus,
         seconds: 60,
         status: WalStatus.miss,
         storage: WalStorage.sdcard,
-        device: 'devkit-1',
+        device: device,
         storageTotalBytes: 444,
       );
 
@@ -252,13 +257,175 @@ void main() {
   // the ring's virtual recording (fileNum -1) to RingStorageSyncImpl.
   WalSyncs walSyncsWith(_FakeLocalSync local, _FakeRingDevice card, Wal wal) {
     final syncs = WalSyncs(_Listener());
+    syncs.setDevice(BtDevice(id: wal.device, name: 'Omi DevKit', type: DeviceType.omi, rssi: -40));
     syncs.ring
       ..testConnection = card
       ..setLocalSync(local)
-      ..setDevice(BtDevice(id: 'devkit-1', name: 'Omi DevKit', type: DeviceType.omi, rssi: -40))
       ..testWals = [wal];
     return syncs;
   }
+
+  group('WalSyncs ring recording source', () {
+    final originalDevice = BtDevice(id: 'original', name: 'Omi', type: DeviceType.omi, rssi: -40);
+    final replacementDevice = BtDevice(id: 'replacement', name: 'Omi', type: DeviceType.omi, rssi: -40);
+    final listChanged = isA<Exception>().having(
+      (error) => readableError(error),
+      'text shown in Recording Details',
+      'Device recording list changed; refresh and try again',
+    );
+    late _FakeRingDevice original;
+    late _FakeRingDevice replacement;
+    late _FakeLocalSync phone;
+    late WalSyncs syncs;
+    late Wal stale;
+    late List<String> resolved;
+    Future<void> Function()? onKeepAliveStop;
+
+    void finishRead(_FakeRingDevice device) {
+      final info = device.ringInfo;
+      device.emit(_readBegin(info.readSeq, info.unreadPackets));
+      for (var i = 0; i < info.unreadPackets; i++) {
+        device.emit(_record(timestamp: 1700000000 + i ~/ 20));
+      }
+      device.emit(_done(0, info.writeSeq));
+    }
+
+    setUp(() {
+      original = _FakeRingDevice(
+        ringInfo: RingInfo(readSeq: 5, writeSeq: 205, capacityPackets: 500, droppedPackets: 0, packetSize: 444),
+      );
+      replacement = _FakeRingDevice(
+        ringInfo: RingInfo(readSeq: 100, writeSeq: 300, capacityPackets: 500, droppedPackets: 0, packetSize: 444),
+      );
+      phone = _FakeLocalSync();
+      resolved = [];
+      final ring = RingStorageSyncImpl(_Listener(), connectionResolver: (id) async {
+        resolved.add(id);
+        return id == originalDevice.id ? original : replacement;
+      });
+      onKeepAliveStop = null;
+      final keepAlive = SyncTransferKeepAlive(
+        isIOS: () => true,
+        start: () async {},
+        stop: () async {
+          await onKeepAliveStop?.call();
+        },
+      );
+      syncs = WalSyncs(_Listener(), ringSync: ring, keepAlive: keepAlive)
+        ..setDevice(originalDevice, firmwareVersion: '3.0.21');
+      syncs.ring.setLocalSync(phone);
+      stale = ringWal(device: originalDevice.id)..fileNum = -1;
+      syncs.ring.testWals = [stale];
+      addTearDown(original.controller.close);
+      addTearDown(replacement.controller.close);
+      addTearDown(syncs.ring.stop);
+      addTearDown(syncs.disableRingDrain);
+    });
+
+    for (final attached in [null, replacementDevice]) {
+      test('rejects a stale row with ${attached == null ? 'no pendant' : 'a replacement'} attached', () async {
+        replacement.readResult = false;
+        syncs.setDevice(attached, firmwareVersion: '3.0.21');
+
+        await expectLater(syncs.syncWal(wal: stale), throwsA(listChanged));
+
+        expect(resolved, isEmpty);
+        expect(original.readCalls, isEmpty);
+        expect(original.advanceCalls, isEmpty);
+        expect(replacement.readCalls, isEmpty);
+        expect(replacement.advanceCalls, isEmpty);
+        expect(phone.added, isEmpty);
+        expect(stale.status, WalStatus.miss);
+        expect(stale.isSyncing, isFalse);
+      });
+    }
+
+    test('a stale row cannot join a replacement drain but a matching row still can', () async {
+      syncs.setDevice(replacementDevice, firmwareVersion: '3.0.21');
+      var shouldDrain = true;
+      syncs.configureRingDrain(() => shouldDrain);
+      final pass = syncs.wakeRingDrain();
+      await _until(() => replacement.readCalls.isNotEmpty);
+      final matching = (await syncs.ring.getMissingWals()).single;
+      expect(matching.device, replacementDevice.id);
+      final matchingTransfer = syncs.syncWal(wal: matching);
+      final staleResult = syncs.syncWal(wal: stale).then<Object?>((value) => value, onError: (Object error) => error);
+
+      shouldDrain = false;
+      finishRead(replacement);
+
+      expect(await pass, isTrue);
+      await matchingTransfer;
+      expect(await staleResult, listChanged);
+      expect(original.readCalls, isEmpty);
+      expect(original.advanceCalls, isEmpty);
+      expect(replacement.readCalls, [100]);
+      expect(replacement.advanceCalls, [300]);
+      expect(phone.added, isNotEmpty);
+      expect(phone.added.map((wal) => wal.device).toSet(), {replacementDevice.id});
+      expect(stale.status, WalStatus.miss);
+    });
+
+    test('a completed original drain settling its lease cannot complete a replacement transfer', () async {
+      final releasing = Completer<void>();
+      final release = Completer<void>();
+      onKeepAliveStop = () async {
+        releasing.complete();
+        await release.future;
+      };
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      var shouldDrain = true;
+      syncs.configureRingDrain(() => shouldDrain);
+      final originalPass = syncs.wakeRingDrain();
+      await _until(() => original.readCalls.isNotEmpty);
+      final oldTransfer = expectLater(syncs.syncWal(wal: stale), throwsStateError);
+      shouldDrain = false;
+      finishRead(original);
+      await releasing.future.timeout(const Duration(seconds: 5));
+      expect(original.advanceCalls, [205]);
+
+      syncs.setDevice(replacementDevice, firmwareVersion: '3.0.21');
+      final matching = ringWal(device: replacementDevice.id)..fileNum = -1;
+      var replacementFinished = false;
+      final replacementTransfer = syncs.syncWal(wal: matching).whenComplete(() => replacementFinished = true);
+      final result = expectLater(replacementTransfer, completes);
+      onKeepAliveStop = null;
+      release.complete();
+      expect(await originalPass, isTrue);
+      await oldTransfer;
+      await _until(() => replacement.readCalls.isNotEmpty || replacementFinished);
+      if (!replacementFinished) finishRead(replacement);
+
+      await result;
+      expect(original.readCalls, [5]);
+      expect(replacement.readCalls, [100]);
+      expect(replacement.advanceCalls, [300]);
+      expect(phone.added.map((wal) => wal.device).toSet(), {originalDevice.id, replacementDevice.id});
+      expect(matching.status, WalStatus.synced);
+    });
+
+    test('changing the attached pendant during an admitted read never redirects it', () async {
+      original.statusGate = Completer<RingStatus?>();
+      final transfer = syncs.syncWal(wal: stale);
+      final result = expectLater(transfer, throwsException);
+      await _until(() => original.statusRequested);
+      syncs.setDevice(replacementDevice, firmwareVersion: '3.0.21');
+      original.statusGate!.complete(RingStatus(usedBytes: 0, unreadPackets: 1, freeBytes: 0, rtcValid: 1));
+
+      await result;
+
+      expect(resolved, [originalDevice.id]);
+      expect(original.readCalls, isEmpty);
+      expect(original.advanceCalls, isEmpty);
+      expect(replacement.readCalls, isEmpty);
+      expect(replacement.advanceCalls, isEmpty);
+      expect(phone.added, isEmpty);
+      expect(stale.status, WalStatus.miss);
+      expect(stale.isSyncing, isFalse);
+    });
+  });
 
   for (final partialAudio in [false, true]) {
     test('idle read after BEGIN stops safely (partial audio=$partialAudio)', () async {
