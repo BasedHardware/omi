@@ -3136,6 +3136,22 @@
     "v205aRRH"
    ]
   },
+  "Checkout Opened": {
+   "est_events_per_day": 282,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/subscription-funnel.sql"
+   ]
+  },
+  "Allowance Block Shown": {
+   "est_events_per_day": 300,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/eligible-allowance-blocks.sql"
+   ]
+  },
   "Upgrade Succeeded Attributed": {
    "est_events_per_day": 90,
    "identified": true,
