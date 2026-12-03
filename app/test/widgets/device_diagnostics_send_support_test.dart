@@ -435,6 +435,7 @@ void main() {
     expect(bundle['device_id'], target.id);
     expect(bundle['firmware'], '3.0.24');
     expect(bundle['firmware_source'], 'fresh');
+    expect(bundle['ring_custody']['device']['firmware'], '3.0.24');
     expect(transport.reads, [(deviceInformationServiceUuid, firmwareRevisionCharacteristicUuid)]);
     expect(target.firmwareRevision, '3.0.21');
     expect(_CannedUpload.requests, 0);

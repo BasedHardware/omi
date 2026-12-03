@@ -156,13 +156,13 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     final nowMs = clock.now().millisecondsSinceEpoch;
     final windowStart =
         max(sinceMs ?? nowMs - const Duration(days: 7).inMilliseconds, nowMs - const Duration(days: 7).inMilliseconds);
-    final ringCustody = await exportCurrentRingCustody(deviceId, device?.firmwareRevision);
     final freshFirmware = await deviceProvider.readFirmwareForDiagnostics(deviceId);
     final cachedFirmware = device != null && DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi
         ? normalizeOmiFirmwareRevision(connectedMatch?.firmwareRevision) ??
             normalizeOmiFirmwareRevision(pairedMatch?.firmwareRevision)
         : device?.firmwareRevision;
     final firmware = freshFirmware ?? cachedFirmware;
+    final ringCustody = await exportCurrentRingCustody(deviceId, firmware);
     final hasFirmware = firmware != null && firmware.trim().isNotEmpty && firmware.trim().toLowerCase() != 'unknown';
     return {
       'device_id': deviceId,
