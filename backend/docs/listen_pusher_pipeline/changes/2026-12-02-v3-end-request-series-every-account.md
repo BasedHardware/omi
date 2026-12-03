@@ -5,9 +5,10 @@
 Measurement only. No account behaves differently, and no experiment is read or added.
 
 - **End request log.** `POST /v1/conversations` (the app's End and the pendant double-tap) and a client's
-  `POST /v1/conversations/{id}/finalize` keep the instant the request arrived at the server, for every
-  account, in Redis: one small sorted set per account, the newest 32 instants, 12 hours
-  (`utils/conversations/v3/end_requests.py`). Nothing in the product reads it.
+  `POST /v1/conversations/{id}/finalize` store the instant the request arrived at the server, for every
+  account, in Firestore: one small document per request in `users/{uid}/conversation_v3_end_requests`
+  (`utils/conversations/v3/end_requests.py`, `database/conversations_v3_end_requests.py`). Nothing in the
+  product reads it.
 - **Two stamps on the derived conversation row**, written the same way for every account:
   - `v3_first_title_at`: when the row first got a valid title, set once by the write that brings that title
     (builder commit, live title, notes write, on-open notes). A row that already had a title is not stamped
@@ -20,8 +21,8 @@ Measurement only. No account behaves differently, and no experiment is read or a
   They are added to the backend-sync and sync scrape rules.
 - **The tap instant, for every account.** The app sends the instant the person asked for the End with every
   `POST /v1/conversations`, with every experiment off or on, in a header of its own, `X-Omi-End-Tapped-At`
-  (seconds since the epoch on the phone's clock). The route reads it for every account, keeps it beside the
-  arrival in the same Redis member, and the same settle write stamps it as `v3_end_tapped_at`. Series:
+  (seconds since the epoch on the phone's clock). The route reads it for every account, stores it in the
+  request's document, and the same settle write stamps it as `v3_end_tapped_at`. Series:
   `omi_conversations_v3_end_tap_to_request_seconds`, `omi_conversations_v3_end_tap_to_summary_seconds`,
   `omi_conversations_v3_end_tap_to_title_seconds`, their `_by_arm` twins, and
   `omi_conversations_v3_end_request_taps_total{result=accepted|absent|malformed|ahead|stale}`. With the End
@@ -55,20 +56,41 @@ is itself something the experiments change, and a series that starts at the arri
 - The server accepts a tap only when it is plausible against the arrival of its own request: no more than
   5 s after the arrival (clock skew; the allowance the End time already has) and no more than 10 min before
   it (the waits above are seconds; ten minutes covers a slow file queue and is the oldest End time the server
-  accepts). Anything else is dropped and counted (`malformed`, `ahead`, `stale`); the request is then kept as
-  one without a tap. `omi_conversations_v3_end_tap_to_request_seconds` is observed in the route for an
+  accepts). Anything else is dropped and counted (`malformed`, `ahead`, `stale`); the request is then stored
+  as one without a tap. `omi_conversations_v3_end_tap_to_request_seconds` is observed in the route for an
   accepted tap; a tap slightly after the arrival counts as zero.
 - The two other tap series are observed where the End request series are, by the same pass, for the same
   rows, only when the matched request carried a tap. The End request series are observed exactly as before.
 - An app build from before the header sends none. Its requests are counted `absent`, its rows get no tap
   stamp, and only the End request series cover it; the tap reaches store users with the next app release.
 
-No product code reads the header, the kept value or the stamp. A missing, malformed or implausible header
+No product code reads the header, the stored value or the stamp. A missing, malformed or implausible header
 changes nothing but its count.
+
+## Where the request is stored
+
+Between the End request and the summary pass the two instants have to be kept somewhere. They are stored
+in Firestore, not in a cache, so a cache fault or restart between the two cannot lose the measurement of an
+End.
+
+- One document per End request, with an automatic id, in `users/{uid}/conversation_v3_end_requests`: `at`
+  (the arrival), `tapped_at` (only when a tap was accepted) and `expires_at` (the arrival plus seven days).
+  No content. The account wipe removes the collection with every other collection of the account.
+- The write is the first thing the End route does, for every account alike: one `set` with a 1 s deadline
+  and no retry. The summary pass makes one range read on `at` (`>=` the low end of the window, in `at`
+  order, one row) with the same deadline and no retry, only for a user-ended conversation that carries no
+  request stamp yet. The read needs the automatic single-field index only; no index is declared.
+- Both are best effort and never raise. A failed or late write means the End is not measured (`missing` at
+  its summary); a failed read means the same. Neither changes the End, the builder pass or another write.
+- **Expiry.** `deploy/conversations-v3-end-requests-retention.json` declares a TTL on `expires_at` for
+  collection group `conversation_v3_end_requests`. Like the other retention declarations it is applied by an
+  operator: `scripts/batch_pipeline_ttl.py --project PROJECT --policy
+  deploy/conversations-v3-end-requests-retention.json` prints the plan and `--apply` enables it. Until that
+  is done the documents simply stay: two or three timestamps each, read by nothing.
 
 ## How the request is found
 
-The summary pass that stores a user-ended conversation's first summary looks for the earliest kept request
+The summary pass that stores a user-ended conversation's first summary looks for the earliest stored request
 that arrived no earlier than 60 s before the conversation's last speech, no earlier than its first speech,
 and no later than 10 min after its last speech. Earliest, because a retried or repeated End follows the one
 the person pressed. The first-speech bound keeps the previous conversation's End out when two conversations
@@ -94,9 +116,13 @@ before this change has no title stamp and is left out of the title series.
 
 ## Cost and rollback
 
-One Redis round trip per End request and one per first summary of a user-ended conversation (a small share
-of all conversations), each bounded at 0.25 s and best effort: a Redis fault leaves a conversation
-unmeasured and changes nothing else. No Firestore read or write is added; both stamps ride writes that
-happen anyway. The tap adds no Redis round trip and no Firestore read or write: it rides the same Redis
-member and the same settle write. Rollback: revert the commit. The row fields and the Redis keys are read by
-nothing and can stay; a reverted server ignores the header.
+One small Firestore write per End request and one one-row read per first summary of a user-ended
+conversation: next to the writes and reads the same End and the same summary pass already make, a negligible
+share of the database's writes and reads. The End route makes that write before the rest of the End, for
+every account alike, so an End waits for it: the time of one small document write, at most the 1 s deadline
+when the database is slow or unreachable (the write is not retried). The two row stamps and the tap add
+nothing more: they ride the settle write that happens anyway and the same document. A database fault leaves
+a conversation unmeasured and changes nothing else.
+
+Rollback: revert the commit. The row fields and the stored documents are read by nothing and can stay (they
+expire once the TTL is applied); a reverted server ignores the header.

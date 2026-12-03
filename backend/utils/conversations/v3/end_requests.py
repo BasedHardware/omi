@@ -4,36 +4,34 @@ The End instant used to be stored only for accounts with experiment ``end_open_c
 (``v3_manual_cut_at``), and only an app with its own flag on sends the tap time. So the time from End to
 a title or a summary could not be measured the same way for accounts with and without the experiment.
 The arrival of the End request at the server exists for every account and every app build. ``note``
-keeps it for a few hours in Redis; ``match`` finds the request that ended a conversation; ``at_summary``
-feeds the series of ``metrics.observe_end_request`` and hands the instant to the summary pass's own
-settle write, which stamps it on the row (``v3_end_requested_at``).
+stores it as one small document (``database/conversations_v3_end_requests.py``), so it outlives the wait
+for the summary; ``match`` finds the request that ended a conversation; ``at_summary`` feeds the series of
+``metrics.observe_end_request`` and hands the instant to the summary pass's own settle write, which stamps
+it on the row (``v3_end_requested_at``).
 
 The request leaves the phone some time after the person pressed End (the app waits for its last audio, by
 rules that differ between experiments), so the arrival alone cannot show that wait. The app therefore sends
 the tap instant with every End request, whatever its experiments (``TAPPED_AT_HEADER``). ``tap`` accepts it
-only when it is plausible against the arrival, ``note`` keeps it beside the arrival, ``match`` returns both
-and the same settle write stamps it (``v3_end_tapped_at``). An app build from before the header sends none
+only when it is plausible against the arrival, ``note`` stores it in the same document, ``match`` returns
+both and the same settle write stamps it (``v3_end_tapped_at``). An app build from before the header sends none
 and is measured from the arrival only.
 
-No experiment is read here and nothing in the product reads what is kept: a missing note, a missing match,
-a missing or unusable tap or a Redis fault changes no End, no builder pass and no write. Every call is
-bounded by the client's timeout and never raises.
+No experiment is read here and nothing in the product reads what is stored: a missing note, a missing
+match, a missing or unusable tap or a database fault changes no End, no builder pass and no other write.
+``note`` is one write and ``match`` one one-row read, each with a short deadline and no retry, and neither
+raises.
 """
 
 import logging
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
 from typing import Any, NamedTuple
 
+from database import conversations_v3_end_requests as requests_db
 from utils.conversations.v3 import metrics, policy
 from utils.summary_quality import valid_title
 
 logger = logging.getLogger(__name__)
 
-# Twice the largest bucket of the series: a summary later than that is counted as missing its request.
-KEEP = timedelta(hours=12)
-# Newest requests kept per account; a retried or repeated End takes one each.
-MAX_PER_ACCOUNT = 32
 # The window a conversation's End request must arrive in, around its last speech (``finished_at``).
 # Speech is stamped by the phone's clock and the request by the server's, so a request may read as slightly
 # earlier than the last speech. With the default timing a conversation closes by itself five minutes after
@@ -41,7 +39,6 @@ MAX_PER_ACCOUNT = 32
 # pass and a slow or retried request.
 EARLY = timedelta(seconds=60)
 LATE = timedelta(minutes=10)
-REDIS_TIMEOUT_SECONDS = 0.25
 
 # The instant the person pressed End, as seconds since the epoch on the phone's clock. Sent with every End
 # request by an app build that knows the header, with every experiment off or on; read for every account.
@@ -58,23 +55,10 @@ TAP_MAX_BEHIND = timedelta(minutes=10)
 
 
 class EndRequest(NamedTuple):
-    """One kept End request: when it arrived, and the tap instant it carried (None when it carried none)."""
+    """One stored End request: when it arrived, and the tap instant it carried (None when it carried none)."""
 
     at: datetime
     tapped_at: datetime | None = None
-
-
-@lru_cache(maxsize=1)
-def _client() -> Any:
-    from database.redis_connection import create_bounded_redis_client
-
-    return create_bounded_redis_client(REDIS_TIMEOUT_SECONDS)
-
-
-def _key(uid: str) -> str:
-    from utils.sync import stage as sync_stage
-
-    return sync_stage.redis_key(f'v3_end_requests:{uid}')
 
 
 def read_tap(value, arrived_at: datetime) -> tuple[datetime | None, str]:
@@ -108,42 +92,24 @@ def tap(uid: str, value, arrived_at: datetime | None = None) -> datetime | None:
 
 
 def note(uid: str, at: datetime | None = None, tapped_at: datetime | None = None) -> None:
-    """Keep the arrival instant of one End request, and the tap instant it carried (``tap``) beside it.
-    Every account, whatever its experiments; never raises."""
+    """Store the arrival instant of one End request, and the tap instant it carried (``tap``) with it.
+    Every account, whatever its experiments; one bounded write; never raises."""
     try:
-        score = (policy.capture_clock(at) or datetime.now(timezone.utc)).timestamp()
-        key = _key(uid)
-        tapped = policy.capture_clock(tapped_at) if isinstance(tapped_at, datetime) else None
-        # The score is the arrival, so a reader from before the tap existed reads the same instant.
-        member = f'{score:.3f}' if tapped is None else f'{score:.3f}:{tapped.timestamp():.3f}'
-        pipe = _client().pipeline(transaction=False)
-        pipe.zadd(key, {member: score})
-        pipe.zremrangebyscore(key, '-inf', score - KEEP.total_seconds())
-        pipe.zremrangebyrank(key, 0, -(MAX_PER_ACCOUNT + 1))
-        pipe.expire(key, int(KEEP.total_seconds()))
-        pipe.execute()
+        arrived = policy.capture_clock(at) or datetime.now(timezone.utc)
+        requests_db.record(uid, arrived, policy.capture_clock(tapped_at) if isinstance(tapped_at, datetime) else None)
     except Exception as error:
         logger.warning('event=v3_end_request outcome=note_error exception_type=%s', type(error).__name__)
-
-
-def _kept_tap(member) -> datetime | None:
-    """The tap instant kept in a member of the sorted set (``arrival`` or ``arrival:tap``), or None."""
-    try:
-        text = member.decode() if isinstance(member, (bytes, bytearray)) else str(member)
-        _, separator, tapped = text.partition(':')
-        return datetime.fromtimestamp(float(tapped), timezone.utc) if separator else None
-    except (TypeError, ValueError, OverflowError, OSError):
-        return None
 
 
 def match(uid: str, finished_at, now: datetime | None = None, *, started_at=None) -> EndRequest | None:
     """The End request that ended a conversation whose last speech is ``finished_at``, or None.
 
-    The earliest kept request that arrived no earlier than ``EARLY`` before the last speech, no earlier than
+    The earliest stored request that arrived no earlier than ``EARLY`` before the last speech, no earlier than
     the conversation's first speech (``started_at``, when given) and no later than ``LATE`` after the last
     speech. Earliest, because a repeated or retried End follows the one the person pressed. The first-speech
     bound keeps the End of the conversation before this one out when this one is shorter than ``EARLY``.
-    None when nothing was kept in the window, the times are unusable, or on any fault; never raises.
+    One bounded one-row read. None when nothing was stored in the window, the times are unusable, or on
+    any fault; never raises.
     """
     try:
         finished = policy.capture_clock(finished_at) if isinstance(finished_at, datetime) else None
@@ -156,11 +122,11 @@ def match(uid: str, finished_at, now: datetime | None = None, *, started_at=None
         high = min(finished + LATE, policy.capture_clock(now) or datetime.now(timezone.utc))
         if high < low:
             return None
-        found = _client().zrangebyscore(_key(uid), low.timestamp(), high.timestamp(), start=0, num=1, withscores=True)
-        if not found:
+        found = requests_db.first_between(uid, low, high)
+        if found is None:
             return None
-        at = datetime.fromtimestamp(float(found[0][1]), timezone.utc)
-        return EndRequest(at, _kept_tap(found[0][0])) if low <= at <= high else None
+        at, tapped = policy.capture_clock(found[0]), policy.capture_clock(found[1])
+        return EndRequest(at, tapped) if at is not None and low <= at <= high else None
     except Exception as error:
         logger.warning('event=v3_end_request outcome=match_error exception_type=%s', type(error).__name__)
         return None

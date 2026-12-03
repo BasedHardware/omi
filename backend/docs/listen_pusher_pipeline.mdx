@@ -169,18 +169,24 @@ named a live window, this one covers every way a conversation ends.
 
 `omi_conversations_v3_end_request_to_summary_seconds` and `omi_conversations_v3_end_request_to_title_seconds`
 measure a user-ended conversation from the arrival of its End request at the server, by one rule for every
-account whatever its experiments: `POST /v1/conversations` and a client's finalize by id keep the arrival for
-12 hours (`utils/conversations/v3/end_requests.py`), and the summary pass that stores the first summary takes
-the earliest request no earlier than 60 s before the last speech, no earlier than the first speech and no later
-than 10 min after the last speech. `omi_conversations_v3_end_request_matches_total{result=matched|missing}`
-is their coverage. The `_by_arm` twins carry an experiment arm as a label only. The row keeps both instants
+account whatever its experiments: `POST /v1/conversations` and a client's finalize by id store the arrival as
+one small document in `users/{uid}/conversation_v3_end_requests` (`at`, `tapped_at` when a tap was accepted,
+`expires_at` seven days later; `utils/conversations/v3/end_requests.py`,
+`database/conversations_v3_end_requests.py`), one write with a 1 s deadline and no retry before the rest of the
+End, and the summary pass that stores the first summary takes, in one one-row range read on `at` with the same
+bound, the earliest request no earlier than 60 s before the last speech, no earlier than the first speech and no
+later than 10 min after the last speech. A failed write or read leaves that conversation unmeasured and changes
+nothing else. `deploy/conversations-v3-end-requests-retention.json` declares the TTL on `expires_at`; an operator
+applies it with `scripts/batch_pipeline_ttl.py --policy`, and until then the documents stay.
+`omi_conversations_v3_end_request_matches_total{result=matched|missing}` is the coverage of the two series.
+The `_by_arm` twins carry an experiment arm as a label only. The row keeps both instants
 (`v3_end_requested_at`, `v3_first_title_at`); each is written once, in a write that happens anyway, and is read
 by nothing but measurement.
 
 The app sends the instant the person asked for the End with every `POST /v1/conversations`, whatever its
 experiments, as `X-Omi-End-Tapped-At` (seconds since the epoch on the phone's clock; hidden from the schema,
-measurement only, and not the End time of `X-Omi-Ended-At`). The route reads it for every account and keeps it
-beside the arrival when it is no more than 5 s after the arrival and no more than 10 min before it;
+measurement only, and not the End time of `X-Omi-Ended-At`). The route reads it for every account and stores it
+in the request's document when it is no more than 5 s after the arrival and no more than 10 min before it;
 `omi_conversations_v3_end_request_taps_total{result=accepted|absent|malformed|ahead|stale}` counts every End
 request. `omi_conversations_v3_end_tap_to_request_seconds` is the wait from an accepted tap to the arrival;
 `omi_conversations_v3_end_tap_to_summary_seconds` and `omi_conversations_v3_end_tap_to_title_seconds` are

@@ -763,8 +763,8 @@ def process_in_progress_conversation(
     tapped_at: Optional[str] = None,
 ):
     # Every account, no experiment: when this End request arrived and the tap instant the app sent with it,
-    # kept for a few hours for the End series (utils/conversations/v3/end_requests.py). Best effort; nothing
-    # below reads either.
+    # stored for the End series (utils/conversations/v3/end_requests.py): one bounded database write before
+    # the rest of the End. Best effort; nothing below reads either.
     v3_end_requests.note(uid, arrived_at, v3_end_requests.tap(uid, tapped_at, arrived_at))
     # Experiment end_open_conversation: End also cuts the owner's v3 conversation, at the End time the app
     # sent in this header (else now), and wakes the builder at once, so it closes whatever the listening
