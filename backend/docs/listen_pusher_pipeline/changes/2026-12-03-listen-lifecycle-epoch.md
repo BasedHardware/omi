@@ -10,11 +10,12 @@ or the calendar window.
 `LISTEN_LIFECYCLE_EPOCH` (`off|shadow|on`; unset or unknown is `off`) now selects how it learns:
 
 - **Writers** that can change a live row wrap their commit in
-  `database.conversation_epoch.bump_conversation_epoch`: a pre-bump (pending count with `PX 60000`, counter
-  +1) before the transaction runner and a post-bump in `finally` (counter +1, pending released). The bump never
+  `database.conversation_epoch.bump_conversation_epoch`: a pre-bump (this commit's token added to a pending set
+  with `PX 60000`, counter +1) before the transaction runner and a post-bump in `finally` (counter +1, only
+  its own token removed, so overlapping writers never release each other's pending mark). The bump never
   runs inside a retried transaction function and never fails the write. Writers bump unless the mode is `off`.
-- **The socket** does one pipelined `MGET` of `listen:conv_epoch:{uid}:{cid}` (`"{nonce}:{counter}"`, TTL 1 h)
-  and `listen:conv_epoch_pending:{uid}:{cid}` per iteration, before any Firestore read, and re-reads when the
+- **The socket** does one pipelined round trip (`GET` of `listen:conv_epoch:{uid}:{cid}`, `"{nonce}:{counter}"`,
+  TTL 1 h, and `SCARD` of the pending set `listen:conv_epoch_pending:{uid}:{cid}`) per iteration, before any Firestore read, and re-reads when the
   value differs (new nonce, lower or higher counter), the key is missing (recreated with `SET NX` and a fresh
   nonce), a writer is pending, Redis errors, or 30 s have passed since the last read. At bind it always reads.
 - **Pod probe:** each listen pod writes `listen:epoch_probe:{pod}` every 5 s. A failure (for example

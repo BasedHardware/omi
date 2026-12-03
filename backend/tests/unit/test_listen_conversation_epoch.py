@@ -2,7 +2,7 @@
 
 Fault matrix from the design: failed pre, failed post, both failed, post delayed,
 commit slower than the pending TTL, key deleted (eviction), FLUSHALL (restart),
-key recreated with a new nonce (reuse), counter rolled back (restore), an MGET error
+key recreated with a new nonce (reuse), counter rolled back (restore), a read error
 and a Redis that serves reads but refuses writes (probe). Each must lead to a re-read
 or a pod degrade within one iteration, except a lost pre and post, which the 30 s
 fallback bounds.
@@ -35,21 +35,41 @@ class _FaultyRedis:
         if name in self.fail:
             raise redis.exceptions.ResponseError('OOM command not allowed when used memory > maxmemory')
 
-    def mget(self, keys):
-        self._check('mget')
-        return self.inner.mget(keys)
-
     def set(self, *args, **kwargs):
         self._check('set')
         return self.inner.set(*args, **kwargs)
 
     def pipeline(self, transaction=False):
-        self._check('set')
-        return self.inner.pipeline(transaction=transaction)
+        return _Pipe(self, self.inner.pipeline(transaction=transaction))
 
     def script(self, keys, args):
         self._check('script')
         return self._script(keys=keys, args=args)
+
+
+class _Pipe:
+    """Reads (``GET``/``SCARD``) fail under ``read``; ``SET`` fails under ``set``."""
+
+    def __init__(self, owner: _FaultyRedis, inner) -> None:
+        self.owner, self.inner = owner, inner
+
+    def get(self, *args, **kwargs):
+        self.owner._check('read')
+        self.inner.get(*args, **kwargs)
+        return self
+
+    def scard(self, *args, **kwargs):
+        self.owner._check('read')
+        self.inner.scard(*args, **kwargs)
+        return self
+
+    def set(self, *args, **kwargs):
+        self.owner._check('set')
+        self.inner.set(*args, **kwargs)
+        return self
+
+    def execute(self):
+        return self.inner.execute()
 
 
 @pytest.fixture
@@ -184,9 +204,9 @@ def test_counter_rolled_back_by_a_restore_means_reset(fake):
     assert _reason(state, T0 + timedelta(seconds=5)) == 'reset'
 
 
-def test_mget_error_means_reread_and_unknown_seen(fake):
+def test_read_error_means_reread_and_unknown_seen(fake):
     state = _bound()
-    fake.fail.add('mget')
+    fake.fail.add('read')
     observation = epoch.observe(UID, CID)
     assert observation.error
     assert lifecycle_epoch.reread_reason(state, CID, observation, T0 + timedelta(seconds=5)) == 'error'
@@ -197,7 +217,7 @@ def test_redis_refusing_writes_degrades_the_pod_while_reads_look_quiet(fake):
     state = _bound()
     fake.fail.add('set')
     fake.fail.add('script')
-    # Every bump fails, the MGET still answers "unchanged": only the probe can tell.
+    # Every bump fails, the epoch read still answers "unchanged": only the probe can tell.
     with epoch.bump_conversation_epoch(UID, CID, writer=epoch.EpochWriter.USER_DELETE):
         pass
     observation = epoch.tick(UID, CID)
@@ -217,9 +237,9 @@ def test_writers_do_not_bump_when_off(fake, monkeypatch):
 
 def test_rows_known_after_the_commit_get_a_mark_without_releasing_pending(fake):
     with epoch.bump_conversation_epochs(UID, ['a'], writer=epoch.EpochWriter.SYNC) as bump:
-        fake.inner.set(epoch.pending_key(UID, 'b'), 1)  # another writer is mid-commit on b
+        fake.inner.sadd(epoch.pending_key(UID, 'b'), 'other')  # another writer is mid-commit on b
         bump.add('b')
-    assert fake.inner.get(epoch.pending_key(UID, 'b')) == b'1'
+    assert fake.inner.smembers(epoch.pending_key(UID, 'b')) == {b'other'}
     assert fake.inner.get(epoch.epoch_key(UID, 'b')).endswith(b':1')
     assert fake.inner.get(epoch.pending_key(UID, 'a')) is None
 

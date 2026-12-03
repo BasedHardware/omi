@@ -5,14 +5,18 @@ closed flags, the producer token, the calendar window) wraps its commit in
 :func:`bump_conversation_epoch`. The bump runs twice and never inside a retried
 transaction function:
 
-- pre: increment the pending count (``PX`` 60 s) and the epoch counter;
-- post (``finally``, committed or not): increment the counter and release pending;
+- pre: add this commit's token to the pending set (``PX`` 60 s) and increment the epoch counter;
+- post (``finally``, committed or not): increment the counter and remove only this commit's token;
 - mark: a row the writer learns only from its commit gets a counter increment.
+
+Pending is a set of per-commit tokens, not a count, so overlapping writers cannot
+release each other: a writer whose pre-bump was lost, or whose commit outlived the
+pending TTL, removes nothing but its own token.
 
 The epoch value is ``"{nonce}:{counter}"``. A Lua script creates a missing key
 with a fresh nonce, so eviction, flush or restore shows up as a different value.
-The socket (:func:`observe`) reads both keys with one ``MGET`` before its
-Firestore read and treats any difference, a missing key, a pending writer or an
+The socket (:func:`observe`) reads both keys in one pipelined round trip
+(``GET`` and ``SCARD``) before its Firestore read and treats any difference, a missing key, a pending writer or an
 error as "re-read". Every failure is caught and counted; a bump never fails the
 write it wraps, and the epoch never gates a write.
 """
@@ -88,11 +92,10 @@ end
 counter = tonumber(counter) + 1
 redis.call('SET', KEYS[1], nonce .. ':' .. counter, 'EX', tonumber(ARGV[2]))
 if ARGV[3] == 'pre' then
-  redis.call('INCR', KEYS[2])
+  redis.call('SADD', KEYS[2], ARGV[5])
   redis.call('PEXPIRE', KEYS[2], tonumber(ARGV[4]))
 elseif ARGV[3] == 'post' then
-  local pending = redis.call('DECR', KEYS[2])
-  if pending <= 0 then redis.call('DEL', KEYS[2]) end
+  redis.call('SREM', KEYS[2], ARGV[5])
 end
 return counter
 """
@@ -136,11 +139,11 @@ def _decode(value: Any) -> str | None:
     return value.decode() if isinstance(value, bytes) else str(value)
 
 
-def _bump(uid: str, conversation_id: str, writer: EpochWriter, phase: str) -> None:
+def _bump(uid: str, conversation_id: str, writer: EpochWriter, phase: str, token: str) -> None:
     try:
         _bump_script()(
             keys=[epoch_key(uid, conversation_id), pending_key(uid, conversation_id)],
-            args=[_nonce(), config.EPOCH_TTL_SECONDS, phase, config.PENDING_MILLISECONDS],
+            args=[_nonce(), config.EPOCH_TTL_SECONDS, phase, config.PENDING_MILLISECONDS, token],
         )
         outcome = 'ok'
     except Exception:  # noqa: BLE001 - a hint must never fail the write it wraps
@@ -162,6 +165,7 @@ class EpochBump:
 
     def __init__(self, uid: str | None, conversation_ids: Iterable[str | None]) -> None:
         self.uid = uid
+        self.token = _nonce()  # this commit's pending-set member
         self.pre: list[str] = _ids(conversation_ids)
         self.post: list[str] = list(self.pre)
 
@@ -192,14 +196,14 @@ def bump_conversation_epochs(
     started = time.monotonic()
     if handle.uid:
         for cid in handle.pre:
-            _bump(handle.uid, cid, writer, 'pre')
+            _bump(handle.uid, cid, writer, 'pre', handle.token)
     try:
         yield handle
     finally:
         if handle.uid:
             for cid in handle.post:
                 # A row first known after the commit had no pending mark to release.
-                _bump(handle.uid, cid, writer, 'post' if cid in handle.pre else 'mark')
+                _bump(handle.uid, cid, writer, 'post' if cid in handle.pre else 'mark', handle.token)
         if handle.pre:
             COMMIT_SECONDS.labels(writer=writer.value).observe(time.monotonic() - started)
 
@@ -225,23 +229,21 @@ class EpochObservation:
 
 
 def observe(uid: str, conversation_id: str) -> EpochObservation:
-    """``MGET`` epoch and pending; recreate a missing epoch with a fresh nonce (``SET NX``)."""
+    """``GET`` epoch and ``SCARD`` pending in one round trip; recreate a missing epoch (``SET NX``)."""
     key = epoch_key(uid, conversation_id)
     try:
         client = _redis()
-        value, pending = client.mget([key, pending_key(uid, conversation_id)])
+        pipe = client.pipeline(transaction=False)
+        pipe.get(key)
+        pipe.scard(pending_key(uid, conversation_id))
+        value, pending = pipe.execute()
         missing = value is None
         if missing:
             pipe = client.pipeline(transaction=False)
             pipe.set(key, f'{_nonce()}:0', ex=config.EPOCH_TTL_SECONDS, nx=True)
             pipe.get(key)
             _, value = pipe.execute()
-        pending_count = _decode(pending)
-        return EpochObservation(
-            value=_decode(value),
-            pending=bool(pending_count and pending_count.lstrip('-').isdigit() and int(pending_count) > 0),
-            missing=missing,
-        )
+        return EpochObservation(value=_decode(value), pending=bool(pending), missing=missing)
     except Exception as error:  # noqa: BLE001 - an unreadable hint means "re-read"
         # Counted per socket as omi_listen_epoch_reread_total{reason="error"}; the pod probe records the fallback.
         logger.debug('event=listen_epoch_observe outcome=error type=%s', type(error).__name__)

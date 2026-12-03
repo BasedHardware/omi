@@ -35,7 +35,7 @@ _MODES = frozenset((OFF, SHADOW, ON))
 POLL_SECONDS = 5
 # David, 2026-12-03 00:48Z (SCA-6366): a lost bump is caught within 30 s.
 FALLBACK_SECONDS = 30
-# Writer pending marker; must exceed the writer's commit time (shadow measures it).
+# Writer pending set TTL (refreshed by each pre-bump); must exceed commit time (shadow measures it).
 PENDING_MILLISECONDS = 60_000
 EPOCH_TTL_SECONDS = 3600
 # Per-pod Redis write probe: once per poll interval; a failure degrades the pod for 60 s.
