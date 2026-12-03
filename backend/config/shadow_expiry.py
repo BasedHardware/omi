@@ -4,4 +4,6 @@ A shadow row stops by itself: from the date here, config.refactor_modes.mode() r
 ``shadow`` binding as ``off`` (readout_by + 7 days; ruling: R-20261128-01, proposed).
 """
 
-SHADOW_EXPIRES: dict[str, str] = {}
+SHADOW_EXPIRES: dict[str, str] = {
+    'BPP_CERT_MODE': '2026-12-11',
+}
