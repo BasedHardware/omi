@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -7,10 +8,12 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
-import 'package:omi/pages/onboarding/permissions/permissions_widget.dart';
+import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
+import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -19,38 +22,69 @@ import 'package:omi/utils/device.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
-/// The `pocket` arm of `onboarding-variant`: the native steps in Pocket's order. After the sign-up
-/// paywall (and its 30-day upsell, both owned by the wrapper): permissions, pairing that starts by
-/// itself, the device walkthrough when an Omi connected, how did you find us, language, and the
-/// name only when sign-in did not provide one. No voice intro, no capture-choice screen. The
+/// The native first-run onboarding flow. After the sign-up
+/// paywall (and its 30-day upsell, both owned by the wrapper, which may offer them after pairing
+/// instead through [afterPairing]): one screen per permission, language
+/// (before pairing, so the first conversation is transcribed in it), pairing, "Omi is already
+/// listening" (the reader's first real conversation and their voice profile), the device walkthrough
+/// when an Omi CV1 connected, and how did you find us. The name comes first, and only when sign-in
+/// did not provide one, so every later step (Omi's spoken greeting included) already uses it. The
 /// wrapper still owns completion through [onComplete].
 class PocketOnboardingFlow extends StatefulWidget {
-  const PocketOnboardingFlow({super.key, required this.onComplete});
+  const PocketOnboardingFlow({super.key, required this.onComplete, this.afterPairing});
 
   final Future<bool> Function({required bool paywallShown}) onComplete;
+
+  /// Runs when the reader leaves the pairing step, connected or not; the next step waits for it.
+  final Future<void> Function()? afterPairing;
+
+  /// A relaunch that resumes at a step after pairing.
+  static bool resumesPastPairing(String uid) {
+    final saved = SharedPreferencesUtil().getInt(_PocketOnboardingFlowState.resumeKey(uid), defaultValue: -1);
+    return saved > _PocketOnboardingFlowState.kPairingPage && saved < _PocketOnboardingFlowState.kNamePage;
+  }
 
   @override
   State<PocketOnboardingFlow> createState() => _PocketOnboardingFlowState();
 }
 
 class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
-  static const int kPermissionsPage = 0;
-  static const int kPairingPage = 1;
-  static const int kFoundOmiPage = 2;
+  static const int kNotificationsPage = 0;
+  static const int kLocationPage = 1;
+  static const int kBackgroundPage = 2;
   static const int kPrimaryLanguagePage = 3;
-  static const int kNamePage = 4;
+  static const int kPairingPage = 4;
+  static const int kFirstMemoryPage = 5;
+  static const int kFoundOmiPage = 6;
+  static const int kNamePage = 7;
+
+  /// Not a page: the step after the last one, which finishes the flow.
+  static const int _kDone = -1;
 
   late int _index;
   bool _finishing = false;
 
-  static String resumeKey(String uid) => 'onboarding/pocket/resumeStep/$uid';
+  /// An Omi connected during pairing (this run); the first-memory step listens through it.
+  bool _deviceConnected = false;
+
+  /// v3: the name moved from last to first. v2: permissions split, language before pairing, first
+  /// memory added.
+  static String resumeKey(String uid) => 'onboarding/pocket/v3/resumeStep/$uid';
+  static String firstMemoryKey(String uid) => 'onboarding/pocket/v3/firstMemoryMade/$uid';
+
+  /// Sign-in usually brings a name; the name step only runs when it did not.
+  static bool get needsName => SharedPreferencesUtil().givenName.trim().isEmpty;
 
   @override
   void initState() {
     super.initState();
-    final saved =
-        SharedPreferencesUtil().getInt(resumeKey(SharedPreferencesUtil().uid), defaultValue: kPermissionsPage);
-    _index = saved >= kPermissionsPage && saved <= kNamePage ? saved : kPermissionsPage;
+    // A run that already got past the name resumes where it was; otherwise it starts at the name
+    // (when sign-in gave none) or the first permission.
+    final saved = SharedPreferencesUtil().getInt(resumeKey(SharedPreferencesUtil().uid), defaultValue: -1);
+    final first = needsName ? kNamePage : kNotificationsPage;
+    _index = saved >= kNotificationsPage && saved < kNamePage ? saved : first;
+    final devices = context.read<DeviceProvider>();
+    _deviceConnected = devices.isConnected && devices.connectedDevice != null;
   }
 
   void _show(int index) {
@@ -61,12 +95,15 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
 
   void _step(String name, int next) {
     PlatformManager.instance.analytics.onboardingStepCompleted(name);
-    if (next > kNamePage) {
+    if (next == _kDone) {
       unawaited(_finish());
     } else {
       _show(next);
     }
   }
+
+  /// Background activity is an Android-only ask; iOS goes from location straight to language.
+  int get _afterLocation => Platform.isAndroid ? kBackgroundPage : kPrimaryLanguagePage;
 
   bool _needsDeviceTutorial() {
     if (SharedPreferencesUtil().deviceOnboardingCompleted) return false;
@@ -76,37 +113,77 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     return DeviceUtils.isOmiCv1(modelNumber: devices.pairedDevice?.modelNumber, deviceName: device.name);
   }
 
-  Future<void> _leavePairing(bool connected) async {
+  bool _afterPairingRunning = false;
+
+  void _leavePairing(bool connected) {
+    final afterPairing = widget.afterPairing;
+    if (afterPairing != null) {
+      unawaited(_leavePairingThen(connected, afterPairing));
+      return;
+    }
     PlatformManager.instance.analytics.onboardingStepCompleted('Pairing');
-    if (connected && _needsDeviceTutorial()) {
+    _deviceConnected = connected;
+    _show(kFirstMemoryPage);
+  }
+
+  /// Leaves pairing through [afterPairing]. The step stays on screen while it runs, so a second
+  /// tap in that time does nothing: one step completion, one pass. The guard lasts only as long as
+  /// the pass, so coming back to Connect (system Back) and leaving it again works.
+  Future<void> _leavePairingThen(bool connected, Future<void> Function() afterPairing) async {
+    if (_afterPairingRunning) return;
+    _afterPairingRunning = true;
+    try {
+      PlatformManager.instance.analytics.onboardingStepCompleted('Pairing');
+      _deviceConnected = connected;
+      // Connect is done whatever happens to the offer: a relaunch from here resumes at the offer
+      // the reader has not answered and then the next step, never at Connect again.
+      await SharedPreferencesUtil().saveInt(resumeKey(SharedPreferencesUtil().uid), kFirstMemoryPage);
+      if (!mounted) return;
+      await afterPairing();
+    } finally {
+      _afterPairingRunning = false;
+    }
+    if (mounted) _show(kFirstMemoryPage);
+  }
+
+  /// After the first conversation, show the button walkthrough for CV1.
+  Future<void> _leaveFirstMemory({required bool made}) async {
+    PlatformManager.instance.analytics.onboardingStepCompleted(made ? 'First Memory' : 'First Memory Skipped');
+    if (made) SharedPreferencesUtil().saveBool(firstMemoryKey(SharedPreferencesUtil().uid), true);
+    if (_deviceConnected && _needsDeviceTutorial()) {
       await routeToPage(context, const InteractiveDeviceOnboardingWrapper());
       if (!mounted) return;
     }
     _show(kFoundOmiPage);
   }
 
-  /// Sign-in usually brings a name; the name step only runs when it did not.
-  int get _afterLanguage => SharedPreferencesUtil().givenName.trim().isEmpty ? kNamePage : kNamePage + 1;
-
   Future<void> _finish() async {
     if (_finishing) return;
     _finishing = true;
+    final uid = SharedPreferencesUtil().uid;
     final usage = context.read<UsageProvider>();
     if (usage.subscription?.subscription.plan.isPaid != true) {
       SharedPreferencesUtil().homeTrialSheetPending = true;
     }
-    // The first conversation should be on Home when it opens; a slow or failed seed never holds
-    // onboarding.
-    await seedOnboardingConversation().timeout(const Duration(seconds: 4), onTimeout: () => false);
+    // The reader's own first conversation is already on its way to Home. Only when they skipped it
+    // does Home get the sample one; a slow or failed seed never holds onboarding.
+    if (!SharedPreferencesUtil().getBool(firstMemoryKey(uid))) {
+      await seedOnboardingConversation().timeout(const Duration(seconds: 4), onTimeout: () => false);
+    }
     if (!mounted) return;
     final saved = await widget.onComplete(paywallShown: false);
-    if (saved) SharedPreferencesUtil().remove(resumeKey(SharedPreferencesUtil().uid));
+    if (saved) {
+      SharedPreferencesUtil().remove(resumeKey(uid));
+      SharedPreferencesUtil().remove(firstMemoryKey(uid));
+    }
     _finishing = false;
   }
 
   String _background(int index) {
     switch (index) {
-      case kPermissionsPage:
+      case kNotificationsPage:
+      case kLocationPage:
+      case kBackgroundPage:
         return Assets.images.onboardingBg3.path;
       case kPrimaryLanguagePage:
         return Assets.images.onboardingBg4.path;
@@ -117,29 +194,49 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
 
   Widget _page(int index) {
     switch (index) {
-      case kPermissionsPage:
-        return PermissionsWidget(goNext: () => _step('Permissions', kPairingPage));
+      case kNotificationsPage:
+        return PermissionPrimingStep(
+          permission: OnboardingPermission.notifications,
+          goNext: () => _step('Notifications', kLocationPage),
+        );
+      case kLocationPage:
+        return PermissionPrimingStep(
+          permission: OnboardingPermission.location,
+          goNext: () => _step('Location', _afterLocation),
+        );
+      case kBackgroundPage:
+        return PermissionPrimingStep(
+          permission: OnboardingPermission.background,
+          goNext: () => _step('Background', kPrimaryLanguagePage),
+        );
+      case kPrimaryLanguagePage:
+        return PrimaryLanguageWidget(goNext: () => _step('Primary Language', kPairingPage));
       case kPairingPage:
         return PocketPairingStep(onDone: _leavePairing);
+      case kFirstMemoryPage:
+        return FirstMemoryStep(deviceConnected: _deviceConnected, onDone: _leaveFirstMemory);
       case kFoundOmiPage:
-        return FoundOmiWidget(goNext: () => _step('Found Omi', kPrimaryLanguagePage));
-      case kPrimaryLanguagePage:
-        return PrimaryLanguageWidget(goNext: () => _step('Primary Language', _afterLanguage));
+        return FoundOmiWidget(goNext: () => _step('Found Omi', _kDone));
       default:
-        return NameWidget(goNext: () => _step('Name', kNamePage + 1));
+        return NameWidget(goNext: () => _step('Name', kNotificationsPage));
     }
   }
 
   /// System back and the iOS swipe step back one page and never leave the flow. Pairing owns its
-  /// own back (the same guarded skip as its visible button); permissions has nowhere to go.
+  /// own back (to its wake screen, then the same guarded skip as its visible button); the first
+  /// permission has nowhere to go, and the first-memory step goes back to pairing.
   void _systemBack() {
     switch (_index) {
-      case kFoundOmiPage:
-        _show(kPairingPage);
+      case kLocationPage:
+        _show(kNotificationsPage);
+      case kBackgroundPage:
+        _show(kLocationPage);
       case kPrimaryLanguagePage:
-        _show(kFoundOmiPage);
-      case kNamePage:
-        _show(kPrimaryLanguagePage);
+        _show(_afterLocation == kBackgroundPage ? kBackgroundPage : kLocationPage);
+      case kFirstMemoryPage:
+        _show(kPairingPage);
+      case kFoundOmiPage:
+        _show(kFirstMemoryPage);
       default:
         break;
     }

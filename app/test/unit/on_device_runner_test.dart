@@ -10,7 +10,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
+import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_segment_snapshot.dart';
 import 'package:omi/services/on_device/on_device_projection.dart';
@@ -18,6 +20,7 @@ import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
+import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -33,6 +36,18 @@ class _Listener implements IWalSyncListener {
   void onWalUpdated() {}
   @override
   void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
+}
+
+/// Reports charging; runs [onRead] first, so a test can act between the runner's model check and
+/// the group's model open (the controller reads power in between).
+class _PowerHook implements PhonePowerSource {
+  _PowerHook(this.onRead);
+  final void Function() onRead;
+  @override
+  Future<PhonePowerState> read() async {
+    onRead();
+    return const PhonePowerState(isCharging: true, batteryPercent: 90);
+  }
 }
 
 void main() {
@@ -549,5 +564,103 @@ void main() {
     expect(indexed.filePath, basename);
     expect(indexed.holdForUser, isTrue);
     expect(indexed.onDeviceConversation, isNull);
+  });
+  group('Android model follows the transcription language', () {
+    AsrModelSpec spec(AsrModelId id) => AsrModelSpec(
+          id: id,
+          engine: 'test_${id.name}',
+          displayName: id.name,
+          repo: 'repo-${id.name}',
+          revision: '1111111111111111111111111111111111111111',
+          files: const [AsrModelFile('tokens.txt', 8, '00')],
+          languages: const {},
+          needsLargeRam: false,
+        );
+
+    Future<({SherpaOnDeviceModel model, Directory root})> parakeetInstalled() async {
+      final root = Directory('${directory.path}/models');
+      final dir = Directory('${root.path}/parakeetV3')..createSync(recursive: true);
+      File('${dir.path}/tokens.txt').writeAsBytesSync(List.filled(8, 65));
+      File('${dir.path}/$installedMarker').writeAsStringSync('1111111111111111111111111111111111111111');
+      final model = SherpaOnDeviceModel(
+        readDevice: () async => const AsrDevice(arm64: true, ramMiB: 8000),
+        readSettings: () => const OnDeviceSettings(),
+        root: () async => root,
+        choose: ({required language, required picked, required device}) => AsrChoice(
+            spec(language == 'ja' ? AsrModelId.senseVoice : AsrModelId.parakeetV3), AsrChoiceReason.auto,
+            language: language),
+      );
+      return (model: model, root: root);
+    }
+
+    Future<Wal> pendingWal() async {
+      await recording(frames: 100);
+      return Wal(
+          timerStart: 1700000000,
+          codec: BleAudioCodec.pcm16,
+          seconds: 1,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          filePath: 'synthetic.bin',
+          onDeviceOnly: true);
+    }
+
+    test('a switch to a language whose model is missing keeps the audio and offers the download', () async {
+      SharedPreferencesUtil().userPrimaryLanguage = 'en';
+      final (:model, :root) = await parakeetInstalled();
+      await model.refresh();
+      expect(model.status.isInstalled, isTrue);
+      final wal = await pendingWal();
+      var persists = 0;
+      final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async => persists++);
+      sync.testWals = [wal];
+      final controller = OnDeviceTranscriptionController(model: model, power: FakePhonePowerSource());
+      controller.debugActivate(settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true));
+      final rows = <ServerConversation>[];
+      final runner = OnDeviceRunner(sync: sync, controller: controller, publish: rows.add);
+      addTearDown(runner.dispose);
+      addTearDown(controller.dispose);
+
+      SharedPreferencesUtil().userPrimaryLanguage = 'ja';
+      await runner.run(transcribeNow: true);
+      expect(model.engine, 'test_senseVoice');
+      expect(model.status.phase, OnDeviceModelPhase.notDownloaded);
+      expect(runner.lastError, isNull);
+      expect(persists, 0);
+      expect(rows, isEmpty);
+      expect(wal.onDeviceConversation, isNull);
+      expect(File('${directory.path}/synthetic.bin').existsSync(), isTrue);
+      expect(Directory('${root.path}/parakeetV3').existsSync(), isTrue);
+
+      // Back to English: the installed model counts again on the next run's check.
+      SharedPreferencesUtil().userPrimaryLanguage = 'en';
+      await model.refresh();
+      expect(model.status.isInstalled, isTrue);
+    });
+
+    test('a switch between the model check and the group skips the group without an error', () async {
+      SharedPreferencesUtil().userPrimaryLanguage = 'en';
+      final (:model, root: _) = await parakeetInstalled();
+      await model.refresh();
+      final wal = await pendingWal();
+      final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {});
+      sync.testWals = [wal];
+      // The controller reads power after the runner's model check, just before the groups run.
+      final controller = OnDeviceTranscriptionController(
+          model: model, power: _PowerHook(() => SharedPreferencesUtil().userPrimaryLanguage = 'ja'));
+      controller.debugActivate(settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true));
+      final rows = <ServerConversation>[];
+      final runner = OnDeviceRunner(sync: sync, controller: controller, publish: rows.add);
+      addTearDown(runner.dispose);
+      addTearDown(controller.dispose);
+
+      await runner.run(transcribeNow: true);
+      expect(runner.lastError, isNull);
+      expect(controller.isTranscribing, isFalse);
+      expect(model.status.phase, OnDeviceModelPhase.notDownloaded);
+      expect(rows, isEmpty);
+      expect(wal.onDeviceConversation, isNull);
+      expect(sync.testWals.single.status, WalStatus.miss);
+    });
   });
 }

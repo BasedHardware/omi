@@ -6,11 +6,13 @@
 // cooldown and UI intents must all reach the same request owner or concurrent
 // passes double-upload (app/lib/services/capture/OWNERSHIP.md,
 // app/lib/services/wals/CUSTODY.md).
+import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'dart:async';
 import 'package:omi/services/wals/wal_derived_views.dart';
 
 import 'package:omi/services/wals/periodic_recording_sync.dart';
+import 'package:omi/services/wals/ring_storage_sync.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -19,6 +21,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/connectivity_service.dart';
+import 'package:omi/services/experiments/pendant_ring_drain_gate.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
@@ -34,6 +37,8 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/utils/audio_player_utils.dart';
 import 'package:omi/utils/conversation_sync_utils.dart';
 import 'package:omi/utils/sync/offline_processing_display.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/utils/waveform_utils.dart';
 
 enum WalStatusFilter { pending, synced, corrupted }
@@ -161,8 +166,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   int get pendingStatusCount => derivedWals.legacyPendingCount;
   int get syncedStatusCount => derivedWals.statusCounts[WalStatus.synced] ?? 0;
   int get corruptedStatusCount => derivedWals.corruptedCount;
-  int get clearableWalsCount =>
-      syncedStatusCount + derivedWals.deletableCount + corruptedStatusCount + terminallyFailedWalsCount;
 
   bool get isRateLimited => SyncRateLimiter.instance.isLimited;
   DateTime? get rateLimitedUntil => SyncRateLimiter.instance.until;
@@ -343,8 +346,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   // Computed properties for backward compatibility
   List<Wal> get missingWals => derivedWals.missing;
-  int get missingWalsInSeconds =>
-      missingWals.isEmpty ? 0 : missingWals.map((val) => val.seconds).reduce((a, b) => a + b);
+
+  /// Offline Sync chip seconds; copies of saved conversations ([walIsConversationCopy]) are being checked.
+  int get missingWalsInSeconds => missingWals.fold(0, (sum, w) => walIsConversationCopy(w) ? sum : sum + w.seconds);
 
   /// Missing WALs that are still on device storage (SD card or Limitless flash page)
   /// These are files that need to be downloaded from the hardware device
@@ -423,6 +427,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _audioPlayerUtils.addListener(_onAudioPlayerStateChanged);
     _rateLimitWasActive = SyncRateLimiter.instance.isLimited;
     SyncRateLimiter.instance.addListener(_onRateLimiterChanged);
+    UploadHealth.instance.addListener(_onUploadHealthChanged);
     initialized = _initializeProvider();
   }
 
@@ -437,7 +442,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _walUpdateRefresh = null;
     _sessionGeneration++;
     _admittedWorkGeneration = -1;
+    if (_startBackgroundSync) RecordingTransferCoordinator.instance.cancelManualRingSync();
     _walService.getSyncs().clearUserData();
+    final syncs = _deviceSyncs;
+    if (_startBackgroundSync && syncs != null) {
+      // A holdout decision belongs to the launch's signed-in account.
+      _configureRingDrain(syncs, independentDrainAllowed: true);
+    }
     // The capture monitor singleton outlives the provider: without this, the
     // previous account's unseen flag and storage/upload counts light the bell
     // for the next login.
@@ -457,11 +468,33 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     notifyListeners();
   }
 
+  WalSyncs? get _deviceSyncs {
+    final syncs = _walService.getSyncs();
+    return syncs is WalSyncs ? syncs : null;
+  }
+
+  void _cancelUploadPass() {
+    final syncs = _deviceSyncs;
+    if (syncs != null) {
+      syncs.cancelUploadPass();
+    } else {
+      _walService.getSyncs().cancelSync();
+    }
+  }
+
   Future<void> _initializeProvider() async {
     final generation = _sessionGeneration;
     try {
       await _refreshWals(generation);
       if (!_isCurrent(generation)) return;
+      final syncs = _deviceSyncs;
+      if (_startBackgroundSync && syncs != null) {
+        // Pin the lane before either reader starts. A launch never mixes cohorts
+        // or changes custody ownership while a read is settling.
+        final allowIndependentDrain = await PendantRingDrainGate.independentDrainAllowed();
+        if (!_isCurrent(generation)) return;
+        _configureRingDrain(syncs, independentDrainAllowed: allowIndependentDrain);
+      }
       await _uploadGate.reconcileFairUseStatus();
       if (!_isCurrent(generation)) return;
       if (_startBackgroundSync) {
@@ -471,6 +504,35 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       Logger.error('SyncProvider: initialization failed: $error\n$stackTrace');
     }
   }
+
+  void _configureRingDrain(WalSyncs syncs, {required bool independentDrainAllowed}) {
+    final coordinator = RecordingTransferCoordinator.instance;
+    coordinator
+      ..onRingWake = independentDrainAllowed ? syncs.wakeRingDrain : null
+      ..onManualRingWake = independentDrainAllowed ? syncs.wakeManualRingDrain : null;
+    syncs.configureRingDrain(
+      // On-device STT drains too: its chunks are stamped phone-only at persist time and go to
+      // the on-device runner, never to upload (autoUploadEnabled below stays off for custom STT).
+      () =>
+          !_isDisposed &&
+          SharedPreferencesUtil().autoSyncOfflineRecordings &&
+          (!SharedPreferencesUtil().useCustomStt || SharedPreferencesUtil().onDeviceSttSelected),
+      independentDrainAllowed: independentDrainAllowed,
+      onDurableChunk: coordinator.wakeForRingChunk,
+    );
+  }
+
+  void _onUploadHealthChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  /// Uploads keep failing with a server or account error ([UploadHealth]); display only.
+  bool get uploadsFailing => UploadHealth.instance.failing();
+
+  /// Audio is moving from the pendant to this phone right now: the only time the app says
+  /// "Catching up" (ruling David 2026-11-29).
+  bool get isPendantTransferActive =>
+      _syncState.phase == SyncPhase.downloadingFromDevice || isRingDownloading || isSdCardSyncing || isFlashPageSyncing;
 
   void _onRateLimiterChanged() {
     if (_isDisposed) return;
@@ -506,8 +568,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         connectivityChanges: ConnectivityService().onConnectionChange,
         initiallyConnected: ConnectivityService().isConnected,
         onTransferAdmitted: () => _admittedWorkGeneration = _isDisposed ? -1 : _sessionGeneration,
-        onTransferStarted: _keepAlive.acquire,
-        onTransferFinished: _keepAlive.release,
+        acquireTransferLease: _keepAlive.acquireScoped,
         onConnectivityRestored: () async {
           if (_isCurrent(_admittedWorkGeneration)) await phone.resetExhaustedAutoRetries();
         },
@@ -522,7 +583,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       _periodicSync?.dispose();
       _periodicSync = PeriodicRecordingSync(
         coordinator: RecordingTransferCoordinator.instance,
-        cancel: () => _walService.getSyncs().cancelSync(),
+        cancel: _cancelUploadPass,
       );
       unawaited(_periodicSync!.start());
       unawaited(_startRecovery());
@@ -535,7 +596,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// it so the next pass does not contend with it.
   void _onTransferPassTimedOut(WakeTrigger trigger, Duration limit) {
     if (!_isCurrent(_admittedWorkGeneration)) return;
-    _walService.getSyncs().cancelSync();
+    _cancelUploadPass();
+    if (_syncState.isProcessing) _updateSyncState(_syncState.toIdle(), _admittedWorkGeneration);
     unawaited(DebugLogManager.logWarning('transfer_pass_stuck', {'trigger': trigger.name, 'limit_s': limit.inSeconds}));
     const TypedEvents().emit(CaptureRecoveryObserved(
       kind: CaptureRecoveryObservedKind.transferPassTimedOut,
@@ -595,7 +657,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   Future<void> _discoverPendingWals() async {
     final generation = _admittedWorkGeneration;
     if (!_isCurrent(generation)) return;
-    await _walService.getSyncs().refreshWalsFromDevice();
+    // The clear lists the pendant itself after the stop; a pass's discovery
+    // would send STOP/INFO on the same characteristic mid-clear.
+    if (_deviceSyncs?.transfersHeldForClear == true) return;
+    final syncs = _walService.getSyncs();
+    if (_deviceSyncs?.usesIndependentRingDrain != true) await syncs.refreshWalsFromDevice();
   }
 
   Future<RecordingTransferDrainResult> _drainEligibleWals() async {
@@ -618,7 +684,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     if (!_isCurrent(generation) || _syncState.isProcessing) {
       return const RecordingTransferDrainResult.contended();
     }
-    if (_walService.getSyncs().isStorageSyncing || _walService.getSyncs().isSdCardSyncing) {
+    final syncs = _walService.getSyncs();
+    final deviceSyncs = _deviceSyncs;
+    // A Manage Storage clear owns the stores. Skipped, not contended: the clear
+    // wakes the coordinator itself on release, so no cooldown retry is needed.
+    if (deviceSyncs?.transfersHeldForClear == true) return const RecordingTransferDrainResult.skipped();
+    final storageSyncing = deviceSyncs?.isLegacyStorageSyncing ?? (syncs.isStorageSyncing == true);
+    if (storageSyncing || syncs.isSdCardSyncing) {
       return const RecordingTransferDrainResult.contended();
     }
 
@@ -626,7 +698,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     final eligibleWals = [
       ...missingWals,
       ..._allWals.where((wal) => wal.status == WalStatus.uploadRejected && isAutoUploadEligible(wal)),
-    ].where((wal) => !wal.holdForUser && (!liveCaptureOnly || isLiveCaptureWal(wal, nowSeconds))).toList();
+    ]
+        .where((wal) =>
+            !wal.holdForUser &&
+            !(deviceSyncs?.usesIndependentRingDrain == true && wal.storage == WalStorage.sdcard && wal.fileNum == -1) &&
+            (!liveCaptureOnly || isLiveCaptureWal(wal, nowSeconds)))
+        .toList();
     final hadEligibleWals = eligibleWals.isNotEmpty;
     if (!hadEligibleWals) return const RecordingTransferDrainResult.skipped();
 
@@ -634,8 +711,10 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     // lifted; without it a stale local deadline outlives the restriction.
     // Deliberately does not gate the drain: pulling audio off the device
     // consumes no upload quota, and the upload phases carry their own guard.
+    final cancellation = deviceSyncs?.uploadCancellation;
+    bool cancelled() => cancellation != deviceSyncs?.uploadCancellation;
     await _uploadGate.prepareToUpload();
-    if (!_isCurrent(generation)) return const RecordingTransferDrainResult.contended();
+    if (!_isCurrent(generation) || cancelled()) return const RecordingTransferDrainResult.contended();
 
     _admittedWorkGeneration = generation;
     _updateSyncState(_syncState.toIdle(), generation);
@@ -647,14 +726,17 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
           : _walService.getSyncs().syncAll(progress: this),
       context: liveCaptureOnly ? 'background live-capture transfer' : 'coordinated recording transfer',
       rethrowOnError: true,
+      cancelled: cancelled,
       generation: generation,
     );
     await _refreshWals(generation);
     if (!_isCurrent(generation)) return const RecordingTransferDrainResult.contended();
+    final heldOnly = result?.localUploadHeldOnly ?? false;
     return RecordingTransferDrainResult(
-      attempted: true,
+      attempted: !heldOnly,
       failed: (result?.localUploadFailures ?? 0) > 0,
       needsReconciliation: uploadedWals.isNotEmpty,
+      heldOnly: heldOnly,
     );
   }
 
@@ -667,6 +749,19 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _syncState = newState;
     notifyListeners();
   }
+
+  ({int seconds, int bytes})? get freshRingBacklog => _deviceSyncs?.ring.freshBacklog;
+  int get readyRingSeconds {
+    final seconds = freshRingBacklog?.seconds ?? 0;
+    return seconds >= RingStorageSyncImpl.minimumDownloadSeconds ? seconds : 0;
+  }
+
+  bool get isRingDownloading {
+    final syncs = _deviceSyncs;
+    return syncs != null && syncs.usesIndependentRingDrain && syncs.ring.isSyncing;
+  }
+
+  double? get ringDownloadSpeedKBps => _deviceSyncs?.ring.currentSpeedKBps;
 
   Future<void> refreshWals() => _refreshWals(_sessionGeneration);
 
@@ -697,6 +792,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       final wals = await _walService.getSyncs().getAllWals();
       if (!_isCurrent(generation)) return;
       _allWals = wals;
+      if (_isLegacySdReadError && _deviceSyncs?.hasLegacySdReadRejection == false) _syncState = _syncState.toIdle();
       Logger.debug('SyncProvider: Loaded ${_allWals.length} WALs (${missingWals.length} missing)');
       // Upload-stall attention counts recordings, not WAL fragments: capture
       // writes ~1-minute fragments and other UI paths collapse them with
@@ -804,39 +900,193 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     }
   }
 
-  Future<void> deleteAllSyncedWals() async {
+  /// Hours of audio per Manage Storage row, from the rows [clearStorage] targets.
+  StorageAmounts get storageAmounts => StorageAmounts.of(_allWals, freshDeviceSeconds: readyRingSeconds);
+
+  bool _clearRunning = false;
+
+  /// One Manage Storage clear, start to finish, with a verified result.
+  ///
+  /// Removing audio that has not been uploaded stops every transfer first and
+  /// keeps new ones from starting until it is done: a pendant read refuses a
+  /// ring clear, and an upload may hold a phone file open. The user has no
+  /// reliable way to stop a background drain themselves, so the clear owns it.
+  /// [StorageClearScope.uploaded] only removes phone copies of audio already
+  /// turned into conversations and never stops a transfer.
+  ///
+  /// The result is read back from the stores after the clear (and from the
+  /// pendant when it was a target), never assumed.
+  Future<StorageClearOutcome> clearStorage(
+    StorageClearScope scope, {
+    String? firmwareVersion,
+    void Function(StorageClearProgress progress)? onProgress,
+    Duration settleTimeout = const Duration(seconds: 20),
+  }) async {
     final generation = _sessionGeneration;
+    final started = DateTime.now();
+    if (_clearRunning) {
+      return verifyStorageClear(targets: const [], current: const [], elapsed: Duration.zero, failed: true);
+    }
+    _clearRunning = true;
+    final syncs = _deviceSyncs;
+    final holdTransfers = scope != StorageClearScope.uploaded;
+    void Function()? releaseHold;
+    var failed = false;
+    var targets = <Wal>[];
     try {
-      await _walService.getSyncs().deleteAllSyncedWals();
+      if (holdTransfers) {
+        onProgress?.call(const StorageClearProgress(StorageClearPhase.stopping));
+        if (syncs != null) {
+          // The hold cancels the ring drain and the upload pass. Unlike the
+          // user's Cancel, this neither releases keep-alive leases nor wakes
+          // the coordinator: a wake now would only restart what is stopping.
+          releaseHold = syncs.holdTransfersForClear();
+          if (_startBackgroundSync) RecordingTransferCoordinator.instance.cancelManualRingSync();
+          _endPhaseWork();
+          // isSyncing is left alone: it is each store's reservation on a row
+          // being uploaded, and settling waits for those to clear themselves.
+          for (final wal in _allWals) {
+            wal.syncStartedAt = null;
+            wal.syncEtaSeconds = null;
+          }
+          _updateSyncState(_syncState.toIdle(), generation);
+          final settled = await syncs.settleTransfersForClear(
+            timeout: settleTimeout,
+            uploadPass: _startBackgroundSync ? RecordingTransferCoordinator.instance.activePass : null,
+          );
+          if (!settled) {
+            // Deleting around a read that is still flushing could remove audio
+            // whose only copy is in flight. Report it; the user can retry.
+            DebugLogManager.logWarning('Storage clear: a transfer did not stop in time', {'scope': scope.name});
+            if (!_isCurrent(generation)) return _abandonedClear(started);
+            await _refreshWals(generation);
+            final pending = storageClearTargets(_allWals, scope);
+            return verifyStorageClear(
+                targets: pending, current: _allWals, elapsed: DateTime.now().difference(started), failed: true);
+          }
+        }
+        if (!_isCurrent(generation)) return _abandonedClear(started);
+        // A cancelled read leaves its partial audio on the phone; list the
+        // pendant again so the clear sees what is really there now.
+        await discoverDeviceWals(firmwareVersion: firmwareVersion);
+      } else {
+        await _refreshWals(generation);
+      }
+      if (!_isCurrent(generation)) return _abandonedClear(started);
+      targets = storageClearTargets(_allWals, scope);
+      final total = targets.length;
+      onProgress?.call(StorageClearProgress(StorageClearPhase.deleting, total: total));
+      var base = 0;
+      WalDeleteProgress progressFrom(int offset) => (done, _) {
+            final reported = offset + done;
+            onProgress?.call(StorageClearProgress(StorageClearPhase.deleting,
+                done: reported > total ? total : reported, total: total));
+          };
+      Future<void> step(Future<void> Function(WalDeleteProgress? progress) delete, int count) async {
+        if (!_isCurrent(generation)) return;
+        try {
+          await delete(progressFrom(base));
+        } catch (error) {
+          failed = true;
+          Logger.debug('Storage clear (${scope.name}) failed: ${error.runtimeType}');
+        }
+        base += count;
+      }
+
+      final dynamic stores = _walService.getSyncs();
+      final uploadedCount = targets.where((w) => storageClearScopeOf(w) == StorageClearScope.uploaded).length;
+      final pendingCount = targets.where((w) => storageClearScopeOf(w)?.isNotUploaded ?? false).length;
+      Future<void> run(String kind, WalDeleteProgress? progress) {
+        if (syncs != null) {
+          return switch (kind) {
+            // Free up space removes phone copies only. The store-wide synced
+            // delete also reaches device stores, which this scope never touches.
+            'synced' => scope == StorageClearScope.uploaded
+                ? syncs.phone.deleteAllSyncedWals(onProgress: progress)
+                : syncs.deleteAllSyncedWals(onProgress: progress),
+            'pending' => syncs.deleteAllPendingWals(
+                onProgress: progress,
+                includeAccepted: false,
+                phone: scope != StorageClearScope.notUploadedOmi,
+                device: scope != StorageClearScope.notUploadedPhone,
+              ),
+            _ => syncs.deleteAllCorruptedWals(onProgress: progress),
+          };
+        }
+        return switch (kind) {
+          'synced' => stores.deleteAllSyncedWals() as Future<void>,
+          'pending' => stores.deleteAllPendingWals() as Future<void>,
+          _ => stores.deleteAllCorruptedWals() as Future<void>,
+        };
+      }
+
+      if (!scope.isNotUploaded) await step((p) => run('synced', p), uploadedCount);
+      if (scope != StorageClearScope.uploaded) await step((p) => run('pending', p), pendingCount);
+      if (scope == StorageClearScope.all) await step((p) => run('corrupted', p), total - base);
+
+      onProgress?.call(StorageClearProgress(StorageClearPhase.verifying, done: total, total: total));
+      if (!_isCurrent(generation)) return _abandonedClear(started);
+      if (targets.any(isDeviceStoredWal)) {
+        await discoverDeviceWals(firmwareVersion: firmwareVersion);
+      } else {
+        await _refreshWals(generation);
+      }
+      if (!_isCurrent(generation)) return _abandonedClear(started);
+      return verifyStorageClear(
+        targets: targets,
+        current: _allWals,
+        elapsed: DateTime.now().difference(started),
+        failed: failed,
+      );
+    } catch (error) {
+      Logger.debug('Storage clear (${scope.name}) failed: ${error.runtimeType}');
+      if (_isCurrent(generation)) await _refreshWals(generation);
+      return verifyStorageClear(
+        targets: targets,
+        current: _isCurrent(generation) ? _allWals : targets,
+        elapsed: DateTime.now().difference(started),
+        failed: true,
+      );
     } finally {
-      await _refreshWals(generation);
+      _clearRunning = false;
+      releaseHold?.call();
+      if (holdTransfers && _isCurrent(generation)) {
+        // Resume exactly what the user's settings allow; a non-BLE wake also
+        // lifts the pendant pause that the cancel set.
+        if (syncs != null) unawaited(syncs.wakeRingDrain());
+        if (_startBackgroundSync) unawaited(_wakeTransfer(WakeTrigger.cooldownElapsed));
+      }
     }
   }
 
-  Future<void> deleteAllPendingWals() async {
-    final generation = _sessionGeneration;
-    try {
-      await _walService.getSyncs().deleteAllPendingWals();
-    } finally {
-      await _refreshWals(generation);
-    }
+  StorageClearOutcome _abandonedClear(DateTime started) => verifyStorageClear(
+      targets: const [], current: const [], elapsed: DateTime.now().difference(started), failed: true);
+
+  /// A manual Sync the user confirmed (after every warning): drained pendant audio waiting for
+  /// on-device transcription, and audio this Sync drains, go to the cloud. A failed release
+  /// never blocks the Sync.
+  Future<void> syncWalsAfterConfirmation() async {
+    DrainedAudioCustody.confirmCloudSync();
+    // A failed release is logged, not shown: the Sync below still runs and reports its own errors.
+    await _walService
+        .getSyncs()
+        .phone
+        .releaseDrainedDeviceAudioForUpload()
+        .then<void>((_) {}, onError: (Object e) => Logger.debug('SyncProvider: drained audio release failed: $e'));
+    await syncWals();
   }
 
-  /// Clears every local recording category. Unlike the retryable Pending
-  /// action, this deliberately includes terminally corrupted phone WALs.
-  Future<void> deleteAllClearableWals() async {
-    final generation = _sessionGeneration;
-    final syncs = _walService.getSyncs();
-    try {
-      await syncs.deleteAllSyncedWals();
-      await syncs.deleteAllPendingWals();
-      await syncs.deleteAllCorruptedWals();
-    } finally {
-      await _refreshWals(generation);
-    }
+  /// "Use this month's minutes" (phone-first free tier, SCA-6157 C): recordings the server kept on
+  /// this phone go back to the ordinary cloud upload path and a sync starts. Returns how many moved.
+  Future<int> uploadPhoneKeptAudio() async {
+    final released = await _walService.getSyncs().phone.releaseKeptAudioForUpload();
+    if (released > 0) await syncWals();
+    return released;
   }
 
   Future<void> syncWals({WakeTrigger trigger = WakeTrigger.userRetry}) async {
+    if (_deviceSyncs?.transfersHeldForClear == true) return;
+    if (trigger == WakeTrigger.userRetry) _deviceSyncs?.prepareLegacySdRetry();
     final generation = _sessionGeneration;
     if (_startBackgroundSync) {
       await _wakeTransfer(trigger);
@@ -861,6 +1111,18 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   }
 
   Future<void> syncWal(Wal wal) async {
+    if (_deviceSyncs?.transfersHeldForClear == true) return;
+    if (_deviceSyncs?.usesIndependentRingDrain == true && wal.storage == WalStorage.sdcard && wal.fileNum == -1) {
+      final generation = _sessionGeneration;
+      try {
+        await transferWalToPhone(wal);
+      } catch (error) {
+        if (_isCurrent(generation) && !_syncState.isProcessing) {
+          _updateSyncState(_syncState.toError(message: _formatSyncError(error, wal), failedWal: wal), generation);
+        }
+      }
+      return;
+    }
     if (wal.status == WalStatus.uploadRejected) return;
     final generation = _sessionGeneration;
     wal.prepareManualRetry();
@@ -870,7 +1132,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       // Coalescing this tap into the running drain must not silently drop it:
       // the drain skips recordings whose auto-upload budget is spent, so grant
       // the same fresh budget the direct path gives.
-      await _wakeTransfer(WakeTrigger.userRetry);
+      await syncWals();
       return;
     }
     await _uploadGate.prepareToUpload();
@@ -901,7 +1163,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   bool _isTransferSeamBusy() {
     if (_syncState.isProcessing) return true;
     final syncs = _walService.getSyncs();
-    return syncs.isStorageSyncing == true || syncs.isSdCardSyncing == true;
+    return (_deviceSyncs?.isLegacyStorageSyncing ?? (syncs.isStorageSyncing == true)) || syncs.isSdCardSyncing == true;
   }
 
   Future<SyncLocalFilesResponse?> _performSync({
@@ -911,11 +1173,16 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     Wal? failedWal,
     bool rethrowOnError = false,
     bool checkFlashStall = false,
+    bool Function()? cancelled,
   }) async {
     if (!_isCurrent(generation)) return null;
     _admittedWorkGeneration = generation;
     _uploadedWalIdsAtSyncStart = uploadedWals.map((w) => w.id).toSet();
-    await _keepAlive.acquire();
+    final release = await _keepAlive.acquireScoped();
+    if (!_isCurrent(generation) || cancelled?.call() == true) {
+      await release();
+      return null;
+    }
     final work = _syncWorkToken = lagWork.begin(LagWork.sync);
     try {
       _updateSyncState(_syncState.toSyncing(), generation);
@@ -968,6 +1235,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         // recording via the hardware button is what unfreezes the firmware.
         DebugLogManager.logWarning('SyncProvider: $context stalled — pendant storage is full');
         _updateSyncState(_syncState.toError(message: _pendantFullMessage()), generation);
+      } else if (result?.localUploadHeldOnly == true) {
+        _updateSyncState(_syncState.toIdle(), generation);
       } else if ((result?.localUploadFailures ?? 0) == 0) {
         DebugLogManager.logInfo('SyncProvider: $context completed with no new conversations');
         _updateSyncState(_syncState.toCompleted(conversations: []), generation);
@@ -1001,7 +1270,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
       return result;
     } catch (e) {
-      if (!_isCurrent(generation)) {
+      if (!_isCurrent(generation) || cancelled?.call() == true) {
         if (rethrowOnError) rethrow;
         return null;
       }
@@ -1028,7 +1297,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       lagWork.end(work);
       if (_syncWorkToken == work) _syncWorkToken = 0;
       if (_phaseWorkGeneration == generation) _endPhaseWork();
-      await _keepAlive.release();
+      await release();
       // Use the admitted token, never a fresh `_sessionGeneration` read: a
       // finally refresh that recaptured would load this session's WAL list
       // into the account that replaced it, and `_recordNewlyAcceptedUploads`
@@ -1094,8 +1363,10 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     return baseMessage;
   }
 
+  bool get _isLegacySdReadError =>
+      _syncState.errorMessage?.contains(SDCardWalSyncImpl.readRejectionMessagePrefix) ?? false;
+
   Future<void> retrySync() async {
-    final generation = _sessionGeneration;
     final failedWal = _syncState.failedWal;
     // A deterministic too_large refusal is the one failed upload a retry can
     // never fix — the same bytes are the same size — so the error card's
@@ -1111,11 +1382,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       await retryNeedsAttentionWals();
       return;
     }
-    if (_startBackgroundSync) {
-      await _wakeTransfer(WakeTrigger.userRetry);
-      return;
-    }
-    await _syncWalsDirect(generation);
+    await syncWals();
   }
 
   void clearSyncResult() {
@@ -1351,6 +1618,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _endPhaseWork();
     final generation = _sessionGeneration;
     DebugLogManager.logWarning('SyncProvider: user cancelled sync');
+    if (_startBackgroundSync) RecordingTransferCoordinator.instance.cancelManualRingSync();
     // Grab accumulated results before cancelling
     final partialResults = _walService.getSyncs().accumulatedResponse;
     _walService.getSyncs().cancelSync();
@@ -1381,11 +1649,25 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     if (wal.storage != WalStorage.sdcard && wal.storage != WalStorage.flashPage) {
       throw Exception('This recording is already on phone');
     }
+    final syncs = _deviceSyncs;
+    if (syncs != null && syncs.usesIndependentRingDrain && wal.storage == WalStorage.sdcard && wal.fileNum == -1) {
+      final cancellation = syncs.ringCancellation;
+      final release = await _keepAlive.acquireScoped();
+      try {
+        if (!_isCurrent(generation) || cancellation != syncs.ringCancellation) {
+          throw StateError('Ring transfer cancelled');
+        }
+        await syncs.syncWal(wal: wal);
+      } finally {
+        await release();
+      }
+      return;
+    }
 
     _admittedWorkGeneration = generation;
     _updateSyncState(_syncState.toSyncing(), generation);
 
-    await _keepAlive.acquire();
+    final release = await _keepAlive.acquireScoped();
     try {
       await _walService.getSyncs().syncWal(wal: wal, progress: this);
       await _refreshWals(generation);
@@ -1395,7 +1677,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       _updateSyncState(_syncState.toIdle(), generation);
       rethrow;
     } finally {
-      await _keepAlive.release();
+      await release();
     }
   }
 
@@ -1437,14 +1719,40 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _progressNotifyTimer?.cancel();
     _progressNotifyTimer = null;
     _periodicSync?.dispose();
+    final syncs = _deviceSyncs;
+    if (_startBackgroundSync && syncs != null) {
+      syncs.disableRingDrain();
+      RecordingTransferCoordinator.instance
+        ..cancelManualRingSync()
+        ..onRingWake = null
+        ..onManualRingWake = null;
+    }
     _isDisposed = true;
     _sessionGeneration++;
     _admittedWorkGeneration = -1;
     unawaited(_keepAlive.releaseAll());
     _audioPlayerUtils.removeListener(_onAudioPlayerStateChanged);
     SyncRateLimiter.instance.removeListener(_onRateLimiterChanged);
+    UploadHealth.instance.removeListener(_onUploadHealthChanged);
     WaveformUtils.clearCache();
     _walService.unsubscribe(this);
     super.dispose();
+  }
+}
+
+/// The one status every sync surface reads; see [AudioPipelineStatus]. An extension so test and
+/// audit fakes only provide the three inputs it reads.
+extension SyncPipelineStatusView on SyncProvider {
+  /// [rows] lets a caller that already read `derivedWals.pendingWork` in the same pass reuse it.
+  AudioPipelineStatus pipelineStatus({required bool online, int? nowSeconds, List<Wal>? rows}) {
+    final transfer = isPendantTransferActive;
+    return AudioPipelineStatus.of(
+      rows ?? derivedWals.pendingWork,
+      transferActive: transfer,
+      uploadsFailing: uploadsFailing,
+      online: online,
+      ringSeconds: transfer ? readyRingSeconds : 0,
+      nowSeconds: nowSeconds,
+    );
   }
 }

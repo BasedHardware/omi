@@ -11,7 +11,7 @@ from __future__ import annotations
 from utils.observability.sync_phases import sync_phase
 from config.batch_pipeline import live_record_enabled_for, record_capture_eligible
 from config import server_batch
-from config.episodes import home_transcription_deadline_seconds
+from config.home import home_transcription_deadline_seconds
 from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
 
@@ -162,12 +162,17 @@ def create_in_progress_conversation(
     idempotent: bool = False,
     server_batch_requested: bool = False,
     server_batch_continuation: bool = False,
+    v3_continuation: bool = False,
 ) -> bool:
-    """Create the one durable in-progress resource for a recording generation."""
+    """Create the one durable in-progress resource for a recording generation.
+
+    ``v3_continuation``: the successor a v3 rotation opens for a live recording; v3 intake treats it
+    as the same capture (a held-out owner's capture in flight does not split into a legacy row).
+    """
     _require_status(conversation_data, ConversationStatus.in_progress)
     from utils.conversations.v3.triggers import mark_new
 
-    mark_new(uid, conversation_data)
+    mark_new(uid, conversation_data, continuation=v3_continuation)
     if server_batch_requested:
         # The decorated reservation resolves a missing/None privacy level first.
         _reserve_batch_live_capture(
@@ -345,6 +350,20 @@ def admit_processing(uid: str, conversation_id: str, *, extra_updates: dict[str,
         ConversationStatus.processing,
         expected=ConversationStatus.in_progress,
         extra_updates=updates,
+    )
+
+
+def reclaim_stale_processing(
+    uid: str, conversation_id: str, *, expected_fields: dict[str, Any], extra_updates: dict[str, Any]
+) -> bool:
+    """Take over a stale synchronous claim only if its observed lease still matches."""
+    return conversations_db.claim_conversation_status(
+        uid,
+        conversation_id,
+        ConversationStatus.processing,
+        ConversationStatus.processing,
+        extra_updates={**extra_updates, 'processing_admitted_at': datetime.now(timezone.utc)},
+        expected_fields=expected_fields,
     )
 
 
@@ -532,13 +551,17 @@ def _run_processing_lease_heartbeat(
 
 
 @contextmanager
-def processing_admission_guard(uid: str, conversation_id: str, *, rollback_on_failure: bool = True):
+def processing_admission_guard(
+    uid: str, conversation_id: str, *, rollback_on_failure: bool = True, log_errors: bool = True
+):
     """Guard an inline (in-request) processing run against stranding its admission.
 
     Wrap the synchronous ``process_conversation`` call with this; if it raises,
     the lifecycle owner rolls the admission back to ``in_progress`` and re-raises.
     A rollback error (e.g. the conversation was deleted mid-processing) is
     logged instead of replacing the original processing exception.
+    With rollback disabled, a producer that logs its own failure can also
+    disable this guard's error log.
 
     While the guarded block runs, a daemon heartbeat renews the server-owned
     admission lease (``processing_admitted_at``). A live — even slow — processor
@@ -600,7 +623,7 @@ def processing_admission_guard(uid: str, conversation_id: str, *, rollback_on_fa
                 conversation_id,
                 rolled_back,
             )
-        else:
+        elif log_errors:
             log_failure(
                 'synchronous conversation processing failed uid=%s conversation=%s (no rollback: producer owns recovery)',
                 uid,
@@ -1441,7 +1464,21 @@ def close_no_speech_capture(
 
 
 def commit_v3_projection(
-    uid, token, recordings, existing, rows, cache, *, clear_pending=True, remove=(), retire=None, key='builder'
+    uid,
+    token,
+    recordings,
+    existing,
+    rows,
+    cache,
+    *,
+    clear_pending=True,
+    remove=(),
+    removed_ids=None,
+    retire=None,
+    settle=None,
+    key='builder',
+    bounded_pending_limit=None,
+    unlocked_page=None,
 ):
     """The lifecycle owner delegates the atomic derived-row/claim transaction."""
     from database import conversations_v3
@@ -1455,6 +1492,10 @@ def commit_v3_projection(
         cache,
         clear_pending=clear_pending,
         remove=remove,
+        removed_ids=removed_ids,
         retire=retire,
         key=key,
+        **({'settle': settle} if settle else {}),
+        **({'bounded_pending_limit': bounded_pending_limit} if bounded_pending_limit is not None else {}),
+        **({'unlocked_page': unlocked_page} if unlocked_page is not None else {}),
     )

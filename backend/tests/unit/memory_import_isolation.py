@@ -174,7 +174,6 @@ CLIENT_BINDING_DATABASE_MODULES = (
     "database.users",
     "database.memories",
     "database.action_items",
-    "database.tasks",
 )
 
 
@@ -251,8 +250,6 @@ def install_ws_i_heavy_import_stubs() -> list[str]:
         "utils.llm.clients",
         "utils.llm.gateway_client",
         "utils.llm.chat",
-        "utils.retrieval.rag",
-        "utils.other.hume",
         "utils.other.storage",
         "utils.analytics",
         "utils.conversations.calendar_linking",
@@ -334,7 +331,6 @@ def install_ws_i_heavy_import_stubs() -> list[str]:
         "database.redis_db",
         "database.conversations",
         "database.notifications",
-        "database.tasks",
         "database.trends",
         "database.action_items",
         "database.folders",
@@ -388,8 +384,6 @@ WS_I_HEAVY_STUB_MODULE_NAMES = (
     "utils.llm.clients",
     "utils.llm.gateway_client",
     "utils.llm.chat",
-    "utils.retrieval.rag",
-    "utils.other.hume",
     "utils.other.storage",
     "utils.analytics",
     "utils.conversations.calendar_linking",
@@ -407,7 +401,6 @@ WS_I_HEAVY_STUB_MODULE_NAMES = (
     "database.redis_db",
     "database.conversations",
     "database.notifications",
-    "database.tasks",
     "database.trends",
     "database.action_items",
     "database.folders",

@@ -28,6 +28,7 @@ import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/storefront_region.dart';
 
 class ApiClient {
   static const Duration requestTimeoutRead = Duration(seconds: 30);
@@ -231,6 +232,7 @@ Future<Map<String, String>> buildHeaders({
     'X-Omi-Plan-Identity': '1',
     'X-App-Build': PlatformManager.instance.appBuild,
     appChannelHeader: currentAppChannel().wire,
+    if (storefrontRegion() case final region?) storefrontRegionHeader: region,
     ...fromHeaders,
   };
 
@@ -315,7 +317,6 @@ bool shouldAttachOmiCredentials(String url) {
 /// Central guard for callers that historically requested auth unconditionally.
 /// A custom backend remains credential-free, while explicit calls to an
 /// official Omi authority (such as the agent VM) retain authentication.
-@visibleForTesting
 bool shouldHonorRequestedOmiAuth({required bool requested, required bool customBackendActive, String? url}) {
   if (!requested) return false;
   if (!customBackendActive) return true;
@@ -892,12 +893,18 @@ Future<http.Response> makeMultipartApiCall({
   required String url,
   required List<File> files,
   Map<String, String> headers = const {},
+  Map<String, String> Function()? headersAtSend,
   Map<String, String> fields = const {},
   String fileFieldName = 'files',
   String method = 'POST',
   UploadProgressCallback? onUploadProgress,
   Map<String, File> namedFiles = const {},
 }) async {
+  Future<http.StreamedResponse> send(http.MultipartRequest request) {
+    if (headersAtSend != null) request.headers.addAll(headersAtSend());
+    return _sendMultipartWithProgress(request, onUploadProgress);
+  }
+
   try {
     final bool requireAuthCheck = _isRequiredAuthCheck(url);
     Map<String, String> builtHeaders = await buildHeaders(
@@ -917,7 +924,7 @@ Future<http.Response> makeMultipartApiCall({
       namedFiles: namedFiles,
     );
 
-    var streamedResponse = await _sendMultipartWithProgress(request, onUploadProgress);
+    var streamedResponse = await send(request);
     var response = await _readMultipartBody(streamedResponse);
 
     if (requireAuthCheck && response.statusCode == 401) {
@@ -936,7 +943,7 @@ Future<http.Response> makeMultipartApiCall({
             method: method,
             namedFiles: namedFiles,
           );
-          streamedResponse = await _sendMultipartWithProgress(request, onUploadProgress);
+          streamedResponse = await send(request);
           return _readMultipartBody(streamedResponse);
         },
       );

@@ -452,9 +452,6 @@ async def test_zero_preview_finalizer_registers_exact_language_bounds_before_com
         'complete_finalization_fanout',
         Mock(side_effect=AssertionError('split completion')),
     )
-    monkeypatch.setattr(
-        finalizer, '_episode_at_finalization_start', AsyncMock(side_effect=AssertionError('preview work'))
-    )
     result = await finalizer.finalize_persisted_conversation(
         'owner', 'conversation', finalization_job_id='job', dispatch_generation=1, lease_epoch=1, trigger=trigger
     )
@@ -627,8 +624,8 @@ async def test_photo_only_capture_keeps_ordinary_photo_finalization(monkeypatch)
     model = SimpleNamespace(status=ConversationStatus.processing, transcript_segments=[], photos=row['photos'])
     monkeypatch.setattr(finalizer, '_load_admitted_conversation', AsyncMock(return_value=(None, row, model)))
     ordinary = AsyncMock(side_effect=ValueError('ordinary photo pipeline'))
+    monkeypatch.setattr(finalizer, 'await_meeting_evidence', ordinary)
     cleanup = Mock()
-    monkeypatch.setattr(finalizer, '_episode_at_finalization_start', ordinary)
     monkeypatch.setattr(finalizer.lifecycle_service, 'delete_empty_recording_conversation', cleanup)
     with pytest.raises(ValueError, match='ordinary photo pipeline'):
         await finalizer.finalize_persisted_conversation(

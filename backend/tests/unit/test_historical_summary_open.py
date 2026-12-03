@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 import routers.conversations as conv_router
 from config import historical_tier
-from config.episodes import HOME_STEP_PROJECTION_ENV as home_step_env
+from config.home import HOME_STEP_PROJECTION_ENV as home_step_env
 from models.structured import Structured
 from utils import byok as byok_module
 from utils.conversations import historical_projection

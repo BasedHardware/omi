@@ -53,6 +53,8 @@ def _load(name, source, monkeypatch, namespace=None):
     source = source.replace('from utils.conversation_continuity import', 'from models.conversation_continuity import')
     module.sync_assignment_recovery_enabled = lambda: True
     module.capture_evidence_dark_write_enabled = lambda: True
+    # Historical snapshot only: the retired Episodes intake attach (SCA-5535) wrote no lineage state.
+    source = source.replace('            attach_episode=schedule_synced_intake_attach,\n', '')
     # Historical snapshot only: its retired timer is not a production seam.
     module.schedule_syncing_temporal_file_deletion = lambda _path: None
     exec(compile(source, name, 'exec', flags=0x1000000), module.__dict__)

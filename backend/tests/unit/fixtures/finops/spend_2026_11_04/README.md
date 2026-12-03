@@ -20,3 +20,8 @@ infra $3.41. Their sum is **$3549.2077**. The plan's $3543 headline used the
 screenshot's rounded/older OpenAI $290, not the ledger's $295.68. The parity
 checker uses the explicit component sum ($3549.21 +/- $2), with each component
 within $1. Modulate modelled must have zero rows, never a zero-dollar row.
+
+Basis 2026-11-28.1 (SCA-5490) adds `gcp_day_margin_class.json`: the Firestore read
+and write SKUs ($478.10) are usage-variable; the synthetic Compute Engine remainder
+is fixed. Stripe carries the charge-type split with a synthetic $200.00/day of
+subscription fees out of $281.84 (`split=invoice_charges`).

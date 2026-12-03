@@ -221,6 +221,37 @@ def test_firestore_probe_is_served_by_every_child_before_parent_merge():
         assert all(s.value >= 7 for s in observed)
 
 
+def test_enforced_write_audit_metrics_are_scraped_through_the_worker_pod():
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from database import batch_privacy_write_audit as audit
+
+    audit.AUDIT_BY_ROLE.labels('worker', 'disagree_beyond_window').inc()
+    audit.AUDIT.labels('lease', 'disagree_beyond_window').inc()
+    audit.INCOMPLETE.labels('lease', 'dropped').inc()
+    server = runtime.health_server(runtime.RuntimeState(), CollectorRegistry(), 0, '127.0.0.1')
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+            page = runtime.merge_metrics([(0, response.read())])
+    finally:
+        server.shutdown()
+        server.server_close()
+    samples = {
+        (sample.name, frozenset(sample.labels.items())): sample.value
+        for family in text_string_to_metric_families(page.decode())
+        for sample in family.samples
+    }
+    for name, labels in (
+        ('omi_batch_pipeline_privacy_tokenless_audit_total', {'role': 'worker', 'outcome': 'disagree_beyond_window'}),
+        (
+            'omi_batch_pipeline_privacy_tokenless_write_audit_total',
+            {'site': 'lease', 'outcome': 'disagree_beyond_window'},
+        ),
+        ('omi_batch_pipeline_privacy_tokenless_write_audit_incomplete_total', {'site': 'lease', 'outcome': 'dropped'}),
+    ):
+        assert samples[name, frozenset({**labels, 'worker_process': '0'}.items())] >= 1
+
+
 def test_packing_probe_origin_is_exposed_once_by_worker_and_default_registry():
     from prometheus_client import generate_latest
     from prometheus_client.parser import text_string_to_metric_families
@@ -411,10 +442,7 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
             assert captured['timings'] is model_worker.timings is captured['worker'].timings
             snapshot = captured['capacity']()
             assert snapshot.available_slots == 4 and snapshot.max_item_seconds == 3600
-            assert (
-                not snapshot.shared_with_live
-                and snapshot.limits(snapshot.observed_at, shared_live_enabled=False)[0] == 4
-            )
+            assert snapshot.limits(snapshot.observed_at)[0] == 4
             stop.set()
 
     monkeypatch.setattr(runtime, 'Pump', Pump)
@@ -461,12 +489,12 @@ def test_worker_pipeline_depth_ships_on_and_one_restores_serial_pump(monkeypatch
     assert worker_pipeline_depth() == expected
 
 
-def test_process_refuses_shared_live_before_model_startup(monkeypatch):
+def test_process_refuses_retired_shared_live_pool_kind_before_model_startup(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'shared_live')
     monkeypatch.delenv('BATCH_PIPELINE_UNIT_SECONDS', raising=False)
     monkeypatch.delenv('BATCH_PIPELINE_PADDED_SECONDS', raising=False)
     monkeypatch.setattr(runtime, 'load_worker', lambda *a: pytest.fail('shared-live loaded local GPU models'))
-    with pytest.raises(ValueError, match='dedicated'):
+    with pytest.raises(ValueError, match='unknown GPU pool kind'):
         asyncio.run(runtime.run_process(object(), object(), CollectorRegistry(), runtime.RuntimeState()))
 
 

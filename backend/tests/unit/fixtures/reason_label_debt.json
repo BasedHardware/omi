@@ -377,14 +377,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/episodes/metrics.py",
-      "function": "record_moment_update",
-      "label": "outcome",
-      "shape": "name",
-      "count": 2,
-      "why": "main episodes/memory-source/held-content observability via sync 15 (2026-10-21); owner lane 14 to bound"
-    },
-    {
       "path": "utils/external_list_reads.py",
       "function": "_Entry.event",
       "label": "outcome",
@@ -1527,6 +1519,14 @@
       "shape": "name",
       "count": 1,
       "why": "Flag vendor_recognizer_on_opened_app: the close reason is one of the module's own literal stop reasons (client, idle, replaced, provider and so on), never free text."
+    },
+    {
+      "path": "routers/listen/live_words.py",
+      "function": "LiveWordsSession._retire_provider",
+      "label": "outcome",
+      "shape": "name",
+      "count": 1,
+      "why": "Flag vendor_recognizer_on_opened_app: the reason a provider stream is given back is one of the module's own literal reasons, never free text."
     }
   ]
 }

@@ -14,9 +14,9 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud.firestore_v1 import Client, DocumentReference, DocumentSnapshot, Query
 
 from utils import encryption
-from utils.episodes import composer_default_context as context
-from utils.episodes import composer_default_context_io as sources
-from utils.episodes import composer_context_budget
+from utils.summary_context import composer_default_context as context
+from utils.summary_context import composer_default_context_io as sources
+from utils.summary_context import composer_context_budget
 from utils import executors
 
 UID = 'synthetic-owner'
@@ -487,7 +487,7 @@ def test_completed_section_survives_noncooperative_timeout_and_late_results(monk
 
 
 def test_memory_keeps_full_budget_and_defaults_use_only_remaining_time(store, monkeypatch):
-    from config.episodes import COMPOSER_CONTEXT_MAX_READS
+    from config.summary_context import COMPOSER_CONTEXT_MAX_READS
     from utils.other.list_budget import ListReadBudget
 
     client, rows, _ = store

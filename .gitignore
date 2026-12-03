@@ -264,6 +264,8 @@ builds-snapshot.md
 
 .hermes/
 backend/.venv
+# The batch-model runtime (prod-parity batch worker, OMI_LOCAL_STT=parakeet): ~2 GB, never committed.
+backend/.venv-eval
 backend/.harness/
 
 # Rust / Cargo

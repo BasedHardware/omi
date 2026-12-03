@@ -49,7 +49,7 @@ from database import short_term_memories as short_term_db
 from ._client import get_firestore_client
 from models.memories import confidence_fields_for_evidence, merge_evidence_sets
 from utils import encryption
-from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_get_all
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_document_get, budgeted_get_all
 from utils.other.portability_read import current_portability_read, verified_encrypted_read
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read
 import logging
@@ -1216,12 +1216,14 @@ def delete_memories(uid: str, *, firestore_client: Any = None) -> None:
 
 
 @prepare_for_read(decrypt_func=cast(_DecryptFunc, _prepare_memory_for_read))
-def get_memory(uid: str, memory_id: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+def get_memory(
+    uid: str, memory_id: str, *, firestore_client: Any = None, budget: Optional[ListReadBudget] = None
+) -> Optional[Dict[str, Any]]:
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
     memories_ref = user_ref.collection(memories_collection)
     memory_ref = memories_ref.document(memory_id)
-    snapshot = memory_ref.get()
+    snapshot = budgeted_document_get(memory_ref, budget)
     raw: object = snapshot.to_dict()
     memory_data: Optional[Dict[str, Any]] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
     return memory_data
@@ -1777,6 +1779,45 @@ def get_memory_ids_for_conversation(uid: str, conversation_id: str, *, firestore
 
     memory_ids = [doc.id for doc in query.stream()]
     return memory_ids
+
+
+def linked_conversation_ids(
+    uid: str, conversation_ids: set[str], *, firestore_client: Any, transaction: Any
+) -> set[str]:
+    """Read only source fields and fail closed if stored evidence cannot be inspected."""
+    user = firestore_client.collection(users_collection).document(uid)
+    canonical = MemoryCollections(uid=uid)
+    linked: set[str] = set()
+    # Legacy evidence may be encrypted and Firestore cannot query fields inside arrays of maps.
+    for collection, fields in (
+        (
+            user.collection(memories_collection),
+            ('memory_id', 'conversation_id', 'evidence', 'data_protection_level'),
+        ),
+        (user.collection(short_term_db.short_term_collection), ('evidence',)),
+        (firestore_client.collection(canonical.memory_items), ('source_refs', 'evidence')),
+        (firestore_client.collection(canonical.memory_evidence), ('conversation_id', 'source_id')),
+    ):
+        for snapshot in collection.select(fields).stream(transaction=transaction):
+            row = _prepare_memory_for_read(snapshot.to_dict(), uid) or {}
+            for source_id in (row.get('memory_id'), row.get('conversation_id'), row.get('source_id')):
+                if isinstance(source_id, str) and source_id in conversation_ids:
+                    linked.add(source_id)
+            for field in ('evidence', 'source_refs'):
+                references = row.get(field)
+                if references is None:
+                    continue
+                if not isinstance(references, list):
+                    raise ValueError('Stored memory source references are unreadable')
+                for ref in references:
+                    if not isinstance(ref, dict):
+                        raise ValueError('Stored memory source reference is unreadable')
+                    for source_id in (ref.get('conversation_id'), ref.get('source_id')):
+                        if isinstance(source_id, str) and source_id in conversation_ids:
+                            linked.add(source_id)
+            if linked == conversation_ids:
+                return linked
+    return linked
 
 
 def delete_memories_for_conversation(uid: str, memory_id: str, *, firestore_client: Any = None) -> Dict[str, Any]:

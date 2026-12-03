@@ -15,7 +15,6 @@ from utils.batch_pipeline import projection
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.capture import batch_coverage
 from utils.conversations.v3 import triggers
-from utils.episodes import transcript_receipts
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -54,7 +53,6 @@ def _run_projection(monkeypatch, *, admitted, assigned_row=None, wake_error=None
 
     monkeypatch.setattr(projection.conversations_db, 'assign_sync_conversation', assign)
     monkeypatch.setattr(batch_coverage, 'record_projection', Mock())
-    monkeypatch.setattr(transcript_receipts, 'enqueue', Mock())
     woken = []
 
     def changed(uid, cid, **kwargs):

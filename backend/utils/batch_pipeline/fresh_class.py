@@ -1,0 +1,162 @@
+"""Experiment ``fresh_class_for_new_audio``: a just-recorded phone upload is served with the fresh class.
+
+A phone upload without server capture proof lands in the ``backfill`` sync lane, and that lane is queued as
+RECENT while its audio is at most seven days old (DEEP when older or of unknown age;
+``config.batch_pipeline.priority_for``). At a peak the scheduler serves FRESH strictly first, so audio
+recorded seconds ago waits behind hours of catch-up audio.
+
+With the experiment on for the owner, such an upload whose audio is at most ``FRESH_CAPTURE_LAG_SECONDS``
+old joins the fresh ring. Only the class the scheduler serves changes (the job row's ``priority``); the row
+keeps the class it was admitted with in ``admitted_priority``, which is what spending, fair-use metering
+and the enrichment queue binding read. The sync lane on the intake row is untouched. The promotion covers
+the first wait only: a unit that is held, deferred or retried rejoins at its admitted class
+(``scheduler._append``).
+
+The promotion pauses while the fresh ring already holds a queue. That bounds what the experiment adds to the
+ring; it reserves nothing for the units that are fresh without it, which share the ring with the promoted ones
+and can wait behind them. The signal is the autoscaler's own count of admissible ready units
+(``Store.ready_for_capacity``), read at most once per ``REFRESH_SECONDS`` per process. An unreadable count
+answers "no promotion", which is the routing without the experiment.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import time
+from threading import Lock
+from typing import Any, Callable, TypeVar
+
+from prometheus_client import Counter
+
+from config import reliability_experiments
+from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS, Priority
+
+logger = logging.getLogger(__name__)
+T = TypeVar('T')
+
+EXPERIMENT = reliability_experiments.FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY
+
+# About 30 s of work for the fleet at the lease rate of the 2026-11-30 weekday peak, and four to five
+# times what the fresh ring holds in transit once every new upload is in it.
+MAX_READY_UNITS = 600
+REFRESH_SECONDS = 30.0
+
+OUTCOMES = ('promoted', 'paused', 'unavailable')
+PROMOTIONS = Counter(
+    'omi_batch_pipeline_fresh_class_promotions_total',
+    'Uploads of an admitted account that qualified for the fresh class: promoted, paused because the fresh '
+    'ring holds a queue, or left as they were because the queue count was unavailable',
+    ['outcome'],
+)
+for _outcome in OUTCOMES:
+    PROMOTIONS.labels(_outcome)
+
+
+class Gate:
+    """Whether the fresh ring is free of a queue, from one count per ``REFRESH_SECONDS``.
+
+    Closes at ``limit`` waiting units and opens again under half of it. ``None`` means unknown: no count
+    has landed yet, the last one failed, or one is in flight and the last answer is two windows old. A failed
+    count does not forget that the gate was closed. A caller that arrives while another thread is counting
+    gets the previous answer instead of a second query.
+    """
+
+    def __init__(self, limit: int = MAX_READY_UNITS) -> None:
+        self.limit = limit
+        self._lock = Lock()
+        self._open: bool | None = None
+        self._paused = False  # the last readable count closed the gate
+        self._checked_at = float('-inf')
+        self._counting = False
+
+    def open(self, store: Any, now: float) -> bool | None:
+        with self._lock:
+            age = now - self._checked_at
+            if self._counting:
+                # A count still in flight when the last answer is two windows old is an unreadable count.
+                return self._open if age < 2 * REFRESH_SECONDS else None
+            if -REFRESH_SECONDS < age < REFRESH_SECONDS:
+                return self._open
+            self._counting = True
+            paused = self._paused
+        answer: bool | None = None
+        try:
+            waiting = int(store.ready_for_capacity(int(Priority.FRESH), now))
+            answer = waiting < (self.limit / 2 if paused else self.limit)
+            if answer is paused:
+                logger.info('event=batch_fresh_class open=%s waiting=%d', answer, waiting)
+        except Exception as error:
+            # SDK errors can carry paths; keep the line content-free.
+            logger.warning('event=batch_fresh_class outcome=count_unavailable exception_type=%s', type(error).__name__)
+        finally:
+            with self._lock:
+                self._open, self._checked_at, self._counting = answer, now, False
+                if answer is not None:
+                    self._paused = not answer
+        return answer
+
+
+_gate = Gate()
+
+
+def qualifies(lane: str, recording_age_seconds: float | None, admitted: int) -> bool:
+    """A backfill-lane upload admitted as RECENT whose audio is inside the fresh bar; unknown ages never qualify."""
+    age = recording_age_seconds
+    return (
+        lane == 'backfill'
+        and int(admitted) == int(Priority.RECENT)
+        and isinstance(age, (int, float))
+        and not isinstance(age, bool)
+        and math.isfinite(age)
+        and 0 <= age <= FRESH_CAPTURE_LAG_SECONDS
+    )
+
+
+def service_priority(
+    store: Any,
+    uid: str,
+    *,
+    lane: str,
+    recording_age_seconds: float | None,
+    admitted: int,
+    now: float | None = None,
+    gate: Gate | None = None,
+) -> Priority | None:
+    """The class to serve this upload's new GPU units with, or None to serve them as admitted.
+
+    Blocking (a flag store evaluation and, at most once per ``REFRESH_SECONDS``, one count aggregation):
+    call it off the event loop. Never raises.
+    """
+    try:
+        if not qualifies(lane, recording_age_seconds, admitted):
+            return None
+        if not reliability_experiments.enabled(EXPERIMENT, uid):
+            return None
+        answer = (gate or _gate).open(store, time.time() if now is None else now)
+        PROMOTIONS.labels('promoted' if answer else 'unavailable' if answer is None else 'paused').inc()
+        return Priority.FRESH if answer else None
+    except Exception as error:
+        logger.warning('event=batch_fresh_class outcome=error exception_type=%s', type(error).__name__)
+        return None
+
+
+def admit_served(
+    admit: Callable[..., T], store: Any, items: Any, binding: Any, *args: Any, served: tuple[Any, ...], **kwargs: Any
+) -> T:
+    """Run ``admit`` for one upload request with the class its new GPU units are served in.
+
+    Batch intake calls this on the worker thread that already runs the admission transaction, so the
+    decision adds no hop to the request and nothing to the upload route's own code path. ``served`` is
+    ``(lane, recording_age_seconds, admitted, *rework)``: any truthy ``rework`` value leaves out work
+    that is not a phone's own upload of new audio (a vendor-route upload, which has no GPU queue to be
+    served in, an automatic release, a repair re-drive, and an upload that was held to be combined, whose
+    recorded age is from before the hold).
+    """
+    lane, age, admitted, *rework = served
+    service = (
+        None
+        if any(rework)
+        else service_priority(store, binding.owner_id, lane=lane, recording_age_seconds=age, admitted=admitted)
+    )
+    return admit(store, items, binding, *args, service_priority=service, **kwargs)

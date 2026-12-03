@@ -126,7 +126,6 @@ WRITERS: dict[str, tuple[Family, ...]] = {
                     'sync_relevance',
                     'sync_bridge_pending',
                     'capture_time_trust',
-                    'episode_transcript_updated_at',
                     'record_projection_revision',
                     'record_transcription_empty',
                 }

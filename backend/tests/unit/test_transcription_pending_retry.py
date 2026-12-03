@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 from routers import conversations as routes
 from models.conversation import Conversation
 from utils.conversations import home_step, transcribing_hold
-from utils.episodes import home_read
 from config import transcription_pending as switches
 
 T0 = datetime(2026, 11, 1, tzinfo=timezone.utc)
@@ -92,27 +91,15 @@ def test_seal_before_finalize_does_not_shorten_the_wait():
 
 def test_pending_read_masks_carry_first_admission():
     assert 'record_admitted_at' in transcribing_hold.READ_FIELDS
-    assert set(transcribing_hold.READ_FIELDS) <= set(home_read.MEMBER_FIELDS)
 
 
-def test_seal_clock_is_shared_by_activity_and_episode_wire_without_job_reads():
+def test_seal_clock_drives_the_activity_wire_without_job_reads():
     now = datetime.now(timezone.utc)
     row = capture(record_admitted_at=(now - timedelta(hours=1)).timestamp())
     before = deepcopy(row)
     activity = transcribing_hold.project(home_step.project(row))
     assert activity['home_step'] == 'transcribing' and activity['status'] == 'processing'
-    ep = {
-        'id': 'ep',
-        'status': 'closed',
-        'started_at': T0,
-        'last_activity_at': T0,
-        'conversation_ids': ['capture'],
-        'moments': [],
-        'provisional_items': [],
-    }
-    member = home_read.project_episode('synthetic', ep, members={'capture': row})['members'][0]
-    assert member['title'] == 'Transcribing…' and member['home_step'] == 'transcribing'
-    assert member['status'] == 'processing' and row == before
+    assert row == before
 
 
 @pytest.mark.parametrize('title', ['', "Couldn't transcribe", 'My recording'])

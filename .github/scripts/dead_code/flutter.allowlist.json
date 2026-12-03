@@ -5,10 +5,6 @@
       "reason": "codegen contract inputs, unimported by design"
     },
     {
-      "path": "app/lib/phone_mic_interface.dart",
-      "reason": "codegen contract inputs, unimported by design"
-    },
-    {
       "path": "app/lib/siri_interface.dart",
       "reason": "Pigeon codegen contract input for the Siri Dart and Swift bridge, unimported at runtime by design"
     },

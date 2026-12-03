@@ -95,15 +95,17 @@ def load(uid: str, recording_session_id: str, *, firestore_client: Any = None) -
     return dict(marker) if data.get('uid') == uid and isinstance(marker, Mapping) else None
 
 
-def load_ledger(uid: str, capture_id: str, *, firestore_client: Any = None) -> dict[str, Any] | None:
-    """The capture's lifecycle-ledger document, or ``None``. One document read."""
+def load_ledger(
+    uid: str, capture_id: str, *, firestore_client: Any = None, timeout: float | None = None
+) -> dict[str, Any] | None:
+    """The capture's lifecycle-ledger document, or ``None``. One document read; ``timeout`` makes it one attempt."""
     snapshot = (
         _client(firestore_client)
         .collection('users')
         .document(uid)
         .collection(PIPELINE_LEDGER_COLLECTION)
         .document(capture_id)
-        .get()
+        .get(**({'timeout': timeout, 'retry': None} if timeout is not None else {}))
     )
     return (snapshot.to_dict() or None) if getattr(snapshot, 'exists', False) else None
 

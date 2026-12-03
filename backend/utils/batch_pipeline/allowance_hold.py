@@ -5,12 +5,15 @@ unit still goes through the worker's normal, current admission decision.
 """
 
 from datetime import datetime, timezone
+from concurrent.futures import as_completed
+import contextvars
 import hashlib
 import json
 import logging
 import uuid
 
 from config.referral_campaign import GRANT_FIELD, campaign_enabled
+from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD, enabled as support_credit_enabled
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_allowance_hold import STATE, OWNERS, enabled, restore_retry
 from utils.batch_pipeline.scheduler import Scheduler
@@ -20,6 +23,8 @@ from database.firestore_read_origin import read_origin
 
 CHECK_SECONDS = 300
 CLAIM_SECONDS = 120
+OWNER_BATCH_SIZE = 100
+OWNER_CHECK_CONCURRENCY = 32
 
 
 def generation(snapshot: dict, now: float) -> str:
@@ -44,6 +49,14 @@ def generation(snapshot: dict, now: float) -> str:
     # so allowance holds reset with the month, as before the cap existed.
     reset_period = clock.strftime('%Y-%m')
     value = [subscription, valid, promotions, grant_authority, effective, reset_period]
+    # A support grant or revoke changes the generation, so held work is
+    # re-offered to admission at the owner's next check, not the next month.
+    # Like promotions, the kill switch gates it: re-enabling re-offers once.
+    # Appended only when present, so an owner with no credit keeps the exact
+    # generation it had before the credit existed (no deploy-time re-offer wave).
+    support_credit = (snapshot.get(SUPPORT_CREDIT_FIELD) or None) if support_credit_enabled() else None
+    if support_credit is not None:
+        value.append(support_credit)
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -55,7 +68,7 @@ class AllowanceHolds:
         self.entitlement = entitlement
 
     @read_origin('job:batch_allowance_hold:tick')
-    def tick(self, now: float, *, owners: int = 20, page_size: int = 100) -> int:
+    def tick(self, now: float, *, owners: int = OWNER_BATCH_SIZE, page_size: int = 100) -> int:
         page_size = max(1, min(page_size, 100))
         if not enabled():
             released = 0
@@ -81,13 +94,25 @@ class AllowanceHolds:
                     self._revoke(segment, now)
             return released
         released = 0
-        for key in self.store.allowance_owners(now, owners):
-            try:
-                released += self._owner(key, now, page_size)
-            except Exception as error:
-                logging.getLogger(__name__).warning(
-                    'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__
-                )
+        keys = self.store.allowance_owners(now, owners)
+        if keys:
+            # The maintenance caller runs on sync_executor. Fan out only the
+            # customer reads and per-owner transactions to the shared DB pool,
+            # with a small fixed window so the controller cannot flood it.
+            from utils.executors import db_executor
+
+            for start in range(0, len(keys), OWNER_CHECK_CONCURRENCY):
+                futures = []
+                for key in keys[start : start + OWNER_CHECK_CONCURRENCY]:
+                    context = contextvars.copy_context()
+                    futures.append(db_executor.submit(context.run, self._owner, key, now, page_size))
+                for future in as_completed(futures):
+                    try:
+                        released += future.result()
+                    except Exception as error:
+                        logging.getLogger(__name__).warning(
+                            'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__
+                        )
         return released
 
     def _revoke(self, segment: str, now: float) -> None:
@@ -204,14 +229,15 @@ def entitlement(uid: str, now: float, previous: str | None) -> tuple[str, bool]:
         get_data_plane_firestore_client()
         .collection('users')
         .document(uid)
-        .get(field_paths=['subscription', GRANT_FIELD])
+        .get(field_paths=['subscription', GRANT_FIELD, SUPPORT_CREDIT_FIELD])
     )
     if not snapshot.exists:
         raise RuntimeError('allowance owner unavailable')
-    current = generation(snapshot.to_dict(), now)
+    data = snapshot.to_dict()
+    current = generation(data, now)
     if current == previous:
         return current, False
-    allowance = funded_allowance(uid, lane='batch')
+    allowance = funded_allowance(uid, lane='batch', support_credit=data.get(SUPPORT_CREDIT_FIELD))
     if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
         raise RuntimeError('allowance unavailable')
     return current, allowance.managed

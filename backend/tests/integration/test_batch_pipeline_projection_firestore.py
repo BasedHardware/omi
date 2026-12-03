@@ -1838,6 +1838,11 @@ def test_recovery_batch_dispatch_duplicate_start_and_ordered_merge(lane, monkeyp
     from fastapi.testclient import TestClient
     import routers.sync as route
 
+    # bpp_status_skip ships at 100 (3cc25fc5788, 11-24), and its content-free poll
+    # shortcut skips the privacy check (utils/batch_pipeline/intake.py) whose 409
+    # this test asserts. Pin the non-shortcut branch so the fence stays covered; the
+    # shortcut itself is covered by its own unit tests.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_status_skip":0}')
     monkeypatch.setattr(intake, 'FirestoreStore', lambda *args, **kwargs: lane.store)
     monkeypatch.setattr(route, 'admit_sync_job_poll', lambda uid: True)
     app = FastAPI()

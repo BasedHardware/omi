@@ -1,5 +1,30 @@
 part of 'local_wal_sync.dart';
 
+/// Custody of drained pendant audio, decided once at persist time (a mode switch never rewrites
+/// it). Chunks are phone-only under on-device STT, except during the short window after the user
+/// confirms a manual cloud Sync, so audio that Sync drains also goes to the cloud. In memory only:
+/// after a restart the window is closed, which keeps audio on the phone (the safe side).
+abstract final class DrainedAudioCustody {
+  static const cloudSyncWindow = Duration(minutes: 15);
+  static DateTime? _cloudUntil;
+
+  @visibleForTesting
+  static DateTime Function() now = DateTime.now;
+
+  static void confirmCloudSync() => _cloudUntil = now().add(cloudSyncWindow);
+
+  static bool phoneOnlyAtPersist() {
+    final until = _cloudUntil;
+    return SharedPreferencesUtil().onDeviceSttSelected && (until == null || !now().isBefore(until));
+  }
+
+  @visibleForTesting
+  static void debugReset() {
+    _cloudUntil = null;
+    now = DateTime.now;
+  }
+}
+
 /// All device drains use this transaction: admission, identical length-prefixed
 /// bytes, flushed file, indexed WAL, then proof of durability before device ACK.
 /// Naming callbacks preserve the producer's existing collision sequence.
@@ -45,6 +70,8 @@ extension DeviceChunkPersistence on LocalWalSync {
           downloadRingId: ringId,
           downloadSeqStart: start,
           downloadSeqEnd: end,
+          ringPosition:
+              WalSourcePositions.enabled ? WalRingPosition(ringId, start, 0, List.filled(end - start, 0)) : null,
           downloadFileBytes: data.length,
           fileSha256: sha256.convert(data).toString());
       await addExternalWal(marker, admittedGeneration: admittedGeneration);
@@ -75,6 +102,11 @@ extension DeviceChunkPersistence on LocalWalSync {
     int? downloadRingId,
     int? downloadSeqStart,
     int? downloadSeqEnd,
+    List<int>? recordFrameCounts,
+    String? recordingSessionId,
+    // Phone-only custody for audio the on-device runner transcribes. Both fields are stamped so
+    // repairLegacyImportedCustody keeps the flag and no upload path ever selects the chunk.
+    bool phoneOnly = false,
   }) async {
     if (frames.isEmpty) throw StateError('refusing to persist an empty chunk');
     final data = encodeWalFrames(frames);
@@ -117,12 +149,18 @@ extension DeviceChunkPersistence on LocalWalSync {
           seconds: seconds ?? (fps > 0 ? frames.length ~/ fps : 0),
           totalFrames: frames.length,
           originalStorage: originalStorage,
+          recordingSessionId: recordingSessionId,
           downloadRingId: downloadRingId,
           downloadSeqStart: downloadSeqStart,
           downloadSeqEnd: downloadSeqEnd,
+          ringPosition: downloadRingId != null && recordFrameCounts != null && WalSourcePositions.enabled
+              ? WalRingPosition(downloadRingId, downloadSeqStart!, 0, recordFrameCounts)
+              : null,
           downloadFileBytes: downloadRingId != null ? data.length : null,
           fileSha256: downloadRingId != null ? sha256.convert(data).toString() : null,
-          clockRun: clockRun);
+          clockRun: clockRun,
+          onDeviceOnly: phoneOnly,
+          capturedOnDeviceOnly: phoneOnly ? true : null);
       await addExternalWal(wal, admittedGeneration: admittedGeneration);
       if (!await hasDurableWal(wal, admittedGeneration: admittedGeneration)) {
         throw StateError('WAL not durable after registration');

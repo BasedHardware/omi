@@ -104,6 +104,10 @@ dependencies:
   flutter_background_service_android: 6.3.0
   flutter_background_service_platform_interface: 5.1.2
   onnxruntime_v2: 1.23.2+2
+  # Android on-device transcription (Parakeet v3, SenseVoice, Whisper). Pinned with onnxruntime_v2:
+  # 1.12.36 is the last release whose bundled ONNX Runtime is 1.23.2. See packages/sherpa_onnx_stubs/README.md.
+  sherpa_onnx: 1.12.36
+  sherpa_onnx_android: 1.12.36
   opus_flutter: ^3.0.3
   opus_dart:
     git:
@@ -159,6 +163,15 @@ dependency_overrides:
     git:
       url: https://github.com/mdmohsin7/opus_flutter.git
       path: opus_flutter_android
+  # Android-only sherpa-onnx: empty stand-ins for the other platforms; see packages/sherpa_onnx_stubs/README.md.
+  sherpa_onnx_ios:
+    path: packages/sherpa_onnx_stubs/sherpa_onnx_ios
+  sherpa_onnx_macos:
+    path: packages/sherpa_onnx_stubs/sherpa_onnx_macos
+  sherpa_onnx_linux:
+    path: packages/sherpa_onnx_stubs/sherpa_onnx_linux
+  sherpa_onnx_windows:
+    path: packages/sherpa_onnx_stubs/sherpa_onnx_windows
 
 dev_dependencies:
   flutter_driver:
@@ -228,6 +241,7 @@ flutter:
     - assets/images/
     - assets/test/tts_progressive_probe.mp3
     - assets/integration_app_logos/
+    - assets/agent_logos/
     - assets/competitor-logos/
     - shorebird.yaml
 

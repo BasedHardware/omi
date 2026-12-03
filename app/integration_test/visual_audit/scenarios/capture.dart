@@ -1,7 +1,6 @@
 // Home's capture surfaces where the app really draws them: the live card at the top of Home, the
-// record button to the right of the floating Ask Omi bar, the device chip in the header,
-// the sheets they open, and the live page. The frame mirrors HomePage's layout; its Ask Omi bar
-// is a copy of HomePage._buildChatBar (private there).
+// floating Ask Omi bar, the device chip in the header, the sheets they open, and the live page.
+// The frame mirrors HomePage's layout; its Ask Omi bar is HomePage._buildChatBar's widget.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -22,10 +21,10 @@ import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/home/home_content.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
-import 'package:omi/pages/home/widgets/home_daily_recaps.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -44,6 +43,13 @@ enum AuditLive { idle, pendant, pendantPaused, phone, phonePaused, phoneAfterPen
 
 /// A capture provider reporting one fixed live state, with a short transcript.
 class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
+  @override
+  HomeRowTelemetry? get homeRowTelemetry => null;
+
+  @override
+  bool get livePreviewNeedsSetup => false;
+  @override
+  String? get verifiedLiveServerRecordingId => null;
   @override
   LivePreviewController? get livePreview => null;
   @override
@@ -89,13 +95,7 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   @override
   bool get isPaused => live == AuditLive.pendantPaused || live == AuditLive.phonePaused;
   @override
-  bool get isPhoneMicPaused => live == AuditLive.phonePaused;
-  @override
-  bool get pendantPausedForPhone => live == AuditLive.phoneAfterPendant;
-  @override
   bool get isCallActive => false;
-  @override
-  bool get isPhoneMicBatchRecording => false;
   @override
   bool get isPendantBatchRecording => false;
   @override
@@ -163,10 +163,6 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   // Capture actions a tap may reach; the audit shows the screen the tap leads to, it does not
   // capture audio.
   @override
-  Future<void> streamRecording({bool resumeCapture = true}) async {}
-  @override
-  Future<bool> stopStreamRecording({String reason = 'user_stopped', bool resumeHandedOffPendant = true}) async => true;
-  @override
   Future<void> finishCapture() async {}
   @override
   Future<void> pauseCapture() async {}
@@ -204,11 +200,9 @@ final auditPendant = BtDevice(id: 'd1', name: 'Omi Device', type: DeviceType.omi
 /// Home as HomePage lays it out: header (device chip, settings), content, the tab bar, and the
 /// [Ask Omi | record] row floating above it.
 /// Mirrors HomePage's layout: the header, the Home | Tasks switcher, Home, and the floating
-/// Ask Omi row. [recaps] feeds the Daily Recaps row (none by default).
+/// Ask Omi row.
 class HomeFrame extends StatelessWidget {
-  const HomeFrame({super.key, this.recaps = _noRecaps, this.tasks, this.activitySeen});
-
-  final RecentRecapsLoader recaps;
+  const HomeFrame({super.key, this.tasks, this.activitySeen});
 
   /// The bell's state; null uses the app's.
   final ActivitySeen? activitySeen;
@@ -254,7 +248,7 @@ class HomeFrame extends StatelessWidget {
       body: Stack(children: [
         Column(children: [
           HomeTabSwitcher(onTabTap: (_, __) {}),
-          Expanded(child: tasks ?? HomeContentPage(loadRecaps: recaps)),
+          Expanded(child: tasks ?? const HomeContentPage()),
         ]),
         if (tasks == null) const HomeChatBarBackdrop(),
         if (tasks == null)
@@ -262,7 +256,7 @@ class HomeFrame extends StatelessWidget {
             left: 16,
             right: 16,
             bottom: homeChatBarOffset(context),
-            child: const Row(children: [Expanded(child: _AskOmiBar()), SizedBox(width: 10), HomeRecordButton()]),
+            child: const _AskOmiBar(),
           ),
       ]),
     );
@@ -274,7 +268,7 @@ class _AskOmiBar extends StatelessWidget {
   const _AskOmiBar();
 
   @override
-  Widget build(BuildContext context) => const HomeAskAnythingButton();
+  Widget build(BuildContext context) => const HomeAskOmiButton();
 }
 
 Future<void> _runHome(
@@ -299,7 +293,7 @@ Future<void> _runHome(
   await a.shot(action);
 }
 
-/// Home's feed: two recaps and five conversations, with the capture card in [live]'s state.
+/// Home's list: five conversations, with the live row in [live]'s state.
 Future<void> _runFeed(AuditRun a, {AuditLive live = AuditLive.idle}) async {
   final now = DateTime.now();
   ServerConversation convo(String id, String title, String emoji, DateTime at, int minutes) => ServerConversation(
@@ -325,27 +319,7 @@ Future<void> _runFeed(AuditRun a, {AuditLive live = AuditLive.idle}) async {
   )
     ..conversations = items
     ..groupConversationsByDate();
-  final recaps = [
-    DailySummary(
-      id: 'r1',
-      date: today.subtract(const Duration(days: 1)).toIso8601String().substring(0, 10),
-      createdAt: today,
-      headline: 'Rewrite, equity, and product polish dominated',
-      overview: 'Most of the day went to the v5 rewrite plan and a long equity conversation, '
-          'with a late push on the mobile polish list.',
-      dayEmoji: '🛠️',
-      stats: DayStats(totalConversations: 6, actionItemsCount: 2),
-    ),
-    DailySummary(
-      id: 'r2',
-      date: today.subtract(const Duration(days: 2)).toIso8601String().substring(0, 10),
-      createdAt: today,
-      headline: 'Omi Reliability Talk on Stage',
-      overview: '',
-      stats: DayStats(totalConversations: 4, actionItemsCount: 1),
-    ),
-  ];
-  await a.pump(HomeFrame(recaps: () async => (items: recaps, ok: true)), scaffold: false, providers: [
+  await a.pump(const HomeFrame(), scaffold: false, providers: [
     ChangeNotifierProvider<DeviceProvider>.value(
         value: live == AuditLive.idle
             ? AuditDeviceProvider()
@@ -422,23 +396,23 @@ CaptureWedgeMonitor _seededCaptureAttention() {
   return monitor;
 }
 
-const _home = 'lib/pages/home/page.dart (Home: live card, record button, device chip)';
+const _home = 'lib/pages/home/page.dart (Home: live card, Ask Omi bar, device chip)';
 const _live = 'lib/pages/episodes/live_episode_page.dart (LiveEpisodePage)';
 
 final captureScenarios = <AuditScenario>[
   AuditScenario(
     id: 'home-feed',
-    title: 'Home: daily recaps, then every conversation',
+    title: 'Home: every conversation, newest first',
     page: _home,
-    state: 'Two recaps; five conversations across today, yesterday and last week; nothing recording; '
+    state: 'Five conversations across today, yesterday and last week; nothing recording; '
         'one recording waiting to transcribe',
     run: (a) => _runFeed(a),
   ),
   AuditScenario(
     id: 'home-feed-live',
-    title: 'Home while the pendant records: live card, recaps, conversations',
+    title: 'Home while the pendant records: live row, then conversations',
     page: _home,
-    state: 'Pendant connected and recording; two recaps; five conversations; one recording waiting',
+    state: 'Pendant connected and recording; five conversations; one recording waiting',
     run: (a) => _runFeed(a, live: AuditLive.pendant),
   ),
   AuditScenario(
@@ -481,28 +455,6 @@ final captureScenarios = <AuditScenario>[
     run: (a) => _runHome(a, AuditLive.pendantPaused, pendantConnected: true),
   ),
   AuditScenario(
-    id: 'home-capture-pendant-tap',
-    title: 'Tap the record button while the pendant records',
-    page: _home,
-    state: 'The pendant streams; the record button is tapped',
-    run: (a) => _runHome(a, AuditLive.pendant,
-        pendantConnected: true, tap: find.byType(HomeRecordButton), action: 'Tap the record button'),
-  ),
-  AuditScenario(
-    id: 'home-capture-phone-after-pendant',
-    title: 'Phone recording after taking over from the pendant',
-    page: _home,
-    state: 'The phone records; the pendant waits for it',
-    run: (a) => _runHome(a, AuditLive.phoneAfterPendant, pendantConnected: true),
-  ),
-  AuditScenario(
-    id: 'home-capture-phone-live',
-    title: 'Phone recording, no pendant',
-    page: _home,
-    state: 'The phone records; 2:14 in',
-    run: (a) => _runHome(a, AuditLive.phone),
-  ),
-  AuditScenario(
     id: 'home-capture-call-live',
     title: 'Omi phone call',
     page: _home,
@@ -510,27 +462,11 @@ final captureScenarios = <AuditScenario>[
     run: (a) => _runHome(a, AuditLive.idle, call: true),
   ),
   AuditScenario(
-    id: 'home-capture-options',
-    title: 'Other ways to record',
-    page: _home,
-    state: 'Nothing recording; the record button is held (the ⌄ badge opens the same sheet)',
-    run: (a) async {
-      await _runHome(a, AuditLive.idle, longPress: find.byType(HomeRecordButton), action: 'Hold the record button');
-    },
-  ),
-  AuditScenario(
     id: 'conversation-live-pendant',
     title: 'Live page, pendant',
     page: _live,
     state: 'The pendant records; two transcript lines',
     run: (a) => _runLivePage(a, AuditLive.pendant),
-  ),
-  AuditScenario(
-    id: 'conversation-live-phone-paused',
-    title: 'Live page, phone paused',
-    page: _live,
-    state: 'The phone recording is paused; two transcript lines',
-    run: (a) => _runLivePage(a, AuditLive.phonePaused),
   ),
   AuditScenario(
     id: 'conversation-live-recovery-banner',

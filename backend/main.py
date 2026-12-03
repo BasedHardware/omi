@@ -10,6 +10,7 @@ from utils.firebase_admin_runtime import (
     install_firebase_auth_mutation_guard,
     install_google_adc_guard,
 )
+from config.backend_sync_workers import staging_telemetry_enabled, worker_budget, worker_directory
 from config.chat_first_e2e_fixture import is_chat_first_e2e_harness_runtime
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
 
@@ -28,6 +29,7 @@ configure_logging(os.getenv('K_SERVICE') or 'backend', default_format='text', ac
 logger = logging.getLogger(__name__)
 
 import firebase_admin
+from anyio.to_thread import current_default_thread_limiter
 from fastapi import FastAPI, Request
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
@@ -44,12 +46,14 @@ from utils.observability.sync_upload import SyncUploadMetricsMiddleware
 from utils.observability.external_lists import ExternalListMetricsMiddleware
 
 # app_roles imports every router (the route table) in the original order.
-from app_roles import mount_routers, role_from_env
-from config.process_role import ProcessRole, startup_process_role
+from app_roles import AppRole, mount_routers, role_from_env
+from config.batch_pipeline import projection_pump_enabled
+from config.process_role import ProcessRole, SERVING_ENV, startup_process_role
 from database.batch_account_authority import ErasedAccountMutationRefused
 from routers import messaging  # also used directly for the adapter runtime below
 from routers.listen.registry import proactive_message_dispatcher
 
+from utils import mcp_daily_rollup
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from utils.subscription import validate_stripe_price_ids
@@ -59,15 +63,19 @@ from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_ser
 from utils.observability.sync_phases import shutdown_sync_metrics
 from utils.sync.cap_hold_lifecycle import flush_active
 from utils.executors import (
+    MonitoredThreadPoolExecutor,
     drain_background_tasks,
     log_executor_health,
     run_blocking,
     db_executor,
+    erasure_executor,
 )
 from utils.executors import start_background_task
-from utils.episodes.composer import retry_settled_composes
 from utils.batch_pipeline.serving import start_serving_from_env, stop_serving
-from utils.cloud_tasks import validate_account_deletion_dispatch_configuration
+from utils.cloud_tasks import (
+    is_conversation_batch_purge_dispatch_configured,
+    validate_account_deletion_dispatch_configuration,
+)
 from utils.stt.streaming import validate_streaming_stt_env
 from utils.stt.soniox_usage import start_if_configured as start_soniox_usage_if_configured
 from utils.stt.live_health import health as live_stt_health
@@ -78,6 +86,8 @@ from services.conversation_finalization import reconcile_listen_finalization_job
 from services.conversation_finalization import reconcile_stale_in_progress_conversations
 from services.conversation_finalization import reconcile_stale_processing_conversations
 from database.durable_queue_age import publish_all_queue_oldest_ready_ages
+from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
+from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
 from services.users.account_deletion import reconcile_pending_deletion_wipes
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
 from utils.other.local_storage import local_storage_root_from_env
@@ -252,12 +262,30 @@ async def startup_event():
 
     # OMI_PROCESS_ROLE=projection_pump keeps only the pump's set; an unknown role fails here.
     full = startup_process_role() is ProcessRole.ALL
+    directory = worker_directory()
+    if directory:
+        if not full or projection_pump_enabled() or os.environ.get(SERVING_ENV, '').strip().lower() == 'true':
+            raise RuntimeError('The backend-sync two-worker profile requires the batch pump and serving loops off')
+        # Starlette's sync work and asyncio.to_thread use independent pools.
+        limiter = current_default_thread_limiter()
+        limiter.total_tokens = worker_budget(int(limiter.total_tokens))
+        asyncio.get_running_loop().set_default_executor(
+            MonitoredThreadPoolExecutor(
+                name='event_loop_default', max_workers=min(32, (os.cpu_count() or 1) + 4), thread_name_prefix='asyncio'
+            )
+        )
     if full:
         start_mutations()
         app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
         app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
     install_month_shadow()
-    start_metrics_sidecar_server()
+    if directory:
+        # Keep the optional worker runtime out of the default app's import closure.
+        from utils.sync.worker_metrics import start_worker_metrics
+
+        app.state.sync_worker_metrics = await start_worker_metrics(directory)
+    else:
+        start_metrics_sidecar_server()
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')
     if full:
         start_background_task(live_stt_health.refresh_forever(), name='live_stt_fleet_health')
@@ -266,14 +294,36 @@ async def startup_event():
         start_background_task(refresh_held_content_cohort_forever(), name='held_content_cohort_refresh')
         batch_pressure.start_from_env()
     app.state.batch_pipeline_serving = start_serving_from_env()
-    if full:
+    if full and not directory:
         start_soniox_usage_if_configured(start_background_task)
     validate_account_deletion_dispatch_configuration()
     validate_streaming_stt_env()
     start_background_task(log_executor_health(), name='executor_health')
-    start_background_task(retry_settled_composes(), name='episode_compose_settle')
     if not full:
         return
+    if directory:
+        from utils.sync.worker_maintenance import run_instance_maintenance
+
+        def start_leader_duties() -> None:
+            start_soniox_usage_if_configured(start_background_task)
+            _start_maintenance()
+
+        start_background_task(run_instance_maintenance(directory, start_leader_duties), name='instance_maintenance')
+    else:
+        _start_maintenance()
+    start_background_task(proactive_message_dispatcher(), name='proactive_message_dispatcher')
+
+
+def _start_maintenance() -> None:
+    if staging_telemetry_enabled():
+        # Trial telemetry (SCA-6161): one bounded staging-tree walk per instance, in the leader
+        # process only, so a two-worker instance and a replaced worker never double count.
+        from utils.sync.staging_bytes import start_staging_sampler
+
+        start_staging_sampler()
+    if OMI_APP_ROLE in (AppRole.ALL, AppRole.API):
+        if mcp_daily_rollup.enabled():
+            start_background_task(mcp_daily_rollup.sweep_forever(), name='mcp_daily_rollup')
     # Drain account-deletion wipes orphaned by a previous deploy/restart. Offloaded
     # to db_executor so the blocking Firestore queries don't stall event-loop startup.
     start_background_task(
@@ -302,17 +352,17 @@ async def startup_event():
     start_background_task(_periodic_listen_finalization_reconcile(), name='periodic_listen_finalization_reconcile')
     # Sole dispatcher of conversation batch-purge obligations (deletes only arm them).
     start_background_task(
-        run_blocking(db_executor, _drain_conversation_batch_purges),
+        run_blocking(erasure_executor, _drain_conversation_batch_purges),
         name='startup_conversation_batch_purge_reconcile',
     )
     start_background_task(
         _periodic_conversation_batch_purge_reconcile(), name='periodic_conversation_batch_purge_reconcile'
     )
+    if is_conversation_batch_purge_dispatch_configured():
+        start_background_task(
+            _periodic_batch_privacy_dead_letter_stock(), name='periodic_batch_privacy_dead_letter_stock'
+        )
     start_background_task(_periodic_durable_queue_age_publish(), name='periodic_durable_queue_age_publish')
-    start_background_task(
-        proactive_message_dispatcher(),
-        name='proactive_message_dispatcher',
-    )
 
 
 def _drain_pending_deletion_wipes():
@@ -363,12 +413,19 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
             logger.error(f"Periodic deletion-wipe reconciliation failed: {e}")
 
 
+def _reconcile_batch_erasure():
+    result = reconcile_conversation_batch_purges()
+    if is_conversation_batch_purge_dispatch_configured():
+        reconcile_batch_privacy_late_sweeps()
+    return result
+
+
 def _drain_conversation_batch_purges():
     """Best-effort dispatch of due batch-purge obligations right after a restart/deploy."""
     try:
         result = _run_fsr_loop(
             'reconcile_conversation_batch_purges',
-            reconcile_conversation_batch_purges,
+            _reconcile_batch_erasure,
             _conversation_batch_purge_reconcile_interval_seconds(),
         )
         if result.get('dispatched') or result.get('held_for_consumer'):
@@ -395,16 +452,22 @@ async def _periodic_conversation_batch_purge_reconcile(interval_seconds: int | N
         await asyncio.sleep(poll_delay(interval_seconds))
         try:
             result = await run_blocking(
-                db_executor,
+                erasure_executor,
                 _run_fsr_loop,
                 'reconcile_conversation_batch_purges',
-                reconcile_conversation_batch_purges,
+                _reconcile_batch_erasure,
                 interval_seconds,
             )
             if any(result.get(key) for key in ('dispatched', 'queued', 'held_for_consumer', 'enqueue_failed')):
                 logger.info(f"Periodic conversation batch-purge reconciliation: {result}")
         except Exception as e:
             logger.error(f"Periodic conversation batch-purge reconciliation failed: {e}")
+
+
+async def _periodic_batch_privacy_dead_letter_stock():
+    while True:
+        await run_blocking(db_executor, publish_dead_letter_stock)
+        await asyncio.sleep(30)
 
 
 def _drain_listen_finalization_jobs():
@@ -610,10 +673,12 @@ async def shutdown_event():
     await shutdown_sync_metrics()
     await close_all_clients()
 
+    if worker_metrics := getattr(app.state, 'sync_worker_metrics', None):
+        worker_metrics.close()
+        await worker_metrics.wait_closed()
     stop_metrics_sidecar_server()
 
 
 paths = ['_temp', '_samples', '_segments', '_speech_profiles']
 for path in paths:
-    if not os.path.exists(path):
-        os.makedirs(path)
+    os.makedirs(path, exist_ok=True)

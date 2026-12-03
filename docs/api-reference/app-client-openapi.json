@@ -12591,6 +12591,18 @@
       },
       "CreateCheckoutRequest": {
         "properties": {
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
           "price_id": {
             "maxLength": 255,
             "minLength": 1,
@@ -19185,6 +19197,35 @@
           "device_id"
         ],
         "title": "FrameRequestStateUpdate",
+        "type": "object"
+      },
+      "FreeMinutesWarning": {
+        "description": "Home may tell this free owner how much of the month's transcription allowance is used.\n\nPresent only for a mobile reader on the free plan with no billing relationship of any kind,\nfrom half of the allowance up to the limit. ``used_seconds`` and ``limit_seconds`` are the\nfigures transcription admission counts. ``period_end`` (unix seconds, start of the next UTC\nmonth) belongs to the same usage read; ``as_of`` is the server clock at that read, so a client\ncan time the reset without trusting its own clock. Built by ``utils.free_minutes_warning``.",
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "integer"
+          },
+          "limit_seconds": {
+            "title": "Limit Seconds",
+            "type": "integer"
+          },
+          "period_end": {
+            "title": "Period End",
+            "type": "integer"
+          },
+          "used_seconds": {
+            "title": "Used Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used_seconds",
+          "limit_seconds",
+          "period_end",
+          "as_of"
+        ],
+        "title": "FreeMinutesWarning",
         "type": "object"
       },
       "FullConversation": {
@@ -27263,6 +27304,16 @@
               }
             ],
             "title": "Desktop Grandfather Until"
+          },
+          "free_minutes_warning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FreeMinutesWarning"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "held_audio": {
             "anyOf": [
@@ -40880,6 +40931,16 @@
               }
             ],
             "title": "Desktop Grandfather Until"
+          },
+          "free_minutes_warning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FreeMinutesWarning"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "held_audio": {
             "anyOf": [
@@ -55669,7 +55730,7 @@
             "description": "Conversation processing failed"
           },
           "502": {
-            "description": "The selected app produced no summary (detail code app_result_failed)"
+            "description": "The selected app produced no summary (detail code app_result_failed with failure_class empty_context or empty_model_output)"
           },
           "503": {
             "content": {
@@ -55702,7 +55763,7 @@
                 }
               }
             },
-            "description": "Transient provider failure; the in-progress conversation is recoverable and may be retried"
+            "description": "Transient provider failure or a refused processing write (stale source, lost lease, or another writer); the conversation is recoverable and may be retried"
           }
         },
         "security": [
@@ -68196,6 +68257,16 @@
               ],
               "title": "Timezone"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_transcript",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Transcript",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -70786,6 +70857,22 @@
           },
           {
             "in": "header",
+            "name": "X-Omi-Storefront-Region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Storefront-Region"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -70873,6 +70960,22 @@
             "schema": {
               "title": "X-App-Platform",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Omi-Storefront-Region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Storefront-Region"
             }
           },
           {
@@ -89708,6 +89811,22 @@
           },
           {
             "in": "header",
+            "name": "X-Omi-Storefront-Region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Storefront-Region"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -90188,6 +90307,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "end_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Id"
+            }
+          },
+          {
             "in": "header",
             "name": "X-App-Platform",
             "required": false,
@@ -90379,6 +90514,101 @@
           }
         ],
         "summary": "Sync Local Files V2"
+      },
+      "put": {
+        "description": "Check a live wait after manifest admission. A 204 directs the client to upload.",
+        "operationId": "check_sync_retry_v2_sync_local_files_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Omi-Wal-Retry",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Wal-Retry"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncCaptureManifestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Only a typed record_capture_pending response defers the multipart upload"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Check Sync Retry"
       }
     },
     "/v2/sync-local-files/{job_id}": {
@@ -92767,6 +92997,16 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "409": {
+            "description": "Visibility write contention exhausted its retry budget",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -92776,6 +93016,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Visibility write temporarily unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [

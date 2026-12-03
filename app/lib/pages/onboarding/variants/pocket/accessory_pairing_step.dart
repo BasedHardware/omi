@@ -1,0 +1,306 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'package:provider/provider.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/pages/capture/accessory_device_list.dart';
+import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
+import 'package:omi/providers/device_provider.dart';
+import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/services/devices/accessory_pairing_flow.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/services/services.dart';
+import 'package:omi/widgets/omi_pairing_help_sheet.dart';
+
+/// "Hold Omi close to your phone", then Apple's accessory sheet (iOS 18+, AccessorySetupKit). The
+/// device the person picks is connected by its identifier through the same path as a tap in the list
+/// ([OnboardingProvider.connectAuthorizedDevice]), so saving, settling and failures behave the same.
+///
+/// There is no scan list behind it: on iOS 18+ the sheet is the only way the app may find a new
+/// device. Closing the sheet offers Try again. A pick that does not connect offers Choose a different
+/// device first (a house can hold several pendants) and Try again for the same one; a connect that
+/// runs long says so and offers the same switch. Back returns to the wake screen; Not now and Having
+/// trouble stay available throughout.
+class AccessoryPairingStep extends StatefulWidget {
+  const AccessoryPairingStep({
+    super.key,
+    required this.onConnected,
+    required this.onSkip,
+    this.onBack,
+    this.pick,
+    this.connect,
+    this.release,
+  });
+
+  final VoidCallback onConnected;
+  final VoidCallback onSkip;
+
+  /// Back to the wake screen; no back button without it.
+  final VoidCallback? onBack;
+
+  /// Tests and the visual audit replace Apple's picker and the connect.
+  final Future<AccessoryPick> Function()? pick;
+  final Future<bool> Function(BtDevice device)? connect;
+  final Future<void> Function(BtDevice device)? release;
+
+  @override
+  State<AccessoryPairingStep> createState() => _AccessoryPairingStepState();
+}
+
+class _AccessoryPairingStepState extends State<AccessoryPairingStep> with SingleTickerProviderStateMixin {
+  late final AnimationController _loop = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
+  late final AccessoryPairingFlow _flow = AccessoryPairingFlow(
+    pick: (skip) => widget.pick?.call() ?? AccessorySetup.instance.pick(preferKnownExcluding: skip),
+    // Onboarding again, or a reinstall: devices already set up for this app are listed to choose from
+    // (one handed back unseen was often not the one in hand). Tests that replace the picker keep the
+    // picker-only path.
+    pickNew: widget.pick == null ? () => AccessorySetup.instance.pick() : null,
+    devices: widget.pick == null ? AccessorySetup.instance.authorizedDevices : null,
+    nearby: widget.pick == null ? AccessorySetup.instance.nearby : null,
+    remove: widget.pick == null
+        ? (device) => removeAccessoryDevice(device, provider: context.read<DeviceProvider?>())
+        : null,
+    // Choose a Different Device on a slow listed connect: stop it (and its reconnect) but keep it set up.
+    stop: (device) async {
+      if (widget.connect != null) return;
+      await ServiceManager.instance().device.disconnectDevice(device.id, userInitiated: true);
+    },
+    connect: (device) =>
+        widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
+    // A wrong pick gives the device back: the connect stops and the picker can list it again.
+    // Tests that inject [connect] inject [release] too, or nothing is released.
+    release: (device) =>
+        widget.release?.call(device) ?? (widget.connect == null ? releaseAccessory(device) : Future<void>.value()),
+    onPick: (pick) => PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: {
+      'outcome': pick.outcome.name,
+      if (pick.device != null) 'device_type': pick.device!.type.name,
+      'known': pick.known,
+    }),
+  )..addListener(_onFlow);
+  bool _left = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) _loop.repeat();
+      _flow.start();
+    });
+  }
+
+  @override
+  void dispose() {
+    _left = true;
+    _flow.removeListener(_onFlow);
+    _flow.dispose();
+    _loop.dispose();
+    super.dispose();
+  }
+
+  void _onFlow() {
+    if (!mounted) return;
+    setState(() {});
+    if (_flow.phase == AccessoryPairingPhase.connected) {
+      OmiHaptics.success();
+      Future.delayed(const Duration(milliseconds: 900), () => _leave(widget.onConnected));
+    }
+  }
+
+  void _leave(VoidCallback to) {
+    if (_left || !mounted) return;
+    _left = true;
+    to();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final phase = _flow.phase;
+    final connected = phase == AccessoryPairingPhase.connected;
+    final retry = phase == AccessoryPairingPhase.cancelled || phase == AccessoryPairingPhase.failed;
+    final listing = _flow.choices.isNotEmpty && !connected;
+    // Every listed device was removed: nothing runs, so offer the picker instead of "Looking for".
+    final empty = phase == AccessoryPairingPhase.idle && !listing && _flow.choicesLoaded;
+    final String? status = switch (phase) {
+      // The list's own header says what to do.
+      AccessoryPairingPhase.idle when listing => null,
+      AccessoryPairingPhase.idle when empty => l10n.pairingAddDeviceHint,
+      AccessoryPairingPhase.idle || AccessoryPairingPhase.picking => l10n.pairingLookingForOmi,
+      AccessoryPairingPhase.connecting when _flow.switching => l10n.pairingSwitchingDevice,
+      AccessoryPairingPhase.connecting when _flow.slow => l10n.pairingStillConnecting,
+      AccessoryPairingPhase.connecting => l10n.pairingConnecting,
+      AccessoryPairingPhase.connected => l10n.pairingConnected,
+      AccessoryPairingPhase.cancelled => l10n.pairingPickerClosed,
+      AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
+    };
+    return OnboardingStep(
+      card: OnboardingCard(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        content: [
+          if (widget.onBack != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OmiBackButton(key: const Key('pairing_accessory_back'), onPressed: widget.onBack),
+            ),
+          PressLoopIllustration(animation: _loop, connected: connected),
+          const SizedBox(height: OmiSpacing.xl),
+          Semantics(
+            header: true,
+            child: Text(connected ? l10n.pairingReadyTitle : l10n.pairingHoldCloseTitle, style: OmiType.title1),
+          ),
+          const SizedBox(height: OmiSpacing.sm),
+          if (status != null)
+            Semantics(
+              liveRegion: true,
+              child: Row(
+                children: [
+                  if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing && !empty)) ...[
+                    const OmiSpinner(size: OmiSpinnerSize.small),
+                    const SizedBox(width: OmiSpacing.xs),
+                  ],
+                  if (connected) ...[
+                    Icon(Icons.check_circle, size: 18, color: OmiColors.success),
+                    const SizedBox(width: OmiSpacing.xs),
+                  ],
+                  Expanded(
+                    key: const Key('pairing_accessory_status'),
+                    child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                  ),
+                ],
+              ),
+            ),
+          // In the scrolling content, so a long list never pushes the actions off screen.
+          if (listing) ...[
+            const SizedBox(height: OmiSpacing.lg),
+            AccessoryDeviceList(flow: _flow),
+          ],
+        ],
+        footer: [
+          const SizedBox(height: OmiSpacing.xl),
+          if (empty) ...[
+            OmiButton(
+              key: const Key('pairing_accessory_pair_new'),
+              label: l10n.pairingAddDevice,
+              expand: true,
+              onPressed: () => unawaited(_flow.pairNew()),
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+          ] else if (listing) ...[
+            // A slow connect to a listed device can be left for another one without waiting it out.
+            if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
+              OmiButton.secondary(
+                key: const Key('pairing_accessory_choose_different'),
+                label: l10n.pairingChooseDifferentDevice,
+                expand: true,
+                onPressed: () => unawaited(_flow.chooseDifferent()),
+              ),
+              const SizedBox(height: OmiSpacing.xxs),
+            ],
+            OmiButton.secondary(
+              key: const Key('pairing_accessory_pair_new'),
+              label: l10n.pairingPairNewDevice,
+              icon: Icons.add,
+              expand: true,
+              onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+          ] else if (_flow.canRetrySame) ...[
+            OmiButton(
+              key: const Key('pairing_accessory_choose_different'),
+              label: l10n.pairingChooseDifferentDevice,
+              expand: true,
+              onPressed: _flow.chooseDifferent,
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+            OmiButton.secondary(
+              key: const Key('pairing_accessory_try_again'),
+              label: l10n.tryAgain,
+              expand: true,
+              onPressed: () => unawaited(_flow.retrySame()),
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+          ] else if (retry) ...[
+            OmiButton(
+              key: const Key('pairing_accessory_try_again'),
+              label: l10n.tryAgain,
+              expand: true,
+              onPressed: _flow.start,
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+          ] else if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
+            OmiButton.secondary(
+              key: const Key('pairing_accessory_choose_different'),
+              label: l10n.pairingChooseDifferentDevice,
+              expand: true,
+              onPressed: _flow.chooseDifferent,
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+          ],
+          if (!connected) ...[
+            OmiButton.tertiary(
+              key: const Key('pairing_accessory_trouble'),
+              label: l10n.pairingHavingTrouble,
+              expand: true,
+              maxLines: null,
+              onPressed: () => OmiPairingHelpSheet.show(context),
+            ),
+            OmiButton.tertiary(
+              key: const Key('pairing_accessory_not_now'),
+              label: l10n.notNow,
+              expand: true,
+              maxLines: null,
+              onPressed: () => _leave(widget.onSkip),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// The line under a failed accessory pairing (onboarding and Home's Connect page).
+String accessoryPairingFailureText(BuildContext context, AccessoryPairingFailure? failure) {
+  final l10n = context.l10n;
+  return switch (failure) {
+    AccessoryPairingFailure.pickerUnavailable => l10n.pairingPickerUnavailable,
+    AccessoryPairingFailure.setupFailed => l10n.pairingSetupFailed,
+    AccessoryPairingFailure.connectFailed || null => l10n.pairingConnectFailed,
+  };
+}
+
+/// Gives up the app's access to a picked device that never connected: stops the connection attempt
+/// and removes its AccessorySetupKit authorization, so the picker lists it again later.
+Future<void> releaseAccessory(BtDevice device) async {
+  try {
+    await ServiceManager.instance().device.disconnectDevice(device.id);
+  } catch (_) {} // omi-ux-allow: silent-catch -- background cleanup; the removal below frees the device
+  await AccessorySetup.instance.remove(device.id);
+}
+
+/// Remove From Omi on a listed device: gives up the app's access to it (Settings → the app →
+/// Accessories) and, as Forget Device does, drops its saved entry and stops reconnecting to it, so an
+/// old pendant stays removed after a relaunch. False when iOS kept the accessory.
+Future<bool> removeAccessoryDevice(BtDevice device, {DeviceProvider? provider}) async {
+  final removed = await AccessorySetup.instance.remove(device.id);
+  if (!removed) return false;
+  final active = provider?.connectedDevice?.id.toUpperCase() == device.id.toUpperCase();
+  if (active) provider!.markDisconnectIntentional(device.id);
+  await SharedPreferencesUtil().btDeviceForget(device.id);
+  try {
+    await ServiceManager.instance().device.forgetDevice(device.id);
+  } catch (_) {} // omi-ux-allow: silent-catch -- the accessory is already removed; this only stops reconnecting
+  if (active) {
+    provider!.setIsConnected(false);
+    await provider.setConnectedDevice(null);
+    provider.updateConnectingStatus(false);
+  }
+  return true;
+}

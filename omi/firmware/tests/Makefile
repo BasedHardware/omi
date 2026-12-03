@@ -7,6 +7,8 @@ CPPFLAGS = -Istubs -I../omi/sim -DCONFIG_OMI_NATIVE_SIM=1 -DOMI_SAFE_MODE_HOST=1
 .PHONY: test
 test:
 	mkdir -p $(BUILD_DIR)
+	$(CC) $(CFLAGS) test_end_checkpoint.c -o $(BUILD_DIR)/test_end_checkpoint
+	$(BUILD_DIR)/test_end_checkpoint
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_safe_mode.c -o $(BUILD_DIR)/test_safe_mode
 	$(BUILD_DIR)/test_safe_mode
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_watchdog.c -o $(BUILD_DIR)/test_watchdog

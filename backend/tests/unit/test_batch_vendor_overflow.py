@@ -1,6 +1,7 @@
-"""GPU-capacity overflow: configured priorities start on a vendor while the GPU ring is past its SLO."""
+"""GPU-capacity overflow: admission stamps; the legacy capacity fallback keeps its FRESH saturation sampler."""
 
 import copy
+from functools import partial
 import json
 from types import SimpleNamespace
 
@@ -8,13 +9,17 @@ import pytest
 
 from config.batch_pipeline import Priority
 from config.batch_pipeline_vendor_overflow import overflow_priorities, thresholds
-from config.policy.batch import cohort_bucket
+from config.policy import BatchUnitPolicy
 from database import batch_pipeline_store as bps
 from tests.unit.test_batch_language_eligibility import admitted, upload
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import gpu_overflow, intake
 from utils.batch_pipeline import route_selection as rs
 from utils.batch_pipeline import vendor_route_contracts as c
 from utils.batch_pipeline import vendor_route_metrics as m
+from utils.batch_pipeline.provider_stt_admission import PENDING as PROVIDER_PENDING
+from utils.sync.lanes import SyncLane
+from utils.sync.legacy_dark import LegacySyncMode
 from utils.observability.reasons import VendorHealthReason, VendorRouteReason as Reason
 
 SUPPORTED = 'en'
@@ -64,15 +69,6 @@ class Health:
         return True, VendorHealthReason.HEALTHY
 
 
-class Probe:
-    def __init__(self, answer):
-        self.answer, self.calls = answer, 0
-
-    def __call__(self):
-        self.calls += 1
-        return self.answer
-
-
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
     for name in (*c.FLAGS, 'BATCH_LEGACY_CAPACITY_FALLBACK_ENABLED'):
@@ -87,96 +83,220 @@ def _cohort(monkeypatch, table=TABLE):
     monkeypatch.setenv('BATCH_VENDOR_ROUTE_TABLE', json.dumps(table))
 
 
-def _select(language, probe, *, uid=UID, eligible=True):
-    return rs.select_route(
-        language, byok=False, uid=uid, batch_percent=100.0, vendor_eligible=eligible, gpu_saturated=probe
-    )
+def _select(language, *, uid=UID, eligible=True):
+    return rs.select_route(language, byok=False, uid=uid, batch_percent=100.0, vendor_eligible=eligible)
 
 
-# --- selection -------------------------------------------------------------------------------------
+# --- selection and the admission stamp (SCA-5986) --------------------------------------------------
 
 
-def test_saturated_gpu_overflows_a_supported_unit_to_modulate_with_soniox_failover(monkeypatch):
+def test_a_capable_unit_always_starts_on_gpu_and_is_stamped_for_overflow(monkeypatch):
     _cohort(monkeypatch)
-    decision = _select(SUPPORTED, Probe(True))
-    assert (decision.selected, decision.reason) == ('modulate', Reason.GPU_OVERFLOW)
-    assert decision.route.stt_route == 'provider' and decision.route.provider_service == 'modulate'
-    assert decision.route.provider_reason == 'none'  # a vendor chosen over a capable GPU
-    assert decision.failover == ('soniox',)
-
-
-def test_unsaturated_gpu_keeps_the_unit_on_gpu(monkeypatch):
-    _cohort(monkeypatch)
-    probe = Probe(False)
-    decision = _select(SUPPORTED, probe)
+    decision = _select(SUPPORTED)
     assert (decision.selected, decision.reason) == ('gpu', Reason.ORDERED)
-    assert probe.calls == 1
+    assert decision.route.stt_route == 'parakeet'
+    assert rs.overflow_language(decision, SUPPORTED) == 'en'
+    assert rs.overflow_vendors(SUPPORTED) == ('modulate',)  # Soniox is failover-only in this table
 
 
-def test_no_probe_means_no_overflow(monkeypatch):
-    _cohort(monkeypatch)
-    assert _select(SUPPORTED, None).selected == 'gpu'
-
-
-def test_overflow_never_spends_soniox_as_a_primary(monkeypatch):
-    # Modulate down: the only other capable route is failover-only, so the unit waits for GPU.
+def test_the_stamp_and_vendors_skip_failover_only_and_unhealthy_vendors(monkeypatch):
     _cohort(monkeypatch)
     monkeypatch.setattr(rs, '_health', Health(down={'modulate'}))
-    probe = Probe(True)
-    decision = _select(SUPPORTED, probe)
-    assert decision.selected == 'gpu' and probe.calls == 0
-
-
-def test_floor_share_never_overflows_and_never_reads_the_backlog(monkeypatch):
-    _cohort(monkeypatch, {**copy.deepcopy(TABLE), 'gpu_floor_percent': 100.0})
-    probe = Probe(True)
-    decision = _select(SUPPORTED, probe)
-    assert (decision.selected, decision.reason) == ('gpu', Reason.GPU_FLOOR)
-    assert probe.calls == 0
-
-
-def test_floor_share_splits_owners_under_overflow(monkeypatch):
-    _cohort(monkeypatch, {**copy.deepcopy(TABLE), 'gpu_floor_percent': 50.0})
-    uids = [f'synthetic-owner-{i}' for i in range(400)]
-    on_gpu = {uid for uid in uids if _select(SUPPORTED, Probe(True), uid=uid).selected == 'gpu'}
-    assert on_gpu == {uid for uid in uids if cohort_bucket(uid, c.GPU_FLOOR_COHORT_SALT) < 50.0}
-
-
-def test_unsupported_language_is_untouched_by_overflow(monkeypatch):
-    _cohort(monkeypatch)
-    probe = Probe(True)
-    decision = _select(UNSUPPORTED, probe)
-    assert (decision.selected, decision.reason) == ('modulate', Reason.SOLE_CAPABLE)
-    assert probe.calls == 0
-
-
-def test_cheapest_vendor_first_is_not_overflow(monkeypatch):
-    table = {**copy.deepcopy(TABLE), 'selection': 'cheapest'}
-    table['routes']['gpu']['price_usd_per_audio_hour'] = 0.07
+    decision = _select(SUPPORTED)
+    # Health is read when the unit has waited, not at admission: the stamp stays.
+    assert rs.overflow_language(decision, SUPPORTED) == 'en'
+    assert rs.overflow_vendors(SUPPORTED) == ()  # no healthy primary vendor: the unit waits for GPU
+    table = copy.deepcopy(TABLE)
+    table['table_version'] = 'overflow-soniox-only'
+    table['rows'][0]['options'] = [_option('gpu'), _option('soniox')]  # Soniox is failover-only
     _cohort(monkeypatch, table)
-    probe = Probe(True)
-    assert (_select(SUPPORTED, probe).reason, probe.calls) == (Reason.CHEAPEST, 0)
+    decision = _select(SUPPORTED)
+    assert decision.table_version == 'overflow-soniox-only'
+    assert rs.overflow_language(decision, SUPPORTED) is None
 
 
-def test_overflow_is_dormant_outside_the_cohort_and_while_legacy_is_on(monkeypatch):
-    probe = Probe(True)
+def test_floor_share_and_unsupported_languages_are_never_stamped(monkeypatch):
+    _cohort(monkeypatch, {**copy.deepcopy(TABLE), 'gpu_floor_percent': 100.0})
+    decision = _select(SUPPORTED)
+    assert decision.reason is Reason.GPU_FLOOR and rs.overflow_language(decision, SUPPORTED) is None
+    _cohort(monkeypatch)
+    decision = _select(UNSUPPORTED)
+    assert decision.selected == 'modulate' and rs.overflow_language(decision, UNSUPPORTED) is None
+
+
+def test_no_stamp_outside_the_cohort_with_legacy_on_or_the_kill_switch(monkeypatch):
     monkeypatch.setenv('BATCH_VENDOR_ROUTE_TABLE', json.dumps(TABLE))
-    assert _select(SUPPORTED, probe).reason is Reason.NOT_IN_COHORT  # routing percent 0
+    decision = _select(SUPPORTED)
+    assert decision.reason is Reason.NOT_IN_COHORT and rs.overflow_language(decision, SUPPORTED) is None
     _cohort(monkeypatch)
-    assert _select(SUPPORTED, probe, eligible=False).reason is Reason.NOT_IN_COHORT
+    decision = _select(SUPPORTED, eligible=False)
+    assert decision.reason is Reason.NOT_IN_COHORT and rs.overflow_language(decision, SUPPORTED) is None
     monkeypatch.setenv('BATCH_VENDOR_ROUTING_ENABLED', 'false')
-    assert _select(SUPPORTED, probe).reason is Reason.KILL_SWITCH
-    assert probe.calls == 0
+    decision = _select(SUPPORTED)
+    assert decision.reason is Reason.KILL_SWITCH and rs.overflow_language(decision, SUPPORTED) is None
 
 
-def test_a_raising_probe_serves_todays_routing(monkeypatch):
+def test_the_builtin_table_never_stamps_or_names_an_overflow_vendor(monkeypatch):
+    # An unset or unusable table serves today's routing: Modulate only where Parakeet cannot serve.
     _cohort(monkeypatch)
+    monkeypatch.setattr(rs, 'current_table', lambda: (c.BUILTIN_TABLE, c.VendorRouteTableOutcome.BUILTIN))
+    decision = _select(SUPPORTED)
+    assert decision.selected == 'gpu' and decision.table_version == c.BUILTIN_TABLE.table_version
+    assert rs.overflow_language(decision, SUPPORTED) is None
+    assert rs.overflow_vendors(SUPPORTED) == ()
 
-    def boom():
-        raise RuntimeError('backlog read failed')
 
-    decision = _select(SUPPORTED, boom)
-    assert decision.selected == 'gpu' and decision.route.stt_route == 'parakeet'
+def test_cohort_is_rechecked_at_the_current_percent(monkeypatch):
+    _cohort(monkeypatch)
+    job = {'owner_id': UID, 'policy': {'batch_percent': 100.0}}
+    assert rs.overflow_in_cohort(job) is True
+    monkeypatch.setenv('BATCH_VENDOR_ROUTING_PERCENT', '0')  # a ramp rollback stops new moves
+    assert rs.overflow_in_cohort(job) is False
+    assert rs.overflow_in_cohort({'policy': {}}) is False  # malformed: never moves
+
+
+@pytest.mark.parametrize(
+    'raw,expected',
+    [
+        ('', {Priority.FRESH}),
+        ('recent', {Priority.FRESH, Priority.RECENT}),
+        (' FRESH, Deep ', {Priority.FRESH, Priority.DEEP}),
+        ('fresh,recent,', {Priority.FRESH}),
+        ('recent,unknown', {Priority.FRESH}),
+    ],
+)
+def test_predecessor_priority_parser(monkeypatch, raw, expected):
+    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', raw)
+    assert overflow_priorities() == expected
+
+
+@pytest.mark.parametrize(
+    'saturated,healthy,in_cohort,floor,priority,enabled,expected_vendor,samples',
+    [
+        (True, True, True, 0, Priority.FRESH, True, 'modulate', 1),
+        (True, True, True, 0, Priority.RECENT, True, 'modulate', 1),
+        (False, True, True, 0, Priority.FRESH, True, 'none', 1),
+        (True, False, True, 0, Priority.FRESH, True, 'none', 0),
+        (True, True, False, 0, Priority.FRESH, True, 'none', 0),
+        (True, True, True, 100, Priority.FRESH, True, 'none', 0),
+        (True, True, True, 0, Priority.DEEP, True, 'none', 0),
+        (True, True, True, 0, Priority.FRESH, False, 'none', 0),
+    ],
+)
+def test_sync_predecessor_route_matrix(
+    monkeypatch, saturated, healthy, in_cohort, floor, priority, enabled, expected_vendor, samples
+):
+    _cohort(monkeypatch, {**TABLE, 'gpu_floor_percent': floor})
+    if not in_cohort:
+        monkeypatch.setenv('BATCH_VENDOR_ROUTING_PERCENT', '0')
+    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', 'fresh,recent')
+    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENABLED', str(enabled).lower())
+    monkeypatch.setattr(rs, '_health', Health(down=() if healthy else {'modulate'}))
+    store, calls = MemoryStore(), []
+
+    def backlog(sample_store, sample_priority):
+        calls.append((sample_store, sample_priority))
+        return saturated
+
+    monkeypatch.setattr(gpu_overflow, 'saturated', backlog)
+    route, provider, deferred = intake._select_intake_route(
+        SUPPORTED,
+        uid=UID,
+        byok=False,
+        policy=BatchUnitPolicy(batch_percent=100),
+        mode=LegacySyncMode.DRAINING,
+        vendor_table=True,
+        store=store,
+        priority=int(priority),
+        sync_predecessor=True,
+    )
+    assert route.provider_service == expected_vendor
+    assert provider is (expected_vendor != 'none')
+    assert calls == [(store, int(priority))] * samples
+    assert deferred is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'lane,recording_age_seconds,priority,sync_predecessor,saturated,expected_provider,expected_stamp',
+    [
+        (SyncLane.FRESH, 0, Priority.FRESH, True, True, True, False),
+        (SyncLane.FRESH, 0, Priority.FRESH, True, False, False, False),
+        (SyncLane.FRESH, 0, Priority.FRESH, False, True, False, True),
+        pytest.param(SyncLane.FRESH, 3600, Priority.RECENT, True, True, True, False, id='saturated-recent-fresh'),
+        pytest.param(
+            SyncLane.BACKFILL, 86400, Priority.RECENT, True, True, False, True, id='saturated-recent-backfill'
+        ),
+    ],
+)
+async def test_sync_predecessor_enqueue_boundary(
+    monkeypatch, lane, recording_age_seconds, priority, sync_predecessor, saturated, expected_provider, expected_stamp
+):
+    _cohort(monkeypatch)
+    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', 'fresh,recent')
+    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'true')
+    sampled_priorities = []
+
+    def backlog(_store, sampled_priority):
+        sampled_priorities.append(sampled_priority)
+        return saturated
+
+    monkeypatch.setattr(gpu_overflow, 'saturated', backlog)
+    monkeypatch.setattr(intake, 'accept_upload', partial(intake.accept_upload, sync_predecessor=sync_predecessor))
+    store, dispatches = MemoryStore(), []
+    store.namespace = 'batch_pipeline_dev'
+    admit = intake.admit
+
+    def admit_staged_audio(store, items, *args, **kwargs):
+        # The fixture stages synthetic bytes, so provide the reservation that its fake stager omits.
+        from database.batch_pipeline_intake import artifact_id
+
+        for item in items:
+            store.rows['artifacts', artifact_id(item.segment_id, item.audio_uri)] = {
+                'owner_id': item.owner_id,
+                'privacy_generation': item.privacy_generation,
+            }
+        return admit(store, items, *args, **kwargs)
+
+    monkeypatch.setattr(intake, 'admit', admit_staged_audio)
+
+    def push_outbox(segment_id, uid, payload, ready_at, *, tx, now):
+        dispatches.append((segment_id, payload, tx.get('jobs', segment_id)['state']))
+        return SimpleNamespace(wake_token=None)
+
+    async def fail_loud(error, *_):
+        raise error
+
+    monkeypatch.setattr(intake, '_upload_failure_response', fail_loud)
+    monkeypatch.setattr(intake, 'outbox_for', lambda _: SimpleNamespace(enqueue=push_outbox))
+    response, staged, _ = await upload(
+        monkeypatch,
+        user_language='en',
+        single=True,
+        mode='draining',
+        batch_percent=100.0,
+        stop_after_staging=False,
+        store=store,
+        lane=lane.value,
+        recording_age_seconds=recording_age_seconds,
+    )
+    assert response.status_code == 202
+    assert len(staged) == 1
+    segment = staged[0].segment_id
+    job = store.rows['jobs', segment]
+    assert job['priority'] == int(priority)
+    assert sampled_priorities == ([int(priority)] if sync_predecessor and lane is SyncLane.FRESH else [])
+    assert job['state'] == (PROVIDER_PENDING if expected_provider else 'ready')
+    assert job['requires_compute_admission'] is not expected_provider
+    assert ('overflow_language' in job) is expected_stamp
+    assert ('overflow_due_at' in job) is expected_stamp
+    assert bool([key for key in store.rows if key[0] == 'queues']) is not expected_provider
+    if expected_provider:
+        assert job['stt_route']['provider_service'] == 'modulate'
+        assert dispatches == [(segment, {'segment_id': segment}, PROVIDER_PENDING)]
+    else:
+        assert dispatches == []
 
 
 # --- thresholds ------------------------------------------------------------------------------------
@@ -196,35 +316,6 @@ def test_thresholds(monkeypatch, enter, expected):
     if enter is not None:
         monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', enter)
     assert thresholds() == expected
-
-
-@pytest.mark.parametrize(
-    'raw,expected',
-    [
-        (None, {Priority.FRESH}),
-        ('', {Priority.FRESH}),
-        ('   ', {Priority.FRESH}),
-        ('fresh', {Priority.FRESH}),
-        ('fresh,recent', {Priority.FRESH, Priority.RECENT}),
-        ('recent', {Priority.FRESH, Priority.RECENT}),
-        ('deep', {Priority.FRESH, Priority.DEEP}),
-        (' FRESH , recent,DEEP ', set(Priority)),
-        ('fresh,recent,recent', {Priority.FRESH, Priority.RECENT}),
-        ('fresh,recent,unknown', {Priority.FRESH}),
-        ('fresh,,recent', {Priority.FRESH}),
-        ('recent,', {Priority.FRESH}),
-        (',', {Priority.FRESH}),
-        ('1', {Priority.FRESH}),
-        ('fresh recent', {Priority.FRESH}),
-    ],
-)
-def test_overflow_priorities_fail_closed_to_fresh_and_read_env_per_call(monkeypatch, raw, expected):
-    assert overflow_priorities() == frozenset({int(Priority.FRESH)})
-    if raw is not None:
-        monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', raw)
-    actual = overflow_priorities()
-    assert isinstance(actual, frozenset)
-    assert actual == frozenset(int(priority) for priority in expected)
 
 
 # --- the backlog signal ----------------------------------------------------------------------------
@@ -272,6 +363,29 @@ def test_hysteresis_enters_at_enter_and_leaves_below_exit():
     overflow, _ = _overflow([(age, BUSY) for age in ages], clock)
     assert _answers(overflow, clock, 6) == [False, True, True, True, False, False]
     assert m.GPU_OVERFLOW_ACTIVE.labels(priority='fresh')._value.get() == 0
+
+
+@pytest.mark.parametrize(
+    'enter,answers',
+    [
+        # Backlog age at each 30 s sample: 500, 700, 1200, 500, 350, 299.
+        (None, [False, False, True, False, False, False]),  # default 1200: on at 1200, off below 600
+        ('600', [False, True, True, True, True, False]),  # served 600: on at 600, off below 300
+    ],
+    ids=['default-1200', 'served-600'],
+)
+def test_the_served_ten_minutes_also_moves_the_saturation_sampler(monkeypatch, enter, answers):
+    """The sampler behind the backend-sync FRESH-lane upload gate and the legacy capacity fallback
+    reads the same setting: at 600 a class reads saturated from a 10-minute backlog (20 before) and
+    stays so until the backlog is under 5 minutes (10 before). The 300-unit gate is unchanged."""
+    if enter is not None:
+        monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', enter)
+    clock = Clock()
+    ages = [500.0, 700.0, 1200.0, 500.0, 350.0, 299.0]
+    overflow, _ = _overflow([(age, BUSY) for age in ages], clock)
+    assert _answers(overflow, clock, 6) == answers
+    quiet, _ = _overflow([(5000.0, 299)], Clock())  # fewer than 300 waiting: never saturated
+    assert quiet.saturated() is False
 
 
 def test_stuck_heads_are_not_a_backlog():
@@ -509,95 +623,32 @@ def test_a_prefix_of_holds_reads_as_no_backlog():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('priority,offered', [(Priority.FRESH, True), (Priority.RECENT, False), (Priority.DEEP, False)])
-async def test_intake_offers_overflow_to_fresh_units_only(monkeypatch, priority, offered):
-    seen = {}
-    real = intake.select_route
-
-    def spy(*args, **kwargs):
-        seen.update(kwargs)
-        return real(*args, **kwargs)
-
-    reads = []
-    monkeypatch.setattr(intake, 'select_route', spy)
-    monkeypatch.setattr(intake, 'priority_for', lambda lane, age: priority)
-    monkeypatch.setattr(
-        intake.gpu_overflow,
-        'saturated',
-        lambda store, sampled_priority: reads.append((store, sampled_priority)) or True,
-    )
-    response, staged, _ = await upload(monkeypatch, user_language='en', single=True, mode='draining')
-    assert admitted(response, staged)  # draining: no legacy to fall back to
-    if offered:
-        assert seen['gpu_saturated']() is True and len(reads) == 1
-        assert reads[0][1] == int(priority)
-        monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'false')
-        assert seen['gpu_saturated']() is False and len(reads) == 1  # the switch is checked first
-    else:
-        assert seen['gpu_saturated'] is None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'raw,priority,saturated,kill,expected',
-    [
-        (None, Priority.RECENT, True, False, 'gpu'),
-        ('fresh,recent', Priority.RECENT, True, False, 'modulate'),
-        ('fresh,recent', Priority.RECENT, False, False, 'gpu'),
-        ('fresh,recent', Priority.RECENT, True, True, 'gpu'),
-        ('fresh,recent', Priority.DEEP, True, False, 'gpu'),
-        ('fresh,recent,broken', Priority.RECENT, True, False, 'gpu'),
-        ('fresh,,recent', Priority.RECENT, True, False, 'gpu'),
-        ('fresh,recent,deep', Priority.DEEP, True, False, 'modulate'),
-        (None, Priority.FRESH, True, False, 'modulate'),
-    ],
-)
-async def test_intake_routes_only_configured_priorities_using_their_own_saturation(
-    monkeypatch, raw, priority, saturated, kill, expected
-):
+@pytest.mark.parametrize('priority', list(Priority))
+async def test_intake_never_starts_a_capable_unit_on_a_vendor_for_capacity(monkeypatch, priority):
+    """Whatever the priority and however old the backlog, admission starts the unit on GPU and
+    stamps it; the GPU backlog is never read at admission for routing."""
     _cohort(monkeypatch)
-    if raw is not None:
-        monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', raw)
-    if kill:
-        monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'false')
     monkeypatch.setattr(intake, 'priority_for', lambda lane, age: priority)
-    asked = []
-
-    def sample(store, sampled_priority):
-        asked.append(sampled_priority)
-        # Other priorities are saturated even when this unit's priority is not.
-        return saturated if sampled_priority == int(priority) else True
-
-    monkeypatch.setattr(intake.gpu_overflow, 'saturated', sample)
-    decisions = []
-    select = intake.select_route
-
-    def spy(*args, **kwargs):
-        decision = select(*args, **kwargs)
-        decisions.append(decision)
-        return decision
-
-    monkeypatch.setattr(intake, 'select_route', spy)
+    monkeypatch.setattr(intake.gpu_overflow, 'saturated', lambda *args: pytest.fail('backlog read at admission'))
+    decisions, stamps = [], []
+    select, stamp = intake.select_route, intake.route_overflow_language
+    monkeypatch.setattr(intake, 'select_route', lambda *a, **k: decisions.append(select(*a, **k)) or decisions[-1])
+    monkeypatch.setattr(intake, 'route_overflow_language', lambda *a: stamps.append(stamp(*a)) or stamps[-1])
     response, staged, _ = await upload(
         monkeypatch, user_language='en', single=True, mode='draining', batch_percent=100.0
     )
     assert admitted(response, staged)
-    assert len(decisions) == 1
-    assert decisions[0].selected == expected
-    assert decisions[0].route.stt_route == ('parakeet' if expected == 'gpu' else 'provider')
-    assert asked == ([int(priority)] if priority in overflow_priorities() and not kill else [])
+    assert [d.selected for d in decisions] == ['gpu']
+    assert stamps == ['en']
 
 
 @pytest.mark.asyncio
-async def test_enabled_recent_overflow_does_not_expand_legacy_capacity_fallback(monkeypatch):
+async def test_intake_never_stamps_while_legacy_is_on(monkeypatch):
     _cohort(monkeypatch)
-    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', 'fresh,recent')
-    monkeypatch.setattr(intake, 'priority_for', lambda lane, age: Priority.RECENT)
-    monkeypatch.setattr(intake.gpu_overflow, 'saturated', lambda *args: pytest.fail('legacy RECENT sampled'))
-    recorded = _fallbacks(monkeypatch)
+    monkeypatch.setattr(intake.gpu_overflow, 'saturated', lambda store: False)
+    monkeypatch.setattr(intake, 'route_overflow_language', lambda *a: pytest.fail('stamped with legacy on'))
     response, staged, _ = await upload(monkeypatch, user_language='en', single=True, mode='on')
     assert admitted(response, staged)
-    assert all(labels['reason'] != 'capacity_full' for labels in recorded)
 
 
 def test_the_overflow_audio_counter_keeps_its_contract_name():

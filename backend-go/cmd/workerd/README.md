@@ -25,7 +25,6 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `FIRESTORE_PROJECT` | required | Google Cloud project ID |
 | `ENCRYPTION_SECRET` | required | At least 32 bytes, per `crypt.Check` |
 | `WORKER_QUIET_RECOVERY_ENABLED` | false | Drive due quiet wakes once the archive and ordinary serving handler are configured |
-| `WORKER_EPISODE_INTAKE_AUDIENCE`, `WORKER_EPISODE_INTAKE_CALLER` | unset | Enable the internal intake repair route for the configured Google workload identity |
 | `WORKER_FINALIZATION_GATEWAY_ENABLED` | false | Configure the keyed finalization notes gateway |
 | `OMI_LLM_GATEWAY_URL`, `OMI_LLM_GATEWAY_SERVICE_TOKEN` | unset | Required when the keyed gateway is enabled. `LLM_GATEWAY_SERVICE_TOKEN` is the token fallback |
 | `WORKER_SUMMARY_REPAIR_ENABLED` | false | Run the due-summary scan in workerd |
@@ -77,12 +76,6 @@ registry still requires the complete set of serving ports.
 | Default-off composition and explicit config | `TestWorkerdFinalizationGatewayIsOptIn` |
 | F10. One notes POST across a lost response and a retryable bare 404 during recovery | `TestF10WorkerdRecoversNotesThroughKeyedGateway` |
 | F10. The durable creation time enforces the paid replay cutoff | `TestF10WorkerdRefusesPaidSubmissionAtOriginalJobCutoff` |
-
-## Serving sync episode intake
-
-For the serving sync producer, set `SYNC_EPISODE_INTAKE_ORIGIN` to the private HTTPS
-workerd origin and `WORKER_EPISODE_INTAKE_AUDIENCE` to the same audience used by
-workerd. The Python episode hook selects the owner and completes its recovery notes first.
 
 ## Private account erase listener
 

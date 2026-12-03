@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from models.boundary_evidence import BoundarySignal
-from utils.episodes.boundaries import context_signal
+from utils.boundary_evidence.boundaries import context_signal
 from utils.conversations.call_metadata import call_fields
 from utils.daily_summary_read_contract import summary_read_payload
 from utils.other import daily_recap

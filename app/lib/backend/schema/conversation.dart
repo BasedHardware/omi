@@ -895,6 +895,9 @@ class SyncLocalFilesResponse {
   /// Last permanent upload error message for SyncStatus.error surfacing.
   String? localUploadPermanentError;
 
+  /// Every eligible local WAL was waiting for its mobile batch hold to release.
+  bool localUploadHeldOnly;
+
   SyncLocalFilesResponse({
     this.frameOutcomes,
     required this.newConversationIds,
@@ -905,6 +908,7 @@ class SyncLocalFilesResponse {
     this.localUploadFailures = 0,
     this.localUploadPermanentFailures = 0,
     this.localUploadPermanentError,
+    this.localUploadHeldOnly = false,
   });
 
   bool get hasPartialFailure => failedSegments > 0;
@@ -985,6 +989,14 @@ class SyncJobStatusResponse {
   });
 
   bool get isTerminal => status == 'completed' || status == 'partial_failure' || status == 'failed';
+
+  /// Phone-first (SCA-6157 C): the server kept nothing for this upload; the phone keeps the
+  /// recording and transcribes it on device.
+  bool get keptOnDevice => status == 'kept_on_device' || reasonCode == 'keep_on_device';
+
+  /// The server's last word on this job, which a receipt wait may return: a terminal status, or
+  /// `kept_on_device` (contract §2: the receipt answers it like a poll does).
+  bool get isSettled => isTerminal || keptOnDevice;
   bool get isSuccess => status == 'completed';
   bool get isPartialFailure => status == 'partial_failure';
 

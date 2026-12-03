@@ -38,6 +38,12 @@ class ReliabilityExperiments {
   static const Map<String, String> registered = {
     'receipt_long_poll': 'While foregrounded, one open receipts-wait request (waitForSyncReceipts) reports finished '
         'upload jobs; those jobs leave the per-job GET polling. Off: GET polling only, the endpoint is never called.',
+    'receipt_finished_note': 'With receipt_long_poll, against a server running the same experiment (its wait reads '
+        'job state only for a job it knows finished). The receipts wait lists the 16 most recently uploaded jobs '
+        'instead of rotating through all of them, and a job the wait covers also gets an ordinary status GET once '
+        'it is a minute old, at most once a minute (the server\'s longer hints still apply); in the foreground a '
+        'reconcile pass runs at least once a minute while jobs are outstanding. Off: a job the wait covers is '
+        'never status-polled.',
     'receipt_check_during_drain': 'While one upload or drain is in flight, accepted jobs are status-checked every '
         '20 s. Off: no status check until the drain ends.',
     'status_fetch_failure_isolated': 'An exception from one job status GET becomes a transient (or throttled) '
@@ -47,7 +53,15 @@ class ReliabilityExperiments {
     'end_open_conversation': 'Every way of ending a conversation (End Conversation, Finish, Wrap Up, the record '
         'button\'s stop, a pendant double-tap) seals the speech file the phone is still writing, so it uploads in '
         'the normal order instead of running to its 60 s cap, and sends the moment of the End with the request '
-        '(X-Omi-Ended-At). Off: the open file is left to its own rules and no End time is sent.',
+        '(X-Omi-Ended-At). When the server stores the End before its conversation exists, Home\'s Processing row '
+        'is handed to the conversation that carries the same End time (v3_manual_cut_at) and is removed after two '
+        'minutes if none comes. Off: the open file is left to its own rules and no End time is sent.',
+    'end_checkpoint': 'Every way of ending a conversation (End Conversation, Finish, Wrap Up, a pendant double-tap) is a '
+        'barrier in the audio: the phone waits up to 1.5 s for the closing pendant packet (the pendant names it in '
+        'its double-tap event, else the last packet received plus 300 ms), then sends an end_checkpoint frame right '
+        'after it on the live socket, or seals, tags and uploads the batch file that holds it. The End request '
+        'carries X-Omi-End-Id and X-Omi-End-Lane, and the server finalizes once that audio is transcribed (bounded). '
+        'Also stamps X-Omi-Ended-At. Off: the End finalizes with whatever the server already has.',
     'fast_end_feedback': 'After a conversation is ended (End Conversation, Finish, Wrap Up, the record button\'s '
         'stop or a pendant double-tap), two waiting requests (waitForConversationSummary) return it the moment it is '
         'committed with its outline and the moment its summary is stored; Home, the open conversation page and the '
@@ -88,6 +102,35 @@ class ReliabilityExperiments {
         'the title keeps saying Transcribing… or Writing summary… until the summary is stored. Off: Home lists only '
         'completed rows, so "Processing…" stays until the summary is stored, and a tile in the pipeline shows a '
         'spinner or a pen.',
+    'no_live_player': 'The conversation page of a conversation still in progress has no audio player: its bar is '
+        'Ask Omi and, where it applies, End Conversation; a tap on a transcript line does not seek, and no audio '
+        'is loaded for it. The player comes back when the conversation ends. Off: the Transcript tab shows the '
+        'player over the audio saved so far.',
+    'title_at_end': 'A conversation still in progress reads "Listening" on Home and on its page, whatever name '
+        'the server holds for it; its name shows once it has ended. With the server\'s experiment of the same name '
+        'no name is made before the end at all. Off: a name the server made from the first minutes shows while '
+        'the conversation is still open.',
+    'live_words_cascade': 'Needs vendor_recognizer_on_opened_app; alone it does nothing. Parts 2 and 3 also need '
+        'end_open_conversation (the End instant comes from it). (1) The merged live words '
+        'put the vendor first: per stretch of audio time the list shows the vendor\'s words where it has them and '
+        'the phone\'s own recogniser\'s words only where the vendor has none (stored text still replaces both). The '
+        'phone\'s recogniser is not started when the account\'s language is multi-language or outside its list, so '
+        'those accounts see the vendor\'s words only. The local counters report words the vendor replaced, words '
+        'only the phone\'s recogniser had, and seconds of sent audio with words from neither. (2) Ending a '
+        'conversation cuts the live words at the End instant (the X-Omi-Ended-At time), per word: Home\'s Listening '
+        'row, the Listening page and the open conversation\'s grey lines show only words spoken after it, and the '
+        'display connection is told, so the vendor line in progress is broken there. (3) The End request carries '
+        'the vendor\'s live words for the conversation being ended (live_tail: plain words with times, newest 600 '
+        'words; never the phone\'s own recogniser\'s), for its first summary and, when no stored text has landed '
+        'yet, for the server to write the ended conversation at once (end_open_conversation). '
+        '(4) A grey word stays until a stored line covers its moment of audio '
+        '(within 2 s) or, where stored text exists to compare with, until it is five minutes old; this replaces '
+        'the rule that dropped every live line older than the last stored line minus 10 s. A conversation that '
+        'has ended keeps the live words of its own time range on its page by the same rule, and a silence as long '
+        'as a conversation restarts the Listening row\'s stretch without wiping the earlier words. (5) The '
+        'phone\'s recogniser\'s phrases are joined into one paragraph of the draft (a new one after a 3 s pause or '
+        '600 characters) instead of one line per phrase. Off: the phone\'s recogniser comes first and the vendor fills its holes, an '
+        'End leaves the live words as they are, and the End request carries no words.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};

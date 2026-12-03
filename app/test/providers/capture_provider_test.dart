@@ -270,39 +270,6 @@ class _HangingConversationLocationCapture extends ConversationLocationCapture {
   }
 }
 
-class _FakeBatchMicRecorder implements IMicRecorderService {
-  int startBatchCalls = 0;
-  bool emitRecordingOnStart = false;
-
-  @override
-  Future<void> start({
-    required Function(Uint8List bytes) onByteReceived,
-    Function()? onRecording,
-    Function()? onStop,
-    Function()? onInitializing,
-    Function()? onStalled,
-    Function(bool began)? onInterruption,
-  }) async {
-    if (emitRecordingOnStart) onRecording?.call();
-  }
-
-  @override
-  Future<void> startBatch({
-    Function()? onStop,
-    Function(bool began)? onInterruption,
-    Function()? onBatchStalled,
-    Function(String code, String message)? onError,
-  }) async {
-    startBatchCalls++;
-  }
-
-  @override
-  void stop() {}
-
-  @override
-  void probeStallAfterForeground() {}
-}
-
 class _IdentifiedSocketService extends TranscriptSegmentSocketService {
   _IdentifiedSocketService(this.id, this.onSubscribed)
       : super.withSocket(16000, BleAudioCodec.pcm16, 'en', _TrackingSocket());
@@ -780,35 +747,6 @@ void main() {
         );
     expect(locationCapture.calls, 1);
     locationCapture.complete();
-    provider.dispose();
-  });
-
-  test('phone batch starts native audio before waiting for location metadata', () async {
-    await SharedPreferencesUtil().remove('phoneBatchGeolocation');
-    final locationCapture = _HangingConversationLocationCapture();
-    final micRecorder = _FakeBatchMicRecorder();
-    final provider = CaptureProvider(
-      conversationLocationCapture: locationCapture,
-      microphonePermissionRequester: () async => true,
-      phoneMicBatchRecorder: micRecorder,
-    );
-
-    await provider.startPhoneMicBatchForTesting().timeout(
-          const Duration(seconds: 2),
-          onTimeout: () => fail('phone batch start blocked on location capture'),
-        );
-
-    expect(micRecorder.startBatchCalls, 1);
-    expect(provider.recordingState, RecordingState.record);
-    expect(locationCapture.calls, 1);
-    var preferences = await SharedPreferences.getInstance();
-    expect(preferences.getString('phoneBatchGeolocation'), isNull);
-
-    locationCapture.complete();
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
-    preferences = await SharedPreferences.getInstance();
-    expect(preferences.getString('phoneBatchGeolocation'), isNotNull);
     provider.dispose();
   });
 
@@ -1390,26 +1328,6 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('shows reconnecting warning when socket closes during phone mic recording', (tester) async {
-      final provider = CaptureProvider();
-      provider.onConnectionStateChanged(true);
-      provider.updateRecordingState(RecordingState.record);
-
-      await _pumpAppWithScaffold(tester);
-
-      provider.onClosed();
-      // Prevent keepalive reconnect branch from attempting websocket work in this test.
-      provider.updateRecordingState(RecordingState.stop);
-      await tester.pump();
-
-      final context = tester.element(find.byType(Scaffold));
-      final expectedText = AppLocalizations.of(context).transcriptionPausedReconnecting;
-
-      expect(find.byType(SnackBar), findsOneWidget);
-      expect(find.text(expectedText), findsOneWidget);
-      provider.dispose();
-    });
-
     testWidgets('does not show reconnecting warning when not phone mic recording', (tester) async {
       final provider = CaptureProvider();
       provider.onConnectionStateChanged(true);
@@ -1476,19 +1394,6 @@ void main() {
   // interruption from an incoming call) left recordingState stuck at `record`,
   // so the UI kept claiming the session was live while the pipeline was dead.
   group('onClosed recordingState reflection (#6499)', () {
-    test('flips record to interrupted when socket drops during phone mic', () {
-      final provider = CaptureProvider();
-      provider.onConnectionStateChanged(true);
-      provider.updateRecordingState(RecordingState.record);
-
-      provider.onClosed();
-
-      expect(provider.recordingState, RecordingState.interrupted);
-      // Stop the state so the keepalive timer doesn't try to reconnect.
-      provider.updateRecordingState(RecordingState.stop);
-      provider.dispose();
-    });
-
     test('leaves deviceRecord state untouched when socket drops', () {
       final provider = CaptureProvider();
       provider.onConnectionStateChanged(true);
@@ -1553,39 +1458,6 @@ void main() {
       provider.dispose();
     });
 
-    test('onConnected restores record from interrupted', () async {
-      final mic = _FakeBatchMicRecorder()..emitRecordingOnStart = true;
-      final provider = CaptureProvider(
-        phoneMicRecorder: mic,
-        microphonePermissionRequester: () async => true,
-        openSocket: ({
-          required codec,
-          required sampleRate,
-          required language,
-          required force,
-          source,
-          clientConversationId,
-          customSttConfig,
-          geolocation,
-        }) async =>
-            null,
-      );
-      addTearDown(provider.dispose);
-      provider.onConnectionStateChanged(true);
-      await provider.streamRecording();
-      expect(provider.liveCaptureSource, 'phone');
-      expect(provider.recordingState, RecordingState.record);
-
-      provider.onClosed();
-      await provider.pendingSourceSwitch;
-      expect(provider.recordingState, RecordingState.interrupted);
-
-      provider.onConnected();
-      await provider.pendingSourceSwitch;
-      expect(provider.recordingState, RecordingState.record);
-      await provider.stopStreamRecording();
-    });
-
     test('onConnected does not alter stop state', () {
       final provider = CaptureProvider();
       provider.onConnectionStateChanged(true);
@@ -1594,16 +1466,6 @@ void main() {
       provider.onConnected();
 
       expect(provider.recordingState, RecordingState.stop);
-      provider.dispose();
-    });
-
-    test('recordingDeviceServiceReady includes interrupted state', () {
-      final provider = CaptureProvider();
-      provider.updateRecordingState(RecordingState.interrupted);
-
-      expect(provider.recordingDeviceServiceReady, isTrue);
-
-      provider.updateRecordingState(RecordingState.stop);
       provider.dispose();
     });
   });
@@ -1943,7 +1805,6 @@ void main() {
         final provider = _NullSocketCaptureProvider();
         provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
         provider.updateRecordingState(RecordingState.deviceRecord);
-        final timersBefore = async.pendingTimers.length;
         var completed = false;
 
         provider.changeAudioRecordProfile(audioCodec: BleAudioCodec.lc3FS1030).then((_) => completed = true);
@@ -1951,7 +1812,11 @@ void main() {
 
         expect(completed, isTrue);
         expect(SharedPreferencesUtil().getBool('nativeBleStreamingEnabled'), isFalse);
-        expect(async.pendingTimers.length, timersBefore + 1);
+        // The keepalive and continuity watchdog also own periodic timers.
+        expect(
+          async.pendingTimers.any((timer) => !timer.isPeriodic && timer.duration == const Duration(seconds: 1)),
+          isTrue,
+        );
         provider.dispose();
       });
     });
@@ -2208,77 +2073,6 @@ void main() {
 
       provider.releaseAll();
       await next;
-      provider.dispose();
-    });
-
-    test('does not drop a forced attempt', () async {
-      final provider = _GatedSocketCaptureProvider();
-
-      final first = startAttempt(provider);
-      await settle();
-      expect(provider.openCalls, 1);
-
-      // Settings/profile changes stop the current socket and must replace it
-      // even while an attempt is in flight.
-      provider.updateRecordingState(RecordingState.record);
-      final forced = provider.onTranscriptionSettingsChanged();
-      await settle();
-      expect(provider.openCalls, 2, reason: 'a forced reconnect must not be gated');
-
-      provider.releaseAll();
-      await first;
-      await forced;
-      provider.dispose();
-    });
-
-    test('does not install a stale socket after a newer forced attempt', () async {
-      final provider = _GatedSocketCaptureProvider();
-      provider.returnSockets = true;
-
-      final first = startAttempt(provider);
-      await settle();
-      provider.updateRecordingState(RecordingState.record);
-      final forced = provider.onTranscriptionSettingsChanged();
-      await settle();
-      expect(provider.openCalls, 2);
-
-      provider.release(1);
-      try {
-        await forced;
-      } catch (error) {
-        expect(error, isA<StateError>());
-      }
-      expect(provider.lastSubscribedId, 1);
-
-      provider.release(0);
-      await first;
-      expect(provider.lastSubscribedId, 1);
-      provider.dispose();
-    });
-
-    test('stays gated while a forced attempt with the same parameters runs', () async {
-      final provider = _GatedSocketCaptureProvider();
-
-      final first = startAttempt(provider);
-      await settle();
-      expect(provider.openCalls, 1);
-
-      // Same parameters as the attempt in flight, so both share a guard key.
-      provider.updateRecordingState(RecordingState.record);
-      final forced = provider.onTranscriptionSettingsChanged();
-      await settle();
-      expect(provider.openCalls, 2);
-
-      // The first attempt finishing must not ungate the forced one still
-      // connecting, or the next keep-alive tick opens a third socket.
-      provider.release(0);
-      await first;
-
-      await startAttempt(provider);
-      expect(provider.openCalls, 2, reason: 'a repeat must stay gated while the forced attempt is in flight');
-
-      provider.releaseAll();
-      await forced;
       provider.dispose();
     });
 

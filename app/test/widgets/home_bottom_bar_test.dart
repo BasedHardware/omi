@@ -3,6 +3,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversation_detail/page.dart' show detailFloatingBarBottom;
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/services/dev_controls/addressability_catalog.dart';
@@ -82,6 +83,28 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('the footer bar rests where the Listening and conversation bars do', (tester) async {
+    Future<double> offsetFor(double inset) async {
+      late double offset;
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(viewPadding: EdgeInsets.only(bottom: inset)),
+          child: Builder(
+            builder: (context) {
+              offset = homeChatBarOffset(context);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      return offset;
+    }
+
+    for (final inset in [0.0, 34.0, 48.0]) {
+      expect(await offsetFor(inset), detailFloatingBarBottom(inset), reason: 'inset $inset');
+    }
+  });
+
   testWidgets('keeps the chat bar and page clearances tied to the system inset', (tester) async {
     late double chatBarOffset;
     late double clearance;
@@ -100,8 +123,8 @@ void main() {
       ),
     );
 
-    // The chat bar floats just above the home indicator, never over it.
-    expect(chatBarOffset, 34 + kHomeChatBarBottomGap);
+    // The chat bar rests where the Listening page's bar does, on the home indicator's line.
+    expect(chatBarOffset, detailFloatingBarBottom(34));
     // Pages without the chat bar scroll clear of the inset.
     expect(clearance, 34 + kHomeScrollEndPadding);
     // Home content clears the chat bar that floats above the inset.

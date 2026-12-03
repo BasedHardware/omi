@@ -113,6 +113,64 @@ custody:
       This flag gates only the coalesced scan, not the obligation rows: pause
       CONVERSATION_ERASURE_TASKS_QUEUE (or the shared ACCOUNT_DELETION_TASKS_QUEUE)
       to stop dispatch before rolling back either handler image.
+  # The privacy sweep runs on main processes with purge dispatch wired.
+  audio_erasure: &audio_erasure
+    writers:
+      - cloud_run/backend
+      - cloud_run/backend-sync
+      - cloud_run/backend-sync-backfill
+      - cloud_run/backend-integration
+      - cloud_run/backend-projection-pump
+      - gke/backend-listen
+    readers:
+      cloud_run/backend: "8d09f6f9ca4cfb1f34f11d520df218793735eb74"
+      cloud_run/backend-sync: "8d09f6f9ca4cfb1f34f11d520df218793735eb74"
+      cloud_run/backend-sync-backfill: "8d09f6f9ca4cfb1f34f11d520df218793735eb74"
+      cloud_run/backend-integration: "8d09f6f9ca4cfb1f34f11d520df218793735eb74"
+      cloud_run/backend-projection-pump: "8d09f6f9ca4cfb1f34f11d520df218793735eb74"
+      gke/backend-listen: "8d09f6f9ca4cfb1f34f11d520df218793735eb74"
+    kill_switch:
+      flag: bpp_late_erasure_execute
+      service: cloud_run/backend-sync
+    containment: >-
+      Disable the lever on the sweep writers to stop new markers. Status and
+      redrive still read existing markers, so upgrade those readers first.
+  record_job_provenance: &record_job_provenance
+    writers: *pipeline_writers
+    readers: &record_provenance_readers
+      cloud_run/backend: "8ee009ff49d1a314788037338f1d26c8c3d58fbb"
+      cloud_run/backend-sync: "8ee009ff49d1a314788037338f1d26c8c3d58fbb"
+      cloud_run/backend-sync-backfill: "8ee009ff49d1a314788037338f1d26c8c3d58fbb"
+      cloud_run/backend-integration: "8ee009ff49d1a314788037338f1d26c8c3d58fbb"
+      cloud_run/backend-projection-pump: "8ee009ff49d1a314788037338f1d26c8c3d58fbb"
+      gke/backend-listen: "8ee009ff49d1a314788037338f1d26c8c3d58fbb"
+      desktop_backend: "8ee009ff49d1a314788037338f1d26c8c3d58fbb"
+      helm/batch-pipeline-worker: "8ee009ff49d1a314788037338f1d26c8c3d58fbb"
+    kill_switch:
+      flag: BATCH_PIPELINE_WORKER_ENABLED
+      service: helm/batch-pipeline-worker
+    containment: >-
+      Stops GPU worker startup and pulls. Upgrade artifact registrars before
+      producers depend on job provenance being copied to the artifact receipt.
+  record_artifact_provenance: &record_artifact_provenance
+    writers: *pipeline_writers
+    readers: *record_provenance_readers
+    kill_switch:
+      flag: bpp_late_erasure_execute
+      service: cloud_run/backend-sync
+    containment: >-
+      Stops late sweep execution on that host. Roll out the provenance reader
+      on all sweep hosts before relying on explicit non-record receipts being skipped.
+  vendor_overflow: &vendor_overflow
+    writers: [cloud_run/backend-integration]
+    readers:
+      cloud_run/backend-integration: "93927b10ef293f517625fbb09966632f0098187d"
+    kill_switch:
+      flag: BATCH_VENDOR_OVERFLOW_ENABLED
+      service: cloud_run/backend-integration
+    containment: >-
+      Stops new GPU-to-provider moves. The provider task handler still consumes
+      existing overflow jobs and must know to adopt the reserved slot.
 states:
   "{namespace}_artifacts.cleanup_after": *serving
   "{namespace}_artifacts.segment_id": *serving
@@ -471,3 +529,11 @@ states:
   "conversation_batch_purge_jobs.scan_leader": *purge_jobs
   "conversation_batch_purge_jobs/{job}/segments.namespace": *purge_jobs
   "conversation_batch_purge_jobs/{job}/segments.segment_id": *purge_jobs
+
+# --- Backfill 2026-12-03: writes landed on main after the reviewed head ---
+  "{namespace}_artifacts.record_origin": *record_artifact_provenance
+  "{namespace}_jobs.audio_erased_at": *audio_erasure
+  "{namespace}_jobs.record_lane_owner": *record_job_provenance
+  "{namespace}_jobs.record_origin": *record_job_provenance
+  "{namespace}_jobs.vendor_overflow": *vendor_overflow
+  "{namespace}_results.gone_head_skip": *serving

@@ -261,6 +261,21 @@ class PreservationTests(unittest.TestCase):
                     self.deploy()
                 self.assertEqual(self.cluster.writes, 0)
 
+    def test_paused_deployment_refuses_inventory_and_deploy_before_any_write(self):
+        # 2026-12-02: a canary left the worker paused; the image patch was admitted, nothing rolled and the
+        # rollout wait timed out twice. The baseline is captured while paused, so only this gate can refuse.
+        self.cluster = Cluster()
+        self.cluster.target["spec"]["paused"] = True
+        with self.assertRaisesRegex(ValueError, "worker Deployment is paused"):
+            worker.snapshot(self.cluster)
+        with self.assertRaisesRegex(ValueError, "worker Deployment is paused"):
+            self.deploy()
+        self.assertEqual(self.cluster.writes, 0)
+        self.cluster.target["spec"]["paused"] = False
+        self.baseline = worker.snapshot(self.cluster)[1]
+        self.deploy()
+        self.assertEqual(self.cluster.writes, 1)
+
     def test_no_surge_rolling_update_is_admitted_and_preserved(self):
         # SCA-3274: the worker rolls in place with maxSurge 0 so no GPU node empties mid-roll.
         for rolling in ({"maxSurge": 0, "maxUnavailable": "25%"}, {"maxSurge": "0%", "maxUnavailable": 1}):
@@ -1073,13 +1088,20 @@ class WorkflowTests(unittest.TestCase):
         writer = self.step("Deploy worker image preserving live runtime")
         self.assertEqual(
             helm["if"],
-            "inputs.mode != 'worker-depth-only' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true",
+            "inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && "
+            "inputs.preserve_live_worker != true && inputs.worker_dry_run != true",
         )
-        self.assertEqual(writer["if"], "inputs.preserve_live_worker == true && inputs.worker_dry_run != true")
+        self.assertEqual(
+            writer["if"],
+            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true",
+        )
         self.assertIn('helm -n "$DEPLOY_NAMESPACE" upgrade --install', helm["run"])
         self.assertIn("environment", self.workflow["jobs"]["deploy"])
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
-        self.assertIn("'prod-train'", self.workflow["concurrency"]["group"])
+        # Per-surface prod locks (2026-12-02): batch writers serialize on the worker's own release lock.
+        self.assertIn("format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', "
+                      "github.event.inputs.environment)", self.workflow["concurrency"]["group"])
+        self.assertNotIn("'prod-train'", self.workflow["concurrency"]["group"])
         names = [s.get("name") for s in self.steps]
         for gate in ("Select merged production source and image tag", "Verify serving Firestore indexes", "Verify promoted worker digest"):
             self.assertLess(names.index(gate), names.index(writer["name"]))
@@ -1132,6 +1154,7 @@ class WorkflowTests(unittest.TestCase):
                         "DEPLOY_ENVIRONMENT": "prod",
                         "DEPLOY_REF": ref,
                         "PRESERVE_LIVE": "true",
+                        "MODE": "standard",
                         "GITHUB_OUTPUT": str(root / "output"),
                         "WRITE_MARKER": str(marker),
                     },
@@ -1157,7 +1180,7 @@ class WorkflowTests(unittest.TestCase):
             result = subprocess.run(
                 ["bash", "-e", "-c", script + '\nprintf writer > "$WRITE_MARKER"\n'],
                 env={"PATH": str(root) + os.pathsep + os.defpath, "DEPLOY_ENVIRONMENT": "prod", "DEPLOY_REF": "b" * 40,
-                     "PRESERVE_LIVE": "true", "GITHUB_OUTPUT": str(root / "output"), "WRITE_MARKER": str(marker)},
+                     "PRESERVE_LIVE": "true", "MODE": "standard", "GITHUB_OUTPUT": str(root / "output"), "WRITE_MARKER": str(marker)},
                 capture_output=True,
             )
             self.assertNotEqual(result.returncode, 0)
@@ -1322,13 +1345,13 @@ class WorkflowTests(unittest.TestCase):
     # sha256 of its exact script. A new or moved step, or any edit to one of these scripts, fails here until it
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
-        ("deploy", 0, "Validate Environment Input"): "72be50fd7a2df45c8ed4d49faf9b1afba93ef11ea22ce103e2997db61ae78e3b",
+        ("deploy", 0, "Validate Environment Input"): "52270838f6b8d95916b24cea9e4f56f2b3568abd31ea595da4602f7f742aa838",
         ("deploy", 1, "Delete huge unnecessary tools folder"): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
-        ("deploy", 3, "Select merged production source and image tag"): "22f8a15c2be33be8006fc5a2a8d85f4365193ad0d5f53bcd858cb7567dae70a5",
+        ("deploy", 3, "Select merged production source and image tag"): "1709ee2f2b5b7c1ab9f196388895376722cdb85e24eaab03e5aa538751fd26bc",
         ("deploy", 7, "Resolve deployment target"): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
         ("deploy", 11, None): "37e80faecb6c46539e3d79a02169716302de6d9ec0e83e2b7ad178fbf2a580ad",  # gcloud auth configure-docker
-        ("deploy", 13, "Verify promoted worker digest"): "b785655ffe66200fcb07ff9ae3cb1b59712edc7ff104cc875077996818b43f65",
-        ("deploy", 18, "Dry-run worker image preserving live runtime"): "344ade981770f2dbfb00d02bca7c30a8cf24000b144de5410256f0ac44f5a40e",
+        ("deploy", 13, "Verify promoted worker digest"): "9080586f173024cb3c3fd20295f495db90547de05fb4c7b42c43964241b16970",
+        ("deploy", 18, "Dry-run worker image preserving live runtime"): "acd9ee9cabcdf823a376156bc96452bf17c1b7b5c19ffa080e65f1ecc45adaf6",
     }
 
     @staticmethod
@@ -1340,7 +1363,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "8882f0924ea82e37d94e3cb2b7e9f68a6bb37272f3d393b13b91b89a32f7f591"
+    DRY_RUN_CONTEXT_DIGEST = "11ae9c82f1d0880722ababbdfed1d5ace06bcf0b86928fd64669b8deeb3d91fc"
 
     def context_digest(self):
         context = {
@@ -1365,14 +1388,14 @@ class WorkflowTests(unittest.TestCase):
     DRY_RUN_REACHABLE_USES_STEPS = {
         ("deploy", 2, "actions/checkout@v7"): "4fb614bb7e46760136a1991dd31d5e0934afebee07489e943bb30fa4bb1a189f",
         ("deploy", 4, "actions/checkout@v7"): "283f9e569234e2552922cc61ee534f04186e382ef036b83d200b7cd66723c841",
-        ("deploy", 5, "actions/checkout@v7"): "2ca758dd5cfcfcf1b84411b8cc51d64b964159ef2cb7ad2d53888b9b96121769",
+        ("deploy", 5, "actions/checkout@v7"): "8c9eab6928e5655a728362466db709d227f3660e503754eb317b62c158fc065a",
         ("deploy", 6, "./.github/firestore-workflow/.github/actions/firestore-readiness"): "0d1f2c04c68ed64fe3aa9f9ad52cdf069fcb263c393cfe52480db951d2a1a6a0",
         ("deploy", 8, "google-github-actions/auth@v3"): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
         ("deploy", 9, "google-github-actions/auth@v3"): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ("deploy", 10, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
-        ("deploy", 14, "google-github-actions/get-gke-credentials@v3"): "45f3c39c6de870255d441dea6ea993c5cceb60a5c0b034d9d3563ec03f331090",
-        ("deploy", 22, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "c257060cea729ac65883e35ee3b6903cac984e060e3fdc1dbf89194ad3e89c76",
-        ("deploy", 23, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "06ded6f4ab1d55dfa518648cb4d7bb066492375329d6b87b320750b4f8fa8276",
+        ("deploy", 14, "google-github-actions/get-gke-credentials@v3"): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
+        ("deploy", 22, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "6ad868589ab4df049e83f149e45b7a2bfb9b114911568989ca68d1270c408235",
+        ("deploy", 23, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "557bd9e5b5d2c46f0927cfb5816f1ee248eb24983b6607935a6d976d5072923e",
     }
 
     @staticmethod
@@ -1461,7 +1484,10 @@ class WorkflowTests(unittest.TestCase):
 
     def test_dry_run_step_sets_mode_env_and_calls_only_the_dry_run_command(self):
         step = self.step("Dry-run worker image preserving live runtime")
-        self.assertEqual(step["if"], "inputs.preserve_live_worker == true && inputs.worker_dry_run == true")
+        self.assertEqual(
+            step["if"],
+            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run == true",
+        )
         self.assertEqual(step["env"], {
             "LIVE_BASELINE": "${{ inputs.worker_live_baseline }}",
             "ROLLBACK_RECEIPT": "${{ inputs.worker_rollback_receipt }}",
@@ -1476,7 +1502,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "03239026b4b53b9df4c367f6adc2265fbab28a33f7eebc196e2dc60a885fd4d4"
+    INPUTS_DIGEST = "f4ae4f27c67bcaf440dac1d518c3e9942cfdd05f5f7c177a532b676b850e054a"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.
@@ -1517,10 +1543,12 @@ class WorkflowTests(unittest.TestCase):
         for name in ("Generate deployment summary", "Notify deployment status on Telegram"):
             self.assertIn("DRY-RUN (no write)", self.step(name)["with"]["release_version"])
 
-    def test_dry_run_keeps_the_shared_prod_train_lock(self):
+    def test_dry_run_keeps_the_worker_release_lock(self):
+        # Since 2026-12-02 the batch worker's prod lock is its own release (deploy-gke-batch-pipeline-worker-prod),
+        # not prod-train; the ramp controller still holds while any run of this workflow is active.
         group = self.workflow["concurrency"]["group"]
-        self.assertIn("'prod-train'", group)
-        self.assertNotIn("worker_dry_run", group)  # the dry-run never escapes the shared lock
+        self.assertNotIn("'prod-train'", group)
+        self.assertNotIn("worker_dry_run", group)  # the dry-run never escapes the worker's lock
 
 
 if __name__ == "__main__":

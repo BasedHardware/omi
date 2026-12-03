@@ -112,9 +112,15 @@ enum OmiBlePairingPolicy { static func isPairingLost(_ error: Error?) -> Bool { 
 
 final class ManagerHarness {
     let queue = TestQueue()
-    let centralManager = TestCentral()
+    let testCentral = TestCentral()
+    // Production holds an optional central (created after the accessory session activates).
+    var centralManager: TestCentral? { testCentral }
     var flutterApi: TestFlutterApi? = TestFlutterApi()
     var dartConnectionTargets: Set<String> = []
+    var deferredConnects: [String] = []
+    var deferredConnectCalls: [String] = []
+    // Stand-in for the manager's connect: the policy under test only queues and replays deferred connects.
+    func connectPeripheral(uuid: String) { deferredConnectCalls.append(uuid) }
     var headlessRetiringLinks: Set<String> = []
     var reconnectDefaults: UserDefaults { UserDefaults(suiteName: defaultsSuite)! }
     var pendingScan: (timeout: Int, serviceUuids: [String])?
@@ -149,6 +155,8 @@ final class ManagerHarness {
     var discoveryRetries: [String: Int] = [:]
     var discoveryStartedAt: [String: TimeInterval] = [:]
     var isScanning = false
+    // A Connect-page presence probe (OmiBleManager.probePresence) holds the scan; none runs here.
+    var presenceProbe: (ids: Set<String>, seen: [String: Int])?
     let defaultsSuite = "manager-reconnect-" + UUID().uuidString
     init() {
         reconnectIntent = OmiSavedReconnectIntent(defaults: UserDefaults(suiteName: defaultsSuite)!)
@@ -197,7 +205,7 @@ final class ManagerHarness {
         let configKey = "flutter.nativeBleStreamConfig"
         manager.dartConnectionTargets.removeAll()
         manager.flutterApi = nil
-        let central = manager.centralManager
+        let central = manager.testCentral
         manager.centralManagerDidUpdateState(central)
         precondition(central.connects == 0 && !central.scanning, "legacy target connected on headless adapter-on")
 
@@ -262,7 +270,7 @@ final class ManagerHarness {
             peripheral.state = .connected
             manager.readyRequests.insert(uuid)
             manager.reportDiscoveryFailure(peripheral: peripheral, uuid: uuid, reason: "timeout")
-            precondition(manager.centralManager.disconnects == 1, "unusable connected link was left in place")
+            precondition(manager.testCentral.disconnects == 1, "unusable connected link was left in place")
             precondition(peripheral.state == .connected, "CoreBluetooth state should change on its callback")
             let retryAt = manager.savedSetupRetryAfter[uuid]!
             precondition(retryAt - manager.queue.now == OmiBleConnectionPolicy.savedRetryDelay(attempt: 1), "setup retry cooldown missing")
@@ -270,16 +278,16 @@ final class ManagerHarness {
             // The platform disconnect callback owns the delayed reconnect. This
             // works after suspension because issueConnect sets the OS delay.
             peripheral.state = .disconnected
-            manager.centralManager(manager.centralManager, didDisconnectPeripheral: peripheral, error: nil)
-            precondition(manager.centralManager.connects == 1, "saved link was not reissued")
-            precondition(manager.centralManager.startDelays[0] == OmiBleConnectionPolicy.savedRetryDelay(attempt: 1), "OS retry delay missing")
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            precondition(manager.testCentral.connects == 1, "saved link was not reissued")
+            precondition(manager.testCentral.startDelays[0] == OmiBleConnectionPolicy.savedRetryDelay(attempt: 1), "OS retry delay missing")
         }
         // Real manager callback forwards stable capture policy, with manual
         // intent taking precedence over a concurrent platform error.
         for manual in [false, true] {
             let (manager, peripheral, uuid) = fixture()
             if manual { manager.manuallyDisconnected.insert(uuid) }
-            manager.centralManager(manager.centralManager, didDisconnectPeripheral: peripheral,
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral,
                 error: NSError(domain: "synthetic", code: 8,
                                userInfo: [NSLocalizedDescriptionKey: "localized timeout prose"]))
             precondition(manager.flutterApi!.disconnectReasons.last! == (manual ? "manual" : "test"))
@@ -289,11 +297,11 @@ final class ManagerHarness {
             let (manager, peripheral, uuid) = fixture()
             manager.captureReconnects[uuid] = OmiCaptureReconnect()
             if failToConnect {
-                manager.centralManager(manager.centralManager, didFailToConnect: peripheral, error: nil)
+                manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: nil)
             } else {
-                manager.centralManager(manager.centralManager, didDisconnectPeripheral: peripheral, error: nil)
+                manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
             }
-            precondition(manager.centralManager.connects == 1, "capture down callback stranded on timer")
+            precondition(manager.testCentral.connects == 1, "capture down callback stranded on timer")
             precondition(manager.savedRetryAttempts[uuid, default: 0] == (failToConnect ? 1 : 0), "capture retry attempt counter changed")
         }
         // Repeated real failures before the watchdog fires still leave a request.
@@ -301,13 +309,13 @@ final class ManagerHarness {
             let (manager, peripheral, uuid) = fixture()
             for failure in 1...3 {
                 manager.captureReconnects[uuid] = OmiCaptureReconnect()
-                manager.centralManager(manager.centralManager, didFailToConnect: peripheral, error: nil)
-                precondition(manager.centralManager.connects == failure, "connect request count mismatch at failure \(failure)")
+                manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: nil)
+                precondition(manager.testCentral.connects == failure, "connect request count mismatch at failure \(failure)")
                 precondition(manager.savedRetryAttempts[uuid] == failure, "retry attempt mismatch at failure \(failure)")
-                precondition(manager.centralManager.startDelays.last == OmiBleConnectionPolicy.savedRetryDelay(attempt: failure), "retry delay mismatch at failure \(failure)")
+                precondition(manager.testCentral.startDelays.last == OmiBleConnectionPolicy.savedRetryDelay(attempt: failure), "retry delay mismatch at failure \(failure)")
             }
-            manager.centralManager(manager.centralManager, didDiscover: peripheral, advertisementData: [:], rssi: -50)
-            precondition(manager.centralManager.startDelays.last == 0, "discovery must skip radio backoff")
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
+            precondition(manager.testCentral.startDelays.last == 0, "discovery must skip radio backoff")
         }
         // Capture timeout after the down callback hands ownership back immediately.
         do {
@@ -318,7 +326,7 @@ final class ManagerHarness {
             recovery.disconnected = true
             peripheral.state = .disconnected
             manager.queue.advance(OmiCaptureHealth.Policy.reconnectTimeout)
-            precondition(manager.centralManager.connects == 1, "capture timeout owes pending OS request")
+            precondition(manager.testCentral.connects == 1, "capture timeout owes pending OS request")
             precondition(manager.savedRetryAttempts[uuid, default: 0] == 0)
         }
         // Discovery while backoff exists is the one notification with duplicates off.
@@ -326,12 +334,12 @@ final class ManagerHarness {
             let (manager, peripheral, uuid) = fixture()
             manager.scheduleSavedRetry(peripheral, uuid: uuid)
             let retry = manager.savedRetryTasks[uuid]!
-            manager.centralManager(manager.centralManager, didDiscover: peripheral, advertisementData: [:], rssi: -50)
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
             precondition(retry.cancelled)
             precondition(manager.savedRetryTasks[uuid] == nil)
-            precondition(manager.centralManager.connects == 2)
+            precondition(manager.testCentral.connects == 2)
             manager.queue.advance(120)
-            precondition(manager.centralManager.connects == 2, "cancelled retry fired")
+            precondition(manager.testCentral.connects == 2, "cancelled retry fired")
             precondition(manager.savedRetryAttempts[uuid, default: 0] == 0, "connects are not failures")
         }
         // Actual GATT failures escalate 1, 2, 4 ... 60 seconds. The OS owns
@@ -342,28 +350,28 @@ final class ManagerHarness {
                 peripheral.state = .connected
                 manager.reportDiscoveryFailure(peripheral: peripheral, uuid: uuid, reason: "timeout")
                 let delay = OmiBleConnectionPolicy.savedRetryDelay(attempt: failure)
-                let count = manager.centralManager.connects
+                let count = manager.testCentral.connects
                 manager.disconnectPeripheral(uuid: uuid) // Non-user Dart release after terminal GATT failure.
                 precondition(manager.savedReconnect.contains(uuid))
-                precondition(manager.centralManager.connects == count)
+                precondition(manager.testCentral.connects == count)
                 peripheral.state = .disconnected
-                manager.centralManager(manager.centralManager, didDisconnectPeripheral: peripheral, error: nil)
-                precondition(manager.centralManager.connects == count + 1, "OS must own delayed setup retry")
-                precondition(manager.centralManager.startDelays.last == delay, "OS did not own setup cooldown")
+                manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+                precondition(manager.testCentral.connects == count + 1, "OS must own delayed setup retry")
+                precondition(manager.testCentral.startDelays.last == delay, "OS did not own setup cooldown")
                 manager.queue.now += delay / 2 // Timers deliberately remain suspended.
                 manager.issueConnect(peripheral, uuid: uuid, source: "transport_release")
-                precondition(manager.centralManager.startDelays.last == delay / 2)
+                precondition(manager.testCentral.startDelays.last == delay / 2)
                 manager.scheduleSavedRetry(peripheral, uuid: uuid)
                 let retry = manager.savedRetryTasks[uuid]!
-                manager.centralManager(manager.centralManager, didDiscover: peripheral, advertisementData: [:], rssi: -50)
+                manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
                 precondition(retry.cancelled)
                 precondition(manager.savedRetryTasks[uuid] == nil)
-                precondition(manager.centralManager.startDelays.last == delay / 2)
+                precondition(manager.testCentral.startDelays.last == delay / 2)
                 precondition(manager.savedRetryAttempts[uuid] == failure)
                 precondition(delay <= 60)
                 manager.queue.now += delay / 2
                 manager.issueConnect(peripheral, uuid: uuid, source: "foreground")
-                precondition(manager.centralManager.startDelays.last == 0)
+                precondition(manager.testCentral.startDelays.last == 0)
                 manager.failedReadyRequests.remove(uuid)
             }
         }
@@ -372,18 +380,18 @@ final class ManagerHarness {
             let (manager, _, uuid) = fixture()
             manager.peripherals.removeAll()
             manager.reconcileSavedReconnect(uuid, source: "cold_start")
-            precondition(manager.centralManager.scanning)
+            precondition(manager.testCentral.scanning)
             manager.queue.advance(5)
-            precondition(!manager.centralManager.scanning)
+            precondition(!manager.testCentral.scanning)
             manager.reconcileSavedReconnect(uuid, source: "foreground")
-            precondition(!manager.centralManager.scanning, "reconciliation bypassed rest")
+            precondition(!manager.testCentral.scanning, "reconciliation bypassed rest")
             manager.queue.advance(54)
-            precondition(!manager.centralManager.scanning)
+            precondition(!manager.testCentral.scanning)
             manager.queue.advance(1)
-            precondition(manager.centralManager.scanning)
+            precondition(manager.testCentral.scanning)
             manager.endSavedScan(uuid, reason: "disabled")
             manager.queue.advance(120)
-            precondition(!manager.centralManager.scanning, "retired scan resurrected")
+            precondition(!manager.testCentral.scanning, "retired scan resurrected")
         }
         print("saved reconnect manager paths passed")
     }

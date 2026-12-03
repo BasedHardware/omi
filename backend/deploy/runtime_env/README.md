@@ -14,34 +14,44 @@ Keep it out of deployment defaults and use the
 one-time zero seed, controller/guard cutover and rollback. Existing env values
 are fallback only, never evidence of effective admission after that seed.
 
-## Live-only values are a debt with a due date
+## The repo is the source of truth for backend Cloud Run env (2026-11-28)
 
-A value that exists only on a serving host is not configuration: it is an
-unreviewed change that the next listen/pusher Helm roll deletes (Helm replaces
-the env list) and the next Cloud Run train preserves invisibly (the train folds
-live values back). Do not change production env with `kubectl set env` or
-`gcloud run services update --update-env-vars` as a shortcut. The sanctioned
-paths are:
+`omi-deployer` (omi-workspace `infra/deployer/`) deploys `backend`, `backend-sync`,
+`backend-integration` and `backend-sync-backfill` from main with no agent step: it renders this
+manifest for the newest built eligible commit, creates a 0% revision, runs 10% for an hour against
+the incumbent under `guard_eval`, then promotes to 100% or rolls back by itself. Merge is the approval.
 
-- **Reviewed Git** (this manifest and the charts): the default for every public
-  value, including kill switches flipped in an incident. Open the PR in the same
-  task; the next deploy applies it.
-- **Runtime-owned** (batch ramp percent, `rollout_cohorts/*` documents):
-  deliberately absent from this manifest, changed through their own tools and
-  never expected to match Git.
-- **Private values** (uid-bearing cohorts, tokens): names in Git, values in
-  Secret Manager. On backend-listen the chart's `privateSecretEnv` declares the
-  names and the `LISTEN_PRIVATE_ENV` document holds the values; a value change
-  is a new version, force-sync and rollout restart
-  ([runbook](../../docs/runbooks/listen-private-env.md)), never a code deploy.
-  The retired `LISTEN_PRIVATE_VALUES_YAML` privateEnv overlay is refused by the
-  chart.
+The candidate env is exactly:
 
-If an incident truly needs a live edit before a PR can land, it is a loan: record
-it in the meta repo's drift ledger (`infra/rollout/bin/drift_ledger.py add` with
-owner, ruling and expiry, scoped to one target) and open the fold-back PR in the
-same task. The train's drift gate refuses a live-only key nobody owns; a
-refusal is a finding, not an obstacle.
+- this manifest's render for the service (values and Secret Manager references);
+- names listed for the service in `backend/deploy/ops/live_only.yaml`, whose values are carried
+  from the serving revision because this repository is public. All three sections are carried:
+  `manifest` (secrets, private cohort values such as UID allowlists, runtime-owned keys), `review`
+  (live knobs waiting on a decision) and `stale` (names no grep finds a reader for; some, like
+  `GROQ_API_KEY`, are read by a library). To drop a carried name, delete its entry. A name that
+  `config/feature-flags.yaml` retires is never listed there;
+- the handler URLs the workflow computes, and the record-token lease vector from the
+  `RECORD_TOKEN_LEASE_*` GitHub variables (default off), as `gcp_backend.yml` binds it.
+
+**Anything else on a serving revision is removed by the next deploy.** That includes a live edit
+made with `gcloud run services update --update-env-vars`. A value changed by hand on a key this
+manifest declares is overwritten with the manifest value.
+
+- **To change a setting,** open a PR here. It serves about 1.5 h after merge.
+- **Break-glass,** for an incident that cannot wait for a merge:
+  1. Edit live with an audit reason.
+  2. In the same task, open the fold-back PR. `infra/deployer/adopt.py --keys KEY` in
+     omi-workspace writes the live value into this manifest. A private name (UIDs, uid hashes,
+     allowlists, secrets) is never written as a value: adopt.py adds it to `live_only.yaml` by name
+     only, and the value lives in the serving revision.
+  3. If the fold-back is not merged, the next deploy reverts the edit.
+- **Stop classes:** a PR labelled `deploy-stop:migration`, `deploy-stop:deletion` or
+  `deploy-stop:spend`, or one whose body says `cost-delta-usd-day: N` with N over 50, holds that
+  service's deploys until someone adds the `deploy-approved` label.
+
+The 2026-11-28 cutover adopted every live-only key from the serving revisions. Public values went
+into `prod.overlay.yaml` and private ones became name-only carries. Keys that `config/feature-flags.yaml`
+retires, and keys in a service's `forbidden_env`, were not adopted, so the first deploy removes them.
 
 Version 2 requires the backend voice route's staging bucket as an explicit
 literal: `syncing-local-development` in dev and `syncing-local` in prod. Normal

@@ -1,5 +1,8 @@
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +14,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
@@ -131,13 +135,14 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
     final text = widget.controller?.text ?? '';
     // At rest the title is drawn as text so a long one ends in "…" instead of being cut off; the
     // field stays underneath (invisible) so a tap still lands in it and starts editing.
-    final atRest = text.isNotEmpty && !(widget.focusNode?.hasFocus ?? false);
+    final preview = widget.displayText?.call(text) ?? text;
+    final atRest = (text.isNotEmpty || preview.isNotEmpty) && !(widget.focusNode?.hasFocus ?? false);
     final field = _buildField(context);
     if (!atRest) return field;
     return Stack(
       children: [
-        Opacity(opacity: 0, alwaysIncludeSemantics: true, child: field),
-        Positioned.fill(
+        SizedBox(
+          width: double.infinity,
           child: IgnorePointer(
             child: ExcludeSemantics(
               child: Text(
@@ -148,6 +153,12 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
                 style: widget.style,
               ),
             ),
+          ),
+        ),
+        Positioned.fill(
+          child: Semantics(
+            label: text.isEmpty ? preview : null,
+            child: Opacity(opacity: 0, alwaysIncludeSemantics: true, child: field),
           ),
         ),
       ],
@@ -259,12 +270,22 @@ class SummaryRetryWidget extends StatelessWidget {
 /// A centred status: the server is still transcribing, so there is nothing to retry. A recording
 /// held by the free allowance adds its one action (Upgrade).
 class _SummaryWaitingNotice extends StatelessWidget {
-  const _SummaryWaitingNotice({super.key, required this.title, required this.body, this.actionLabel, this.onAction});
+  const _SummaryWaitingNotice({
+    super.key,
+    required this.title,
+    required this.body,
+    this.actionLabel,
+    this.onAction,
+    this.secondaryLabel,
+    this.onSecondary,
+  });
 
   final String title;
   final String body;
   final String? actionLabel;
   final Future<void> Function()? onAction;
+  final String? secondaryLabel;
+  final Future<void> Function()? onSecondary;
 
   @override
   Widget build(BuildContext context) {
@@ -281,7 +302,12 @@ class _SummaryWaitingNotice extends StatelessWidget {
           ),
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(height: OmiSpacing.xl),
-            OmiButton.secondary(label: actionLabel!, onPressed: onAction),
+            OmiButton.secondary(key: const Key('summary_waiting_action'), label: actionLabel!, onPressed: onAction),
+          ],
+          if (secondaryLabel != null && onSecondary != null) ...[
+            const SizedBox(height: OmiSpacing.sm),
+            OmiButton.tertiary(
+                key: const Key('summary_waiting_secondary'), label: secondaryLabel!, onPressed: onSecondary),
           ],
         ],
       ),
@@ -539,16 +565,39 @@ class GetAppsWidgets extends StatelessWidget {
             final conversation = provider.conversation;
             if (conversation.isTranscriptionAllowanceHeld) {
               final l = context.l10n;
-              final upgradeMinutes = heldRecordingUpgradeLimitMinutes(conversation, context.watch<UsageProvider?>());
+              final usage = context.watch<UsageProvider?>();
+              final upgradeMinutes = heldRecordingUpgradeLimitMinutes(conversation, usage);
+              Future<void> upgrade() =>
+                  FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording_detail');
+              // SCA-6157 C (contract v5): held audio processes free once its capture month has closed;
+              // until then this month's minutes can process this conversation now (§4, by conversation).
+              final capturedAt = conversation.startedAt ?? conversation.createdAt;
+              final started = heldFreeProcessingStarted(capturedAt, clock.now());
+              final date = heldFreeDateLabel(OmiDateFormat.of(context).localeName, heldFreeProcessingDate(capturedAt));
+              if (!started && usage != null && usage.hasAllowanceLeft) {
+                // The body offers "…or upgrade": a free plan that can see plans gets the button.
+                final plan = usage.subscription?.subscription.plan;
+                final canUpgrade = upgradeMinutes != null ||
+                    (usage.showSubscriptionUI && plan != null && !plan.isPaid && !plan.isUnknown);
+                return SliverToBoxAdapter(
+                  child: _SummaryWaitingNotice(
+                    key: const Key('conversation_detail_held_recording'),
+                    title: l.summaryTranscriptionPendingTitle,
+                    body: l.heldConversationBody(date),
+                    actionLabel: l.processNow,
+                    onAction: () => processHeldAudioWithMinutes(context, conversationId: conversation.id),
+                    secondaryLabel: canUpgrade ? l.upgrade : null,
+                    onSecondary: canUpgrade ? upgrade : null,
+                  ),
+                );
+              }
               return SliverToBoxAdapter(
                 child: _SummaryWaitingNotice(
                   key: const Key('conversation_detail_held_recording'),
                   title: l.summaryTranscriptionPendingTitle,
-                  body: upgradeMinutes == null ? l.waitingForTranscriptionAllowance : l.freeCapTitle(upgradeMinutes),
-                  actionLabel: upgradeMinutes == null ? null : l.upgrade,
-                  onAction: upgradeMinutes == null
-                      ? null
-                      : () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording_detail'),
+                  body: started ? l.cloudHeldAudioProcessing : l.cloudHeldAudioStatus(date),
+                  actionLabel: started || upgradeMinutes == null ? null : l.upgrade,
+                  onAction: started || upgradeMinutes == null ? null : upgrade,
                 ),
               );
             }
@@ -635,7 +684,11 @@ class GetGeolocationWidgets extends StatelessWidget {
     return Selector<ConversationDetailProvider, Geolocation?>(
       selector: (context, provider) {
         if (provider.conversation.discarded) return null;
-        return provider.conversation.geolocation;
+        final geolocation = provider.conversation.geolocation;
+        // Experimental design: a place with no name is not shown at all, instead of a map
+        // captioned "Unknown location".
+        if (ExperimentalDesign.enabled && (geolocation?.address ?? '').trim().isEmpty) return null;
+        return geolocation;
       },
       builder: (context, geolocation, child) {
         return Column(

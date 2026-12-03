@@ -1,9 +1,9 @@
 # Recording-derived conversations v3
 
-The code default is `CONVERSATIONS_V3_STAGE=beta`, and the deployed source (`runtime_env/_base.yaml`)
-is `beta` again since 2026-11-18 (it held at `cohort` on 2026-11-17 while reconcile commit
-conflicts were fixed). Change the stage only there, never by a live-only env edit, which the next
-workflow deploy would revert. `CONVERSATIONS_V3=off`
+The code default is `CONVERSATIONS_V3_STAGE=beta`; the deployed source (`runtime_env/_base.yaml`)
+is `all` (step 2 below; it was `cohort` on 2026-11-17 and `beta` from 2026-11-18). Change the stage
+only there, never by a live-only env edit, which the next workflow deploy would revert. Rollback is
+the source back to `beta` (TestFlight-seen owners) plus a train. `CONVERSATIONS_V3=off`
 stops marking new mobile pendant documents. Stages are `cohort`, `beta`, `all`;
 `rollout_cohorts/conversations-v3` is for named qualification accounts. Admission
 needs a v3-capable app: only those builds call `GET /v1/conversations/live`, on any
@@ -24,10 +24,11 @@ Provision the dedicated queue on dev/prod before enabling admission; the prod
 ops manifest declares its bounded concurrency/retry policy. The same stage must reach backend/API, backend-listen (including realtime role),
 backend-sync, backend-sync-backfill, sync-backfill-worker, backend-integration,
 and pusher wherever their deployed image can create or finalize pendant rows.
-The desktop backend must use the same value for capability/episode responses;
-its desktop creates remain one-to-one. Refresh the runtime image/service census
+The desktop backend reads the code default (`beta`): it mounts no conversations or
+episodes router, so no capability/episode response depends on it, and its desktop
+creates remain one-to-one. A desktop route that reads the stage must first carry it. Refresh the runtime image/service census
 before rollout. `backend/deploy/runtime_env/_base.yaml` is the shared stage
-source; composition binds Cloud Run services/jobs and desktop directly, and
+source; composition binds Cloud Run services/jobs directly (not desktop), and
 backend-listen/pusher through the generated shared ConfigMap. The uninstalled
 sync-backfill-worker pilot references that ConfigMap. STT-only parakeet workers
 do not create/finalize/read conversation documents. A stage edit must be composed
@@ -35,6 +36,143 @@ and deployed to every relevant role; no runtime source was changed outside this
 worktree. Leave `CONVERSATIONS_V3_FIRST_APP_BUILD` unset in source. At rollout,
 lead2 sets it through the shared runtime source from the first TestFlight build
 containing this PR; unset/invalid yields unknown and cannot qualify deletion evidence.
+
+## Stage queues
+
+Rollout switch `stage_queues` (Omi flag store rule, per account, default off; one reader,
+`utils/conversations/v3/handoff.py`). It only chooses where the next stage of an owner's work runs. Design and
+evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
+
+| Queue | Carries | Handler |
+|---|---|---|
+| `conversations-v3` | builder wakes: grouping, outline, title | `POST /v1/conversations-v3/reconcile` |
+| `conversations-v3-summary` | one conversation's first summary and derived effects | same route, payload `stage: summary`, `cid` |
+| `conversations-v3-memory` | the lowest priority, work nobody waits for: one conversation's memory extraction, and the rewrite of an automatic conversation's summary (`v3_rewrites` > 0, not user-ended) | `POST /v1/conversations-v3/memory`; a rewrite is a reconcile-route task with `stage: summary` |
+| `conversations-v3-user` | wakes that carry a user's End (grouping and that conversation's summary in one task), and the summary task, first or rewrite, of a user-ended conversation a background pass found owed | reconcile route, payload `lane: user` or `stage: summary` |
+
+Size the memory queue for both of its loads: one extraction per summarised conversation plus the rewrites
+(`omi_conversations_v3_summary_writes_total{kind="rewrite"}` against `kind="first"`).
+
+Order of a rollout:
+
+1. **Create the queues.** They are declared with `enabled: false` in `backend/deploy/ops/prod.yaml` (and
+   `staging.yaml`); set `enabled: true` and let the config-train create them. Until they exist every hand-off
+   to them fails and the stage runs in the task that tried, so an admitted account behaves as with the switch
+   off, and `omi_fallback_total{component="conversations_v3",from_mode="stage_queue"}` rises.
+2. **Confirm memory redrive readiness.** The production Firestore index for the `conversations` collection
+   group's `v3_memory_pending` field must be READY before deploying a revision with the memory sweep.
+3. **Deploy before admitting.** `backend-sync` must serve the memory route before any account is admitted.
+   An older revision answers 404 to memory tasks and runs a whole builder pass for a summary task. Deploy
+   the user-End producers (`backend`, `backend-listen`, `pusher`, `backend-integration`) with the stage
+   routing code so those wakes reach the user queue.
+4. **Admit accounts** with `scripts/omi_flags.py set stage_queues --active --allow <uid> --reason "<ticket>"`,
+   then use `--rollout` to increase the percentage.
+
+Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3_stage_handoffs_total{stage,mode}`
+(`enqueue`, `run`, `run_after_refused_enqueue`); `omi_conversations_v3_memory_extractions_total{outcome}`
+(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`, `fenced`, `redriven`,
+`redrive_fallback`, `redrive_failed`);
+`omi_conversations_v3_end_to_summary_seconds` by `end`.
+
+Rollback by deactivating the rule. Existing summary and memory tasks still serve their committed obligations.
+The five-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
+regardless of the flag. Claims and stale sweeps retire markers transactionally while deletion still fences
+the source (`fenced`). Its task names are separate from normal hand-offs, so retention of an exhausted task
+name cannot block recovery.
+The sweep tries the memory queue first (`redriven`) and uses the builder
+queue when the memory queue returns NotFound (`redrive_fallback`). Any other enqueue failure, including
+failure to create the fallback task, increments `redrive_failed` and leaves the marker for a later sweep.
+Repeated `redrive_failed` across sweep intervals warrants checking queue availability and dispatch errors.
+
+Before rolling back to an image older than the memory route, deactivate the rule, confirm there are no pending
+or retrying memory deliveries on either queue, and confirm the sweep is no longer redriving work. A pre-split
+revision answers 404 to memory tasks and runs a whole builder pass for a summary task. After an emergency
+rollback, return to a memory-capable image to resume recovery of outstanding markers.
+
+Both stage counters are exported from `backend-sync` (its sidecar keeps an allow-list,
+`backend/deploy/cloud_run_gmp_sync.yaml`).
+
+Memory extraction for a conversation is tried at most five times (`MEMORY_MAX_ATTEMPTS`), then the marker is
+dropped and counted (`dropped_exhausted`): unlike before the split, a memory failure no longer fails the
+conversation's summary.
+
+## Reconcile pass budget
+
+Cloud Tasks reconcile deliveries share a 120-second monotonic budget across builder passes, inline
+summaries and subsequent work. Outline and notes model waits use the remaining budget. Admission of
+additional work pauses at a safe boundary, and the route returns HTTP 409 `policy_defer` to retry the
+original payload. Leases stay with admitted synchronous work until it settles, so an in-flight transaction
+or derived effect can extend the response past 120 seconds. Settled outline cache entries and durable
+processing markers let the next delivery resume. Watch
+`omi_conversations_v3_reconciles_total{outcome="budget_yield"}` alongside task wall time and retry rates.
+Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass budget.
+
+## Fewer database requests per pass
+
+Three per-account experiments (Omi flag store rules, default off) make the live builder pass read and write
+less without changing what it plans: `lean_builder_pass` (lease bookkeeping, pending rows read once, batched
+reads), `outline_context_on_demand` (the outline prompt's account background is read only when the model is
+asked) and `tombstone_check_written_rows` (the commit looks up tombstones only for rows it writes, and for
+absorbed, retired and settled rows as before; a planned row it leaves unwritten is no longer looked up).
+Design, the two declared differences in outcome and the evidence:
+`backend/docs/listen_pusher_pipeline/changes/2026-12-01-v3-builder-fewer-requests.md`.
+
+- Admit accounts in that order. `tombstone_check_written_rows` changes the commit's deletion guard: no account
+  is admitted to it, the internal cohort included, before the owner of conversation deletion has reviewed and
+  agreed it.
+- Watch shares and rates per committed pass, never raw counts. These counters grow with traffic and carry no
+  account label, so admitted accounts cannot be picked out: compare the whole fleet with the same hours before
+  the rule, and expect a change in proportion to the admitted share of passes. Per committed pass
+  (`omi_conversations_v3_reconciles_total{outcome="committed"}`): reads and writes by origin
+  `http:/v1/conversations-v3/reconcile` fall; `omi_conversations_v3_races_total{reason="lease_lost"}`,
+  `omi_conversations_v3_model_calls_total{kind="outline"}` and
+  `omi_conversations_v3_blocked_total{reason="target_deleted"}` are not higher. The outcome shares of
+  `omi_conversations_v3_builder_commit_total` stay as they were. For one account, old against new is measured
+  exactly by the emulator test below.
+- `outline_context_on_demand` saves the background read on a miss only once every stored outline of the
+  account carries `lines_key`; until its older rows are rewritten or leave the list, a miss reads the
+  background as before.
+- A lease lost mid-pass is found by the commit (or by the next lease-fenced write) instead of by the next
+  renewal: the pass is answered `raced` as before, a little later.
+- Rollback: deactivate the rule. Stored outlines keep an ignored `lines_key` field until their next rewrite.
+- Old against new on a database: `tests/integration/test_conversations_v3_fewer_requests_firestore.py`
+  (Firestore emulator), and `scenario compare --arms scenario/fixtures/arms/fewer_requests.json` in the
+  pipeline lab.
+
+## Per-owner holdout
+
+An owner in the `conversations-v3-holdout` rollout cohort keeps legacy intake for NEW captures at
+every stage. Use it to return specific heavy owners to legacy at `all` without a roll. Stage
+admission (`conversations_v3_enabled`) ignores the holdout. New-intake sites ask
+`v3_intake_held_out` after admission:
+
+- `triggers.mark_new` (in-progress create, sync ingest, batch projection): no `recording` marker on new rows.
+  A listen v3 rotation successor is the same capture continuing, so it stays v3.
+- Manual cuts (`record_end`, `ends_around`): experiment-off End handling.
+- Home list: legacy read mode (offset paging, `show_held`). It still shows the owner's existing
+  `v3_derived` cards, and their new legacy pieces held for notes.
+- `GET /v1/conversations/live`: an existing active v3 window is still served (`v3:true`).
+  Without one, the answer is `v3:false`. A window lookup capped at its read limit keeps `v3:true` and
+  counts `omi_fallback_total{component="feature_flags",from_mode="v3_holdout",reason="lookup_cap"}`.
+
+Finish, episodes and the builders keep stage admission, so existing v3 recordings drain on the
+v3 path and an active v3 capture can still be finished. While a legacy row is in progress beside an
+older v3 window, a Finish that names a different id finishes only that named window (or its just-sealed
+capture) and leaves the legacy row recording. An unnamed Finish, or a miss, runs the legacy Finish. The cohort starts empty. Add or remove
+one owner per command from a private UID file (never pass a UID on the command line):
+
+```bash
+GCP_AGENT_TIER=prod-operator python backend/scripts/rollout_cohort.py --uid-file <private-file> \
+  --cohort conversations-v3-holdout --project based-hardware --environment prod --add --apply
+# --remove instead of --add writes an explicit false and returns the owner to normal admission.
+```
+
+Allow about 60 s for the per-process cohort cache, plus up to 120 s for the capability read cache.
+The capture in flight keeps its layer; only new rows move. An unknown membership read admits as
+before and counts `omi_fallback_total{component="feature_flags",from_mode="v3_holdout"}`, so a cold
+cache can still admit a held-out owner. Check: once the writers have resolved membership, the owner
+gets no new `recording`-marked rows. `CONVERSATIONS_V3_HOLDOUT=off` (default on) skips the check and
+its read; members stay stored.
 
 ## Internal live recap beta
 
@@ -98,8 +236,8 @@ Only new `omi`/`phone` capture/sync creates become recordings. Existing document
 keep their layer through stage changes. A recording is not a product item;
 `home_hidden` only removes a conversation from unfiltered Home and its count.
 The derived fragment reaching an explicit manual cut is Home-visible regardless
-of length or media/background classification. The normal delete, discard and
-failed-summary filters still apply. A capture with no speech creates no window.
+of length or media/background classification. The normal delete, discard,
+failed-summary and privacy filters still apply. A validated Finish with no speech creates a completed Home row without notes.
 The persisted `manual_end` survives rebuilds and allows conversational notes
 even below 20 words. Naturally ended media is hidden. Background hides only
 with positive wearer recognition somewhere in the contributing recordings:
@@ -107,11 +245,21 @@ with positive wearer recognition somewhere in the contributing recordings:
 evidence. Without it, background becomes conversation and uses the normal
 150-word rule or the manual-end override. `kind`, `outline_kind` and the
 classification reason remain available for analytics.
-Set `CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE=off` on every service that runs the
-v3 reconcile (`backend` for on-open rebuilds, `backend-sync`, `backend-sync-backfill`)
-to restore classification-based hiding for manually ended media and recognized
-background on subsequent projections. The service reads the switch and passes it to
-the pure planner. Previously written rows keep their stored visibility until rebuilt.
+Finished background with uncertain recognition needs 150 words in the card itself.
+Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` (or `off`) on every service that runs the
+v3 reconcile (`backend` for on-open rebuilds, `backend-sync`, `backend-sync-backfill`) to disable
+the own-word floor. Validated manual finishes remain visible at every setting.
+`CONVERSATIONS_V3_HOME_LIST_SHORT` (default `off`; `on` in prod for `backend`, `backend-sync`,
+`backend-sync-backfill`, `backend-integration` and `backend-projection-pump`) keeps a finished automatic
+conversation under either word minimum listed on Home. The row keeps its reason (`below_word_minimum` or
+`uncertain_background_below_word_minimum`), gets the same notes as when it was hidden and owes no
+conversation-created delivery. Media and recognized background stay hidden. To roll back, set the five
+prod overlay entries to `off`; deleting them leaves the value on the service.
+Flag-store rule `pending_audio_card` (per account, default off): while the owner has audio on the server
+that is not a conversation yet, the first default Home page of the phone app starts with one unstored
+`processing` / `transcribing` row, and `GET /v1/conversations/{id}` answers it for its id. Design, limits
+and rollout: `backend/docs/listen_pusher_pipeline/changes/2026-12-02-home-pending-audio-card.md`.
+Rollback: deactivate the rule.
 A mobile capture is audio-only when the user finishes it: the transcript is produced by the
 batch pipeline afterwards. The finalization worker closes such a recording through
 `complete_server_batch_capture`, which stores `v3_manual_end_requested` for a `client_finalize` job.
@@ -131,8 +279,46 @@ recording's language and writes the result with `update_conversation_segments`. 
 recording pending and wakes reconcile, and the stored manual end cuts the window, so notes start
 without waiting for the batch merge and delivery. The batch record projection later replaces the
 provisional segments; once `record_projection_revision` is set the fast write is refused. Recordings
-over 20 minutes, partial records, custom STT, locked rows and private rows are skipped. Read
-`omi_conversations_v3_fast_finish_total{outcome}` and `omi_conversations_v3_fast_finish_seconds{stage}`.
+of more than 36 chunks (about 2 h 58 min) or eight units, partial records, custom STT, locked rows and
+private rows are skipped. `CONVERSATIONS_V3_FAST_FINISH_CHUNKED` (default `on`) splits each unit into
+chunks of at most five minutes, cut at retained-audio silences where possible and otherwise at even
+offsets with a 3 s overlap, and sends them to the provider concurrently on the sixteen-worker
+`fast_finish_chunk` pool: four in flight, twelve for a recording over 20 minutes. Only audio over 20
+minutes makes a pass long, never its chunk count; a long pass takes its own pass slot, so it never holds
+a short Finish's slot, and a short Finish waits up to 10 s for a slot instead of answering `busy`. Length,
+canary and cap refusals are counted before any slot is taken. Each chunk asks the batch privacy fence
+again when it actually starts, and so does the language probe right before it sends; one refusal or
+error ends the pass (`privacy_blocked`), and every later check refuses without asking; a chunk is retried
+once if time allows. One 45 s deadline from record admission (not the Finish tap) covers slot wait, the
+Firestore reads before chunking, every retained-audio reference read (its storage timeouts capped to what
+is left), both language probes, queueing and provider requests (their connect, pool, write and read
+timeouts share what is left); past it the pass cancels queued chunks, waits at most 2 s more for running
+ones and yields to batch as `deadline`. Language resolution (both probes) is abandoned at the deadline
+as a whole, and skipped, keeping the row's language, with under 3 s left. Every Firestore call of a chunked pass (row refresh, funding,
+privacy, the transcript write and the cut) is waited for only until the deadline, or 1.5 s past it after
+the chunks, then abandoned as `deadline`; the write's own transaction refuses to run past that bound, and
+no cut follows an abandoned write. A pass that stops early sends no further request or retry and
+releases its slot when the requests in flight end. At a fixed cut the earlier chunk owns lines that start before the overlap's middle; every
+later line that starts before the earlier chunk's last line ended is compared against it (words by time,
+utterances by text, allowing a clipped word on either side) and keeps only what is new. Recordings over 20 minutes are a canary: `CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT`
+(default 25, `long_canary` outside it) and `CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS` (default
+7200 per UTC day across the fleet, of audio actually sent, retries, overlaps and the vendor probe
+included, in the Redis key `v3_fast_finish:long_audio_seconds:<UTC day>`; `long_cap` past it, and also
+whenever Redis errors or takes over 1 s). A long pass reserves every chunk once plus a 30 s probe clip
+at admission, and each chunk retry reserves its own seconds on the same key just before it sends; a
+retry that does not fit (or meets a Redis error, a 1 s Redis stall or under 3 s of the deadline) is not
+sent, and the pass yields to batch as `retry_cap`. No audio is sent unreserved, so the day cannot pass
+the cap. The pass settles in the background to what it sent (unsent chunks and reserved but unsent
+retries refunded); while passes run the key reads high. At 7200 about three 30-minute passes fit a day
+(two while every retry was reserved up front); raising the cap is David's spend decision. Ramp
+`CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT` 25 → 100 only after the first 24 h readback of long-pass
+latency (first card within 60 s) and long audio seconds. Read today's total with `GET` on that key. Set `CONVERSATIONS_V3_FAST_FINISH_CHUNKED=off` on
+`backend-integration` to restore one serial request per unit and the 20-minute bound. Read
+`omi_conversations_v3_fast_finish_total{outcome}`, `omi_conversations_v3_fast_finish_seconds{stage}`,
+`omi_conversations_v3_fast_finish_chunks`, `omi_conversations_v3_fast_finish_chunk_seconds`,
+`omi_conversations_v3_fast_finish_chunk_queue_seconds`, `omi_conversations_v3_fast_finish_audio_seconds_total{path}`
+(vendor probe clip included) and `omi_conversations_v3_fast_finish_wall_seconds` (written passes, from
+record admission, not the Finish tap).
 A manual finish that never starts the pass is counted in
 `omi_conversations_v3_fast_finish_skipped_total{reason}`: `mode_off`, `already_started`, or the first
 failing `fast_finish.candidate_rejection` predicate (`not_recording`, `no_manual_end`,
@@ -150,8 +336,16 @@ the `v3-recording-rotation` rollout cohort (`scripts/rollout_cohort.py --add`, n
 rotates every v3 owner. Changing the env rolls backend-listen. The successor opens
 first and the archive retargets late frames to it, so the sealed recording's custody
 is final before it seals. A rotation-sealed recording carries
-`v3_rotation_cap_seconds`; only then does a later recording still capturing (under
-the cap) or sealed and untranscribed (up to 15 minutes) hold its stretch open. The
+`v3_rotation_cap_seconds`; then a later recording still capturing (under
+the cap) or sealed and untranscribed (up to 15 minutes) holds its stretch open.
+Under `CONVERSATIONS_V3_CAPTURE_CONTINUITY`, a recording whose server seal came
+within 90 s of its last line (a reconnect cut the speech; quiet seals come later)
+holds the last stretch holding it, whichever device spoke last, for the next batch
+recording from the same device opened within 90 s of that line. The hold lasts up to
+15 minutes while that recording captures, then, if it closed in that window, up to
+15 minutes after its first close (5 after the Finish request on it). It ends once it is
+proven silent or batch projection stamps its latest seal landed
+(`record_units_landed_seal_at`, written with the sibling completion). The
 two-hour cap still bounds each resulting window. Missing transcript is not
 proof of acoustic silence; qualify transcript completeness separately.
 
@@ -169,12 +363,78 @@ controls recorded-speech grouping (120–1800 seconds), and `CONVERSATIONS_V3_LO
 controls when a card locks and owes notes (120–3600 seconds). Both default to
 300. Invalid values use the defaults. When either value differs from its
 default, the existing summary-open path and explicit End bypass the lock timer.
-Setting both values back to 300 or disabling cohesion restores the prior
-timing; provisional rows remain reachable for the builder to finish.
+Setting both values back to 300 restores the default lock delay, still counted
+from landing unless `CONVERSATIONS_V3_SETTLE_ON_LANDING=off`; disabling cohesion
+restores the prior timing. Provisional rows remain reachable for the builder to finish.
 A lock delay shorter than the silence threshold can finalize an initial card
 while later speech still belongs to the same outline stretch. Later speech
 gets its own continuation. Reconciliation can merge settled cards when the
 outline and the loaded source claims cover the complete merge.
+
+`CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP` defaults to on. A new derived window also splits
+before its estimated encoded `transcript_segments` (enhanced encryption included) passes
+900 KiB, below Firestore's 1,048,487-byte per-field limit. Splits use the duration cap's
+continuation path; only unpublished windows split, and locked rows keep their boundaries.
+The estimate over-counts ordinary speech several times, so its budget is 2 x 900 KiB, and a part also ends
+before its speaker evidence, counted exactly as the speaker storage's timing fallback writes it, passes 95% of
+that fallback's hard caps (or a segment id it already holds), logged as `event=v3_transcript_evidence_cap_split`. Every row is sized with the commit codec before it is
+written; a stretch with a row over 768 KiB field or 900 KiB document is planned with main's 900 KiB budget
+(`event=v3_transcript_size_check`), never shrinking a published row unless that row would then pass Firestore's hard
+limits: an open card then loses its stored extent and outline protection and is cut by main's 900 KiB budget and its topics,
+as main would (`outcome=recut`). A locked row appends late speech as
+on main unless the grown row would pass Firestore's hard limits or lose speaker evidence; then it keeps the new turns
+inside its own claimed audio and only the rest goes to continuation rows (`event=v3_locked_late_append`), shown on Home
+as their owner is, whatever their classification (`v3_home_owner`); when only evidence overflows, speech Home would
+hide as its own row stays on the visible row, each turn with its own placement where the storage's capacity rules
+keep it at no cost to the row's (one real-codec check of the committed bytes; bytes past a hard limit send those
+turns to visible continuations instead, never a park). A continuation never takes its owner's End; its owner is read
+by id on narrow loads, and the link clears once the owner is deleted. If even that
+passes a hard limit the row grows as on main and the commit parks.
+Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
+rejects for size (whole document or one property) parks the owner as `document_too_large`
+instead of retrying. To roll back, set `CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP=off` on builder
+and backfill runners: planning, late appends and the writer are then main's, with only the commit's staged hard-limit
+guard.
+
+The cap budgets `transcript_segments` only. A finished row that predates it, a source recording
+already at 1 MiB, or recording aliases can still fill a document. `CONVERSATIONS_V3_SIZE_QUARANTINE`
+defaults to on. When a live pass that seeded exactly one pending recording parks on `document_too_large`,
+it may set work aside in `v3_size_quarantine` on the builder lease (all or nothing, at most 64 ids):
+- **Attribution.** Firestore's error must name the oversize document. It must be the seed, a row the seed
+  claims or feeds, or a source the commit writes for those rows. It must also lie outside everything the
+  lease's open window and any unlocked seed reach through claims, time neighbours and sources: those load
+  on every pass. An unnamed or unattributable rejection parks with the usual backoff.
+- **The set** is the seed plus the pending sources the rejected commit writes for the seed's rows. Time
+  siblings of unrelated rows are not set aside. The early attempt is re-armed, so the next seed runs on the
+  following wake.
+- **Skipping.** Seeding is the only thing that skips quarantined ids: closures still load them, so claims
+  are never filtered. Seeding skips them only on a bounded pass (`CONVERSATIONS_V3_BOUNDED_PENDING` on), and
+  the pass chain and the 5-minute sweep don't wake an owner whose only stale pending rows are quarantined
+  under exactly that condition. A failed lease read in the sweep counts as not quarantined and wakes the owner,
+  recorded as `omi_fallback_total{component="conversations_v3",to_mode="unfiltered_wake",outcome="recovered"}`.
+- **Pruning.** While seeding skips held ids (the switch and bounded pending on), each size park first drops held ids that are no longer `v3_pending`
+  (landed, deleted or repaired). A failed prune read keeps the list, records
+  `omi_fallback_total{component="conversations_v3",from_mode="size_quarantine_prune",outcome="degraded"}` and
+  still parks with the usual backoff. Otherwise nothing is read for pruning and the list is not changed. A
+  closure that still doesn't fit parks with the usual backoff and records
+  `omi_fallback_total{component="conversations_v3",outcome="exhausted"}` and
+  `reconciles_total{outcome="size_quarantine_full"}`. Each new quarantine records `outcome="degraded"` and
+  `reconciles_total{outcome="size_quarantined"}`.
+- **Re-attempt.** Each id is held for 24 hours from when it was set aside (`v3_size_quarantine_at`). After
+  that it is seeded again: the sweep wakes the owner, a repaired recording commits, and one still oversize
+  is set aside again on that attempt with a fresh hold. An id with no timestamp is not held.
+- **Readback.** The lease keeps naming quarantined rows after the park clears. Report three numbers, never
+  added together: owners recovering (park cleared, the backlog outside the quarantine draining), work
+  quarantined (held ids per `held_quarantine`: inside their hold and still `v3_pending`, which is what
+  seeding skips; owners holding any; owners whose list is full), and owners parking without attribution
+  (still parked on `document_too_large` with nothing quarantined). A repaired recording that landed leaves
+  the work-quarantined count at once, though the raw list keeps naming it until the next prune.
+- **Repair and rollback.** Repair the oversize document, then either wait for the hold to lapse or clear it
+  as in the retry step below. Set the switch off on live builders to restore head-of-line retries; stored
+  ids are then ignored.
+
+See the [size quarantine](../listen_pusher_pipeline/changes/2026-11-26-v3-size-quarantine.md)
+change note.
 
 `CONVERSATIONS_V3_MAX_WINDOW_SECONDS` defaults to 10800 (three hours).
 The first transcript line whose recorded start reaches the limit starts a new
@@ -212,13 +472,32 @@ rows cut by earlier code or an earlier pass keep their cut (even when a turn
 straddles it or a held turn is revised) and the cap counts from there. A locked
 row that owns none of the stretch's lines never cuts it.
 
-Under custom timing (either setting differs from 300), the lock delay counts
+With stretch cohesion on, live passes count the lock delay
 from the later of the stretch's last speech and when that speech landed
 (`v3_speech_landed_at`, written in the same transaction as the speech by the
 live transcript write and sync assignment, and only when the speech changed). A
 batch of old speech from
 offline sync then waits the lock delay after landing instead of locking on
-arrival. Default timing still counts from the last speech.
+arrival. For owners on `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (owner tags or `*`; empty by
+default, so every pass is main's) that holds for an older stretch of device-sync files too: only the newest stretch
+may stay open, so when one device's synced old speech lands behind newer speech from that
+device, no transcribed audio covers the silence gap after it and nothing has placed it yet,
+live passes leave it out and keep its recordings pending until the lock delay after
+its last landing. Live, batch and rotation captures, and synced speech behind only another
+device's speech, keep their schedule. The deadline is stored on the recordings
+(`v3_settle_until`), so the wait holds after the newer conversation locks and leaves the
+loaded page; the pass chain does not count those held recordings as owed work. When the
+pending page is full, the loader also looks for a held file's off-page pending siblings of the
+same device by capture time (metadata only, at most 32 documents per pass); one it finds holds
+the stretch until both share a page, up to 15 minutes past the deadline, and a lookup that cannot
+finish or fails holds nothing. A `settlement_deadline` task wakes the builder at each held deadline (and each minute
+past one while a sibling is missing) and is retried while the builder lease is busy; a wake that
+cannot be created keeps the pass chain going until a later pass creates it. `omi_conversations_v3_settle_older_total` counts passes that hold an
+older stretch. Custom timing (either setting differs from 300) always uses this clock.
+At the default timing, `CONVERSATIONS_V3_SETTLE_ON_LANDING` (default on) selects it;
+set it to `off` to count from the last speech again. At any timing, `off` also turns the
+older-stretch settlement off (no hold, no settlement wake, `has_pending` is main's). Backfill and re-derive keep the
+recorded clock.
 
 The recording-speaker picker for a derived conversation reads and edits only
 that copied window. Shared source scopes cannot expand it into other product
@@ -247,8 +526,128 @@ commit: the 2026-11-18 incident was a fresh late-speech window time-matching a r
 two planned rows re-added the same held claims and the array doubled each pass. A planned id that
 already exists outside the loaded closure is adopted once as the prior (live derived rows only).
 Watch `omi_conversations_v3_blocked_total{reason}` and `omi_conversations_v3_adopted_total`; an owner
-blocked for hours needs investigation, and an operator clears the park by deleting the three
-`v3_blocked_*`/`v3_backoff_until` fields on `users/{uid}/conversation_v3_leases/builder`.
+blocked for hours needs investigation. With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
+closure-budget or document-size park gets an early background attempt. A closure-budget park
+starts with eight seeds and can fall back to one. A document-size park starts with one seed.
+The final commit remembers a successful smaller page on the builder lease. Before loading
+the projection, the builder can clear discarded or deleted markers within the oldest 50
+pending rows under that lease. A pass loads owner-wide unlocked windows one page at a time and,
+while windows remain unvisited, wakes itself a minute later with a task named by its lease token.
+A derived-budget park recorded before paging shipped, with indexed unlocked windows and no
+`v3_unlocked_paging_attempted` yet, gets one more early attempt that sets it; a new park sets it
+when it is recorded and waits out the usual backoff. See the [bounded pending](../listen_pusher_pipeline/changes/2026-11-26-v3-bounded-pending.md)
+and [bounded unlocked](../listen_pusher_pipeline/changes/2026-11-26-v3-bounded-unlocked.md) change notes.
+A one-seed closure still over the derived budget (one long recording owning hundreds of locked
+one-line windows) parks with `v3_bounded_pending_attempted` already set. The allowance ships with
+`CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` unbound on every loader: the code default is empty, so nobody is
+admitted. Owner tags never go in Git (this repository is public), so the list reaches the loaders only
+through Secret Manager.
+
+**Before the first owner (once, its own change).** This step needs an operator with Secret Manager and
+IAM rights in `based-hardware`; Release's `ro-prod` identity cannot verify or create secrets or grants.
+1. The operator creates the secret `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` with version 1 payload `none`
+   (it admits nobody) and grants `roles/secretmanager.secretAccessor` on that secret to
+   `backend-runtime@based-hardware.iam.gserviceaccount.com`. They post the secret metadata and the grant on
+   SCA-2918, never the value.
+2. Only then, a small PR binds it on the four loaders in `deploy/runtime_env/prod.overlay.yaml`
+   (`secrets:` entry `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS`, `secret` of the same name; the pump inherits
+   it from integration), adds `v3-locked-closure-owners` to the activation manifest over the same four
+   runtimes, and adds the binding to the approved secret-binding baseline. A binding to a secret that does
+   not exist stops the next revision of all four services from starting, so this PR merges only after
+   step 1's receipt.
+3. Roll the four loaders. Record the secret version their serving revisions read: equal `latest`
+   references cannot show they loaded the same version.
+
+**To admit an owner.**
+1. Take the owner's `owner=` tag from the `v3 reconcile blocked reason=v3_derived_budget` log line.
+2. The operator adds a new version of the secret whose payload is the full comma-separated tag list.
+   Never put a tag in Git or in an env edit.
+3. Roll a new revision of every runtime that runs `store.load()`: `backend` and `backend-integration`
+   (the on-open builder), and `backend-sync` and `backend-sync-backfill` (builder tasks; the task handler
+   can target either). `pusher` and `backend-listen` only mark pending and enqueue; they never load a
+   closure. A loader still on an old revision keeps parking the owner until it rolls.
+4. Clear the park as below.
+
+The next pass loads the locked claimants within the allowance and commits in at most
+`CONVERSATIONS_V3_LOCKED_MAX_BATCHES` batches. That is about 6.5k to 30k reads per pass. A pass whose
+commit would need more batches writes nothing, uploads no transcript to the object lake (the cap is decided
+before preparation can offload), and retries down the same ladder a load-time overflow
+uses, pending and unlocked seeds alike: 32 pending + 8 unlocked, then 8 + 8, then 1 + 1, then one seed of
+either kind. The step comes from the seeds the pass read, so it re-enters at most three times, and it parks
+only at one seed. Only builder passes get the allowance: derive and re-derive keep their partition bounds,
+so a heavy derive is planned as its own run.
+
+**Per-owner daily budget.** While pending remains, a pending-seeded request can run up to 3 inline passes,
+and the owner is woken again each minute, so the budget counts attempts. Every builder load of a listed
+owner charges one attempt to `v3_locked_day` / `v3_locked_passes` on the builder lease, in its own
+transaction under the held lease, before the load reads anything. That covers a capped attempt and each
+smaller-page retry, a commit interrupted after a committed prefix, a smaller page that fits the origin
+bound, and a parked pass. `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` (default 20) is the day's budget. A
+spent day, a lease that is not held, or a charge that cannot be written loads with the origin bound, so
+the owner parks as before.
+
+The ceiling is attempts x the most one attempt can read:
+- the charge: 1 read and 1 write, at most three tries;
+- the load: at most about 5.9k reads. It admits at most 6 x (449 - sources) rows (2,694 with no sources), what
+  six batches can commit, and fetches at most twice that many derived documents plus one sentinel (5,389),
+  repeats included:
+  a row that a claim read and a time query both return, or that spans several interval queries, counts each
+  time. Add up to 400 sources and the seeds. An on-open load's seeds are the open window's recording ids, which the
+  planner appends uncapped: an allowance load reads at most 400 of them, each once, and parks on
+  `v3_source_closure_budget` before reading any when there are more (main reads every entry before that same park);
+- the commit: up to about 24k reads, and each batch runs its body at most three times, whatever restarts it
+  (main's contention retry, or a cold transcript pointer). The commit loads each batch's pointers from the lake
+  before its transaction, so pointers never replay the body; a fourth run parks before it reads. So up to about
+  72k (3 x 24k). The preload and the three-run cap apply to every listed owner's builder commit that has pointer
+  rows, inside the origin bound too: every such load is charged. A commit inside the origin bound keeps main's
+  batches (the batch cap and the row clamp apply only past it), so it reads what main's pass of the same closure
+  reads, with at most three runs per batch instead of main's replays. An inline-only commit inside the bound is
+  main's path unchanged;
+- the load's own lake reads: decoding a fetched row or source whose transcript is a lake pointer costs about one
+  object GET, repeats included, because the decoded memo holds only 32 entries. At most 5,388 decoded derived
+  documents (the sentinel is never decoded), 400 sources and the open window: about 5.8k GETs;
+- the pointer preload: at most 32 lake object reads per batch (192 per attempt past the origin bound; inside it, one
+  per pointer row committed, which main's transaction loads anyway), and no Firestore reads;
+- renewals: a few reads.
+
+That is about 78k Firestore reads and about 6k lake object GETs per attempt past the origin bound. Per listed owner per day, the ceiling
+is **about 1.6M Firestore reads (20 x 78k) and about 0.12M lake GETs (20 x 6k)**. The lake term is zero while the
+closure's rows are inline, which is every row in prod today: prod admits no lake writes (`OBJECT_LAKE_WRITE_ENABLED`
+false, and the prod stage is not a lake write stage). If lake writes are ever admitted, each offloaded row's upload
+also runs the upload-candidate protocol (owner-fence reads and candidate transactions, reuse included); restate
+this ceiling before that rollout. Measured attempts read 6.5k to 22k, so a typical day is well under it. A listed owner can spend its 20
+attempts early in the UTC day and then runs at the origin bound, parking as before, until 00:00Z resets the
+day: in the readback, a `v3_locked_passes` of 20 with pending still owed is that case, not a regression. The
+readback reports both terms: Firestore reads per attempt, and lake object GETs on the lake bucket (Cloud Monitoring
+`storage.googleapis.com/api/request_count`, method `ReadObject`, an aggregate read with `ro-prod`). Parked retries after the
+budget is spent run at the origin bound, as for any parked owner today. Admit owners one at a time first. A
+step expected to exceed 10M reads a day (more than about six listed owners) needs the Firestore cost owner
+(SCA-2173).
+
+The row clamp is an upper bound from sources and the lease only: removals, absorption redirects (up to 16 writes),
+retire, retired and settle writes, and the byte and pointer splits on prepared rows are not known at load
+time. A closure that needs more batches for those reasons still parks at the commit's batch cap
+(`LockedBatchCap`, before any transaction), which stays the backstop.
+Each attempt is charged to the pass's own builder lease token: a stale pass, whose token no longer holds the
+lease, charges nothing and loads with the origin bound.
+
+Kill switches: an empty list, or `CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE`, `_DERIVED_BYTES`, `_MAX_BATCHES` or
+`_DAILY_PASSES` (each `CONVERSATIONS_V3_LOCKED_*`) set to `0`, restores the origin bound for every owner; a
+negative or unparseable value keeps the default.
+
+An owner that still parks needs the fragment repair (SCA-2918). To undo, add a secret version without the tag (or `none`) and roll the four loaders.
+`CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL=off` stops the lease renewal before each later projection batch.
+A renewal that fails mid-commit leaves the batches already written: a committed prefix, as any multi-batch
+commit can today. Pending stays owed, and the next pass completes the closure.
+See the [locked-closure allowance change note](../listen_pusher_pipeline/changes/2026-11-26-v3-locked-closure-allowance.md).
+
+A new failed bounded pass records `v3_bounded_pending_attempted` (and, with unlocked windows,
+`v3_unlocked_paging_attempted`) on the builder lease and observes the usual backoff. An operator
+clears the park by deleting `v3_blocked_count`, `v3_blocked_reason`, `v3_backoff_until`,
+`v3_bounded_pending_attempted` and `v3_unlocked_paging_attempted` on
+`users/{uid}/conversation_v3_leases/builder`. After repairing a size-quarantined recording, retry it at once
+by also deleting `v3_size_quarantine` and `v3_size_quarantine_at` on that lease (or only the repaired ids
+from both).
 
 Each source has a durable `v3_pending` obligation. Tasks use the dedicated `conversations-v3`
 Cloud Tasks queue and the configured sync origin/OIDC identity unless
@@ -432,16 +831,36 @@ PYTHONPATH=backend backend/.venv/bin/python $S run --owners-file $O --since 2026
   builder leases before it lists the run's documents, so no pass commits while it works. It refuses
   while either is held or a notes write for the owner is in flight, and records the refusal in the
   ledger (`undo.reason`); rerun it. `undo` and `resume` exit 1 when no listed owner has the run.
-  Otherwise it restores every donor field exactly, then deletes the run's derived rows. It writes no
-  tombstones and touches no audio. A donor whose backfilled copy the owner deleted is not restored
-  (that would resurrect the deletion): it stays a hidden source, together with every copy it shares
-  and those copies' donors. The ledger and `undo --dry-run` count them (`donors_kept_deleted`,
-  `rows_kept_deleted`, `donors_deleted_by_owner`). Undo a re-derive by undoing the original run;
+  Otherwise it works one connected group at a time (donors and the copies that claim them): in one
+  transaction it restores every donor field exactly and deletes the group's copies, so nothing is
+  hidden or doubled partway. It writes no tombstones and touches no audio. A group in which the owner
+  deleted a copy (a deletion tombstone for a copy id, or a donor deleted span added after the run;
+  both read inside the transaction, so a delete racing undo is seen) stays as backfilled v3, so undo
+  never resurrects a deletion; its surviving copies' owed notes move to the live notes marker (the
+  deleted copy's notes are never written). Totals and removed copy ids are written in each group's own
+  transaction. If the owner deletes a copy in the instant undo removes it (before the delete path
+  writes its tombstone), the legacy row is visible again: undo lists those copy ids as
+  `deleted_during_undo_ids` (every attempt's removals are checked), so delete the matching legacy
+  rows by hand. A run with kept groups or a raced delete ends `undone_partial`, never `undone`, and
+  the operator exits 1. A group whose copy a live builder pass extended with recordings captured
+  after the run (the copy then holds live capture as well as donor lines) also stays as v3, counted
+  as `groups_kept_live`/`donors_kept_live`. A group containing a copy stamped with another run
+  uses the same counters. Undo leaves the other run’s rows and notes obligations untouched. The ledger
+  records `groups_kept_deleted` and `donors_kept_deleted`; `undo --dry-run` prints the group count
+  and `donors_deleted_by_owner_min`, a lower bound (it counts deleted spans and deleted copies
+  recorded on donors, and misses only a delete whose claim release has not run yet). Undoing a run
+  already `undone` or `undone_partial` reports its recorded result and changes nothing. A group
+  that is both live-extended and owner-deleted counts as kept-deleted. A group whose reads (two, plus one per donor and three per copy) would exceed 500 is
+  refused (`undo_group_too_large`); partitions keep groups far below that. Undo a re-derive by undoing the original run;
   `undo` on a re-derive run id says so and exits 1. Not undone: outline cache entries, speaker-resolution and media-boundary
   evidence that the notes path wrote, and gateway spend.
 - **Blocked.** A partition over the loader's 128-document limit, a planned id that is already a live
   row (`target_exists`), a tombstoned window, or a converted donor that no longer reads
-  (`backfill_source_unreadable`; its copies are kept) blocks the run. The partition and its reason are
+  (`backfill_source_unreadable`; its copies are kept), a re-derive in which a converted donor no rebuilt window claims
+  (`backfill_donor_unclaimed`; when the owner deleted that donor's copy, undo keeps it, so undo the
+  run and plan a new one around that range instead of resuming), or account deletion starting mid-drain (`account_deletion`;
+  no further transcript goes to the notes model) blocks the run. One owner's blocked plan prints
+  its reason and the operator continues with the next owner (exit 1). The partition and its reason are
   recorded in the ledger. Fix the cause, then `resume`. Never describe a blocked or partial run as
   complete. `status` shows partitions committed, windows, Home-visible rows, outline calls and
   notes processed or failed.
@@ -546,11 +965,20 @@ Rollout owner: lead2. Step 0: set CONVERSATIONS_V3_FIRST_APP_BUILD through the s
 from the first TestFlight build containing this PR. Then dev named accounts,
 live/sync/late qualification and
 current App Store/TestFlight fallback acceptance; prod named cohort only. Step 1:
-beta in prod after that acceptance. Step 2: all within 12 hours if first-speech
-visibility, end-to-summary latency, conversations/calls/cost per user-day,
-share/delete/processing error rates, pending age and stuck counts remain clean,
-and late rewrite cost share is at most 5%. Stage rollback or kill switch affects
-new intake only; previously marked recordings continue draining.
+beta in prod after that acceptance. Step 2 expands to all owners with a recent
+v3-capable app. Keep the stage at beta until lead2 records a full clean beta hour
+before merge. Reconcile 5xx must be below 1%, reconciles must commit every hour,
+pending recordings older than one hour must be near zero, outline calls must be
+at most one per conversation, and late rewrite cost share must be at most 5%.
+First-speech visibility, end-to-summary latency, conversations/calls/cost per
+user-day, and share/delete/processing error rates must stay clean.
+
+Use production request logs and approved aggregate builder and accounting
+readbacks for the pre-merge gate. Missing samples do not qualify the ramp.
+Verify that the backend-sync GMP profile exposes the builder series after
+the train, then repeat the gate readout at one and four hours. Stage rollback
+or kill switch affects new intake only; previously marked recordings continue
+draining.
 
 Delete the old episode implementation in a follow-up only after stage all for
 14 days, kill switch unused for seven days, episode calls below 1% of active

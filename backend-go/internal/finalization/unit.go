@@ -32,14 +32,13 @@ const (
 	CauseStore           queue.Cause = "finalization_store"
 	CauseStale           queue.Cause = "finalization_stale"
 	CauseChanged         queue.Cause = "finalization_source_changed"
-	CauseEpisodeNotes    queue.Cause = "finalization_episode_notes_pending"
 	CauseArchiveOpen     queue.Cause = "finalization_archive_open"
 	CauseDeliveryDropped queue.Cause = "integration_dropped"
 )
 
 // Declaration registers this format and the closed causes that its collaborators can return.
 func Declaration(adapterCauses ...queue.Cause) queue.Kind {
-	causes := []queue.Cause{CauseInvalid, CauseStore, CauseStale, CauseChanged, CauseArchiveOpen, CauseEpisodeNotes, CauseDeliveryDropped}
+	causes := []queue.Cause{CauseInvalid, CauseStore, CauseStale, CauseChanged, CauseArchiveOpen, CauseDeliveryDropped}
 	for _, cause := range adapterCauses {
 		if !slices.Contains(causes, cause) {
 			causes = append(causes, cause)

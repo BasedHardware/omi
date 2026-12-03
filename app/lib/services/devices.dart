@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:collection/collection.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/saved_pendant_reconnect.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
@@ -52,8 +53,10 @@ class DeviceService {
   DeviceService(
       {DeviceConnectionBuilder? connectionBuilder,
       bool Function()? reconnectKilled,
-      Future<bool> Function()? refreshReconnectKilled})
-      : _connectionBuilder = connectionBuilder ?? DeviceConnectionFactory.create {
+      Future<bool> Function()? refreshReconnectKilled,
+      Future<bool> Function(String deviceId)? removeAccessory})
+      : _connectionBuilder = connectionBuilder ?? DeviceConnectionFactory.create,
+        _removeAccessory = removeAccessory ?? ((id) => AccessorySetup.instance.remove(id)) {
     savedReconnect = SavedPendantReconnect(
       target: () {
         final device = SharedPreferencesUtil().btDevice;
@@ -110,9 +113,12 @@ class DeviceService {
   }
 
   final DeviceConnectionBuilder _connectionBuilder;
+  final Future<bool> Function(String deviceId) _removeAccessory;
 
   DeviceServiceStatus _status = DeviceServiceStatus.init;
   List<BtDevice> _devices = [];
+  // Ids the last scan saw. _devices also holds stored devices added for reconnect, which pickers must not list.
+  final Set<String> _scannedIds = {};
   Future<void>? _activeDiscovery;
   Future<void>? _queuedDiscovery;
 
@@ -203,6 +209,9 @@ class DeviceService {
       }
 
       _devices = discoveredDevices;
+      _scannedIds
+        ..clear()
+        ..addAll(discoveredDevices.map((d) => d.id));
       onDevices(devices);
 
       if (desirableDeviceId != null && desirableDeviceId.isNotEmpty) {
@@ -302,8 +311,8 @@ class DeviceService {
     _subscriptions.remove(context.hashCode);
     _subscriptions.putIfAbsent(context.hashCode, () => subscription);
 
-    // Retains
-    subscription.onDevices(_devices);
+    // Retains: only what the last scan saw, not stored devices added for reconnect.
+    subscription.onDevices(_devices.where((d) => _scannedIds.contains(d.id)).toList());
     subscription.onStatusChanged(_status);
   }
 
@@ -335,6 +344,7 @@ class DeviceService {
 
     _subscriptions.clear();
     _devices.clear();
+    _scannedIds.clear();
   }
 
   Future<void> stopDiscoverers() async {
@@ -513,6 +523,13 @@ class DeviceService {
     }
   }
 
+  /// A device the system authorized without a scan (Apple's accessory picker, iOS 18+): connect
+  /// paths find it as they find a scanned one. It is not listed to scan subscribers.
+  void addAuthorizedDevice(BtDevice device) {
+    _devices.removeWhere((d) => d.id == device.id);
+    _devices.add(device);
+  }
+
   Future<void> forgetDevice(String deviceId) async {
     Logger.debug("DeviceService: Forgetting device $deviceId");
     _setManualDisconnect(deviceId, true);
@@ -525,5 +542,13 @@ class DeviceService {
     }
 
     _devices.removeWhere((d) => d.id == deviceId);
+    _scannedIds.remove(deviceId);
+    // iOS 18+: also give the device back to the system (Settings → the app → Accessories), so it can
+    // be set up again through the picker. Nothing to remove elsewhere.
+    try {
+      await _removeAccessory(deviceId);
+    } catch (e) {
+      Logger.debug("DeviceService: accessory removal for $deviceId failed: $e");
+    }
   }
 }

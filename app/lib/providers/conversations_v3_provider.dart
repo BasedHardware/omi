@@ -14,7 +14,10 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/providers/summary_wait_after_end.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/conversations/early_title.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 typedef ConversationsLiveFetcher = Future<ApiResult<api.ConversationsLiveRead>> Function();
 
@@ -25,16 +28,14 @@ typedef SummaryWaitAnswer = ({String conversationId, ConversationByIdResult resu
 typedef SummaryWaitRequest = Future<({ConversationByIdResult result, bool settled})> Function(String conversationId,
     {bool untilOutline});
 
-/// The server's per-user switch for recordings and conversations (v3), and the conversation in
-/// progress.
+/// Recordings and conversations (v3) for the signed-in account, and the conversation in progress.
 ///
-/// [v3] true means the new Home: a flat list of conversations with the live one on top, and no episode
-/// calls. False or a 404 means today's Home runs untouched. Until the first answer ([resolved] false)
-/// the app makes neither episode nor feed calls, so a v3 account never makes one. The last answer is
-/// kept per account, so after the first launch a cold start knows at once; a different account never
-/// inherits it.
+/// The client is v3-only (David, 2026-11-27): every signed-in account gets v3 Home, a flat list of
+/// conversations with the live one on top, and makes no episode or Home-feed calls. The server's
+/// per-account answer no longer selects a Home; a failed or missing live read only leaves the live
+/// row empty.
 class ConversationsV3Provider extends ChangeNotifier {
-  /// [cached] is the remembered answer, `<uid>:1` or `<uid>:0`; tests pass it, the app reads it.
+  /// [cached] is accepted for source compatibility and ignored: there is no answer to remember.
   ConversationsV3Provider(
       {ConversationsLiveFetcher? fetchLive,
       String Function()? uid,
@@ -49,32 +50,24 @@ class ConversationsV3Provider extends ChangeNotifier {
       active: (_) => !_disposed && v3,
       apply: _applySummaryAnswer,
     );
-    final remembered = cached ?? _readCached();
     _owner = _uid();
-    if (_owner.isNotEmpty && remembered == '$_owner:1') {
-      _v3 = true;
-      _resolved = true;
-    } else if (_owner.isNotEmpty && remembered == '$_owner:0') {
-      _resolved = true;
-    }
   }
 
   /// Home re-reads the live conversation this often while it is on screen.
   static const pollInterval = Duration(seconds: 15);
 
-  static const _prefKey = 'conversationsV3Answer';
-
   final ConversationsLiveFetcher _fetchLive;
   final String Function() _uid;
 
   String _owner = '';
-  bool _v3 = false;
-  bool _resolved = false;
   ServerConversation? _live;
   Future<void>? _reading;
   ServerConversation? _finishRow;
   String? _finishRecordingId;
   String? _finishLiveId;
+  // Reliability experiment end_open_conversation: the End time of a finish the server stored before its
+  // conversation existed. No id names that conversation; it will carry this instant.
+  DateTime? _finishCutAt;
   // An accepted finish that reached its deadline: Home reads the list once.
   bool _reconcileOnHome = false;
 
@@ -98,8 +91,14 @@ class ConversationsV3Provider extends ChangeNotifier {
   bool get finishFeedbackEnabled => v3 && !const bool.fromEnvironment('OMI_V3_FINISH_FEEDBACK_OFF');
   ServerConversation? get finishRow => finishFeedbackEnabled && !_finishExpired ? _finishRow : null;
 
+  /// The conversation the finish row stands for, once the End named one; Home opens it from that row.
+  String? get finishConversationId => finishRow == null ? null : (_finishLiveId ?? _finishRecordingId);
+
   bool suppressListeningAfterFinish(String? captureId) =>
-      finishFeedbackEnabled && _suppressListening && _finishCaptureId == captureId;
+      finishFeedbackEnabled &&
+      _suppressListening &&
+      _finishCaptureId == captureId &&
+      !ReliabilityExperiments.enabled('live_words_cascade');
 
   // --- Reliability experiment instant_live_text: the Listening row returns on speech after the End ---
 
@@ -126,6 +125,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     _finishRow = row;
     _suppressListening = true;
     _finishStartedAt = clock.now();
+    _manualEndUnrecordedSince = _finishStartedAt;
     _finishCaptureId = captureId;
     _finishRecordingId = recordingId;
     _finishLiveId = liveConversationId;
@@ -139,18 +139,27 @@ class ConversationsV3Provider extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool settleManualFinish(ServerConversation row, ServerConversation? result, {bool alreadyClosed = false}) {
+  bool settleManualFinish(ServerConversation row, ServerConversation? result,
+      {bool alreadyClosed = false, DateTime? endStoredAt}) {
     if (!finishFeedbackEnabled || !identical(_finishRow, row)) return false;
     final accepted =
         result == null ? alreadyClosed : !result.discarded && result.status != ConversationStatus.in_progress;
+    _recordManualEnd(accepted);
     if (!accepted) {
       _finishFailures++;
+      _endTitles.remove(_finishLiveId);
       _clearManualFinish();
     } else {
       _finishAccepted = true;
       _finishExpired = false;
       _suppressListening = !_listeningResumed;
-      _finishExpiry?.cancel();
+      if (result == null && endStoredAt != null) {
+        // The End is stored but nothing names its conversation, and there may never be one (nothing was
+        // said before the End). The row keeps the limit it started with instead of waiting 20 minutes.
+        _finishCutAt = endStoredAt;
+      } else {
+        _finishExpiry?.cancel();
+      }
       if (result != null) {
         _finishRecordingId = result.id;
         if (result.v3?.recording != true) {
@@ -164,6 +173,21 @@ class ConversationsV3Provider extends ChangeNotifier {
     }
     notifyListeners();
     return true;
+  }
+
+  // One `Conversation Manual End` per End the app showed feedback for: whether the server accepted
+  // it and how long the app waited for that answer. No ids and no content.
+  DateTime? _manualEndUnrecordedSince;
+
+  void _recordManualEnd(bool accepted) {
+    final started = _manualEndUnrecordedSince;
+    if (started == null) return;
+    _manualEndUnrecordedSince = null;
+    final waited = clock.now().difference(started).inMilliseconds;
+    const TypedEvents().emit(ConversationManualEnd(
+      result: accepted ? ConversationManualEndResult.accepted : ConversationManualEndResult.notAccepted,
+      responseMs: waited < 0 ? 0 : waited,
+    ));
   }
 
   // Only infer the window from a matching source when Finish did not name it.
@@ -199,10 +223,21 @@ class ConversationsV3Provider extends ChangeNotifier {
 
   bool _matchesFinish(Iterable<ServerConversation> rows) => rows.any(_matchesFinishRow);
 
+  /// The conversation a stored End closed carries that End's instant, whatever recordings it was made from.
+  bool _closedByStoredEnd(ServerConversation row) {
+    final sent = _finishCutAt;
+    final closedAt = row.v3?.manualCutAt;
+    return _finishAccepted &&
+        sent != null &&
+        closedAt != null &&
+        closedAt.difference(sent).abs() <= const Duration(milliseconds: 2);
+  }
+
   bool _matchesFinishRow(ServerConversation row) =>
       row.v3?.tileState != ConversationTileState.live &&
       row.status != ConversationStatus.in_progress &&
       (row.id == _finishLiveId ||
+          _closedByStoredEnd(row) ||
           (_finishAccepted &&
               _finishLiveId == null &&
               _finishRecordingId != null &&
@@ -223,8 +258,15 @@ class ConversationsV3Provider extends ChangeNotifier {
   void _armFinishExpiry() {
     _finishExpiry?.cancel();
     _finishExpiry = Timer(OptimisticProcessingPlaceholder.timeout, () {
-      _finishExpired = true;
-      _suppressListening = false;
+      if (_finishAccepted) {
+        // Only a stored End with no conversation yet keeps this timer after acceptance. None came: the
+        // row goes, and Home reads its list once in case the conversation is there under another id.
+        _reconcileOnHome = true;
+        _clearManualFinish();
+      } else {
+        _finishExpired = true;
+        _suppressListening = false;
+      }
       notifyListeners();
     });
   }
@@ -235,6 +277,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     _listeningResumed = false;
     _finishRow = null;
     _finishRecordingId = null;
+    _finishCutAt = null;
     if (!keepClosedLive) {
       _finishLiveId = null;
       _finishCaptureId = null;
@@ -257,6 +300,42 @@ class ConversationsV3Provider extends ChangeNotifier {
   final StreamController<SummaryWaitAnswer> _summaryAnswers = StreamController<SummaryWaitAnswer>.broadcast();
   Future<void> Function()? _summaryRowsFallback;
   void Function(ServerConversation row)? _summaryShowRow;
+
+  final Map<String, ({String title, DateTime expiresAt})> _endTitles = {};
+
+  /// An End response may name its conversation before its canonical outline lands. Display only.
+  String? endTitleFor(String conversationId, {String? canonicalTitle}) {
+    if (canonicalTitle?.trim().isNotEmpty == true) {
+      _endTitles.remove(conversationId);
+      return canonicalTitle;
+    }
+    final preview = _endTitles[conversationId];
+    if (preview != null && !clock.now().isBefore(preview.expiresAt)) {
+      _endTitles.remove(conversationId);
+      return null;
+    }
+    return _uid() == _owner ? preview?.title : null;
+  }
+
+  void rememberEndTitle(ServerConversation response, {required String? conversationId}) {
+    if (_disposed) return;
+    _ensureOwner();
+    if (!v3 ||
+        !ReliabilityExperiments.enabled('fast_end_feedback') ||
+        conversationId == null ||
+        response.discarded ||
+        response.status == ConversationStatus.in_progress) {
+      return;
+    }
+    final title = response.structured.title.trim();
+    if (title.isEmpty) return;
+    _endTitles.remove(conversationId);
+    _endTitles[conversationId] = (title: title, expiresAt: clock.now().add(const Duration(minutes: 20)));
+    while (_endTitles.length > 10) {
+      _endTitles.remove(_endTitles.keys.first);
+    }
+    notifyListeners();
+  }
 
   /// Each answer of the waiting requests, for a page that shows that conversation.
   Stream<SummaryWaitAnswer> get summaryAnswers => _summaryAnswers.stream;
@@ -306,42 +385,31 @@ class ConversationsV3Provider extends ChangeNotifier {
   int _watchers = 0;
   bool _disposed = false;
 
-  bool get v3 => _v3 && _owner == _uid();
+  /// Every signed-in account is on v3.
+  bool get v3 => _owner.isNotEmpty && _owner == _uid();
 
-  /// The server has answered for this account (now or on an earlier launch).
-  bool get resolved => _resolved && _owner == _uid();
+  /// Kept for callers that waited on the server's answer: there is none to wait for.
+  bool get resolved => true;
 
-  /// Episode and Home-feed reads wait for this: off for a v3 account, and until the first answer.
-  bool get suppressesLegacy => !resolved || v3;
+  /// Episode reads stay off: v3 accounts never make them.
+  bool get suppressesLegacy => true;
 
   ServerConversation? get live =>
       v3 && ((_finishExpired && !_finishAccepted) || _live?.id != _finishLiveId) ? _live : null;
 
+  /// Experimental design: the open conversation, also while its End is in flight ([live] hides it
+  /// from the tap on). The page being ended keeps its live words and its End button by it.
+  ServerConversation? get liveOrEnding => v3 ? _live : null;
+
   @visibleForTesting
   bool get polling => _poll != null;
-
-  static String _readCached() {
-    try {
-      return SharedPreferencesUtil().getString(_prefKey);
-    } catch (_) {
-      return '';
-    }
-  }
-
-  void _remember(bool on) {
-    // The cache only shortens a cold start; the live read stays authoritative.
-    try {
-      unawaited(SharedPreferencesUtil().saveString(_prefKey, '$_owner:${on ? 1 : 0}').catchError((_) => false));
-    } catch (_) {}
-  }
 
   void _ensureOwner() {
     final uid = _uid();
     if (uid == _owner) return;
     _clearManualFinish();
     _owner = uid;
-    _v3 = false;
-    _resolved = false;
+    _endTitles.clear();
     _live = null;
     _reading = null;
   }
@@ -363,13 +431,10 @@ class ConversationsV3Provider extends ChangeNotifier {
     final owner = _owner;
     final result = await _fetchLive();
     if (_disposed || owner != _uid()) return;
-    final wasV3 = _v3;
-    final wasResolved = _resolved;
     final wasLive = _live;
     switch (result) {
       case ApiSuccess(:final data):
-        _v3 = data.v3;
-        _live = data.v3 ? data.conversation : null;
+        _live = data.conversation;
         if (_finishRow != null) _bindFinishToLive();
         if (_live != null &&
             _live!.id != _finishLiveId &&
@@ -378,24 +443,13 @@ class ConversationsV3Provider extends ChangeNotifier {
           if (_finishRow == null) _finishLiveId = null;
         }
       case ApiFailure(:final problem) when problem.kind == ApiProblemKind.notFound:
-        // An older server: today's Home.
-        _v3 = false;
+        // No live endpoint: no conversation in progress to show.
         _live = null;
-      case ApiFailure(:final problem) when !_resolved && (problem.statusCode ?? 0) >= 500:
-        // The first answer is a server error: run today's Home rather than holding episodes and the
-        // feed back for every account. Not remembered, so the next read decides again.
-        _v3 = false;
-        _live = null;
-        _resolved = true;
-        notifyListeners();
-        return;
       case ApiFailure():
-        // Offline, or a later failure: keep the last answer.
+        // Offline or a server error: keep the last live conversation; the next read decides again.
         return;
     }
-    _resolved = true;
-    if (wasV3 != _v3 || !wasResolved) _remember(_v3);
-    if (wasV3 != _v3 || !wasResolved || !_sameLive(wasLive, _live)) notifyListeners();
+    if (!_sameLive(wasLive, _live)) notifyListeners();
   }
 
   static bool _sameLive(ServerConversation? a, ServerConversation? b) {
@@ -477,6 +531,7 @@ class ConversationsV3Provider extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _endTitles.clear();
     _clearManualFinish();
     _poll?.cancel();
     unawaited(_summaryAnswers.close());

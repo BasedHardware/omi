@@ -65,6 +65,8 @@ logger = logging.getLogger(__name__)
 SONIOX_SERVICE_NAME: Final = 'soniox'
 SONIOX_WS_URL: Final = os.getenv('SONIOX_WS_URL', 'wss://stt-rt.soniox.com/transcribe-websocket')
 SONIOX_MODEL: Final = os.getenv('SONIOX_MODEL', 'stt-rt-v6')
+# With no text left non-final, a retained word is whole once this much audio after it is processed.
+WORD_SETTLED_SECONDS: Final = 1.0
 # Soniox closes any socket that receives neither audio nor keepalive for 20s.
 # VAD gating routinely holds audio back for longer than that, so idle sockets die
 # as 408 request_timeout unless we fill the gap ourselves.
@@ -230,6 +232,10 @@ class SafeSonioxSocket(STTSocket):
         self.stream_end = ProviderStreamEnd(SONIOX_SERVICE_NAME, ws)
         self._opened_at = time.monotonic()
         self._stream_transcript = stream_transcript
+        self._finalizes_queued = 0
+        self._finalizes_started = 0
+        self._finalizes_acked = 0
+        self._checkpoint_ack: tuple[int, asyncio.Future] | None = None
         self._loop = loop
         self._preseconds = preseconds
         self._dead = False
@@ -398,12 +404,22 @@ class SafeSonioxSocket(STTSocket):
             self._mark_dead('replay send queue stalled', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
         return not (self._dead or self._closed or self._finishing)
 
+    async def checkpoint_flush(self) -> None:
+        if self._checkpoint_ack is not None and not self._checkpoint_ack[1].cancelled():
+            raise RuntimeError('Previous Soniox finalize is unresolved')
+        ack = asyncio.get_running_loop().create_future()
+        self._send_queue.put_nowait(json.dumps({'type': 'finalize'}))
+        self._finalizes_queued += 1
+        self._checkpoint_ack = (self._finalizes_queued, ack)
+        await ack
+
     def finalize(self) -> None:
         def enqueue() -> None:
             if self._dead or self._closed:
                 return
             try:
                 self._send_queue.put_nowait(json.dumps({'type': 'finalize'}))
+                self._finalizes_queued += 1
             except asyncio.QueueFull:
                 self._mark_dead('send queue full', typed_reason=LOCAL_DELIVERY_SEND_QUEUE_FULL)
 
@@ -482,7 +498,17 @@ class SafeSonioxSocket(STTSocket):
         except Exception:
             pass
         # Idempotent: covers a receive task cancelled before it ever started.
+        self._record_spend_close()
+
+    def _record_spend_close(self) -> None:
         telemetry_call(self, '_connected_meter', 'flush', close=True)
+        telemetry_call(
+            self,
+            '_demand_wire',
+            'close_spend',
+            text_seen=self.stream_end.text_seen,
+            connected_seconds=getattr(getattr(self, '_connected_meter', None), 'closed_seconds', None),
+        )
 
     def disable_capture_axis_diagnostics(self) -> None:
         self._capture_axis = None
@@ -556,6 +582,8 @@ class SafeSonioxSocket(STTSocket):
                     if self._wire_epoch is not None:
                         self._wire_epoch.note_provider_hole(hole)
                     self._sync_ordered_clock()
+        if isinstance(data, str) and data == json.dumps({'type': 'finalize'}):
+            self._finalizes_started += 1
         written = False
         try:
             await self._ws.send(data)
@@ -721,6 +749,20 @@ class SafeSonioxSocket(STTSocket):
                     self.stream_end.note_text()
                 if tokens:
                     self._handle_tokens(tokens)
+                self._release_finished_word(msg, tokens)
+                for token in tokens:
+                    if (
+                        self._finalizes_acked < self._finalizes_started
+                        and isinstance(token, dict)
+                        and token.get('is_final')
+                        and token.get('text') == '<fin>'
+                    ):
+                        self._finalizes_acked += 1
+                        if self._checkpoint_ack and self._finalizes_acked == self._checkpoint_ack[0]:
+                            ack = self._checkpoint_ack[1]
+                            if not ack.done():
+                                ack.set_result(None)
+                            self._checkpoint_ack = None
 
                 if msg.get('finished'):
                     self._done_event.set()
@@ -749,6 +791,7 @@ class SafeSonioxSocket(STTSocket):
             try:
                 self._flush_pending()
             finally:
+                self._record_spend_close()
                 self._done_event.set()
 
     def _flush_pending(self, ready: Optional[List[Dict[str, Any]]] = None) -> None:
@@ -761,6 +804,35 @@ class SafeSonioxSocket(STTSocket):
                 ready.append(segment)
             else:
                 self._stream_transcript([segment])
+
+    def _release_finished_word(self, msg: Dict[str, Any], tokens: List[Any]) -> None:
+        """Deliver the retained word as soon as this response shows it is whole.
+
+        Final tokens arrive in batches that can end mid-word, so the last word waits for its
+        boundary. The next final token is one proof of it, but before a pause that token is the
+        speaker's next sentence. The same response already carries the proof: its non-final
+        tokens are what follows the finals, so a leading space there ends the word; and with
+        no text left non-final, audio processed well past the word ends it too.
+        """
+        pending = self._pending_segment
+        if pending is None:
+            return
+        for token in tokens:
+            if not isinstance(token, dict) or token.get('is_final'):
+                continue
+            if token.get('translation_status') == 'translation':
+                continue
+            text = str(token.get('text') or '')
+            if not text.strip():
+                continue
+            if text[0].isspace():
+                self._flush_pending()
+            return
+        processed_ms = msg.get('total_audio_proc_ms')
+        if isinstance(processed_ms, bool) or not isinstance(processed_ms, (int, float)):
+            return
+        if processed_ms / 1000.0 - (pending['end'] + self._preseconds) >= WORD_SETTLED_SECONDS:
+            self._flush_pending()
 
     def _handle_tokens(self, tokens: List[Any]) -> None:
         ready: List[Dict[str, Any]] = []

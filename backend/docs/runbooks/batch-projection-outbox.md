@@ -87,3 +87,34 @@ For release qualification, compare matched read origins, writes, completed
 units and audio, projection age, partial latency, and transaction failures
 across the full writer/reader roster. The local outbox outcome counter
 `omi_batch_pipeline_projection_outbox_total` uses bounded disposition labels.
+
+### Follow-up read reduction
+
+Both `FIRESTORE_READ_LEVERS` entries default to 100 and use the owner for
+percentage rollout. Set either entry to `0` in the serving role's JSON map to
+restore its previous reads. Preserve the other entries when editing the map.
+
+- `projection_attempt_hint_reuse` reuses the discovery job and result snapshots
+  for a page-stamped attempt unless the binding has a completed privacy proof
+  on that page or claimed-sibling skipping is enabled. The check transaction
+  decides whether to capture a new proof from its own snapshots. A pinned
+  policy on a raw Firestore job can serve later steps directly. Owed, targeted
+  and requeued attempts still fetch their initial job and result.
+- `projection_check_lazy_owner` defers the owners read in read-only checks
+  until the predecessor check needs it. Assignment, empty receipt persistence
+  and source aliases retain their eager reads.
+
+Compare `omi_firestore_billed_reads_by_caller_total` for the projection `read`
+and `prepare` call sites and for `database.batch_pipeline_policy:commit`.
+Transaction reads previously attributed to `database.batch_pipeline_store:get`
+now use the callback's module and function. The batch cost rules include the old
+label and the new batch, record recovery and sync hold callbacks. Use `omi_firestore_transaction_attempts_total`
+to compare attempts started by `run_transactional`, including fresh-transaction
+retries and SDK replays within the same invocation.
+
+Use `omi_batch_pipeline_projection_followup_outcomes_by_source_total` for
+`discovered`, `owed`, `targeted` and `requeued` attempts. The existing outcome
+counter retains its original labels and also covers discovery skips. The
+`omi_batch_pipeline_projection_hold_field_changes_total` counter records changes
+to `projection_state`, `projection_finish_due_at`, `projection_finish_backoff_step`
+and `projection_followup_due_at` after each successful quarantine hold commit.

@@ -4,8 +4,13 @@ Markers are durable obligations. Dispatch failure never clears one; the sweeper
 retries it. Switching admission off does not stop existing obligations.
 """
 
+from config.llm_spend import (
+    background_outline_flex_enabled,
+    outline_cache_prefix_enabled,
+    v3_summary_first_open_gating_enabled,
+)
+from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
-
 from database import conversations_v3_processing as writers
 
 from database import conversations_v3_backfill_runs as backfill_runs
@@ -14,29 +19,36 @@ from database import conversations_v3_rederive as rederive_store
 
 import asyncio
 from collections.abc import Collection
-import hashlib
-import json
 import logging
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from functools import wraps
+from functools import partial, wraps
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from utils.conversations import end_checkpoint
 from config import reliability_experiments
 from config.conversations_v3 import (
+    multipart_backfill_bound,
+    multipart_transcript_reclamation_enabled,
+    multipart_transcript_write_enabled,
+    bounded_pending_enabled,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
     SPEECH_LANDED_FIELD,
     boundary_seconds,
     capture_continuity_enabled,
     live_title_enabled,
-    manual_end_home_visible_enabled,
     max_window_seconds,
+    settle_older_enabled,
+    settle_on_landing_enabled,
+    size_quarantine_enabled,
+    size_quarantine_filters,
     stretch_cohesion_enabled,
+    transcript_size_cap_enabled,
 )
 from utils.conversations.v3.triggers import enqueue, changed
 from utils.conversations.v3.renewal import renew_until_done, leased_work
@@ -48,8 +60,11 @@ from utils.other import storage
 from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import (
     Conflict,
+    SiblingReads,
+    UnlockedPage,
     outline,
     planner,
     models,
@@ -58,12 +73,16 @@ from utils.conversations.v3 import (
     visibility,
     context,
 )
-from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, summary_wake
+from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
+from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
+from utils.conversations.v3 import end_record, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
+from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.meeting_treatment import deduplicated_transcribed_speech_seconds
 from utils.executors import run_blocking, db_executor, llm_executor, postprocess_executor, storage_executor
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -71,6 +90,11 @@ logger = logging.getLogger(__name__)
 # Live capture keeps appending to its recording while a pass runs, so the commit's revision fence
 # loses these races routinely. They answer the task and wake the owner again at the next minute
 # (one coalesced named task per owner-minute) instead of burning Cloud Tasks attempts on a 500.
+OUTLINE_BACKGROUND_BUDGET_SECONDS = 110
+OUTLINE_MIN_FLEX_BUDGET_SECONDS = 60
+OUTLINE_PUBLICATION_RESERVE_SECONDS = 15
+OUTLINE_PUBLICATION_DEADLINE = timedelta(hours=2)
+
 RACES = frozenset({'source_changed', 'lease_lost'})
 RACE_RETRY = timedelta(minutes=1)
 
@@ -83,6 +107,8 @@ BLOCKED = frozenset(
         'multiple_open_conversations',
         'v3_source_closure_budget',
         'v3_derived_budget',
+        'v3_multipart_budget',
+        'v3_multipart_writer_disabled',
         'recording_decode_unavailable',
         'account_deletion',
         'document_too_large',
@@ -91,6 +117,9 @@ BLOCKED = frozenset(
         'remove_not_backfilled',
         'rederive_mixed_runs',
         'backfill_source_unreadable',
+        'backfill_native_finish_unsupported',
+        'backfill_donor_unclaimed',
+        'backfill_rederive_linked_claims',
         'rederive_live_open',
         'rederive_live_boundary',
         'rederive_live_outline_failed',
@@ -108,8 +137,7 @@ BLOCKED = frozenset(
 NO_DRAIN = frozenset({'account_deletion'})
 
 
-def owner_tag(uid):
-    return hashlib.sha256(str(uid).encode()).hexdigest()[:12]
+owner_tag = metrics.owner_tag
 
 
 def redacted_cause(error):
@@ -121,21 +149,26 @@ def redacted_cause(error):
     if cause is None:
         return '-'
     text = str(cause)
-    # Pure string checks (store.size_error's markers): this runs on the event loop.
-    kind = 'document' if store.DOCUMENT_TOO_LARGE in text else 'request' if store.REQUEST_TOO_LARGE in text else None
+    # Pure string checks on store's size markers (no store call): this runs on the event loop.
+    big = store.DOCUMENT_TOO_LARGE in text or all(m in text for m in store.PROPERTY_TOO_LARGE)
+    kind = 'document' if big else 'request' if store.REQUEST_TOO_LARGE in text else None
     if not kind:
         return type(cause).__name__
     sizes = ','.join(re.findall(r'\(?(\d+) bytes', text)) or '-'
     return f'{type(cause).__name__} limit={kind} bytes={sizes}'
 
 
-async def _drain_blocked(uid, reason):
+async def _drain_blocked(uid, reason, lane=handoff.BACKGROUND):
     if reason in NO_DRAIN:
         return
     try:
-        await drain_processing(uid)
+        await drain_processing(uid, **({'lane': lane} if lane != handoff.BACKGROUND else {}))
+    except pass_budget.PassBudgetSpent:
+        raise
     except Exception as error:
-        logger.warning('v3 reconcile blocked drain failed exception_type=%s', type(error).__name__)
+        metrics.safe_metric(
+            lambda: logger.warning('v3 reconcile blocked drain failed exception_type=%s', type(error).__name__)
+        )
 
 
 def recording_short_path(fn):
@@ -197,6 +230,18 @@ def _match(window, existing, used, *, preferred=None):
     return min(candidates, key=lambda r: (r['id'] != preferred, r['started_at'])) if candidates else None
 
 
+def _revoked_native_window(row, recordings):
+    binding = row.get(policy.NATIVE_MANUAL_BINDING)
+    source = recordings.get(binding.get('recording_id')) if isinstance(binding, dict) else None
+    return bool(
+        source
+        and row.get('v3_process_pending')
+        and not row.get('v3_notes_written')
+        and not row.get(policy.NATIVE_MANUAL_NOTES_VISIBILITY)
+        and policy.native_manual_binding(source) != binding
+    )
+
+
 def _backfill_runs(window, recordings):
     """The backfill runs whose donors contributed this window (live builder passes included), in line order."""
     found = []
@@ -234,19 +279,334 @@ def historical_stretches(eligible, now, *, since, until, internal_end=False):
     return groups
 
 
+def _outline_flex_budget(group, flex_owner_deadline):
+    if flex_owner_deadline is None or not group['finished'] or group['manual_end']:
+        return 0
+    seconds_to_publish = (group['end'] + OUTLINE_PUBLICATION_DEADLINE - datetime.now(timezone.utc)).total_seconds()
+    return int(
+        min(
+            flex_owner_deadline - time.monotonic(),
+            seconds_to_publish - OUTLINE_PUBLICATION_RESERVE_SECONDS,
+        )
+        * 1000
+    )
+
+
+async def _derive_outline(
+    uid, key, token, group, messages, fingerprint, report, *, cohesion, silence_gap, preview_key, flex_owner_deadline
+):
+    keyed = {'key': key} if key != 'builder' else {}
+    background_attempt = False
+
+    def record_attempt():
+        metrics.MODEL_CALLS.labels('outline').inc()
+        report['outline_calls'] = report.get('outline_calls', 0) + 1
+
+    async def claim_background_attempt():
+        nonlocal background_attempt
+        budget_ms = _outline_flex_budget(group, flex_owner_deadline)
+        if budget_ms < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
+            return 0
+        background_attempt = await run_blocking(
+            db_executor, store.outline_attempt, uid, token, fingerprint, preemptible=True
+        )
+        if not background_attempt:
+            return 0
+        await run_blocking(db_executor, leases.require_current, uid, key, token)
+        budget_ms = _outline_flex_budget(group, flex_owner_deadline)
+        if budget_ms < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
+            return 0
+        record_attempt()
+        return budget_ms
+
+    try:
+        if outline_cache_prefix_enabled():
+            # Keep the existing result-cache key across prompt and transport experiments.
+            messages = (
+                outline.messages(group, timezone.utc, cohesion=cohesion, silence_gap=silence_gap, cache_prefix=True)
+                + messages[2:]
+            )
+        content = None
+        if _outline_flex_budget(group, flex_owner_deadline) >= OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
+            await run_blocking(
+                db_executor,
+                models.require_current_generated_compute,
+                'conversation_v3_outline',
+                uid=uid,
+                provider='openai',
+                allow_byok=False,
+            )
+            try:
+                content = await models.background_outline(uid, messages, claim=claim_background_attempt)
+            finally:
+                if background_attempt:
+                    await run_blocking(db_executor, leases.mark_llm_preemptible, uid, key, token, False)
+        if content is None:
+            if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, **keyed):
+                return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], {}
+            record_attempt()
+            content = await leased_work(uid, key, token, llm_executor, models.outline, uid, messages)
+    except RuntimeError as error:
+        if str(error) != 'v3_lease_lifetime_exhausted':
+            raise
+        content = ''
+
+    preview_fields = {}
+    try:
+        entries = outline.parse(content, group)
+        if preview_key and not group['locked']:
+            preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
+            await run_blocking(
+                db_executor, store.save_outline, uid, token, fingerprint, entries, key=key, preview=preview_fields
+            )
+        else:
+            await run_blocking(db_executor, store.save_outline, uid, token, fingerprint, entries, **keyed)
+        return entries, preview_fields
+    except (ValueError, KeyError, TypeError):
+        metrics.RECONCILES.labels('outline_fallback').inc()
+        return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], preview_fields
+
+
+async def _renew_lease(uid, key, token, clock=None):
+    """Renew the pass's lease. ``clock`` (experiment lean_builder_pass) holds when the pass last took or
+    renewed it: the renewal is then skipped until a third of the lease's life has passed, the cadence the
+    keeper of a paid call uses. Every lease-fenced write still checks the token and the expiry itself."""
+    if clock is not None and time.monotonic() - clock[0] < leases.LEASE_SECONDS / 3:
+        return
+    await run_blocking(db_executor, leases.renew, uid, key, token)
+    if clock is not None:
+        clock[0] = time.monotonic()
+
+
 async def _release_reconcile_lease(uid, key, token, *, primary_failed):
     try:
         await run_blocking(db_executor, leases.release, uid, key, token)
     except Exception as error:
         if not primary_failed:
             raise
-        logger.warning('v3 reconcile lease release failed exception_type=%s', type(error).__name__)
+        metrics.safe_metric(
+            lambda: logger.warning('v3 reconcile lease release failed exception_type=%s', type(error).__name__)
+        )
+
+
+# The bounded load ladder as (pending, unlocked, total) seed ceilings: the full page, eight seeds, one seed of each
+# kind, then one seed of either kind (the single lanes). A commit-time locked-closure batch cap re-enters at the
+# next ceiling below the seeds the pass read, so a pass re-enters at most three times and parks at one seed.
+SEED_CEILINGS = ((32, 8, 40), (8, 8, 16), (1, 1, 2), (1, 1, 1))
+
+
+def _seed_limits(options):
+    pending = options.get('pending_limit', 32)
+    return pending, options.get('unlocked_limit', min(8, pending))
+
+
+def _within(options, ceiling):
+    pending, unlocked = _seed_limits(options)
+    return pending <= ceiling[0] and unlocked <= ceiling[1] and pending + unlocked <= ceiling[2]
+
+
+async def _load_live_batch(
+    uid, token, parked, unlocked_page=None, seed_ceiling=None, sibling_reads=None, lease_row=None, clock=None, **load
+):
+    """Reduce pending seeds without clipping any selected source's ownership closure.
+
+    ``seed_ceiling`` is the retry after a commit-time locked-closure batch cap: only the ladder's attempts within
+    that (pending, unlocked, total) ceiling run. Every attempt shares the pass's ``sibling_reads`` and ``load``
+    (``store.load`` options: the settlement clock).
+
+    ``lease_row`` and ``clock`` are experiment lean_builder_pass: the lease document the pass's own claim
+    wrote, and when it was taken. With them the first load reuses that document and the pending page the
+    terminal scan read, and fetches closure sources in batched reads."""
+    sibling_reads = sibling_reads or SiblingReads()
+    marked = parked in store.BOUNDED_RETRY_REASONS
+    if marked:
+        # Spend a legacy park's one early attempt under this lease before any paid work.
+        await run_blocking(db_executor, store.mark_bounded_attempt, uid, token)
+    pending_page = None
+    if lease_row is not None:
+        remembered, pending_page = await run_blocking(
+            db_executor, store.clear_terminal_pending, uid, token, lease_row=lease_row
+        )
+    else:
+        remembered = await run_blocking(db_executor, store.clear_terminal_pending, uid, token)
+    budget_reasons = {'v3_derived_budget', 'v3_source_closure_budget'}
+    sizes = (32, 8, 1)
+    if parked == 'document_too_large' or remembered == 1:
+        sizes = (1,)
+    elif parked in budget_reasons or remembered == 8:
+        sizes = (8, 1)
+    attempts: list[dict[str, Any]] = [{'pending_limit': size} if size < 32 else {} for size in sizes]
+    if unlocked_page is not None:
+        # One pending and one unlocked seed can overflow together while each fits alone. Seed one lane at a
+        # time, leading with the other lane on alternate minutes so neither starves the other.
+        lanes = [{'pending_limit': 1, 'unlocked_limit': 0}, {'pending_limit': 0, 'unlocked_limit': 1}]
+        attempts += lanes[::-1] if datetime.now(timezone.utc).minute % 2 else lanes
+    if seed_ceiling is not None:
+        attempts = [options for options in attempts if _within(options, seed_ceiling)]
+        if not attempts:
+            raise Conflict('v3_derived_budget')
+    overflow = None
+    for index, options in enumerate(attempts):
+        try:
+            extra: dict[str, Any] = {**load, **({'unlocked_page': unlocked_page} if unlocked_page is not None else {})}
+            if lease_row is not None:
+                extra['batch_gets'] = True
+                if not index:
+                    # Only the first attempt: a retry down the ladder reads the pending page and the lease anew.
+                    extra['pending_page'] = pending_page
+                    if not marked:
+                        extra['lease_state'] = lease_row
+            result = await run_blocking(
+                db_executor, store.load, uid, **options, **extra, lease_token=token, sibling_reads=sibling_reads
+            )
+        except Conflict as error:
+            if index == len(attempts) - 1 or str(error) not in budget_reasons:
+                raise
+            overflow = error
+            await _renew_lease(uid, 'builder', token, clock)
+        else:
+            if _lane_without_seed(options, unlocked_page):
+                # A lane with nothing of its own to load is not progress: the overflow still stands and
+                # an empty commit would clear the park. Try the other lane, or park on the overflow.
+                if index == len(attempts) - 1:
+                    raise overflow or Conflict('v3_derived_budget')
+                continue
+            size = options.get('pending_limit', 32)
+            if size < 32:
+                lane = f" unlocked_limit={options['unlocked_limit']}" if 'unlocked_limit' in options else ''
+                logger.info('event=v3_bounded_pending pending_limit=%d%s', size, lane)
+            # Only a pass that seeded pending rows may change the remembered pending page.
+            return (*result, size or None)
+    raise AssertionError('bounded pending batch sizes are empty')
+
+
+def _smaller_seed_ceiling(error, page, ceiling=None):
+    """The next SEED_CEILINGS step after a commit-time locked-closure batch cap, or None to park.
+
+    Chosen from the seeds of both kinds the pass actually read, so a page that held one seed parks without
+    repeating the load and outline. It is strictly below the pass's own ceiling, so the retries cannot loop."""
+    if not isinstance(error, store.LockedBatchCap) or page is None:
+        return None
+    pending, unlocked = page.seeds
+    if pending + unlocked <= 1:
+        return None
+    following = SEED_CEILINGS[1] if pending > 8 else SEED_CEILINGS[2] if pending + unlocked > 2 else SEED_CEILINGS[3]
+    if ceiling is not None and following[2] >= ceiling[2]:
+        return None
+    return following
+
+
+_SIZE_ERROR_DOCUMENT = re.compile(r"/documents/users/[^/]+/conversations/([^/'\"\\\s]+)")
+
+
+def size_error_document(error):
+    """The conversation id a Firestore document-size rejection names, or None. Never logged: it holds ids.
+
+    Pure string checks on store's size marker (no store call): this runs on the event loop.
+    """
+    text = str(error) if error is not None else ''
+    match = _SIZE_ERROR_DOCUMENT.search(text) if store.DOCUMENT_TOO_LARGE in text else None
+    return match.group(1) if match else None
+
+
+def _size_quarantine(reason, pending_limit, page, commit, oversized):
+    """The pending recordings a one-seed pass's rejected commit pins to its seed (SCA-2918), or ().
+
+    A one-seed park otherwise re-seeds the same oldest recording every backoff and freezes the owner's
+    whole backlog behind it. Quarantine needs positive attribution: Firestore must name the oversize
+    document (``oversized``), and it must be the seed, a row the seed claims or feeds, or a source the
+    commit writes for those rows. Nothing the load pulls in on its own (the open window and unlocked seeds)
+    reaches, through claims, time neighbours and sources transitively, is charged to the seed: it loads on every pass, so
+    quarantining seeds would only walk healthy ones into the same rejection. The set is the seed plus the
+    pending sources the commit writes for the seed's rows: they would be seeded into the same rejection.
+    Recordings only loaded alongside (time siblings of unrelated rows) are not set aside. ``commit`` is the
+    (recordings, existing rows, planned rows) of the rejected commit.
+    """
+    if reason != 'document_too_large' or pending_limit != 1 or page is None or not size_quarantine_enabled():
+        return ()
+    if len(page.pending_ids) != 1 or oversized is None or not commit:
+        return ()
+    recordings, existing, planned = commit
+    (seed,) = page.pending_ids
+    reached = _reached(page.independent, recordings, existing, planned, page.neighbours)
+    if seed not in recordings or oversized in reached:
+        return ()
+    rows = {c.get('conversation_id') for c in recordings[seed].get('claims') or [] if isinstance(c, dict)}
+    rows |= {row['id'] for row in planned if seed in (row.get('v3_recording_ids') or ())}
+    rows.discard(None)
+    fed = {rid for row in planned if row['id'] in rows for rid in row.get('v3_recording_ids') or ()}
+    members = {seed} | {
+        rid
+        for rid, recording in recordings.items()
+        if rid in fed
+        or any(isinstance(c, dict) and c.get('conversation_id') in rows for c in recording.get('claims') or [])
+    }
+    if oversized not in rows | members:
+        return ()
+    return (seed, *sorted(rid for rid in members - {seed} if recordings[rid].get('v3_pending')))
+
+
+def _quarantine_park(error, pending_limit, page):
+    """record_blocked's quarantine argument for a blocked pass: empty unless its rejection is attributable."""
+    commit = error.size_commit if isinstance(error, Conflict) else None
+    found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__))
+    return {'quarantine': found} if found else {}
+
+
+def _reached(starts, recordings, existing, planned, neighbours=None):
+    """Every loaded document ``starts`` reach through claims and time neighbours (recording -> row) and sources (row -> recording)."""
+    rows = {**existing, **{row['id']: row for row in planned}}
+    seen, frontier = set(), set(starts)
+    while frontier:
+        doc = frontier.pop()
+        if doc in seen:
+            continue
+        seen.add(doc)
+        claims = (recordings.get(doc) or {}).get('claims') or ()
+        frontier.update(c.get('conversation_id') for c in claims if isinstance(c, dict) and c.get('conversation_id'))
+        frontier.update((neighbours or {}).get(doc, ()))
+        row = rows.get(doc) or {}
+        frontier.update(row.get('v3_recording_ids') or ())
+        frontier.update(p['recording_id'] for p in row.get('recording_pieces') or () if p.get('recording_id'))
+    return seen
+
+
+def _lane_without_seed(options, page):
+    if 'unlocked_limit' not in options or page is None:
+        return False
+    return not page.seeds[0 if options['pending_limit'] else 1]
+
+
+def _keeps_unselected_outlines(custom_timing, on_open, page):
+    """A partial pass keeps the cached outlines of groups it did not select, including unvisited unlocked windows."""
+    return bool(custom_timing and on_open) or bool(page is not None and page.remaining)
+
+
+async def _wake_unvisited_unlocked(uid, page, token, scheduled_at=None):
+    now = datetime.now(timezone.utc)
+    if page is not None and page.remaining and (scheduled_at is None or scheduled_at <= now):
+        # An omitted window may already be due. Its next scan cannot depend on
+        # the selected groups' deadlines or on the presence of pending recordings.
+        scheduled_at = now + timedelta(minutes=1)
+        # The pass's lease token names the task, so an earlier same-minute wake cannot swallow it.
+        await run_blocking(db_executor, enqueue, uid, at=scheduled_at, wake_key=token)
+    return scheduled_at
+
+
+async def _wake_after_backoff(uid, page, token):
+    """A parked paged pass's unlocked windows carry no pending marker for the sweep to find, and its
+    next-minute continuation lands inside the backoff. Wake the owner when the backoff ends."""
+    if page is None:
+        return
+    until, _ = await run_blocking(db_executor, store.backoff_state, uid)
+    at = max(until or datetime.now(timezone.utc), datetime.now(timezone.utc)) + timedelta(seconds=5)
+    await run_blocking(db_executor, enqueue, uid, at=at, wake_key=token)
 
 
 def _measure_reconcile_writes(run):
     @wraps(run)
     async def measured(*args, **kwargs):
-        if kwargs.get('_pass', 0):  # The outer pass owns the measurement for the whole chain.
+        if kwargs.get('_pass', 0) or kwargs.get('_seed_ceiling'):  # The outer pass owns the whole chain.
             return await run(*args, **kwargs)
         caller = 'backfill' if kwargs.get('derive') else 'on_open' if kwargs.get('on_open') else 'builder'
         with metrics.measure_reconcile_writes(caller):
@@ -255,11 +615,720 @@ def _measure_reconcile_writes(run):
     return measured
 
 
+def _exclude_unclaimed_backfill_donors(recordings, rows, *, rederive):
+    claimed = {rid for row in rows for rid in row.get('v3_recording_ids') or []}
+    # Keep unclaimed legacy rows visible. Converting them would hide the speech without a replacement.
+    unclaimed = [rid for rid, row in recordings.items() if '_v3_backfill_prior' in row and rid not in claimed]
+    for rid in unclaimed:
+        recordings.pop(rid)
+    # Re-derive may retire the existing copy. A converted donor needs a replacement before that can happen.
+    if rederive and any(rid not in claimed for rid, row in recordings.items() if row.get('_v3_derive')):
+        raise Conflict('backfill_donor_unclaimed')
+    return unclaimed
+
+
+async def _reconcile_outlines(
+    uid,
+    key,
+    token,
+    groups,
+    cached,
+    report,
+    *,
+    silence_seconds,
+    silence_gap,
+    cohesion,
+    custom_timing,
+    on_open,
+    unlocked_page,
+    retry_failed_outlines,
+    flex_owner_deadline,
+    keep_stored=False,
+    clock=None,
+):
+    # Keep a bounded cache; every fingerprint is checked even for finished stretches.
+    if retry_failed_outlines:
+        cached = [row for row in cached if not any(entry.get('_outline_failed') for entry in row['entries'])]
+    saved = {row['fingerprint']: row for row in cached}
+    preview_prefix = f'{silence_seconds}:'
+    scoped_preview_keys = {f"{preview_prefix}{group['key']}" for group in groups} if custom_timing else set()
+    previews = {row['preview_key']: row for row in cached if row.get('preview_key', '').startswith(preview_prefix)}
+    unmatched_previews = {key: row for key, row in previews.items() if key not in scoped_preview_keys}
+    consumed_previews = set()
+    outlines, cache = [], []
+    # Experiment outline_context_on_demand: the account background (profile, bound people, the day's earlier
+    # titles) is read only when a stretch needs a model call. A stored outline is first looked up by what was
+    # said alone (``lines_key``); a stretch found that way keeps its outline and its stored fingerprint.
+    on_demand = reliability_experiments.enabled(reliability_experiments.OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY, uid)
+    by_lines = {row['lines_key']: row for row in cached if row.get('lines_key')} if on_demand else {}
+    # While every stored row carries a lines key, a stretch no row matches by lines cannot match by fingerprint.
+    every_row_keyed = on_demand and len(by_lines) == len(cached)
+    sources = None if on_demand else await run_blocking(db_executor, context.outline_sources, uid, groups)
+    for group in groups:
+        await _renew_lease(uid, key, token, clock)
+        messages = outline.messages(group, timezone.utc, cohesion=cohesion, silence_gap=silence_gap)
+        previous = outlines[-1][-1] if outlines else None
+        # Resume evidence is part of the cache key too.
+        preceding = (
+            [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
+        )
+        preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
+        lines_key = context.lines_key(group, messages, preceding) if on_demand else None
+        hit = by_lines.get(lines_key) if on_demand else None
+        fingerprint = hit['fingerprint'] if hit else None
+        if hit is None and not (every_row_keyed and not (group['outline_ready'] or on_open or preview_key)):
+            if sources is None:
+                sources = await run_blocking(db_executor, context.outline_sources, uid, groups)
+            titles = [entry['title'] for entries in outlines for entry in entries]
+            messages = [*messages, ('human', context.outline_block(group, sources, titles)), *preceding]
+            fingerprint = context.cache_key(group, messages)
+            hit = saved.get(fingerprint)
+        preview = previews.get(preview_key) if preview_key else None
+        if preview_key and preview is None and hit is None:
+            matched_key = outline.matching_preview(group, unmatched_previews)
+            if matched_key is not None:
+                preview = unmatched_previews.pop(matched_key)
+                consumed_previews.add(matched_key)
+        preview_fields = {}
+        if hit:
+            entries = hit['entries']
+            report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
+            metrics.outline_reused(outline.reuse_source(hit, group, on_open))
+        elif preview is not None:
+            entries = outline.reuse_preview(group, preview)
+            report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
+        elif group['outline_ready'] or on_open:
+            # Paid outlines are cached before the next group. A retry can finish
+            # the projection without paying for the outlines it already has.
+            pass_budget.admit_expensive_work(models.OUTLINE_DEADLINE_SECONDS)
+            short = planner.word_count(group['lines']) < MIN_TASK_WORDS
+            with margin_attribution.observe(input_size='short_transcript' if short else 'other_transcript'):
+                entries, preview_fields = await _derive_outline(
+                    uid,
+                    key,
+                    token,
+                    group,
+                    messages,
+                    fingerprint,
+                    report,
+                    cohesion=cohesion,
+                    silence_gap=silence_gap,
+                    preview_key=preview_key,
+                    flex_owner_deadline=flex_owner_deadline,
+                )
+        else:
+            # First speech is visible before either the title preview or the outline is ready.
+            entries = [
+                {
+                    'first_line': 1,
+                    'title': '',
+                    'line': '',
+                    'kind': 'conversation',
+                    'people': [],
+                    'sections': [],
+                    'emoji': '💬',
+                }
+            ]
+        outlines.append(entries)
+        outline_failed = any(entry.get('_outline_failed') for entry in entries)
+        if (group['outline_ready'] or on_open or preview is not None) and (
+            not retry_failed_outlines or not outline_failed
+        ):
+            if preview_key and not group['locked'] and not outline_failed:
+                preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
+            keyed = {'lines_key': lines_key} if on_demand else {}
+            cache.append({'fingerprint': fingerprint, 'entries': entries, **keyed, **preview_fields})
+
+    partial = _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
+    if partial or keep_stored:
+        cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
+    return outlines, cache
+
+
+async def _after_projection(
+    uid,
+    key,
+    token,
+    groups,
+    recordings,
+    rows,
+    existing,
+    *,
+    derive,
+    on_open,
+    moved,
+    custom_timing,
+    silence_gap,
+    lock_delay,
+    now,
+):
+    if moved:
+        # Live speech arrived during the pass: the snapshot's windows are committed and the moved
+        # recordings stay owed. Wake the owner at the next minute instead of an immediate re-pass,
+        # which would race the same live recording again.
+        metrics.safe_metric(lambda: metrics.RACES.labels('source_moved').inc())
+        await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + RACE_RETRY)
+    for group in groups if not derive else ():
+        if not (group['locked'] if custom_timing else group['finished']):
+            # A different minute than the currently executing task avoids
+            # Cloud Tasks' completed-name dedupe swallowing the continuation.
+            delay = lock_delay if group['outline_ready'] else min(silence_gap, lock_delay)
+            settle_from = group.get('settle_from', group['end'])
+            await run_blocking(db_executor, enqueue, uid, at=max(settle_from + delay, now + timedelta(minutes=1)))
+    holds = [r[outline.HOLD_UNTIL] for r in recordings.values() if r.get(outline.HOLD_UNTIL) is not None]
+    if holds and not derive:
+        # A held manual-end cut applies when its wait ends, even if no transcript lands.
+        metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
+        await run_blocking(db_executor, enqueue, uid, at=max(min(holds), now + timedelta(minutes=1)))
+    settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
+    unscheduled = False  # a settlement wake that could not be created: the pass reports more work
+    if settling and not derive:
+        # An older stretch left out while its speech settles is planned when its wait ends.
+        metrics.safe_metric(lambda: metrics.settle_older().inc())
+        # Each held row keeps its own wake, whichever page later loads it (a one-source wake may load another).
+        for due in sorted({due for due in settling if due > now}):
+            unscheduled |= not await _wake_settlement(uid, due)
+        if any(due <= now for due in settling):
+            # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
+            # wake's own name, retried while the builder is busy.
+            unscheduled |= not await _wake_settlement(uid, now + RACE_RETRY)
+    metrics.observe_projection_rows(rows, existing, now)
+    if not derive and not on_open and live_title_enabled():
+        for row in rows:
+            if policy.live_title_candidate(row) and not row.get(policy.LIVE_TITLE_STATE):
+                await _maybe_publish_live_title(uid, key, token, row)
+    return unscheduled
+
+
+SETTLEMENT_WAKE_ATTEMPTS = 3
+
+
+async def _wake_settlement(uid, at):
+    """Create the settlement wake at ``at`` (idempotent by name), with a short backoff; False if it never was."""
+    failure = 'none'
+    for attempt in range(SETTLEMENT_WAKE_ATTEMPTS):
+        try:
+            await run_blocking(db_executor, enqueue, uid, at=at, settlement=True)
+            return True
+        except Exception as error:
+            failure = type(error).__name__
+            if attempt + 1 < SETTLEMENT_WAKE_ATTEMPTS:
+                await asyncio.sleep(0.2 * 2**attempt)
+    logger.warning('event=v3_settle_wake outcome=enqueue_failed exception_type=%s', failure)
+    record_fallback(
+        component='other', from_mode='dispatch', to_mode='none', reason='enqueue_failed', outcome='degraded'
+    )
+    return False
+
+
+async def _plan_projection(
+    uid,
+    groups,
+    outlines,
+    recordings,
+    existing,
+    unavailable,
+    *,
+    derive,
+    live,
+    on_open,
+    conversation_id,
+    custom_timing,
+    refine_locked,
+    cohesion,
+    silence_gap,
+    owner_cuts,
+    now,
+    lock_delay,
+    run_id,
+    first_open_gating,
+):
+    preferred = conversation_id if on_open and custom_timing else None
+    revoked_native_ids = {
+        cid for cid, row in existing.items() if not derive and _revoked_native_window(row, recordings)
+    }
+    settled_ids = {cid for cid, row in existing.items() if row.get(policy.NATIVE_MANUAL_SETTLED)}
+    immutable = {cid: row for cid, row in existing.items() if cid not in revoked_native_ids and cid not in settled_ids}
+    # One ownership index per plan (adoption can add rows before a replan), shared by the
+    # two-hour cap and both projections below.
+    ownership = planner.Ownership(immutable, recordings)
+    multipart = (
+        not derive
+        and multipart_transcript_write_enabled(uid)
+        and not any(multipart_backfill_bound(row) for row in existing.values())
+        and not any(multipart_backfill_bound(row) for row in recordings.values())
+    )
+    size_cap = transcript_size_cap_enabled() and not multipart
+    # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
+    # their late turns outside the claims then go to visible continuations instead.
+    chose, plain = set(), set()
+
+    async def plan(budgets=None, cuts=None):
+        proposed = planner.windows(
+            groups,
+            outlines,
+            cohesion=cohesion,
+            silence_gap=silence_gap,
+            defer_topic_lock=custom_timing,
+            ownership=ownership,
+            budgets=budgets,
+            cuts=cuts,
+            size_cap=False if multipart else None,
+        )
+        merge = refinement.candidate(proposed, immutable, recordings) if refine_locked else None
+        if merge and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, merge[1]['_v3_absorbed']):
+            merge = None
+        reserved = set()
+        candidates = proposed
+        if merge is not None:
+            index, merged = merge
+            reserved = {merged['id'], *merged['_v3_absorbed']}
+            candidates = proposed[:index] + proposed[index + 1 :]
+        hold = cuts[2] if cuts else ()
+        absorb = not derive and not budgets  # late speech joins a published card only on an uncut plan
+        preserve = partial(
+            planner.preserve_finished_windows,
+            protect_provisional=custom_timing,
+            ownership=ownership,
+            held=hold,
+            absorb_late=absorb,
+            now=now,
+        )
+        windows = preserve(candidates, immutable, recordings)
+        if reserved.intersection(window.get('existing_id') for window in windows):
+            merge = None
+            reserved.clear()
+            windows = preserve(proposed, immutable, recordings)
+        return windows, merge, reserved
+
+    async def build(windows, merge, reserved, effects=None):
+        async def effect(fn, *args):
+            # A plan the size check may replace defers its side effects until its rows are the ones committed.
+            if effects is None:
+                await run_blocking(db_executor, fn, *args)
+            else:
+                effects.append(partial(fn, *args))
+
+        # A retained finished conversation owns its id by claim evidence; a fresh window that sorts
+        # before it (late speech overlapping its start) must not time-match the same id. Two planned
+        # rows with one id each re-add the source's held claims, doubling them every pass until the
+        # recording outgrows Firestore's 1 MiB document limit (document_too_large).
+        rows = []
+        used = (
+            reserved
+            | settled_ids
+            | unavailable.keys()
+            | {window['existing_id'] for window in windows if window.get('existing_id')}
+        )
+        used.update(
+            row['id'] for row in existing.values() if row.get('v3_refined') and row.get('v3_claims_transferred_to')
+        )
+        locked_ids = (
+            {row['id'] for row in existing.values() if not planner.is_unlocked(row) and not row.get('deleted')}
+            if custom_timing
+            else set()
+        ) - revoked_native_ids
+        taken = set()
+        allocated = {}
+        planned = {}  # this pass's rows by id, for continuations' owners
+        await run_blocking(db_executor, visibility.hydrate_recognition, uid, recordings, windows)
+        for window in windows:
+            # An affirmative transcription failure is terminal even before the silence deadline.
+            transcription_failed = any(
+                policy.transcription_failed(recordings[line['conversation_id']]) for line in window['lines']
+            )
+            if transcription_failed:
+                window['finished'] = True
+            # A preview cannot take over a locked card by time matching alone.
+            deferred_lock = (
+                custom_timing
+                and not transcription_failed
+                and (not window['finished'] or window.get('_defer_lock', False))
+            )
+            excluded = used | locked_ids if deferred_lock else used
+            prior = existing.get(window.get('existing_id')) or (
+                None
+                if window.get(locked_append.CONTINUATION_FIELD)
+                else _match(window, existing, excluded, preferred=preferred)
+            )
+            if live and window.get('_outline_failed') and not (prior or {}).get('_v3_protected'):
+                # A repair never replaces windows with the fallback outline's failed tiles; retry later.
+                raise Conflict('rederive_live_outline_failed')
+            if prior:
+                used.add(prior['id'])
+            opening = on_open and prior and prior['id'] == conversation_id and custom_timing
+            if opening:
+                window['finished'] = True
+                deferred_lock = False
+            if deferred_lock:
+                window['_title_preview'] = True
+            revoked_native = bool(prior and prior['id'] in revoked_native_ids)
+            # A manual window that never produced notes may still be open by the natural clock.
+            current_window = {**prior, 'status': 'in_progress'} if prior and revoked_native else prior
+            row = planner.build(
+                uid,
+                window,
+                recordings,
+                current_window,
+                allocated=allocated,
+            )
+            # A continuation the hard limits required shows on Home as its owner does (main appended there).
+            locked_append.shown_as_owner(row, window, planned, existing)
+            inline_voice_links = multipart and any(
+                'recurring_voice_id' in segment for segment in row['transcript_segments']
+            )
+            if (
+                (size_cap or inline_voice_links)
+                and prior
+                and not planner.is_unlocked(prior)
+                and not prior.get('deleted')
+                and not revoked_native
+            ):
+                # A locked row that late speech would grow past Firestore's hard limits, or make lose speaker
+                # evidence, keeps what it published plus the new turns inside its own claimed audio (only it can
+                # play them; past full-evidence capacity the codec's compact timing keeps their placements). The
+                # rest goes to continuation rows (v3/locked_append), except, when only evidence overflows, speech
+                # Home would hide on its own: it stays on the visible row (each line with its own placement where that
+                # costs no other). If even that is
+                # past a hard limit the row grows as on main and the pass parks. Any row that stores intact appends
+                # as main.
+                held, late = locked_append.split(window, prior)
+                excess = late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior)
+                if excess:
+                    inside, rest = locked_append.claimed(late, recordings, prior['id'])
+                    choosing = excess == 'evidence' and prior['id'] not in plain
+                    routed = locked_append.continuations(window, rest, owner=None if choosing else prior)
+                    short = []
+                    for part in list(routed) if choosing else ():
+                        if planner.build(uid, part, recordings, None, allocated=allocated)['home_hidden']:
+                            routed.remove(part)
+                            short.extend(part['lines'])
+
+                    keep = {id(line): line for line in held + inside}
+                    keep.update((id(line), locked_append.unplaced(line)) for line in short)
+                    lines = [keep[id(line)] for line in window['lines'] if id(line) in keep]
+                    kept = {**window, 'lines': lines}
+                    kept_row = (
+                        planner.build(
+                            uid,
+                            kept,
+                            recordings,
+                            current_window,
+                            allocated=allocated,
+                        )
+                        if lines
+                        else None
+                    )
+                    if kept_row is not None and short:
+                        # Each line's own placement where the storage's capacity rules keep it at no cost to the row's.
+                        locked_append.place(
+                            kept_row, {line['segment'].get('id'): locked_append.evidence(line) for line in short}
+                        )
+                    # Only evidence overflowing: the kept row is part of the grown one, so within the hard limits.
+                    if (
+                        kept_row is None
+                        or choosing
+                        or await run_blocking(db_executor, locked_append.storable, uid, kept_row, prior)
+                    ):
+                        windows.extend(routed)
+                        if kept_row is None:
+                            continue  # unwritten, the stored row and its claims stay exactly as they are
+                        window, row = kept, kept_row
+                        if choosing:
+                            chose.add(row['id'])  # unprobed: the commit's own check decides (size_check.check)
+            if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
+                # Experiment end_open_conversation: remember the End that closed this conversation, so
+                # speech recorded before it that lands later still belongs here (planner.Ownership).
+                # Off there are no owner cuts and the field is never written.
+                closed_by = planner.ending_cut(row['finished_at'], owner_cuts, silence_gap)
+                if closed_by is not None:
+                    row[planner.CUT_FIELD] = closed_by
+            if row.get('tile_state') == 'live' and reliability_experiments.any_enabled(
+                uid, 'end_button_by_device', 'instant_live_text', 'vendor_recognizer_on_opened_app'
+            ):
+                # Experiments end_button_by_device, instant_live_text and vendor_recognizer_on_opened_app:
+                # an open conversation names the app install behind its latest speech. With all off the
+                # field is never written.
+                capture_device.stamp(row, window['lines'], recordings)
+            if opening and prior and planner.is_unlocked(prior):
+                row['v3_open_locked'] = True
+            row.pop('v3_unlocked', None)
+            if deferred_lock:
+                row['v3_unlocked'] = True
+                lock_end = window.get('_lock_end', row['finished_at'])
+                row['_v3_preview_due_at'] = max(lock_end + lock_delay, now + RACE_RETRY)
+            published_ids = window.get('_published_ids', ())
+            if not prior and (row['id'] in excluded | taken or row['id'] in published_ids):
+                first = window['lines'][0]['conversation_id']
+                seed = f"v3:{uid}:{row['started_at'].isoformat()}:{first}"
+                blocked_ids = excluded | taken | set(published_ids)
+                # Preserve the recording-qualified ID when free. Same-clock windows can also
+                # share a recording, so probe deterministic suffixes in planner order.
+                identifier = str(uuid5(NAMESPACE_URL, seed))
+                suffix = 0
+                while identifier in blocked_ids:
+                    suffix += 1
+                    identifier = str(uuid5(NAMESPACE_URL, f'{seed}:{suffix}'))
+                row['id'] = identifier
+            taken.add(row['id'])
+            if window.get(planner.STRETCH_FIELD) is not None:
+                row[planner.STRETCH_FIELD] = window[planner.STRETCH_FIELD]
+            contributing = _backfill_runs(window, recordings)
+            if derive and len(contributing) > 1:
+                # Undo is scoped to one run; a re-derive never merges rows that different runs own.
+                raise Conflict('rederive_mixed_runs')
+            run = contributing[0] if contributing else None
+            if derive or run:
+                # Historical windows never fan out (policy.created_eligible) and take no derived
+                # effects; a live pass over an interrupted backfill's donors keeps the stamp.
+                row['backfilled'] = True
+                if run:
+                    row['v3_backfill_run'] = run
+            if live:
+                row['v3_rederive_live_run'] = run_id
+            if prior and prior.get('deleted'):
+                continue
+            before = planner.word_count((prior or {}).get('transcript_segments') or [])
+            new_words = max(0, planner.word_count(row['transcript_segments']) - before)
+            # Experiment live_words_cascade: the summary of a conversation a user End closed may already
+            # have read its last words from the phone's live tail. Stored words landing afterwards are
+            # first taken to be that same speech, so the rewrite rule below sees only what goes beyond
+            # it. Off, or with no such credit on the conversation, the count is unchanged.
+            unseen_words, tail_credit = live_tail.rewrite_words(prior, row, new_words, uid)
+            # Experiment end_open_conversation: a conversation written from its End's live words alone
+            # (end_record) gets its first stored speech. Its notes read no stored text, so every landed
+            # word is new to them, and the pass this owes is not the row's one late rewrite.
+            tail_only = end_record.first_stored_words(prior, before, new_words)
+            if tail_only:
+                unseen_words = new_words
+                row[policy.END_RECORD] = False
+            if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
+                row[live_tail.CREDIT_FIELD] = tail_credit
+                # A summary pass still running read these words as tail: mark the landing, so its
+                # settle stands instead of writing the notes again. A landing with unseen words drops
+                # the mark, and that pass's settle fails as it always did.
+                live_tail.mark_absorbed(row, prior, unseen_words)
+                if tail_credit <= live_tail.SPENT_CREDIT:
+                    # Batch has landed the tail's speech: its words are no longer needed with the End.
+                    await effect(live_tail.forget, uid, prior.get(planner.CUT_FIELD))
+                logger.info(
+                    'event=v3_live_tail outcome=credit new_words=%d unseen_words=%d credit_left=%d',
+                    new_words,
+                    unseen_words,
+                    tail_credit,
+                )
+            ended = window['finished'] and not deferred_lock
+            if revoked_native:
+                # The natural window, not the stale summary attempt, now owns scheduling.
+                row['v3_process_pending'] = False
+            was_ended = prior and not planner.is_unlocked(prior) and not revoked_native
+            visibility_receipt = row.get(policy.NATIVE_MANUAL_NOTES_VISIBILITY)
+            recovered_native_notes = bool(
+                visibility_receipt
+                and prior
+                and prior.get('v3_process_pending')
+                and not prior.get('v3_notes_written')
+                and not row.get(policy.NATIVE_MANUAL_BINDING)
+            )
+            if recovered_native_notes:
+                # The output committed while the proof was valid. Releasing its stale work
+                # must not trigger a second model call because settlement was interrupted.
+                row.update(
+                    v3_notes_written=True,
+                    v3_process_pending=False,
+                    summary_covers_through=visibility_receipt['finished_at'],
+                )
+            promoted = bool(
+                prior
+                and not row.get('home_hidden')
+                and (
+                    row.get('manual_end')
+                    and not prior.get('manual_end')
+                    and not (window.get('native_manual_end') and prior.get('v3_notes_written'))
+                    or prior.get('kind') == 'background'
+                    and row['kind'] == 'conversation'
+                )
+            )
+            if promoted and custom_timing and prior:
+                covers = prior.get('summary_covers_through')
+                if covers and covers >= row['finished_at']:
+                    promoted = False
+            if promoted:
+                row['summary_covers_through'] = None
+            checkpoint_cut = row.get('end_checkpoint_at')
+            if row.get('manual_end') and not checkpoint_cut:
+                for rid in row.get('v3_recording_ids', ()):
+                    cut = (recordings.get(rid) or {}).get('end_checkpoint_at')
+                    if cut and (row.get(planner.CUT_FIELD) in (None, cut)):
+                        row['end_checkpoint_at'] = checkpoint_cut = cut
+                        break
+            tail_rewrite = bool(
+                was_ended
+                and checkpoint_cut
+                and end_checkpoint.enabled()
+                and (
+                    end_checkpoint.pre_end_words(row, checkpoint_cut)
+                    - end_checkpoint.pre_end_words(prior, checkpoint_cut)
+                )
+            )
+            rewrite = tail_rewrite or bool(
+                prior is not None
+                and was_ended
+                and (
+                    tail_only
+                    or not custom_timing
+                    and planner.late_rewrite(
+                        previous_words=before,
+                        new_words=unseen_words,
+                        ended_at=prior['finished_at'],
+                        now=now,
+                        rewrites=prior.get('v3_rewrites', 0),
+                    )
+                )
+            )
+            if rewrite:
+                # The old summary no longer covers the window: without this the covered-summary guard
+                # returns the previous notes and the only automatic rewrite is spent on nothing.
+                row['summary_covers_through'] = None
+            outline_recovered = (
+                first_open_gating
+                and on_open
+                and prior
+                and prior.get('v3_process_failure_reason') == 'outline'
+                and not window.get('_outline_failed')
+            )
+            # A continuation, linked or (once its owner is gone) marked by the End receipt it keeps, and without a
+            # distinct End of its own.
+            companion = row.get(planner.HOME_OWNER_FIELD) or planner.HOME_CUT_FIELD in row
+            companion_recovered = bool(outline_recovered and companion and not row.get('manual_end'))
+            if companion_recovered:
+                # Its speech ends with the End its owner holds or held: the recovered failure clears without adding a
+                # processing obligation for that End.
+                row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
+                outline_recovered = False
+            needs_processing = (
+                not was_ended
+                or rewrite
+                or promoted
+                or outline_recovered
+                or (prior or {}).get('tile_state') == 'transcribing'
+            )
+            keep_prior_status = not needs_processing if first_open_gating else not (rewrite or promoted)
+            if prior is not None and was_ended and keep_prior_status:
+                row['status'] = prior['status']
+                done = recovered_native_notes or companion_recovered
+                row['tile_state'] = 'done' if done else prior.get('tile_state', 'done')
+            waiting = not transcription_failed and any(
+                policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines']
+            )
+            if ended and waiting and (not recovered_native_notes or rewrite):
+                row['tile_state'] = 'transcribing'
+                row['v3_process_pending'] = False
+                if not derive:
+                    await effect(partial(enqueue, at=now + timedelta(minutes=1)), uid)
+            if ended and not waiting and needs_processing:
+                if outline_recovered:
+                    row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
+                row['v3_process_pending'] = True
+                if tail_rewrite:
+                    row['end_tail_rewrite'] = True
+                    row['v3_process_retry_after'] = now + timedelta(seconds=10)
+                    if not derive:
+                        await effect(
+                            partial(
+                                enqueue,
+                                at=row['v3_process_retry_after'],
+                                wake_key=f"end-tail:{row['id']}:{int(now.timestamp())}",
+                            ),
+                            uid,
+                        )
+                else:
+                    row.pop('v3_process_retry_after', None)
+                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not tail_only)
+            if (
+                (recovered_native_notes or (prior and prior.get('home_hidden')))
+                and not row.get('v3_process_pending')
+                and policy.created_eligible(row)
+            ):
+                # Recovered settlement and first visibility of already-written notes both
+                # owe created fanout without another model call.
+                row['v3_created_pending'] = True
+            if ended and needs_processing:
+                if not row.get('is_locked') and (transcription_failed or window.get('_outline_failed')):
+                    row.update(
+                        await run_blocking(
+                            db_executor,
+                            writers.failure_patch,
+                            reason='transcription' if transcription_failed else 'outline',
+                        )
+                    )
+            if derive and row.get('v3_process_pending'):
+                # Same notes obligation, on the backfill's own marker: the live sweep and the live
+                # queue never pick up historical notes.
+                row['v3_process_pending'] = False
+                row['v3_backfill_process_pending'] = True
+            rows.append(row)
+            planned[row['id']] = row
+            for rid, claims in row['_v3_claims'].items():
+                allocated.setdefault(rid, []).extend((claim['start'], claim['end']) for claim in claims)
+        if merge is not None:
+            rows.append(merge[1])
+        if not (derive or on_open):
+            rows.extend(silent_finish.rows_for_sources(uid, recordings, existing, rows))
+        rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
+        return rows
+
+    if not size_cap and not multipart:
+        return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
+    # Every row is sized with the commit codec before it is written (v3/size_check). A stretch with a row that
+    # would not store is planned with main's estimate budget; a published row that fallback would cut is locked
+    # at its stored extent first. An open row past a hard limit loses that and its outline protection: it is cut by
+    # main's budget and its topics, as main would cut it.
+    fallback, effects, rows = {}, [], []
+    for attempt in range(size_check.ATTEMPTS):
+        last = attempt + 1 == size_check.ATTEMPTS
+        cuts = set(), set(), set()
+        windows, merge, reserved = await plan(budgets=fallback, cuts=cuts)
+        pins = size_check.pinned(groups, size_check.protected_cuts(groups, cuts, fallback), ownership)
+        pins -= ownership.released
+        if pins and not last:
+            ownership.locked_ids |= pins
+            continue
+        effects = []
+        chose.clear()
+        rows = await build(windows, merge, reserved, effects)
+        check_rows = partial(size_check.check, multipart=True) if multipart else size_check.check
+        over, hard = await run_blocking(db_executor, check_rows, uid, rows, existing)
+        if hard & chose and not last:
+            # A reduced locked row (with any chosen evidence) passed a hard limit: route its late turns to visible
+            # continuations only if the reduced row, now probed, stores; else append as main, whose measured append
+            # stores. Never park on it.
+            logger.info('event=v3_locked_late_append outcome=choice_over_limit rows=%d', len(hard & chose))
+            plain |= hard & chose
+            continue
+        loose = {rid for rid in hard - ownership.released if planner.is_unlocked(existing.get(rid) or {})}
+        if loose and not last:
+            logger.info('event=v3_transcript_size_check outcome=recut rows=%d', len(loose))
+            ownership.locked_ids -= loose
+            ownership.released |= loose
+            fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))  # cut by main's budget, with topics
+            continue
+        if last or over <= fallback.keys():
+            break
+        logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
+        fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
+    for effect in effects:
+        await run_blocking(db_executor, effect)
+    return rows
+
+
 @_measure_reconcile_writes
+@pass_timing.measured
 async def reconcile(
     uid,
     *,
     on_open=False,
+    promote_llm=False,
     conversation_id=None,
     derive=False,
     since=None,
@@ -269,39 +1338,93 @@ async def reconcile(
     live=False,
     historical_timing=None,
     internal_end=False,
+    background=False,
     report=None,
+    lane=handoff.BACKGROUND,
+    finish_landed_at: datetime | None = None,
     _pass=0,
+    _seed_ceiling=None,
+    _sibling_reads=None,
 ):
     """One builder pass. ``derive`` is one planned backfill partition ([since, until), one owner).
+
+    ``lane`` is the queue lane the task arrived on (handoff.py). It changes nothing in the pass itself,
+    only where the summaries it leaves owed are written: see ``drain_processing``.
 
     A derive pass applies every live planning, visibility and notes rule; it differs only in its
     inputs (legacy donors instead of v3_pending recordings), in stamping rows ``backfilled`` and in
     queueing notes on its own marker, drained by the backfill task instead of the live queue.
     ``live`` (with ``derive``) replans the owner's finished live windows from their sealed sources:
-    see rederive_store.load_live_rederive and _live_outcome. An explicit historical timing
+    see rederive_store.load_live_rederive and rederive_plan.live_outcome. An explicit historical timing
     receipt opts that repair into the serving sit-down profile.
     """
+    pass_budget.checkpoint()
     report = {} if report is None else report
     key = store.BACKFILL_LEASE if derive else 'builder'
     blocked = None
+    parked = None
     moved = set()
     deferred: dict[str, datetime] = {}
-    # Live passes call the outline-cache writers exactly as before; only a backfill names its lease.
-    keyed = {'key': key} if derive else {}
+    # Experiment lean_builder_pass (the live builder only): the same pass with fewer database round trips.
+    # The back-off state is read inside the lease claim, that claim's copy of the lease document serves the
+    # load, and the lease is renewed by age instead of before every stretch and the commit.
+    lean = False
+    lease_row = clock = token = None
+    # One held-sibling read allowance for the whole pass: every load attempt and its batch-cap retry share it.
+    sibling_reads = _sibling_reads or SiblingReads()
+    settlement_unscheduled = False
     if not on_open and not derive:
+        await reliability_experiments.warm(uid)
+        lean = reliability_experiments.enabled(reliability_experiments.LEAN_BUILDER_PASS_FLAG_KEY, uid)
+    if lean:
+
+        def backoff_gate(row):
+            # As below: a batch-cap retry (_seed_ceiling) is already past this gate.
+            until = store.backoff_of(row)[0]
+            return 'backoff' if _seed_ceiling is None and until and until > datetime.now(timezone.utc) else None
+
+        token, lease_row, refused = await run_blocking(
+            db_executor, leases.acquire_observed, uid, key, gate=backoff_gate
+        )
+        parked = lease_row.get('v3_blocked_reason')
+        if refused:
+            metrics.RECONCILES.labels('backoff').inc()
+            with suspend_committed_write_count():
+                await _drain_blocked(uid, parked, lane)
+            return 'backoff'
+        clock = [time.monotonic()]
+    elif not on_open and not derive:
         backoff, parked = await run_blocking(db_executor, store.backoff_state, uid)
-        if backoff and backoff > datetime.now(timezone.utc):
+        # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt
+        # (mark_bounded_attempt) may have restored a park's future backoff, which must not stop the smaller load.
+        if _seed_ceiling is None and backoff and backoff > datetime.now(timezone.utc):
             metrics.RECONCILES.labels('backoff').inc()
             # Rows earlier passes committed still owe notes while the builder is parked.
             with suspend_committed_write_count():
-                await _drain_blocked(uid, parked)
+                await _drain_blocked(uid, parked, lane)
             return 'backoff'
-    token = await run_blocking(db_executor, leases.acquire, uid, key)
+    first_open_gating = v3_summary_first_open_gating_enabled()
+    flex_enabled = background_outline_flex_enabled()
+    retry_failed_outlines = first_open_gating or flex_enabled
+    flex_owner_deadline = (
+        time.monotonic() + OUTLINE_BACKGROUND_BUDGET_SECONDS
+        if background and flex_enabled and not (on_open or derive or internal_end)
+        else None
+    )
+    promote = {'promote_llm': True} if on_open and promote_llm and flex_enabled and not derive else {}
+    if not lean:
+        token = await run_blocking(db_executor, leases.acquire, uid, key, **promote)
+    pass_timing.mark('lease')
     if token is None:
         metrics.RECONCILES.labels('busy').inc()
         return 'busy'
     primary_failed = False
+    bounded_pending_limit = None
+    smaller_seeds = None
+    unlocked_page = None
+    unlocked_wake = None
     try:
+        finish_landing.observe_builder_run(finish_landed_at)
         # The reliability experiments below are read on this event loop, which answers from what was last
         # learned for the account. Learn it on a worker thread first, so a pass never misses a switch.
         await reliability_experiments.warm(uid)
@@ -316,6 +1439,10 @@ async def reconcile(
             ):
                 raise Conflict('rederive_live_timing')
             silence_seconds, lock_seconds = HISTORICAL_SITDOWN_TIMING
+        # Older-stretch settlement reads one clock taken before the pass reads its sources: a file landing on a held
+        # recording during the pass moves its deadline, and a later clock would release the stale plan on the old one.
+        settles_older = not (derive or on_open) and settle_older_enabled(uid)
+        settle_clock: dict[str, Any] = {'settle_now': datetime.now(timezone.utc)} if settles_older else {}
         if derive and live:
             recordings, existing, cached, skipped = await run_blocking(
                 db_executor, rederive_store.load_live_rederive, uid, since=since, until=until, run_id=run_id
@@ -331,18 +1458,60 @@ async def reconcile(
                 run_id=run_id,
                 rederive=rederive,
             )
+        elif not on_open and bounded_pending_enabled():
+            unlocked_page = UnlockedPage()
+            recordings, existing, cached, bounded_pending_limit = await _load_live_batch(
+                uid,
+                token,
+                parked,
+                unlocked_page,
+                _seed_ceiling,
+                sibling_reads,
+                **{**settle_clock, **({'lease_row': lease_row, 'clock': clock} if lean else {})},
+            )
         else:
+            reuse: dict[str, Any] = {**settle_clock, **({'lease_state': lease_row, 'batch_gets': True} if lean else {})}
             recordings, existing, cached = await run_blocking(
                 db_executor,
                 store.load,
                 uid,
                 **({'conversation_id': conversation_id} if on_open and conversation_id else {}),
+                **reuse,
+                lease_token=token,
             )
+        pass_timing.mark('load')
+        # The legacy backfill delete set must never depend on native Finish planning.
+        if (
+            derive
+            and rederive
+            and not live
+            and (
+                any(policy.NATIVE_MANUAL_READY in row for row in recordings.values())
+                or any(
+                    row.get(field)
+                    for row in existing.values()
+                    for field in (
+                        policy.NATIVE_MANUAL_BINDING,
+                        policy.NATIVE_MANUAL_NOTES_VISIBILITY,
+                        policy.NATIVE_MANUAL_SETTLED,
+                    )
+                )
+            )
+        ):
+            raise Conflict('backfill_native_finish_unsupported')
+        if on_open and existing.get(conversation_id, {}).get(policy.NATIVE_MANUAL_SETTLED):
+            return 'stored'
         now = datetime.now(timezone.utc)
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+        if not derive and not on_open:
+            # Trial telemetry (SCA-6161): age of the pending rows this live pass already loaded, from
+            # v3_pending_since. Same rows, no extra read. Backfill/derive and single-conversation
+            # on-open passes measure different work, so they stay out of the matched-builder series.
+            metrics.safe_metric(lambda: metrics.observe_live_pending_age(eligible, now))
         custom_timing = (silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS)
         silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
         owner_cuts = []
+        continuity = capture_continuity_enabled() and not derive if historical_timing is None else False
         if historical_timing is not None:
             groups = historical_stretches(eligible, now, since=since, until=until, internal_end=internal_end)
         else:
@@ -355,12 +1524,30 @@ async def reconcile(
                 now,
                 silence_gap=silence_gap,
                 lock_delay=lock_delay,
-                settle_on_landing=custom_timing,
+                settle_on_landing=settle_on_landing_enabled(
+                    custom_timing=custom_timing, cohesion=cohesion, derive=derive
+                ),
                 max_window=timedelta(seconds=max_window_seconds()),
                 **({'manual_cuts': owner_cuts} if owner_cuts else {}),
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
-                continuity=capture_continuity_enabled() and not derive,
+                continuity=continuity,
+                settle_older=settles_older,
+                **settle_clock,
             )
+            if settles_older and any(row.get(outline.SETTLE_LANDING_UNREADABLE) for row in eligible):
+                logger.warning('event=v3_settle_older outcome=landing_unreadable')
+                record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
+        if not (derive or on_open):
+            held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
+            if held:
+                await run_blocking(
+                    db_executor,
+                    finish_landing.arm,
+                    uid,
+                    held['id'],
+                    held[outline.HOLD_UNTIL],
+                    held[outline.HELD_TRANSCRIPTS],
+                )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.
             raise Conflict('rederive_live_open')
@@ -384,112 +1571,28 @@ async def reconcile(
             ]
             if not groups:
                 return 'stored'
-        # Keep a bounded cache; every fingerprint is checked even for finished stretches.
-        saved = {row['fingerprint']: row for row in cached}
-        preview_prefix = f'{silence_seconds}:'
-        scoped_preview_keys = {f"{preview_prefix}{group['key']}" for group in groups} if custom_timing else set()
-        previews = {row['preview_key']: row for row in cached if row.get('preview_key', '').startswith(preview_prefix)}
-        unmatched_previews = {key: row for key, row in previews.items() if key not in scoped_preview_keys}
-        consumed_previews = set()
-        outlines, cache = [], []
-        background = await run_blocking(db_executor, context.outline_sources, uid, groups)
-        for group in groups:
-            await run_blocking(db_executor, leases.renew, uid, key, token)
-            messages = outline.messages(group, timezone.utc, cohesion=cohesion, silence_gap=silence_gap)
-            messages.append(
-                (
-                    'human',
-                    context.outline_block(
-                        group, background, [entry['title'] for entries in outlines for entry in entries]
-                    ),
-                )
-            )
-            # Resume evidence is part of the cache key too.
-            if outlines:
-                previous = outlines[-1][-1]
-                messages.append(('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line']))
-            fingerprint = context.cache_key(group, messages)
-            hit = saved.get(fingerprint)
-            preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
-            preview = previews.get(preview_key) if preview_key else None
-            if preview_key and preview is None and hit is None:
-                matched_key = outline.matching_preview(group, unmatched_previews)
-                if matched_key is not None:
-                    preview = unmatched_previews.pop(matched_key)
-                    consumed_previews.add(matched_key)
-            preview_fields = {}
-            if hit:
-                entries = hit['entries']
-                report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
-            elif preview is not None:
-                entries = outline.reuse_preview(group, preview)
-                report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
-            elif group['outline_ready'] or on_open:
-                if await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, **keyed):
-                    metrics.MODEL_CALLS.labels('outline').inc()
-                    report['outline_calls'] = report.get('outline_calls', 0) + 1
-                    try:
-                        content = await leased_work(uid, key, token, llm_executor, models.outline, uid, messages)
-                    except RuntimeError as error:
-                        if str(error) != 'v3_lease_lifetime_exhausted':
-                            raise
-                        content = ''
-                    try:
-                        entries = outline.parse(content, group)
-                        if preview_key and not group['locked']:
-                            preview_fields = {
-                                'preview_key': preview_key,
-                                'anchors': outline.preview_anchors(group, entries),
-                            }
-                            await run_blocking(
-                                db_executor,
-                                store.save_outline,
-                                uid,
-                                token,
-                                fingerprint,
-                                entries,
-                                key=key,
-                                preview=preview_fields,
-                            )
-                        else:
-                            await run_blocking(
-                                db_executor, store.save_outline, uid, token, fingerprint, entries, **keyed
-                            )
-                    except (ValueError, KeyError, TypeError):
-                        entries = outline.fallback(group)
-                        entries = [{**entry, '_outline_failed': True} for entry in entries]
-                        metrics.RECONCILES.labels('outline_fallback').inc()
-                else:
-                    entries = [{**entry, '_outline_failed': True} for entry in outline.fallback(group)]
-            else:
-                # First speech is visible before either the title preview or the outline is ready.
-                entries = [
-                    {
-                        'first_line': 1,
-                        'title': '',
-                        'line': '',
-                        'kind': 'conversation',
-                        'people': [],
-                        'sections': [],
-                        'emoji': '💬',
-                    }
-                ]
-            outlines.append(entries)
-            if group['outline_ready'] or on_open or preview is not None:
-                if preview_key and not group['locked'] and not any(e.get('_outline_failed') for e in entries):
-                    preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
-                cache.append({'fingerprint': fingerprint, 'entries': entries, **preview_fields})
-
-        if custom_timing and on_open:
-            replaced = {row['fingerprint'] for row in cache}
-            replaced_previews = scoped_preview_keys | consumed_previews
-            cache = [
-                row
-                for row in cached
-                if row.get('preview_key') not in replaced_previews and row['fingerprint'] not in replaced
-            ] + cache
-
-        preferred = conversation_id if on_open and custom_timing else None
+        if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):
+            await run_blocking(db_executor, store.hydrate_multipart_candidates, uid, existing, groups)
+        pass_timing.mark('stretch')
+        outlines, cache = await _reconcile_outlines(
+            uid,
+            key,
+            token,
+            groups,
+            cached,
+            report,
+            silence_seconds=silence_seconds,
+            silence_gap=silence_gap,
+            cohesion=cohesion,
+            custom_timing=custom_timing,
+            on_open=on_open,
+            unlocked_page=unlocked_page,
+            retry_failed_outlines=retry_failed_outlines,
+            flex_owner_deadline=flex_owner_deadline,
+            keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
+            **({'clock': clock} if lean else {}),
+        )
+        pass_timing.mark('outline')
         refine_locked = (
             custom_timing
             and not (derive or on_open)
@@ -506,256 +1609,81 @@ async def reconcile(
             and not eligible_ids.intersection(row.get('v3_recording_ids') or ())
         }
 
-        async def plan():
-            # One ownership index per plan (adoption can add rows before a replan), shared by the
-            # two-hour cap and both projections below.
-            ownership = planner.Ownership(existing, recordings)
-            proposed = planner.windows(
-                groups,
-                outlines,
-                cohesion=cohesion,
-                silence_gap=silence_gap,
-                defer_topic_lock=custom_timing,
-                ownership=ownership,
-            )
-            merge = refinement.candidate(proposed, existing, recordings) if refine_locked else None
-            if merge and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, merge[1]['_v3_absorbed']):
-                merge = None
-            reserved = set()
-            candidates = proposed
-            if merge is not None:
-                index, merged = merge
-                reserved = {merged['id'], *merged['_v3_absorbed']}
-                candidates = proposed[:index] + proposed[index + 1 :]
-            windows = planner.preserve_finished_windows(
-                candidates, existing, recordings, protect_provisional=custom_timing, ownership=ownership
-            )
-            if reserved.intersection(window.get('existing_id') for window in windows):
-                merge = None
-                reserved.clear()
-                windows = planner.preserve_finished_windows(
-                    proposed, existing, recordings, protect_provisional=custom_timing, ownership=ownership
-                )
-            # A retained finished conversation owns its id by claim evidence; a fresh window that sorts
-            # before it (late speech overlapping its start) must not time-match the same id. Two planned
-            # rows with one id each re-add the source's held claims, doubling them every pass until the
-            # recording outgrows Firestore's 1 MiB document limit (document_too_large).
-            rows = []
-            used = (
-                reserved
-                | unavailable.keys()
-                | {window['existing_id'] for window in windows if window.get('existing_id')}
-            )
-            used.update(
-                row['id'] for row in existing.values() if row.get('v3_refined') and row.get('v3_claims_transferred_to')
-            )
-            locked_ids = (
-                {row['id'] for row in existing.values() if not planner.is_unlocked(row) and not row.get('deleted')}
-                if custom_timing
-                else set()
-            )
-            taken = set()
-            allocated = {}
-            await run_blocking(db_executor, visibility.hydrate_recognition, uid, recordings, windows)
-            for window in windows:
-                # An affirmative transcription failure is terminal even before the silence deadline.
-                transcription_failed = any(
-                    policy.transcription_failed(recordings[line['conversation_id']]) for line in window['lines']
-                )
-                if transcription_failed:
-                    window['finished'] = True
-                # A preview cannot take over a locked card by time matching alone.
-                deferred_lock = (
-                    custom_timing
-                    and not transcription_failed
-                    and (not window['finished'] or window.get('_defer_lock', False))
-                )
-                excluded = used | locked_ids if deferred_lock else used
-                prior = existing.get(window.get('existing_id')) or _match(
-                    window, existing, excluded, preferred=preferred
-                )
-                if live and window.get('_outline_failed') and not (prior or {}).get('_v3_protected'):
-                    # A repair never replaces windows with the fallback outline's failed tiles; retry later.
-                    raise Conflict('rederive_live_outline_failed')
-                if prior:
-                    used.add(prior['id'])
-                opening = on_open and prior and prior['id'] == conversation_id and custom_timing
-                if opening:
-                    window['finished'] = True
-                    deferred_lock = False
-                if deferred_lock:
-                    window['_title_preview'] = True
-                row = planner.build(
-                    uid,
-                    window,
-                    recordings,
-                    prior,
-                    allocated=allocated,
-                    manual_end_home_visible=manual_end_home_visible_enabled(),
-                )
-                if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
-                    # Experiment end_open_conversation: remember the End that closed this conversation, so
-                    # speech recorded before it that lands later still belongs here (planner.Ownership).
-                    # Off there are no owner cuts and the field is never written.
-                    closed_by = planner.ending_cut(row['finished_at'], owner_cuts, silence_gap)
-                    if closed_by is not None:
-                        row[planner.CUT_FIELD] = closed_by
-                if row.get('tile_state') == 'live' and reliability_experiments.any_enabled(
-                    uid, 'end_button_by_device', 'instant_live_text', 'vendor_recognizer_on_opened_app'
-                ):
-                    # Experiments end_button_by_device, instant_live_text and vendor_recognizer_on_opened_app:
-                    # an open conversation names the app install behind its latest speech. With all off the
-                    # field is never written.
-                    capture_device.stamp(row, window['lines'], recordings)
-                if opening and prior and planner.is_unlocked(prior):
-                    row['v3_open_locked'] = True
-                row.pop('v3_unlocked', None)
-                if deferred_lock:
-                    row['v3_unlocked'] = True
-                    lock_end = window.get('_lock_end', row['finished_at'])
-                    row['_v3_preview_due_at'] = max(lock_end + lock_delay, now + RACE_RETRY)
-                published_ids = window.get('_published_ids', ())
-                if not prior and (row['id'] in excluded | taken or row['id'] in published_ids):
-                    first = window['lines'][0]['conversation_id']
-                    seed = f"v3:{uid}:{row['started_at'].isoformat()}:{first}"
-                    blocked_ids = excluded | taken | set(published_ids)
-                    # Preserve the recording-qualified ID when free. Same-clock windows can also
-                    # share a recording, so probe deterministic suffixes in planner order.
-                    identifier = str(uuid5(NAMESPACE_URL, seed))
-                    suffix = 0
-                    while identifier in blocked_ids:
-                        suffix += 1
-                        identifier = str(uuid5(NAMESPACE_URL, f'{seed}:{suffix}'))
-                    row['id'] = identifier
-                taken.add(row['id'])
-                contributing = _backfill_runs(window, recordings)
-                if derive and len(contributing) > 1:
-                    # Undo is scoped to one run; a re-derive never merges rows that different runs own.
-                    raise Conflict('rederive_mixed_runs')
-                run = contributing[0] if contributing else None
-                if derive or run:
-                    # Historical windows never fan out (policy.created_eligible) and take no derived
-                    # effects; a live pass over an interrupted backfill's donors keeps the stamp.
-                    row['backfilled'] = True
-                    if run:
-                        row['v3_backfill_run'] = run
-                if live:
-                    row['v3_rederive_live_run'] = run_id
-                if prior and prior.get('deleted'):
-                    continue
-                before = planner.word_count((prior or {}).get('transcript_segments') or [])
-                new_words = max(0, planner.word_count(row['transcript_segments']) - before)
-                ended = window['finished'] and not deferred_lock
-                was_ended = prior and not planner.is_unlocked(prior)
-                promoted = bool(
-                    prior
-                    and not row.get('home_hidden')
-                    and (
-                        row.get('manual_end')
-                        and not prior.get('manual_end')
-                        or prior.get('kind') == 'background'
-                        and row['kind'] == 'conversation'
-                    )
-                )
-                if promoted and custom_timing and prior:
-                    covers = prior.get('summary_covers_through')
-                    if covers and covers >= row['finished_at']:
-                        promoted = False
-                if promoted:
-                    row['summary_covers_through'] = None
-                rewrite = bool(
-                    prior is not None
-                    and was_ended
-                    and not custom_timing
-                    and planner.late_rewrite(
-                        previous_words=before,
-                        new_words=new_words,
-                        ended_at=prior['finished_at'],
-                        now=now,
-                        rewrites=prior.get('v3_rewrites', 0),
-                    )
-                )
-                if rewrite:
-                    # The old summary no longer covers the window: without this the covered-summary guard
-                    # returns the previous notes and the only automatic rewrite is spent on nothing.
-                    row['summary_covers_through'] = None
-                if prior is not None and was_ended and not rewrite and not promoted:
-                    row['status'] = prior['status']
-                    row['tile_state'] = prior.get('tile_state', 'done')
-                waiting = not transcription_failed and any(
-                    policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines']
-                )
-                if ended and waiting:
-                    row['tile_state'] = 'transcribing'
-                    row['v3_process_pending'] = False
-                    if not derive:
-                        await run_blocking(db_executor, enqueue, uid, at=now + timedelta(minutes=1))
-                if (
-                    ended
-                    and not waiting
-                    and (not was_ended or rewrite or promoted or (prior or {}).get('tile_state') == 'transcribing')
-                ):
-                    row['v3_process_pending'] = True
-                    row.pop('v3_process_retry_after', None)
-                    row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite)
-                if (
-                    prior
-                    and prior.get('home_hidden')
-                    and not row.get('v3_process_pending')
-                    and policy.created_eligible(row)
-                ):
-                    # Notes written while hidden; the window now shows on Home without a re-note,
-                    # so this is its first visible completed moment and it owes the created fanout.
-                    row['v3_created_pending'] = True
-                if ended and (
-                    not was_ended or rewrite or promoted or (prior or {}).get('tile_state') == 'transcribing'
-                ):
-                    if not row.get('is_locked') and (transcription_failed or window.get('_outline_failed')):
-                        row.update(
-                            await run_blocking(
-                                db_executor,
-                                writers.failure_patch,
-                                reason='transcription' if transcription_failed else 'outline',
-                            )
-                        )
-                if derive and row.get('v3_process_pending'):
-                    # Same notes obligation, on the backfill's own marker: the live sweep and the live
-                    # queue never pick up historical notes.
-                    row['v3_process_pending'] = False
-                    row['v3_backfill_process_pending'] = True
-                rows.append(row)
-                for rid, claims in row['_v3_claims'].items():
-                    allocated.setdefault(rid, []).extend((claim['start'], claim['end']) for claim in claims)
-            if merge is not None:
-                rows.append(merge[1])
-            rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
-            return rows
+        plan = partial(
+            _plan_projection,
+            uid,
+            groups,
+            outlines,
+            recordings,
+            existing,
+            unavailable,
+            derive=derive,
+            live=live,
+            on_open=on_open,
+            conversation_id=conversation_id,
+            custom_timing=custom_timing,
+            refine_locked=refine_locked,
+            cohesion=cohesion,
+            silence_gap=silence_gap,
+            owner_cuts=owner_cuts,
+            now=now,
+            lock_delay=lock_delay,
+            run_id=run_id,
+            first_open_gating=first_open_gating,
+        )
 
         rows = await plan()
         # A planned id that already exists outside the loaded closure is adopted as the prior once,
         # never overwritten and never retried in a loop (each replan may cost outline work).
         # Backfill never adopts: its rows are stamped backfilled and must not move a live conversation.
         unseen = [] if derive else [row['id'] for row in rows if row['id'] not in existing]
-        adopted = await run_blocking(db_executor, store.adoptable, uid, unseen) if unseen else {}
+        batched = {'batched': True} if lean else {}
+        adopted = await run_blocking(db_executor, store.adoptable, uid, unseen, **batched) if unseen else {}
         if adopted:
             metrics.ADOPTED.inc(len(adopted))
             logger.info('v3 reconcile adopted existing derived rows count=%d', len(adopted))
             existing.update(adopted)
             rows = await plan()
+        if not (derive or on_open):
+            # Experiment end_open_conversation: an End with live words and no stored speech gets its
+            # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
+            ends = await run_blocking(db_executor, end_record.load, uid, now)
+            for record in end_record.rows(uid, ends, rows, existing, silence_gap=silence_gap) if ends else ():
+                # The id may be held outside what this pass loaded, by a row the user has since deleted
+                # included: writing over it would park the owner (target_exists, target_deleted).
+                if await run_blocking(db_executor, store.id_free, uid, record['id']):
+                    rows.append(record)
         planned = {row['id'] for row in rows}
-        unclaimed = []
-        if derive:
-            # A legacy row no window claims (no usable lines after duplicate and deleted-span removal)
-            # stays a visible legacy conversation: converting it would hide it with no replacement.
-            claimed = {rid for row in rows for rid in row.get('v3_recording_ids') or []}
-            unclaimed = [rid for rid, r in recordings.items() if '_v3_backfill_prior' in r and rid not in claimed]
-            for rid in unclaimed:
-                recordings.pop(rid)
-        # A re-derive reuses prior ids; a prior copy no rebuilt window claims is retired with the commit.
+        unclaimed = _exclude_unclaimed_backfill_donors(recordings, rows, rederive=rederive) if derive else []
+        # The commit removes unplanned prior copies only if they have no task or memory links.
         remove = [cid for cid in existing if cid not in planned] if derive and rederive else []
+        removed_ids: set[str] = set()
         retire, commit_recordings, commit_existing, priors = {}, recordings, existing, []
+        # An unmatched revoked tile keeps its ID for direct links, but no longer owns speech or work.
+        settle = {
+            cid: {
+                'status': 'completed',
+                'home_hidden': True,
+                'v3_derived': False,
+                'v3_unlocked': False,
+                'v3_process_pending': False,
+                'v3_created_pending': False,
+                'tile_state': 'failed',
+                'summary_retryable': False,
+                'summary_due_at': None,
+                'manual_end': False,
+                policy.NATIVE_MANUAL_BINDING: None,
+                policy.NATIVE_MANUAL_SETTLED: True,
+                'sync_content_revision': int(prior.get('sync_content_revision') or 0) + 1,
+            }
+            for cid, prior in existing.items()
+            if not (derive or on_open)
+            and cid not in planned
+            and not prior.get('deleted')
+            and _revoked_native_window(prior, recordings)
+        }
         if live:
-            rows, retire, touched, sources, priors, outcome = _live_outcome(
+            rows, retire, touched, sources, priors, outcome = rederive_plan.live_outcome(
                 rows, existing, recordings, since=since, until=until, run_id=run_id
             )
             donors = [cid for cid, patch in retire.items() if patch.get('sync_merged_into')]
@@ -764,6 +1692,7 @@ async def reconcile(
             report.update(outcome)
             commit_existing = {cid: existing[cid] for cid in touched if cid in existing}
             commit_recordings = {rid: recordings[rid] for rid in sources}
+        pass_timing.mark('plan')
         try:
             if live:
                 # The undo ledger is durable before the commit that changes its rows.
@@ -771,7 +1700,8 @@ async def reconcile(
                 stale = sorted({*existing, *(entry['id'] for entry in priors)})
                 await run_blocking(db_executor, rederive_store.drop_stale_priors, uid, run_id, stale)
                 await run_blocking(db_executor, backfill_runs.save_priors, uid, run_id, priors)
-            await run_blocking(db_executor, leases.renew, uid, key, token)
+            unlocked_wake = await _wake_unvisited_unlocked(uid, unlocked_page, token)
+            await _renew_lease(uid, key, token, clock)
             moved = await run_blocking(
                 db_executor,
                 _commit,
@@ -783,8 +1713,12 @@ async def reconcile(
                 cache[-128:],
                 clear_pending=not on_open,
                 remove=remove,
+                removed_ids=removed_ids,
                 retire=retire,
                 key=key,
+                bounded_pending_limit=bounded_pending_limit,
+                unlocked_page=unlocked_page,
+                **({'settle': settle} if settle else {}),
             )
         except Exception:
             if live:
@@ -792,56 +1726,49 @@ async def reconcile(
                 # again. If this cleanup fails too, the partition stays unfinished until resume or undo.
                 await run_blocking(db_executor, rederive_store.drop_unwritten_priors, uid, run_id, priors)
             raise
+        pass_timing.mark('commit')
+        if not derive and continuity:
+            applied_cuts = [group['applied_manual_cut'] for group in groups if 'applied_manual_cut' in group]
+            if applied_cuts:
+                await run_blocking(db_executor, finish_landing.observe_release, uid, applied_cuts, recordings, now)
         if not derive and not on_open:
             # Experiment fast_end_feedback: a client waiting on an ended conversation is woken as soon as
             # it is committed with its outline, before its summary starts. Off, nothing is published.
             summary_wake.publish_committed(uid, rows, existing)
             cap_starts = {group['lines'][0]['start'] for group in groups if group['after_window_cap']}
             new_cap_starts = {row['started_at'] for row in rows if row['id'] not in existing} & cap_starts
-            metrics.WINDOW_CAP_CUTS.inc(len(new_cap_starts))
+            metrics.safe_metric(lambda: metrics.WINDOW_CAP_CUTS.inc(len(new_cap_starts)))
+            metrics.safe_metric(
+                lambda: _observe_settled_speech_gaps(groups, rows, existing, recordings, continuity=continuity)
+            )
         report.update(
             sources=len(eligible),
             windows=len(rows),
             rows_new=sum(1 for row in rows if row['id'] not in existing),
-            rows_removed=len(remove),
+            rows_removed=len(removed_ids),
             # A live run's loader already counted unclaimed live speech; its legacy meaning is donors.
             **({} if live else {'sources_unclaimed': len(unclaimed)}),
             notes_queued=sum(1 for row in rows if row.get('v3_backfill_process_pending')),
             home_visible=sum(1 for row in rows if not row.get('home_hidden')),
         )
-        if moved:
-            # Live speech arrived during the pass: the snapshot's windows are committed and the moved
-            # recordings stay owed. Wake the owner at the next minute instead of an immediate re-pass,
-            # which would race the same live recording again.
-            metrics.RACES.labels('source_moved').inc()
-            await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + RACE_RETRY)
-        for group in groups if not derive else ():
-            if not (group['locked'] if custom_timing else group['finished']):
-                # A different minute than the currently executing task avoids
-                # Cloud Tasks' completed-name dedupe swallowing the continuation.
-                delay = lock_delay if group['outline_ready'] else min(silence_gap, lock_delay)
-                settle_from = group.get('settle_from', group['end'])
-                await run_blocking(db_executor, enqueue, uid, at=max(settle_from + delay, now + timedelta(minutes=1)))
-        holds = [r[outline.HOLD_UNTIL] for r in recordings.values() if r.get(outline.HOLD_UNTIL) is not None]
-        if holds and not derive:
-            # A held manual-end cut applies when its wait ends, even if no transcript lands.
-            metrics.FINISH_HELD.inc()
-            await run_blocking(db_executor, enqueue, uid, at=max(min(holds), now + timedelta(minutes=1)))
-        for row in rows:
-            prior = existing.get(row['id']) or {}
-            if (
-                not row.get('home_hidden')
-                and row.get('home_hidden_reason') == 'wearer_recognition_uncertain'
-                and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
-            ):
-                metrics.UNCERTAIN_SHOWN.inc()
-            if row['id'] not in existing:
-                metrics.VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds()))
-        if not derive and not on_open and live_title_enabled():
-            for row in rows:
-                if policy.live_title_candidate(row) and not row.get(policy.LIVE_TITLE_STATE):
-                    await _maybe_publish_live_title(uid, key, token, row)
-        metrics.RECONCILES.labels('committed').inc()
+        settlement_unscheduled = await _after_projection(
+            uid,
+            key,
+            token,
+            groups,
+            recordings,
+            rows,
+            existing,
+            derive=derive,
+            on_open=on_open,
+            moved=moved,
+            custom_timing=custom_timing,
+            silence_gap=silence_gap,
+            lock_delay=lock_delay,
+            now=now,
+        )
+        pass_timing.mark('after')
+        metrics.safe_metric(lambda: metrics.RECONCILES.labels('committed').inc())
         deferred = preview_wakes(rows, recordings)
     except Conflict as error:
         primary_failed = True
@@ -853,44 +1780,83 @@ async def reconcile(
             try:
                 await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + RACE_RETRY)
             except Exception as dispatch:
-                metrics.RECONCILES.labels('dispatch_error').inc()
-                metrics.RECONCILES.labels('error').inc()
-                logger.warning('v3 reconcile race wake failed exception_type=%s', type(dispatch).__name__)
+                metrics.safe_metric(lambda: metrics.RECONCILES.labels('dispatch_error').inc())
+                metrics.safe_metric(lambda: metrics.RECONCILES.labels('error').inc())
+                metrics.safe_metric(
+                    lambda: logger.warning('v3 reconcile race wake failed exception_type=%s', type(dispatch).__name__)
+                )
                 raise error from dispatch
-            metrics.RECONCILES.labels('raced').inc()
-            metrics.RACES.labels(reason).inc()
-            logger.info('v3 reconcile raced reason=%s', reason)
+            metrics.safe_metric(lambda: metrics.RECONCILES.labels('raced').inc())
+            metrics.safe_metric(lambda: metrics.RACES.labels(reason).inc())
+            metrics.safe_metric(lambda: logger.info('v3 reconcile raced reason=%s', reason))
             primary_failed = False
             return 'raced'
         if reason not in BLOCKED:
-            metrics.RECONCILES.labels('error').inc()
+            metrics.safe_metric(lambda: metrics.RECONCILES.labels('error').inc())
             raise
-        # A deterministic conflict fails identically on every retry: answer the task (no Cloud Tasks
-        # retry storm through the shared queue) and back this owner off; v3_pending stays owed.
-        metrics.RECONCILES.labels('blocked').inc()
-        metrics.BLOCKED.labels(reason).inc()
-        logger.warning(
-            'v3 reconcile blocked reason=%s owner=%s cause=%s', reason, owner_tag(uid), redacted_cause(error)
-        )
-        report['blocked_reason'] = reason
-        if not derive:
-            # A backfill conflict must not park the owner's live builder.
-            await run_blocking(db_executor, store.record_blocked, uid, token, reason)
-        blocked = reason
-        primary_failed = False
+        smaller_seeds = None if on_open or derive else _smaller_seed_ceiling(error, unlocked_page, _seed_ceiling)
+        if smaller_seeds is not None:
+            # The locked-closure batch cap fails before any write, and fewer seeds of either kind may fit (Codex
+            # P2s on #26443). Retry down the load ladder, pending and unlocked lanes alike; park at one seed.
+            metrics.safe_metric(
+                lambda: logger.info(
+                    'event=v3_locked_closure_batches retry pending_limit=%d unlocked_limit=%d seeds=%d',
+                    *smaller_seeds,
+                )
+            )
+            primary_failed = False
+        else:
+            # A deterministic conflict fails identically on every retry: answer the task (no Cloud Tasks
+            # retry storm through the shared queue) and back this owner off; v3_pending stays owed.
+            metrics.safe_metric(lambda: metrics.RECONCILES.labels('blocked').inc())
+            metrics.safe_metric(lambda: metrics.BLOCKED.labels(reason).inc())
+            metrics.safe_metric(
+                lambda: logger.warning(
+                    'v3 reconcile blocked reason=%s owner=%s cause=%s', reason, owner_tag(uid), redacted_cause(error)
+                )
+            )
+            report['blocked_reason'] = reason
+            if not derive:
+                # A backfill conflict must not park the owner's live builder.
+                await run_blocking(
+                    db_executor,
+                    store.record_blocked,
+                    uid,
+                    token,
+                    reason,
+                    on_open=on_open,
+                    **_quarantine_park(error, bounded_pending_limit, unlocked_page),
+                )
+            blocked = reason
+            primary_failed = False
     except BaseException as error:
         primary_failed = True
-        if isinstance(error, Exception):
-            metrics.RECONCILES.labels('error').inc()
+        if isinstance(error, Exception) and not isinstance(error, pass_budget.PassBudgetSpent):
+            metrics.safe_metric(lambda: metrics.RECONCILES.labels('error').inc())
         raise
     finally:
         await _release_reconcile_lease(uid, key, token, primary_failed=primary_failed)
+    pass_timing.mark('tail')
+    if smaller_seeds is not None:
+        # Nothing was written and pending is still owed; the lease is released, so the retry can take it.
+        return await reconcile(
+            uid,
+            background=background,
+            internal_end=internal_end,
+            report=report,
+            lane=lane,
+            _pass=_pass,
+            _seed_ceiling=smaller_seeds,
+            _sibling_reads=sibling_reads,
+        )
     if blocked is not None:
         if not derive and not on_open:
             # Windows earlier passes (or earlier batches) committed still owe their notes.
             with suspend_committed_write_count():
-                await _drain_blocked(uid, blocked)
+                await _drain_blocked(uid, blocked, lane)
+            await _wake_after_backoff(uid, unlocked_page, token)
         return 'blocked'
+    await _wake_unvisited_unlocked(uid, unlocked_page, token, unlocked_wake)
     if on_open:
         await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
         return 'committed'
@@ -898,235 +1864,90 @@ async def reconcile(
         # The backfill task drains its own notes marker within its deadline.
         return 'committed'
     with suspend_committed_write_count():
-        await drain_processing(uid)
+        await drain_processing(uid, **({'lane': lane} if lane != handoff.BACKGROUND else {}))
+    pass_timing.mark('summaries')
     if moved:
         return 'committed'
+    # Size-quarantined recordings stay pending for repair; they must not keep the owner's pass chain hot.
+    skip = {*deferred, *(unlocked_page.quarantined if unlocked_page is not None else ())}
     pending = (
-        await run_blocking(db_executor, has_pending, uid, deferred)
-        if deferred
+        await run_blocking(db_executor, has_pending, uid, skip)
+        if skip
         else await run_blocking(db_executor, has_pending, uid)
     )
+    # A held row whose settlement wake could not be created keeps the chain going until a pass creates it.
+    pending = pending or settlement_unscheduled
+    pass_timing.mark('tail')
+    if pending and _pass < 2:
+        return await reconcile(uid, background=background, lane=lane, _pass=_pass + 1)
     if pending:
-        if _pass < 2:
-            return await reconcile(uid, _pass=_pass + 1)
-        else:
-            await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
+        await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
     return 'committed'
 
 
 async def _maybe_publish_live_title(uid, key, token, row):
+    # Reliability experiment title_at_end: an open conversation is not named; the outline names it at its end.
+    if reliability_experiments.enabled(reliability_experiments.TITLE_AT_END_FLAG_KEY, uid):
+        return
     try:
         revision = row.get('sync_content_revision')
         segments = row.get('transcript_segments') or []
         if revision is None or deduplicated_transcribed_speech_seconds(segments) < 180:
             return
+        pass_budget.admit_expensive_work(15)
         args = (uid, token, row['id'], revision)
         if await run_blocking(db_executor, store.write_live_title_preview, *args):
             title = await leased_work(uid, key, token, llm_executor, models.live_title, uid, segments)
             if title and live_title_enabled():
                 await run_blocking(db_executor, store.write_live_title_preview, *args, title=title)
+    except pass_budget.PassBudgetSpent:
+        raise
     except Exception as error:
-        logger.warning('event=v3_live_title exception_type=%s', type(error).__name__)
-        record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
+        metrics.safe_metric(lambda: logger.warning('event=v3_live_title exception_type=%s', type(error).__name__))
+        metrics.safe_metric(
+            lambda: record_fallback(
+                component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded'
+            )
+        )
 
 
-def _held_claims(recordings, cid):
-    """(recording id, list position, claim) for every claim the loaded sources hold for one row."""
-    return [
-        (rid, index, claim)
-        for rid, recording in recordings.items()
-        for index, claim in enumerate(recording.get('claims') or [])
-        if isinstance(claim, dict) and claim.get('conversation_id') == cid
-    ]
-
-
-def _speech(row):
-    return [(s.get('id'), s.get('start'), s.get('end'), s.get('text')) for s in row.get('transcript_segments') or []]
-
-
-def _spoken(row):
-    """Each stored segment of a row by recorded clock: (segment id, text, absolute start to 10 ms)."""
-    keys = set()
-    for s in row.get('transcript_segments') or []:
-        try:
-            at = row['started_at'] + timedelta(seconds=float(s.get('start') or 0))
-        except (TypeError, ValueError, KeyError):
+def _observe_settled_speech_gaps(groups, rows, existing, recordings, *, continuity):
+    # A stretch can produce several topic/size windows plus continuations routed after them, so no
+    # single row stands for it. It settles in the pass where every planned window is locked and at
+    # least one of its stored rows was still open (or none was stored yet). A replan, replay or late
+    # append to an already settled stretch finds every stored row locked and observes nothing.
+    by_stretch = {}
+    for row in rows:
+        if planner.STRETCH_FIELD in row:
+            by_stretch.setdefault(row[planner.STRETCH_FIELD], []).append(row)
+    for group in groups:
+        own = by_stretch.get(planner.stretch_key(group))
+        if not group['finished'] or not own:
             continue
-        keys.add((s.get('id'), ' '.join(str(s.get('text') or '').split()), round(at.timestamp(), 2)))
-    return keys
-
-
-def _same_window(row, original, held):
-    """The rebuilt window has the stored row's speech, bounds, claims and Home decision: leave it alone."""
-    if any(
-        row.get(k) != original.get(k)
-        for k in ('started_at', 'finished_at', 'kind', 'home_hidden', 'home_hidden_reason', 'manual_end')
-    ):
-        return False
-    if _speech(row) != _speech(original):
-        return False
-    before = {}
-    for rid, _index, claim in held:
-        before.setdefault(rid, []).append((claim.get('start'), claim.get('end')))
-    after = {rid: [(c['start'], c['end']) for c in spans] for rid, spans in row['_v3_claims'].items() if spans}
-    return {k: sorted(v) for k, v in before.items()} == {k: sorted(v) for k, v in after.items()}
-
-
-def _survivor(original, planned):
-    """The rebuilt window that absorbed most of a retired row's time (earliest on a tie), if any."""
-    start, end = original.get('started_at'), original.get('finished_at')
-    best, best_overlap = None, None
-    for row in sorted(planned, key=lambda r: r['started_at']):
-        overlap = (min(end, row['finished_at']) - max(start, row['started_at'])).total_seconds()
-        touches = overlap > 0 or row['started_at'] <= start <= row['finished_at']
-        if touches and (best_overlap is None or overlap > best_overlap):
-            best, best_overlap = row['id'], overlap
-    return best
-
-
-def _stored_bytes(value):
-    """Mirrors rederive_store.stored_bytes, kept here so the async reconcile path stays pure."""
-    return len(json.dumps(value, default=str).encode())
-
-
-def _retire_patch(survivor, run_id, prior):
-    """A retired live row becomes a sync bridge to the window that absorbed it.
-
-    Deleted and discarded hide it everywhere a merged-away conversation is hidden, reads by id follow
-    ``sync_merged_into`` to the survivor, and dropping ``v3_derived`` keeps every v3 planning read
-    (closure claims, time queries, adoption) from treating it as a deletion tombstone.
-    """
-    return {
-        'deleted': True,
-        'discarded': True,
-        # Owes no summary: the debt query must not keep selecting a row its repair refuses.
-        'summary_due_at': None,
-        'sync_merged_into': survivor,
-        'v3_derived': False,
-        'v3_rederive_live_run': run_id,
-        # As a sync merge's absorbed row: its claims went to the survivor, so deleting the bridge later
-        # releases nothing of the survivor's, and cached copies see the redirect.
-        'v3_claims_transferred_to': survivor,
-        'sync_content_revision': int(prior.get('sync_content_revision') or 0) + 1,
-    }
-
-
-def _live_outcome(rows, existing, recordings, *, since, until, run_id):
-    """Turn a live re-derive's planned rows into what it writes, retires and records for undo.
-
-    Protected rows are never written. A rebuilt window equal to its stored row is not written (no
-    notes re-run). A rebuilt window keeps the id of the earliest row it absorbs (service._match);
-    every other eligible row it absorbs is retired into it. Returns (rows to write, retire patches,
-    touched row ids, recordings to commit, undo priors, ledger counts).
-    """
-    protected = {cid for cid, row in existing.items() if row.get('_v3_protected')}
-    eligible = {cid: row for cid, row in existing.items() if cid not in protected}
-    planned = [row for row in rows if row['id'] not in protected]
-    for row in planned:
-        if row['status'] == 'in_progress':
-            raise Conflict('rederive_live_open')
-        if row['started_at'] < since or row['finished_at'] > until:
-            raise Conflict('rederive_live_boundary')
-    unchanged = {
-        row['id']
-        for row in planned
-        if row['id'] in eligible
-        and _same_window(row, eligible[row['id']]['_v3_original'], _held_claims(recordings, row['id']))
-    }
-    # Nothing a row said may disappear: every eligible row's speech is in a rebuilt or protected row.
-    kept_speech = set().union(*(_spoken(row) for row in planned), *(_spoken(existing[cid]) for cid in protected))
-    before_speech = set().union(*(_spoken(prior['_v3_original']) for prior in eligible.values()))
-    if before_speech - kept_speech:
-        raise Conflict('rederive_live_coverage')
-    planned_ids = {row['id'] for row in planned}
-    retire, kept = {}, 0
-    for cid, prior in eligible.items():
-        if cid in planned_ids:
+        if any(row.get('backfilled') or planner.is_unlocked(row) for row in own):
             continue
-        survivor = _survivor(prior['_v3_original'], planned)
-        if survivor is None:
-            # No rebuilt window covers its time: nothing absorbed it, so it stays as it is.
-            kept += 1
+        priors = [existing[row['id']] for row in own if existing.get(row['id']) is not None]
+        if priors and not any(planner.is_unlocked(prior) for prior in priors):
             continue
-        retire[cid] = _retire_patch(survivor, run_id, prior['_v3_raw'])
-    # The survivor lists its bridges (sync_merged_from), as a sync merge does: deleting it purges them.
-    # The list lands in the final batch with the retirements, never before the bridges exist.
-    merged_from = {}
-    for cid, patch in retire.items():
-        donors = merged_from.setdefault(patch['sync_merged_into'], set())
-        donors.add(cid)
-        donors.update(eligible[cid]['_v3_raw'].get('sync_merged_from') or [])
-    lineage = {}
-    for row in planned:
-        if row['id'] in merged_from:
-            had = (eligible.get(row['id']) or {}).get('_v3_raw', {}).get('sync_merged_from') or []
-            lineage[row['id']] = {'sync_merged_from': sorted({*had, *merged_from[row['id']]})}
-    write = [row for row in planned if row['id'] not in unchanged or row['id'] in merged_from]
-    touched = {row['id'] for row in write} | set(retire)
-    sources = {rid for row in write for rid in row.get('v3_recording_ids') or []} & recordings.keys()
-    sources |= {
-        rid
-        for rid, recording in recordings.items()
-        if any(isinstance(c, dict) and c.get('conversation_id') in touched for c in recording.get('claims') or [])
-    }
-    for rid in sources:
-        recording = recordings[rid]
-        claims = [
-            c
-            for c in recording.get('claims') or []
-            if not (isinstance(c, dict) and c.get('conversation_id') in touched)
-        ]
-        claims += [{'conversation_id': row['id'], **span} for row in write for span in row['_v3_claims'].get(rid) or []]
-        stored = recording.get('_v3_stored_bytes', 0)
-        after = stored - recording.get('_v3_stored_claims_bytes', 0) + _stored_bytes(claims)
-        if after > stored and after > rederive_store.SOURCE_MAX_BYTES:
-            # Growing a source past the document limit fails every retry; block before any write.
-            raise Conflict('document_too_large')
-    if len(sources) + 2 * len(retire) + len(lineage) + 2 > store.BATCH_MAX_WRITES:
-        # Reserve a write for each retirement and its task-link marker, plus the lineage, row and lease.
-        raise Conflict('backfill_partition_budget')
-    new_sources = {row['id']: set(row.get('v3_recording_ids') or []) for row in write}
-    priors = []
-    for cid in sorted(touched):
-        prior = eligible.get(cid)
-        if prior is not None and prior['_v3_raw'].get('v3_rederive_live_run') == run_id:
-            # Already this run's (a resumed partition): its first prior is the one undo restores.
-            continue
-        held = _held_claims(recordings, cid)
-        entry = {
-            'id': cid,
-            'sources': sorted(new_sources.get(cid, set()) | {rid for rid, _i, _c in held}),
-            'claims': [{'recording_id': rid, 'index': index, 'claim': claim} for rid, index, claim in held],
-        }
-        if prior is None:
-            entry['created'] = True
-        else:
-            entry['raw'] = prior['_v3_raw']
-        if cid in retire:
-            entry['retired_into'] = retire[cid]['sync_merged_into']
-        if _stored_bytes(entry) > rederive_store.SOURCE_MAX_BYTES:
-            # The prior holds the whole stored row; one that cannot be written leaves no exact undo.
-            raise Conflict('document_too_large')
-        priors.append(entry)
-    counts = {
-        'windows_after': len(planned),
-        'visible_after': sum(1 for row in planned if not row.get('home_hidden')),
-        'rows_unchanged': len(unchanged),
-        'rows_rebuilt': sum(1 for row in write if row['id'] in eligible),
-        'rows_created': sum(1 for row in write if row['id'] not in eligible),
-        'rows_retired': len(retire),
-        'rows_kept_unabsorbed': kept,
-        'priors_recorded': len(priors),
-        # The partition's settle step baselines these rows' copies by id rather than listing the run's;
-        # a resumed partition's rows the failed attempt already wrote keep their first copy.
-        'prior_ids': sorted(touched),
-        'segments_checked': len(before_speech),
-    }
-    return write, {**retire, **lineage}, touched, sources, priors, counts
+        metrics.observe_speech_gaps(outline.speech_gaps(group['lines'], recordings, continuity=continuity))
 
 
 def _commit(
-    uid, token, recordings, existing, rows, cache, *, clear_pending=True, remove=(), retire=None, key='builder'
+    uid,
+    token,
+    recordings,
+    existing,
+    rows,
+    cache,
+    *,
+    clear_pending=True,
+    remove=(),
+    removed_ids=None,
+    retire=None,
+    settle=None,
+    key='builder',
+    bounded_pending_limit=None,
+    unlocked_page=None,
 ):
     from google.api_core.exceptions import InvalidArgument
 
@@ -1142,57 +1963,149 @@ def _commit(
             cache,
             clear_pending=clear_pending,
             remove=remove,
+            removed_ids=removed_ids,
             retire=retire,
             key=key,
+            **({'settle': settle} if settle else {}),
+            **({'bounded_pending_limit': bounded_pending_limit} if bounded_pending_limit is not None else {}),
+            **({'unlocked_page': unlocked_page} if unlocked_page is not None else {}),
         )
     except InvalidArgument as error:
         # A document over Firestore's 1 MiB limit, or a commit request over its payload limit, fails the
         # same way on every retry; park the owner instead of cycling the shared queue with 500s.
         kind = store.size_error(error)
         if kind == 'document':
-            raise Conflict('document_too_large') from error
+            conflict = Conflict('document_too_large')
+            # What the rejected commit wrote, for the size quarantine's attribution.
+            conflict.size_commit = (recordings, existing, rows)
+            raise conflict from error
         if kind == 'request':
             raise Conflict('request_too_large') from error
         raise
 
 
-async def _process_leased(uid, row, token):
-    worker = asyncio.create_task(run_blocking(postprocess_executor, _process, uid, row, token))
+async def _process_leased(uid, row, token, lane=handoff.BACKGROUND):
+    args = (uid, row, token) if lane == handoff.BACKGROUND else (uid, row, token, lane)
+    worker = asyncio.create_task(run_blocking(postprocess_executor, _process, *args))
     keeper = asyncio.create_task(renew_until_done(uid, 'summary-' + row['id'], token, worker))
     try:
-        await asyncio.shield(worker)
+        return await asyncio.shield(worker)
     except asyncio.CancelledError:
         await asyncio.shield(worker)
-        await keeper
         raise
-    await keeper
+    finally:
+        await keeper
 
 
-async def drain_processing(uid):
-    rows = await run_blocking(db_executor, pending_processing, uid)
-    for row in rows:
-        if row is None or not python_owns_finalization(row):
-            continue
-        token = await run_blocking(db_executor, leases.acquire, uid, 'summary-' + row['id'])
-        if token is None:
-            await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
-            continue
-        primary_failed = False
+async def summarise(uid, cid, lane=handoff.BACKGROUND):
+    """The summary stage: write one conversation's owed summary under its lease.
+
+    Every way a summary is written for an owed row comes through here, in the task that grouped the
+    account or in a task of its own. Returns ``busy`` when another worker holds the conversation (its
+    lease was not taken and nothing was done), ``raced`` when the lease was lost mid-pass and the owner
+    was woken again, ``deferred`` when the pass could not begin now and the summary is still owed,
+    ``memory_owed`` when the pass settled and left memory extraction owed on the row, else ``done``; a
+    row that owes nothing is done.
+    """
+    pass_budget.checkpoint()
+    key = 'summary-' + cid
+    token = await run_blocking(db_executor, leases.acquire, uid, key)
+    if token is None:
+        return 'busy'
+    primary_failed = False
+    result = None
+    try:
+        # The pending scan can precede a foreground write that releases
+        # this lease. Use its latest input and coverage to reuse the notes
+        # while still running the remaining processing and derived effects.
+        current = await run_blocking(db_executor, _load_processing_row, uid, cid)
+        if current and current.get('v3_process_pending'):
+            pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
+            lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
+            result = await _process_leased(uid, current, token, **lane_args)
+    except FinalizationOwnedElsewhere:
+        return 'done'
+    except Conflict as error:
+        if str(error) != 'lease_lost':
+            primary_failed = True
+            raise
         try:
-            await _process_leased(uid, row, token)
-        except FinalizationOwnedElsewhere:
-            continue
+            await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + RACE_RETRY)
         except BaseException:
             primary_failed = True
             raise
-        finally:
-            await _release_reconcile_lease(uid, 'summary-' + row['id'], token, primary_failed=primary_failed)
+        return 'raced'
+    except BaseException:
+        primary_failed = True
+        raise
+    finally:
+        await _release_reconcile_lease(uid, key, token, primary_failed=primary_failed)
+    return 'memory_owed' if result is True else 'deferred' if result == NOT_BEGUN else 'done'
+
+
+async def drain_processing(uid, lane=handoff.BACKGROUND):
+    """Start the summary stage for every conversation of the owner that owes one.
+
+    Where each starts is the hand-off's decision (handoff.py): in this task, as before the stages were
+    split, or as a task of its own. On the ``user`` lane only the conversations a user ended are written
+    here; the rest are handed off like any background summary. ``handoff.summary_queue`` picks the queue
+    of a handed-off summary: user-ended, the rewrite of an automatic conversation's, or a first summary.
+    """
+    pass_budget.checkpoint()
+    rows = await run_blocking(db_executor, pending_processing, uid)
+    if lane == handoff.USER:
+        # The user is waiting for these; nothing else of the owner's runs in this task before them.
+        rows = sorted(rows, key=lambda row: not (row is not None and policy.manual_intent(row)))
+    memory_owed = False
+    for row in rows:
+        if row is None or not python_owns_finalization(row):
+            continue
+        pass_budget.checkpoint()
+        user_ended = policy.manual_intent(row)
+        row_lane = lane if lane == handoff.USER and user_ended else handoff.BACKGROUND
+        outcome = await handoff.hand_off(
+            uid,
+            row_lane,
+            handoff.SUMMARY,
+            enqueue=partial(triggers.enqueue_summary, uid, row, **({'user_ended': True} if user_ended else {})),
+            run=partial(summarise, uid, row['id'], **({'lane': row_lane} if row_lane != handoff.BACKGROUND else {})),
+        )
+        if outcome == 'busy':
+            await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
+        memory_owed = memory_owed or outcome == 'memory_owed'
+    await _after_summaries(uid, lane, memory_owed=memory_owed)
+
+
+async def _after_summaries(uid, lane=handoff.BACKGROUND, *, memory_owed=False):
+    """What settled summaries leave owed for the owner: the created delivery and memory extraction."""
     # Settled notes arm the conversation-created obligation; deliver after every summary lease is released.
     # Imported here: the webhook fanout's LLM/app graph must not join process_conversation's import graph,
     # which loads this module at import time (listen, pusher and sync all import it).
-    from utils.conversations.v3 import created
+    from utils.conversations.v3 import created, memory
 
     await created.deliver(uid)
+    if memory_owed:
+        # A summary pass of this task left memory extraction out and armed it on the row
+        # (v3_memory_pending). Only then is the owner's marker query paid: a pass that wrote no summary
+        # here, or wrote one with its memories as before the split, reads nothing more than it did.
+        await memory.deliver(uid, **({'lane': lane} if lane != handoff.BACKGROUND else {}))
+
+
+async def run_summary_task(uid, cid):
+    """A task on the summary queue: one conversation's summary, then what it leaves owed."""
+    # The hand-offs below are decided on this event loop: learn the account's switch first.
+    await reliability_experiments.warm(uid)
+    outcome = await summarise(uid, cid)
+    if outcome not in ('busy', 'deferred'):
+        await _after_summaries(uid, memory_owed=outcome == 'memory_owed')
+    # busy and deferred leave the summary owed: the route answers them as a retry, so the queue delivers
+    # the task again instead of its finished name holding the work back.
+    return 'done' if outcome == 'memory_owed' else outcome
+
+
+def _load_processing_row(uid, cid):
+    snapshot = store.user_conversations(store.get_firestore_client(), uid).document(cid).get()
+    return store.decode_row(uid, snapshot) if snapshot.exists else None
 
 
 PROCESSING_SCAN_MAX_PAGES = 4
@@ -1224,7 +2137,11 @@ def pending_processing(uid):
     return due
 
 
-def _process(uid, row, token):
+# _process outcome: the pass could not begin now and the row still owes its summary.
+NOT_BEGUN = 'not_begun'
+
+
+def _process(uid, row, token, lane=handoff.BACKGROUND):
     from utils.conversations import lifecycle
     from utils.conversations.process_conversation import process_conversation
 
@@ -1243,14 +2160,23 @@ def _process(uid, row, token):
             retryable=bool(row.get('transcript_segments')),
         )
         return
-    if not writers.begin_processing(uid, row, token):
-        return
+    backfill_prior = {} if row.get('backfilled') else None
+    began = writers.begin_processing(uid, row, token, backfill_prior=backfill_prior)
+    if began is not True:
+        # TERMINAL settled the row as failed. False is "not now" (not due yet, or its source is being
+        # repaired): the row still owes its summary, which a task of the summary stage must not swallow.
+        return None if began is writers.TERMINAL else NOT_BEGUN
     texts = [s.get('text') or '' for s in row.get('transcript_segments') or []]
     words = sum(map(text_word_count, texts))
     below_minimum = words < MIN_TASK_WORDS
     passive = row.get('kind') in {'media', 'background'}
     manual = policy.manual_intent(row)
     notes = False
+    tail_words = None
+    # Memory extraction is its own stage for an account whose stages are split (handoff.py): this pass
+    # then leaves it out and the settle below records that the conversation owes it.
+    defer_memory = handoff.step(uid, lane, handoff.MEMORY) == handoff.ENQUEUE
+    memory_owed = []
     if passive or (not manual and below_minimum):
         lifecycle.complete(uid, row['id'])
     else:
@@ -1271,17 +2197,56 @@ def _process(uid, row, token):
                 except Exception as error:
                     logger.warning('event=v3_summary_shown_early outcome=error exception_type=%s', type(error).__name__)
 
-        with fence.writer(uid, row['id'], token), models.notes_mode(uid):
-            result = process_conversation(
-                uid,
-                row.get('language') or 'en',
-                Conversation(**row),
-                persistence_observer=summary_persisted,
-                # Backfilled rows take the live trigger so relevance, speaker and meeting context and the
-                # short-clip floor match live notes; process_conversation withholds their derived effects.
-                trigger=ProcessingTrigger.CAPTURE_END,
-            )
-            decline = fence.persistence_declined()
+        # Experiment live_words_cascade: the live words the phone showed before the End that closed this
+        # conversation, less what stored text covers, follow the transcript in the notes prompt. Off, or
+        # for a conversation no End closed, the text is empty and the prompt is the baseline.
+        tail_text, tail_words, tail_since = live_tail.for_conversation(uid, row)
+        if tail_words is not None:
+            # The count is stamped before the notes are written, not when the pass settles: the batch
+            # text for the same speech usually lands within seconds, while this pass is still running,
+            # and the grouping pass must already find the count to know that speech is not new to the
+            # notes. A pass that fails is run again and stamps again from what is uncovered then.
+            try:
+                writers.note_summary_tail(uid, row['id'], token, tail_words, tail_since)
+            except Exception as error:
+                logger.warning('event=v3_live_tail outcome=stamp_error exception_type=%s', type(error).__name__)
+        summary_lease = None
+        if not (manual or row.get('backfilled') or row.get('v3_unlocked') or policy.live_summary_target(row)):
+            summary_lease = (row['id'], token, row.get('finished_at'))
+        try:
+            with (
+                fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
+                models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
+                live_tail.summarising(tail_text),
+            ):
+                result = process_conversation(
+                    uid,
+                    row.get('language') or 'en',
+                    Conversation(**row),
+                    persistence_observer=summary_persisted,
+                    # Backfilled rows take the live trigger so relevance, speaker and meeting context and the
+                    # short-clip floor match live notes; process_conversation withholds their derived effects.
+                    trigger=ProcessingTrigger.CAPTURE_END,
+                    **(
+                        {
+                            'defer_memory_extraction': True,
+                            'memory_deferred_observer': lambda: memory_owed.append(True),
+                        }
+                        if defer_memory
+                        else {}
+                    ),
+                )
+                decline = fence.persistence_declined()
+        except (
+            pass_budget.PassBudgetSpent,
+            models.BackfillNotesDeletionBlocked,
+            models.BackfillNotesAdmissionTimeout,
+        ) as error:
+            if backfill_prior is not None:
+                writers.park_backfill_processing(uid, row['id'], token, backfill_prior)
+            elif isinstance(error, pass_budget.PassBudgetSpent):
+                writers.refund_processing_attempt(uid, row, token)
+            raise
         if decline is not None:
             writers.settle_processing(
                 uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True, decline=decline
@@ -1294,8 +2259,11 @@ def _process(uid, row, token):
             return
         if not persisted or not persisted[-1] or getattr(result.status, 'value', result.status) != 'completed':
             raise RuntimeError('v3_processing_not_completed')
-        metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
-    metrics.SUMMARY_LATENCY.observe(max(0, (datetime.now(timezone.utc) - row['finished_at']).total_seconds()))
+        metrics.safe_metric(
+            lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
+        )
+    metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
+    memory_args: dict[str, Any] = {'memory_hash': writers.processing_hash(row)} if memory_owed else {}
     word_floor_outcomes = None
     if not (passive or manual or row.get('backfilled') or row.get('v3_rewrites')) and any(
         map(has_unspaced_script, texts)
@@ -1311,16 +2279,40 @@ def _process(uid, row, token):
         notes=notes,
         content_hash=writers.processing_hash(row),
         word_floor_outcomes=word_floor_outcomes,
+        # Experiment live_words_cascade: how many tail words this summary used, for the rewrite rule.
+        tail_words=tail_words if notes and tail_words is not None else None,
+        **memory_args,
     )
     # Experiment fast_end_feedback: a client waiting on this row (GET .../summary/wait) is woken again at
     # the end of the pass, for the passes that had no early summary write. Off, nothing is published.
     summary_wake.publish(uid, row['id'])
+    # True tells the caller that this pass armed the memory marker (None, as before, in every other case).
+    return True if memory_owed else None
+
+
+def _sweep_summary_task(uid, cid, row):
+    """The sweep's hand-off for one owed summary: True when the summary stage has (or just got) its task.
+
+    For an owner whose stages are split, waking the builder for an owed summary would only spend a pass
+    on handing it off again; during a summary backlog that is one idle builder pass per waiting
+    conversation per sweep. False (always, for every other owner, and when the task cannot be created)
+    leaves the sweep to wake the builder as before.
+    """
+    if handoff.step(uid, handoff.BACKGROUND, handoff.SUMMARY) != handoff.ENQUEUE:
+        return False
+    try:
+        triggers.enqueue_summary(uid, {**row, 'id': cid}, **({'user_ended': True} if policy.manual_intent(row) else {}))
+    except Exception as error:
+        handoff.fell_back(handoff.SUMMARY, error)
+        return False
+    return True
 
 
 async def sweep():
     client = await run_blocking(db_executor, store.get_firestore_client)
     now = datetime.now(timezone.utc)
     users = set()
+    stale: dict[str, set[str]] = {}
     cursor = None
     while True:
         query = (
@@ -1339,12 +2331,32 @@ async def sweep():
             since = row['v3_pending_since']
             parts = doc.reference.path.split('/')
             if len(parts) == 4 and parts[0] == 'users':
-                users.add(parts[1])
+                stale.setdefault(parts[1], set()).add(parts[3])
                 metrics.PENDING_AGE.observe((now - since).total_seconds())
         if len(rows) < 1000:
             break
         cursor = rows[-1]
-    for uid in users:
+    for uid, ids in stale.items():
+        # Recordings set aside for size stay pending until repaired; they alone must not wake the owner
+        # every sweep (SCA-2918). One lease read per stale owner, against the full stale-pending scan above.
+        if size_quarantine_filters():
+            try:
+                held = await run_blocking(db_executor, store.size_quarantined, uid)
+            except Exception as error:
+                # One unreadable lease must not stop the sweep: treat the owner as not quarantined and wake it.
+                logger.warning('event=v3_size_quarantine_read outcome=error exception_type=%s', type(error).__name__)
+                record_fallback(
+                    component='conversations_v3',
+                    from_mode='size_quarantine_filter',
+                    to_mode='unfiltered_wake',
+                    reason='unavailable',
+                    outcome='recovered',
+                    log=logger,
+                )
+                held = frozenset()
+            if ids <= held:
+                continue
+        users.add(uid)
         await run_blocking(db_executor, enqueue, uid)
     cursor = None
     while True:
@@ -1362,7 +2374,14 @@ async def sweep():
             if not python_owns_finalization(row) or not policy.processing_due(row, now):
                 continue
             parts = doc.reference.path.split('/')
-            if len(parts) == 4 and parts[0] == 'users' and parts[1] not in users:
+            if len(parts) != 4 or parts[0] != 'users':
+                continue
+            if await run_blocking(db_executor, _sweep_summary_task, parts[1], parts[3], row):
+                # The owner's stages are split: the owed summary has its own task (this re-creates a
+                # lost one; a waiting one refuses the duplicate), so no builder pass is spent on it.
+                users.add(parts[1])
+                continue
+            if parts[1] not in users:
                 users.add(parts[1])
                 try:
                     await run_blocking(db_executor, enqueue, parts[1])
@@ -1414,6 +2433,14 @@ async def sweep():
         if len(purges) < 1000:
             break
         cursor = purges[-1]
+    if multipart_transcript_reclamation_enabled():
+        try:
+            await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
+        except Exception as error:
+            logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
+    from utils.conversations.v3 import memory
+
+    await memory.redrive_pending(client, now)
     return len(users)
 
 
@@ -1426,9 +2453,10 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
     """Notes for backfilled rows, through the same _process as live, a few at a time until deadline.
 
     Returns counts; ``remaining`` > 0 asks the caller for a continuation task. ``keep_going`` is
-    checked before each chunk so an undo stops new notes work.
+    checked before each chunk so an undo stops new notes work, and so is the account-deletion marker:
+    once deletion starts no transcript goes to the notes model (``account_deletion`` is set).
     """
-    counts: dict[str, Any] = {'processed': 0, 'failed': 0, 'retry': 0, 'busy': 0, 'remaining': 0}
+    counts: dict[str, Any] = {'processed': 0, 'failed': 0, 'retry': 0, 'busy': 0, 'remaining': 0, 'account_deletion': 0}
     pages_left = BACKFILL_SCAN_MAX_PAGES
 
     async def scan(cursor):
@@ -1456,29 +2484,41 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
         if token is None:
             counts['busy'] += 1
             return
-        failed = False
         try:
-            await _process_leased(uid, row, token)
-        except Exception as error:
-            failed = True
-            logger.warning('event=v3_backfill_notes outcome=error exception_type=%s', type(error).__name__)
-        finally:
+            if await run_blocking(db_executor, store.account_deletion_blocks_user_work, uid, fresh=True):
+                counts['account_deletion'] = 1
+                return
+            failed = False
             try:
-                outcome = await run_blocking(
-                    db_executor,
-                    writers.settle_backfill_processing,
-                    uid,
-                    row['id'],
-                    failed=failed,
-                    max_attempts=BACKFILL_NOTES_ATTEMPTS,
-                )
-            finally:
-                await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
+                await _process_leased(uid, row, token)
+            except models.BackfillNotesDeletionBlocked:
+                counts['account_deletion'] = 1
+                return
+            except Exception as error:
+                failed = True
+                logger.warning('event=v3_backfill_notes outcome=error exception_type=%s', type(error).__name__)
+            outcome = await run_blocking(
+                db_executor,
+                writers.settle_backfill_processing,
+                uid,
+                row['id'],
+                failed=failed,
+                max_attempts=BACKFILL_NOTES_ATTEMPTS,
+            )
+        finally:
+            await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
         counts[{'settled': 'processed', 'absent': 'processed', 'failed': 'failed', 'retry': 'retry'}[outcome]] += 1
 
     for start in range(0, len(rows), concurrency):
-        if time.monotonic() >= deadline or (keep_going is not None and not await keep_going()):
+        if (
+            counts['account_deletion']
+            or time.monotonic() >= deadline
+            or (keep_going is not None and not await keep_going())
+        ):
             break
+        if await run_blocking(db_executor, store.account_deletion_blocks_user_work, uid, fresh=True):
+            counts['account_deletion'] = 1
+            break  # still count what remains owed below
         await asyncio.gather(*(one(row) for row in rows[start : start + concurrency]))
     if rows:
         pending, tail_cursor, tail_foreign, paused = await scan(cursor)
@@ -1603,12 +2643,81 @@ async def measure_legacy_users():
     return {'active_legacy_users': count, 'measured_at': datetime.now(timezone.utc).isoformat()}
 
 
-def has_pending(uid: str, deferred: Collection[str] = ()) -> bool:
+def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None = None) -> bool:
+    if settle_older_enabled(uid):
+        return _has_owed_work(uid, deferred, now or datetime.now(timezone.utc))
     # One beyond the deferred sources is enough to find any newly owed work.
     pending = (
         store.user_conversations(store.get_firestore_client(), uid)
         .where(filter=FieldFilter('v3_pending', '==', True))
+        .select(['v3_pending'])  # Only ids are needed: up to 65 for an owner holding a full quarantine.
         .limit(len(deferred) + 1)
         .stream()
     )
     return any(doc.id not in deferred for doc in pending)
+
+
+PENDING_ORDER_SECONDS = 3.0
+
+
+def _has_owed_work(uid: str, deferred: Collection[str], now: datetime) -> bool:
+    """``has_pending`` for an owner whose older stretches settle on landing (#26771).
+
+    A source held until a settlement deadline still ahead is not owed yet (its settlement wake plans it), so held
+    sources on other pages cannot keep the pass chain going. Owed work is answered the moment it is read: a later
+    failure of the same read cannot lose it."""
+    coll = store.user_conversations(store.get_firestore_client(), uid)
+    held_seen = False
+    for doc in (
+        coll.where(filter=FieldFilter('v3_pending', '==', True))
+        .select(['v3_pending', 'v3_pending_since', policy.SETTLE_UNTIL_FIELD])  # up to 65 for a full quarantine
+        .limit(len(deferred) + 1)
+        .stream()
+    ):
+        if doc.id in deferred:
+            continue
+        if not _settling(doc.to_dict() or {}, now):
+            return True
+        held_seen = True
+    if not held_seen:
+        return False
+    # Only sources held until a future settlement deadline showed up: look for owed work ahead of them in pending
+    # order. This read only narrows main's answer, so without it (a failure, its short timeout) main's answer stands.
+    held = []
+    try:
+        for doc in (
+            coll.where(filter=FieldFilter('v3_pending', '==', True))
+            .order_by('v3_pending_since')
+            .select(['v3_pending_since', policy.SETTLE_UNTIL_FIELD])
+            .limit(len(deferred) + 1)
+            .stream(retry=FIRESTORE_NO_RETRY, timeout=PENDING_ORDER_SECONDS)
+        ):
+            row = doc.to_dict() or {}
+            if doc.id in deferred:
+                continue
+            if not _settling(row, now):
+                return True
+            if (due := outline.instant(row.get(policy.SETTLE_UNTIL_FIELD))) is not None:
+                held.append(due)
+    except Exception as error:
+        logger.warning('event=v3_pending_order outcome=unread exception_type=%s', type(error).__name__)
+        return True
+    # The earliest held source off this pass's page keeps its wake, even when the pass that held it could not create
+    # it: its settlement task is (re)created here, idempotent by name, and until that succeeds the chain goes on.
+    if held:
+        try:
+            enqueue(uid, at=min(held), settlement=True)
+        except Exception as error:
+            logger.warning('event=v3_settle_wake outcome=enqueue_failed exception_type=%s', type(error).__name__)
+            record_fallback(
+                component='other', from_mode='dispatch', to_mode='none', reason='enqueue_failed', outcome='degraded'
+            )
+            return True
+    return False
+
+
+def _settling(row, now):
+    """Held by an older stretch until a settlement deadline still ahead (``v3_settle_until``, its pending stamp). A
+    stamp that is not a valid instant is no hold: the source counts as owed work, as on main."""
+    until, since = outline.instant(row.get(policy.SETTLE_UNTIL_FIELD)), outline.instant(row.get('v3_pending_since'))
+    return until is not None and until > now and since is not None and since > now

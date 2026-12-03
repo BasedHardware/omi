@@ -16,7 +16,7 @@ from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
 from utils.observability.sync_phases import sync_attempt, set_sync_metrics_lane
-from utils.observability.sync_upload import observe_hold_age
+from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
 import asyncio
 import json
 import logging
@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
-from config.request_clock import bounded_hold_state, started_at
+from config.request_clock import context_fields, parse_upload_age_ms, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -45,6 +45,7 @@ from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
+from utils.sync import designed_refusal
 from database.batch_privacy_attempt import with_batch_privacy_attempt
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.batch_pipeline.intake import (
@@ -71,6 +72,7 @@ from models.sync_job_status import (
 )
 from routers.enrichment import enrichment_response
 from database import conversations as conversations_db
+from utils.conversations import end_checkpoint
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
@@ -81,7 +83,7 @@ from database import fair_use as fair_use_db
 from database import sync_dead_letters, sync_backfill_sequencer
 from database import users as users_db
 from database.memories import historical_scan_memo_scope
-from database.firestore_transaction_retry import transaction_retry_deadline_scope
+from database.firestore_transaction_retry import is_transaction_retry_failure, transaction_retry_deadline_scope
 from database.person_aliases import people_scan_attempt
 from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_read_origin import read_origin
@@ -95,6 +97,7 @@ from database.sync_jobs import (
     delete_sync_job_run_lock_epoch,
     fenced_mark_job_queued_for_retry,
     get_sync_ledger_fence_mode,
+    sync_ledger_fence_standby_configured,
     get_sync_job,
     is_sync_job_stale,
     mark_job_completed,
@@ -120,6 +123,7 @@ from routers.listen.contracts import persisted_started_seconds
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import sync_content_in_progress_response, sync_finalization_retrying
+from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
 from utils.account_cutover.access import should_skip_background_account_mutation
@@ -171,6 +175,9 @@ from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ReasonFamily, SyncDispatchFailureReason, reason_label
 from utils.multipart import MultipartMaxPartSizeRoute, SYNC_AUDIO_MAX_PART_SIZE, max_part_size
 from utils.metrics import (
+    OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL,
+    OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL,
+    OMI_SYNC_COVERAGE_PRECHECK_DEFERRALS_TOTAL,
     OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL,
     OMI_SYNC_DISPATCH_FAILURES_TOTAL,
     OMI_SYNC_JOB_POLL_REQUESTS_TOTAL,
@@ -180,8 +187,7 @@ from utils.metrics import (
     OMI_SYNC_QUEUE_WAIT_SECONDS,
     OMI_SYNC_RECORDING_AGE_SECONDS,
 )
-from utils.sync.poll_limit import SYNC_POLL_WINDOW_SECONDS, admit_sync_job_poll, sync_job_poll_response
-from utils.sync.poll_metrics import record_sync_job_poll_request
+from utils.sync.poll_limit import SYNC_POLL_WINDOW_SECONDS, admit_sync_job_poll, with_custody_hold_poll_hint
 from utils.sync.retired_handle_ack import acknowledge_retired_handle
 from config.repeat_work import playback_on_demand
 from contextlib import nullcontext
@@ -210,6 +216,7 @@ from utils.sync.input_limits import (
 )
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
+from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.sync.files import (
     decode_files_to_wav,
     detect_source_from_filenames,
@@ -275,12 +282,40 @@ from utils.sync.backfill import (
     reserve_backfill_speech,
     retry_after_next_utc_day,
 )
-from utils.batch_pipeline.live_upload import RecordUploadRoute, memoized_record_wait, registered_record_response
-from utils.sync.content_id import compute_sync_content_id
+from config.batch_pipeline_coverage_wait import (
+    coverage_precheck_enabled,
+    coverage_recovery_enabled,
+    coverage_wait_memo_enabled,
+    coverage_wait_retry_after_seconds,
+)
+from database.record_custody_append import resolve_target
+from database.sync_record_wait_cache import (
+    cached_coverage_wait,
+    coverage_wait_remaining_seconds,
+    first_recovery_wait,
+    remember_recovery_waits,
+)
+from utils.batch_pipeline.live_upload import (
+    RecordUploadRoute,
+    has_conversation_wait_hint,
+    memoized_record_wait,
+    registered_record_response,
+)
+from utils.sync.content_id import compute_sync_content_id, compute_sync_content_ids, sync_content_id_from_claims
 from utils.sync.failure_reason import stamped_failure_kwargs
 from utils.sync.capture_manifest import (
+    COVERAGE_TICKET_SECONDS,
+    RECOVERY_HEADER,
+    is_coverage_recovery_handle,
+    issue_coverage_recovery_handle,
+    coverage_names_supported,
+    issue_coverage_ticket,
+    verify_coverage_ticket,
     claim_conversation_manifest,
     issue_capture_manifest,
+    issue_retry_handle,
+    valid_retry_handle,
+    validate_file_claims,
     manifest_claims_match_paths,
     verify_capture_manifest,
 )
@@ -364,6 +399,7 @@ async def create_sync_capture_manifest(
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
     x_device_id_hash: Optional[str] = Header(None, alias='X-Device-Id-Hash'),
     x_app_version: Optional[str] = Header(None, alias='X-App-Version'),
+    retry_handle: Optional[str] = Header(None, alias='X-Omi-Wal-Retry', include_in_schema=False),
 ):
     device = resolve_client_device(
         x_app_platform=x_app_platform,
@@ -408,7 +444,88 @@ async def create_sync_capture_manifest(
         app_build=sanitize_app_build(x_app_version),
         uid=uid,
     )
+    # This service may differ from backend-sync. Invite a probe only while a
+    # memo exists. All manifest effects above still happen on their normal route.
+    if valid_retry_handle(retry_handle, uid, device.client_device_id, payload.conversation_id, claims):
+        try:
+            if await has_conversation_wait_hint(uid, payload.conversation_id):
+                return JSONResponse(content={'manifest': manifest}, headers={'X-Omi-Wal-Retry': 'check'})
+        except Exception:
+            pass
     return SyncCaptureManifestResponse(manifest=manifest)
+
+
+@router.put(
+    '/v2/sync-local-files',
+    status_code=204,
+    response_class=Response,
+    responses={503: {'description': 'Only a typed record_capture_pending response defers the multipart upload'}},
+)
+async def check_sync_retry(
+    payload: SyncCaptureManifestRequest,
+    recording_session_id: Optional[str] = Query(None, include_in_schema=False),
+    uid: str = Depends(auth.get_current_user_uid),
+    x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
+    x_device_id_hash: Optional[str] = Header(None, alias='X-Device-Id-Hash'),
+    retry_handle: Optional[str] = Header(None, alias='X-Omi-Wal-Retry'),
+    coverage_ticket: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
+    recovery_request: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
+):
+    """Check a live wait after manifest admission. A 204 directs the client to upload."""
+    device = resolve_client_device(x_app_platform=x_app_platform, x_device_id_hash=x_device_id_hash)
+    claims = [item.model_dump() for item in payload.files]
+    if recovery_request == 'prepare':
+        if device.client_device_id and len(claims) == 1 and coverage_recovery_enabled(uid):
+            try:
+                claim = validate_file_claims(claims)[0]
+                name = claim['name']
+                capture_at = get_timestamp_from_path(name)
+                session = recording_session_id.strip() if isinstance(recording_session_id, str) else None
+                explicit_target = None if payload.conversation_id == '-' else payload.conversation_id
+                target = await run_blocking(db_executor, resolve_target, uid, explicit_target, session)
+                if not target or target == '-':
+                    return Response(status_code=204)
+                content_id = sync_content_id_from_claims(uid, [(name, claim['sha256'])])
+                first_wait = await run_blocking(
+                    db_executor, first_recovery_wait, device.client_device_id, target, content_id
+                )
+                now = time.time()
+                if first_wait is not None and 0 < first_wait <= now:
+                    due = min(first_wait + 86400, capture_at + 28 * 86400)
+                    if not is_early_capture_time(capture_at) and now >= due:
+                        grant = issue_coverage_recovery_handle(uid, device.client_device_id, target, claim)
+                        return Response(status_code=204, headers={RECOVERY_HEADER: grant})
+            except (ValueError, RuntimeError):
+                pass
+        return Response(status_code=204)
+    if isinstance(coverage_ticket, str):
+        if coverage_precheck_enabled(uid) and coverage_wait_memo_enabled():
+            proof = verify_coverage_ticket(
+                coverage_ticket, uid, device.client_device_id, payload.conversation_id, claims
+            )
+            if proof is not None:
+                key, size, expires = proof
+                if await run_blocking(db_executor, cached_coverage_wait, key):
+                    retry = min(int(expires - time.time()), coverage_wait_retry_after_seconds())
+                    if retry > 0:
+                        OMI_SYNC_COVERAGE_PRECHECK_DEFERRALS_TOTAL.inc()
+                        OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL.inc(size)
+                        return JSONResponse(
+                            status_code=503,
+                            headers={'X-Omi-Wal-Coverage': 'wait'},
+                            content={'code': 'record_capture_pending', 'retry_after_seconds': retry},
+                        )
+        return Response(status_code=204)
+    if valid_retry_handle(retry_handle, uid, device.client_device_id, payload.conversation_id, claims):
+        try:
+            wait = await memoized_record_wait(uid, payload.conversation_id)
+        except Exception:
+            wait = None
+        if wait is not None and valid_retry_handle(
+            retry_handle, uid, device.client_device_id, payload.conversation_id, claims
+        ):
+            return wait
+    return Response(status_code=204)
 
 
 def _store_capture_end(uid: str, recording_session_id: str, marker: dict) -> str:
@@ -715,8 +832,10 @@ def _backfill_day_cap_defers(uid: str, lane: SyncLane, repair_identity: Optional
     responses=SYNC_LOCAL_FILES_V2_RESPONSES,
 )
 @max_part_size(SYNC_AUDIO_MAX_PART_SIZE)
+@designed_refusal.records_designed_refusals
 @custody_lease.custody_upload
 @future_capture_request.observe_upload
+@designed_refusal.designed_refusal_outcome
 async def sync_local_files_v2(
     files: List[UploadFile] = File(...),
     uid: str = Depends(auth.get_current_user_uid),
@@ -744,10 +863,21 @@ async def sync_local_files_v2(
     x_omi_firmware_version: Optional[str] = Header(None, alias='X-Omi-Firmware-Version'),
     x_omi_device_model: Optional[str] = Header(None, alias='X-Omi-Device-Model'),
     x_omi_conversation_geolocation: Optional[str] = Header(None, alias='X-Omi-Conversation-Geolocation'),
+    x_omi_wal_retry: Optional[str] = Header(None, alias='X-Omi-Wal-Retry', include_in_schema=False),
+    x_omi_wal_coverage: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
+    x_omi_wal_coverage_recovery: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
     x_omi_upload_trace: Optional[str] = Header(None, alias='X-Omi-Upload-Trace', include_in_schema=False),
     x_omi_upload_hold: Optional[str] = Header(None, alias='X-Omi-Upload-Hold', include_in_schema=False),
     x_omi_upload_recovered: Optional[str] = Header(None, alias='X-Omi-Upload-Recovered', include_in_schema=False),
+    x_omi_upload_journal_recovery: Optional[str] = Header(
+        None, alias='X-Omi-Upload-Journal-Recovery', include_in_schema=False
+    ),
     x_omi_upload_hold_age_ms: Optional[str] = Header(None, alias='X-Omi-Upload-Hold-Age-Ms', include_in_schema=False),
+    end_id: Optional[str] = Query(None),
+    x_app_build: Optional[str] = Header(None, alias='X-App-Build', include_in_schema=False),
+    x_omi_upload_wal_seal_age_ms: Optional[List[str]] = Header(
+        None, alias='X-Omi-Upload-Wal-Seal-Age-Ms', include_in_schema=False
+    ),
 ):
     """
     Async version of sync-local-files. Saves raw files and returns 202
@@ -756,6 +886,8 @@ async def sync_local_files_v2(
     """
     # Empty/torn-header clips contain no audio frames. Acknowledge them before
     # clock/age admission; a bogus date on zero audio has nothing to recover.
+    # Bind the request's trace before any handler or custody-wait mark can fire.
+    designed_refusal.bind_request(x_cloud_trace_context)
     upload_filenames = [f.filename or '' for f in files]
     supplied_conversation_id = conversation_id  # Authenticate original custody proof before ignoring a stale target.
     repair_identity = repair_job_id if isinstance(repair_job_id, str) else None
@@ -765,7 +897,13 @@ async def sync_local_files_v2(
         upload_arrived_at = capture_received_at  # Direct/internal adapter without HTTP middleware.
     # Measurement only: how long the oldest file waited on the phone, and why.
     capture_end.observe_trace(
-        x_omi_upload_trace if isinstance(x_omi_upload_trace, str) else None, received_at=capture_received_at
+        x_omi_upload_trace if isinstance(x_omi_upload_trace, str) else None,
+        received_at=capture_received_at,
+        client_headers={
+            'x-app-platform': x_app_platform if isinstance(x_app_platform, str) else None,
+            'x-app-version': x_app_version if isinstance(x_app_version, str) else None,
+            'x-app-build': x_app_build if isinstance(x_app_build, str) else None,
+        },
     )
     try:
         files = await run_blocking(sync_executor, prepare_sync_uploads, files, uid)
@@ -779,6 +917,11 @@ async def sync_local_files_v2(
                 },
             )
         return JSONResponse(status_code=200, content={'new_memories': [], 'updated_memories': []})
+    compare_recovery_label(
+        x_omi_upload_journal_recovery if isinstance(x_omi_upload_journal_recovery, str) else None,
+        x_omi_upload_recovered,
+        x_omi_upload_hold,
+    )
     clamp_enabled = future_capture_clamp_enabled()
     if clamp_enabled:
         future_capture_request.classify_upload((file.filename or '' for file in files), capture_received_at)
@@ -820,6 +963,9 @@ async def sync_local_files_v2(
     ledger_fence_mode = await run_blocking(db_executor, get_sync_ledger_fence_mode)
     if ledger_fence_mode is SyncLedgerFenceMode.STANDBY:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        # An invalid setting also fails closed to STANDBY; only a configured cutover is designed.
+        if await run_blocking(db_executor, sync_ledger_fence_standby_configured):
+            designed_refusal.mark_designed_refusal('sync_ledger_fence_cutover', x_cloud_trace_context)
         # The one-time hard-revision-retirement cutover intentionally blocks
         # before app-managed raw-file persistence or a content claim. Clients
         # retain their WAL/audio and retry after the services become active.
@@ -898,6 +1044,25 @@ async def sync_local_files_v2(
             else:
                 fresh_refused = True
 
+    checkpoint_id = (
+        end_checkpoint.identifier(end_id)
+        if not recovery_hint and not fresh_refused and lane_decision.lane is SyncLane.FRESH
+        else None
+    )
+    if checkpoint_id:
+        candidate = conversation_id if isinstance(conversation_id, str) else None
+        try:
+            owner = await end_checkpoint.bind_batch_owner(uid, checkpoint_id, candidate)
+        except Exception as error:
+            logger.warning(
+                'event=end_checkpoint_owner_bind outcome=unavailable exception_type=%s', type(error).__name__
+            )
+            checkpoint_id = None
+        else:
+            if candidate and owner != candidate:
+                return JSONResponse(status_code=409, content={'code': 'end_checkpoint_owner_mismatch'})
+            conversation_id = owner
+
     try:
         OMI_SYNC_LANE_ADMISSIONS_TOTAL.labels(
             lane=lane_decision.lane.value, trust=lane_decision.trust.value, reason=lane_decision.reason
@@ -923,6 +1088,7 @@ async def sync_local_files_v2(
     )
     if lane_decision.lane == SyncLane.BACKFILL and os.getenv('SYNC_BACKFILL_ENABLED', 'true').lower() != 'true':
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        designed_refusal.mark_designed_refusal('backfill_disabled', x_cloud_trace_context)
         return JSONResponse(
             status_code=503,
             headers={'Retry-After': '3600', 'X-Omi-Rate-Limit-Reason': 'backfill_capacity'},
@@ -989,7 +1155,7 @@ async def sync_local_files_v2(
             critical_executor, _backfill_day_cap_defers, uid, lane_decision.lane, repair_identity, allowance
         ):
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-            logger.info('sync_upload_refused uid=%s status=503 reason=backfill_day_cap', uid)
+            designed_refusal.mark_designed_refusal('backfill_day_cap', x_cloud_trace_context)
             return JSONResponse(
                 status_code=503,
                 headers={
@@ -1069,6 +1235,7 @@ async def sync_local_files_v2(
                 raise
             if os.getenv('SYNC_BACKFILL_ENABLED', 'true').lower() != 'true':
                 future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+                designed_refusal.mark_designed_refusal('retained_recovery_disabled', x_cloud_trace_context)
                 raise HTTPException(503, detail='Historical recovery is paused; retain local audio')
             lane_decision = replace(
                 lane_decision,
@@ -1103,6 +1270,7 @@ async def sync_local_files_v2(
             # authenticated against the submitted ID, but never use it as a
             # temporal target for this isolated recovery source.
             conversation_id = None
+            checkpoint_id = None
             record_snapshot = {}
         capture_clock_policy = (
             RECEIPT_CLOCK_POLICY if retained_capture else ESTIMATED_POLICY if estimated_capture else None
@@ -1119,6 +1287,7 @@ async def sync_local_files_v2(
                 and not client_device_context.client_device_id
             ):
                 future_capture_request.mark(FutureCaptureOutcome.IDENTITY_REQUIRED)
+                designed_refusal.mark_designed_refusal('capture_clock_identity_required', x_cloud_trace_context)
                 return JSONResponse(
                     status_code=503,
                     headers={'Retry-After': '30'},
@@ -1175,7 +1344,30 @@ async def sync_local_files_v2(
                 },
             )
 
-        content_id = await run_blocking(sync_executor, compute_sync_content_id, uid, paths)
+        recovery_device = client_device_context.client_device_id
+        recovery_eligible = (
+            repair_identity is None
+            and not (recovery_hint or future_capture or estimated_capture or retained_capture)
+            and recovery_device is not None
+            and coverage_recovery_enabled(uid)
+        )
+        recovery_file_ids = []
+        if (
+            recovery_eligible
+            and x_omi_wal_coverage == '1'
+            and filenames == upload_filenames
+            and coverage_names_supported(filenames)
+        ):
+            content_id, recovery_file_ids = await run_blocking(sync_executor, compute_sync_content_ids, uid, paths)
+        else:
+            content_id = await run_blocking(sync_executor, compute_sync_content_id, uid, paths)
+        coverage_recovery_handle = (
+            x_omi_wal_coverage_recovery
+            if recovery_eligible
+            and len(paths) == len(files) == 1
+            and is_coverage_recovery_handle(x_omi_wal_coverage_recovery)
+            else None
+        )
         if repair_identity is not None and not await run_blocking(
             db_executor, repair_upload_owner_matches, uid, content_id, repair_identity
         ):
@@ -1231,7 +1423,10 @@ async def sync_local_files_v2(
             # synchronous record route, even outside today's admission cohort.
             record_response = RecordUploadRoute.BATCH
         else:
-            record_response = await registered_record_response(
+            record_response = await observe_upload(
+                registered_record_response,
+                x_omi_capture_evidence,
+                filenames,
                 uid=uid,
                 conversation_id=conversation_id if isinstance(conversation_id, str) else None,
                 content_id=content_id,
@@ -1249,9 +1444,76 @@ async def sync_local_files_v2(
                 # A legacy_final_pass_v1 owner is re-homed once legacy is dark.
                 legacy_mode=legacy_mode,
                 evidence=intake_evidence,
+                **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
             )
         if isinstance(record_response, JSONResponse):
+            coverage = getattr(record_response, 'retry_coverage', None)
+            if getattr(record_response, 'coverage_wait', False):
+                compatible = x_omi_wal_coverage == '1'
+                OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL.labels(protocol='coverage_v1' if compatible else 'legacy').inc()
+                recovery_target = getattr(record_response, 'coverage_wait_conversation', None)
+                recovery_wait_observed = bool(recovery_file_ids and recovery_target and recovery_target != '-')
+                if recovery_device and recovery_wait_observed:
+                    await run_blocking(
+                        db_executor,
+                        remember_recovery_waits,
+                        recovery_device,
+                        recovery_target,
+                        recovery_file_ids,
+                        int(time.time()),
+                    )
+                if compatible and (coverage_precheck_enabled(uid) or recovery_wait_observed):
+                    record_response.headers['X-Omi-Wal-Coverage'] = 'pending'
+            if (
+                x_omi_wal_coverage == '1'
+                and coverage is not None
+                and client_device_context.client_device_id
+                and filenames == upload_filenames
+                and coverage_names_supported(filenames)
+                and coverage_precheck_enabled(uid)
+            ):
+                owner, memo_key, size = coverage
+                issued_at = int(time.time())
+                remaining = await run_blocking(db_executor, coverage_wait_remaining_seconds, memo_key)
+                if remaining > 1:
+                    record_response.headers['X-Omi-Wal-Coverage'] = issue_coverage_ticket(
+                        uid,
+                        client_device_context.client_device_id,
+                        supplied_conversation_id or '-',
+                        content_id,
+                        owner,
+                        memo_key,
+                        size,
+                        issued_at + min(remaining - 1, COVERAGE_TICKET_SECONDS),
+                    )
+            # Only this branch has both checked the signed manifest against
+            # staged bytes and identified the exact conversation memo writer.
+            # An early memo hit has not verified the bytes. A coverage wait can
+            # still require archive, lease, settlement and partial-wake work.
+            if (
+                x_omi_wal_retry == '1'
+                and conversation_id
+                and getattr(record_response, 'retry_conversation', None) == conversation_id
+                and has_server_capture_proof
+                and client_device_context.client_device_id
+                and manifest_claims
+                and filenames == upload_filenames
+                and len(set(filenames)) == len(filenames)
+                and not any(capture_clock_run_from_path(path) for path in paths)
+                and all(get_timestamp_from_path(path) <= capture_received_at for path in paths)
+            ):
+                record_response.headers['X-Omi-Wal-Retry'] = issue_retry_handle(
+                    uid, client_device_context.client_device_id, conversation_id, manifest_claims
+                )
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+            if checkpoint_id and record_response.status_code < 300:
+                await end_checkpoint.observe_existing_upload(
+                    uid,
+                    checkpoint_id,
+                    content_id,
+                    conversation_id,
+                    audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
+                )
             return record_response
 
         await archive_originals()
@@ -1270,6 +1532,11 @@ async def sync_local_files_v2(
             sequencer_registration_started = True
             batch_attempted = True
             upload_recovered = x_omi_upload_recovered == '1'
+            seal_age = (
+                parse_upload_age_ms(x_omi_upload_wal_seal_age_ms[0])
+                if isinstance(x_omi_upload_wal_seal_age_ms, list) and len(x_omi_upload_wal_seal_age_ms) == 1
+                else None
+            )
             batch_response = await accept_batch_upload(
                 uid=uid,
                 job_id=job_id,
@@ -1278,6 +1545,14 @@ async def sync_local_files_v2(
                 paths=paths,
                 lane=lane_decision.lane.value,
                 recording_age_seconds=lane_decision.maximum_age_seconds,
+                tail_capture_received_at=(
+                    capture_received_at
+                    if lane_decision.trust is CaptureTimeTrust.DEVICE_BOUND
+                    and lane_decision.lane is SyncLane.FRESH
+                    and not (early_capture_received_at or capture_clock_policy or upload_recovered)
+                    and not any(capture_clock_run_from_path(path) for path in paths)
+                    else None
+                ),
                 source=source.value,
                 should_lock=should_lock,
                 conversation_id=conversation_id if isinstance(conversation_id, str) else None,
@@ -1285,14 +1560,17 @@ async def sync_local_files_v2(
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
                 intake_context={
-                    'upload_arrived_at': upload_arrived_at,
-                    'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
-                    **(
-                        {'upload_hold_state': bounded_hold_state(x_omi_upload_hold)}
-                        if isinstance(x_omi_upload_hold, str)
-                        else {}
+                    **({'end_id': checkpoint_id} if checkpoint_id else {}),
+                    **context_fields(
+                        {
+                            'upload_arrived_at': upload_arrived_at,
+                            'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
+                            'upload_app_platform': x_app_platform,
+                            'upload_wal_seal_age_ms': seal_age,
+                            **({'upload_hold_state': x_omi_upload_hold} if isinstance(x_omi_upload_hold, str) else {}),
+                            'upload_recovered': upload_recovered,
+                        }
                     ),
-                    **({'upload_recovered': True} if upload_recovered else {}),
                     **({'capture_source_conversation_id': recovery_source_id} if recovery_source_id else {}),
                     **({'capture_clock_policy': capture_clock_policy} if capture_clock_policy is not None else {}),
                     **(
@@ -1331,6 +1609,7 @@ async def sync_local_files_v2(
                 record_router=registered_record_response,
                 policy=batch_policy,
                 evidence=intake_evidence,
+                sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',
             )
             if batch_response is not None:
                 # Count only a fresh admission this request (a re-ACK of prior
@@ -1338,7 +1617,21 @@ async def sync_local_files_v2(
                 # owner is a follow-on, not a batch landing).
                 if intake_evidence.batch_accepted and not intake_evidence.final_pass_owner_followed:
                     record_upload_outcome('batch')
-                    observe_hold_age(x_omi_upload_hold_age_ms, x_omi_upload_hold, upload_recovered)
+                    observe_hold_age(
+                        x_omi_upload_hold_age_ms,
+                        x_omi_upload_hold,
+                        upload_recovered,
+                        upload_trace=x_omi_upload_trace,
+                        received_at=capture_received_at,
+                    )
+                if checkpoint_id and batch_response.status_code < 300 and not intake_evidence.batch_accepted:
+                    await end_checkpoint.observe_existing_upload(
+                        uid,
+                        checkpoint_id,
+                        content_id,
+                        conversation_id,
+                        audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
+                    )
                 return batch_response
             sequencer_registration_started = False
 
@@ -1352,6 +1645,7 @@ async def sync_local_files_v2(
         if estimated_capture or retained_capture:
             # A repaired clock must retain its per-source isolation even when
             # the batch cohort/language/capacity path declines this upload.
+            designed_refusal.mark_designed_refusal('repaired_clock_batch_declined', x_cloud_trace_context)
             return JSONResponse(
                 status_code=503,
                 headers={'Retry-After': '30'},
@@ -1427,6 +1721,7 @@ async def sync_local_files_v2(
                 if cloud_task_eligible and lane_decision.lane == SyncLane.BACKFILL and uid_sequencer.enabled()
                 else 'cloud_tasks' if cloud_task_eligible else 'inline'
             ),
+            **({'end_id': checkpoint_id, 'end_through_s': audio_end_seconds} if checkpoint_id else {}),
             policy=batch_policy,
             ledger_fence_mode=(
                 SyncLedgerFenceMode.ACTIVE.value if ledger_fence_active else SyncLedgerFenceMode.LEGACY.value
@@ -1490,6 +1785,14 @@ async def sync_local_files_v2(
                 },
             )
         if claim.get('outcome') == 'busy':
+            if checkpoint_id:
+                await end_checkpoint.observe_existing_upload(
+                    uid,
+                    checkpoint_id,
+                    content_id,
+                    conversation_id,
+                    audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
+                )
             await run_blocking(db_executor, delete_sync_job, job_id)
             if backfill_slot_acquired:
                 await run_blocking(db_executor, release_backfill_slot, uid, job_id)
@@ -1595,6 +1898,7 @@ async def sync_local_files_v2(
                     await run_blocking(db_executor, release_backfill_slot, uid, job_id)
                     backfill_slot_acquired = False
                 if dispatch_hold:
+                    designed_refusal.mark_designed_refusal('dispatch_hold', x_cloud_trace_context)
                     return JSONResponse(
                         status_code=503,
                         headers={
@@ -1965,12 +2269,11 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
 def get_sync_job_status(
     job_id: str,
     uid: str = Depends(auth.get_current_user_uid),
-    surface_open: bool = False,
+    surface_open: bool = False,  # Retain the released query parameter.
     x_omi_custody_repair_protocol: Optional[str] = Header(None, alias='X-Omi-Custody-Repair-Protocol'),
 ):
     """Poll for the status of an async sync job."""
     OMI_SYNC_JOB_POLL_REQUESTS_TOTAL.inc()
-    record_sync_job_poll_request(uid)
     if not admit_sync_job_poll(uid):
         OMI_SYNC_JOB_POLL_THROTTLED_TOTAL.inc()
         raise HTTPException(
@@ -1978,10 +2281,10 @@ def get_sync_job_status(
             detail='Sync job polling too frequent; retry later',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    return _read_sync_job_status(job_id, uid, surface_open, x_omi_custody_repair_protocol)
+    return _read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol)
 
 
-def _read_sync_job_status(job_id: str, uid: str, surface_open: bool, x_omi_custody_repair_protocol: Optional[str]):
+def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str]):
     try:
         durable = (
             get_durable_job_status(job_id, uid, artifact_retry=True)
@@ -1990,8 +2293,12 @@ def _read_sync_job_status(job_id: str, uid: str, surface_open: bool, x_omi_custo
         )
     except BatchPrivacyBlocked:
         return privacy_blocked_response()
+    except Exception as error:
+        if not is_transaction_retry_failure(error):
+            raise
+        raise sync_finalization_retrying() from error
     if durable is not None:
-        return sync_job_poll_response(durable, uid, surface_open)
+        return with_custody_hold_poll_hint(durable)
     job = get_sync_job(job_id)
     if job and job['uid'] != uid:
         raise HTTPException(status_code=403, detail="Not authorized to view this sync job")
@@ -2011,11 +2318,11 @@ def _read_sync_job_status(job_id: str, uid: str, surface_open: bool, x_omi_custo
             reason='unavailable',
             outcome='recovered',
         )
-        return sync_job_poll_response(completed, uid, surface_open)
+        return with_custody_hold_poll_hint(completed)
     if not job:
         retired = acknowledge_retired_handle(job_id, uid)  # custody-held expiry-retired handles
         if retired is not None:
-            return sync_job_poll_response(retired, uid, surface_open)
+            return with_custody_hold_poll_hint(retired)
         raise HTTPException(status_code=404, detail="Sync job not found or expired")
 
     # A stale state can only be finalized by the holder of the same run lease
@@ -2164,7 +2471,11 @@ def _read_sync_job_status(job_id: str, uid: str, surface_open: bool, x_omi_custo
         if job.get('error'):
             resp['error'] = job['error']
 
-    return sync_job_poll_response(resp, uid, surface_open)
+    return with_custody_hold_poll_hint(resp)
+
+
+# Bounds the account-deletion recheck so a hung marker read cannot outlive the client's request.
+RECEIPT_DELETION_CHECK_TIMEOUT_SECONDS = 3
 
 
 @router.post(
@@ -2176,9 +2487,6 @@ def _read_sync_job_status(job_id: str, uid: str, surface_open: bool, x_omi_custo
 async def wait_for_sync_receipts(
     body: SyncReceiptsWaitRequest, request: Request, uid: str = Depends(auth.get_current_user_uid)
 ):
-    from database.redis_db import get_async_redis_client
-    from database.sync_jobs import receipt_channel, TERMINAL_STATUSES
-
     # Experiment receipt_long_poll. For an account it is off for, the path answers as an unknown route does.
     await warm_experiments(uid)
     if not experiment('receipt_long_poll', uid):
@@ -2189,13 +2497,40 @@ async def wait_for_sync_receipts(
             detail='Receipt requests too frequent',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    jobs = set(body.job_ids)
+    result = await _wait_for_sync_receipts(body, request, uid)
+    if not result['receipts'] and not result['fallback']:
+        return result
+    # The auth fence ran before a wait of up to ~23s. Deletion can become pending meanwhile, and a
+    # completed Redis job carries its raw result with no deletion check of its own. One uncached
+    # marker read gates every answer that names a job; an unreadable marker answers no job.
+    try:
+        blocked = await asyncio.wait_for(
+            run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True),
+            RECEIPT_DELETION_CHECK_TIMEOUT_SECONDS,
+        )
+    except Exception as error:
+        logger.error('event=sync_receipts_wait outcome=deletion_check_failed exception_type=%s', type(error).__name__)
+        raise HTTPException(status_code=503, detail='Receipt waiter unavailable')
+    if blocked:
+        logger.info('event=sync_receipts_wait outcome=account_pending_deletion')
+        return JSONResponse(status_code=503, content={'status': 'account_pending_deletion'})
+    return result
 
-    def snapshot():
+
+async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str) -> dict:
+    from database.redis_db import get_async_redis_client
+    from database.sync_jobs import receipt_channel, receipt_note_key, TERMINAL_STATUSES
+
+    jobs = set(body.job_ids)
+    # Experiment receipt_finished_note: job state is read only for a job that a note or a wake
+    # says finished. Off, every start, wake and expiry reads every listed job.
+    noted = experiment('receipt_finished_note', uid)
+
+    def snapshot(named=None):
         receipts, fallback = [], []
-        for job_id in jobs:
+        for job_id in jobs if named is None else named:
             try:
-                status = _read_sync_job_status(job_id, uid, False, None)
+                status = _read_sync_job_status(job_id, uid, None)
             except HTTPException as error:
                 if error.status_code not in (403, 404, 503):
                     raise
@@ -2209,6 +2544,9 @@ async def wait_for_sync_receipts(
                 fallback.append(job_id)
             elif status.get('status') in TERMINAL_STATUSES:
                 receipts.append(status)
+            elif named is not None:
+                # Named as finished but not final: the paced status polls own this handle.
+                fallback.append(job_id)
         return {'receipts': receipts, 'fallback': fallback}
 
     channel = await run_blocking(db_executor, receipt_channel, uid)
@@ -2219,17 +2557,27 @@ async def wait_for_sync_receipts(
         message = await sub.get_message(timeout=3)
         if not message or message['type'] != 'subscribe':
             raise HTTPException(status_code=503, detail='Receipt waiter unavailable')
-        result = await run_blocking(db_executor, snapshot)
+        if noted:
+            # A job that finished before the subscription left a note; a later one publishes a wake.
+            listed = sorted(jobs)
+            keys = await run_blocking(db_executor, lambda: [receipt_note_key(uid, job_id) for job_id in listed])
+            notes = await redis.mget(keys)
+            finished = [job_id for job_id, note in zip(listed, notes) if note]
+            result = (
+                await run_blocking(db_executor, snapshot, finished) if finished else {'receipts': [], 'fallback': []}
+            )
+        else:
+            result = await run_blocking(db_executor, snapshot)
         deadline = time.monotonic() + 20
         while not result['receipts'] and not result['fallback']:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return await run_blocking(db_executor, snapshot)
+                return result if noted else await run_blocking(db_executor, snapshot)
             if await request.is_disconnected():
                 return result
             message = await sub.get_message(ignore_subscribe_messages=True, timeout=min(1, remaining))
             if message and message['data'] in jobs:
-                result = await run_blocking(db_executor, snapshot)
+                result = await run_blocking(db_executor, snapshot, [message['data']] if noted else None)
         return result
 
 
@@ -2260,7 +2608,8 @@ async def _maintain_uid_sequencer_lease(
 @read_origin('job:sync_backfill_sequencer')
 async def sweep_sync_backfill_sequencer(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
     # Legacy-dark: ``dark`` stops claiming/dispatching only. Enrichment repair and
-    # summary-debt repair below keep running until C4 moves them (lead ruling 10-19).
+    # summary-debt repair below keep running until C4 moves them (lead ruling 10-19);
+    # the first-week close-out already moved to enrichment-maintenance (SCA-6268).
     if legacy_dark.sequencer_dispatch_allowed():
         outcomes = await run_blocking(db_executor, uid_sequencer.sweep)
     else:
@@ -3600,7 +3949,9 @@ async def _run_sync_job_attempt(request: Request, task_retry_count: int, attempt
                 )
         except BackfillStoragePressure:
             raise
-        except SyncConversationPersistenceFenced:
+        except (SyncConversationPersistenceFenced, SyncAssignmentSuperseded):
+            # Both mean another generation or the user owns this conversation.
+            # Acknowledge the delivery terminally: retrying cannot change it.
             latest_job = await run_blocking(db_executor, get_sync_job, job_id) or job
             await finalize_sync_job_superseded(
                 job_id=job_id,
@@ -3821,6 +4172,8 @@ async def _run_sync_job_attempt(request: Request, task_retry_count: int, attempt
 # without a 5xx or a spent attempt. Delays run 60, 120, 240, 480, 900, 900 s,
 # about 45 min in total.
 AUDIO_MERGE_DESTRUCTIVE_DEFERRALS_MAX = 6
+# Late source metadata or bytes get the same delay schedule, with a separate budget.
+AUDIO_MERGE_PIECE_READINESS_DEFERRALS_MAX = 6
 
 
 async def _refuse_changed_playback_source(payload: dict, *, fingerprint: str | None = None):
@@ -3853,7 +4206,8 @@ async def _refuse_changed_playback_source(payload: dict, *, fingerprint: str | N
         return JSONResponse(status_code=503, content={'status': 'retry'})
     PLAYBACK_WRITES.labels('skipped').inc()
     logger.warning(
-        'audio_merge: refused reason=source_manifest_changed kind=%s', 'file' if fingerprint is None else 'conversation'
+        'audio_merge: refused reason=source_manifest_changed kind=%s',
+        'file' if fingerprint is None else 'conversation',
     )
     return JSONResponse(status_code=200, content={'status': 'unavailable', 'reason': 'source_manifest_changed'})
 
@@ -3865,16 +4219,20 @@ async def _defer_merge_for_destructive_operation(payload: dict):
     deferrals = int(payload.get('destructive_deferrals') or 0)
     if deferrals >= AUDIO_MERGE_DESTRUCTIVE_DEFERRALS_MAX:
         return None
+    return await _defer_audio_merge(
+        {**payload, 'destructive_deferrals': deferrals + 1}, deferrals, 'destructive_operation'
+    )
+
+
+async def _defer_audio_merge(payload: dict, deferrals: int, reason: str) -> JSONResponse | None:
     delay = min(60 * 2**deferrals, 900)
     try:
-        await run_blocking(
-            db_executor, enqueue_audio_merge_job_deferred, {**payload, 'destructive_deferrals': deferrals + 1}, delay
-        )
+        await run_blocking(db_executor, enqueue_audio_merge_job_deferred, payload, delay)
     except Exception as e:
-        logger.warning(f'audio_merge: destructive deferral enqueue failed exception_type={type(e).__name__}')
+        logger.warning('audio_merge: deferral enqueue failed reason=%s exception_type=%s', reason, type(e).__name__)
         return None
-    logger.info(f'audio_merge: deferred reason=destructive_operation deferral={deferrals + 1} delay_s={delay}')
-    return JSONResponse(status_code=200, content={'status': 'deferred', 'reason': 'destructive_operation'})
+    logger.info('audio_merge: deferred reason=%s deferral=%s delay_s=%s', reason, deferrals + 1, delay)
+    return JSONResponse(status_code=200, content={'status': 'deferred', 'reason': reason})
 
 
 # response_model omitted: include_in_schema=False Cloud Tasks handler; JSONResponse status
@@ -4023,7 +4381,12 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
                 # clients stop polling; the 30-day lifecycle grants a retry.
                 try:
                     await run_blocking(
-                        storage_executor, mark_playback_unavailable, uid, conversation_id, audio_file_id, 'merge_failed'
+                        storage_executor,
+                        mark_playback_unavailable,
+                        uid,
+                        conversation_id,
+                        audio_file_id,
+                        'merge_failed',
                     )
                 except DestructiveOperationInProgress:
                     logger.info(
@@ -4069,7 +4432,12 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
                 logger.error(f'audio_merge_failed_final conv={conversation_id} file={audio_file_id}: {e}')
                 try:
                     await run_blocking(
-                        storage_executor, mark_playback_unavailable, uid, conversation_id, audio_file_id, 'merge_failed'
+                        storage_executor,
+                        mark_playback_unavailable,
+                        uid,
+                        conversation_id,
+                        audio_file_id,
+                        'merge_failed',
                     )
                 except DestructiveOperationInProgress:
                     logger.info(
@@ -4091,21 +4459,21 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
 
 
 async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
-    from database.legal_holds import (
-        DestructiveOperationInProgress,
-    )  # deferred: sync.py imported with database stubbed in test isolation
+    """Build and stamp the v2 conversation-level artifact from the current snapshot.
 
-    """schema_version 2: build the conversation-level dense MP3 + spans and stamp
-    the doc (conversation_audio). Upload precedes the stamp so a stamped
-    fingerprint always implies a servable blob. Freshness is re-checked from the
-    doc, not the payload: if audio_files changed since enqueue, a newer
-    fingerprint-named task exists and this one is acked as superseded.
+    Upload precedes the stamp so a stamped fingerprint always implies a servable
+    blob. A stale task is superseded unless it is a readiness continuation for
+    the same v3 playback windows.
     """
+    from database.legal_holds import DestructiveOperationInProgress
+    from utils.conversations.v3.audio import V3PieceNotReady, playback_piece_scope, playback_snapshot
+
     try:
         uid = payload['uid']
         conversation_id = payload['conversation_id']
         payload_fingerprint = payload.get('fingerprint')
         demand = payload.get('on_demand') is True
+        readiness_scope = payload.get('piece_readiness_scope')
     except Exception as e:
         logger.error(f'audio_merge handler: invalid v2 payload, dropping task: {e}')
         return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'invalid_payload'})
@@ -4113,7 +4481,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
     lock_key = f'audio:{conversation_id}:conversation'
     lock_token = await run_blocking(db_executor, try_acquire_job_run_lock, lock_key)
     if not lock_token:
-        if await run_blocking(db_executor, playback_build.superseded_while_locked, payload):
+        if not readiness_scope and await run_blocking(db_executor, playback_build.superseded_while_locked, payload):
             return JSONResponse(status_code=200, content={'status': 'superseded'})
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
@@ -4128,11 +4496,17 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'no_audio_files'})
         audio_files = conversation['audio_files']
         if conversation.get('recording_pieces') is not None:
-            from utils.conversations.v3.audio import playback_snapshot
-
             conversation = await run_blocking(db_executor, playback_snapshot, uid, conversation)
         fingerprint = sync_playback.conversation_merge_fingerprint(conversation, demand=demand)
-        if payload_fingerprint and payload_fingerprint != fingerprint:
+        if readiness_scope:
+            # Source metadata can arrive during the wait and change the artifact
+            # fingerprint. Only follow it while the requested windows still match.
+            superseded = (
+                conversation.get('recording_pieces') is None or playback_piece_scope(conversation) != readiness_scope
+            )
+        else:
+            superseded = bool(payload_fingerprint and payload_fingerprint != fingerprint)
+        if superseded:
             PLAYBACK_WRITES.labels('skipped').inc()
             return JSONResponse(status_code=200, content={'status': 'superseded'})
 
@@ -4196,6 +4570,75 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
                 )
         except PlaybackSourceChanged:
             return await _refuse_changed_playback_source(payload, fingerprint=fingerprint)
+        except V3PieceNotReady:
+            deferrals = int(payload.get('piece_readiness_deferrals') or 0)
+            if deferrals < AUDIO_MERGE_PIECE_READINESS_DEFERRALS_MAX:
+                deferred = await _defer_audio_merge(
+                    {
+                        **payload,
+                        'fingerprint': payload_fingerprint or fingerprint,
+                        'piece_readiness_scope': readiness_scope or playback_piece_scope(conversation),
+                        'piece_readiness_deferrals': deferrals + 1,
+                    },
+                    deferrals,
+                    'v3_piece_not_ready',
+                )
+                if deferred is not None:
+                    return deferred
+                # The original task retains custody until Cloud Tasks accepts
+                # its replacement. Queue submission errors remain retryable.
+                if task_retry_count >= get_sync_tasks_max_attempts() - 1:
+                    logger.error(
+                        'audio_merge_failed_final conversation artifact conv=%s '
+                        'reason=readiness_deferral_enqueue_failed',
+                        conversation_id,
+                    )
+                    try:
+                        await run_blocking(
+                            storage_executor,
+                            mark_conversation_playback_unavailable,
+                            uid,
+                            conversation_id,
+                            fingerprint,
+                            'merge_failed',
+                        )
+                    except DestructiveOperationInProgress:
+                        deferred = await _defer_merge_for_destructive_operation(payload)
+                        if deferred is not None:
+                            return deferred
+                        logger.info(
+                            'audio_merge: unavailable marker deferred reason=destructive_operation conv=%s',
+                            conversation_id,
+                        )
+                        return JSONResponse(status_code=503, content={'status': 'retry'})
+                    except Exception as e:
+                        logger.warning(
+                            'audio_merge: final enqueue failure marker failed exception_type=%s', type(e).__name__
+                        )
+                        return JSONResponse(status_code=503, content={'status': 'retry'})
+                    return JSONResponse(status_code=200, content={'status': 'failed_final'})
+                return JSONResponse(status_code=503, content={'status': 'retry'})
+
+            try:
+                await run_blocking(
+                    storage_executor,
+                    mark_conversation_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    fingerprint,
+                    'piece_readiness_expired',
+                )
+            except DestructiveOperationInProgress:
+                deferred = await _defer_merge_for_destructive_operation(payload)
+                if deferred is not None:
+                    return deferred
+                logger.info(
+                    'audio_merge: readiness expiry marker deferred reason=destructive_operation conv=%s',
+                    conversation_id,
+                )
+                return JSONResponse(status_code=503, content={'status': 'retry'})
+            logger.warning('audio_merge: readiness wait expired reason=v3_piece_not_ready')
+            return JSONResponse(status_code=200, content={'status': 'unavailable', 'reason': 'piece_readiness_expired'})
         except FileNotFoundError:
             logger.warning(f'audio_merge: conversation chunks missing conv={conversation_id}, dropping')
             try:
@@ -4261,7 +4704,11 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
         if demand:
             record_playback_ready(payload, 'conversation')
         logger.info(
-            f'audio_merge: built conversation artifact conv={conversation_id} size={mp3_size} spans={len(spans)}'
+            'audio_merge: built conversation artifact conv=%s size=%s spans=%s piece_readiness_deferrals=%s',
+            conversation_id,
+            mp3_size,
+            len(spans),
+            payload.get('piece_readiness_deferrals', 0),
         )
         return JSONResponse(status_code=200, content={'status': 'done'})
     finally:

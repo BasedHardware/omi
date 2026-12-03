@@ -66,9 +66,3 @@ def test_old_projection_invalidates_spans_before_a_new_partial_result():
     result = project(row(), 100, 150)
     result['record_projection_revision'] += 1  # old image ignores the receipt
     assert not empty.terminal(project(result, 150, 200))
-
-
-def test_kill_switches_off_write_no_new_receipt(monkeypatch):
-    monkeypatch.setenv('EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED', 'false')
-    monkeypatch.setenv('HOME_SETTLED_EMPTY_WIRE_ENABLED', 'false')
-    assert empty.FIELD not in project(row())

@@ -6,6 +6,42 @@ afterEach(() => {
 });
 
 describe('authenticated proxy handler', () => {
+  it('forwards the export stream and its download headers before upstream EOF', async () => {
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        upstream = controller;
+      },
+    });
+    const headers = {
+      'Content-Type': 'application/json',
+      'Content-Disposition': 'attachment; filename="omi-export.json"',
+      'Cache-Control': 'private, no-store',
+      'X-Accel-Buffering': 'no',
+    };
+    const fetch = vi.fn().mockResolvedValue(new Response(body, { headers }));
+    vi.stubGlobal('fetch', fetch);
+
+    const response = await GET(
+      new Request('https://app.example.com/api/proxy/v1/users/export?stream=true', {
+        headers: { Authorization: 'Bearer test-token' },
+      }),
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      'https://api.omi.me/v1/users/export?stream=true',
+      expect.objectContaining({ method: 'GET' }),
+    );
+    expect(response.status).toBe(200);
+    for (const [name, value] of Object.entries(headers)) {
+      expect(response.headers.get(name)).toBe(value);
+    }
+    const firstChunk = new TextEncoder().encode('{"user":{}');
+    upstream.enqueue(firstChunk);
+    const reader = response.body!.getReader();
+    expect((await reader.read()).value).toEqual(firstChunk);
+    upstream.close();
+  });
+
   it('passes binary image bodies through byte-for-byte', async () => {
     // PNG signature followed by bytes that are invalid UTF-8; a text round-trip
     // replaces them with U+FFFD and the browser can no longer decode the image.

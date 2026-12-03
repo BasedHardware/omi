@@ -209,6 +209,39 @@ void main() {
       expect(harness.coordinator.nextCooldownAt, DateTime.utc(2026, 1, 1, 0, 0, 5));
     });
 
+    test('a held-only drain preserves the failure backoff without scheduling a retry', () async {
+      final results = [
+        const RecordingTransferDrainResult(attempted: true, failed: true, needsReconciliation: false),
+        const RecordingTransferDrainResult(
+          attempted: false,
+          failed: false,
+          needsReconciliation: false,
+          heldOnly: true,
+        ),
+        const RecordingTransferDrainResult(attempted: true, failed: true, needsReconciliation: false),
+      ].iterator;
+      final cooldowns = <Duration>[];
+      final coordinator = RecordingTransferCoordinator(
+        reconcile: () async {},
+        discover: () async {},
+        refreshPending: () async {},
+        drain: () async {
+          expect(results.moveNext(), isTrue);
+          return results.current;
+        },
+        autoUploadEnabled: () => true,
+        scheduleCooldown: (delay, _) => cooldowns.add(delay),
+      );
+      addTearDown(coordinator.dispose);
+
+      await coordinator.wake(WakeTrigger.startup);
+      await coordinator.wake(WakeTrigger.userRetry);
+      expect(cooldowns, [const Duration(seconds: 5)]);
+
+      await coordinator.wake(WakeTrigger.userRetry);
+      expect(cooldowns, [const Duration(seconds: 5), const Duration(seconds: 10)]);
+    });
+
     test('a scheduled cooldown wake still runs after the app is backgrounded', () async {
       final harness = _TransferHarness()..drainFails = true;
       addTearDown(harness.dispose);
@@ -295,8 +328,10 @@ void main() {
         onPassTimedOut: (trigger, _) => timedOut.add(trigger),
         scheduleCooldown: (_, callback) => retries.add(callback),
         onTransferAdmitted: () => admissions++,
-        onTransferStarted: () async => holds++,
-        onTransferFinished: () async => releases++,
+        acquireTransferLease: () async {
+          holds++;
+          return () async => releases++;
+        },
       );
       addTearDown(coordinator.dispose);
 
@@ -336,6 +371,39 @@ void main() {
             reason: '$trigger');
       }
     });
+
+    for (final foreground in [true, false]) {
+      test('durable live tails drain only phone audio with foreground=$foreground', () async {
+        var discoveries = 0;
+        var backlogDrains = 0;
+        var liveDrains = 0;
+        final coordinator = RecordingTransferCoordinator(
+          reconcile: () async {},
+          discover: () async {
+            discoveries++;
+          },
+          refreshPending: () async {},
+          drain: () async {
+            backlogDrains++;
+            return const RecordingTransferDrainResult.skipped();
+          },
+          drainLiveCapture: () async {
+            expect(SyncWakeScope.syncOnly, isFalse);
+            liveDrains++;
+            return const RecordingTransferDrainResult.skipped();
+          },
+          autoUploadEnabled: () => true,
+        );
+        addTearDown(coordinator.dispose);
+        coordinator.setForeground(foreground);
+
+        await coordinator.wake(WakeTrigger.liveTailDurable);
+
+        expect(discoveries, 0);
+        expect(backlogDrains, 0);
+        expect(liveDrains, 1);
+      });
+    }
 
     test('an in-flight drain finishes after the screen turns off (#5221)', () async {
       final harness = _TransferHarness();
@@ -403,15 +471,32 @@ void main() {
       expect(harness.backlog, ['wal-after-lock']);
     });
 
+    test('cancel retires the manual upload authorization while its reader settles', () async {
+      final ring = Completer<bool>();
+      final harness = _TransferHarness(autoUploadEnabled: false);
+      addTearDown(harness.dispose);
+      final coordinator = harness.coordinator..onManualRingWake = () => ring.future;
+
+      final manual = coordinator.wake(WakeTrigger.userRetry);
+      await coordinator.waitUntilIdle();
+      expect(harness.drainedWalIds, ['wal-1']);
+
+      coordinator.cancelManualRingSync();
+      harness.backlog.add('late-ring-wal');
+      ring.complete(true);
+      await manual;
+
+      expect(harness.drainPasses, 1);
+      expect(harness.backlog, ['late-ring-wal']);
+    });
+
     test('a transfer pass acquires keep-alive and releases it when the pass ends', () async {
       var acquired = 0;
       var released = 0;
       final harness = _TransferHarness(
-        onTransferStarted: () async {
+        acquireTransferLease: () async {
           acquired++;
-        },
-        onTransferFinished: () async {
-          released++;
+          return () async => released++;
         },
       );
       addTearDown(harness.dispose);
@@ -425,9 +510,7 @@ void main() {
     test('keep-alive is released when a pass throws', () async {
       var released = 0;
       final harness = _TransferHarness(
-        onTransferFinished: () async {
-          released++;
-        },
+        acquireTransferLease: () async => () async => released++,
       )..drainThrows = true;
       addTearDown(harness.dispose);
 
@@ -447,8 +530,10 @@ void main() {
         }
 
         final harness = _TransferHarness(
-          onTransferStarted: hook == 'start' ? failingOnceHook : null,
-          onTransferFinished: hook == 'finish' ? failingOnceHook : null,
+          acquireTransferLease: () async {
+            if (hook == 'start') await failingOnceHook();
+            return hook == 'finish' ? failingOnceHook : () async {};
+          },
         );
         addTearDown(harness.dispose);
 
@@ -527,6 +612,29 @@ void main() {
       expect(harness.discoveryPasses, 0);
       expect(harness.liveCaptureDrainPasses, 1);
       expect(harness.drainedWalIds, ['wal-1']);
+    });
+
+    test('a due mobile batch wakes only the phone drain while a background pass is finishing', () async {
+      final finishing = Completer<void>();
+      final finishEntered = Completer<void>();
+      final harness = _TransferHarness(
+          acquireTransferLease: () async => () async {
+                if (!finishEntered.isCompleted) finishEntered.complete();
+                await finishing.future;
+              });
+      addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
+      final current = harness.coordinator.wake(WakeTrigger.socketReconnected);
+      await finishEntered.future;
+      harness.backlog.add('due-mobile-batch');
+      unawaited(harness.coordinator.wake(WakeTrigger.mobileBatchReady));
+      finishing.complete();
+      await current;
+      await harness.coordinator.waitUntilIdle();
+      expect(harness.discoveryPasses, 0);
+      expect(harness.drainPasses, 0);
+      expect(harness.liveCaptureDrainPasses, 2);
+      expect(harness.drainedWalIds, ['wal-1', 'due-mobile-batch']);
     });
 
     test('startup resumes a pending backlog once without loss or duplication', () async {
@@ -662,8 +770,7 @@ class _TransferHarness {
     bool autoUploadEnabled = true,
     List<String>? backlog,
     List<String>? drainedWalIds,
-    Future<void> Function()? onTransferStarted,
-    Future<void> Function()? onTransferFinished,
+    AcquireTransferLease? acquireTransferLease,
   })  : _autoUploadEnabled = autoUploadEnabled,
         backlog = backlog ?? <String>['wal-1'],
         drainedWalIds = drainedWalIds ?? <String>[] {
@@ -680,8 +787,7 @@ class _TransferHarness {
       initiallyConnected: true,
       clock: () => DateTime.utc(2026, 1, 1),
       scheduleCooldown: (delay, callback) => scheduledCooldowns.add(_ScheduledCooldown(delay, callback)),
-      onTransferStarted: onTransferStarted,
-      onTransferFinished: onTransferFinished,
+      acquireTransferLease: acquireTransferLease,
       onConnectivityRestored: () async {
         retryBudgetResets++;
       },

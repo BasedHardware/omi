@@ -76,6 +76,14 @@ _driver(
     serving=False,
 )
 
+_driver(
+    'utils.enrichment.unpark.discover',
+    domains={'after': [None, {'deferred_since': T0.timestamp(), 'path': f'sync_reprocess_outbox/{"a" * 64}'}]},
+    neutrals={'limit': (128, 'bounds the operator discovery page only')},
+    profile='operational-enrichment-age-gate-unpark',
+    serving=False,
+)
+
 
 _driver(
     'utils.batch_pipeline.no_speech.discover',
@@ -520,15 +528,6 @@ _driver(
     base={'job_id': 'legacy-job', 'uid': UID, 'job': None},
     patchers=(_completed_status_enabled,),
     profile='expired-legacy-handle',
-)
-
-
-_driver(
-    'utils.episodes.home_read.list_episode_window',
-    base={'uid': UID, 'start': T0},
-    domains={'end': (T0, T1)},
-    neutrals={'limit': LIMIT, 'cursor': (None, 'snapshot continuation changes the position only')},
-    profile='request-episode-home',
 )
 
 

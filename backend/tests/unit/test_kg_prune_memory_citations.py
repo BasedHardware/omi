@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import importlib
 import os
 import sys
-import types
-from unittest.mock import MagicMock, patch
 from google.api_core.exceptions import FailedPrecondition
 
 import pytest
@@ -106,46 +103,9 @@ class _KgFakeDb:
 
 @pytest.fixture
 def kg_module():
-    saved_modules = dict(sys.modules)
-    database_pkg = sys.modules.setdefault("database", types.ModuleType("database"))
-    database_pkg.__path__ = [os.path.join(_BACKEND_DIR, "database")]
+    from database import knowledge_graph
 
-    google_mod = types.ModuleType("google")
-    cloud_mod = types.ModuleType("google.cloud")
-    firestore_mod = types.ModuleType("google.cloud.firestore")
-    firestore_v1_mod = types.ModuleType("google.cloud.firestore_v1")
-    google_mod.cloud = cloud_mod
-    cloud_mod.firestore = firestore_mod
-    cloud_mod.firestore_v1 = firestore_v1_mod
-    firestore_mod.Client = MagicMock()
-    firestore_v1_mod.FieldFilter = lambda field, op, value: types.SimpleNamespace(
-        field_path=field, op_string=op, value=value
-    )
-
-    def transactional(func):
-        return func
-
-    firestore_v1_mod.transactional = transactional
-    sys.modules["google"] = google_mod
-    sys.modules["google.cloud"] = cloud_mod
-    sys.modules["google.cloud.firestore"] = firestore_mod
-    sys.modules["google.cloud.firestore_v1"] = firestore_v1_mod
-
-    for module_name in ("database.knowledge_graph", "database._client"):
-        sys.modules.pop(module_name, None)
-
-    fake_db = _KgFakeDb()
-    with patch("google.cloud.firestore.Client", return_value=MagicMock()):
-        sys.modules["database._client"] = types.ModuleType("database._client")
-        sys.modules["database._client"].db = fake_db
-        import database.knowledge_graph as kg_mod
-
-        importlib.reload(kg_mod)
-
-    yield kg_mod, fake_db
-
-    sys.modules.clear()
-    sys.modules.update(saved_modules)
+    return knowledge_graph, _KgFakeDb()
 
 
 def test_prune_memory_citations_removes_dangling_edges_when_node_deleted(kg_module):
@@ -170,7 +130,7 @@ def test_prune_memory_citations_removes_dangling_edges_when_node_deleted(kg_modu
         }
     )
 
-    pruned = kg_mod.prune_memory_citations_from_kg(uid, ["mem_old"])
+    pruned = kg_mod.prune_memory_citations_from_kg(uid, ["mem_old"], db_client=fake_db)
 
     assert node_path not in fake_db.docs
     assert edge_path not in fake_db.docs

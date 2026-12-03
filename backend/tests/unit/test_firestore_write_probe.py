@@ -470,6 +470,31 @@ def test_recording_failure_never_propagates(client, transport, monkeypatch):
 
 
 @pytest.mark.parametrize('is_async', [False, True], ids=['sync', 'async'])
+def test_successful_commit_response_survives_counter_and_warning_failures(transport, monkeypatch, is_async):
+    class _Counter:
+        def inc(self, _amount):
+            raise OSError('counter unavailable')
+
+    class _Metric:
+        def labels(self, **_kwargs):
+            return _Counter()
+
+    write = Write(update=Document(name=f'{ROOT}/users/u1/memories/m1'))
+    request = {'database': 'projects/p/databases/(default)', 'writes': [write]}
+    transport.response = CommitResponse(write_results=[WriteResult()])
+    monkeypatch.setattr(probe, 'FIRESTORE_BILLED_WRITES', _Metric())
+
+    with patch.object(probe.logger, 'warning', side_effect=OSError('logger unavailable')):
+        if is_async:
+            response = asyncio.run(FirestoreAsyncClient.commit(object(), request=request))
+        else:
+            response = FirestoreClient.commit(object(), request=request)
+
+    assert transport.requests == [request]
+    assert response is transport.response
+
+
+@pytest.mark.parametrize('is_async', [False, True], ids=['sync', 'async'])
 def test_successful_commit_response_is_returned_when_request_tally_raises(transport, is_async):
     write = Write(update=Document(name=f'{ROOT}/users/u1/memories/m1'))
     request = {'database': 'projects/p/databases/(default)', 'writes': [write]}
@@ -534,8 +559,8 @@ def test_caller_cap_folds_new_labels_to_other(client, monkeypatch):
     assert probe.FIRESTORE_WRITE_CALLER_LABEL_OVERFLOW._value.get() == write_overflow + 1
 
 
-@pytest.mark.parametrize('method', ['commit', 'batch_write'])
-def test_batch_privacy_fence_preserves_writer_attribution(client, transport, monkeypatch, method):
+@pytest.mark.parametrize('method,denies_recording', [('commit', False), ('batch_write', False), ('commit', True)])
+def test_batch_privacy_fence_preserves_writer_attribution(client, transport, monkeypatch, method, denies_recording):
     from database import batch_privacy_write_fence as fence
 
     monkeypatch.setattr(FirestoreClient, 'commit', fence._wrap_commit(FirestoreClient.commit))
@@ -544,7 +569,9 @@ def test_batch_privacy_fence_preserves_writer_attribution(client, transport, mon
     source_before = _by_caller('users/conversations', 'set', caller)
     token_before = _by_caller('batch_pipeline_privacy', 'set', caller)
     if method == 'commit':
-        client.document('users/u1/conversations/c1').set({'record_lane_owner': 'batch_live_v1'})
+        client.document('users/u1/conversations/c1').set(
+            {'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': not denies_recording}
+        )
     else:
         client._firestore_api.batch_write(
             request={
@@ -555,9 +582,11 @@ def test_batch_privacy_fence_preserves_writer_attribution(client, transport, mon
     assert _by_caller('users/conversations', 'set', caller) == source_before + 1
     assert _by_caller('batch_pipeline_privacy', 'set', caller) == token_before + 1
     assert len(transport.requests) == 1
-    assert (
-        len(transport.requests[0].writes) == 4
-    )  # source with folded version, Home dirty receipt/control, privacy token
+    writes = transport.requests[0].writes
+    # Source with folded version, Home dirty receipt/control, privacy token.
+    assert len(writes) == 4 + int(denies_recording)
+    if denies_recording:
+        assert writes[-1].update.name.startswith(f'{ROOT}/batch_privacy_late_sweeps/')
 
 
 @pytest.mark.parametrize(
@@ -571,3 +600,19 @@ def test_batch_privacy_fence_preserves_writer_attribution(client, transport, mon
 )
 def test_privacy_authority_labels_drop_document_identifiers(parts, expected):
     assert probe.collection_pattern(parts) == expected
+
+
+@pytest.mark.parametrize(
+    'function',
+    [
+        'run_preloaded_operation',
+        'run_preloaded_transactional',
+        'run_preloaded_transaction_with_contention_retry',
+        'run',
+    ],
+)
+def test_transcript_pointer_runners_name_their_conversation_writer(function):
+    # SCA-3508: ~45 conversation writers shared one runner label (1.52M token rotations/day).
+    assert probe._is_write_plumbing('database.transcript_pointer', function)
+    assert probe._is_write_plumbing('database.transcript_multipart', 'read')
+    assert not probe._is_write_plumbing('database.transcript_pointer', 'offload_inline_transcript')

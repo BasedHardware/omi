@@ -1,9 +1,11 @@
 """Run the Finish read and race proofs with the loopback Firestore emulator."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 from unittest.mock import Mock
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -16,11 +18,17 @@ from config.policy import ProjectionPolicy
 from config.record_audio import record_identity
 from database import batch_pipeline_projection as completion
 from database import conversations_v3_live as store
+from database import native_finish_transcript
 from database.batch_pipeline_store import FirestoreStore
 from database.sync_ledger import sync_content_ledger_ref
+from scripts.native_finish_transcript_coverage import readback
+from tests.integration.test_server_batch_completion_emulator import assert_deltas
+from tests.integration.test_server_batch_completion_emulator import seeded as server_batch_completion
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.scheduler import owner_key
+from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import live
+from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
 
 
 @pytest.fixture
@@ -35,6 +43,20 @@ def owner(monkeypatch):
         yield client, uid, client.collection('users').document(uid).collection('conversations')
     finally:
         client.close()
+
+
+def test_native_finish_keeps_stop_intent_and_settles_capture_status(server_batch_completion):
+    _, row, job, projection, baseline, _, complete = server_batch_completion
+    finished_at = datetime(2026, 11, 26, 12, tzinfo=timezone.utc)
+    row.update({'recording': True, 'finished_at': finished_at, 'finalization_status': 'queued'})
+    job.update({'processing_trigger': ProcessingTrigger.CLIENT_FINALIZE.value})
+
+    assert complete() == complete() == 'completed'
+    result = row.get().to_dict()
+    assert result['finalization_status'] == 'completed'
+    assert result[NATIVE_MANUAL_STOP] == {'job_id': job.id, 'revision': 1, 'finished_at': finished_at}
+    assert result['home_transcription_pending_at'] is not None
+    assert_deltas(projection, baseline, leased=-1, completed=1, success=1)
 
 
 def test_recent_source_query_ranges_orders_projects_and_limits(owner):
@@ -132,7 +154,7 @@ def test_finish_declines_when_transactional_window_lookup_reaches_its_bound(owne
     assert live.FINISH_RECORDING_FIELD not in source.get().to_dict()
 
 
-def _pending_native_finish(owner, monkeypatch, unit_count, *, receipt_id, outcome='success'):
+def _pending_native_finish(owner, monkeypatch, unit_count, *, receipt_id, outcome='success', receipt_lane=None):
     client, uid, recordings = owner
     client.collection('users').document(uid).set({'data_protection_level': 'standard'})
     monkeypatch.setenv('CONVERSATIONS_V3_BATCH_MANUAL_END', 'on')
@@ -160,6 +182,45 @@ def _pending_native_finish(owner, monkeypatch, unit_count, *, receipt_id, outcom
         }
     )
     assert store.request_recording_finish(uid, now=now, firestore_client=client)[0] == 'recording_requested'
+
+    proof = {}
+    if receipt_lane:
+        stamp = {'at': now - timedelta(seconds=60), 'path': 'finalization_job'}
+        finish_job = client.collection('conversation_finalization_jobs').document()
+        identity = {'job_id': finish_job.id, 'revision': 1}
+        source.update(
+            {
+                NATIVE_MANUAL_STOP: {**identity, 'finished_at': now},
+                'finalization_job_id': finish_job.id,
+                'finalization_revision': 1,
+                'v3_finish_requested': stamp,
+                'record_projection_revision': unit_count,
+                'record_upload_revision': 2,
+                'record_audio_closed': True,
+                'record_sealed_at': now.timestamp(),
+            }
+        )
+        finish_job.set(
+            {
+                'uid': uid,
+                'conversation_id': source.id,
+                'finalization_revision': 1,
+                'finalization_outcome': 'server_batch_capture',
+                native_finish_transcript.FIELD: native_finish_transcript.pending(stamp, now),
+            }
+        )
+        proof = {
+            native_finish_transcript.UNIT_IDENTITY: identity,
+            'v3_native_manual_input_revision': 2,
+            'record_sealed_at': now.timestamp(),
+            'priority': 0,
+        }
+        if receipt_lane == 'soniox':
+            proof.update(
+                provider_intent={'service': 'soniox', 'settled_at': now.timestamp()},
+                provider_attempts=[{'outcome': 'ok'}],
+            )
+        monkeypatch.setattr('utils.conversations.v3.triggers.wake_native_manual_ready', Mock())
 
     namespace = f'batch_pipeline_test_{uuid4().hex}'
     projector = completion.ProjectionStore(FirestoreStore(namespace, firestore_client=client))
@@ -189,6 +250,7 @@ def _pending_native_finish(owner, monkeypatch, unit_count, *, receipt_id, outcom
                 'capture_at': now.timestamp(),
                 'duration_seconds': 30,
                 'result': result,
+                **proof,
             }
         )
         projector.ref('results', sid).set(
@@ -198,6 +260,7 @@ def _pending_native_finish(owner, monkeypatch, unit_count, *, receipt_id, outcom
                 'owner_key': owner_key(uid),
                 'capture_at': now.timestamp(),
                 'previous_segment_id': None,
+                'projection_state': 'ready',
                 'result': result,
                 'projection': {
                     'state': 'ready',
@@ -253,8 +316,184 @@ def test_whole_native_completion_counts_async_empty_finish_once(owner, monkeypat
 
     assert ledger.get().to_dict()['status'] == 'completed'
     stored = source.get().to_dict()
-    assert stored['v3_manual_end_requested'] is False
-    assert stored['recording'] and not stored['discarded'] and 'v3_manual_end' not in stored
-    counter.labels.assert_called_once_with('whole_record_resolved_empty')
+    assert stored['recording'] and not stored['discarded'] and stored['v3_manual_end']
+    assert stored['v3_pending']
+    counter.labels.assert_called_once_with('whole_record_consumed')
     counter.labels.return_value.inc.assert_called_once_with()
-    enqueue.assert_not_called()
+    enqueue.assert_called_once()
+
+
+@pytest.mark.parametrize('lane', ['gpu', 'soniox'])
+def test_competing_whole_native_finishes_emit_one_server_clock_sample(owner, monkeypatch, lane):
+    from prometheus_client import REGISTRY
+
+    client, _, _ = owner
+    start = datetime.now(timezone.utc)
+    complete, source, ledger, _, _ = _pending_native_finish(
+        owner, monkeypatch, 2, receipt_id='capture', receipt_lane=lane
+    )
+    labels = {'lane': lane, 'outcome': 'transcript', 'priority': 'fresh'}
+    coverage_labels = {'outcome': 'transcript'}
+
+    def metric(suffix):
+        return REGISTRY.get_sample_value('omi_native_finish_to_durable_transcript_seconds_' + suffix, labels) or 0
+
+    def coverage():
+        return REGISTRY.get_sample_value('omi_native_finish_transcript_settlements_total', coverage_labels) or 0
+
+    before = (metric('count'), metric('sum'), coverage())
+    assert readback(client, start, datetime.now(timezone.utc))['pending']['pending'] == 1
+    together = Barrier(2)
+
+    def compete():
+        together.wait(timeout=10)
+        return complete()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(compete)
+        second = pool.submit(compete)
+        assert first.result(timeout=30) == second.result(timeout=30) == complete()
+
+    ledger_snapshot = ledger.get()
+    assert ledger_snapshot.to_dict()['status'] == 'completed'
+    source_data = source.get().to_dict()
+    receipt = (
+        client.collection('conversation_finalization_jobs')
+        .document(source_data['finalization_job_id'])
+        .get()
+        .to_dict()[native_finish_transcript.FIELD]
+    )
+    assert receipt['state'] == 'transcript'
+    assert receipt['lane'] == lane
+    assert metric('count') - before[0] == coverage() - before[2] == 1
+    assert metric('sum') - before[1] == pytest.approx(
+        (ledger_snapshot.update_time - receipt['intent_at']).total_seconds()
+    )
+    read = readback(client, start, datetime.now(timezone.utc))
+    assert read['pending']['pending'] == 0
+    assert read['settled_in_window']['transcript'] == 1
+
+
+@pytest.mark.parametrize('outcome,state', [('silence', 'empty'), ('no_recoverable_speech', 'terminal_failure')])
+def test_native_finish_aggregate_includes_no_text_settlements(owner, monkeypatch, outcome, state):
+    client, _, _ = owner
+    start = datetime.now(timezone.utc)
+    complete, source, _, _, _ = _pending_native_finish(
+        owner, monkeypatch, 2, receipt_id=None, receipt_lane='gpu', outcome=outcome
+    )
+
+    assert complete() == complete()
+    finish_id = source.get().to_dict()['finalization_job_id']
+    job = client.collection('conversation_finalization_jobs').document(finish_id).get().to_dict()
+    assert job[native_finish_transcript.FIELD]['state'] == state
+    counts = readback(client, start, datetime.now(timezone.utc))['settled_in_window']
+    assert counts[state] == 1
+    assert counts['transcript'] == 0
+
+
+def _claimed(window_id, end, **fields):
+    row = _recording(end)
+    row.update(claims=[{'conversation_id': window_id, 'start': end - timedelta(seconds=30), 'end': end}], **fields)
+    return row
+
+
+def test_named_finish_cuts_the_capture_that_sealed_after_the_named_window(owner):
+    """A seals and its window ends; B seals 2 min later into a window hidden under the word floor."""
+    client, uid, recordings = owner
+    now = datetime.now(timezone.utc)
+    end_a, end_b = now - timedelta(minutes=2), now - timedelta(seconds=5)
+    recordings.document('capture-a').set(_claimed('window-a', end_a))
+    recordings.document('capture-b').set(_claimed('window-b', end_b))
+    recordings.document('window-a').set(
+        {
+            **_window(end_a, is_live=False),
+            'status': 'processing',
+            'tile_state': 'writing',
+            'v3_recording_ids': ['capture-a'],
+        }
+    )
+    recordings.document('window-b').set(
+        {**_window(end_b, is_live=True), 'home_hidden': True, 'v3_recording_ids': ['capture-b']}
+    )
+    assert store.live_window(uid, now=now, max_idle=live.MAX_IDLE, pick=live.active, firestore_client=client) is None
+
+    outcome, response, recording_id = store.request_named_finish(uid, 'window-a', now=now, firestore_client=client)
+
+    assert (outcome, response['id'], recording_id) == ('named_recording_cut', 'window-b', 'capture-b')
+    b = recordings.document('capture-b').get().to_dict()
+    assert b['v3_manual_end'] and b['v3_pending'] and b[live.FINISH_WINDOW_FIELD] == 'window-b'
+    a = recordings.document('capture-a').get().to_dict()
+    assert 'v3_manual_end' not in a and live.FINISH_WINDOW_FIELD not in a
+
+
+def test_named_finish_leaves_completed_visible_window_unwritten(owner):
+    client, uid, recordings = owner
+    now = datetime.now(timezone.utc)
+    recordings.document('capture-a').set(_claimed('window-a', now))
+    card = {'title': 'Morning standup', 'overview': 'Planned the release train.', 'emoji': '🗓️'}
+    recordings.document('window-a').set(
+        {**_window(now, is_live=False), 'v3_recording_ids': ['capture-a'], 'structured': card, 'starred': True}
+    )
+
+    outcome, response, _ = store.request_named_finish(uid, 'window-a', now=now, firestore_client=client)
+
+    assert (outcome, response['id']) == ('already_visible', 'window-a')
+    assert {key: response['structured'][key] for key in card} == card and response['starred'] is True
+    assert 'v3_manual_end' not in recordings.document('capture-a').get().to_dict()
+
+
+def _named_window_with_sealed_tail(recordings, end):
+    recordings.document('capture-a').set(_claimed('window-a', end))
+    recordings.document('window-a').set(
+        {
+            **_window(end, is_live=False),
+            'status': 'processing',
+            'tile_state': 'writing',
+            'v3_recording_ids': ['capture-a'],
+        }
+    )
+
+
+@pytest.mark.parametrize('speech', [False, True])
+def test_named_finish_ignores_in_progress_successor(owner, speech):
+    """A speech-pause rotation writes the next capture in progress, with a later clock, before A seals."""
+    client, uid, recordings = owner
+    now = datetime.now(timezone.utc)
+    end_a = now - timedelta(seconds=10)
+    _named_window_with_sealed_tail(recordings, end_a)
+    successor = {
+        'created_at': end_a + timedelta(seconds=2),
+        'started_at': end_a + timedelta(seconds=2),
+        'finished_at': end_a + timedelta(seconds=2),
+        'status': 'in_progress',
+        'source': 'omi',
+        'external_data': {'recording_session_id': 'next-listen'},
+    }
+    if speech:
+        successor.update(recording=True, has_content=True, v3_pending=True, v3_speech_landed_at=end_a)
+    recordings.document('capture-next').set(successor)
+
+    outcome, response, recording_id = store.request_named_finish(uid, 'window-a', now=now, firestore_client=client)
+
+    assert (outcome, response['id'], recording_id) == ('named_recording_cut', 'window-a', 'capture-a')
+    assert recordings.document('capture-a').get().to_dict()['v3_manual_end']
+    assert 'v3_manual_end' not in recordings.document('capture-next').get().to_dict()
+
+
+def test_named_finish_declines_two_sealed_captures_tied_after_the_named_one(owner):
+    client, uid, recordings = owner
+    now = datetime.now(timezone.utc)
+    end_a, end_b = now - timedelta(minutes=2), now - timedelta(seconds=5)
+    _named_window_with_sealed_tail(recordings, end_a)
+    for name in ('capture-b', 'capture-c'):
+        recordings.document(name).set(
+            {**_recording(end_b), 'external_data': {'recording_session_id': f'{name}-listen'}}
+        )
+
+    assert store.request_named_finish(uid, 'window-a', now=now, firestore_client=client) == (
+        'recording_ambiguous',
+        None,
+        '',
+    )
+    for name in ('capture-a', 'capture-b', 'capture-c'):
+        assert 'v3_manual_end' not in recordings.document(name).get().to_dict()

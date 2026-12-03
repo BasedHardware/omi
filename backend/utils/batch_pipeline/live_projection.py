@@ -3,11 +3,11 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 
-from config.episodes import episodes_enabled, episode_compose_transcript_ready_enabled
 import math
 
 from config.record_audio import restore_pending
 from config.server_batch import manual_end_marker_enabled
+from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
 from utils.batch_pipeline import empty_transcription
 from utils.conversations.final_pass_remap import remap_final_record
 from utils.conversations.fragment_visibility import is_automatic_discard
@@ -148,6 +148,7 @@ def replace_record(
         and span.get('whole_native_record')
         and current.get('recording')
         and current.get('v3_manual_end_requested')
+        and not current.get(NATIVE_MANUAL_STOP)
         and not current.get(FINISH_RECORDING_FIELD)
         and not current.get('v3_manual_end')
         and manual_end_marker_enabled()
@@ -167,9 +168,6 @@ def replace_record(
     if finish is not None and (result.get('finished_at') is None or finish > result['finished_at']):
         result['finished_at'] = finish
     if new:
-        if episodes_enabled() and episode_compose_transcript_ready_enabled():
-            # Same commit as the speech: reads recover if this process dies before signaling.
-            result['episode_transcript_updated_at'] = datetime.now(timezone.utc)
         # A batch row that completes with no title never passes through the
         # server-minimum intake path, so the projection is the only write that
         # can stamp the first-summary debt Home and the repair read.

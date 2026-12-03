@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
@@ -24,6 +25,7 @@ import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_coverage.dart';
 import 'package:omi/services/live_preview/live_words_hole.dart';
@@ -59,7 +61,13 @@ class LiveTranscriptView extends StatefulWidget {
     this.onDismissItem,
     this.jumpToLatestBottom = 84,
     this.held,
+    this.headerScrolls = false,
   });
+
+  /// Experimental design: the page draws its header over this view
+  /// ([ConversationScrollingHeader]). The live lines leave room for it at the top of their list,
+  /// so it scrolls away with them; every other state holds it in place.
+  final bool headerScrolls;
 
   final String? topConversationId;
   final SpeakerRejectionCall? rejectSpeaker;
@@ -183,13 +191,22 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
         final decorated = widget.episode != null;
         // With final lines, the episode page says this in the transcript itself (the tail's catch-up).
         // Without any it sits under the view, and the legacy page's floating controls keep it on top.
-        final behind = _showsLivePreview(provider) && (!decorated || provider.segments.isEmpty)
-            ? ListenableBuilder(
-                listenable: provider.livePreview!,
-                builder: (context, _) => _quietBehindLine(provider) ?? const SizedBox.shrink(),
-              )
-            : null;
-        return Column(
+        // Experimental design: the line is left out; the uploading pill stays hidden as with it.
+        final behind =
+            !ExperimentalDesign.of(context) && _showsLivePreview(provider) && (!decorated || provider.segments.isEmpty)
+                ? ListenableBuilder(
+                    listenable: provider.livePreview!,
+                    builder: (context, _) => _quietBehindLine(provider) ?? const SizedBox.shrink(),
+                  )
+                : null;
+        // Only the plain list of live lines scrolls the header away. Anything fixed above the list
+        // (a notice) or another kind of list keeps the header where it is.
+        final linesScroll = widget.headerScrolls &&
+            _showsLivePreview(provider) &&
+            provider.segments.isEmpty &&
+            provider.localSttFailure == null &&
+            !showOnPhoneBanner(transcribingOnPhone: provider.transcribingOnPhone, usage: usage);
+        final view = Column(
           children: [
             const CaptureRecoveryStatus(),
             if (showOnPhoneBanner(transcribingOnPhone: provider.transcribingOnPhone, usage: usage))
@@ -205,7 +222,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
             Expanded(
               child: _showsLivePreview(provider)
                   ? _previewBody(provider, transcriptSessionId, transcriptScrollState,
-                      widget.topConversationId ?? provider.topConversationId)
+                      widget.topConversationId ?? provider.topConversationId,
+                      headerInset: linesScroll)
                   : provider.segments.isEmpty && provider.photos.isEmpty && widget.held != null
                       ? getTranscriptWidget(
                           false,
@@ -261,6 +279,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
             if (behind != null && decorated) behind,
           ],
         );
+        if (!widget.headerScrolls) return view;
+        return ConversationScrollingHeaderPinned(pinned: !linesScroll, child: view);
       },
     );
   }
@@ -272,11 +292,16 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     CaptureProvider provider,
     String sessionId,
     TranscriptScrollState scrollState,
-    String? conversationId,
-  ) {
+    String? conversationId, {
+    bool headerInset = false,
+  }) {
     final preview = provider.livePreview!;
     if (provider.segments.isEmpty) {
-      return LivePreviewTranscript(preview: preview, bottomInset: widget.jumpToLatestBottom);
+      return LivePreviewTranscript(
+        preview: preview,
+        bottomInset: widget.jumpToLatestBottom,
+        headerInset: headerInset,
+      );
     }
     return _buildChronologicalTimeline(provider, sessionId, scrollState, conversationId, preview: preview);
   }
@@ -762,7 +787,10 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
   bool _showsLivePreview(CaptureProvider provider) {
     final preview = provider.livePreview;
     if (preview == null || !provider.liveWordsShown || !preview.admitted) return false;
-    if (!provider.pendantCaptureVerified || provider.photos.isNotEmpty) return false;
+    // Reliability experiment live_words_cascade: words already heard stay on the page while the
+    // pendant's link is being verified again ("Connecting…"); only the status line changes.
+    final keptThroughConnecting = LivePreviewController.cascadeEnabled() && preview.lines.isNotEmpty;
+    if (!(provider.pendantCaptureVerified || keptThroughConnecting) || provider.photos.isNotEmpty) return false;
     return provider.segments.isEmpty || preview.phase != LivePreviewPhase.unavailable;
   }
 
@@ -1092,13 +1120,30 @@ class LivePreviewTail extends StatefulWidget {
       this.catchUp,
       this.lines,
       this.whenEmpty,
-      this.includeBottomInset = true});
+      this.includeBottomInset = true})
+      : showHeading = true,
+        horizontalInset = OmiSpacing.md;
+
+  /// The conversation page's form: the lines continue the transcript, so there is no heading, no
+  /// side inset (the page already insets the transcript) and no bottom inset.
+  const LivePreviewTail.continuingTranscript(
+      {super.key, required this.preview, required this.coverage, this.lines, this.whenEmpty})
+      : catchUp = null,
+        includeBottomInset = false,
+        showHeading = false,
+        horizontalInset = 0;
 
   final LivePreviewController preview;
   final LivePreviewCoverage coverage;
   final List<LivePreviewLine> Function()? lines;
   final Widget? whenEmpty;
   final bool includeBottomInset;
+
+  /// The "Just now, on this phone" heading over the lines.
+  final bool showHeading;
+
+  /// The lines' own side inset; zero where the parent already insets the transcript.
+  final double horizontalInset;
 
   /// What sits between the final transcript and the preview, rebuilt with the preview's ticks.
   final WidgetBuilder? catchUp;
@@ -1109,23 +1154,46 @@ class LivePreviewTail extends StatefulWidget {
 
 class _LivePreviewTailState extends State<LivePreviewTail> {
   final _rows = <String, ({String text, bool isFinal, bool first, Widget widget})>{};
+  bool _savedLayout = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Register the theme dependency so cached line colours follow palette changes.
     Theme.of(context);
+    _savedLayout = ExperimentalDesign.of(context);
     _rows.clear();
   }
 
-  Widget _line(LivePreviewLine line, bool first) {
+  /// Without the heading the first line keeps the heading's gap from the transcript above it.
+  double get _firstLineTop => widget.showHeading ? OmiSpacing.xs : OmiSpacing.md;
+
+  @override
+  void didUpdateWidget(LivePreviewTail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.showHeading != widget.showHeading || oldWidget.horizontalInset != widget.horizontalInset) {
+      _rows.clear();
+    }
+  }
+
+  Widget _line(LivePreviewLine line, bool first, [LivePreviewLine? previous]) {
+    // Experimental design: the saved transcript's own line layout, with no heading over the lines.
+    if (_savedLayout) {
+      return LiveWordsSavedLine(
+        key: ValueKey('live_preview_tail_${line.id}'),
+        line: line,
+        horizontalInset: widget.horizontalInset,
+        showTime: LiveWordsSavedLine.startsMinute(line, previous),
+      );
+    }
     final cached = _rows[line.id];
     if (cached != null && cached.text == line.text && cached.isFinal == line.isFinal && cached.first == first) {
       return cached.widget;
     }
     final row = Padding(
       key: ValueKey('live_preview_tail_${line.id}'),
-      padding: EdgeInsets.fromLTRB(OmiSpacing.md, first ? OmiSpacing.xs : 0, OmiSpacing.md, OmiSpacing.sm),
+      padding:
+          EdgeInsets.fromLTRB(widget.horizontalInset, first ? _firstLineTop : 0, widget.horizontalInset, OmiSpacing.sm),
       child: Text(line.text,
           style: OmiType.body
               .copyWith(height: 1.4, color: line.isFinal ? OmiColors.textSecondary : OmiColors.textTertiary)),
@@ -1148,8 +1216,8 @@ class _LivePreviewTailState extends State<LivePreviewTail> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (widget.catchUp case final catchUp?) catchUp(context),
-            if (lines.isNotEmpty) const LivePreviewDivider(),
-            for (var i = 0; i < lines.length; i++) _line(lines[i], i == 0),
+            if (lines.isNotEmpty && widget.showHeading && !_savedLayout) const LivePreviewDivider(),
+            for (var i = 0; i < lines.length; i++) _line(lines[i], i == 0, i > 0 ? lines[i - 1] : null),
             if (widget.includeBottomInset) SizedBox(height: MediaQuery.paddingOf(context).bottom + 84),
           ],
         );

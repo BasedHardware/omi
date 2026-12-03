@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from collections import Counter
 from dataclasses import replace
 from functools import partial
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from config.dream_agent import (
     PASS_TIMEOUT_SECONDS,
     DRAIN_TIMEOUT_SECONDS,
     FINISH_MARGIN_SECONDS,
+    LEASE_RECLAIM_MARGIN_SECONDS,
 )
 from config import dream_levers
 from database import dream_feedback
@@ -896,6 +898,40 @@ async def run_session(
     return report, session
 
 
+def _require_no_active_manual_lease(uid):
+    state = dream_store.state_ref(dream_store.client(), uid).get().to_dict() or {}
+    lease = state.get('lease')
+    if not lease:
+        return
+    # Match acquire's reclaim window. Its transaction still decides admission.
+    started = lease.get('started_at')
+    if isinstance(started, datetime):
+        started = started.replace(tzinfo=started.tzinfo or timezone.utc)
+        age = (datetime.now(timezone.utc) - started).total_seconds()
+        if age > DRAIN_TIMEOUT_SECONDS + LEASE_RECLAIM_MARGIN_SECONDS:
+            return
+    raise dream_store.AdmissionDenied('dream_run_in_progress')
+
+
+async def _claim_manual_slot(uid, claim, admission_deadline):
+    if asyncio.get_running_loop().time() >= admission_deadline:
+        return None
+    admission = asyncio.timeout_at(admission_deadline)
+    try:
+        async with admission:
+            for attempt in count():
+                slot = await claim()
+                if slot is not None:
+                    return slot
+                # An owner's existing pass can itself be holding the last slot.
+                await run_blocking(db_executor, _require_no_active_manual_lease, uid)
+                await asyncio.sleep(dream_capacity.retry_delay(attempt))
+    except TimeoutError:
+        if not admission.expired():
+            raise
+        return None
+
+
 async def run_pass(
     uid,
     *,
@@ -908,6 +944,7 @@ async def run_pass(
     dry_run=False,
     bootstrap_tools=None,
     judge=None,
+    request_deadline=None,
 ):
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
         report = {'status': 'not_admitted', 'reason': 'account_pending_deletion'}
@@ -956,13 +993,25 @@ async def run_pass(
     pass_started = asyncio.get_running_loop().time()
     arms = {} if canary else dream_levers.arms(uid)
     mode, allowlisted = admission_for(uid)
-    slot = (
-        await dream_capacity.claim(
-            concurrency(), slot_seconds=timeout_seconds + 120, mode=mode, owner_allowlisted=allowlisted
+    pass_deadline = None if request_deadline is None else request_deadline - FINISH_MARGIN_SECONDS
+    slot = None
+    if not dry_run:
+        claim = partial(
+            dream_capacity.claim,
+            concurrency(),
+            slot_seconds=timeout_seconds + 120,
+            mode=mode,
+            owner_allowlisted=allowlisted,
         )
-        if not dry_run
-        else None
-    )
+        if pass_deadline is None:
+            slot = await claim()
+        else:
+            required_seconds = min(MIN_PASS_SECONDS, timeout_seconds)
+            slot = await _claim_manual_slot(uid, claim, pass_deadline - required_seconds)
+            remaining = int(pass_deadline - asyncio.get_running_loop().time())
+            if slot is not None and remaining < required_seconds:
+                await dream_capacity.release(slot)
+                slot = None
     if not dry_run and slot is None:
         report = {'status': 'waiting', 'reason': 'reserved_capacity', 'wait_cause': 'gateway'}
         record_pass(report)
@@ -1033,6 +1082,10 @@ async def run_pass(
                 question_policy=lambda item: item.value > 2,
             )
         else:
+            # Seed, lease, and intake setup consume the same request budget.
+            if pass_deadline is not None:
+                remaining = int(pass_deadline - asyncio.get_running_loop().time())
+                timeout_seconds = max(0, min(timeout_seconds, remaining))
             report, session = await run_session(
                 uid,
                 seed,

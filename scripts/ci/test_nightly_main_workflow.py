@@ -26,6 +26,10 @@ def jobs(text):
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 
 INTENTIONAL_BUDGET_CHANGES = {
+    # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
+    # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
+    ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "25",
     # Lane 8 adds a port-map job to the reusable workflow. It is skipped on
     # the pinned nightly, and its PR and main-push budget is fixed here.
     ("backend-go-checks.yml", "port-tasks", "runs-on"): "ubuntu-latest",
@@ -73,6 +77,9 @@ INTENTIONAL_BUDGET_CHANGES = {
     # the 720s step line and scaled the p50 forecast to 6; the 900s budget
     # still bounds every shard with headroom.
     ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "30",
+    # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
+    # Give the shared PR/nightly job five more minutes with the same proof list.
+    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "25",
     # 2026-11-03 checkout stalls (run 41672443108): a trickling depth-one
     # fetch exceeded 300s without tripping Git's low-speed retry. Increase the
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom

@@ -63,6 +63,9 @@ class WallV2Contract(unittest.TestCase):
                 self.assertIn(target["url"].rsplit("/", 1)[1], names)
                 self.assertEqual(target["datasource"]["uid"], "omi-admin-api")
                 self.assertEqual(target["url_options"]["method"], "GET")
+                if panel["title"] == "${costTitle}":  # $filter over frames.cost (Infinity JSONata, see its test)
+                    self.assertIn("$filter(frames.cost, function($r){", target["root_selector"])
+                    continue
                 self.assertTrue(target["root_selector"].startswith("frames."))
         self.assertEqual(sum(w for _, w in GEOMETRY.values()), 24)
 
@@ -138,8 +141,8 @@ class WallV2Contract(unittest.TestCase):
 
     def test_cost_stack_counts_every_line_and_marks_estimates(self):
         from build_wall_dashboard import ESTIMATE_OPACITY
-        board = load("omi-tv-v2")
-        cost = next(p for p in board["panels"] if p["title"] == "Cost vs revenue")
+        from build_wall_dashboard import legacy_cost_panel
+        cost = legacy_cost_panel()  # the rollback render (OMI_TV_COST_SOURCE=legacy)
         fields = [c["selector"] for c in cost["targets"][0]["columns"]]
         for line in ["gcp", "vertexLlm", "openai", "anthropic", "sttMeasuredUsd", "sttCashUsd",
                      "sttModulateModelledUsd", "sttEstimateUsd",
@@ -170,6 +173,176 @@ class WallV2Contract(unittest.TestCase):
         self.assertIn("Modulate modelled", cost["description"])
         self.assertNotIn("FinOps modelled", cost["description"])
 
+    def test_legacy_panel_is_exactly_the_pre_ledger_panel(self):
+        """Rollback must render as before: the pre-ledger panel JSON is pinned."""
+        from build_wall_dashboard import legacy_cost_panel
+        pinned = json.loads((HERE / "test_fixtures/pre_ledger_panels.json").read_text())["panels"]
+        self.assertEqual(legacy_cost_panel(), pinned["Cost vs revenue"])
+        board = load("omi-tv-v2")
+        margin = dict(next(p for p in board["panels"] if p["title"] == "Margin by plan"))
+        margin.pop("id"), margin.pop("gridPos"), margin.pop("description")
+        self.assertEqual(margin, {k: v for k, v in pinned["Margin by plan"].items() if k != "description"})
+        # Rollback help text is exactly the pre-ledger text (review r2 P2): each
+        # description is a hidden variable whose legacy branch is the pinned
+        # panel's description, byte for byte.
+        from build_wall_dashboard import help_texts
+        texts = help_texts()
+        for title, name in (("Cost vs revenue", "costHelp"), ("Health", "healthHelp"),
+                            ("Variable margin", "marginHelp")):
+            panel_title = "${costTitle}" if name == "costHelp" else title
+            panel = next(p for p in board["panels"] if p["title"] == panel_title)
+            self.assertEqual(panel["description"], "${%s}" % name, title)
+            self.assertEqual(texts[name][1], pinned[title]["description"], title)
+            self.assertNotEqual(texts[name][0], texts[name][1], title)
+
+    def test_help_variables_pick_the_text_by_the_serving_api(self):
+        from build_wall_dashboard import help_selector, help_texts
+        board = load("omi-tv-v2")
+        variables = {v["name"]: v for v in board["templating"]["list"]}
+        self.assertEqual(set(variables), {*help_texts(), "costTitle"})
+        for name, (ledger, legacy) in help_texts().items():
+            v = variables[name]
+            # Hidden, out of the kiosk URL, re-read with the board's time range.
+            self.assertEqual((v["type"], v["hide"], v["skipUrlSync"], v["refresh"]), ("query", 2, True, 2))
+            q = v["query"]["infinityQuery"]
+            self.assertEqual(q["url"].rsplit("/", 1)[1], "health")
+            self.assertEqual(q["columns"], [{"selector": "text", "text": "text", "type": "string"}])
+            self.assertEqual(q["root_selector"], help_selector(ledger, legacy))
+            # Ledger mode is the API's ledger-only `costSource` frame.
+            self.assertIn("$exists($$.frames.costSource)", q["root_selector"])
+        # The legacy API never emits that frame (it is unchanged by this PR).
+        source = (HERE.parent / "lib/wall-series.ts").read_text()
+        self.assertEqual(source.count('costSource: [{ source: "ledger"'), 1)
+        self.assertIn("function ledgerHealthFrames", source[:source.index('costSource: [{ source: "ledger"')])
+
+    def test_cost_chart_title_reports_ledger_unavailable(self):
+        board = load("omi-tv-v2")
+        chart = next(p for p in board["panels"] if p["title"] == "${costTitle}")
+        variable = next(v for v in board["templating"]["list"] if v["name"] == "costTitle")
+        self.assertEqual(chart["fieldConfig"]["defaults"]["noValue"], "—")
+        self.assertEqual(variable["current"]["value"], "Cost vs revenue")
+        query = variable["query"]["infinityQuery"]
+        self.assertEqual(query["url"].rsplit("/", 1)[1], "health")
+        self.assertEqual(query["root_selector"], "frames.variableMarginSource")
+        self.assertEqual(query["columns"][0]["selector"], "costTitle")
+
+    def test_help_text_in_grafana_matches_the_recorded_run(self):
+        """Real Grafana resolved each variable to the exact text and rendered
+        the legacy tooltips identically to the pinned pre-ledger panels."""
+        from build_wall_dashboard import help_texts
+        golden = json.loads((HERE / "test_fixtures/cost_panel_grafana_frames.json").read_text())
+        for name, (ledger, legacy) in help_texts().items():
+            self.assertEqual(golden["help_values"]["ledger"][name], ledger, name)
+            self.assertEqual(golden["help_values"]["legacy"][name], legacy, name)
+        rendered = golden["help_rendered"]
+        self.assertEqual(rendered["legacy"], rendered["pre_ledger"])
+        for title, text in rendered["ledger"].items():
+            self.assertTrue(text, title)
+            self.assertNotEqual(text, rendered["legacy"][title], title)
+
+    def test_cost_panel_keeps_the_legacy_target_and_adds_the_ledger(self):
+        from build_wall_dashboard import COST_ORDER, legacy_selector
+        pinned = json.loads((HERE / "test_fixtures/pre_ledger_panels.json").read_text())["panels"]["Cost vs revenue"]
+        board = load("omi-tv-v2")
+        cost = next(p for p in board["panels"] if p["title"] == "${costTitle}")
+        legacy, ledger = cost["targets"]
+        # Target A: the pre-ledger target, only the row filter around its own mapping.
+        before = dict(pinned["targets"][0])
+        body = before.pop("root_selector").removeprefix("frames.cost.")
+        self.assertEqual({k: v for k, v in legacy.items() if k != "root_selector"}, before)
+        self.assertEqual(legacy["root_selector"], legacy_selector(body))
+        self.assertTrue(legacy["root_selector"].endswith(f"$rows.{body})"))
+        # Every pre-ledger override, unchanged and first; ledger overrides only
+        # for ledger-only names, so none restyles a legacy field.
+        overrides = cost["fieldConfig"]["overrides"]
+        self.assertEqual(overrides[:len(pinned["fieldConfig"]["overrides"])], pinned["fieldConfig"]["overrides"])
+        legacy_names = {c["text"] for c in legacy["columns"]}
+        for o in overrides[len(pinned["fieldConfig"]["overrides"]):]:
+            self.assertNotIn(o["matcher"]["options"], legacy_names)
+        self.assertEqual(cost["fieldConfig"]["defaults"], {**pinned["fieldConfig"]["defaults"], "noValue": "—"})
+        self.assertEqual(cost["options"], pinned["options"])
+        # Organize keeps each frame's own order; merge first (organize does not
+        # order fields across two frames).
+        self.assertEqual(cost["transformations"][0], {"id": "merge", "options": {}})
+        order = cost["transformations"][1]["options"]["indexByName"]
+        self.assertEqual(sorted(order, key=order.get), COST_ORDER)
+        pinned_order = pinned["transformations"][0]["options"]["indexByName"]
+        self.assertEqual([n for n in COST_ORDER if n in pinned_order], sorted(pinned_order, key=pinned_order.get))
+        ledger_names = [c["text"] for c in ledger["columns"]]
+        self.assertEqual(set(ledger_names) | legacy_names, set(COST_ORDER))
+        self.assertEqual(ledger_names[:9], ["date", "GCP usage", "LLM", "STT", "Fees & Pinecone", "Other variable",
+                                            "GCP fixed", "SaaS & infra", "Other fixed"])
+
+    def test_cost_selectors_in_grafana_match_the_recorded_run(self):
+        """`verify_cost_panel_local.py` ran these exact selectors in Grafana
+        13.1.3 + Infinity 4.1.1 (whose JSONata errors on an empty result and
+        wraps an array constructor as one row). Re-run it after any change."""
+        golden = json.loads((HERE / "test_fixtures/cost_panel_grafana_frames.json").read_text())
+        pinned = json.loads((HERE / "test_fixtures/pre_ledger_panels.json").read_text())["panels"]["Cost vs revenue"]
+        cost = next(p for p in load("omi-tv-v2")["panels"] if p["title"] == "${costTitle}")
+        self.assertEqual(golden["selectors"], {"pre_ledger": pinned["targets"][0]["root_selector"],
+                                               "legacy": cost["targets"][0]["root_selector"],
+                                               "ledger": cost["targets"][1]["root_selector"]})
+        self.assertEqual(golden["transformations"], cost["transformations"])
+        # Legacy input carries nonzero STT (measured, cash, modelled), fees and infra.
+        for row in golden["input"]["legacy"]:
+            for field in ("stt", "sttMeasuredUsd", "sttCashUsd", "sttModulateModelledUsd", "fees", "infra"):
+                self.assertGreater(row[field], 0, field)
+        before, after = golden["pre_ledger_panel"]["legacy"]["A"], golden["panel"]["legacy"]["A"]
+        self.assertIsNone(after["error"])
+        self.assertEqual(after, before)  # same fields, every value, as the pre-ledger panel
+        frame = after["frames"][0]
+        self.assertEqual(frame["STT actual"], [210] * 7)  # measured 180 + cash 30
+        self.assertEqual(frame["STT est/model"], [50] * 7)  # modelled Modulate
+        self.assertTrue(golden.get("legacy_render_pixel_identical"))
+        for mode, active, idle in (("legacy", "A", "B"), ("one", "A", "B"), ("ledger", "B", "A")):
+            result = golden["panel"][mode]
+            self.assertIsNone(result[active]["error"], mode)
+            self.assertIsNone(result[idle]["error"], mode)
+            self.assertEqual(result[idle]["frames"], [{}], mode)  # no fields: no legend entries
+            self.assertEqual(len(next(iter(result[active]["frames"][0].values()))), len(golden["input"][mode]))
+        ledger = golden["panel"]["ledger"]["B"]["frames"][0]
+        self.assertEqual(ledger["GCP usage"][2], None)  # the old-method day stays a gap
+        self.assertEqual(ledger["Revenue"][2], 3300)
+        for ref in ("A", "B"):  # an empty cost frame is no query error
+            self.assertIsNone(golden["panel"]["empty"][ref]["error"])
+            self.assertEqual(golden["panel"]["empty"][ref]["frames"], [{}])
+
+    def test_cost_stack_reads_the_ledger_groups(self):
+        from build_wall_dashboard import COST_FIXED, COST_VARIABLE, LEDGER_BASIS
+        board = load("omi-tv-v2")
+        cost = next(p for p in board["panels"] if p["title"] == "${costTitle}")
+        fields = [c["selector"] for c in cost["targets"][1]["columns"]]
+        # Stack order: variable groups first, then fixed; then the lines.
+        self.assertEqual(fields[1:9], ["gcpUsage", "llm", "stt", "feesPinecone", "otherVariable",
+                                       "gcpFixed", "saasInfra", "otherFixed"])
+        for line in ["variableTotal", "revenuePerDay", "memoTotal", "ptMemo", "devMemo", "modulateModelled", "openai",
+                     "anthropic", "vertexPaygo", "soniox", "modulate", "stripeSubscription", "pinecone", "total"]:
+            self.assertIn(line, fields)
+        styled = {o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
+                  for o in cost["fieldConfig"]["overrides"]}
+        for _, name, hex_ in COST_VARIABLE + COST_FIXED:
+            if name != "LLM":  # shares the legacy LLM override (same color)
+                self.assertEqual(styled[name]["color"], {"mode": "fixed", "fixedColor": hex_})
+        self.assertEqual(styled["LLM"]["color"]["fixedColor"], dict((n, h) for _, n, h in COST_VARIABLE)["LLM"])
+        for name in ("Variable cost", "Revenue"):  # lines, never stacked into the cost
+            self.assertEqual(styled[name]["custom.stacking"]["mode"], "none")
+            self.assertEqual(styled[name]["custom.drawStyle"], "line")
+        self.assertFalse(styled["Variable cost"]["custom.spanNulls"])  # a gap day breaks it
+        for name in ("Vertex/Gemini pay-go", "Soniox", "Modulate", "Stripe fees (subs)", "Pinecone",
+                     "Memo (not in totals)", "Vertex PT (memo)", "Dev GCP (memo)", "Modulate model (cross-check)"):
+            self.assertEqual(styled[name]["custom.stacking"]["mode"], "none")
+            self.assertEqual(styled[name]["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
+        from build_wall_dashboard import help_texts
+        ledger_text = help_texts()["costHelp"][0]
+        for phrase in ("same usable-day rule", "Ledger unavailable", "omi_finops.spend_daily", "margin_daily", LEDGER_BASIS, "Memo lines are shown, never summed",
+                       "provisioned throughput", "development project", "Other variable", "÷ 30.44", "a gap",
+                       "company-overhead and one-time SaaS", "cross-check", "within $0.01"):
+            self.assertIn(phrase, ledger_text)
+        for gone in ("One-time GCP", "one-time incident", "spike", "14-day median", "Soniox console", "$5.3K",
+                     "$4.8K", "est/model", "estimate as of"):
+            self.assertNotIn(gone, ledger_text)
+
     def test_status_colors_curve_placeholder_and_data_through(self):
         from build_wall_dashboard import STATUS_BAD, STATUS_GOOD
         board = load("omi-tv-v2")
@@ -195,6 +368,9 @@ class WallV2Contract(unittest.TestCase):
                 continue
             order = next(t["options"]["indexByName"] for t in panel.get("transformations", [])
                          if t["id"] == "organize")
+            if panel["title"] == "${costTitle}":  # two frames, one order (its own test)
+                self.assertEqual(set(order), set(names))
+                continue
             self.assertEqual(sorted(order, key=order.get), names, panel["title"] or panel["targets"][0]["root_selector"])
 
     def test_cohort_curve_lists_by_date_on_one_ramp(self):
@@ -301,8 +477,8 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual((money["custom.lineWidth"], money["custom.fillOpacity"], money["custom.axisPlacement"]),
                          (0, 0, "hidden"))
         self.assertNotIn("min", free)  # Free keeps its own centred, data-fitted axis
-        for phrase in ("Allocated estimate", "cost-active user-days", "speech seconds", "point-in-time snapshot",
-                       "~3 days back"):
+        for phrase in ("cost-active user-days", "both cost totals", "reconcile to the ledger",
+                       "unattributed amount", "Each plan's share is an estimate"):
             self.assertIn(phrase, panel["description"])
         # It closes the Revenue column; its data-through text stays in the API
         # (frames.marginStatus), not as a tiny line on the wall (David 2026-11-06).
@@ -319,7 +495,10 @@ class WallV2Contract(unittest.TestCase):
         blob = json.dumps(health, ensure_ascii=False)
         self.assertIn("All-in/day", blob)
         self.assertIn("Uptime", blob)
-        self.assertIn("attempt-weighted", blob)
+        from build_wall_dashboard import help_texts
+        self.assertEqual(health["description"], "${healthHelp}")
+        for text in help_texts()["healthHelp"]:  # ledger and rollback text alike
+            self.assertIn("attempt-weighted", text)
         self.assertNotIn('"Cost / day"', blob)
         self.assertNotIn('"Cost / user"', blob)
 
@@ -344,15 +523,23 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual(source["gridPos"]["y"], tile["gridPos"]["y"] + tile["gridPos"]["h"])
         self.assertEqual(source["gridPos"]["w"], tile["gridPos"]["w"])
         self.assertEqual(source["gridPos"]["h"], 1)
-        self.assertIn("Settled", tile["description"])
+        from build_wall_dashboard import help_texts
+        ledger_text = help_texts()["marginHelp"][0]
+        self.assertIn("Settled", ledger_text)
         self.assertEqual(tile["fieldConfig"]["defaults"]["unit"], "percent")
         steps = tile["fieldConfig"]["defaults"]["thresholds"]["steps"]
         self.assertEqual([s["value"] for s in steps], [None, 50])
         self.assertEqual(steps[1]["color"], STATUS_GOOD)
         # The definition is on the wall, not in a separate doc.
-        for phrase in ("MRR − real monthly cost", "Vertex reserved", "OpenAI, Soniox, Modulate (Mercury cash), OpenRouter and Pinecone",
-                       "Goal 50%", "60 days", "non-USD paying subscriptions", "no MRR book"):
-            self.assertIn(phrase, tile["description"])
+        for phrase in ("(revenue − variable cost) ÷ revenue", "omi_finops.margin_daily", "omi_finops.spend_daily",
+                       "provisioned throughput", "cash MRR", "trial-adjusted margin is only ever a labelled forecast",
+                       "always the latest usable ledger day's 7-day margin", "reconciles with margin_daily within $0.01",
+                       "Settled · Nov 25 · Nov 26 gap", "No usable ledger day", "Ledger unavailable",
+                       "margin_daily returns no rows", "The hourly margin meter is not used", "Goal 50%", "60 days",
+                       "no margin"):
+            self.assertIn(phrase, ledger_text)
+        for gone in ("under 3 hours old", "Hourly meter ·", "meter stale", "No complete ledger week"):
+            self.assertNotIn(gone, ledger_text)
         # Cost vs revenue on Health covers the run-rate view; the duplicate
         # chart and the tiny status lines are gone (David 2026-11-06).
         titles = {p["title"] for p in board["panels"]}
@@ -368,10 +555,18 @@ class WallV2Contract(unittest.TestCase):
         source = (HERE.parent / "lib/wall-cost.ts").read_text()
         self.assertEqual(re.search(r'STT_AS_OF = "([\d-]+)"', source).group(1), ESTIMATES_AS_OF)
         self.assertEqual(re.search(r'SAAS_AS_OF = "([\d-]+)"', source).group(1), ESTIMATES_AS_OF)
-        board = load("omi-tv-v2")
-        for title in ("Health", "Cost vs revenue"):
-            panel = next(p for p in board["panels"] if p["title"] == title)
-            self.assertIn(f"estimate as of {ESTIMATES_AS_OF}", panel["description"])
+        from build_wall_dashboard import help_texts
+        # Dated estimates exist only in the legacy model, so only its text says so.
+        for name in ("healthHelp", "costHelp"):
+            self.assertIn(f"estimate as of {ESTIMATES_AS_OF}", help_texts()[name][1])
+
+    def test_cost_descriptions_lead_with_the_ledger(self):
+        from build_wall_dashboard import LEDGER_BASIS, help_texts
+        for name, (ledger_text, legacy_text) in help_texts().items():
+            self.assertIn(LEDGER_BASIS, ledger_text, name)
+            self.assertNotIn("OMI_TV_COST_SOURCE", legacy_text, name)  # the pre-ledger text, nothing added
+            for gone in ("estimate as of", "configured, dated estimates", "Soniox-console", "$5.3K", "$4.8K"):
+                self.assertNotIn(gone, ledger_text)
 
     def test_platform_hues_mean_platforms(self):
         from build_wall_dashboard import PLATFORM

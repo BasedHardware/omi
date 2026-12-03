@@ -9,9 +9,23 @@ Answers, deterministically from the request body:
   asks for structure (``response_format.json_schema``, ``tools``/``functions``, or a
   LangChain "conforms to the JSON schema below" block in the prompt) the reply is the
   smallest instance of that schema, with strings seeded from the last user message so
-  different conversations get different titles. Otherwise a short text reply.
+  different conversations get different titles. Otherwise a short text reply. Random
+  UUIDs (version 4) in that message are renamed ``uuid4#1``, ``uuid4#2``, ... in first-seen
+  order before seeding, the rule ``determinism.py`` applies to run artifacts: a prompt that
+  cites random ids the product minted (transcript segment ids, for one) gets the same answer
+  on every repeat.
 - ``POST /v1/messages`` (Anthropic shape), the same rules, ``tool_use`` when tools are given.
 - ``POST /v1/embeddings``: unit vectors from a hash of each input (``dimensions`` or 3072).
+- ``POST /v1/systemone`` with a Jev decision body (``state`` and ``questions``, ``utils/llm/jev_client.py``):
+  every ``noul`` question answers 1.0 (true) and every ``choice`` question puts all its probability on its
+  first option. The one Jev lane today asks ``worth_keeping``, so the fake keeps, as the chat fake answers
+  ``discard: false``. A 2xx answer is what lets the proxy cache the call; before this route the fake
+  answered 404, the proxy caches only 2xx, so ``jev_conversation_relevance`` missed on every identical
+  re-run. Other ``/v1/systemone`` bodies (gateway prefilter steps) still get 404.
+
+Scripted failures (``FakeUpstream(failures=[{'model': 'part', 'times': 2, 'status': 503}])``): the next
+``times`` POST requests whose body ``model`` contains ``model`` are answered with ``status`` and an error
+body instead, in request order, so a scenario can make one lane's call fail a known number of times.
 
 Usage counts are reported so the proxy prices the call. ``FakeUpstream(...).start()`` runs
 it on a loopback thread; ``python -m testing.pipeline_lab.llm_proxy.fake_upstream --port N``
@@ -50,6 +64,14 @@ def _schema_block(text: str) -> str | None:
 
 
 _WORD = re.compile(r"[A-Za-z][A-Za-z'-]+")
+# The same pattern as ``determinism._UUID4``: the ids the repeat comparison renames.
+_UUID4 = re.compile(r'\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b')
+
+
+def _stable_ids(text: str) -> str:
+    """``text`` with every random UUID renamed ``uuid4#n`` in first-seen order (the same id, the same name)."""
+    names: dict[str, str] = {}
+    return _UUID4.sub(lambda match: names.setdefault(match.group(0), f'uuid4#{len(names) + 1}'), text)
 
 
 def _words(text: str) -> list[str]:
@@ -64,7 +86,7 @@ def _seed_text(messages: list[Any]) -> str:
         if isinstance(content, list):
             content = ' '.join(str(part.get('text') or '') for part in content if isinstance(part, dict))
         if content:
-            return str(content)
+            return _stable_ids(str(content))
     return 'synthetic conversation'
 
 
@@ -166,6 +188,11 @@ V3_OUTLINE_MARK = "You outline one stretch of a person's day"
 V3_SHORT_TASKS_MARK = 'Return JSON {"action_items": [...]}'
 _OUTLINE_LINE = re.compile(r'^\[L(\d+) \d\d:\d\d\] [^:]+: (.*)$', re.MULTILINE)
 TOPIC_SWITCH = 'switching topics'
+# Markers built from the scenario fill vocabulary (``scenario/spec.py`` FILL_WORDS; fill lines never repeat a
+# word back to back): ``hazel hazel`` starts a new conversation like ``switching topics``, ``tundra tundra``
+# starts a ``background`` entry (passive speech the wearer takes no part in).
+TOPIC_SWITCH_SYNTHETIC = 'hazel hazel'
+BACKGROUND_MARK = 'tundra tundra'
 
 
 def scripted_reply(prompt: str) -> Optional[str]:
@@ -173,12 +200,22 @@ def scripted_reply(prompt: str) -> Optional[str]:
 
     - the conversations-v3 outline (``utils/conversations/v3/outline.SYSTEM_PROMPT``): one
       conversation per stretch, plus a new one at every line containing ``switching topics``
-      (so tests can force a split), titled from the line's words;
+      or ``hazel hazel`` (so tests can force a split), and a ``background`` one at every line containing
+      ``tundra tundra``, titled from the line's words;
     - v3 short-clip tasks (``models.short_tasks``): ``{"action_items": []}``.
     """
     if V3_OUTLINE_MARK in prompt:
         lines = [(int(n), text) for n, text in _OUTLINE_LINE.findall(prompt)]
-        firsts = [1] + [n for n, text in lines if n > 1 and TOPIC_SWITCH in text.lower()]
+        firsts = [1] + [
+            n
+            for n, text in lines
+            if n > 1
+            and (
+                TOPIC_SWITCH in text.lower()
+                or TOPIC_SWITCH_SYNTHETIC in text.lower()
+                or BACKGROUND_MARK in text.lower()
+            )
+        ]
         conversations = []
         for first in firsts:
             text = next((t for n, t in lines if n == first), 'synthetic stretch')
@@ -188,7 +225,7 @@ def scripted_reply(prompt: str) -> Optional[str]:
                     'first_line': first,
                     'title': title,
                     'line': f'You talked about {title.lower()}.',
-                    'kind': 'conversation',
+                    'kind': 'background' if BACKGROUND_MARK in text.lower() else 'conversation',
                     'people': [],
                     'emoji': '🧪',
                     'sections': [{'first_line': first, 'title': title}],
@@ -239,7 +276,13 @@ class _Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             self._send(400, {'error': 'bad json'})
             return
-        self.server.requests.append({'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}})  # type: ignore[attr-defined]
+        model = str(body.get('model') or '')
+        row = {'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}, 'model': model}
+        self.server.requests.append(row)  # type: ignore[attr-defined]
+        status = self._scripted_failure(model)
+        if status is not None:
+            self._send(status, {'error': {'message': 'fake upstream: scripted failure', 'type': 'server_error'}})
+            return
         path = self.path.split('?')[0].rstrip('/')
         if path.endswith('/embeddings'):
             self._embeddings(body)
@@ -247,8 +290,36 @@ class _Handler(BaseHTTPRequestHandler):
             self._chat(body)
         elif path.endswith('/messages'):
             self._anthropic(body)
+        elif path.endswith('/systemone') and isinstance(body.get('questions'), dict) and 'state' in body:
+            self._jev(body)
         else:
             self._send(404, {'error': 'fake upstream: unsupported path'})
+
+    def _scripted_failure(self, model: str) -> Optional[int]:
+        """The status to fail this request with, when a scripted failure still has turns left for its model."""
+        with self.server.failure_lock:  # type: ignore[attr-defined]
+            for rule in self.server.failures:  # type: ignore[attr-defined]
+                if rule['times'] > 0 and rule['model'] in model:
+                    rule['times'] -= 1
+                    rule['served'] = rule.get('served', 0) + 1
+                    return int(rule['status'])
+        return None
+
+    def _jev(self, body: dict[str, Any]) -> None:
+        answers: dict[str, Any] = {}
+        for name, question in body['questions'].items():
+            kind = question.get('type') if isinstance(question, dict) else None
+            if kind == 'choice':
+                options = question.get('options') or question.get('choices') or []
+                options = list(options.keys() if isinstance(options, dict) else options)
+                answers[name] = {'probabilities': {str(o): (1.0 if i == 0 else 0.0) for i, o in enumerate(options)}}
+            else:
+                answers[name] = {'noul': 1.0}
+        prompt_tokens = _tokens(str(body.get('state') or '')) + _tokens(json.dumps(body['questions']))
+        self._send(
+            200,
+            {'answers': answers, 'usage': {'prompt_tokens': prompt_tokens, 'completion_tokens': len(answers)}},
+        )
 
     def _embeddings(self, body: dict[str, Any]) -> None:
         inputs = body.get('input')
@@ -359,13 +430,19 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class FakeUpstream:
-    """Loopback fake gateway. ``start()`` returns self; ``url``; ``stop()``. ``requests`` logs path + headers."""
+    """Loopback fake gateway. ``start()`` returns self; ``url``; ``stop()``. ``requests`` logs each request's
+    path, headers and model name."""
 
-    def __init__(self, port: int = 0, *, dimensions: int = DEFAULT_DIMENSIONS):
+    def __init__(
+        self, port: int = 0, *, dimensions: int = DEFAULT_DIMENSIONS, failures: Optional[list[dict[str, Any]]] = None
+    ):
         self._server = ThreadingHTTPServer(('127.0.0.1', port), _Handler)
         self._server.daemon_threads = True
         self._server.requests = []  # type: ignore[attr-defined]
         self._server.dimensions = dimensions  # type: ignore[attr-defined]
+        # Scripted failures, each {'model': name part, 'times': turns left, 'status': HTTP status}.
+        self._server.failures = [dict(rule) for rule in failures or []]  # type: ignore[attr-defined]
+        self._server.failure_lock = threading.Lock()  # type: ignore[attr-defined]
         self._thread: Optional[threading.Thread] = None
 
     @property
@@ -376,6 +453,19 @@ class FakeUpstream:
     @property
     def requests(self) -> list[dict[str, Any]]:
         return self._server.requests  # type: ignore[attr-defined]
+
+    def failures_served(self) -> list[dict[str, Any]]:
+        """Each scripted failure with how many requests it failed (``served``) and how many turns are left."""
+        with self._server.failure_lock:  # type: ignore[attr-defined]
+            return [
+                {
+                    'model': rule['model'],
+                    'status': rule['status'],
+                    'served': rule.get('served', 0),
+                    'left': rule['times'],
+                }
+                for rule in self._server.failures  # type: ignore[attr-defined]
+            ]
 
     def start(self) -> 'FakeUpstream':
         self._thread = threading.Thread(target=self._server.serve_forever, name='lab-fake-upstream', daemon=True)

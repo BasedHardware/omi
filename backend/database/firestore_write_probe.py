@@ -162,6 +162,15 @@ _WRITE_PLUMBING_FUNCTIONS = frozenset(
         # ProjectionStore's transaction runner: name the store method (ready, complete,
         # acknowledge, ...) instead of `run` (~32M writes/day on 2026-11-25).
         ('database.batch_pipeline_projection', 'run'),
+        # Transcript-pointer transaction runners and their read-deadline decorator:
+        # name the conversation writer that called them. About 45 callers shared the
+        # `transcript_pointer:run_preloaded_operation` label (1.52M privacy-token
+        # rotations/day on 2026-12-02, SCA-3508).
+        ('database.transcript_pointer', 'run_preloaded_operation'),
+        ('database.transcript_pointer', 'run_preloaded_transactional'),
+        ('database.transcript_pointer', 'run_preloaded_transaction_with_contention_retry'),
+        ('database.transcript_pointer', 'run'),
+        ('database.transcript_multipart', 'read'),
     }
 )
 _OTHER = 'other'
@@ -268,20 +277,32 @@ def _record(writes: Iterable[Any], caller: str) -> None:
         try:
             FIRESTORE_BILLED_WRITES.labels(collection=collection, op=op, database=database).inc(amount)
         except Exception:
-            logger.warning('firestore write probe failed to record', exc_info=True)
+            _warn_record_failure()
         attribution_op = _ATTRIBUTION_OPS.get(op, op)
         try:
             FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection=collection, op=attribution_op, caller=write_caller).inc(
                 amount
             )
         except Exception:
-            logger.warning('firestore write probe failed to record', exc_info=True)
+            _warn_record_failure()
         try:
             FIRESTORE_BILLED_WRITES_BY_ORIGIN.labels(origin=origin, collection=collection, op=attribution_op).inc(
                 amount
             )
         except Exception:
             pass  # Attribution must never affect a write or the counters above.
+
+
+def _warn_record_failure() -> None:
+    """Keep both counter and warning failures outside the Firestore result path."""
+    try:
+        # Import lazily: v3 metrics imports this probe for its write-count context manager.
+        from utils.conversations.v3.metrics import safe_metric
+
+        safe_metric(lambda: logger.warning('firestore write probe failed to record', exc_info=True))
+    except Exception:
+        # The probe runs after an RPC may have committed, so telemetry imports must fail closed too.
+        pass
 
 
 def _request_writes(request: Any, kwargs: dict[str, Any]) -> list:

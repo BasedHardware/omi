@@ -28,6 +28,7 @@ from config.request_clock import context_fields
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.batch_pipeline.scheduler import owner_key
 from utils.executors import run_blocking, db_executor, storage_executor, sync_executor
+from utils.sync import designed_refusal
 
 EVENTS = Counter('omi_batch_upload_coalescing_total', 'Pre-unit custody outcomes; no identities', ['outcome'])
 SCAN_EVENTS = Counter('omi_batch_upload_coalescing_scan_total', 'Strict scan outcomes; no identities', ['outcome'])
@@ -159,11 +160,13 @@ def _pack(paths, arguments):
 
 
 async def offer(store, artifacts, seed, *, arguments, context, language, policy, now=None):
-    """Called only after ordinary route/privacy selection, before unit staging."""
+    """Hold a non-recording sync upload after route and privacy selection."""
     if not config.enabled():
         return None
     now = time.time() if now is None else now
     upload_context = arguments.get('intake_context') or {}
+    if upload_context.get('end_id'):
+        return None
     session = upload_context.get('recording_session_id')
     if not (
         arguments['conversation_id']
@@ -197,7 +200,7 @@ async def offer(store, artifacts, seed, *, arguments, context, language, policy,
         duration_seconds=seconds,
         privacy_generation=context.generation,
     )
-    uri = await run_blocking(storage_executor, artifacts.stage_audio, item, body)
+    uri = await run_blocking(storage_executor, artifacts.stage_audio, item, body, record_origin=False)
     member = {
         'owner_id': arguments['uid'],
         'owner_key': owner_key(arguments['uid']),
@@ -238,6 +241,9 @@ async def offer(store, artifacts, seed, *, arguments, context, language, policy,
     if admitted == 'wait':
         from fastapi.responses import JSONResponse
 
+        # Intentional coalescing wait: bounded reason for the rollout guard. It shares
+        # the sync_batch_unavailable code with admission failures, which stay unmarked.
+        designed_refusal.mark_designed_refusal('coalescing_wait')
         return JSONResponse(
             status_code=503,
             headers={'Retry-After': '1'},

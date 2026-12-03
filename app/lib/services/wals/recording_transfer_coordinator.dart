@@ -17,12 +17,16 @@ enum WakeTrigger {
   startup,
   periodic,
   foregrounded,
+  mobileBatchReady,
   connectivityRestored,
   deviceConnected,
   socketReconnected,
   dataStalled,
   cooldownElapsed,
   userRetry,
+  ringChunkDurable,
+  liveTailDurable,
+  manualRingUpload,
 
   /// Periodic in-process wake while recordings wait to upload. Wake sources
   /// are all event-driven otherwise, and a missed event stranded rows for hours.
@@ -42,6 +46,7 @@ class RecordingTransferDrainResult {
     required this.failed,
     required this.needsReconciliation,
     this.contended = false,
+    this.heldOnly = false,
   });
 
   /// Nothing eligible to drain (empty backlog). Not a retry signal.
@@ -49,26 +54,29 @@ class RecordingTransferDrainResult {
       : attempted = false,
         failed = false,
         needsReconciliation = false,
-        contended = false;
+        contended = false,
+        heldOnly = false;
 
   /// Drain could not run because another sync owned the seam. Retry later.
   const RecordingTransferDrainResult.contended()
       : attempted = false,
         failed = false,
         needsReconciliation = false,
-        contended = true;
+        contended = true,
+        heldOnly = false;
 
   final bool attempted;
   final bool failed;
   final bool needsReconciliation;
   final bool contended;
+  final bool heldOnly;
 }
 
 typedef RecordingTransferPass = Future<void> Function();
 typedef RecordingTransferDrain = Future<RecordingTransferDrainResult> Function();
 typedef RecordingTransferCooldownScheduler = void Function(Duration delay, void Function() callback);
 typedef RecordingTransferTimeoutScheduler = void Function(Duration delay, void Function() callback);
-typedef RecordingTransferKeepAlive = Future<void> Function();
+typedef AcquireTransferLease = Future<Future<void> Function()> Function();
 
 /// The single owner for recording recovery.
 ///
@@ -92,8 +100,7 @@ class RecordingTransferCoordinator {
     RecordingTransferCooldownScheduler? scheduleCooldown,
     RecordingTransferTimeoutScheduler? scheduleTimeout,
     void Function()? onTransferAdmitted,
-    RecordingTransferKeepAlive? onTransferStarted,
-    RecordingTransferKeepAlive? onTransferFinished,
+    AcquireTransferLease? acquireTransferLease,
     RecordingTransferPass? onConnectivityRestored,
     Stream<void>? networkChanges,
     bool Function()? hasPendingWork,
@@ -112,8 +119,7 @@ class RecordingTransferCoordinator {
         _scheduleCooldown = scheduleCooldown,
         _scheduleTimeout = scheduleTimeout,
         _onTransferAdmitted = onTransferAdmitted,
-        _onTransferStarted = onTransferStarted,
-        _onTransferFinished = onTransferFinished,
+        _acquireTransferLease = acquireTransferLease,
         _onConnectivityRestored = onConnectivityRestored,
         _hasPendingWork = hasPendingWork,
         _hasAcceptedJobs = hasAcceptedJobs,
@@ -174,13 +180,35 @@ class RecordingTransferCoordinator {
   RecordingTransferCooldownScheduler? _scheduleCooldown;
   RecordingTransferTimeoutScheduler? _scheduleTimeout;
   void Function()? _onTransferAdmitted;
-  RecordingTransferKeepAlive? _onTransferStarted;
-  RecordingTransferKeepAlive? _onTransferFinished;
+  AcquireTransferLease? _acquireTransferLease;
   RecordingTransferPass? _onConnectivityRestored;
   bool Function()? _hasPendingWork;
   bool Function()? _hasAcceptedJobs;
   Timer? _receiptTimer;
   RecordingTransferPassTimedOut? _onPassTimedOut;
+  void Function({String? deviceId, bool fromBle})? onRingWake;
+  Future<bool> Function()? onManualRingWake;
+  Future<void>? _manualRingSync;
+  int _manualRingGeneration = 0;
+
+  void cancelManualRingSync() {
+    _manualRingGeneration++;
+    _manualRingSync = null;
+  }
+
+  /// The pass that currently owns the transfer seam, if any, including an
+  /// abandoned one that has not exited yet. A bulk clear waits on it (bounded)
+  /// after cancelling, so it does not delete files an upload is still reading.
+  Future<void>? get activePass => _inFlight ?? _abandonedPass;
+
+  /// A storage notification can reach Dart in the background while HTTP is
+  /// waiting. Never enqueue this on the upload pass.
+  void wakeRingFromBle(String deviceId) => onRingWake?.call(deviceId: deviceId, fromBle: true);
+
+  void wakeForRingChunk() {
+    if (_abandonedPassRunning || nextCooldownAt != null || !_autoUploadEnabled()) return;
+    unawaited(wake(WakeTrigger.ringChunkDurable));
+  }
 
   StreamSubscription<bool>? _connectivitySubscription;
   StreamSubscription<void>? _networkChangeSubscription;
@@ -190,7 +218,9 @@ class RecordingTransferCoordinator {
   WakeTrigger? _pendingWake;
   WakeTrigger? _wakeBeforeConfigured;
   bool _configured = false;
-  bool _foreground = true;
+  final _foregroundState = ValueNotifier(true);
+  ValueListenable<bool> get foregroundState => _foregroundState;
+  bool get _foreground => _foregroundState.value;
   bool _wasConnected = true;
   int _failureStreak = 0;
   int _cooldownGeneration = 0;
@@ -255,8 +285,7 @@ class RecordingTransferCoordinator {
     required Stream<bool> connectivityChanges,
     required bool initiallyConnected,
     void Function()? onTransferAdmitted,
-    RecordingTransferKeepAlive? onTransferStarted,
-    RecordingTransferKeepAlive? onTransferFinished,
+    AcquireTransferLease? acquireTransferLease,
     RecordingTransferPass? onConnectivityRestored,
     Stream<void>? networkChanges,
     bool Function()? hasPendingWork,
@@ -270,8 +299,7 @@ class RecordingTransferCoordinator {
     _drainLiveCapture = drainLiveCapture;
     _autoUploadEnabled = autoUploadEnabled;
     _onTransferAdmitted = onTransferAdmitted ?? _onTransferAdmitted;
-    _onTransferStarted = onTransferStarted ?? _onTransferStarted;
-    _onTransferFinished = onTransferFinished ?? _onTransferFinished;
+    _acquireTransferLease = acquireTransferLease ?? _acquireTransferLease;
     _onConnectivityRestored = onConnectivityRestored ?? _onConnectivityRestored;
     _hasPendingWork = hasPendingWork ?? _hasPendingWork;
     _receiptTimer?.cancel();
@@ -284,7 +312,7 @@ class RecordingTransferCoordinator {
     final queued = _wakeBeforeConfigured;
     _wakeBeforeConfigured = null;
     if (queued != null) {
-      scheduleMicrotask(() => wake(queued));
+      scheduleMicrotask(() => _wakeUpload(queued));
     }
   }
 
@@ -327,16 +355,57 @@ class RecordingTransferCoordinator {
   /// running in the background while the process is alive (bounded by
   /// [_maxBackgroundRetries]); a coalesced extra pass stays foreground-only (#5221).
   void setForeground(bool isForeground) {
-    _foreground = isForeground;
-    if (!isForeground) {
+    if (!isForeground && _pendingWake != WakeTrigger.mobileBatchReady) {
       _pendingWake = null;
     }
+    _foregroundState.value = isForeground;
   }
 
   /// Coalesces concurrent events into a single extra serial pass. Five wakes
   /// during one pass therefore run at most two passes and never parallel drains,
   /// including while backgrounded.
   Future<void> wake(WakeTrigger trigger) {
+    switch (trigger) {
+      case WakeTrigger.deviceConnected:
+      case WakeTrigger.foregrounded:
+      case WakeTrigger.startup:
+        onRingWake?.call();
+      case WakeTrigger.userRetry:
+        final readRing = onManualRingWake;
+        if (readRing != null) {
+          final active = _manualRingSync;
+          if (active != null) return active;
+          late final Future<void> request;
+          request = _syncManualRing(readRing).whenComplete(() {
+            // A cancelled request can finish after a replacement starts.
+            if (identical(_manualRingSync, request)) _manualRingSync = null;
+          });
+          return _manualRingSync = request;
+        }
+      default:
+        break;
+    }
+    return _wakeUpload(trigger);
+  }
+
+  Future<void> _syncManualRing(Future<bool> Function() readRing) async {
+    final generation = _manualRingGeneration;
+    // Start submitting phone audio immediately. One pass after the ring's
+    // last durable write covers everything missed by that early snapshot.
+    final read = readRing();
+    await Future.wait<void>([read, _wakeUpload(WakeTrigger.userRetry)]);
+    if (!await read) return;
+    while (generation == _manualRingGeneration) {
+      final active = _inFlight ?? _abandonedPass;
+      if (active == null) {
+        await _wakeUpload(WakeTrigger.manualRingUpload);
+        return;
+      }
+      await active;
+    }
+  }
+
+  Future<void> _wakeUpload(WakeTrigger trigger) {
     // Reconnect and periodic background wakes discover device storage and drain
     // backlog inside a sync-only scope. Other eligible background recovery is
     // limited to recent conversation-bound phone WALs. All are bounded in _run.
@@ -364,14 +433,10 @@ class RecordingTransferCoordinator {
     pass.whenComplete(() {
       if (!identical(_inFlight, pass)) return;
       _inFlight = null;
-      if (!_foreground) {
-        _pendingWake = null;
-        return;
-      }
       final lateWake = _pendingWake;
       _pendingWake = null;
-      if (lateWake != null) {
-        unawaited(wake(lateWake));
+      if (lateWake != null && (_foreground || lateWake == WakeTrigger.mobileBatchReady)) {
+        unawaited(_wakeUpload(lateWake));
       }
     }).ignore();
     return pass;
@@ -379,6 +444,10 @@ class RecordingTransferCoordinator {
 
   bool _isBackgroundEligible(WakeTrigger trigger) =>
       trigger == WakeTrigger.periodic ||
+      trigger == WakeTrigger.mobileBatchReady ||
+      trigger == WakeTrigger.ringChunkDurable ||
+      trigger == WakeTrigger.liveTailDurable ||
+      trigger == WakeTrigger.manualRingUpload ||
       trigger == WakeTrigger.deviceConnected ||
       trigger == WakeTrigger.connectivityRestored ||
       trigger == WakeTrigger.socketReconnected ||
@@ -392,41 +461,46 @@ class RecordingTransferCoordinator {
   }
 
   int _wakePriority(WakeTrigger trigger) => switch (trigger) {
-        WakeTrigger.userRetry => 3,
+        WakeTrigger.userRetry || WakeTrigger.manualRingUpload => 4,
+        WakeTrigger.mobileBatchReady => 3,
         WakeTrigger.periodic ||
         WakeTrigger.deviceConnected ||
         WakeTrigger.connectivityRestored ||
-        WakeTrigger.watchdog =>
+        WakeTrigger.watchdog ||
+        WakeTrigger.ringChunkDurable ||
+        WakeTrigger.liveTailDurable =>
           2,
         WakeTrigger.socketReconnected || WakeTrigger.dataStalled => 1,
         _ => 0,
       };
 
   Future<void> _run(WakeTrigger firstWake) async {
+    final manualRingGeneration = _manualRingGeneration;
     // Bind the account before native acquisition can yield. Holding an
     // abandoned pass's native lease below is not admission of another account.
     if (!_abandonedPassRunning) _onTransferAdmitted?.call();
-    final started = _onTransferStarted;
-    if (started != null) await started();
+    final acquire = _acquireTransferLease;
+    final release = acquire == null ? null : await acquire();
     try {
       WakeTrigger wake = firstWake;
       var passes = 0;
       do {
         _pendingWake = null;
-        await _runPass(wake);
+        await _runPass(wake, manualRingGeneration);
         passes++;
         if (!_foreground) {
           final pending = _pendingWake;
           if (pending == null || passes >= 2 || !_isBackgroundEligible(pending)) {
-            _pendingWake = null;
+            // A newly due phone batch still needs a pass if it arrived after
+            // the second background drain took its final pending snapshot.
+            if (pending != WakeTrigger.mobileBatchReady) _pendingWake = null;
             break;
           }
         }
         wake = _pendingWake ?? wake;
       } while (_pendingWake != null);
     } finally {
-      final finished = _onTransferFinished;
-      if (finished != null) await finished();
+      if (release != null) await release();
     }
   }
 
@@ -435,15 +509,15 @@ class RecordingTransferCoordinator {
   /// connected, unsubscribed legacy pendant discards its audio.
   static bool fencesLiveCapture(WakeTrigger trigger) => trigger == WakeTrigger.periodic;
 
-  Future<void> _runPass(WakeTrigger trigger) async {
+  Future<void> _runPass(WakeTrigger trigger, int manualRingGeneration) async {
     final fenced = fencesLiveCapture(trigger);
     final limit = fenced ? fencedPassTimeLimit : passTimeLimit;
     // The limit sits inside the scope, so a hung stage cannot hold the capture
     // fence or `_inFlight` (which every later wake joins) past it.
     final generation = ++_passGeneration;
     Future<void>? running;
-    Future<void> body() => _limitedPass(limit, running = _runPassBody(trigger, generation),
-        progressBased: ringDrainRecoveryEnabled && !fenced);
+    Future<void> body() => _limitedPass(limit, running = _runPassBody(trigger, generation, manualRingGeneration),
+        progressBased: ringDrainRecoveryEnabled && !fenced && onRingWake == null);
     try {
       if (fenced) {
         await SyncWakeScope.run(body);
@@ -457,12 +531,12 @@ class RecordingTransferCoordinator {
       // until it really exits, and let no later pass discover or drain beside it.
       _passGeneration++;
       final abandoned = running;
-      if (abandoned != null) await _holdAbandonedPass(abandoned);
       try {
         _onPassTimedOut?.call(trigger, limit);
       } catch (error) {
         Logger.debug('RecordingTransferCoordinator: pass timeout hook failed: $error');
       }
+      if (abandoned != null) await _holdAbandonedPass(abandoned);
       _scheduleRetry('pass exceeded its time limit');
     }
   }
@@ -501,13 +575,12 @@ class RecordingTransferCoordinator {
   }
 
   Future<void> _holdAbandonedPass(Future<void> abandoned) async {
-    final started = _onTransferStarted;
-    if (started != null) await started();
+    final acquire = _acquireTransferLease;
+    final release = acquire == null ? null : await acquire();
     late final Future<void> tracked;
     tracked = abandoned.catchError((Object _) {}).whenComplete(() async {
       if (identical(_abandonedPass, tracked)) _abandonedPass = null;
-      final finished = _onTransferFinished;
-      if (finished != null) await finished();
+      if (release != null) await release();
     });
     _abandonedPass = tracked;
     tracked.ignore();
@@ -518,19 +591,32 @@ class RecordingTransferCoordinator {
   /// cancelled on timeout and every BLE/HTTP await below it is bounded.
   bool get _abandonedPassRunning => _abandonedPass != null;
 
-  Future<void> _runPassBody(WakeTrigger trigger, int generation) async {
+  Future<void> _runPassBody(WakeTrigger trigger, int generation, int manualRingGeneration) async {
     final periodicGeneration = _periodicGeneration;
     bool expired() =>
-        generation != _passGeneration || (trigger == WakeTrigger.periodic && periodicGeneration != _periodicGeneration);
+        generation != _passGeneration ||
+        (trigger == WakeTrigger.periodic && periodicGeneration != _periodicGeneration) ||
+        (trigger == WakeTrigger.manualRingUpload && manualRingGeneration != _manualRingGeneration);
+    if (expired()) return;
     if (_abandonedPassRunning) {
       _scheduleRetry('an abandoned pass has not exited yet');
       return;
     }
-    final backlogWake =
-        trigger == WakeTrigger.periodic || trigger == WakeTrigger.deviceConnected || trigger == WakeTrigger.watchdog;
+    final backlogWake = trigger == WakeTrigger.periodic ||
+        trigger == WakeTrigger.deviceConnected ||
+        trigger == WakeTrigger.ringChunkDurable ||
+        trigger == WakeTrigger.manualRingUpload ||
+        trigger == WakeTrigger.watchdog;
+    // A newly ready phone WAL can wake us while the pendant is still
+    // capturing. Only drain phone audio on those wakes.
+    bool canDrainBacklog() =>
+        trigger != WakeTrigger.mobileBatchReady &&
+        trigger != WakeTrigger.liveTailDurable &&
+        (_foreground || backlogWake);
     try {
       if (trigger == WakeTrigger.connectivityRestored) {
         await _onConnectivityRestored?.call();
+        if (expired()) return;
       }
       // Uploaded jobs are resolved before a whole-WAL drain can offer any
       // retryable bytes. `syncAll` only uploads `miss`, preserving job ids.
@@ -538,21 +624,22 @@ class RecordingTransferCoordinator {
       // must not stop new recordings from uploading — it is retried instead.
       var reconcileFailed = !await _tryReconcile();
       if (expired()) return;
-      if (_foreground || backlogWake) {
+      if (canDrainBacklog()) {
         await _discover();
       }
       if (expired()) return;
       await _refreshPending();
       if (expired()) return;
 
-      final mayUpload = trigger == WakeTrigger.userRetry || _autoUploadEnabled();
+      final mayUpload =
+          trigger == WakeTrigger.userRetry || trigger == WakeTrigger.manualRingUpload || _autoUploadEnabled();
       if (!mayUpload) UploadTrace.instance.noteGate('auto_upload_off');
       if (!mayUpload) {
         if (reconcileFailed) _scheduleRetry('reconcile pass failed');
         return;
       }
 
-      final drain = (_foreground || backlogWake) ? _drain : _drainLiveCapture;
+      final drain = canDrainBacklog() ? _drain : _drainLiveCapture;
       if (drain == null) return;
       final RecordingTransferDrainResult result;
       // A multipart upload can take minutes. Check already accepted jobs on
@@ -607,7 +694,7 @@ class RecordingTransferCoordinator {
         _scheduleRetry('reconcile pass failed');
         return;
       }
-      _failureStreak = 0;
+      if (!result.heldOnly) _failureStreak = 0;
     } catch (error, stackTrace) {
       Logger.debug('RecordingTransferCoordinator: $trigger pass failed: $error\n$stackTrace');
       if (expired()) return;
@@ -652,6 +739,7 @@ class RecordingTransferCoordinator {
   }
 
   void dispose() {
+    cancelManualRingSync();
     _receiptTimer?.cancel();
     // Invalidate injected-scheduler callbacks too: those timers are not held
     // in [_cooldownTimer], so cancelling the native timer is not enough.

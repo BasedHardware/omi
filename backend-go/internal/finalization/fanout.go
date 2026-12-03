@@ -41,7 +41,6 @@ func (s *Service) fanout(ctx context.Context, run *queue.Run, claim Claim) error
 	}); commitErr != nil {
 		return commitErr
 	}
-	s.reconcileEpisode(ctx, run, claim, fanout.Conversation)
 	return nil
 }
 

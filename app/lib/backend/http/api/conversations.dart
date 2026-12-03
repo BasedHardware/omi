@@ -2,6 +2,9 @@ import 'dart:async';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'sync_upload_refusal.dart';
+import 'wal_retry_manifest.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
+import 'package:omi/backend/preferences.dart';
 import 'conversation_page_headers.dart';
 export 'conversation_page_headers.dart';
 import 'dart:convert';
@@ -10,9 +13,11 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:omi/backend/http/api/conversation_detail_intent.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/schema/gen/action_items_folders_wire.g.dart' as action_items_wire;
 import 'package:omi/backend/schema/gen/apps_wire.g.dart' as apps_wire;
@@ -31,6 +36,8 @@ import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/services/wals/upload_trace.dart';
+import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'sync_job_fetch.dart';
 part 'conversation_home_list.dart';
@@ -58,7 +65,7 @@ bool endAcceptedWithNoConversationYet(http.Response response) =>
 
 /// True only for the backend's typed, recoverable processing failure.
 @visibleForTesting
-bool isRetryableInProgressConversationResponse(http.Response? response) {
+bool isRetryableConversationProcessingResponse(http.Response? response) {
   if (response?.statusCode != 503) return false;
   try {
     // omi-perf-allow: history-json-on-ui -- bounded typed error body, never conversation history
@@ -84,18 +91,43 @@ const endedAtHeader = 'X-Omi-Ended-At';
 Map<String, String> endedAtHeaders(DateTime? endedAt) =>
     endedAt == null ? const {} : {endedAtHeader: (endedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3)};
 
+/// Reliability experiment `end_checkpoint`: the End's id and the lane that carried its last audio.
+/// The server waits (bounded) until that audio is transcribed before finalizing.
+const endIdHeader = 'X-Omi-End-Id';
+const endLaneHeader = 'X-Omi-End-Lane';
+const endBarrierHeader = 'X-Omi-End-Barrier';
+
+Map<String, String> endCheckpointHeaders(
+        {DateTime? endedAt, String? endId, EndLane? endLane, EndBarrier? endBarrier}) =>
+    {
+      ...endedAtHeaders(endedAt),
+      if (endId != null) endIdHeader: endId,
+      if (endId != null) endLaneHeader: (endLane ?? EndLane.none).wire,
+      if (endId != null && endBarrier != null) endBarrierHeader: endBarrier.wire,
+    };
+
 Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   String? liveConversationId,
   DateTime? endedAt,
+  // Reliability experiment `live_words_cascade`: the live words the phone was showing for the
+  // conversation being ended (LiveTail.payload). The server keeps them with the stored End for that
+  // conversation's first summary only. Null (the experiment is off, or no words): the field is not sent.
+  Map<String, Object?>? liveTail,
+  String? endId,
+  EndLane? endLane,
+  EndBarrier? endBarrier,
   InProgressConversationRequestSender? sendRequest,
   @visibleForTesting Future<void> Function(Duration)? waitBeforeRetry,
   @visibleForTesting void Function(http.Response)? reportUnexpectedResponse,
 }) async {
   final request = ApiRequest(
     url: '${Env.apiBaseUrl}v1/conversations',
-    headers: endedAtHeaders(endedAt),
+    headers: endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
     method: 'POST',
-    body: jsonEncode({if (liveConversationId != null) 'live_conversation_id': liveConversationId}),
+    body: jsonEncode({
+      if (liveConversationId != null) 'live_conversation_id': liveConversationId,
+      if (liveTail != null) 'live_tail': liveTail,
+    }),
   );
   Future<http.Response?> sendProductionRequest(ApiRequest request) => makeApiCall(
         url: request.url,
@@ -108,7 +140,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
 
   final send = sendRequest ?? sendProductionRequest;
   var response = await send(request);
-  if (isRetryableInProgressConversationResponse(response)) {
+  if (isRetryableConversationProcessingResponse(response)) {
     final delay = parseApiRetryAfter(response!, DateTime.now) ?? const Duration(seconds: 2);
     await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(delay);
     // This typed failure rolls back admission, so replay the same request once.
@@ -120,7 +152,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   if (response.statusCode == 200) {
     if (endAcceptedWithNoConversationYet(response)) {
       Logger.debug('processInProgressConversation: End stored; its conversation has not landed yet');
-      return const InProgressProcessOutcome(absence: ProcessAbsence.notFound);
+      return InProgressProcessOutcome(absence: ProcessAbsence.notFound, endStoredAt: endedAt);
     }
     final parsed = CreateConversationResponse.fromGeneratedWireJson(jsonDecode(response.body) as Map<String, dynamic>);
     if (parsed.conversation == null) {
@@ -130,7 +162,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   } else if (isBenignInProgressConversationCreateStatus(response.statusCode)) {
     Logger.debug('processInProgressConversation: no in-progress conversation (already finalized), skipping');
     return const InProgressProcessOutcome(absence: ProcessAbsence.notFound);
-  } else if (isRetryableInProgressConversationResponse(response)) {
+  } else if (isRetryableConversationProcessingResponse(response)) {
     Logger.debug('processInProgressConversation: bounded retry exhausted; conversation remains recoverable');
     return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
   }
@@ -302,6 +334,16 @@ final class ReprocessRateLimited extends ReprocessResult {
   final Duration? retryAfter;
 }
 
+enum ReprocessProviderAccountCode { quota, rateLimit, invalidKey }
+
+/// The configured provider account needs attention (HTTP 429 with a BYOK code).
+final class ReprocessProviderAccountFailure extends ReprocessResult {
+  const ReprocessProviderAccountFailure({this.code, this.gatewayMessage});
+
+  final ReprocessProviderAccountCode? code;
+  final String? gatewayMessage;
+}
+
 /// Anything else: transport failure, 5xx (502 `app_result_failed` when the selected template
 /// returned nothing), an app the server will not run, an unacknowledged speaker receipt, an
 /// undecodable body.
@@ -312,8 +354,19 @@ final class ReprocessFailed extends ReprocessResult {
 }
 
 /// A reprocess runs the whole summary pipeline and can take minutes. It is not idempotent, so the
-/// pool must never retry it (a timeout or 5xx retry starts a second, duplicate reprocess).
+/// transport pool must never retry it. The explicit retry below is limited to the typed response
+/// that guarantees the server left the conversation unchanged.
 const Duration reprocessRequestTimeout = Duration(seconds: 180);
+
+/// The one reprocess retry follows Retry-After, bounded to keep a malformed server value from
+/// holding the detail page indefinitely.
+@visibleForTesting
+Duration reprocessRetryDelay(http.Response response, DateTime Function() now) {
+  final delay = parseApiRetryAfter(response, now) ?? const Duration(seconds: 1);
+  if (delay < const Duration(seconds: 1)) return const Duration(seconds: 1);
+  if (delay > const Duration(seconds: 10)) return const Duration(seconds: 10);
+  return delay;
+}
 
 /// The reprocess query: `app_id` for a template, `source=omi` for Omi's own notes ([forceOmi]),
 /// nothing for the legacy "regenerate" (Omi notes plus the user's server preferred template).
@@ -332,11 +385,19 @@ Future<ReprocessResult> reProcessConversationServer(
   bool forceOmi = false,
   // Tests replace the transport; production sends through makeApiCall.
   Future<http.Response?> Function(String url)? send,
+  @visibleForTesting Future<void> Function(Duration)? waitBeforeRetry,
 }) async {
   final route = '${Env.apiBaseUrl}v1/conversations/$conversationId/reprocess';
   final url = '$route${reprocessQuery(appId: appId, forceOmi: forceOmi)}';
-  final response = await (send ?? _sendReprocess)(url);
+  final sendRequest = send ?? _sendReprocess;
+  var response = await sendRequest(url);
   if (response == null) return const ReprocessFailed();
+  if (isRetryableConversationProcessingResponse(response)) {
+    final delay = reprocessRetryDelay(response, DateTime.now);
+    await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(delay);
+    response = await sendRequest(url);
+    if (response == null) return const ReprocessFailed();
+  }
   Logger.debug('reProcessConversationServer: ${response.statusCode}');
   final result = reprocessResultFromResponse(response, requireSpeakerReceipt: requireSpeakerReceipt);
   // Only the 409 has no copy to carry the answer; a returned copy speaks for itself.
@@ -348,6 +409,8 @@ Future<ReprocessResult> reProcessConversationServer(
   return result;
 }
 
+// Generic transport retries stay disabled: only the typed response above proves that the server
+// refused the write and that sending the request again cannot duplicate a running reprocess.
 Future<http.Response?> _sendReprocess(String url) => makeApiCall(
       url: url,
       headers: {},
@@ -387,26 +450,39 @@ ReprocessResult reprocessResultFromResponse(
       // 409 is busy only with the structured `conversation_processing_in_progress` detail. The same
       // route answers 409 with a string detail when the selected app is disabled or not enabled:
       // that is the template failing, not the conversation being busy.
-      return switch (_detailCode(response.body)) {
+      return switch (_errorDetail(response.body)?.code) {
         'conversation_processing_in_progress' => const ReprocessBusy(),
         'transcription_pending' => const ReprocessTranscriptionPending(),
         _ => const ReprocessFailed(statusCode: 409),
       };
     case 429:
+      final detail = _errorDetail(response.body);
+      final code = switch (detail?.code) {
+        'byok_quota' => ReprocessProviderAccountCode.quota,
+        'byok_rate_limit' => ReprocessProviderAccountCode.rateLimit,
+        'byok_invalid_key' => ReprocessProviderAccountCode.invalidKey,
+        _ => null,
+      };
+      if (code != null) return ReprocessProviderAccountFailure(code: code);
+      final message = detail?.message;
+      if (message != null && message.trim().isNotEmpty) {
+        return ReprocessProviderAccountFailure(gatewayMessage: message);
+      }
       return ReprocessRateLimited(retryAfter: parseApiRetryAfter(response, now));
     default:
       return ReprocessFailed(statusCode: response.statusCode);
   }
 }
 
-/// The `detail.code` of an error body (`{"detail": {"code": ..., "message": ...}}`), if any.
-String? _detailCode(String body) {
+/// The typed detail object of an error response, if present.
+({String? code, String? message})? _errorDetail(String body) {
   try {
     // omi-perf-allow: history-json-on-ui -- a small error body, never a conversation list
-    final decoded = jsonDecode(body);
-    final detail = decoded is Map ? decoded['detail'] : null;
-    final code = detail is Map ? detail['code'] : null;
-    return code is String ? code : null;
+    final detail = misc_wire.GeneratedErrorResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).detail;
+    if (detail is! Map<String, dynamic>) return null;
+    final code = detail['code'];
+    final message = detail['message'];
+    return (code: code is String ? code : null, message: message is String ? message : null);
   } catch (_) {
     return null;
   }
@@ -558,7 +634,7 @@ Future<ConversationByIdResult> getConversationDetailReadResult(String conversati
     {bool userInitiated = false}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId',
-    headers: {if (userInitiated) 'X-Omi-Recording-Detail': '1'},
+    headers: conversationDetailHeaders(userOpen: userInitiated),
     method: 'GET',
     body: '',
   );
@@ -766,7 +842,7 @@ class ConversationApi {
       request: ApiRequest(
           url: '${_baseUrl}v1/conversations/$id',
           method: 'GET',
-          headers: {if (userInitiated) 'X-Omi-Recording-Detail': '1'}),
+          headers: conversationDetailHeaders(userOpen: userInitiated)),
       send: _send,
       decode: (body) => body,
     );
@@ -1038,10 +1114,14 @@ class UploadFilesResult {
   final SyncLocalFilesResponse? completed;
   final int pollAfterMs;
 
-  const UploadFilesResult._(this.jobId, this.completed, this.pollAfterMs);
+  /// Phone-first (SCA-6157 C): over the monthly allowance, the server kept nothing; the phone does.
+  final bool keptOnDevice;
+
+  const UploadFilesResult._(this.jobId, this.completed, this.pollAfterMs, {this.keptOnDevice = false});
   factory UploadFilesResult.queued(String jobId, {int pollAfterMs = 20000}) =>
       UploadFilesResult._(jobId, null, pollAfterMs);
   factory UploadFilesResult.done(SyncLocalFilesResponse result) => UploadFilesResult._(null, result, 0);
+  factory UploadFilesResult.kept() => const UploadFilesResult._(null, null, 0, keptOnDevice: true);
 
   bool get isQueued => jobId != null;
 }
@@ -1077,29 +1157,167 @@ enum SyncRateLimitKind { fairUse, backendCapacity, edgeThrottle }
 bool shouldRequestSyncCaptureManifest(String? conversationId, bool claimLiveCapture) =>
     conversationId != null && claimLiveCapture;
 
-Future<String?> _createSyncCaptureManifest(List<File> files, String conversationId) async {
+final _walRetryManifests = WalRetryManifests(DateTime.now);
+final _walCoverageWaits = WalCoverageWaits(
+  DateTime.now,
+  (key) => SharedPreferencesUtil().getString(key),
+  (key, value) => SharedPreferencesUtil().saveString(key, value),
+);
+
+bool syncWalHasUnresolvedCoverage(String? filePath) =>
+    filePath != null &&
+    filePath.isNotEmpty &&
+    _walCoverageWaits.hasTrackedName(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+
+bool syncWalCoverageRecoveryDue(String? filePath) =>
+    filePath != null &&
+    filePath.isNotEmpty &&
+    _walCoverageWaits.recoveryDue(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+
+bool syncWalCoverageIsPaced(String? filePath) =>
+    filePath != null &&
+    filePath.isNotEmpty &&
+    _walCoverageWaits.isPaced(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+
+Future<List<Map<String, String>>> _syncFileClaims(List<File> files) async {
   final claims = <Map<String, String>>[];
   for (final file in files) {
     final digest = await sha256.bind(file.openRead()).first;
     claims.add({'name': file.uri.pathSegments.last, 'sha256': digest.toString()});
   }
-  final response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v2/sync-capture-manifest',
-    headers: const {},
-    body: jsonEncode(
+  return claims;
+}
+
+String _syncProbeBody(String target, List<Map<String, String>> claims) => jsonEncode(
       wire.GeneratedSyncCaptureManifestRequest(
-        conversationId: conversationId,
+        conversationId: target,
         files: [
           for (final claim in claims)
             wire.GeneratedSyncCaptureManifestFile(name: claim['name']!, sha256: claim['sha256']!),
         ],
       ).toJson(),
-    ),
-    method: 'POST',
+    );
+
+Future<String?> _probeWalCoverage(
+    String owner, String target, List<Map<String, String>> claims, String bundleKey, String? recordingSessionId) async {
+  final nowMs = DateTime.now().millisecondsSinceEpoch;
+  var retryAt = nowMs;
+  var recoveryAt = nowMs + WalCoverageWaits.recoveryAfter.inMilliseconds;
+  for (final claim in claims) {
+    final wait = _walCoverageWaits.waitFor(owner, claim);
+    if (wait == null) continue;
+    retryAt = max(retryAt, min(wait.dueMs, nowMs + WalCoverageWaits.maxWait.inMilliseconds));
+    recoveryAt = min(recoveryAt, WalCoverageWaits.recoveryAt(claim['name']!, wait.firstMs));
+  }
+  if (retryAt > nowMs && recoveryAt > nowMs) {
+    throw SyncUploadHttpException(
+      503,
+      'Recording custody is pending',
+      reasonCode: recordCapturePending,
+      recordingWaitSeconds: max(1, (retryAt - nowMs) ~/ 1000),
+    );
+  }
+  final recovering = recoveryAt <= nowMs;
+  if (recovering && (claims.length != 1 || !await _walCoverageWaits.reserveRecovery(owner, claims.single))) {
+    throw const SyncUploadHttpException(503, 'Recording recovery is pending',
+        reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+  }
+  final ticket = _walCoverageWaits.ticketFor(owner, bundleKey);
+  if (!recovering && ticket == null) return null;
+  const deadline = Duration(seconds: 3);
+  final elapsed = Stopwatch()..start();
+  final probeUrl = Uri.parse('${Env.apiBaseUrl}v2/sync-local-files').replace(
+    queryParameters: recovering && recordingSessionId != null ? {'recording_session_id': recordingSessionId} : null,
   );
-  if (response?.statusCode != 200) return null;
-  final body = wire.GeneratedSyncCaptureManifestResponse.fromJson(jsonDecode(response!.body) as Map<String, dynamic>);
-  return body.manifest;
+  final probe = await makeApiCall(
+    url: probeUrl.toString(),
+    method: 'PUT',
+    headers: recovering ? {WalCoverageWaits.recoveryHeader: 'prepare'} : {WalCoverageWaits.header: ticket!},
+    body: _syncProbeBody(target, claims),
+    timeout: const Duration(seconds: 2),
+    retries: 0,
+    retryServerErrors: false,
+    canSend: () => SharedPreferencesUtil().uid == owner && elapsed.elapsed < deadline,
+  ).timeout(deadline, onTimeout: () => null);
+  if (SharedPreferencesUtil().uid != owner || probe?.statusCode == 401 || probe?.statusCode == 403) {
+    throw SyncUploadHttpException(probe?.statusCode == 403 ? 403 : 401, 'Upload authentication failed');
+  }
+  if (recovering) {
+    final grant = probe?.headers[WalCoverageWaits.recoveryHeader];
+    if (probe?.statusCode == 204 && grant != null && WalCoverageWaits.recoveryGrantPattern.hasMatch(grant)) {
+      return grant;
+    }
+    // The server may need to observe the exact coverage wait again after a
+    // rollback or cache loss. The daily checkpoint still bounds this POST.
+    return null;
+  }
+  if (probe == null ||
+      probe.statusCode != 503 ||
+      probe.headers[WalCoverageWaits.header] != 'wait' ||
+      syncUploadServerWaitReasonCode(probe) != recordCapturePending) {
+    return null;
+  }
+  final retrySeconds = syncUploadServerWaitSeconds(probe);
+  final remaining = (recoveryAt - DateTime.now().millisecondsSinceEpoch) ~/ 1000;
+  if (retrySeconds == null || remaining <= 0) return null;
+  final delay = min(retrySeconds, remaining);
+  await _walCoverageWaits.remember(owner, claims, bundleKey, ticket, delay);
+  throw SyncUploadHttpException(
+    503,
+    'Recording custody is pending',
+    reasonCode: recordCapturePending,
+    recordingWaitSeconds: delay,
+  );
+}
+
+Future<({String? manifest, String key})> _createSyncCaptureManifest(
+  List<File> files,
+  String conversationId,
+  String uploadUrl,
+) async {
+  final owner = SharedPreferencesUtil().uid;
+  final claims = await _syncFileClaims(files);
+  final key = WalRetryManifests.key(owner, PlatformManager.instance.deviceIdHash, uploadUrl, claims);
+  final body = _syncProbeBody(conversationId, claims);
+  final handle = owner.isEmpty ? null : _walRetryManifests.take(key);
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v2/sync-capture-manifest',
+    headers: {if (handle != null) 'X-Omi-Wal-Retry': handle},
+    body: body,
+    method: 'POST',
+    canSend: handle == null ? null : () => SharedPreferencesUtil().uid == owner,
+  );
+  if (SharedPreferencesUtil().uid != owner) {
+    throw const SyncUploadHttpException(401, 'Upload account changed');
+  }
+  if (response?.statusCode != 200) return (manifest: null, key: key);
+  final result = wire.GeneratedSyncCaptureManifestResponse.fromJson(jsonDecode(response!.body) as Map<String, dynamic>);
+  if (handle != null && response.headers['x-omi-wal-retry'] == 'check') {
+    const deadline = Duration(seconds: 3);
+    final elapsed = Stopwatch()..start();
+    final probe = await makeApiCall(
+      url: '${Env.apiBaseUrl}v2/sync-local-files',
+      method: 'PUT',
+      headers: {'X-Omi-Wal-Retry': handle},
+      body: body,
+      timeout: const Duration(seconds: 2),
+      retries: 0,
+      retryServerErrors: false,
+      canSend: () => SharedPreferencesUtil().uid == owner && elapsed.elapsed < deadline,
+    ).timeout(deadline, onTimeout: () => null);
+    if (SharedPreferencesUtil().uid != owner || probe?.statusCode == 401 || probe?.statusCode == 403) {
+      throw SyncUploadHttpException(probe?.statusCode == 403 ? 403 : 401, 'Upload authentication failed');
+    }
+    if (_walRetryManifests.confirmsWait(handle, probe)) {
+      throw SyncUploadHttpException(
+        503,
+        'Recording custody is pending',
+        reasonCode: recordCapturePending,
+        recordingWaitSeconds: syncUploadServerWaitSeconds(probe!),
+      );
+    }
+  }
+  return (manifest: result.manifest, key: key);
 }
 
 /// Thrown when a sync upload is rate-limited (HTTP 429).
@@ -1281,14 +1499,12 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   final work = lagWork.begin(LagWork.upload);
   try {
     assertWalSyncFilesAreFramedBins(files.map((file) => file.path));
-    // Measurement only; absent when nothing was parked for this upload.
-    final uploadTrace = files.isEmpty ? null : UploadTrace.instance.take(files.first.path);
-    String? captureManifest;
-    if (shouldRequestSyncCaptureManifest(conversationId, claimLiveCapture)) {
-      captureManifest = await _createSyncCaptureManifest(files, conversationId!);
-    }
     var url = '${Env.apiBaseUrl}v2/sync-local-files';
+    // A batch file sealed at an End names it, so the server finalizes that conversation once the
+    // file is transcribed (end checkpoint).
+    final endId = files.length == 1 ? EndCheckpointUploads.endIdFor([files.single.path]) : null;
     final query = <String, String>{
+      if (endId != null) 'end_id': endId,
       if (conversationId != null && conversationId.isNotEmpty) 'conversation_id': conversationId,
       if (recordingSessionId != null && recordingSessionId.isNotEmpty) 'recording_session_id': recordingSessionId,
       if (audioStartSeconds != null) 'audio_start_seconds': audioStartSeconds.toString(),
@@ -1297,26 +1513,98 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (query.isNotEmpty) {
       url += '?${query.entries.map((entry) => '${entry.key}=${Uri.encodeQueryComponent(entry.value)}').join('&')}';
     }
+    final owner = SharedPreferencesUtil().uid;
+    final device = PlatformManager.instance.deviceIdHash;
+    final target = query['conversation_id'] ?? '-';
+    List<Map<String, String>>? coverageClaims;
+    String? coverageKey, recoveryGrant;
+    if (owner.isNotEmpty && files.any((file) => _walCoverageWaits.hasTrackedName(owner, file.uri.pathSegments.last))) {
+      coverageClaims = await _syncFileClaims(files);
+      coverageKey = WalCoverageWaits.bundleKey(device, url, coverageClaims);
+      recoveryGrant =
+          await _probeWalCoverage(owner, target, coverageClaims, coverageKey, query['recording_session_id']);
+    }
+    if (SharedPreferencesUtil().uid != owner) {
+      throw const SyncUploadHttpException(401, 'Upload account changed');
+    }
+    final capture = recoveryGrant == null && shouldRequestSyncCaptureManifest(conversationId, claimLiveCapture)
+        ? await _createSyncCaptureManifest(files, conversationId!, url)
+        : null;
+    if (SharedPreferencesUtil().uid != owner) {
+      throw const SyncUploadHttpException(401, 'Upload account changed');
+    }
+    final captureManifest = capture?.manifest;
+    // Measurement only; absent when nothing was parked for this upload.
+    final uploadTrace = files.isEmpty ? null : UploadTrace.instance.take(files.first.path);
     var response = await makeMultipartApiCall(
       url: url,
       files: files,
       headers: {
         if (captureManifest != null) 'X-Omi-Sync-Capture-Manifest': captureManifest,
+        if (captureManifest != null) 'X-Omi-Wal-Retry': '1',
+        if (owner.isNotEmpty) WalCoverageWaits.header: '1',
+        if (recoveryGrant != null) WalCoverageWaits.recoveryHeader: recoveryGrant,
         if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
         if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
-        if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace,
+        if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
+        ...PhoneFirst.headers(),
+      },
+      headersAtSend: () {
+        if (SharedPreferencesUtil().uid != owner) {
+          throw const SyncUploadHttpException(401, 'Upload account changed');
+        }
+        return UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: MobileBatchUploadHoldGate.enabled());
       },
       onUploadProgress: onUploadProgress,
     );
 
+    if (SharedPreferencesUtil().uid != owner) {
+      throw const SyncUploadHttpException(401, 'Upload account changed');
+    }
+    if (captureManifest != null) _walRetryManifests.remember(capture!.key, response);
+
+    if (SharedPreferencesUtil().uid == owner) {
+      final ticket = response.headers[WalCoverageWaits.header];
+      if (response.statusCode == 503 &&
+          (ticket == 'pending' || _walCoverageWaits.validTicket(ticket)) &&
+          syncUploadServerWaitReasonCode(response) == recordCapturePending) {
+        coverageClaims ??= await _syncFileClaims(files);
+        coverageKey ??= WalCoverageWaits.bundleKey(device, url, coverageClaims);
+        await _walCoverageWaits.remember(
+          owner,
+          coverageClaims,
+          coverageKey,
+          ticket,
+          syncUploadServerWaitSeconds(response) ?? 30,
+        );
+        if (recoveryGrant != null && response.headers[WalCoverageWaits.recoveryHeader] == 'retain') {
+          await _walCoverageWaits.retainLocally(owner, coverageClaims.single);
+        }
+      }
+    }
+
+    if (response.statusCode == 200 || response.statusCode == 202) {
+      // Phone-first: over this month's cloud minutes, the server kept nothing (contract §2).
+      if (PhoneFirst.isKeptOnDeviceBody(response.body)) {
+        if (coverageClaims != null && coverageKey != null) {
+          await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);
+        }
+        return UploadFilesResult.kept();
+      }
+    }
     if (response.statusCode == 200) {
       // Fast-path: server processed synchronously and returned the result. A
       // legacy server can still encode partial work in a 200, which must follow
       // the retry path rather than acknowledging/deleting the local WAL.
-      final completed = SyncLocalFilesResponse.fromGenerated(
-        wire.GeneratedSyncLocalFilesResultResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+      final completed = requireCompleteSyncUpload(
+        SyncLocalFilesResponse.fromGenerated(
+          wire.GeneratedSyncLocalFilesResultResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+        ),
       );
-      return UploadFilesResult.done(requireCompleteSyncUpload(completed));
+      if (coverageClaims != null && coverageKey != null) {
+        await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);
+      }
+      return UploadFilesResult.done(completed);
     }
     if (response.statusCode == 202) {
       final start = SyncJobStartResponse.fromGenerated(
@@ -1362,6 +1650,9 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         statusCode: response.statusCode,
       );
     } else if (isSyncRecoveryWindowExceededResponse(response)) {
+      if (recoveryGrant != null && coverageClaims != null && coverageClaims.length == 1) {
+        await _walCoverageWaits.retainLocally(owner, coverageClaims.single);
+      }
       throw const SyncRecoveryWindowExceededException();
     } else if (response.statusCode >= 500) {
       throw SyncUploadHttpException(
@@ -1483,7 +1774,7 @@ Future<SyncReceiptBatch> waitForSyncReceipts(List<String> jobs, Future<void> abo
   final receipts = <String, SyncJobFetch>{};
   for (final item in body['receipts'] as List) {
     final job = SyncJobStatusResponse.fromJson(item as Map<String, dynamic>);
-    if (!jobs.contains(job.jobId) || !job.isTerminal) throw const FormatException('Unexpected receipt');
+    if (!jobs.contains(job.jobId) || !job.isSettled) throw const FormatException('Unexpected receipt');
     receipts[job.jobId] = SyncJobFetch(SyncJobFetchOutcome.ok, job);
   }
   return SyncReceiptBatch(receipts, (body['fallback'] as List).cast<String>().where(jobs.contains).toSet());

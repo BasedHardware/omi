@@ -53,17 +53,24 @@ from config.batch_pipeline import (
     RECORD_DEAD_LETTER_SECONDS,
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
-from utils.batch_pipeline.record_provider import admit_record_units
+from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.scheduler import owner_key
-from utils.batch_pipeline.source_audio import MAGIC, MAX_REFERENCES, read_reference, batch_timing_store
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+from utils.batch_pipeline.source_audio import (
+    MAGIC,
+    MAX_REFERENCES,
+    MAX_SOURCE_BYTES,
+    read_reference,
+    batch_timing_store,
+)
 from utils.batch_pipeline.record_barrier import validate_record_tail
 from utils.batch_pipeline.record_wal_source import attest
-from utils.batch_pipeline.record_language import prove_manifest
+from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
 from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
 from utils.batch_pipeline.record_partial import drain_partial, record_failure as record_partial_failure
 from config.record_seal_rules import overlap_trim_enabled
@@ -288,10 +295,11 @@ def retained_record_units(
     partial=False,
     decoded_tail=None,
     record_source_proof=False,
+    unit_seconds=3600,
 ) -> Generator[tuple[float, float, list[dict[str, Any]]], None, None]:
-    """Bounded one-hour units; earlier retained objects own overlapping frames."""
+    """Bounded units (one hour by default); earlier retained objects own overlapping frames."""
     trim_divergent = overlap_trim_enabled()
-    unit_frames = (UNIT_SECONDS if partial else 3600) * 16000
+    unit_frames = (UNIT_SECONDS if partial else unit_seconds) * 16000
     reference_limit = UNIT_REFERENCES if partial else MAX_REFERENCES
     allowed = {private_cloud_sync_bucket, derived_audio_bucket()}
     references, start, end, previous_pcm = [], None, None, b''
@@ -412,8 +420,18 @@ _FAST_FINISH_TASKS: set = set()
 # retried or re-run; one provider transcription per recording is enough.
 _FAST_FINISH_STARTED: dict[str, None] = {}
 _FAST_FINISH_STARTED_MAX = 4096
-# Each pass holds a recording's PCM in memory and a storage thread for a provider call.
+# Bound whole passes, not provider requests. Each pass holds a storage thread as its coordinator and
+# up to its window of five-minute chunk buffers (9.6 MB each); its chunk requests run on the shared
+# fast-finish chunk pool, which caps provider requests for the process. Short and serial passes share
+# two slots (4 buffers each); a long pass (over 20 minutes of audio) takes its own single slot (12
+# buffers), so long recordings never hold a short Finish's slot: 20 buffers, about 192 MB, per process,
+# plus at most one buffer per pool worker for a request a stopped pass left running. With
+# CONVERSATIONS_V3_FAST_FINISH_CHUNKED=off every pass is serial and holds a whole recording of up to
+# 20 minutes instead, as before.
 _FAST_FINISH_SLOTS = threading.BoundedSemaphore(2)
+_FAST_FINISH_LONG_SLOTS = threading.BoundedSemaphore(1)
+# A short Finish waits this long for a slot (inside its deadline) instead of answering busy at once.
+_FAST_FINISH_SHORT_SLOT_WAIT_SECONDS = 10.0
 
 
 def _admitted_these_units(admitted, job_id) -> bool:
@@ -434,11 +452,18 @@ async def _manual_finish_admitted(
     from config.server_batch import manual_end_marker_enabled
     from database import conversations as conversations_db, conversations_v3
     from utils.conversations.v3 import fast_finish, metrics as v3_metrics, triggers as v3_triggers
+    from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
 
+    # One end-to-end budget for the pass, from here: slot wait and every provider request count.
+    deadline = time.monotonic() + fast_finish.PASS_DEADLINE_SECONDS
     try:
         if not current.get('recording') or not current.get('v3_manual_end_requested'):
             return
+        if current.get(NATIVE_MANUAL_STOP):
+            v3_metrics.safe_metric(lambda: fast_finish.SKIPPED.labels('native_manual_stop').inc())
+            return
         if not manual_end_marker_enabled():
+            v3_metrics.safe_metric(lambda: fast_finish.SKIPPED.labels('manual_end_marker_off').inc())
             return
         single = len(units) == 1
         recording_finish = bool(current.get(FINISH_RECORDING_FIELD))
@@ -458,7 +483,7 @@ async def _manual_finish_admitted(
             if skipped is None and conversation_id in _FAST_FINISH_STARTED:
                 skipped = 'already_started'
         if skipped is not None:
-            fast_finish.SKIPPED.labels(skipped).inc()
+            v3_metrics.safe_metric(lambda: fast_finish.SKIPPED.labels(skipped).inc())
             if not single:
                 v3_metrics.BATCH_MANUAL_END.labels('multi_unit_deferred').inc()
             return
@@ -470,7 +495,13 @@ async def _manual_finish_admitted(
         copied = [(start, duration, [dict(ref) for ref in refs]) for start, duration, refs in units]
 
         def read(ref):
-            return read_reference(client, ref, uid, conversation_id, allowed, key, source_metadata=True)
+            # A chunked pass's reads end with its deadline: each reference's metadata and download
+            # timeouts are capped to what is left, and one that starts past it refuses at once. The
+            # serial kill-switch path keeps today's 30 s and 60 s timeouts.
+            budget = ArtifactReadBudget(deadline, MAX_SOURCE_BYTES, 1) if fast_finish.chunked_enabled() else None
+            return read_reference(
+                client, ref, uid, conversation_id, allowed, key, source_metadata=True, read_budget=budget
+            )
 
         def refresh():
             # Decoded: an empty stored transcript is not empty bytes. A transcript that cannot be
@@ -511,9 +542,20 @@ async def _manual_finish_admitted(
         def run():
             # The cohort read is synchronous on this thread. Owners outside the rollout stop here
             # and never take one of the pass slots.
-            if not fast_finish.enabled(uid):
+            shape = fast_finish.pass_class(copied) if fast_finish.enabled(uid) else None
+            # Length, the long canary and its daily cap need only the units: a Finish they refuse is
+            # counted as such and never holds a slot, so it can neither wait for one nor read as busy.
+            refused = fast_finish.screen(uid, copied) if shape is not None else None
+            slots = _FAST_FINISH_LONG_SLOTS if shape == 'long' else _FAST_FINISH_SLOTS
+            # A short Finish may wait briefly, inside its deadline; a long one and the serial kill-switch
+            # path never wait, as before.
+            patience = min(_FAST_FINISH_SHORT_SLOT_WAIT_SECONDS, deadline - time.monotonic()) if shape == 'short' else 0
+            if shape is None:
                 outcome = 'not_enabled'
-            elif not _FAST_FINISH_SLOTS.acquire(blocking=False):
+            elif refused is not None:
+                outcome = refused
+                fast_finish.OUTCOMES.labels(refused).inc()
+            elif not (slots.acquire(timeout=patience) if patience > 0 else slots.acquire(blocking=False)):
                 outcome = 'busy'
                 fast_finish.OUTCOMES.labels('busy').inc()
             else:
@@ -521,7 +563,8 @@ async def _manual_finish_admitted(
                     outcome = fast_finish.run(
                         uid,
                         conversation_id,
-                        refresh(),
+                        # No row: the pass reads the decoded row itself, bounded by the deadline.
+                        None,
                         copied,
                         read,
                         refresh=refresh,
@@ -533,9 +576,10 @@ async def _manual_finish_admitted(
                         cut=cut if not recording_finish and (not single or promoted) else None,
                         privacy=privacy,
                         fence=fence,
+                        deadline=deadline,
                     )
                 finally:
-                    _FAST_FINISH_SLOTS.release()
+                    slots.release()
             if outcome == 'written':
                 v3_metrics.BATCH_MANUAL_END.labels('fast_finish').inc()
             elif not single:
@@ -615,11 +659,21 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         conversation_id=conversation_id,
         privacy_generation=pending['privacy_generation'],
     )
-    protection = await run_blocking(db_executor, artifacts.authorize, seed)
+    protection, untrusted_pin = await authorize_record_language(store, artifacts, seed, row.get('language'))
     # These read hints belong to the encrypted worker manifest. Keep the
     # walker output for operator plans and partial continuations stable.
+    # The hint is snapshot-owned, like the binding; the fresh barrier owns Finish intent and duration.
+    finish_route = await run_blocking(
+        db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
+    )
     iterator = retained_record_units(
-        uid, conversation_id, chunks, client, artifacts.key_for_owner(uid), record_source_proof=True
+        uid,
+        conversation_id,
+        chunks,
+        client,
+        artifacts.key_for_owner(uid),
+        record_source_proof=True,
+        unit_seconds=300 if finish_route is not None else 3600,
     )
     units = []
     try:
@@ -637,7 +691,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     validate_record_tail(units, current.get('finished_at'))
     from utils.batch_pipeline.language_receipt import auto_language_cohort
 
-    receipt_enabled = auto_language_cohort(
+    receipt_enabled = untrusted_pin or auto_language_cohort(
         server_batch_only=row.get('server_batch_only') is True,
         client_platform=row.get('client_platform'),
         native_record=True,
@@ -688,9 +742,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             'client_device_id': binding.client_device_id,
             'client_platform': binding.client_platform,
             'conversation_id': conversation_id,
-            # Declared profiles preserve their proof. Auto capture must replace
-            # these fields with independent whole-unit audio proof below.
-            'stt_language': binding.language or '',
+            # Auto capture and untrusted pins get whole-unit proof below.
+            'stt_language': 'multi' if untrusted_pin else binding.language or '',
             'stt_language_evidence': 'declared',
             'stt_language_confidence': 1.0,
         }
@@ -701,12 +754,17 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             'references': refs,
             'context': context,
         }
-        if row.get('server_batch_only') is True:
+        if untrusted_pin or row.get('server_batch_only') is True:
             manifest = await prove_manifest(store, artifacts, item, manifest)
         if item.language_receipt_enabled:
             language_receipts[item.segment_id] = language_admission_receipt(manifest['context'])
         uri = await run_blocking(
-            storage_executor, artifacts.stage_audio, item, MAGIC + json.dumps(manifest, separators=(',', ':')).encode()
+            storage_executor,
+            artifacts.stage_audio,
+            item,
+            MAGIC + json.dumps(manifest, separators=(',', ':')).encode(),
+            record_origin=True,
+            record_lane_owner=OWNER,
         )
         staged.append(replace(item, audio_uri=uri, timing_store=batch_timing_store(refs)))
     source_attestation = attest(private_cloud_sync_bucket, uid, conversation_id, current, record_barrier, units, staged)
@@ -720,6 +778,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         namespace=store.namespace,
         policy=policy,
         provider_outbox_factory=provider_outbox_factory,
+        finish_route=finish_route,
         require_artifacts=True,
         record_barrier=record_barrier,
         intake={

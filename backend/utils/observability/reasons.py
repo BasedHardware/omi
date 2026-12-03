@@ -396,6 +396,7 @@ class ConsumerReason(StrEnum):
     LEASE_HELD = 'lease_held'
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
+    TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
 
 
 class RampReason(StrEnum):
@@ -497,6 +498,24 @@ class ContainedDonorShadowOutcome(StrEnum):
     UNPLACED_DONOR = 'unplaced_donor'
     DONOR_INELIGIBLE = 'donor_ineligible'
     ERROR = 'error'
+
+
+class SyncBridgeTerminalOutcome(StrEnum):
+    """`omi_sync_bridge_terminal_total{outcome}`: a lineage entry the bridge settled as terminal.
+
+    Owner: `utils/sync/bridge.py::_record_bridge_source_terminal`. Every member is
+    a donor that can never redirect at its survivor: the bridge leaves both rows
+    untouched and stops replaying it instead of raising. `missing` and
+    `not_tombstone` are the raw row defects; the rest come from
+    `_bridge_source_defect` when chain repair is on.
+    """
+
+    UNKNOWN = 'unknown'
+    MISSING = 'missing'
+    NOT_TOMBSTONE = 'not_tombstone'
+    REDIRECT_ELSEWHERE = 'redirect_elsewhere'
+    CHAIN = 'chain'
+    CHAIN_BROKEN = 'chain_broken'
 
 
 class BatchIntakeOutcome(StrEnum):
@@ -604,6 +623,19 @@ class MonthlyUsageShadowOutcome(StrEnum):
     MISMATCH = 'mismatch'
     RACE = 'race'
     SKIPPED = 'skipped'
+    ERROR = 'error'
+
+
+class SyncPlaybackAudioFilesOutcome(StrEnum):
+    """``omi_sync_playback_audio_files_total{outcome}``: one per batch sync upload projecting its chunks."""
+
+    UNKNOWN = 'unknown'
+    APPLIED = 'applied'
+    UNCHANGED = 'unchanged'
+    DEFERRED = 'deferred'
+    HELD = 'held'
+    GONE = 'gone'
+    NO_CHUNKS = 'no_chunks'
     ERROR = 'error'
 
 
@@ -803,6 +835,16 @@ class LocalPreviewOutcome(StrEnum):
     POLICY_ERROR = 'policy_error'
 
 
+class PreviewCustodyFallbackReason(StrEnum):
+    """Why a local-preview custody promotion opened a live transport instead (routers/listen/preview_custody.py)."""
+
+    UNKNOWN = 'unknown'
+    NONE = 'none'
+    POLICY = 'policy'
+    ARCHIVE = 'archive'
+    CLAIM = 'claim'
+
+
 class ServiceWindowOutcome(StrEnum):
     """Disposition of one admitted service-VIP window POST (`utils/stt/window_replicas.py`)."""
 
@@ -868,8 +910,17 @@ class RecoveryFailureReason(StrEnum):
     ABANDONED_RUNNING = 'abandoned_running'
 
 
+class FlexFirstOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    ATTEMPT = 'attempt'
+    FLEX = 'flex'
+    UNCONFIRMED_TIER = 'unconfirmed_tier'
+    STOPPED_AFTER_ERROR = 'stopped_after_error'
+    FALLBACK_STANDARD = 'fallback_standard'
+
+
 class ConvStructureFlexFallbackReason(StrEnum):
-    """Why a conversation structure request fell back from Flex to Standard."""
+    """Why a request fell back from Flex to Standard."""
 
     UNKNOWN = 'unknown'
     TIMEOUT = 'timeout'
@@ -946,6 +997,7 @@ class FallbackReason(StrEnum):
     AUTHORIZATION_UNAVAILABLE = 'authorization_unavailable'
     UNMIGRATED_PRINCIPAL = 'unmigrated_principal'
     DOCUMENT_SIZE_LIMIT = 'document_size_limit'
+    TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
     KEPT_OVER_80PCT = 'kept_over_80pct'
     NONE = 'none'
     DEFERRALS_EXHAUSTED = 'deferrals_exhausted'
@@ -959,6 +1011,8 @@ class FallbackReason(StrEnum):
     PREAMBLE_TIMEOUT = 'preamble_timeout'
     STORE_CREDENTIALS_UNAVAILABLE = 'store_credentials_unavailable'
     STORE_API_ERROR = 'store_api_error'
+    # A bounded lookup stopped at its read cap before it could prove absence (v3 holdout /live).
+    LOOKUP_CAP = 'lookup_cap'
 
 
 class NotesAgentForceReason(StrEnum):

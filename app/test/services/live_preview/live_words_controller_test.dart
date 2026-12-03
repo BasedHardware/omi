@@ -234,6 +234,50 @@ void main() {
     });
   });
 
+  group('a screen showing live words of its own (onboarding)', () {
+    test('starts the recogniser without a grant; neither the grant nor the front ending stops it', () async {
+      preview.setScreenCapture(true, language: 'en');
+      await pumpEventQueue();
+      expect(engine.startedLanguages, ['en']);
+      expect(preview.phase, LivePreviewPhase.streaming);
+      preview.admit(language: 'en');
+      preview.revoke();
+      preview.setFrontCapture(true, language: 'en');
+      preview.setFrontCapture(false, language: 'en');
+      await pumpEventQueue();
+      expect(preview.phase, LivePreviewPhase.streaming);
+      expect(engine.stops, 0);
+      expect(engine.startedLanguages, hasLength(1));
+      preview.setScreenCapture(false, language: 'en');
+      await pumpEventQueue();
+      expect(preview.phase, LivePreviewPhase.inactive);
+      expect(engine.stops, 1);
+    });
+
+    test('leaving the screen keeps a granted recogniser running', () async {
+      preview.admit(language: 'en');
+      preview.setScreenCapture(true, language: 'en');
+      await pumpEventQueue();
+      preview.setScreenCapture(false, language: 'en');
+      await pumpEventQueue();
+      expect(preview.phase, LivePreviewPhase.streaming);
+      expect(engine.stops, 0);
+    });
+
+    test('a capture end forgets it, and the screen can ask again', () async {
+      preview.setScreenCapture(true, language: 'en');
+      await pumpEventQueue();
+      preview.endCapture();
+      await pumpEventQueue();
+      expect(preview.phase, LivePreviewPhase.inactive);
+      expect(engine.stops, 1, reason: 'the screen-started recogniser is stopped, not leaked');
+      preview.setScreenCapture(true, language: 'en');
+      await pumpEventQueue();
+      expect(preview.phase, LivePreviewPhase.streaming);
+      expect(engine.startedLanguages, hasLength(2));
+    });
+  });
+
   group('test-only mute', () {
     test('muted, the recogniser runs and is fed but its results never show; vendor lines all show', () async {
       muted = true;
