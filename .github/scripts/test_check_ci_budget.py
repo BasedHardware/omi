@@ -69,6 +69,37 @@ class BudgetTests(unittest.TestCase):
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
 
+    def test_push_path_widening_is_budgeted_when_pr_scope_reads_it(self):
+        workflow = WORKFLOW.replace(
+            "  test:\n    runs-on:",
+            "  test:\n    if: needs.ci-tier.outputs.applies == 'true'\n    runs-on:",
+        ).replace(
+            "  pull_request:\n    branches: main\n",
+            "  pull_request:\n    branches: main\n  push:\n    branches: [main]\n    paths: ['src/**']\n",
+        )
+        self.path.write_text(workflow)
+        refresh(self.root)
+        baseline = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        baseline["workflows"]["fixture.yml"]["pr_scope_uses_push_paths"] = True
+        self.save(baseline)
+        self.base = baseline
+
+        widened = workflow.replace("paths: ['src/**']", "paths: ['src/**', '.github/actions/**']")
+        self.path.write_text(widened)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["workflows"]["fixture.yml"]["rationale"] = "The PR applicability resolver reads push paths"
+        self.save(data)
+        self.assertIn(
+            "push path widening changes PR scope",
+            " ".join(validate(self.root, self.base)),
+        )
+
+        data["jobs"]["fixture.yml/test"]["expected_runs_per_day"] += 1
+        data["jobs"]["fixture.yml/test"]["rationale"] = "One extra daily PR is reserved for the new scoped path"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
     def test_matrix_expansion_needs_budget_and_rationale(self):
         self.path.write_text(WORKFLOW.replace("    steps: []", "    strategy:\n      matrix:\n        shard: [1, 2]\n    steps: []"))
         refresh(self.root)

@@ -1028,6 +1028,11 @@ checks:
     triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the Backend unit suite check reports on every pull request so it can be required; out of scope is decided from the workflow's own push paths and any doubt runs the suite"
+  - id: backend-hermetic-scope-fixtures
+    command: ["backend/test.sh", "tests/unit/test_listen_pusher_stack_ci_wiring.py::test_targeted_scope_fetch_preserves_shallow_checkout_diff"]
+    triggers: [".github/actions/backend-hermetic-scope/**", "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the backend merge-group scope action must fetch history that preserves a base-to-merge diff from a depth-one checkout"
   - id: backend-unit-plan-contract
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
     triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
@@ -1315,7 +1320,7 @@ checks:
     reason: "2026-10-21 runner economy: heavy main-push workflows collapse superseded pending runs (ref-keyed group, cancel-in-progress only on pull_request) without cancelling the running run, while desktop-swift-ci keeps per-SHA main evidence and mobile-app-checks/desktop-swift-ci keep unfiltered push triggers for release admission"
   - id: mobile-ci-infra-guards
     command: ["python3", ".github/scripts/test_mobile_ci_infra_guards.py"]
-    triggers: [".github/workflows/mobile-app-checks.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/test_install_android_ndk.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/mobile-app-checks.yml", ".github/actions/mobile-merge-group-scope/**", ".github/actions/detect-changes/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/test_install_android_ndk.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "2026-10-21 infra flakes: every Gradle-configuring mobile job auto-downloaded the pinned NDK inside Gradle configure with no retry (corrupt dl.google.com archive, runs 39506049904/39469917718/39626150998), and iOS Compile Check's 40-min ceiling sat below the measured cold path (39:25 real steps + ~1 min post-job cache save, run 39634604539 attempt 1); the NDK pin must stay equal to build.gradle's fallback, be preinstalled through install_android_ndk.py under one cache writer, and the iOS ceiling must stay above the cold path"
   - id: mobile-ci-ndk-installer

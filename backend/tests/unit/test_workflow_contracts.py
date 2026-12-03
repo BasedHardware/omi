@@ -630,7 +630,9 @@ def test_shared_change_detection_and_backend_isolation_are_ci_wired():
     swift_test_suites = (repo / "desktop/macos/scripts/swift-test-suites.sh").read_text(encoding="utf-8")
     pre_push = (repo / "scripts/pre-push").read_text(encoding="utf-8")
 
-    assert 'FILES=$(scripts/changed-files "$DIFF_BASE"...HEAD)' in detect_changes
+    assert 'DIFF_SPEC="$DIFF_BASE...HEAD"' in detect_changes
+    assert 'DIFF_SPEC="$DIFF_BASE..HEAD"' in detect_changes
+    assert 'FILES=$(scripts/changed-files "$DIFF_SPEC")' in detect_changes
     assert "has_backend_isolation_gate" in detect_changes
     assert "has_desktop_rust" not in desktop_checks
     assert "scan_import_time_side_effects.py" in manifest

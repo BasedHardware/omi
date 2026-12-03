@@ -73,9 +73,11 @@ runs:
         PUSH_BEFORE_SHA: ${{ github.event.before }}
         MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
       run: |
+        DIFF_SPEC=""
         case "$EVENT_NAME" in
           pull_request)
             DIFF_BASE="origin/$BASE_REF"
+            DIFF_SPEC="$DIFF_BASE...HEAD"
             ;;
           merge_group)
             if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
@@ -84,6 +86,10 @@ runs:
             fi
             git fetch --no-tags origin "$MERGE_GROUP_BASE_SHA"
             DIFF_BASE="$MERGE_GROUP_BASE_SHA"
+            # The merge-group base SHA is the exact left endpoint. A two-dot
+            # diff compares snapshots directly and works from a depth-one
+            # checkout; three-dot would require an unavailable merge base.
+            DIFF_SPEC="$DIFF_BASE..HEAD"
             ;;
           push)
             if [[ "$PUSH_BEFORE_SHA" =~ ^[a-f0-9]{40}$ && ! "$PUSH_BEFORE_SHA" =~ ^0+$ ]]; then
@@ -91,13 +97,15 @@ runs:
             else
               DIFF_BASE="HEAD~1"
             fi
+            DIFF_SPEC="$DIFF_BASE...HEAD"
             ;;
           *)
             DIFF_BASE="HEAD~1"
+            DIFF_SPEC="$DIFF_BASE...HEAD"
             ;;
         esac
 
-        FILES=$(scripts/changed-files "$DIFF_BASE"...HEAD)
+        FILES=$(scripts/changed-files "$DIFF_SPEC")
         echo "$FILES"
         echo "diff_base=$DIFF_BASE" >> "$GITHUB_OUTPUT"
 
