@@ -44,7 +44,7 @@ def run():
     try:
         intake = Intake(client, 'dev', lambda tx, k: require_private_archive(client, tx, uid, k))
         owner = intake._owner(key)
-        client.collection('users').document(uid).set(
+        client.collection('users').document(uid).create(
             {'private_cloud_sync_enabled': True, 'data_protection_level': 'enhanced'}
         )
         client.collection(PRIVACY_COLLECTION).document(key.owner_key).set(
