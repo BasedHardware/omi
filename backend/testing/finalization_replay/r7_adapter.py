@@ -158,7 +158,9 @@ def run_child(backend, side, phase, binary):
                 privacy['observe_python'](metrics, state.CaseState) as annotate_privacy,
             ):
                 if side == 'python':
-                    result = run_frozen_lifecycle(diag, cases, side, binary, database, backend, state.CaseState, metrics)
+                    result = run_frozen_lifecycle(
+                        diag, cases, side, binary, database, backend, state.CaseState, metrics
+                    )
                 else:
                     result = candidate_lifecycle(
                         raw_cases, cases, binary, database, diag.DEFAULT_TEST_KEY, backend, diag

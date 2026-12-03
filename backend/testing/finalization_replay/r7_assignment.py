@@ -26,9 +26,9 @@ def scope_witness(row):
         'creation_provenance': row.get('recording_speaker_scopes_at_creation'),
         'transcript_encoding': type(segments).__name__,
         'plaintext_segments': len(segments) if isinstance(segments, list) else None,
-        'scoped_segments': sum(bool(segment.get('speaker_id_scope')) for segment in segments)
-        if isinstance(segments, list)
-        else None,
+        'scoped_segments': (
+            sum(bool(segment.get('speaker_id_scope')) for segment in segments) if isinstance(segments, list) else None
+        ),
     }
 
 
