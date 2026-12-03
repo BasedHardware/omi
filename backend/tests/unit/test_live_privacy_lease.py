@@ -458,3 +458,110 @@ def test_epoch_reply_that_lands_after_its_window_never_authorizes(_env, monkeypa
 
     monkeypatch.setattr(privacy_global_epoch, 'read_epoch', slow_read)
     assert privacy_global_epoch.current(client, 'plane') is None
+
+
+def test_revocation_inside_the_reuse_window_is_caught_by_deleting_the_exact_generation(_env, monkeypatch):
+    """Panel 01a239ee-614a: a tombstone landing inside CERTIFICATE_REUSE_SECONDS lets one write
+    start; the always-live post-write re-check deletes exactly the generation that write created."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from database import conversation_tombstones
+    from utils.other import audio_packs, storage
+
+    monkeypatch.setenv('LIVE_PRIVACY_LEASE_TOMBSTONES', 'true')
+    state = {'deleted': False, 'live_checks': 0}
+
+    def decide(*_args, **_kwargs):
+        state['live_checks'] += 1
+        return not state['deleted']
+
+    client = Client()
+    monkeypatch.setattr(conversation_tombstones, 'decide', decide)
+    monkeypatch.setattr(conversation_tombstones, 'db', client)
+
+    class Blob:
+        generations = iter(range(101, 200))
+
+        def __init__(self, name):
+            self.name, self.metadata, self.generation, self.deleted = name, {}, None, []
+
+        def upload_from_string(self, *_args, **kwargs):
+            assert kwargs['if_generation_match'] == 0
+            self.generation = next(self.generations)
+
+        def delete(self, **kwargs):
+            self.deleted.append(kwargs['if_generation_match'])
+
+    blobs = {}
+    bucket = SimpleNamespace(blob=lambda name: blobs.setdefault(name, Blob(name)))
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda _name: bucket))
+    monkeypatch.setattr(storage, 'owner_storage_write_gate', lambda *_args: nullcontext())
+    monkeypatch.setattr(storage, 'invalidate_pack_index', lambda *_args: None)
+    metadata = {'custody_schema': 'audio_custody_v1', 'conversation_id': 'c1'}
+
+    def write(raw):
+        return storage.archive_capture_bytes(UID, raw, 'raw-live', 'c1/0', metadata, data_protection_level='standard')
+
+    lease = SocketLease(UID)
+    with lease.operation('listen_archive_pack'):
+        first = write(b'first')  # Pre-write check reads live and mints; the post-write re-check is live.
+        assert state['live_checks'] == 2 and blobs[first].deleted == []
+        # A fenced tombstone write lands inside this operation's reuse window: it rotates the token,
+        # but the operation's certificate is still inside CERTIFICATE_REUSE_SECONDS.
+        state['deleted'] = True
+        client.rotate()
+        _env[0] += lease_mod.CERTIFICATE_REUSE_SECONDS - 0.5
+        with pytest.raises(audio_packs.CaptureDeleted):
+            write(b'second')
+    second = next(blob for blob in blobs.values() if blob.name != first)
+    assert state['live_checks'] == 3  # The pre-write check was served; only the re-check read live.
+    assert second.deleted == [second.generation]  # Exactly the generation this write created.
+    assert blobs[first].deleted == []
+
+
+PINNED_UNTIL_ACTIVATION = {
+    # Live decides until the 24 h shadow gate passes and someone flips LIVE_PRIVACY_LEASE=on.
+    'LIVE_PRIVACY_LEASE': 'shadow',
+    'LIVE_PRIVACY_LEASE_SERVE_PERCENT': '0',
+    # Tombstone reuse stays off until SCA-6041 (Go token rotation) serves in every Go writer.
+    'LIVE_PRIVACY_LEASE_TOMBSTONES': 'false',
+    # Found-status caching ships off; activation needs its own readback plan (goal owner, 2026-12-03).
+    'DELETION_MARKER_FOUND_CACHE': 'false',
+}
+
+
+def test_deploy_manifests_pin_shadow_and_ship_reuse_off():
+    from pathlib import Path
+
+    import yaml
+
+    backend = Path(__file__).resolve().parents[2]
+    seen: dict[str, list] = {name: [] for name in PINNED_UNTIL_ACTIVATION}
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in PINNED_UNTIL_ACTIVATION:
+                    seen[key].append((path, value['value'] if isinstance(value, dict) else value))
+                walk(value, path + (key,))
+        elif isinstance(node, list):
+            for item in node:
+                if isinstance(item, dict) and item.get('name') in PINNED_UNTIL_ACTIVATION:
+                    seen[item['name']].append((path, item.get('value')))
+                walk(item, path)
+
+    walk(yaml.safe_load((backend / 'deploy/runtime_env.yaml').read_text()), ('runtime_env',))
+    for chart in sorted((backend / 'charts').glob('*/*_values.yaml')):
+        walk(yaml.safe_load(chart.read_text()), (chart.name,))
+
+    for name, expected in PINNED_UNTIL_ACTIVATION.items():
+        assert seen[name], name
+        assert {value for _path, value in seen[name]} == {expected}, (name, seen[name])
+    charts = {path[0] for path, _value in seen['LIVE_PRIVACY_LEASE'] if path[0].endswith('_values.yaml')}
+    assert charts == {
+        'dev_omi_backend_listen_values.yaml',
+        'prod_omi_backend_listen_values.yaml',
+        'dev_omi_pusher_values.yaml',
+        'prod_omi_pusher_values.yaml',
+    }

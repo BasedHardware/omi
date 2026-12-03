@@ -27,13 +27,23 @@ Start the 24 h shadow clock only after `live_lease_decision_total{outcome="lease
 
 ## Restore (PITR or import)
 
-1. Set `LIVE_PRIVACY_LEASE=off` (and `BPP_CERT_MODE=off` once it exists) and deploy.
-2. Read back the env of every revision with ready pods on backend-listen and pusher. Do not
-   continue while any serving pod still reports `shadow` or `on`.
-3. Restore.
-4. Write a new random `value` to `batch_pipeline_privacy_global/epoch` with `frozen: false`. A
+Reuse must be off on **every participating revision** before the restore starts, not just on
+the newest one. Today the participants are backend-listen and pusher (the socket lease). Batch
+certificate reuse (`BPP_CERT_MODE`) joins this list once it exists.
+
+1. Set `LIVE_PRIVACY_LEASE=off` (and `BPP_CERT_MODE=off` once it exists) in
+   `backend/deploy/runtime_env/_base.yaml` and the chart values, and deploy.
+2. Read back every revision that still has a ready pod, on both services. A rollout can leave old ReplicaSets serving for minutes:
+   `kubectl -n <env>-omi-backend get pods -l app.kubernetes.io/name=<service> -o json`, then for
+   each pod with `Ready=True` read `LIVE_PRIVACY_LEASE` from its container env. Do not continue
+   while any ready pod reports `shadow` or `on`, or reports nothing (unset is `off`, but a pod
+   whose env you cannot read is not proven off).
+3. Confirm from the metric too: `increase(live_lease_certify_total[5m])` is zero on every pod.
+   `off` never opens an operation, so a pod still certifying is still running the lease.
+4. Restore.
+5. Write a new random `value` to `batch_pipeline_privacy_global/epoch` with `frozen: false`. A
    restore may have brought back an older value, so always write a new one.
-5. Turn the lease back on.
+6. Turn the lease back on with a deploy, and read back the env on every ready pod again.
 
 ## Console or gcloud privacy edit
 
@@ -41,9 +51,22 @@ Start the 24 h shadow clock only after `live_lease_decision_total{outcome="lease
 2. Wait until `now > max(privacy_global_epoch_reuse_allowed_until_seconds) + 5` across the
    backend-listen and pusher pods. A pod with no series has not read the epoch and holds no reuse.
    The extra 5 s covers operations that certified just before the freeze
-   (`CERTIFICATE_REUSE_SECONDS`).
-3. Make the edit.
-4. Write another new `value` with `frozen: false`.
+   (`CERTIFICATE_REUSE_SECONDS`). After this cutoff no check is answered from the lease.
+3. Writes that **started** before the cutoff may still be in flight: the check passed and the
+   storage call is running. Listen archive packs and pusher PCM windows write through
+   `archive_capture_bytes` (`timeout=10, retry=None`), but the pusher upload batch
+   (`blob.open('wb')`) uses the client library defaults, which retry inside the same check for up
+   to 120 s with a 60 s request timeout. Wait another 180 s
+   before the edit. A retry loop that re-enters `owner_storage_write_gate` checks again and, past
+   `CERTIFICATE_REUSE_SECONDS`, reads the token again, so only the library's in-call retries
+   outlive the check. Anything still in flight after the wait is a stuck call; step 5 covers it.
+4. Make the edit.
+5. If the edit revokes (a deletion marker, a destructive gate, a legal-hold deletion gate or a
+   conversation tombstone), run the owner's purge or erasure verification for that uid **after**
+   the edit, as a fenced revocation would. That removes any write that started before the cutoff
+   and landed after it. A tombstone also gets the live post-write re-check, which deletes exactly
+   the generation the late write created.
+6. Write another new `value` with `frozen: false`.
 
 While the epoch is frozen, missing, malformed or unreadable, no lease entry is accepted or
 minted, and every check reads Firestore live.

@@ -27,6 +27,6 @@ Shadow metric `live_lease_decision_total{site,outcome}`. The gate needs both:
 
 The epoch document must exist before the shadow window starts. Without it, every check is `miss_unavailable`, and certify skips the token read.
 
-Also in this change, `deletion_marker_cache` keeps found marker statuses (`DELETION_MARKER_FOUND_CACHE`, default on).
+Also in this change, `deletion_marker_cache` can keep found marker statuses (`DELETION_MARKER_FOUND_CACHE`). It ships `false` on every service and job that runs the cache; turning it on needs its own activation readback plan.
 
 [Runbook](../../runbooks/live-privacy-lease.md). Coverage: `tests/unit/test_live_privacy_lease.py`, `tests/unit/test_fsr_s4_caches.py`.
