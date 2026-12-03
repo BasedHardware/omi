@@ -102,7 +102,27 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertIn("PUSH_BEFORE_SHA: ${{ github.event.before }}", action)
         self.assertIn("DIFF_BASE=\"$PUSH_BEFORE_SHA\"", action)
         self.assertIn("DIFF_BASE=\"$MERGE_GROUP_BASE_SHA\"", action)
-        self.assertEqual(str(self.jobs["mobile-release-eligibility"].get("if")), "${{ always() }}")
+
+    def test_only_an_explicitly_empty_pr_or_merge_group_can_skip_the_aggregate(self) -> None:
+        aggregate = self.jobs["mobile-release-eligibility"]
+        condition = " ".join(aggregate["if"].split())
+        prefix, suffix = "${{ always() && !( ", " ) }}"
+        self.assertTrue(condition.startswith(prefix) and condition.endswith(suffix))
+        clauses = condition[len(prefix):-len(suffix)].split(" && ")
+        expected = {
+            "(github.event_name == 'pull_request' || github.event_name == 'merge_group')",
+            "needs.changes.result == 'success'",
+            "(needs.changes.outputs.full_ci == 'true' || needs.changes.outputs.full_ci == 'false')",
+        }
+        # Keep the shortcut in sync with the aggregate's real PR selection
+        # flags and every direct dependency, including newly added test jobs.
+        flags = [value for name, value in aggregate["steps"][0]["env"].items() if name.startswith("HAS_")]
+        for value in flags:
+            output = re.fullmatch(r"\$\{\{ (needs\.changes\.outputs\.\w+) \}\}", value)
+            self.assertIsNotNone(output, value)
+            expected.add(f"{output.group(1)} == 'false'")
+        expected.update(f"needs.{job}.result == 'skipped'" for job in aggregate["needs"] if job != "changes")
+        self.assertCountEqual(clauses, expected)
 
     def test_gradle_jobs_pin_java_before_flutter_setup(self) -> None:
         for job_id in NDK_JOBS:

@@ -3014,11 +3014,11 @@
     "mobile-app-checks.yml/mobile-release-eligibility": {
       "budget_p50_minutes": 1,
       "display_name": "Mobile Release Eligibility",
-      "expected_merge_group_runs_per_day": 60,
+      "expected_merge_group_runs_per_day": 30,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 217.1,
-      "if": "${{ always() }}",
+      "if": "${{ always() && !(\n  (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&\n  needs.changes.result == 'success' &&\n  (needs.changes.outputs.full_ci == 'true' || needs.changes.outputs.full_ci == 'false') &&\n  needs.changes.outputs.has_flutter_generated == 'false' &&\n  needs.changes.outputs.has_app_dart == 'false' &&\n  needs.changes.outputs.has_app_journeys_pr == 'false' &&\n  needs.changes.outputs.has_app_android_pr == 'false' &&\n  needs.changes.outputs.has_app_ios_compile == 'false' &&\n  needs.generated-files.result == 'skipped' &&\n  needs.analyze-and-test.result == 'skipped' &&\n  needs.journeys-hermetic.result == 'skipped' &&\n  needs.android-compile-smoke.result == 'skipped' &&\n  needs.android-unit-tests.result == 'skipped' &&\n  needs.android-emulator-checks.result == 'skipped' &&\n  needs.ios-compile-check.result == 'skipped' &&\n  needs.dart-tests-kiritimati.result == 'skipped' &&\n  needs.dart-tests-pago-pago.result == 'skipped'\n) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -3034,7 +3034,7 @@
         "dart-tests-pago-pago"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03): 17 of 21 successful merge groups in a four-hour sample had no mobile work. Allow 30 aggregate runs per 60 groups for workload variation and unsuccessful runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
