@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Šiame telefone yra mažiau nei 6 GB atminties, todėl vietoj didesnių modelių naudojamas Whisper base.",
     "onDeviceModelSwitchTitle": "Perjungti kalbos modelį?",
     "onDeviceModelSwitchMessage": "Dabartinis modelis bus ištrintas iš šio telefono, o {model} ({size}) bus atsisiųstas.",
-    "onDeviceModelSwitch": "Perjungti"
+    "onDeviceModelSwitch": "Perjungti",
+    "firmwareBatteryNeedsCharger": "Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs."
 }

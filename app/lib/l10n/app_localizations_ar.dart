@@ -16453,4 +16453,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'تبديل';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'ضع Omi على شاحنته للتحديث. قد تكون قراءة البطارية قديمة.';
 }

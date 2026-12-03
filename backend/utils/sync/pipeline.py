@@ -1628,7 +1628,6 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
                         lane=cap_dispatch_lane,
                         path=DispatchPath.LANGUAGE_PROBE,
                     ),
-                    cohort_key=uid,
                 ),
             )
             if (

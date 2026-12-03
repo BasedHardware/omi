@@ -16554,4 +16554,8 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Prepnúť';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Pre aktualizáciu položte Omi na nabíjačku. Údaj batérie môže byť neaktuálny.';
 }

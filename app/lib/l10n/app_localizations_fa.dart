@@ -16551,4 +16551,8 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'تعویض';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد.';
 }
