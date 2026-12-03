@@ -242,7 +242,7 @@ def _grant(uid: str, state: PlayState, token_hash: str) -> Subscription:
     fields = {play_db.USER_POINTER_FIELD: token_hash, play_db.PENDING_FIELD: None, play_db.CUSTOMER_FIELD: True}
     recovery_enabled = billing_recovery_owners.configured_keys() is not None
     if recovery_enabled:
-        if not play_db.set_purchase_owner_fields(uid, token_hash, fields):
+        if not play_db.set_current_purchase_for_owner(uid, token_hash):
             raise PlayBillingError(503, 'play_unavailable', 'Google Play is unavailable. Try again.')
     else:
         play_db.set_user_fields(uid, fields)

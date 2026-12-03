@@ -89,17 +89,18 @@ def set_user_fields(uid: str, fields: Mapping[str, Any], *, firestore_client: Op
     client.collection('users').document(uid).update(dict(fields))
 
 
-def set_purchase_owner_fields(uid: str, token_hash: str, fields: dict) -> bool:
+def set_current_purchase_for_owner(uid: str, token_hash: str) -> bool:
+    """Install the Play pointer only while the verified purchase still belongs to uid."""
     client = _client.get_firestore_client()
     purchase = client.collection(COLLECTION).document(token_hash)
     user = client.collection('users').document(uid)
 
     @firestore.transactional
     def apply(transaction):
-        owner = purchase.get(transaction=transaction).to_dict() or {}
+        owner = purchase.get(field_paths=['uid'], transaction=transaction).to_dict() or {}
         if owner.get('uid') != uid:
             return False
-        transaction.update(user, fields)
+        transaction.update(user, {USER_POINTER_FIELD: token_hash, PENDING_FIELD: None, CUSTOMER_FIELD: True})
         return True
 
     return _client.run_transactional(client, apply, transient=True)

@@ -43,6 +43,11 @@ KNOWN_RAW = {
         1,
         'Exists-only update of the Google Play purchase pointer, pending token and customer flag.',
     ),
+    ('database/billing_recovery_owners.py', 'transfer.apply', 'users', 'update'): (
+        2,
+        'Existing source and destination billing projections move in the same transaction as the Play purchase '
+        'binding and consumed claim. Both deletion markers are read before writing; no account is provisioned.',
+    ),
     ('database/notifications.py', 'save_token.save_ordered', 'users', 'set'): (
         1,
         'Notification token and schedule provisioning may create a profile. Keep its existing transactions and observe root creation.',

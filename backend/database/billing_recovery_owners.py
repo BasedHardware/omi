@@ -57,12 +57,12 @@ def accepting_links() -> bool:
     return os.getenv('BILLING_RECOVERY_ACCEPT_LINKS', '').lower() == 'true'
 
 
-def _data(document, transaction=None) -> dict:
-    return document.get(transaction=transaction).to_dict() or {}
+def _data(document, transaction=None, *, fields=None) -> dict:
+    return document.get(field_paths=fields, transaction=transaction).to_dict() or {}
 
 
 def _allows_work(document, transaction) -> bool:
-    snapshot = document.get(transaction=transaction)
+    snapshot = document.get(field_paths=['wipe_status'], transaction=transaction)
     return not account_deletion_marker_blocks_access(
         marker_exists=snapshot.exists, raw_status=(snapshot.to_dict() or {}).get('wipe_status')
     )
@@ -154,7 +154,12 @@ def finish_email_proof(keys: RecoveryKeys, challenge: str, uid: str, email_diges
         subscription_id = proof['subscription_id']
         owner_ref = client.collection(OWNER_COLLECTION).document(keys.digest('stripe_subscription', subscription_id))
         owner = _data(owner_ref, transaction)
-        subscription = _data(user_ref, transaction).get('subscription') or {}
+        subscription = (
+            _data(user_ref, transaction, fields=['subscription.stripe_subscription_id', 'subscription.provider']).get(
+                'subscription'
+            )
+            or {}
+        )
         if (
             owner.get('uid') != uid
             or owner.get('revision') != proof['owner_revision']
@@ -191,7 +196,7 @@ def find_email_owner(email_digest: str, *, firestore_client=None) -> dict | None
 def require_purchase_owner(client, transaction, uid: str, subscription: dict, play_purchase: str | None = None) -> None:
     if play_purchase is not None:
         ref = client.collection(play_subscriptions.COLLECTION).document(play_purchase)
-        if _data(ref, transaction).get('uid') != uid:
+        if _data(ref, transaction, fields=['uid']).get('uid') != uid:
             raise RecoveryRefused
         return
     subscription_id = subscription.get('stripe_subscription_id')
@@ -251,8 +256,12 @@ def transfer(
     @firestore.transactional
     def apply(transaction):
         current = _data(owner_ref, transaction)
-        source = _data(source_ref, transaction)
-        dest = _data(dest_ref, transaction)
+        source = _data(source_ref, transaction, fields=['subscription', play_subscriptions.USER_POINTER_FIELD])
+        dest_snapshot = dest_ref.get(
+            field_paths=['subscription', play_subscriptions.USER_POINTER_FIELD, play_subscriptions.PENDING_FIELD],
+            transaction=transaction,
+        )
+        dest = dest_snapshot.to_dict() or {}
         consumed = _data(claim_ref, transaction)
         source_sub = source.get('subscription') or {}
         dest_sub = dest.get('subscription') or {}
@@ -280,7 +289,7 @@ def transfer(
             not eligible
             or current.get('uid') != source_uid
             or source_sub.get('plan') not in PAID_PLAN_IDS
-            or not dest
+            or not dest_snapshot.exists
             or dest_sub.get('plan') in PAID_PLAN_IDS
             or dest_sub.get('stripe_subscription_id')
             or dest.get('play_current_purchase')
