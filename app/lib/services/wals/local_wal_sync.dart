@@ -249,6 +249,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   BleAudioCodec get currentCodec => _codec;
   String? _deviceId;
   String? _deviceModel;
+  String? _recordingOwner;
+  String get _bufferOwner =>
+      _deviceId == 'phone-mic' && _recordingOwner != null ? _recordingOwner! : _currentWalOwnerUid();
   Geolocation? _sessionGeolocation;
   int? _sessionGeolocationSetAt;
   String? _activeRecordingSessionId;
@@ -270,7 +273,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   void setActiveRecordingSessionId(String? recordingSessionId) {
     final trimmed = recordingSessionId?.trim();
-    _activeRecordingSessionId = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    final next = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    if (next == _activeRecordingSessionId) return;
+    _activeRecordingSessionId = next;
+    _recordingOwner = next == null ? null : _currentWalOwnerUid();
   }
 
   /// Recording id captured before a flush. [stampConversationId] keeps its
@@ -394,6 +400,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _pendingPhoneOnly = false;
     _frameSynced = [];
     _activeRecordingSessionId = null;
+    _recordingOwner = null;
     _conversationStampRecordingId = null;
     _conversationWalReservations = Expando<Object>('conversationWalReservations');
     _captureEvidenceRoot = null;
@@ -1193,7 +1200,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
             seconds: chunkFrameCount ~/ _framesPerSecond,
             totalFrames: chunkFrameCount,
             syncedFrameOffset: syncedOffset,
-            ownerUid: _currentWalOwnerUid(),
+            ownerUid: _bufferOwner,
             captureRoot: evidence.root,
             sourceFrameStart: evidence.start,
             sourceClockEpoch: evidence.epoch,
@@ -1338,7 +1345,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           seconds: frameCount ~/ _framesPerSecond,
           totalFrames: frameCount,
           syncedFrameOffset: syncedOffset,
-          ownerUid: _currentWalOwnerUid(),
+          ownerUid: _bufferOwner,
           captureRoot: run.claimable ? first.captureRoot : null,
           sourceFrameStart: run.claimable ? first.sourceFramePosition : null,
           micSampleStart: micSamples,
@@ -1494,7 +1501,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         seconds: frameCount ~/ _framesPerSecond,
         totalFrames: frameCount,
         syncedFrameOffset: syncedOffset,
-        ownerUid: _currentWalOwnerUid(),
+        ownerUid: _bufferOwner,
         captureRoot: evidence.root,
         sourceFrameStart: evidence.start,
         sourceClockEpoch: evidence.epoch,
@@ -2460,10 +2467,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }
 
   /// A clean manual End requires both the payload and its owner-scoped index.
-  Future<void> finishRecording(String recording, String owner) {
+  Future<void> finishRecording(String recording, String owner, {bool retiring = false}) {
     final generation = _sessionGeneration;
+    bool ownsBuffer() =>
+        _isCurrent(generation) &&
+        owner == _bufferOwner &&
+        recording == _activeRecordingSessionId &&
+        (retiring || owner == SharedPreferencesUtil().uid);
     return _enqueueBuffer(() async {
-      if (!_isCurrent(generation) || owner != SharedPreferencesUtil().uid || recording != _activeRecordingSessionId) {
+      if (!ownsBuffer()) {
         throw StateError('Recording owner changed');
       }
       _sealCurrentSession(generation, retainUnconfirmed: true);
@@ -2474,7 +2486,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           if (attempt == 1) rethrow;
           continue;
         }
-        if (!_isCurrent(generation) || owner != SharedPreferencesUtil().uid) {
+        if (!ownsBuffer()) {
           throw StateError('Recording owner changed');
         }
         if (!_wals.any((w) =>
@@ -2587,7 +2599,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           seconds: chunkFrameCount ~/ _framesPerSecond,
           totalFrames: chunkFrameCount,
           syncedFrameOffset: syncedOffset,
-          ownerUid: _currentWalOwnerUid(),
+          ownerUid: _bufferOwner,
           captureRoot: evidence.root,
           sourceFrameStart: evidence.start,
           sourceClockEpoch: evidence.epoch,

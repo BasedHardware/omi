@@ -20,7 +20,7 @@ Future<void> clearFinishedDeletion(BuildContext context) async {
       final phone = ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
       await phone.purgeAccountWals(uid);
     },
-    clearUserState: () => clearAllUserState(context),
+    clearUserState: () => clearAllUserState(context, accountDeleted: true),
     clearWal: WalFileManager.clearAll,
     clearPreferences: SharedPreferencesUtil().clear,
     rememberDeletedAccount: uid.isEmpty ? null : () => saveDeletedAccountUids(withDeletedAccountUid(deleted, uid)),

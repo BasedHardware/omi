@@ -58,12 +58,14 @@ extension _MicrophoneCapture on CaptureController {
     _sessionTransportInterrupted = false;
     _clearSessionLocation();
     await sync.onAudioCodecChanged(BleAudioCodec.opus, deviceInfo: (id: 'phone-mic', model: 'Phone Microphone'));
+    final starting = _capture.stagedReadModel.state.active;
     try {
       await _openMicrophone();
       await _connectMicrophoneSocket();
       _reconcileTranscriptionKeepAlive();
     } catch (_) {
-      await _drainMicrophone();
+      // The tap may deliver frames before recorder or socket startup finishes.
+      await _finishMicrophoneInput('start_interrupted', owner: starting?.accountId, recording: starting?.recordingId);
       rethrow;
     }
   }
@@ -138,10 +140,15 @@ extension _MicrophoneCapture on CaptureController {
     }
   }
 
-  Future<void> _finishMicrophoneInput(String reason) async {
+  Future<void> _finishMicrophoneInput(String reason, {String? owner, String? recording}) async {
     try {
       _micStopReason = reason;
-      await _sealMicrophoneInput();
+      await _sealMicrophoneInput(
+        owner: owner ?? _capture.state.active?.accountId,
+        recording: recording ?? activeRecordingId,
+        retiring: reason == 'account_changed' || reason == 'start_interrupted',
+      );
+      if (reason == 'account_changed') _recordingTelemetry.complete(reason: reason);
     } catch (error, stack) {
       _recordingTelemetry.captureGap(reason: 'final_audio_custody_unconfirmed', phase: 'stop');
       _recordingTelemetry.complete(reason: 'custody_unconfirmed');
@@ -150,9 +157,8 @@ extension _MicrophoneCapture on CaptureController {
     }
   }
 
-  Future<void> _sealMicrophoneInput() async {
-    final recording = activeRecordingId;
-    final owner = _capture.state.active?.accountId;
+  Future<void> _sealMicrophoneInput(
+      {required String? owner, required String? recording, required bool retiring}) async {
     try {
       await _drainMicrophone();
     } finally {
@@ -167,7 +173,7 @@ extension _MicrophoneCapture on CaptureController {
         if (sync is! LocalWalSyncImpl || recording == null || owner == null) {
           throw StateError('Cannot verify recording custody');
         }
-        await sync.finishRecording(recording, owner);
+        await sync.finishRecording(recording, owner, retiring: retiring);
       }
     }
     updateRecordingState(RecordingState.stop);

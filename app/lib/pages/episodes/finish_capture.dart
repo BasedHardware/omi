@@ -109,7 +109,8 @@ Future<FinishOutcome> finishLiveCapture(
         outcome = ours ? FinishProcessing(serverClose.id) : const FinishAwaitingResult();
       } else {
         // A retry re-sends what the page held after a failed Finish.
-        outcome = FinishOutcome.fromProcess(answer, heardSomething: hadContent || retry || owned || v3Feedback);
+        outcome =
+            FinishOutcome.fromProcess(answer, heardSomething: hadContent || retry || owned || phoneMic || v3Feedback);
       }
     } on MicrophoneCustodyUnconfirmed {
       outcome = const FinishFailed(FinishFailure.custodyUnconfirmed);

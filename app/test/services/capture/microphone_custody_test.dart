@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
@@ -60,6 +61,8 @@ void main() {
     final first = (await WalFileManager.loadIndexedWals()).single;
     expect(first.device, 'phone-mic');
     expect(first.totalFrames, 1);
+    expect(first.micSampleStart, 0);
+    expect(first.micEpoch, 'input');
     world.killProcess();
     await world.reconstructProcess();
     expect(world.controller.liveCaptureSource, isNull);
@@ -152,6 +155,37 @@ void main() {
     expect(world.sockets, isEmpty);
     expect(world.controller.liveCaptureSource, isNull);
   });
+
+  for (final revoked in [false, true]) {
+    test('account cutover persists the retiring microphone tail before sync reset (revoked=$revoked)', () async {
+      final directory = await Directory.systemTemp.createTemp('mic-cutover-');
+      final input = _Input();
+      final world = await CaptureReplayWorld.boot(
+        tempDir: directory,
+        initialPrefs: {'uid': 'retiring'},
+        microphoneInput: () => input,
+      );
+      addTearDown(() async {
+        await world.dispose();
+        await directory.delete(recursive: true);
+      });
+      await world.controller.startPhoneMic();
+      final retiringId = world.controller.activeRecordingId;
+      input.frame(0);
+      if (revoked) SharedPreferencesUtil().uid = '';
+      await world.controller.clearUserData();
+      expect(input.stopped, isTrue);
+      world.wal.syncs.phone.clearUserData();
+      SharedPreferencesUtil().uid = 'successor';
+      input.frame(160);
+      final wal = (await WalFileManager.loadIndexedWals()).single;
+      expect(wal.ownerUid, 'retiring');
+      expect(wal.recordingSessionId, retiringId);
+      expect(wal.micSampleStart, 0);
+      expect(wal.totalFrames, 1);
+      expect(world.controller.liveCaptureSource, isNull);
+    });
+  }
 
   test('failed Stop leaves only the durable prefix after process death and fences the old input', () async {
     final directory = await Directory.systemTemp.createTemp('mic-prefix-');

@@ -1,9 +1,11 @@
+import 'dart:async';
+
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 
 Future<void> clearDeletedAccountSession({
   required AuthService authService,
-  required void Function() clearUserState,
+  required FutureOr<void> Function() clearUserState,
   required Future<void> Function() clearWal,
   required Future<void> Function() clearPreferences,
   Future<void> Function()? purgeAccountAudio,
@@ -20,7 +22,7 @@ Future<void> clearDeletedAccountSession({
       // removes anything left behind.
     }
   }
-  clearUserState();
+  await clearUserState();
   await authService.expireSession(const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.accountDeleted));
   try {
     await clearWal();

@@ -730,7 +730,8 @@ class ReconnectGraceElapsed extends CaptureEvent {
 }
 
 class CaptureIdentityChanged extends CaptureEvent {
-  const CaptureIdentityChanged();
+  const CaptureIdentityChanged({this.accountDeleted = false});
+  final bool accountDeleted;
 }
 
 /// `startPhoneMicBatchForTesting` — a direct batch start without the
@@ -1887,10 +1888,13 @@ class CaptureCoordinator {
 CaptureTransition transitionCapture(CaptureCoordinatorState state, CaptureEvent event, CaptureEnvironment env) {
   if (state.active?.deviceId == 'phone-mic') {
     if (event is CaptureIdentityChanged || state.active?.accountId != env.accountId) {
-      return CaptureTransition(CaptureCoordinatorState.idle(sessionSeq: state.sessionSeq), const [
-        NativeMicStop(),
-        SocketClose('account changed'),
-        RunStage(RecordingMarkStage(RecordingState.stop)),
+      return CaptureTransition(CaptureCoordinatorState.idle(sessionSeq: state.sessionSeq), [
+        if (event is CaptureIdentityChanged && event.accountDeleted)
+          const NativeMicStop()
+        else
+          const RunStage(StopPhoneLiveStage(reason: 'account_changed')),
+        const SocketClose('account changed'),
+        const RunStage(RecordingMarkStage(RecordingState.stop)),
       ]);
     }
     if (event is NativeMicStalled ||

@@ -491,6 +491,7 @@ class CaptureController extends ChangeNotifier
       _auth.isSignedIn() &&
       _preferences.uid.isNotEmpty &&
       _phoneEnabled &&
+      !_preferences.batchModeEnabled &&
       MicrophoneAccess.available &&
       _capture.state.phase == CapturePhase.idle &&
       _capture.state.suspended.isEmpty &&
@@ -3067,17 +3068,24 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
-  void clearUserData() {
+  Future<void> clearUserData({bool accountDeleted = false}) async {
     _micIntent++;
     _retireConversationClosures(accountChanged: true);
     _sessionStartSeconds = 0;
     _conversationWindowRevision++;
     _segmentArrivals.clear();
     _liveSocketIdentity = null;
-    if (_captureInstance != null) unawaited(_dispatchLogged(const CaptureIdentityChanged()));
+    final microphone = _microphone != null || _micStarting || _captureInstance?.state.active?.deviceId == 'phone-mic';
+    final retiring =
+        _captureInstance == null ? null : _dispatchLogged(CaptureIdentityChanged(accountDeleted: accountDeleted));
     _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
-    _localPreview.end(send: _openSocketSender, preserveForAccountChange: _preserveSuppressedForAccountChange);
+    if (microphone) {
+      // Every held phone packet is already in the retiring account's journal.
+      _localPreview.end();
+    } else {
+      _localPreview.end(send: _openSocketSender, preserveForAccountChange: _preserveSuppressedForAccountChange);
+    }
     _captureEvidenceIdentity.reset();
     segments = [];
     photos = [];
@@ -3089,6 +3097,11 @@ class CaptureController extends ChangeNotifier
     _excludedSpeakers.clear();
     taggingSegmentIds = [];
     notifyListeners();
+    if (microphone) {
+      await retiring;
+    } else {
+      unawaited(retiring);
+    }
   }
 
   void _startMetricsTracking() {

@@ -29,11 +29,12 @@ import 'package:omi/services/home_widgets_service.dart';
 /// Wipes in-memory user-scoped state from every provider so a subsequent
 /// login (different account) doesn't briefly render the previous user's
 /// conversations, memories, messages, action items, etc.
-void clearAllUserState(BuildContext context) {
+Future<void> clearAllUserState(BuildContext context, {bool accountDeleted = false}) async {
+  final sync = context.read<SyncProvider>();
   context.read<ConversationProvider>().clearUserData();
   context.read<MessageProvider>().clearUserData();
   context.read<MemoriesProvider>().clearUserData();
-  context.read<CaptureProvider>().clearUserData();
+  final retiringCapture = context.read<CaptureProvider>().clearUserData(accountDeleted: accountDeleted);
   context.read<AppProvider>().clearUserData();
   context.read<PeopleProvider>().clearUserData();
   context.read<SpeakerTagPromptsProvider>().clearUserData();
@@ -44,7 +45,6 @@ void clearAllUserState(BuildContext context) {
   context.read<HomeProvider>().clearUserData();
   context.read<GoalsProvider>().clearUserData();
   context.read<PhoneCallProvider>().clearUserData();
-  context.read<SyncProvider>().clearUserData();
   context.read<LocalRecordingsProvider>().clearUserData();
   context.read<DeviceProvider>().clearUserData();
   context.read<TaskIntegrationProvider>().clearUserData();
@@ -53,4 +53,7 @@ void clearAllUserState(BuildContext context) {
   context.read<PaymentMethodProvider>().clearUserData();
   // No tasks or conversation titles stay on the Home Screen after signing out.
   unawaited(HomeWidgetsService.instance.clear());
+  // Keep the retiring generation alive until its accepted microphone tail is sealed.
+  await retiringCapture;
+  sync.clearUserData();
 }
