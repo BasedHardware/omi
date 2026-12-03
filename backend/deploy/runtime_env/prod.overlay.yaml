@@ -51,6 +51,7 @@ overlay:
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
           category: rollout
+        SPEAKER_EVIDENCE_MODE: {value: 'off', category: rollout}
         # Unlimited backfill day cap (retryable 503 backfill_capacity until the next UTC day; David 2026-11-18,
         # support-packet decision 13). Listen also admits sync backfill uploads (/v2/sync-local-files), so this
         # pin leaves listen admission uncapped exactly as it is today: serving image 44d0a4f runs it 'false'.
@@ -327,6 +328,7 @@ overlay:
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
           category: rollout
+        SPEAKER_EVIDENCE_MODE: {value: 'off', category: rollout}
         # The conversations v3 reconcile dispatch (utils/conversations/v3/triggers.py) runs on the
         # recording writes pusher makes. Without this binding each enqueue raised RuntimeError and the
         # owner waited for the 5-minute sweeper (rows pending 10+ minutes). HANDLER_URL/INVOKER_SA come
@@ -698,6 +700,7 @@ overlay:
           # the same currency_options amount; otherwise USD (logged). Old builds send no region and keep USD.
           STOREFRONT_LOCAL_CURRENCY: {value: android, category: rollout}
           STOREFRONT_LOCAL_CURRENCY_TABLE: {value: '{"countries":{"AE":"aed","AT":"eur","AU":"aud","BE":"eur","BG":"eur","BR":"brl","CA":"cad","CH":"chf","CY":"eur","DE":"eur","EE":"eur","ES":"eur","FI":"eur","FR":"eur","GB":"gbp","GR":"eur","HR":"eur","IE":"eur","IN":"inr","IT":"eur","JP":"jpy","LT":"eur","LU":"eur","LV":"eur","MT":"eur","MX":"mxn","NL":"eur","NZ":"nzd","PT":"eur","SG":"sgd","SI":"eur","SK":"eur"},"currencies":{"aed":{"annual":99099,"monthly":10999},"aud":{"annual":40699,"monthly":4499},"brl":{"annual":160000,"monthly":17799},"cad":{"annual":38699,"monthly":4299},"chf":{"annual":22699,"monthly":2499},"eur":{"annual":24599,"monthly":2699},"gbp":{"annual":20599,"monthly":2299},"inr":{"annual":2500000,"monthly":275000},"jpy":{"annual":43000,"monthly":4750},"mxn":{"annual":515000,"monthly":57299},"nzd":{"annual":49299,"monthly":5499},"sgd":{"annual":34799,"monthly":3899}}}', category: config}
+          SPEAKER_EVIDENCE_MODE: {value: 'off', category: rollout}
           # Unlimited backfill day cap, enforced only at sync upload (retryable 503 backfill_capacity until the
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
@@ -1143,6 +1146,7 @@ overlay:
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
+          SPEAKER_EVIDENCE_MODE: {value: 'off', category: rollout}
           # Unlimited backfill day cap, enforced only at sync upload (retryable 503 backfill_capacity until the
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
@@ -1644,6 +1648,7 @@ overlay:
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
+          SPEAKER_EVIDENCE_MODE: {value: 'off', category: rollout}
           # SCA-2283: retain the behavior of the serving pre-flag image until custody admission.
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'false', category: ops_kill}
           BATCH_PROJECTION_OUTBOX: {value: 'false', category: ops_kill}
@@ -2075,6 +2080,7 @@ overlay:
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
+          SPEAKER_EVIDENCE_MODE: {value: 'off', category: rollout}
           # Unlimited backfill day cap, enforced only at sync upload (retryable 503 backfill_capacity until the
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
@@ -2473,6 +2479,7 @@ overlay:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com
         env:
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          SPEAKER_EVIDENCE_MODE: {value: 'off', category: rollout}
           PINECONE_INDEX_NAME:
             value: memories-backend
           REDIS_DB_HOST:
