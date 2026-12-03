@@ -37,12 +37,29 @@ def test_unregistered_legacy_app_is_unchanged(monkeypatch, raw):
         '{bad',
         json.dumps({APP: {'base_url': 'http://localhost', 'key': KEY}}),
         json.dumps({APP: {'base_url': 'https://backup.example.invalid', 'key': 'short'}}),
+        json.dumps(
+            {APP: {'base_url': TRANSPORT.base_url, 'key': KEY, 'health_path': '//other.example.invalid/health'}}
+        ),
     ],
 )
 def test_bad_registration_fails_closed(monkeypatch, raw):
     monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', raw)
     with pytest.raises(ValueError):
         plugin_transport(APP)
+
+
+def test_health_url_uses_the_registered_app_path(monkeypatch):
+    monkeypatch.setenv(
+        'OMI_PLUGIN_TRANSPORT_JSON',
+        json.dumps(
+            {
+                APP: {'base_url': TRANSPORT.base_url, 'key': KEY},
+                'zapier': {'base_url': 'https://plugins.example.invalid/', 'key': KEY, 'health_path': '/zapier/health'},
+            }
+        ),
+    )
+    assert plugin_transport(APP).health_url() == TRANSPORT.base_url + '/health'
+    assert plugin_transport('zapier').health_url() == 'https://plugins.example.invalid/zapier/health'
 
 
 def test_setup_urls_are_per_account_deep_copies(monkeypatch):

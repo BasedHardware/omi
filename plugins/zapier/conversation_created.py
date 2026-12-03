@@ -28,16 +28,43 @@ router = APIRouter()
 templates = Jinja2Templates(directory="templates")
 
 
-def response_setup_page(request: Request, uid: str, status: str, omi_token: str, connection_token: str = ''):
+def response_setup_page(
+    request: Request,
+    uid: str,
+    status: str,
+    omi_token: str,
+    connection_token: str = '',
+    *,
+    error_message: str = '',
+    status_code: int = 200,
+):
     return templates.TemplateResponse(
         request=request,
         name="setup_zapier.html",
-        context={"uid": uid, "status": status or "", "omi_token": omi_token, "connection_token": connection_token},
+        context={
+            "uid": uid,
+            "status": status or "",
+            "omi_token": omi_token,
+            "connection_token": connection_token,
+            "error_message": error_message,
+        },
+        status_code=status_code,
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
 
 
-router.add_api_route('/health', transport_health, include_in_schema=False)
+def _setup_link_error(request: Request, exc: HTTPException):
+    return response_setup_page(
+        request,
+        uid='',
+        status='',
+        omi_token='',
+        error_message='This setup link expired. Open Zapier setup again from the Omi app.',
+        status_code=exc.status_code,
+    )
+
+
+router.add_api_route('/zapier/health', transport_health, include_in_schema=False)
 
 
 @router.get('/setup-zapier', response_class=HTMLResponse, tags=['zapier'])
@@ -45,7 +72,10 @@ async def setup_zapier_workflow(request: Request, uid: str = '', omi_token: str 
     """
     Simple setup page Form page for Zapier Workflow plugin.
     """
-    uid = launch_uid(uid, omi_token)
+    try:
+        uid = launch_uid(uid, omi_token)
+    except HTTPException as exc:
+        return _setup_link_error(request, exc)
     status = get_zapier_user_status(uid)
     return response_setup_page(request, uid, status, omi_token)
 
@@ -56,7 +86,10 @@ def connect(request: Request, uid: str = Form(''), omi_token: str = Form('')):
     Enable Zapier App
     """
 
-    uid = launch_uid(uid, omi_token)
+    try:
+        uid = launch_uid(uid, omi_token)
+    except HTTPException as exc:
+        return _setup_link_error(request, exc)
     status = "enabled"
     if not omi_token:
         store_zapier_user_status(uid, status)
@@ -65,8 +98,6 @@ def connect(request: Request, uid: str = Form(''), omi_token: str = Form('')):
     try:
         token = get_omi().issue_zapier_connection(omi_token)
         claims = connection_claims(token)
-        if claims['sub'] != uid:
-            raise ValueError('Connection subject differs from the setup subject')
     except (ValueError, RequestException, HTTPException):
         raise HTTPException(status_code=503, detail='Zapier credential issuance is unavailable') from None
     store_zapier_user_status(uid, status, claims['jti'])
@@ -79,7 +110,10 @@ def disconnect(request: Request, uid: str = Form(''), omi_token: str = Form(''))
     Disable Zapier App
     """
 
-    uid = launch_uid(uid, omi_token)
+    try:
+        uid = launch_uid(uid, omi_token)
+    except HTTPException as exc:
+        return _setup_link_error(request, exc)
     status = "disabled"
     store_zapier_user_status(uid, status)
 

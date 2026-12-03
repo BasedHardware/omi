@@ -6,6 +6,7 @@ import os
 import sys
 import types
 import unittest
+from contextlib import chdir
 from dataclasses import replace
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -14,10 +15,10 @@ from unittest.mock import MagicMock, patch
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from backend.utils.plugin_transport import ZAPIER_CONNECTION_SCOPE, PluginTransport
-
 _plugins_dir = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(_plugins_dir), str(_plugins_dir / "omi-plugin-sdk" / "src")]
+sys.path[:0] = [str(_plugins_dir), str(_plugins_dir / "omi-plugin-sdk" / "src"), str(_plugins_dir.parent)]
+
+from backend.utils.plugin_transport import ZAPIER_CONNECTION_SCOPE, PluginTransport
 
 # Exercise the real Redis accessors with an offline client.
 with patch('redis.Redis'):
@@ -490,6 +491,55 @@ class ZapierTransportTests(unittest.TestCase):
         self.assertEqual(
             plugin_db.get_zapier_connection_id(self.uid), self.transport.decode(token, ZAPIER_CONNECTION_SCOPE)['jti']
         )
+
+    def test_shared_plugins_health_routes(self):
+        with (
+            chdir(_plugins_dir),
+            patch.dict(os.environ, OPENAI_API_KEY='test-key', HEY_OMI_APP_ID='test-notifications-app'),
+            patch.dict(sys.modules, {'langchain_groq': types.SimpleNamespace(ChatGroq=MagicMock())}),
+            patch('dotenv.load_dotenv'),
+        ):
+            from plugins.main import app
+
+            with TestClient(app) as client:
+                probe = client.get('/zapier/health')
+                self.assertEqual(probe.status_code, 200)
+                self.assertEqual(probe.json(), {})
+
+                with patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce', OMI_PLUGIN_SIGNING_KEY=''):
+                    self.assertEqual(client.get('/zapier/health').status_code, 503)
+                    for path in ('/health', '/notifications/health'):
+                        response = client.get(path)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(
+                            response.json(), {'status': 'healthy', 'service': 'notifications', 'configured': True}
+                        )
+
+    def test_expired_setup_link_shows_recovery_on_get_and_form_posts(self):
+        token = self.transport.token(self.uid, 'setup', ttl=-1)
+        fields = {'uid': self.uid, 'omi_token': token}
+        with (
+            patch.object(conversation_created, 'get_zapier_user_status') as lookup,
+            patch.object(conversation_created, 'store_zapier_user_status') as store,
+            patch.object(conversation_created, 'get_omi') as omi,
+        ):
+            for method, path, kwargs in (
+                ('GET', self.setup_path, {'params': fields}),
+                ('POST', '/zapier/connect', {'data': fields}),
+                ('POST', '/zapier/disconnect', {'data': fields}),
+            ):
+                with self.subTest(method=method, path=path):
+                    response = self.http.request(method, path, **kwargs)
+                    self.assertEqual(response.status_code, 401)
+                    self.assertTrue(response.headers['Content-Type'].startswith('text/html'))
+                    self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                    self.assertEqual(response.headers['Referrer-Policy'], 'no-referrer')
+                    self.assertIn('This setup link expired. Open Zapier setup again from the Omi app.', response.text)
+                    self.assertNotIn(token, response.text)
+                    self.assertNotIn('<form', response.text)
+            lookup.assert_not_called()
+            store.assert_not_called()
+            omi.assert_not_called()
 
     def connect(self):
         setup = self.transport.token(self.uid, 'setup')

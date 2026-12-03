@@ -23,6 +23,7 @@ class PluginTransport:
     app_id: str
     base_url: str
     key: str
+    health_path: str = '/health'
 
     def validate_url(self, url: str) -> None:
         expected, actual = urlsplit(self.base_url), urlsplit(url)
@@ -38,7 +39,7 @@ class PluginTransport:
 
     def health_url(self) -> str:
         """A non-mutating readiness probe on the trusted origin; deliveries stay signed."""
-        return self.base_url.rstrip('/') + '/health'
+        return self.base_url.rstrip('/') + self.health_path
 
     def token(self, uid: str, scope: str, *, ttl: int = 600, **claims) -> str:
         return self._encode(uid, scope, ttl, claims)
@@ -128,7 +129,15 @@ def plugin_transport(app_id: str) -> PluginTransport | None:
         or parts.fragment
     ):
         raise ValueError('Invalid plugin transport origin')
-    return PluginTransport(app_id, base_url.rstrip('/'), key)
+    health_path = entry.get('health_path', '/health')
+    if (
+        not isinstance(health_path, str)
+        or not health_path.startswith('/')
+        or health_path.startswith('//')
+        or urlsplit(health_path).path != health_path
+    ):
+        raise ValueError('Invalid plugin transport health path')
+    return PluginTransport(app_id, base_url.rstrip('/'), key, health_path=health_path)
 
 
 def authorize_app_setup(app, uid: str):

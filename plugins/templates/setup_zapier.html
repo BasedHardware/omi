@@ -104,8 +104,7 @@
 		<div>
 			{% if error_message %}
 			<p>{{ error_message }}</p>
-			{% endif %}
-			{% if status == "enabled" %}
+			{% elif status == "enabled" %}
 			<details>
 				<summary>Show Zapier credentials</summary>
 				<p><label>Account ID (Secret Key field in Zapier) <input readonly value="{{ uid }}"></label></p>

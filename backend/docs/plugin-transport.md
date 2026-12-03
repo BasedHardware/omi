@@ -27,9 +27,9 @@ the existing durable idempotency key and legacy apps. Only a registered app gets
 a signed delivery header and conversation-scoped saved-audio capability. Its
 existing webhook URL must match the trusted registration origin; metadata edits
 cannot redirect a capability to a different host. Re-enabling an auto-disabled
-registered app checks that origin and probes the service's non-mutating
-`GET /health`, because the authenticated delivery endpoint rightly rejects the
-unsigned empty `POST` legacy webhooks receive; deliveries stay signed.
+registered app checks that origin and sends a non-mutating `GET` to the app's
+health path. The path is `/health` for pCloud and `/zapier/health` for Zapier.
+Unregistered webhooks receive an empty `POST` probe.
 
 The plugin durably admits a job before acknowledging delivery. Its persistent
 store owns idempotency, per-file receipts, retry state, consent and connection
@@ -88,7 +88,9 @@ does not retroactively secure all other plugins.
 ## Configuration and rollout boundary
 
 `OMI_PLUGIN_TRANSPORT_JSON` is a **server-only secret**, mapping registered app IDs
-to `base_url` and a distinct random `key` of at least 32 bytes. No value is
+to `base_url` and a distinct random `key` of at least 32 bytes. The optional
+`health_path` is appended to `base_url` and defaults to `/health`. Set it to
+`/zapier/health` for the Zapier registration. No value is
 provisioned here. The pCloud service gets only its own app ID and key. Existing
 backend runtime releases do not acquire a new required secret from this PR.
 Before enabling a registration, its optional runtime binding must be reviewed
@@ -109,6 +111,8 @@ Architecture/implementation checklist and durable-storage topology:
 
 The manifest-backed pCloud suite exercises real HTTP routing, cookie/CSRF/expiry,
 body/account binding, durable partial success, consent, revocation and key rotation.
+Run `bash scripts/run-plugin-zapier-tests.sh` from the repository root to verify
+the shared plugins app's health routes, the Zapier setup page and its integration clients.
 Backend tests exercise metadata copying, registered-origin restrictions, actual
 fanout composition, legacy behavior and current access checks. These are
 hermetic; live pCloud grant/callback and volume recovery verification belong to
