@@ -272,8 +272,8 @@ def _is_app_l10n_input(path: str) -> bool:
 
 def _defines_flutter_generation(
     path: str,
-    source: str | None = None,
-    base_source: str | None = None,
+    read_text: Callable[[str], str | None],
+    read_base_text: Callable[[str], str | None],
 ) -> bool:
     # Routing metadata cannot make a committed generated file stale, but the
     # files that define the regeneration commands or forward their outputs can:
@@ -282,6 +282,8 @@ def _defines_flutter_generation(
         return True
     if not path.startswith(FLUTTER_GENERATION_DEFINITION_PREFIXES):
         return False
+    source = read_text(path)
+    base_source = read_base_text(path)
     if source is None or base_source is None:
         return True
 
@@ -536,6 +538,13 @@ def resolve_impact(
         # before the component blocks.
         if _is_app_journey_input(path):
             selected.add("app-journeys-hermetic")
+        # These files have their own documentation and release checks. Keep a
+        # conservative fallback for unknown app inputs, including changelog tools.
+        if event in PR_LIKE_EVENTS and (
+            path in {"app/AGENTS.md", "app/README.md", "app/changelog/README.md"}
+            or re.fullmatch(r"app/changelog/(?:unreleased|releases)/[^/]+\.json", path)
+        ):
+            continue
         if path.startswith("app/"):
             # Unknown paths within a component remain conservative: they wake
             # its normal analyzer/test lane rather than silently doing nothing.
@@ -574,7 +583,7 @@ def resolve_impact(
         if path in WINDOWS_KGWORKER_NATIVE_CLOSURE_INPUTS:
             selected.add("windows-kgworker-native-closure")
 
-    if any(_defines_flutter_generation(path, read_text(path), read_base_text(path)) for path in normalized_paths):
+    if any(_defines_flutter_generation(path, read_text, read_base_text) for path in normalized_paths):
         selected.update({"flutter-codegen", "flutter-l10n"})
 
     if selector_changed:

@@ -111,6 +111,26 @@ class PrePushCiPredictionTests(unittest.TestCase):
             event=event,
         )
 
+    def test_generation_routing_reads_no_blobs_for_unrelated_changes(self) -> None:
+        def unexpected_read(path):
+            self.fail(f"Unexpected content read for {path}")
+
+        resolve_impact(
+            ["backend/router.py", "docs/doc/intro.mdx", "app/changelog/unreleased/notes.json"],
+            read_text=unexpected_read,
+            read_base_text=unexpected_read,
+            event="pull_request",
+        )
+
+    def test_mobile_release_text_and_docs_only_skip_dart_on_prs_and_in_the_queue(self) -> None:
+        notes = ["app/changelog/unreleased/example.json", "app/changelog/releases/1.2.3.json", "app/README.md"]
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                self.assertFalse(self.plan(notes, event=event).includes("app-analysis-tests"))
+                for path in ("app/lib/main.dart", "app/changelog/tool.py", "app/assets/README.md"):
+                    self.assertTrue(self.plan([*notes, path], event=event).includes("app-analysis-tests"))
+        self.assertTrue(self.plan(notes, event="push").includes("app-analysis-tests"))
+
     def test_regular_app_dart_change_does_not_start_build_runner(self) -> None:
         self.assertEqual(
             self.select(
