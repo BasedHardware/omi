@@ -108,14 +108,15 @@ newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
 
-The production writers stay explicit: they are not retried, because a held
-train hop is invisible to the API (see the ladder below).
+Manual promotion and the brake retain the held setting introduced on 2026-11-21.
+The daily train uses the guarded automatic path described below. Its only
+held fallback is for a fresh 1% submission after Play explicitly rejects
+automatic review submission. Exposure increases always use a single guarded commit.
 
-Production writers are in held mode (matching Play since 2026-11-21 16:53Z):
+For manual promotion and the brake,
 `mobile_store_promote.py`'s
 `CHANGES_NOT_SENT_FOR_REVIEW` is `True` (every commit carries
-`changesNotSentForReview=true`, the train parks the ladder, and the brake
-joins the held queue) and the `android-prod-internal` Play block sets
+`changesNotSentForReview=true`) and the `android-prod-internal` Play block sets
 `changes_not_sent_for_review: true`. `test_play_held_changes_flags_agree` pins
 those two together and pins `android-internal-auto` to the self-healing step.
 While a mode is held, the consequences below apply:
@@ -135,8 +136,8 @@ While a mode is held, the consequences below apply:
   Publishing overview for unrelated pending changes (listing edits, store
   listings, other apps' automated edits) before pressing, exactly as the
   brake's operator prerequisites require for its own commits.
-- The daily train parks the Android exposure ladder
-  (`mobile_daily_train.py` reads `CHANGES_NOT_SENT_FOR_REVIEW`): a held hop
+- With `TRAIN_ANDROID_AUTO_SUBMIT=false`, the daily train reverts to held mode
+  and parks the Android exposure ladder: a held hop
   is invisible to the API, so hopping blind could stack 10% -> 50% -> 100%
   as held changes and one press would then release full exposure with no
   observation windows. The train still stages a new candidate (the press
@@ -150,7 +151,7 @@ While a mode is held, the consequences below apply:
   userFraction (exposure never rises, a fresh gate receipt is stamped) and the
   operator still presses Send for review (summary
   `android=staged-superseded <old> -> <new> @<fraction> (held; send for
-  review in Console)`). The Play API cannot distinguish a held-pending
+  review in Console)`). The Play track edit endpoint cannot distinguish a held-pending
   commit from a live staged rollout — both read `inProgress` at the same
   fraction — so the gate receipt in the release name is the liveness proxy,
   and the limitation is accepted that a supersede may swap a cohort whose
@@ -239,6 +240,19 @@ posture lives in the constants at the top of `mobile_daily_train.py`
 setting them to `MANUAL` / `False` / `None` restores the queue-for-a-human
 behavior. Nothing here releases without the store's own approval; the gate's
 evidence audit always runs first.
+
+The daily train attempts Android automatic review by default. Only an auditable
+`TRAIN_PIN_ANDROID=X.Y.Z/build` matching the selected Android candidate can
+start a new automated rollout. The commit uses `ERROR_IF_IN_REVIEW` so it
+cannot cancel an existing Play review. A fresh 1% edit can fall back to held
+mode on Play's explicit held-required error. Approval and exposure are verified
+through Play's release lifecycle API outside the edit, matching the release
+name, track and full set of version codes. The first published observation
+stamps the time at the current fraction. Subsequent hops require that receipt,
+a published lifecycle, and the existing capture-health check and time window.
+The train parks operator-owned and legacy staged releases. Set
+`TRAIN_ANDROID_AUTO_SUBMIT=false` for both the daily and advance Codemagic
+lanes to restore held mode.
 
 Intraday exposure ladder (the agreed ~12-hour profile, 2026-10-17): Apple's
 phased release is fixed at 1% on day 1 and 100% on day 7, and Play hops the
@@ -392,6 +406,8 @@ in flight, the intraday ladder promotes it one hop per observation window
 (1% -> 10% -> 50% -> completed), a HALTED rollout (`status: "halted"` or a missing
 `userFraction`) always waits for a human, and a newer internal build waits
 for the rollout to complete (Play allows only one staged release at a time).
+A guarded commit accepted by Play is a submission receipt. A published
+lifecycle read for that build is the exposure receipt.
 A legacy Play draft holding the selected code converts straight into the
 staged rollout. Setting `STAGED_ROLLOUT_FRACTION = None` restores the
 queue-for-human behavior: candidates are written as `draft` releases (a human

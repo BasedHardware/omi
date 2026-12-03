@@ -34,14 +34,17 @@ promote = train.promote
 # CaptureHealthWiringTests and mobile_capture_health_test.py cover it.
 _CAPTURE_HEALTH_GREEN = patch.object(train, "capture_health_hold", return_value=None)
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
+_LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
 
 
 def setUpModule():
     _CAPTURE_HEALTH_GREEN.start()
     _STORE_BUILD_LOOKUP.start()
+    _LEGACY_PLAY.start()
 
 
 def tearDownModule():
+    _LEGACY_PLAY.stop()
     _STORE_BUILD_LOOKUP.stop()
     _CAPTURE_HEALTH_GREEN.stop()
 
@@ -1983,6 +1986,142 @@ class AscKeyNormalizationTest(unittest.TestCase):
         self.assertNotIn(body[:16], shape)
         self.assertIn("armored=True", shape)
 
+
+
+class AndroidAutomaticReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock()
+        self.production = {
+            "track": "production",
+            "releases": [{"name": "1.0.552", "versionCodes": ["1246"], "status": "completed"}],
+        }
+        self.tracks = {
+            "production": self.production,
+            "internal": {"track": "internal", "releases": [{"name": "1.0.554", "versionCodes": ["1340"], "status": "completed"}]},
+            "alpha": {"track": "alpha", "releases": []},
+        }
+        mocks = [
+            patch.object(promote, "play_edit", return_value=(self.client, "edit")),
+            patch.object(promote, "play_track", side_effect=lambda client, edit_id, track: self.tracks[track]),
+            patch.object(train, "ensure_release_notes", return_value=Path("unused")),
+            patch.object(promote, "require_notes", return_value="Faster sync"),
+            patch.dict(train.os.environ, {"TRAIN_PIN_ANDROID": "1.0.554/1340"}),
+        ]
+        train.os.environ.pop("TRAIN_ANDROID_AUTO_SUBMIT")
+        self.addCleanup(train.os.environ.__setitem__, "TRAIN_ANDROID_AUTO_SUBMIT", "false")
+        for mock in mocks:
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def run_train(self):
+        return train.run_android(dry_run=False, release_date="2026-10-06")
+
+    def staged(self, name):
+        self.production["releases"].append({
+            "name": name, "versionCodes": ["1340"], "status": "inProgress", "userFraction": 0.01,
+        })
+
+    def lifecycle(self, name, state, code=1340):
+        self.client.applications().tracks().releases().list().execute.return_value = {
+            "releases": [{
+                "track": "production",
+                "releaseName": name,
+                "activeArtifacts": [{"versionCode": code}],
+                "releaseLifecycleState": state,
+            }],
+        }
+
+    def test_default_submits_a_pinned_build_with_guard_and_preserves_public_base(self):
+        self.assertIn("automatic review commit accepted", self.run_train())
+        self.client.edits().commit.assert_called_once_with(
+            packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
+        )
+        releases = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"]
+        self.assertTrue(releases[0]["name"].endswith(train.ANDROID_AUTO_REVIEW))
+        self.assertEqual(releases[0]["userFraction"], 0.01)
+        self.assertEqual(releases[1], self.production["releases"][0])
+
+    def test_requires_pin_before_mutating_production(self):
+        del train.os.environ["TRAIN_PIN_ANDROID"]
+        self.assertIn("no audited TRAIN_PIN_ANDROID", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+
+    def test_existing_human_staged_release_keeps_its_cap(self):
+        self.staged("1340 (1.0.554)")
+        self.assertIn("operator-owned rollout", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+
+    def test_in_review_and_wrong_code_are_never_advanced(self):
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
+        self.staged(name)
+        self.lifecycle(name, "RELEASE_LIFECYCLE_STATE_IN_REVIEW")
+        self.assertIn("IN_REVIEW", self.run_train())
+        self.lifecycle(name, train.PLAY_PUBLISHED, 999)
+        self.assertIn("unverified review state", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+
+    def test_first_published_observation_starts_the_window_without_a_hop(self):
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
+        self.staged(name)
+        self.lifecycle(name, train.PLAY_PUBLISHED)
+        self.assertIn("stamped, holding", self.run_train())
+        release, base = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"]
+        self.assertEqual(release["userFraction"], 0.01)
+        self.assertTrue(release["name"].endswith(train.ANDROID_AUTO_ROLLOUT))
+        self.assertEqual(base, self.production["releases"][0])
+
+    def test_published_rollout_with_closed_window_hops_with_guard(self):
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
+        self.staged(name)
+        self.lifecycle(name, train.PLAY_PUBLISHED)
+        self.assertIn("@10%", self.run_train())
+        release, base = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"]
+        self.assertEqual(release["userFraction"], 0.10)
+        self.assertEqual(base, self.production["releases"][0])
+        self.client.edits().commit.assert_called_once_with(
+            packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
+        )
+
+    def test_explicit_held_error_falls_back_at_one_percent(self):
+        error = RuntimeError("Set the query parameter changesNotSentForReview to true.")
+        error.resp = Mock(status=400)
+        self.client.edits().commit().execute.side_effect = [error, {}]
+        self.client.edits().commit.reset_mock()
+        self.assertIn("held; send for review", self.run_train())
+        first, fallback = self.client.edits().commit.call_args_list
+        self.assertNotIn("changesNotSentForReview", first.kwargs)
+        self.assertIs(fallback.kwargs["changesNotSentForReview"], True)
+        self.assertEqual(fallback.kwargs["changesInReviewBehavior"], "ERROR_IF_IN_REVIEW")
+
+    def test_store_review_conflict_parks_android_without_failing_the_shared_train(self):
+        error = RuntimeError("Play review conflict")
+        error.resp = Mock(status=400)
+        error.content = b'{"error":{"details":[{"reason":"CHANGES_ALREADY_IN_REVIEW"}]}}'
+        self.client.edits().commit().execute.side_effect = error
+        self.client.edits().commit.reset_mock()
+        with patch.object(train, "run_ios", return_value="ios=unchanged"), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(train.main([]), 0)
+        self.assertIn("ios=unchanged android=parked (Play already has changes in review)", output.getvalue())
+        self.client.edits().commit.assert_called_once()
+        self.client.edits().delete.assert_called_once()
+
+    def test_ambiguous_commit_and_held_error_on_hop_are_not_retried(self):
+        self.client.edits().commit().execute.side_effect = TimeoutError()
+        self.client.edits().commit.reset_mock()
+        with self.assertRaises(train.TrainError):
+            self.run_train()
+        self.client.edits().commit.assert_called_once()
+
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
+        self.staged(name)
+        self.lifecycle(name, train.PLAY_PUBLISHED)
+        error = RuntimeError("Set the query parameter changesNotSentForReview to true.")
+        error.resp = Mock(status=400)
+        self.client.edits().commit().execute.side_effect = error
+        self.client.edits().commit.reset_mock()
+        with self.assertRaises(train.TrainError):
+            self.run_train()
+        self.client.edits().commit.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()
