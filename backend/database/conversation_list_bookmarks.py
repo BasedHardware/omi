@@ -198,16 +198,10 @@ def _valid_page(page: Any) -> bool:
     )
 
 
-def plan_for(
-    *,
-    uid: Optional[str],
-    list_route: Optional[str],
-    include_discarded: bool,
-    first_page_ref: Any,
-    scope_fields: dict,
-) -> Optional[Plan]:
-    """A plan when this request is in scope and either lever is on for ``uid``; otherwise None."""
-    if not uid or list_route not in ROUTES or include_discarded or first_page_ref is not None:
+def plan_for(*, uid: Optional[str], list_route: Optional[str], scope_fields: dict) -> Optional[Plan]:
+    """A plan for an indexed offset page (``include_discarded=False``, no positioned first page)
+    on a listed route when either lever is on for ``uid``; otherwise None."""
+    if not uid or list_route not in ROUTES:
         return None
     try:
         shadow = lever_enabled(SHADOW_LEVER, uid)

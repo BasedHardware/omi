@@ -1647,7 +1647,6 @@ def _collect_visible_conversation_page(
         bookmarks = _list_bookmark_plan(
             uid,
             list_route,
-            include_discarded,
             dict(
                 sort_field=sort_field,
                 include_discarded=include_discarded,
@@ -1682,19 +1681,13 @@ def _collect_visible_conversation_page(
     return rows
 
 
-def _list_bookmark_plan(uid, list_route, include_discarded, scope_fields):
+def _list_bookmark_plan(uid, list_route, scope_fields):
     if list_route is None:
         return None
     from database import conversation_list_bookmarks as list_bookmarks
 
     try:
-        return list_bookmarks.plan_for(
-            uid=uid,
-            list_route=list_route,
-            include_discarded=include_discarded,
-            first_page_ref=None,
-            scope_fields=scope_fields,
-        )
+        return list_bookmarks.plan_for(uid=uid, list_route=list_route, scope_fields=scope_fields)
     except Exception:
         logger.warning('conversation_list_bookmark: plan failed; offset page', exc_info=True)
         return None

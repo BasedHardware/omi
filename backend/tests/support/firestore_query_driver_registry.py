@@ -164,6 +164,9 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.conversations._fill_offset_page': 'e02c8dd299097aa2b0b6568b9080d908251b48e273702ba1dc97c05507a81821',
+    'database.conversation_list_bookmarks.count_through': '90087870d40750dbbc03685a9c87fa81bb0fed7e5f6e774c45e572cc5ee70ad7',
+    'database.conversation_list_bookmarks.ids_through': '861edb35830ac4c4cbc5c4166233a53d6a2e8b3b67edd77f46311344aea778ea',
     'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
@@ -1435,6 +1438,34 @@ _add(
 )
 _add(
     CoveredByEntry(
+        'database.conversations._fill_offset_page',
+        covered_by=(
+            'database.conversations.get_conversations',
+            'database.conversations.get_conversations_without_photos',
+        ),
+        reason='builds the indexed offset first window that _PageFill._run streams (recorded under that frame) inside both listed consumers; its SCA-6364 bookmark branch only repositions that same query (see the conversation_list_bookmarks entries)',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations._fill_offset_page'],
+    )
+)
+_BOOKMARK_PROOF_REASON = (
+    'SCA-6364 bookmark proof over the consumer list query itself: the same filters and created_at DESC order with '
+    '__name__ DESC made explicit, positioned by end_at/start_after and counted with count(), so the same composite '
+    'index as the offset and cursor pages. It runs only with a bookmark lever on, offset > 0 and a list_route, all '
+    'held neutral by the list drivers; emulator coverage: tests/integration/test_conversation_list_bookmark_emulator.py'
+)
+for _bookmark_fn in ('count_through', 'ids_through'):
+    _add(
+        CoveredByEntry(
+            f'database.conversation_list_bookmarks.{_bookmark_fn}',
+            covered_by=('database.conversations.get_conversations_without_photos',),
+            reason=_BOOKMARK_PROOF_REASON,
+            expect_observed=False,
+            body_digest=BODY_DIGEST[f'database.conversation_list_bookmarks.{_bookmark_fn}'],
+        )
+    )
+_add(
+    CoveredByEntry(
         'database.conversations._PageFill._run',
         covered_by=(
             'database.conversations.get_conversations',
@@ -1576,6 +1607,10 @@ _add(
             'cursor': _CURSOR,
             'page_envelope': _PAGE_ENVELOPE,
             'cursor_page': _CURSOR_PAGE,
+            'list_route': (
+                None,
+                'offset-page bookmark opt-in (SCA-6364); repositions the same query, no filter effect',
+            ),
         },
     )
 )

@@ -60,9 +60,7 @@ def _levers(monkeypatch, *, serve=0, shadow=0):
 
 def _plan(monkeypatch, *, serve=0, shadow=100, route='conversations', **scope):
     _levers(monkeypatch, serve=serve, shadow=shadow)
-    return list_bookmarks.plan_for(
-        uid=UID, list_route=route, include_discarded=False, first_page_ref=None, scope_fields=scope
-    )
+    return list_bookmarks.plan_for(uid=UID, list_route=route, scope_fields=scope)
 
 
 def _docs(count, start=0):
@@ -83,11 +81,7 @@ def test_plan_scope_and_levers(monkeypatch):
     assert _plan(monkeypatch, shadow=0) is None
     assert _plan(monkeypatch, route='speaker-browse') is None
     _levers(monkeypatch, shadow=100)
-    for kwargs in (
-        {'include_discarded': True, 'first_page_ref': None},
-        {'include_discarded': False, 'first_page_ref': object()},
-    ):
-        assert list_bookmarks.plan_for(uid=UID, list_route='conversations', scope_fields={}, **kwargs) is None
+    assert list_bookmarks.plan_for(uid=None, list_route='conversations', scope_fields={}) is None
     plan = _plan(monkeypatch, start_date=datetime(2026, 1, 1, tzinfo=timezone.utc))
     assert plan.route == 'conversations_dated' and plan.shadow and not plan.serve
     other = _plan(monkeypatch, route='developer-conversations')
