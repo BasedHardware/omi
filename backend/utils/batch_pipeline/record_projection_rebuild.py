@@ -84,7 +84,7 @@ def discover(
     return expected, chunks, files, raw_complete
 
 
-def rebuild(uid: str, cid: str) -> bool | Literal['no_objects'] | None:
+def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged'] | None:
     """Full metadata rebuild with deletion/privacy and prior projection CAS.
 
     None retains debt for incomplete discovery. Uncovered originals are decoded
@@ -99,12 +99,13 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects'] | None:
         discovery = discover(uid, cid, strict_raw=True, validate_raw=True, diagnostics=diagnostics)
         if discovery is None:
             return False
-        expected, _, files, _ = discovery
+        expected, chunks, files, _ = discovery
         if not files:
-            return 'no_objects'
+            return 'no_objects' if not chunks and audio_archive.admitted(uid, 'READ') else None
         try:
             applied = jobs.apply_projection(
-                uid, cid, {'audio_files': [af.model_dump() for af in files]}, expected_audio_files=expected
+                uid, cid, {'audio_files': [af.model_dump() for af in files]},
+                expected_audio_files=expected, skip_unchanged=True,
             )
             if applied is True:
                 SAMPLES.labels(stage='recovered').inc(diagnostics.get('samples', 0))

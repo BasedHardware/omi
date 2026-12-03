@@ -343,3 +343,8 @@ recordSealSweeper:
   runtimeEnabled: true
   # Lead can observe one in-cluster plan cycle before the apply train.
   mode: apply
+
+recordProjectionRebuild:
+  enabled: true
+  # Turn on for one historical pass after the consumer is serving.
+  sweepEnabled: false

@@ -371,6 +371,11 @@ def tombstone_and_delete_empty_conversation(
             # snapshot that belongs to the attempt that actually commits.
             deleted_conversation.clear()
             deleted_conversation.update(conversation)
+        from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
+        from database.record_projection_rebuild import marker_ref
+
+        if projection_debt_enabled():
+            transaction.delete(marker_ref(client, uid, conversation_id))
         transaction.delete(conversation_ref)
         return True
 
