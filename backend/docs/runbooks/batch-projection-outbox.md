@@ -55,9 +55,9 @@ returns to oldest work even if the recent page was empty or its read failed.
 This also applies with one free slot. A new lease starts with oldest work.
 The recent poll cannot certify coverage for legacy readers.
 
-There is still one due-page query per poll, within its existing row limit. When
-debt stays saturated, up to one in four oldest-first polls goes to the recent
-range. Healthy and partially filled oldest pages keep their usual cadence.
+There is still one due-page query per poll, within its existing row limit. While
+old pages stay saturated, the reader spends three polls on the oldest work and
+one on the recent range. Healthy and partially filled oldest pages keep their usual cadence.
 The five-minute lookback covers ordinary scan-lease failover. This is a share
 of scan capacity. At 200 free slots and a five-second poll interval, its nominal
 cold-mode ceilings are 30 oldest candidates/s and 10 recent candidates/s before
