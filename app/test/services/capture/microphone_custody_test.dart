@@ -128,6 +128,7 @@ void main() {
     });
     final start = world.controller.startPhoneMic();
     await entered.future;
+    input.frame(0);
     world.omiCall.value = PhoneCallState.ringing;
     world.omiCall.value = PhoneCallState.ended;
     release.complete();
@@ -136,6 +137,9 @@ void main() {
     expect(input.stopped, isTrue);
     expect(world.controller.liveCaptureSource, isNull);
     expect(world.sockets, isEmpty);
+    final retiring = (await WalFileManager.loadIndexedWals()).single;
+    expect(retiring.ownerUid, 'owner');
+    expect(retiring.totalFrames, 1);
   });
 
   test('the persisted operator kill refuses an offline Start before opening the input', () async {
