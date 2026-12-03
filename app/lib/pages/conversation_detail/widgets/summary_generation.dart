@@ -11,6 +11,7 @@ import 'package:omi/pages/conversation_detail/conversation_summary_selection.dar
 import 'package:omi/pages/conversation_detail/widgets/summarized_apps_sheet.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/extensions/string.dart';
 
@@ -32,14 +33,18 @@ String? resolvedDefaultSummaryTemplateId(ConversationDetailProvider provider) {
 
 /// Starts a summary with [appId]'s template, remembering a template as last used. Null is Omi:
 /// the request forces Omi's own notes, so a server preferred template never runs in its place.
-Future<void> startSummary(ConversationDetailProvider provider, String? appId) async {
+Future<void> startSummary(
+  ConversationDetailProvider provider,
+  String? appId, {
+  ConversationReprocessRequestedTrigger trigger = ConversationReprocessRequestedTrigger.summaryStart,
+}) async {
   if (provider.loadingReprocessConversation) return;
   if (appId != null) {
     final app = provider.findAppById(appId);
     if (app != null) provider.setSelectedAppForReprocessing(app);
     provider.trackLastUsedSummarizationApp(appId);
   }
-  await provider.reprocessConversation(appId: appId, forceOmi: appId == null);
+  await provider.reprocessConversation(appId: appId, forceOmi: appId == null, trigger: trigger);
 }
 
 /// The Omi mark drawn on the primary pill, in the pill's label colour.
@@ -298,9 +303,10 @@ class SummaryFailureCard extends StatelessWidget {
           l10n.summaryTemplateFailedTitle(summarySourceName(provider, failure.appId, l10n)),
           l10n.summaryTemplateFailedBody,
           l10n.tryAgain,
-          () => startSummary(provider, failure.appId),
+          () =>
+              startSummary(provider, failure.appId, trigger: ConversationReprocessRequestedTrigger.summaryFailedRetry),
           l10n.summaryWithOmiInstead,
-          () => startSummary(provider, null),
+          () => startSummary(provider, null, trigger: ConversationReprocessRequestedTrigger.summaryFailedRetry),
         ),
       SummaryFailureKind.busy => (
           l10n.summaryBusyTitle,
@@ -344,7 +350,8 @@ class SummaryFailureCard extends StatelessWidget {
           l10n.summaryFailedTitle,
           l10n.summaryFailedBody,
           l10n.tryAgain,
-          () => startSummary(provider, failure.appId),
+          () =>
+              startSummary(provider, failure.appId, trigger: ConversationReprocessRequestedTrigger.summaryFailedRetry),
           l10n.summaryUseDifferentTemplate,
           () => showSummarizedAppsSheet(context),
         ),

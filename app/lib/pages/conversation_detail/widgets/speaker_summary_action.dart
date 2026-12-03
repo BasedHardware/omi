@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/ui/ui.dart';
 
@@ -29,7 +30,8 @@ class SpeakerSummaryAction extends StatelessWidget {
                         ? null
                         : () {
                             OmiHaptics.light();
-                            provider.reprocessConversation();
+                            provider.reprocessConversation(
+                                trigger: ConversationReprocessRequestedTrigger.speakerAction);
                           },
                   ),
                 ),

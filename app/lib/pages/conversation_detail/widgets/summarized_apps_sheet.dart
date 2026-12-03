@@ -10,6 +10,7 @@ import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/pages/apps/widgets/capability_apps_page.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/widgets/create_template_bottom_sheet.dart';
@@ -336,7 +337,7 @@ class _AppsListState extends State<_AppsList> {
 
     Navigator.pop(context);
     provider.setSelectedAppForReprocessing(app);
-    await provider.reprocessConversation(appId: app.id);
+    await provider.reprocessConversation(appId: app.id, trigger: ConversationReprocessRequestedTrigger.templateSwitch);
     return;
   }
 
@@ -380,7 +381,8 @@ class _AppsListState extends State<_AppsList> {
 
       // Set the app for reprocessing and reprocess the conversation
       conversationProvider.setSelectedAppForReprocessing(app);
-      await conversationProvider.reprocessConversation(appId: app.id);
+      await conversationProvider.reprocessConversation(
+          appId: app.id, trigger: ConversationReprocessRequestedTrigger.templateInstall);
     } catch (e) {
       // Handle installation error
       if (context.mounted) {

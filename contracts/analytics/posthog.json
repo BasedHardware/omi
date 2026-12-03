@@ -179,6 +179,7 @@
     "Conversation Display Settings Opened",
     "Conversation List Item Clicked",
     "Conversation Opened From Search",
+    "Conversation Reprocess Requested",
     "Conversation Shared",
     "Daily Summary Detail Viewed",
     "Daily Summary Notification Opened",
@@ -1133,6 +1134,14 @@
    "est_events_per_day": 409,
    "identified": true,
    "purpose": "debug"
+  },
+  "Conversation Reprocess Requested": {
+   "est_events_per_day": 267,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/conversation-reprocess.sql"
+   ]
   },
   "Conversation Selected For Merge": {
    "est_events_per_day": 729,
@@ -2235,6 +2244,15 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Paywall Dismissed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "note": "Zero incremental events in the forecast. Upgrade Modal Dismissed carries the combined 717/day baseline for the store-update dialog and paywalls. Each migrated paywall dismissal replaces one legacy event, and both names are retained at 100%.",
+   "reader": [
+    "contracts/analytics/consumers/subscription-funnel.sql"
    ]
   },
   "Paywall Monthly Fallback Accepted": {

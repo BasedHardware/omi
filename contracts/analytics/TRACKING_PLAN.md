@@ -251,6 +251,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | pendantStopQuestionShown | Pendant Stop Question Shown | none | active | pendant-stop-question |
 | pendantStopQuestionAnswered | Pendant Stop Question Answered | reason, days_without_connection, note_provided, plan | active | pendant-stop-question |
 | pendantStopQuestionDismissed | Pendant Stop Question Dismissed | none | active | pendant-stop-question |
+| paywallDismissed | Paywall Dismissed | variant | active | subscription-funnel |
+| conversationReprocessRequested | Conversation Reprocess Requested | trigger, result | active | conversation-reprocess |
 
 ## App Review Opportunity decisions
 

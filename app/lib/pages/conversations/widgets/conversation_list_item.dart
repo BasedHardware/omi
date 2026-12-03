@@ -36,7 +36,8 @@ import 'package:omi/providers/conversation_task_presence_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
-import 'package:omi/utils/analytics/registry/events.g.dart' show ConversationUntitledRenderedSurface;
+import 'package:omi/utils/analytics/registry/events.g.dart'
+    show ConversationReprocessRequestedTrigger, ConversationUntitledRenderedSurface;
 import 'package:omi/utils/conversations/capture_groups.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -219,6 +220,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
     try {
       final reprocess = widget.reprocess ?? reProcessConversationServer;
       final result = await reprocess(widget.conversation.id);
+      PlatformManager.instance.analytics
+          .conversationReprocessRequested(ConversationReprocessRequestedTrigger.listRetry, result);
       if (!mounted) return;
       switch (result) {
         case ReprocessSuccess(:final conversation):

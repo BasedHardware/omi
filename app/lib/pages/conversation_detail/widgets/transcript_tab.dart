@@ -35,6 +35,7 @@ import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/constants.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -313,7 +314,10 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       state = OmiErrorState(
         key: const Key('transcript_processing_failed'),
         message: l10n.conversationProcessingFailedMessage,
-        onRetry: provider.loadingReprocessConversation ? null : () => provider.reprocessConversation(),
+        onRetry: provider.loadingReprocessConversation
+            ? null
+            : () =>
+                provider.reprocessConversation(trigger: ConversationReprocessRequestedTrigger.transcriptFailedRetry),
       );
     } else {
       state = OmiEmptyState(

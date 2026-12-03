@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
+
+import '../support/recording_analytics.dart';
 
 // The Outline paywall renders the catalog's Unlimited prices, sends the selected price to the
 // shared checkout, and always leaves a way out (Use Free Plan) that never charges.
@@ -124,5 +130,21 @@ void main() {
     expect(checkouts, 0);
     expect(closed, isFalse);
     expect(find.text('open'), findsOneWidget);
+  });
+
+  testWidgets('closing without a purchase reports Paywall Dismissed, not the update-prompt event', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.runAsync(SharedPreferencesUtil.init);
+    PlatformManager.initializeForLocalHarness();
+    final analytics = RecordingAnalytics();
+    AnalyticsManager.configure(analytics.adapter);
+    await tester.runAsync(AnalyticsManager.init);
+    addTearDown(AnalyticsManager.resetForTesting);
+    await _open(tester, checkout: (_, __, ___) async => PaywallCheckoutOutcome.purchased, onClosed: (_) {});
+    await tester.tap(find.byKey(const Key('outline_paywall_free')));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => AnalyticsManager.flushPending(force: true));
+    analytics.expectSingle('Paywall Dismissed', {'variant': 'outline'});
+    expect(analytics.names, isNot(contains('Upgrade Modal Dismissed')));
   });
 }

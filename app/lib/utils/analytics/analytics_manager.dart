@@ -22,6 +22,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/env/physical_qualification.dart';
+import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
@@ -40,6 +41,7 @@ import 'package:uuid/uuid.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/utils/analytics/background_checkpoint_store.dart';
+import 'package:omi/backend/http/api/conversations.dart';
 
 part 'analytics_flag_reader.dart';
 
@@ -1624,6 +1626,26 @@ class AnalyticsManager {
   void reProcessConversation(ServerConversation conversation) =>
       track('Re-process Memory', properties: getConversationEventProperties(conversation));
 
+  /// Records what triggered a notes regeneration and whether it returned the requested summary.
+  /// An omitted [appId] means the request was for Omi's summary.
+  void conversationReprocessRequested(
+    ConversationReprocessRequestedTrigger trigger,
+    ReprocessResult result, {
+    String? appId,
+  }) =>
+      const TypedEvents().emit(ConversationReprocessRequested(
+        trigger: trigger,
+        result: switch (result) {
+          ReprocessBusy() => ConversationReprocessRequestedResult.busy,
+          ReprocessRateLimited() => ConversationReprocessRequestedResult.rateLimited,
+          ReprocessTranscriptionPending() => ConversationReprocessRequestedResult.transcriptionPending,
+          ReprocessFailed() || ReprocessProviderAccountFailure() => ConversationReprocessRequestedResult.failed,
+          ReprocessSuccess(:final conversation) when !conversationHasRequestedSummary(conversation, appId) =>
+            ConversationReprocessRequestedResult.failed,
+          ReprocessSuccess() => ConversationReprocessRequestedResult.success,
+        },
+      ));
+
   void developerModeEnabled() {
     const TypedEvents().emit(const DeveloperModeEnabled());
     setUserProperty('Dev Mode Enabled', true);
@@ -1761,6 +1783,10 @@ class AnalyticsManager {
 
   /// Store-update prompt (`upgrade_alert.dart`), not the subscription paywall.
   void upgradeModalDismissed() => const TypedEvents().emit(const UpgradeModalDismissed());
+
+  /// A subscription paywall closed without a purchase. Not the store-update prompt.
+  void paywallDismissed(PaywallDismissedVariant variant) =>
+      const TypedEvents().emit(PaywallDismissed(variant: variant));
 
   /// Store-update prompt (`upgrade_alert.dart`), not the subscription paywall.
   void upgradeModalClicked() => const TypedEvents().emit(const UpgradeModalClicked());

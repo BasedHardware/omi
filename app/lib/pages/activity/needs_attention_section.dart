@@ -23,6 +23,8 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 
 /// Work that could not finish, at the top of Activity: conversations the server gave up summarizing
 /// (with Try Again) and recordings that could not be processed (opening Offline Sync, which owns
@@ -298,6 +300,8 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     try {
       final retry = widget.reprocess ?? reProcessConversationServer;
       final result = await retry(widget.conversation.id);
+      PlatformManager.instance.analytics
+          .conversationReprocessRequested(ConversationReprocessRequestedTrigger.activityRetry, result);
       if (!mounted) return;
       switch (result) {
         case ReprocessSuccess(:final conversation):

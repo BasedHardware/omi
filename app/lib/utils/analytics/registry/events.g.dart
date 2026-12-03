@@ -4188,3 +4188,59 @@ final class PendantStopQuestionDismissed extends RegisteredEvent {
   @override
   Map<String, Object> get properties => {};
 }
+
+enum PaywallDismissedVariant {
+  outline("outline"),
+  trial("trial"),
+  web("web");
+  const PaywallDismissedVariant(this.wireName);
+  final String wireName;
+}
+
+final class PaywallDismissed extends RegisteredEvent {
+  const PaywallDismissed({required this.variant});
+  final PaywallDismissedVariant variant;
+  @override
+  String get wireName => "Paywall Dismissed";
+  @override
+  Map<String, Object> get properties => {"variant": variant.wireName};
+}
+
+enum ConversationReprocessRequestedTrigger {
+  unknown("unknown"),
+  overflowMenu("overflow_menu"),
+  errorToastRetry("error_toast_retry"),
+  speakerAuto("speaker_auto"),
+  speakerAction("speaker_action"),
+  emptySummary("empty_summary"),
+  summaryFailedRetry("summary_failed_retry"),
+  transcriptFailedRetry("transcript_failed_retry"),
+  summaryStart("summary_start"),
+  templateSwitch("template_switch"),
+  templateInstall("template_install"),
+  activityRetry("activity_retry"),
+  listRetry("list_retry"),
+  syncedListRetry("synced_list_retry");
+  const ConversationReprocessRequestedTrigger(this.wireName);
+  final String wireName;
+}
+
+enum ConversationReprocessRequestedResult {
+  success("success"),
+  failed("failed"),
+  busy("busy"),
+  rateLimited("rate_limited"),
+  transcriptionPending("transcription_pending");
+  const ConversationReprocessRequestedResult(this.wireName);
+  final String wireName;
+}
+
+final class ConversationReprocessRequested extends RegisteredEvent {
+  const ConversationReprocessRequested({required this.trigger, required this.result});
+  final ConversationReprocessRequestedTrigger trigger;
+  final ConversationReprocessRequestedResult result;
+  @override
+  String get wireName => "Conversation Reprocess Requested";
+  @override
+  Map<String, Object> get properties => {"trigger": trigger.wireName, "result": result.wireName};
+}

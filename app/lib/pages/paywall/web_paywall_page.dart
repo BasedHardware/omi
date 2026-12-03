@@ -247,7 +247,7 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
   void _dismiss() {
     if (_closed) return;
     _closed = true;
-    PlatformManager.instance.analytics.upgradeModalDismissed();
+    PlatformManager.instance.analytics.paywallDismissed(PaywallDismissedVariant.web);
     Navigator.of(context).pop(false);
   }
 

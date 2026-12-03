@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
@@ -207,7 +208,7 @@ class ReprocessDiscardedWidget extends StatelessWidget {
         return _SummaryCallToAction(
           message: context.l10n.nothingInterestingRetry,
           actionLabel: context.l10n.summarize,
-          onPressed: () => provider.reprocessConversation(),
+          onPressed: () => provider.reprocessConversation(trigger: ConversationReprocessRequestedTrigger.emptySummary),
         );
       },
     );
@@ -260,7 +261,8 @@ class SummaryRetryWidget extends StatelessWidget {
           key: const Key('conversation_detail_summary_retry'),
           message: context.l10n.conversationSummaryFailed,
           actionLabel: context.l10n.retry,
-          onPressed: () => provider.reprocessConversation(),
+          onPressed: () =>
+              provider.reprocessConversation(trigger: ConversationReprocessRequestedTrigger.summaryFailedRetry),
         );
       },
     );

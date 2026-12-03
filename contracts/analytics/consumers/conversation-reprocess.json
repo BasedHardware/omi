@@ -1,0 +1,16 @@
+{
+  "id": "conversation-reprocess",
+  "kind": "question",
+  "owner": "Goal: Churn",
+  "question": "How often do people regenerate a conversation's notes, from which trigger, and did it work? Reader-asked fixes include generating missing notes (summary_start, empty_summary), regenerating from the menu (overflow_menu), and retrying a failure (summary_failed_retry, transcript_failed_retry, error_toast_retry, activity_retry, list_retry, synced_list_retry). Other triggers are template choices (template_switch, template_install), an explicit request to refresh with the updated speaker names (speaker_action), and an automatic refresh after speaker labelling (speaker_auto). The churn quality KPI is weekly people with a reader-asked fix divided by weekly app users. Result records whether the request returned the requested summary or a distinct failure outcome. The legacy Re-process Memory event still fires next to it for old dashboards and does not carry trigger.",
+  "query": "contracts/analytics/consumers/conversation-reprocess.sql",
+  "events": [
+    "conversationReprocessRequested"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number"
+  ],
+  "zero_policy": "Zero events is expected on a build where nobody opened a conversation's notes; check Conversation Action traffic before treating absence as an instrumentation failure."
+}

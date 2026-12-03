@@ -133,7 +133,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   void _dismiss() {
     if (_locked) return;
     _dismissed = true;
-    PlatformManager.instance.analytics.upgradeModalDismissed();
+    PlatformManager.instance.analytics.paywallDismissed(PaywallDismissedVariant.trial);
     Navigator.of(context).pop(false);
   }
 

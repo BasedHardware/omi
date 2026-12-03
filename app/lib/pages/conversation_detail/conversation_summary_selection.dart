@@ -2,6 +2,15 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/utils/note_citations.dart';
 
+/// Whether a reprocessed conversation carries the requested template output or, for a null
+/// [appId], an Omi summary. A stored template result cannot satisfy a request for Omi's summary.
+bool conversationHasRequestedSummary(ServerConversation conversation, String? appId) {
+  if (appId != null) {
+    return conversation.appResults.any((result) => result.appId == appId && result.content.trim().isNotEmpty);
+  }
+  return ConversationSummarySelection.firstParty(conversation).kind != ConversationSummaryKind.empty;
+}
+
 /// The one summary body a conversation detail surface should render or export.
 ///
 /// [appId] is optional metadata. [resultIndex] is the identity for an app

@@ -51,6 +51,7 @@ import 'package:omi/services/experiments/summary_generation_gate.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -971,7 +972,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         // The Summary tab is the single progress and (with the v2 gate) failure surface, so a
         // request started from the ⋯ menu while Transcript is open moves there.
         _openSummaryTab();
-        await provider.reprocessConversation();
+        await provider.reprocessConversation(trigger: ConversationReprocessRequestedTrigger.overflowMenu);
         break;
       case 'link_event':
         _handleLinkEvent(context, provider);
@@ -1850,7 +1851,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 if (detailProvider.conversationOrNull?.id == failedId) {
                   // The failure card explaining the retry lives on the Summary tab.
                   _openSummaryTab();
-                  detailProvider.reprocessConversation(appId: appId);
+                  detailProvider.reprocessConversation(
+                      appId: appId, trigger: ConversationReprocessRequestedTrigger.errorToastRetry);
                 }
               },
             );

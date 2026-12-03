@@ -36,6 +36,7 @@ import 'package:omi/pages/conversation_detail/conversation_summary_generation.da
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
 
 export 'package:omi/pages/conversation_detail/conversation_summary_generation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -541,7 +542,7 @@ class ConversationDetailProvider extends ChangeNotifier
     if (_labelingSessionId == conversationId) return;
     if (conversationId != conversationOrNull?.id || !offerSpeakerSummaryRefresh) return;
     if (confirmed && !_savingSpeaker) {
-      unawaited(reprocessConversation());
+      unawaited(reprocessConversation(trigger: ConversationReprocessRequestedTrigger.speakerAuto));
       return;
     }
     _speakerSummaryRefreshTimer?.cancel();
@@ -554,7 +555,7 @@ class ConversationDetailProvider extends ChangeNotifier
       if (_isDisposed || _savingSpeaker || !offerSpeakerSummaryRefresh) return;
       // A failed or unverified regeneration remains an explicit retry only.
       _automaticSpeakerSummaryRefreshIds.remove(conversationId);
-      unawaited(reprocessConversation());
+      unawaited(reprocessConversation(trigger: ConversationReprocessRequestedTrigger.speakerAuto));
     });
   }
 
@@ -606,7 +607,11 @@ class ConversationDetailProvider extends ChangeNotifier
         _dropSpeakerRefreshState(conversationId);
         return;
       }
-      await _reprocess(current.id, requireSpeakerReceipt: true);
+      final result = await _reprocess(current.id, requireSpeakerReceipt: true);
+      PlatformManager.instance.analytics.conversationReprocessRequested(
+        ConversationReprocessRequestedTrigger.speakerAuto,
+        result,
+      );
     } catch (error) {
       Logger.debug('Speaker summary refresh after detail exit failed: ${error.runtimeType}');
     } finally {
@@ -1141,7 +1146,13 @@ class ConversationDetailProvider extends ChangeNotifier
   ///
   /// [forceOmi] (with a null [appId]) asks for Omi's own notes only: the server runs neither the
   /// preferred template nor a suggestion. Without it a null [appId] keeps the legacy meaning.
-  Future<bool> reprocessConversation({String? appId, bool forceOmi = false}) async {
+  ///
+  /// [trigger] names what asked for the regeneration, for the reprocess-rate quality KPI.
+  Future<bool> reprocessConversation({
+    String? appId,
+    bool forceOmi = false,
+    ConversationReprocessRequestedTrigger trigger = ConversationReprocessRequestedTrigger.unknown,
+  }) async {
     if (conversation.id.startsWith('ondevice-') || loadingReprocessConversation || _savingSpeaker) return false;
     _speakerSummaryRefreshTimer?.cancel();
     _speakerSummaryRefreshTimer = null;
@@ -1167,6 +1178,8 @@ class ConversationDetailProvider extends ChangeNotifier
         requireSpeakerReceipt: requireSpeakerReceipt,
         forceOmi: forceOmi && appId == null,
       );
+      // Before the lifecycle guards: a regeneration that finishes after the reader left still ran.
+      PlatformManager.instance.analytics.conversationReprocessRequested(trigger, result, appId: appId);
       if (_isDisposed) {
         _finishReprocessLoading();
         _flushEndedSpeakerLabelingSession(target.id);

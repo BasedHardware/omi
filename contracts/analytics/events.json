@@ -6312,6 +6312,74 @@
         "pendant-stop-question"
       ],
       "correlation": null
+    },
+    {
+      "id": "paywallDismissed",
+      "wire_name": "Paywall Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "variant": {
+          "type": "enum",
+          "wire_name": "variant",
+          "values": [
+            "outline",
+            "trial",
+            "web"
+          ]
+        }
+      },
+      "consumers": [
+        "subscription-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "conversationReprocessRequested",
+      "wire_name": "Conversation Reprocess Requested",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "trigger": {
+          "type": "enum",
+          "wire_name": "trigger",
+          "values": [
+            "unknown",
+            "overflow_menu",
+            "error_toast_retry",
+            "speaker_auto",
+            "speaker_action",
+            "empty_summary",
+            "summary_failed_retry",
+            "transcript_failed_retry",
+            "summary_start",
+            "template_switch",
+            "template_install",
+            "activity_retry",
+            "list_retry",
+            "synced_list_retry"
+          ]
+        },
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "success",
+            "failed",
+            "busy",
+            "rate_limited",
+            "transcription_pending"
+          ]
+        }
+      },
+      "consumers": [
+        "conversation-reprocess"
+      ],
+      "correlation": null
     }
   ],
   "transport_dispositions": {

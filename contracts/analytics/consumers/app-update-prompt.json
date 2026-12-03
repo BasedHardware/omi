@@ -2,7 +2,7 @@
   "id": "app-update-prompt",
   "kind": "question",
   "owner": "Mobile release",
-  "question": "How often do people dismiss or tap the mobile app-version update prompt, per namespace and build? Upgrade Modal Dismissed and Upgrade Modal Clicked are that store-update dialog (app/lib/widgets/upgrade_alert.dart), not the subscription paywall. The registry forbids renaming these released wire names. Do not use them in paywall, upgrade, ARPMAU, or churn queries.",
+  "question": "How often do people dismiss or tap the mobile app-version update prompt, per namespace and build? Upgrade Modal Dismissed and Upgrade Modal Clicked are that store-update dialog (app/lib/widgets/upgrade_alert.dart), not the subscription paywall. The registry forbids renaming these released wire names. Builds before Paywall Dismissed existed also emitted Upgrade Modal Dismissed when the outline, trial or web paywall closed; filter on builds that emit Paywall Dismissed for a clean update-prompt count. Do not use them in paywall, upgrade, ARPMAU, or churn queries.",
   "query": "contracts/analytics/consumers/app-update-prompt.sql",
   "events": [
     "upgradeModalDismissed",
