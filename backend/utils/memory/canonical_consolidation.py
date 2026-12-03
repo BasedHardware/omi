@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from datetime import datetime
 from dataclasses import dataclass, field
 from google.cloud.firestore_v1 import FieldFilter, transactional
@@ -615,8 +616,35 @@ class ObservationIntakeCompletion(RequiredIntakeCompletion):
     error_code: Optional[str] = None
 
 
+def _parse_observation_intake(
+    content: Any, items: List[MemoryItem]
+) -> tuple[List[ConsolidationAgentDecision], Optional[Literal['json', 'schema', 'empty']]]:
+    if not isinstance(content, str) or not content.strip():
+        return [], 'empty'
+    # Keep the outer container intact, including a bare list so validation can
+    # reject it. Decode one complete value and allow trailing prose.
+    start = re.search(r'\{(?=\s*(?:"|\}|$))|\[(?=\s*(?:\{|\[|"|\]|$))', content)
+    if start is None:
+        return [], 'json'
+    try:
+        payload, _ = json.JSONDecoder().raw_decode(content, start.start())
+    except (ValueError, RecursionError):
+        return [], 'json'
+    try:
+        batch = ObservationIntakeBatch.model_validate(payload)
+        by_id = {item.memory_id: item for item in items}
+        returned_ids = {decision.source_memory_id for decision in batch.decisions}
+        if len(batch.decisions) != len(items) or returned_ids != set(by_id):
+            return [], 'schema'
+        for decision in batch.decisions:
+            _validate_observation_decision(by_id[decision.source_memory_id], decision)
+    except ValueError:
+        return [], 'schema'
+    return batch.decisions, None
+
+
 def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[ConsolidationAgentDecision]:
-    """Bound each provider request; split large partitions without dropping items."""
+    """Bound provider requests and recover invalid responses without dropping items."""
     # Lazy: provider stack stays out of capture/read-only imports.
     from langchain_core.output_parsers import PydanticOutputParser
 
@@ -646,7 +674,10 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
         'Age alone is never grounds to reject or archive. Preserve captured content on promotion. '
         'Do not infer recurrence from one observation. Do not create references, merge, replace '
         'or supersede: those are independently verified Dream cleanup work. '
-        'Use reconciliation=create and exact evidence_ids. Never change the source subject.\n'
+        'Use reconciliation=create for every route. For promote, provide memory_text, exact evidence_ids, '
+        'basis_for_memory explicit or recurring, the matching source subject_entity_id, a predicate, '
+        'and high confidence with relationship_to_user/aboutness paired as self/primary_user, '
+        'owned_work/user_owned_project, or adopted/user_relationship; otherwise use review, archive, or reject.\n'
         + parser.get_format_instructions()
     )
     payload = json.dumps(
@@ -686,22 +717,46 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
                     rationale='Observation exceeds the bounded intake context; owner review required.',
                 )
             ]
-        middle = len(items) // 2
-        return (
-            decisions
-            + plan_observation_intake(items[:middle], llm=llm)
-            + plan_observation_intake(items[middle:], llm=llm)
+    else:
+        llm = llm if llm is not None else get_llm('memory_l2', request_timeout=60, max_retries=0)
+        response = llm.invoke(
+            [
+                {'role': 'system', 'content': prompt},
+                {'role': 'user', 'content': payload},
+            ]
         )
-    response = (llm if llm is not None else get_llm('memory_l2', request_timeout=60, max_retries=0)).invoke(
-        [
-            {'role': 'system', 'content': prompt},
-            {'role': 'user', 'content': payload},
-        ]
+        parsed, parse_error = _parse_observation_intake(response.content, items)
+        if parse_error is None:
+            return decisions + parsed
+        log = logging.getLogger(__name__)
+        singleton = len(items) == 1
+        record_fallback(
+            component='memory_analytics',
+            from_mode='observation_intake',
+            to_mode='owner_review' if singleton else 'bounded_partitions',
+            reason='unavailable',
+            outcome='degraded',
+            log=log,
+        )
+        log.warning(
+            'event=memory_observation_intake outcome=%s parse=%s item_count=%d',
+            'review' if singleton else 'split',
+            parse_error,
+            len(items),
+        )
+        if singleton:
+            return decisions + [
+                ConsolidationAgentDecision(
+                    source_memory_id=items[0].memory_id,
+                    route='review',
+                    rationale='unparseable intake output',
+                )
+            ]
+
+    middle = len(items) // 2
+    return (
+        decisions + plan_observation_intake(items[:middle], llm=llm) + plan_observation_intake(items[middle:], llm=llm)
     )
-    content = response.content
-    if not isinstance(content, str):
-        raise ValueError('observation_intake_non_text_response')
-    return decisions + parser.parse(content).decisions
 
 
 def _validate_observation_decision(item: MemoryItem, decision: ConsolidationAgentDecision) -> None:

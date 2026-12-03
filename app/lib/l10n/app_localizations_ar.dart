@@ -9,6 +9,13 @@ class AppLocalizationsAr extends AppLocalizations {
   AppLocalizationsAr([String locale = 'ar']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'مشاركة تقارير موثوقية التسجيل';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'كل 12 ساعة تقريبًا، شارك مع دعم Omi أوقات تسجيل المقاطع الدقيقة وحالة الرفع والتأكيد وحالة الجهاز. تُحفظ التقارير لمدة 30 يومًا وتُربط بحسابك ولا تشمل الصوت أو نص المحادثات. يُرسل تقرير أيضًا عند فتح هذه الشاشة، بحد أقصى مرة واحدة في الدقيقة.';
+
+  @override
   String get sessionExpiredSignInAgain => 'انتهت صلاحية الجلسة — سجّل الدخول مرة أخرى.';
 
   @override
@@ -215,6 +222,36 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'اضغط على مزامنة للبدء';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'القلادة غير متصلة. قم بالتوصيل للمزامنة.';
@@ -9091,7 +9128,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncCardThrottlePaused => 'توقفت المزامنة مؤقتًا — ستُستأنف تلقائيًا';
 
   @override
-  String get syncCardBackendBusy => 'خوادم Omi مشغولة الآن — ستتم مزامنة تسجيلاتك عند توفر السعة';
+  String get syncCardBackendBusy => 'الرفع متوقف مؤقتًا';
+
+  @override
+  String get syncCardPausedOnPhone => 'تسجيلاتك الصوتية محفوظة على هذا الهاتف.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'تعذر تحديد إصدار البرنامج الثابت الحالي';
@@ -13276,7 +13316,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ملفات صوتية';
 
   @override
-  String get syncDetailsServerJobs => 'مهام الخادم (المكتملة / الإجمالي)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'الملفات المرفوعة التي تنتظر النتائج';
 
   @override
   String get syncDetailsCopy => 'نسخ التفاصيل للدعم';
@@ -15583,6 +15623,23 @@ class AppLocalizationsAr extends AppLocalizations {
       'لا تزال بعض التسجيلات على جهازك. دعها تكمل المزامنة إلى هاتفك، ثم ابدأ التحديث.';
 
   @override
+  String get deleteFromServerTitle => 'حذف من كل مكان؟';
+
+  @override
+  String get deleteFromServerMessage =>
+      'تم رفع هذا التسجيل ولكن لم يتم تحويله إلى نص بعد. حذفه يمسح أيضًا نسخته على خوادم Omi نهائيًا، فلن يتم تحويله إلى نص أبدًا. لا يمكن التراجع عن ذلك.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'تم تحويله إلى نص بالفعل. احذف محادثته لإزالته.';
+
+  @override
+  String get deletedRecordingWillBeProcessed => 'ستستمر معالجة هذا التسجيل. يمكنك حذف المحادثة عند ظهورها.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'يؤدي الحذف هنا إلى إزالة النسخة من الهاتف. وتبقى محادثات التسجيلات التي تم تفريغها بالفعل.';
+
+  @override
   String get batteryRestartToRefresh => 'أعد تشغيل Omi لتحديث القراءة';
 
   @override
@@ -16456,4 +16513,18 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'ضع Omi على شاحنته للتحديث. قد تكون قراءة البطارية قديمة.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'لا يزال جارٍ التوصيل · أبقِه بجوار هاتفك';
+
+  @override
+  String get pairingDeviceTapToRetry => 'اضغط للمحاولة مرة أخرى';
+
+  @override
+  String get pairingStopConnecting => 'إيقاف التوصيل';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'ليست في الجوار ($count)';
+  }
 }

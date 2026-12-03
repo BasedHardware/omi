@@ -115,6 +115,12 @@ envFrom:
 runtimeConfigMapName: prod-omi-backend-config
 
 env:
+  # SCA-2304: preserve the rollback after the pusher latency breaches.
+  # Compression stays off until requalified (2026-11-15 pusher codec latency budget).
+  - name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED
+    value: "false"
+  - name: NOTES_SHORT_CLIP_FLOOR
+    value: "true"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
@@ -237,8 +243,6 @@ env:
     value: "true"
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
-  - name: AUDIO_ARCHIVE_SYNC_ENABLED
-    value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
     value: "false"
   - name: AUDIO_ARCHIVE_PERCENT

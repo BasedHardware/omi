@@ -9,6 +9,13 @@ class AppLocalizationsId extends AppLocalizations {
   AppLocalizationsId([String locale = 'id']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Bagikan laporan keandalan perekaman';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Sekitar setiap 12 jam, bagikan waktu perekaman yang tepat untuk tiap segmen, status unggahan dan konfirmasi, serta kondisi perangkat kepada dukungan Omi. Laporan dikaitkan dengan akun Anda dan disimpan selama 30 hari, tanpa audio atau teks percakapan. Membuka layar ini juga mengirim laporan, paling sering sekali per menit.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesi berakhir — masuk lagi.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Ketuk Sinkronkan untuk memulai';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Pendant tidak terhubung. Hubungkan untuk menyinkronkan.';
@@ -9150,8 +9187,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinkronisasi dijeda sebentar — akan dilanjutkan secara otomatis';
 
   @override
-  String get syncCardBackendBusy =>
-      'Server Omi sedang sibuk — rekamanmu akan disinkronkan setelah kapasitas tersedia kembali';
+  String get syncCardBackendBusy => 'Unggahan dijeda untuk sementara';
+
+  @override
+  String get syncCardPausedOnPhone => 'Audio Anda tersimpan di ponsel ini.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Tidak dapat menentukan versi firmware saat ini';
@@ -13361,7 +13400,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncDetailsAudioFiles => 'File audio';
 
   @override
-  String get syncDetailsServerJobs => 'Tugas server (selesai / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'File yang diunggah dan menunggu hasil';
 
   @override
   String get syncDetailsCopy => 'Salin detail untuk dukungan';
@@ -15687,6 +15726,24 @@ class AppLocalizationsId extends AppLocalizations {
       'Beberapa rekaman masih berada di perangkat Anda. Biarkan rekaman tersebut selesai disinkronkan ke ponsel Anda, lalu mulai pembaruan.';
 
   @override
+  String get deleteFromServerTitle => 'Hapus di semua tempat?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Rekaman ini sudah diunggah tetapi belum ditranskripsi. Menghapusnya juga menghapus salinannya di server Omi secara permanen, sehingga tidak akan pernah ditranskripsi. Tindakan ini tidak dapat dibatalkan.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Sudah ditranskripsi. Hapus percakapannya untuk menghapusnya.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Rekaman ini akan tetap diproses. Kamu bisa menghapus percakapan setelah muncul.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Menghapus di sini menghapus salinan di ponsel. Percakapan dari rekaman yang sudah ditranskripsikan tetap tersimpan.';
+
+  @override
   String get batteryRestartToRefresh => 'Mulai ulang Omi untuk menyegarkan';
 
   @override
@@ -16579,4 +16636,18 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Masih menghubungkan · jaga agar tetap di dekat ponsel Anda';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Ketuk untuk mencoba lagi';
+
+  @override
+  String get pairingStopConnecting => 'Hentikan penghubungan';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Tidak di dekat ($count)';
+  }
 }

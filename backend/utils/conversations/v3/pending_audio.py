@@ -2,11 +2,12 @@
 
 From the moment a capture's audio reaches the server until its transcript is merged, Home has nothing to
 show for it: the recording row is never listed and the conversation does not exist yet. The batch store
-knows that audio, because every unit not merged yet carries ``merge_pending``. This reads the owner's
-pending units captured in the last ``WINDOW`` and, when a stretch of them has waited long enough, answers
-one unstored row: on the first default Home page of the phone app, and for a read of that row by id (the
-app re-reads a processing row by id and drops it on a 404). The row has one id per owner, so it is the
-same row while units land and new ones arrive. Nothing is written. Off, nothing is read or served.
+knows that audio: a unit that is queued, leased or at the vendor has no transcript yet. This reads the
+owner's pending units captured in the last ``WINDOW`` and, for a stretch of untranscribed ones, answers one
+unstored row from the moment they are queued: on the first default Home page of the phone app, and for a
+read of that row by id (the app re-reads a processing row by id and drops it on a 404). The row has one id
+per owner, so it is the same row while units land and new ones arrive. Nothing is written. Off, nothing is
+read or served.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from uuid import NAMESPACE_URL, uuid5
 from config import reliability_experiments
 from config.home import home_step_projection_enabled
 from database import batch_pipeline_store, conversations_v3_live
-from utils.batch_pipeline.scheduler import owner_key
 from utils.executors import conversation_list_executor
 from utils.observability.fallback import record_fallback
 from utils.sync.stage import current_stage
@@ -32,9 +32,8 @@ EXPERIMENT = reliability_experiments.PENDING_AUDIO_CARD_FLAG_KEY
 WINDOW = timedelta(hours=2)
 # Units closer than the builder's conversation gap are one stretch of audio.
 JOIN_GAP_SECONDS = 300.0
-# A stretch shorter than this, or one that has waited less, usually lands before a card would be read.
+# A stretch shorter than this usually lands before a card would be read.
 MIN_AUDIO_SECONDS = 60.0
-MIN_WAIT_SECONDS = 60.0
 # Audio whose last unit ended less than this ago may still be arriving: the app draws its own capture row.
 QUIET_SECONDS = 120.0
 READ_LIMIT = 160
@@ -46,7 +45,9 @@ READ_TIMEOUT_SECONDS = 1.5
 WINDOW_READ_LIMIT = 100
 # The phone app renders a processing row with this tile; other clients keep their list as it is.
 PLATFORMS = frozenset({'ios', 'android'})
-_WAITING_STATES = frozenset({'ready', 'leased', 'retry', 'result_ready', 'provider_pending', 'provider_running'})
+# Not ``result_ready``: that audio is transcribed. A silent result, or one the merge leaves aside, keeps
+# ``merge_pending`` for hours, and a row for it would say "Transcribing…" over nothing.
+_WAITING_STATES = frozenset({'ready', 'leased', 'retry', 'provider_pending', 'provider_running'})
 _BLOCKED_RECOVERY = frozenset({'held', 'failed_held', 'cancelled'})
 
 
@@ -63,7 +64,7 @@ def _number(value: Any) -> Optional[float]:
 
 
 def _waiting(unit: Mapping[str, Any]) -> bool:
-    """A unit the queue will serve: not held by the allowance, not dead, not parked by recovery."""
+    """A unit the queue has yet to transcribe: not held by the allowance, not dead, not parked by recovery."""
     decision = unit.get('compute_decision')
     return bool(
         unit.get('state') in _WAITING_STATES
@@ -76,22 +77,35 @@ def newest_stretch(units: Sequence[Mapping[str, Any]], now: float) -> Optional[t
     """``(start, end)`` in epoch seconds of the newest stretch of waiting audio worth a card, else None."""
     spans = []
     for unit in units:
-        start, length, queued = (_number(unit.get(key)) for key in ('capture_at', 'duration_seconds', 'enqueued_at'))
+        start, length = (_number(unit.get(key)) for key in ('capture_at', 'duration_seconds'))
         if start is None or length is None or not _waiting(unit):
             continue
-        spans.append((start, start + length, length, queued if queued is not None else now))
+        spans.append((start, start + length, length))
     spans.sort()
     stretches: list[list[float]] = []
-    for start, end, length, queued in spans:
+    for start, end, length in spans:
         if stretches and start - stretches[-1][1] <= JOIN_GAP_SECONDS:
             last = stretches[-1]
-            last[1], last[2], last[3] = max(last[1], end), last[2] + length, min(last[3], queued)
+            last[1], last[2] = max(last[1], end), last[2] + length
         else:
-            stretches.append([start, end, length, queued])
-    for start, end, audio, queued in reversed(stretches):
-        if audio >= MIN_AUDIO_SECONDS and now - queued >= MIN_WAIT_SECONDS and now - end >= QUIET_SECONDS:
+            stretches.append([start, end, length])
+    for start, end, audio in reversed(stretches):
+        if audio >= MIN_AUDIO_SECONDS and now - end >= QUIET_SECONDS:
             return start, end
     return None
+
+
+def arrived_at(units: Sequence[Mapping[str, Any]], stretch: tuple[float, float]) -> float:
+    """Epoch seconds the newest waiting unit of the stretch was queued, never before the audio ended."""
+    start, end = stretch
+    queued = [
+        at
+        for unit in units
+        if _waiting(unit)
+        and start <= (_number(unit.get('capture_at')) or 0.0) <= end
+        and (at := _number(unit.get('enqueued_at'))) is not None
+    ]
+    return max([end, *queued])
 
 
 def _aware(value: Any) -> Optional[datetime]:
@@ -119,8 +133,11 @@ def represented(stretch: tuple[float, float], windows: Sequence[Mapping[str, Any
     return False
 
 
-def row(uid: str, stretch: tuple[float, float]) -> dict[str, Any]:
-    start, end = (datetime.fromtimestamp(value, timezone.utc) for value in stretch)
+def row(uid: str, stretch: tuple[float, float], arrived: Optional[float] = None) -> dict[str, Any]:
+    """The app counts a step's deadline from ``finished_at`` and past it reads "Taking longer than usual".
+    Audio that reached the server long after it was recorded has only now begun to wait, so the row ends
+    when it arrived."""
+    start, end = (datetime.fromtimestamp(value, timezone.utc) for value in (stretch[0], arrived or stretch[1]))
     return {
         'id': card_id(uid),
         'v3_derived': True,
@@ -144,6 +161,9 @@ def _read_units(uid: str, now: datetime) -> list[dict[str, Any]]:
     stage = current_stage()
     if stage not in {'prod', 'dev'}:
         return []
+    # Imported here: the scheduler pulls in the queue's Firestore modules, which the route's importers need not load.
+    from utils.batch_pipeline.scheduler import owner_key
+
     store = batch_pipeline_store.FirestoreStore(f'batch_pipeline_{stage}')
     owner, since = owner_key(uid), (now - WINDOW).timestamp()
     units: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -189,7 +209,8 @@ def card(
     """
     now = now or datetime.now(timezone.utc)
     try:
-        stretch = newest_stretch(read_units(uid, now), now.timestamp())
+        units = read_units(uid, now)
+        stretch = newest_stretch(units, now.timestamp())
         if stretch is None:
             return None
         # The owner's conversations are read only once there is a stretch to place.
@@ -206,7 +227,7 @@ def card(
         )
         logger.warning('event=pending_audio_card outcome=read_failed type=%s', type(error).__name__)
         return None
-    return row(uid, stretch)
+    return row(uid, stretch, arrived_at(units, stretch))
 
 
 def serves(uid: str, platform: Optional[str]) -> bool:

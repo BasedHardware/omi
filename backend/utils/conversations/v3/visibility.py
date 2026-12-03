@@ -1,6 +1,16 @@
 """Project Home visibility from classification, wearer evidence, and validated Finish intent."""
 
-from utils.conversations.v3.word_floor import MIN_HOME_WORDS
+import logging
+from datetime import datetime, timedelta
+
+from config.conversations_v3 import home_lists_short
+
+from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS, MIN_HOME_WORDS
+
+logger = logging.getLogger(__name__)
+
+# A listed short conversation this close to a listed full one is a fragment of the same talk (hide_short_beside).
+SHORT_BESIDE_REACH = timedelta(minutes=5)
 
 
 def hydrate_recognition(uid, recordings, windows):
@@ -50,3 +60,57 @@ def project(
     if finished and not manual_end and words < MIN_HOME_WORDS:
         return kind, not list_short, 'below_word_minimum'
     return kind, False, 'wearer_recognition_uncertain' if uncertain else 'manual_end' if manual_end else 'conversation'
+
+
+def _span(row):
+    start, end = row.get('started_at'), row.get('finished_at')
+    return (start, end) if isinstance(start, datetime) and isinstance(end, datetime) else None
+
+
+def _listed_full(row):
+    """A full conversation Home shows: Home's own reader predicate, then not under a word minimum."""
+    from database.conversations import is_visible_conversation
+
+    return (
+        bool(row.get('v3_derived'))
+        and is_visible_conversation(row, presentation=True, hide_home=True)
+        and row.get('home_hidden_reason') not in BELOW_MINIMUM_REASONS
+        and _span(row) is not None
+    )
+
+
+def hide_short_beside(rows, existing, reach=SHORT_BESIDE_REACH):
+    """Hide each listed short conversation of this pass (``list_short``) that a listed full conversation lies
+    within ``reach`` of. Measured on an owner's three days, 211 of 273 short rows sat beside a full card
+    (fragments of a talk Home already shows) and 62 stood alone (a talk Home would otherwise lose). The full
+    neighbour is one this pass plans or one the loader read: it reads every derived row within its margin (at
+    least 20 minutes) of the speech it plans. The row keeps its reason, so it still owes no created delivery.
+    Returns the ids it hid."""
+    planned = {row.get('id') for row in rows}
+    candidates = [row for row in rows if _listed_full(row)]
+    candidates += [row for rid, row in (existing or {}).items() if rid not in planned and _listed_full(row)]
+    full = [(row.get('id'), span) for row in candidates if (span := _span(row)) is not None]  # narrows the type
+    hidden = []
+    for row in rows:
+        span = _span(row)
+        if (
+            span is None
+            or row.get('home_hidden') is not False
+            or row.get('home_hidden_reason') not in BELOW_MINIMUM_REASONS
+            or row.get('manual_end')
+        ):
+            continue
+        start, end = span
+        if any(cid != row.get('id') and other[0] - reach < end and start < other[1] + reach for cid, other in full):
+            row['home_hidden'] = True
+            hidden.append(row.get('id'))
+    return hidden
+
+
+def with_short_beside_hidden(rows, existing):
+    """A builder pass's rows, with ``hide_short_beside`` applied while short conversations are listed."""
+    if home_lists_short():
+        hidden = hide_short_beside(rows, existing)
+        if hidden:
+            logger.info('event=v3_short_beside_hidden rows=%d', len(hidden))
+    return rows
