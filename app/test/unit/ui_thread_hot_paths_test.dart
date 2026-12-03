@@ -98,6 +98,35 @@ void main() {
     expect(controller.provenanceFor('c2'), isNull);
   });
 
+  test('provenance stays cached while the legacy cache migration rewrites rows on every read', () async {
+    // With migratedMemories set and cachedMemories non-empty, each cachedConversations read is a write.
+    SharedPreferences.setMockInitialValues({
+      'migratedMemories': true,
+      'cachedMemories': [
+        jsonEncode(_conversation('c1', provenance: {'summary': 'phone'}).toJson())
+      ],
+    });
+    await SharedPreferencesUtil.init();
+    final controller = OnDeviceTranscriptionController(
+      model: FakeOnDeviceModel(),
+      readGate: () async => true,
+      readStorefrontGate: () async => true,
+      manageNativeCustody: false,
+    );
+    addTearDown(controller.dispose);
+    await controller.ensureLoaded();
+    final prefs = SharedPreferencesUtil();
+
+    expect(controller.provenanceFor('c1')?.summary, OnDeviceSummaryOrigin.phone, reason: 'loaded at startup');
+    // Ids the startup load did not cover go through the cached map; the first one builds it.
+    expect(controller.provenanceFor('c2'), isNull);
+    final settled = prefs.cachedConversationsRevision;
+    expect(controller.provenanceFor('c2'), isNull);
+    expect(controller.provenanceFor('c3'), isNull);
+    expect(prefs.cachedConversationsRevision, settled,
+        reason: 'later rows reuse the cache instead of re-reading (and re-migrating) the list');
+  });
+
   test('the custody journal resolves Documents once, and retries a failed lookup', () async {
     var calls = 0;
     var fail = true;

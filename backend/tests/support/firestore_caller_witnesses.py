@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Iterable
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 import database.conversations as conversations_db
 import database.conversation_scan as conversation_scan
@@ -352,7 +352,7 @@ def _run_search_overview(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture
     _stub(monkeypatch, search_router.memories_db, 'count_default_visible_memories', lambda uid: 0)
     _stub(monkeypatch, users_db, 'count_people', lambda uid: 0)
     _stub(monkeypatch, conversations_db, 'count_conversations_with_geolocation', lambda uid: 0)
-    asyncio.run(search_router.get_search_overview(uid='u1'))
+    asyncio.run(search_router.get_search_overview(Request({'type': 'http'}), uid='u1'))
     assert len(capture.calls) == 2, f'expected the starred and folder count call sites, got {capture.calls}'
 
 

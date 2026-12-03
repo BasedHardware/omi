@@ -168,6 +168,54 @@ void main() {
     expect(directory.listSync(), isEmpty);
   });
 
+  test('account-switch preservation journals held frames at capacity during reauthorization', () async {
+    final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin');
+    await retained.writeAsBytes(List.filled(10, 1));
+    final cappedBuffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 1,
+      maxBytes: 10,
+      publish: (wal) async => published.add(wal),
+    );
+    final cappedLane = MobileStandardBatch(
+      buffer: cappedBuffer,
+      loadVad: () async => vad,
+      freeDiskBytes: () async => 0, // The journal is ready, but authorization will retry initialization.
+      visibility: state,
+      ownerUid: () => uid,
+      now: () => clock,
+    );
+    addTearDown(cappedLane.close);
+    cappedLane.authorize(true);
+    await cappedLane.pendingInitialization;
+    expect(cappedBuffer.append([9], uid: uid, codec: BleAudioCodec.opus, now: clock), isFalse);
+
+    cappedLane.authorize(true);
+    expect(cappedLane.warmingUp, isTrue);
+    expect(
+      cappedLane.preserveForOwner(
+        [
+          ([1], clock),
+          ([2], clock.add(const Duration(milliseconds: 20)))
+        ],
+        codec: BleAudioCodec.opus,
+        recordingSessionId: 'old-recording',
+      ),
+      isTrue,
+    );
+    final sealed = cappedBuffer.pendingSeals.single;
+    expect(readFrames(File('${directory.path}/${sealed.filePath}')), [
+      [1],
+      [2]
+    ]);
+    uid = 'new-owner';
+    await cappedLane.pendingInitialization;
+    await cappedBuffer.pending;
+    expect(published.single.ownerUid, 'owner');
+    expect(published.single.recordingSessionId, 'old-recording');
+    expect(cappedBuffer.append([9], uid: uid, codec: BleAudioCodec.opus, now: clock), isFalse);
+  });
+
   test('hidden batch retains original speech AND silence; visible frames never replay', () async {
     await enable();
     final streamed = <int>[];
