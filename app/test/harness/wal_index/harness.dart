@@ -129,7 +129,20 @@ class IndexWorld {
   }
 
   Future<void> dispose() async {
-    if (running) await abandon();
+    if (running) {
+      // Acknowledging a journal save can leave a native backup copy in flight.
+      // Drain this live test world before deleting its directory.
+      await ledger.testWalIoQuiescent;
+      final worker = await ledger.indexWorkerForTesting;
+      if (worker != null && !worker.isDead) {
+        try {
+          await worker.project();
+        } on FileSystemException {
+          // A fault-injected worker may exit as this barrier reaches it.
+        }
+      }
+      await abandon();
+    }
     WalIndexSaveMeter.sinkForTesting = null;
     WalIndexWorker.deathHookForTesting = null;
     WalFileManager.indexWorkerFaultForTesting = null;
@@ -228,11 +241,15 @@ class IndexWorld {
     try {
       final worker = await ledger.indexWorkerForTesting;
       if (worker == null) return;
-      _closed.add(worker);
-      worker.close();
+      closeWorker(worker);
     } catch (_) {
       // The worker never started.
     }
+  }
+
+  void closeWorker(WalIndexWorker worker) {
+    _closed.add(worker);
+    worker.close();
   }
 
   /// The process dies here: no shutdown code runs and nothing more is written.
@@ -363,7 +380,8 @@ class IndexWorld {
     // Nothing was ever saved: an empty index.
     if (!snapshot.existsSync()) return WalIndexImage(const [], null, '-', journal, false);
     final bytes = await snapshot.readAsBytes();
-    return overlayWalJournal(jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>, bytes.length, journal);
+    return overlayWalJournal(jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>, bytes.length, journal,
+        fingerprint: walSnapshotFingerprint(bytes));
   }
 
   Future<List<String>> diskRows() async => [for (final entry in (await diskImage()).entries) canonicalRow(entry)];

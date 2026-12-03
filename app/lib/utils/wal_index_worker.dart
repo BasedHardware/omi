@@ -42,34 +42,6 @@ typedef _Projection = ({CustodyIndexRow? custody, RetirementCandidate? receipt})
 
 typedef _Written = ({int length, int hash});
 
-/// Detects a main index changed by another writer (accidental, not adversarial)
-/// in ~1% of the time a SHA-256 of the same tens of megabytes takes.
-int _chunkHash(Uint8List bytes) {
-  final words = ByteData.sublistView(bytes);
-  var h = 0xcbf29ce484222325 ^ bytes.length;
-  final aligned = bytes.length & ~7;
-  for (var i = 0; i < aligned; i += 8) {
-    h = (h ^ words.getUint64(i, Endian.little)) * 0x100000001b3;
-    h ^= h >>> 29;
-  }
-  for (var i = aligned; i < bytes.length; i++) {
-    h = (h ^ bytes[i]) * 0x100000001b3;
-  }
-  return h;
-}
-
-const _chunkBytes = 256 * 1024;
-
-int _addChunk(int previous, Uint8List bytes) => (previous ^ _chunkHash(bytes)) * 0x100000001b3;
-
-int _indexHash(Uint8List bytes) {
-  var hash = 0;
-  for (var at = 0; at < bytes.length; at += _chunkBytes) {
-    hash = _addChunk(hash, Uint8List.sublistView(bytes, at, min(at + _chunkBytes, bytes.length)));
-  }
-  return hash;
-}
-
 /// A large historical row is rarely read after startup. Keep its canonical UTF-8
 /// once instead of retaining another full object graph beside the foreground
 /// ledger. Snapshot folds can copy those bytes directly, including after restart.
@@ -111,16 +83,16 @@ Future<bool> _matchesSnapshot(File file, _Written expected) async {
   final input = await file.open();
   try {
     var hash = 0, count = 0;
-    final buffer = Uint8List(_chunkBytes);
+    final buffer = Uint8List(walSnapshotChunkBytes);
     while (count < expected.length) {
-      final size = min(_chunkBytes, expected.length - count);
+      final size = min(walSnapshotChunkBytes, expected.length - count);
       var offset = 0;
       while (offset < size) {
         final n = await input.readInto(buffer, offset, size);
         if (n == 0) return false;
         offset += n;
       }
-      hash = _addChunk(hash, Uint8List.sublistView(buffer, 0, size));
+      hash = addWalSnapshotChunk(hash, Uint8List.sublistView(buffer, 0, size));
       count += size;
     }
     return hash == expected.hash;
@@ -136,12 +108,12 @@ Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
     File tmp, int timestamp, List<int> order, _WorkerRows rows,
     {Uint8List? source, Map<int, (int, int)>? previousSpans}) async {
   final output = await tmp.open(mode: FileMode.write);
-  final buffer = Uint8List(_chunkBytes);
+  final buffer = Uint8List(walSnapshotChunkBytes);
   final spans = <int, (int, int)>{};
   var filled = 0, length = 0, hash = 0;
   Future<void> flush() async {
     final chunk = Uint8List.sublistView(buffer, 0, filled);
-    hash = _addChunk(hash, chunk);
+    hash = addWalSnapshotChunk(hash, chunk);
     await output.writeFrom(chunk);
     filled = 0;
   }
@@ -472,7 +444,7 @@ void _runIndexWorker(_WorkerArgs args) async {
     // Journal first, snapshot second, as every reader. The loader assigned row tokens from this same pair.
     final seedJournal = readWalJournalSync(journalFile.path);
     final bytes = await source.readAsBytes();
-    final byteLength = bytes.length, hash = _indexHash(bytes);
+    final byteLength = bytes.length, hash = walSnapshotFingerprint(bytes);
     final decoded =
         decodeWalWorkerSnapshot(bytes, sliceRows: byteLength > WalIndexWorker.defaultJournalMaxBytes, pack: (row) {
       try {
@@ -483,10 +455,10 @@ void _runIndexWorker(_WorkerArgs args) async {
         return row;
       }
     });
-    final image = overlayWalJournal(decoded, byteLength, seedJournal);
+    final image = overlayWalJournal(decoded, byteLength, seedJournal, fingerprint: hash);
     await resetState();
     // With a journal on either side, the loader's tokens are only right for the exact state it read.
-    final stamp = walIndexImageStamp(image);
+    final stamp = walIndexImageStamp(image, hash);
     if (seedStamp != null && (stamp != seedStamp || seenOwner != seedVersion)) rebase = true;
     final timestamp = decoded['timestamp'];
     if (timestamp is int && timestamp > lastTimestamp) lastTimestamp = timestamp;
@@ -586,7 +558,7 @@ void _runIndexWorker(_WorkerArgs args) async {
     final handle = await tmp.open(mode: FileMode.write);
     var length = 0;
     try {
-      final header = walJournalFrame(walJournalHeaderBody(id, tokens));
+      final header = walJournalFrame(walJournalHeaderBody(id, tokens, fingerprint: written!.hash));
       await handle.writeFrom(header);
       length = header.length;
       if (firstRecord != null) {
@@ -631,9 +603,8 @@ void _runIndexWorker(_WorkerArgs args) async {
     return (custody: custody, main: main, backup: backupBindings);
   }
 
-  // The only place the journal writes the whole index. Each step leaves a loadable state: the old snapshot
-  // with its journal, then the new snapshot beside a journal that names the old one (ignored), then the new
-  // snapshot with its own empty journal, and last the backup, a copy of the new snapshot.
+  // Publish backup, primary and matching journal in that order. The old
+  // primary/journal pair is authoritative until the new backup is durable.
   Future<int> checkpoint() async {
     final orderedTokens = rows.keys.toList()..sort();
     var timestamp = DateTime.now().millisecondsSinceEpoch;
@@ -643,6 +614,19 @@ void _runIndexWorker(_WorkerArgs args) async {
     fault('checkpoint_write');
     final snapshot = await _writeSnapshot(tmp, timestamp, orderedTokens, rows);
     fault('checkpoint_tmp');
+    // Make the replacement backup durable before replacing either live file.
+    // If this fails, the old primary and its journal still contain every ack.
+    final backupTmp = File('${backup.path}.tmp');
+    fault('backup_write');
+    await tmp.copy(backupTmp.path);
+    final copy = await backupTmp.open(mode: FileMode.append);
+    try {
+      await copy.flush();
+    } finally {
+      await copy.close();
+    }
+    fault('backup_tmp');
+    await backupTmp.rename(backup.path);
     written = null;
     previousMain = null;
     try {
@@ -670,29 +654,11 @@ void _runIndexWorker(_WorkerArgs args) async {
       await closeJournal();
     }
     fault('checkpoint_journal');
-    var backedUp = false;
-    try {
-      final backupTmp = File('${backup.path}.tmp');
-      fault('backup_write');
-      await file.copy(backupTmp.path);
-      final copy = await backupTmp.open(mode: FileMode.append);
-      try {
-        await copy.flush();
-      } finally {
-        await copy.close();
-      }
-      fault('backup_tmp');
-      await backupTmp.rename(backup.path);
-      backedUp = true;
-    } on FileSystemException catch (_) {
-      // The previous backup stays; it names an older snapshot, so the journal is not applied to it.
-    }
     if (publish) {
       final ordered = [for (final token in orderedTokens) projected[token] ??= _projectRow(rows[token]!)];
       snapshotBindings = LiveWalReceipt.retirementBindings(ordered.map((row) => row.receipt));
-      if (backedUp) backupBindings = snapshotBindings;
+      backupBindings = snapshotBindings;
     }
-    if (!backedUp) backupBindings = null;
     return snapshot.written.length;
   }
 
@@ -857,7 +823,7 @@ void _runIndexWorker(_WorkerArgs args) async {
                 await file.copy(tmp.path);
               } else {
                 final current = await file.readAsBytes();
-                ours = last != null && current.length == last.length && _indexHash(current) == last.hash;
+                ours = last != null && current.length == last.length && walSnapshotFingerprint(current) == last.hash;
                 if (!ours) jsonDecode(utf8.decode(current));
                 if (ours && spans.isNotEmpty) reusable = current;
                 await tmp.writeAsBytes(current);

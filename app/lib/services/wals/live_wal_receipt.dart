@@ -194,26 +194,19 @@ class LiveWalReceipt {
 
   static Future<Set<String>> _indexedBasenames(File primary, File backup) async {
     final names = <String>{};
-    // A row committed since the last snapshot exists only in the index journal. Every name a journal record
-    // carries counts as indexed, whichever snapshot the journal belongs to: this set only withholds deletion.
-    // The journal is read before the snapshots: a checkpoint in between moves its rows into the new snapshot,
-    // which is read after, so no name can fall between the two reads.
+    // Read the journal first so a checkpoint between reads can only advance
+    // the snapshot. A torn tail can still name audio, so withhold deletion.
     final journal = File(walIndexJournalPath(primary.path));
     final journalType = await FileSystemEntity.type(journal.path, followLinks: false);
+    WalJournalScan? scan;
     if (journalType != FileSystemEntityType.notFound) {
       if (journalType != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index journal path');
       final bytes = await journal.readAsBytes();
-      names.addAll(await offUiIsolate(() {
-        final basenames = <String>[];
-        for (final record in scanWalJournal(bytes).records) {
-          for (final row in record.changed.values) {
-            final filePath = row is Map ? row['file_path'] : null;
-            if (filePath is String) basenames.add(path.basename(filePath).toLowerCase());
-          }
-        }
-        return basenames;
-      }, size: bytes.length, threshold: 0, debugName: 'live_wal_purge_journal'));
+      scan = await offUiIsolate<WalJournalScan>(() => scanWalJournal(bytes),
+          size: bytes.length, threshold: 0, debugName: 'live_wal_purge_journal');
+      if (scan.snapshotId == null || scan.torn) throw const FileSystemException('incomplete WAL index journal');
     }
+    var hasSnapshot = false;
     final indexes = [primary, backup];
     // Index repair can discard a malformed row while retaining its file
     // reference in the quarantine copy. Missing canonical files alone do
@@ -229,17 +222,31 @@ class LiveWalReceipt {
       final type = await FileSystemEntity.type(index.path, followLinks: false);
       if (type == FileSystemEntityType.notFound && (index == primary || index == backup)) continue;
       if (type != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index path');
-      final content = await index.readAsString();
+      final bytes = await index.readAsBytes();
+      final canonical = index == primary || index == backup;
+      hasSnapshot = hasSnapshot || canonical;
+      final journalScan = canonical ? scan : null;
       names.addAll(await offUiIsolate(() {
-        final rows = (jsonDecode(content) as Map)['wals'] as List;
-        final basenames = <String>[];
-        for (final row in rows) {
-          final filePath = (row as Map)['file_path'];
-          if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
+        final envelope = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        final basenames = <String>{};
+        void include(Iterable<dynamic> rows) {
+          for (final row in rows) {
+            final filePath = (row as Map)['file_path'];
+            if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
+          }
+        }
+
+        // Older builds and backup recovery can still reference raw rows.
+        include(envelope['wals'] as List);
+        if (journalScan != null) {
+          final effective =
+              overlayWalJournal(envelope, bytes.length, journalScan, fingerprint: walSnapshotFingerprint(bytes));
+          if (effective.journalApplies) include(effective.entries);
         }
         return basenames;
-      }, size: content.length, threshold: 0, debugName: 'live_wal_purge_index'));
+      }, size: bytes.length, threshold: 0, debugName: 'live_wal_purge_index'));
     }
+    if (scan != null && !hasSnapshot) throw const FileSystemException('missing WAL journal snapshot');
     return names;
   }
 

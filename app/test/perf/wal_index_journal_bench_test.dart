@@ -2,7 +2,7 @@
 // copy of a real index. Both are skipped unless asked for, so the hermetic suite never runs them:
 //
 //   OMI_WAL_INDEX_BENCH=1 flutter test test/perf/wal_index_journal_bench_test.dart
-//   OMI_WAL_INDEX_COPY=/folder/with/wals.json flutter test test/perf/wal_index_journal_bench_test.dart
+//   OMI_WAL_INDEX_COPY=/folder/with flutter test test/perf/wal_index_journal_bench_test.dart
 //
 // The copy is read from the folder given and worked on in a temporary folder; it is never written to, and
 // nothing from it is printed but counts.

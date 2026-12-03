@@ -8,6 +8,7 @@
 // Pure dart:io so the index worker isolate, the loader isolate and tests share one reader.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as path;
@@ -15,6 +16,34 @@ import 'package:path/path.dart' as path;
 const walIndexJournalName = 'wals.journal';
 
 String walIndexJournalPath(String indexPath) => path.join(path.dirname(indexPath), walIndexJournalName);
+
+/// Detects a main index changed by another writer (accidental, not adversarial)
+/// in ~1% of the time a SHA-256 of the same tens of megabytes takes.
+int _chunkHash(Uint8List bytes) {
+  final words = ByteData.sublistView(bytes);
+  var h = 0xcbf29ce484222325 ^ bytes.length;
+  final aligned = bytes.length & ~7;
+  for (var i = 0; i < aligned; i += 8) {
+    h = (h ^ words.getUint64(i, Endian.little)) * 0x100000001b3;
+    h ^= h >>> 29;
+  }
+  for (var i = aligned; i < bytes.length; i++) {
+    h = (h ^ bytes[i]) * 0x100000001b3;
+  }
+  return h;
+}
+
+const walSnapshotChunkBytes = 256 * 1024;
+
+int addWalSnapshotChunk(int previous, Uint8List bytes) => (previous ^ _chunkHash(bytes)) * 0x100000001b3;
+
+int walSnapshotFingerprint(Uint8List bytes) {
+  var hash = 0;
+  for (var at = 0; at < bytes.length; at += walSnapshotChunkBytes) {
+    hash = addWalSnapshotChunk(hash, Uint8List.sublistView(bytes, at, min(at + walSnapshotChunkBytes, bytes.length)));
+  }
+  return hash;
+}
 
 final Uint32List _crcTable = () {
   final table = Uint32List(256);
@@ -60,8 +89,8 @@ String walSnapshotId(Object? envelope, int byteLength) {
 }
 
 /// [tokens] is null when the snapshot's rows carry their array positions as tokens.
-String walJournalHeaderBody(String snapshotId, List<int>? tokens) =>
-    '{"journal":1,"snapshot":${jsonEncode(snapshotId)},"tokens":${tokens == null ? 'null' : '[${tokens.join(',')}]'}}';
+String walJournalHeaderBody(String snapshotId, List<int>? tokens, {int? fingerprint}) =>
+    '{"journal":1,"snapshot":${jsonEncode(snapshotId)}${fingerprint == null ? '' : ',"fingerprint":"$fingerprint"'},"tokens":${tokens == null ? 'null' : '[${tokens.join(',')}]'}}';
 
 /// [changed] maps a token to the row's encoded JSON.
 String walJournalRecordBody(int seq, Map<int, String> changed, Iterable<int> removed) {
@@ -81,7 +110,8 @@ String walJournalRecordBody(int seq, Map<int, String> changed, Iterable<int> rem
 typedef WalJournalRecord = ({Map<int, Object?> changed, List<int> removed});
 
 class WalJournalScan {
-  WalJournalScan(this.snapshotId, this.tokens, this.records, this.validLength, this.fileLength);
+  WalJournalScan(this.snapshotId, this.tokens, this.records, this.validLength, this.fileLength, {this.fingerprint});
+  final String? fingerprint;
 
   /// Null when the header frame itself does not hold: the file is not a usable journal.
   final String? snapshotId;
@@ -114,7 +144,10 @@ WalJournalScan scanWalJournal(Uint8List bytes) {
   }
 
   final header = next();
-  if (header is! Map || header['journal'] != 1 || header['snapshot'] is! String) {
+  if (header is! Map ||
+      header['journal'] != 1 ||
+      header['snapshot'] is! String ||
+      (header.containsKey('fingerprint') && header['fingerprint'] is! String)) {
     return WalJournalScan(null, null, const [], 0, bytes.length);
   }
   final rawTokens = header['tokens'];
@@ -146,7 +179,8 @@ WalJournalScan scanWalJournal(Uint8List bytes) {
     records.add((changed: rows, removed: List<int>.from(removed)));
     validLength = offset;
   }
-  return WalJournalScan(header['snapshot'] as String, tokens, records, validLength, bytes.length);
+  return WalJournalScan(header['snapshot'] as String, tokens, records, validLength, bytes.length,
+      fingerprint: header['fingerprint'] as String?);
 }
 
 /// The index as a restart sees it: the snapshot's rows with the journal's commits applied when the journal
@@ -169,8 +203,8 @@ class WalIndexImage {
 /// Names what a reader saw: the snapshot, and how much of a journal applied to it. The loader hands it to the
 /// index worker, which seeds itself from the same files later: if another writer changed them in between, the
 /// two can give rows different tokens. The worker then reconciles edits by recording identity.
-String walIndexImageStamp(WalIndexImage image) =>
-    '${image.snapshotId}|${image.journalApplies ? image.journal!.validLength : '-'}';
+String walIndexImageStamp(WalIndexImage image, int fingerprint) =>
+    '${image.snapshotId}:$fingerprint|${image.journalApplies ? image.journal!.validLength : '-'}';
 
 /// Reads the journal beside an index. Null when there is none.
 ///
@@ -195,12 +229,16 @@ WalJournalScan? readWalJournalSync(String journalPath) {
 
 /// [envelope] is the decoded snapshot (a map with a `wals` list) read from a file of [byteLength] bytes, and
 /// [scan] the journal read before it with [readWalJournalSync].
-WalIndexImage overlayWalJournal(Map<String, dynamic> envelope, int byteLength, WalJournalScan? scan) {
+WalIndexImage overlayWalJournal(Map<String, dynamic> envelope, int byteLength, WalJournalScan? scan,
+    {required int fingerprint}) {
   final entries = envelope['wals'] as List;
   final snapshotId = walSnapshotId(envelope, byteLength);
   if (scan == null) return WalIndexImage(entries, null, snapshotId, null, false);
   final tokens = scan.tokens;
-  var applies = scan.snapshotId == snapshotId;
+  // Older journal headers have the original three-part binding. Every new
+  // header also binds the exact bytes, including legacy snapshots we adopt.
+  var applies =
+      scan.snapshotId == snapshotId && (scan.fingerprint == null || scan.fingerprint == fingerprint.toString());
   if (applies && tokens != null) {
     applies = tokens.length == entries.length;
     for (var i = 1; applies && i < tokens.length; i++) {

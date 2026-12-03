@@ -204,7 +204,7 @@ void main() {
       final gone = image.tokens == null ? 0 : image.tokens!.first;
       await other.apply({}, [gone], journal: true);
       await other.apply({}, [], journal: true);
-      other.close();
+      world.closeWorker(other);
 
       final removedPath = (image.entries.first as Map)['file_path'];
       final survivor = world.allRows.last;
@@ -283,7 +283,7 @@ void main() {
       (point: 'journal_write', start: 'journal', what: 'new journal being written'),
       (point: 'journal_tmp', start: 'journal', what: 'new journal in its temporary file'),
       (point: 'journal_renamed', start: 'journal', what: 'new journal renamed, backup not refreshed'),
-      (point: 'checkpoint_journal', start: 'journal', what: 'new journal started, backup not refreshed'),
+      (point: 'checkpoint_journal', start: 'journal', what: 'new journal started, backup already durable'),
       (point: 'backup_write', start: 'journal', what: 'backup about to be written'),
       (point: 'backup_tmp', start: 'journal', what: 'backup in its temporary file'),
       // Switching on: the first journal for a snapshot that has none.

@@ -133,8 +133,8 @@ class ReliabilityExperiments {
         'End leaves the live words as they are, and the End request carries no words.',
     'wal_index_journal': 'The index of recorded audio files (wals.json) is saved by appending. Each save adds one '
         'checksummed record with the changed rows to wals.journal and flushes it, instead of writing the whole index. '
-        'The whole index is written only at a checkpoint: once after the first save of an app start, and when the '
-        'journal passes 2,000 records or 4 MB; the backup copy is refreshed there. wals.json keeps its format. '
+        'The whole index is written only at a checkpoint: after the first save for snapshots up to 4 MiB, or when the '
+        'journal reaches 2,000 records or 4 MiB; the backup copy is refreshed there. wals.json keeps its format. '
         'Loading replays the journal on top of the snapshot it names and stops at the first record that does not '
         'check; this replay runs whether or not the experiment is on. Off: every save writes the whole index, as '
         'before, and the first such save removes a journal left from when it was on.',

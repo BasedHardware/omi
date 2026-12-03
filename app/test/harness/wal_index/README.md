@@ -29,7 +29,7 @@ flutter test test/harness/wal_index
 OMI_WAL_INDEX_SEEDS=300 OMI_WAL_INDEX_FIRST_SEED=100 OMI_WAL_INDEX_SCALE_ROWS=25000 flutter test test/harness/wal_index
 
 # Replay one failing sequence (the failure prints this line with its seed):
-OMI_WAL_INDEX_FIRST_SEED=<seed> OMI_WAL_INDEX_SEEDS=1 flutter test test/harness/wal_index --plain-name "seeded sequences"
+OMI_WAL_INDEX_FIRST_SEED=<seed> OMI_WAL_INDEX_STEPS=<steps> OMI_WAL_INDEX_SEEDS=1 flutter test test/harness/wal_index --plain-name "seeded sequences"
 ```
 
 `test/fixtures/wal_index/main_632ab88db7/` holds synthetic index files written by main at that commit, by its delta

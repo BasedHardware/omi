@@ -95,6 +95,28 @@ void main() {
     return worker;
   }
 
+  test('a journal cannot attach to a different snapshot of the same size, time and row count', () async {
+    await main().writeAsString(_snapshot([_row(1)]));
+    final worker = await start();
+    await worker.apply({0: _row(1, retry: 8)}, [], journal: true);
+    final originalLength = await main().length();
+    await main().writeAsString(_snapshot([_row(2)]));
+    expect(await main().length(), originalLength);
+    expect(await loadedRows(), rowsOf({0: _row(2)}));
+  });
+
+  test('a failed checkpoint backup preserves the last acknowledged edit when the primary is lost', () async {
+    final base = _snapshot([_row(1)]);
+    await main().writeAsString(base);
+    await backup().writeAsString(base);
+    final worker = await start(maxRecords: 1, fault: 'fail:backup_write');
+    await worker.apply({0: _row(1, retry: 6)}, [], journal: true);
+    await worker.project(); // Wait for the pending checkpoint.
+    worker.close();
+    await main().delete();
+    expect(await loadedRows(), rowsOf({0: _row(1, retry: 6)}));
+  });
+
   group('overlapping recording writers', () {
     for (final journalMode in [false, true]) {
       for (final foregroundFirst in [false, true]) {
@@ -431,8 +453,9 @@ void main() {
 
       List<String> read(WalJournalScan? journalReadFirst) {
         final bytes = main().readAsBytesSync();
-        final image =
-            overlayWalJournal(jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>, bytes.length, journalReadFirst);
+        final image = overlayWalJournal(
+            jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>, bytes.length, journalReadFirst,
+            fingerprint: walSnapshotFingerprint(bytes));
         return [for (final entry in image.entries) _canonical(entry)];
       }
 
@@ -825,6 +848,12 @@ void main() {
       final orphanWal = Wal.fromJson({...wal.toJson(), 'file_path': orphanName, 'live_file_write_id': second});
       orphanWal.fileSha256 = await LiveWalReceipt.prepare(orphan, orphanWal, second, [3, 4]);
       await orphan.writeAsBytes([3, 4]);
+      // A journal-only row can be added and removed before the next checkpoint.
+      final cleanupWorker = await start();
+      addTearDown(cleanupWorker.close);
+      await cleanupWorker.apply({2: orphanWal.toJson()}, [], journal: true);
+      expect(await purge(), 0);
+      await cleanupWorker.apply({}, [2], journal: true);
       expect(await purge(), 1);
       expect(await orphan.exists(), isFalse);
       expect(await audio.exists(), isTrue);
