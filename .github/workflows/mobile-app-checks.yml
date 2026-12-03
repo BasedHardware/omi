@@ -1094,7 +1094,29 @@ jobs:
       - ios-compile-check
       - dart-tests-kiritimati
       - dart-tests-pago-pago
-    if: ${{ always() }}
+    # On PRs and queue refs GitHub accepts a skipped required job. Skip only
+    # when the detector positively excludes every PR suite and each suite
+    # actually skipped. A push to main must produce explicit release evidence.
+    if: >-
+      ${{ always() && !(
+        (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+        needs.changes.result == 'success' &&
+        (needs.changes.outputs.full_ci == 'true' || needs.changes.outputs.full_ci == 'false') &&
+        needs.changes.outputs.has_flutter_generated == 'false' &&
+        needs.changes.outputs.has_app_dart == 'false' &&
+        needs.changes.outputs.has_app_journeys_pr == 'false' &&
+        needs.changes.outputs.has_app_android_pr == 'false' &&
+        needs.changes.outputs.has_app_ios_compile == 'false' &&
+        needs.generated-files.result == 'skipped' &&
+        needs.analyze-and-test.result == 'skipped' &&
+        needs.journeys-hermetic.result == 'skipped' &&
+        needs.android-compile-smoke.result == 'skipped' &&
+        needs.android-unit-tests.result == 'skipped' &&
+        needs.android-emulator-checks.result == 'skipped' &&
+        needs.ios-compile-check.result == 'skipped' &&
+        needs.dart-tests-kiritimati.result == 'skipped' &&
+        needs.dart-tests-pago-pago.result == 'skipped'
+      ) }}
     timeout-minutes: 10
     steps:
       - name: Aggregate conditional mobile checks
