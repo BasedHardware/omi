@@ -90,6 +90,30 @@ def test_failed_upgrade_counts_once(monkeypatch, rejection):
     assert counter._value.get() == previous + 1
 
 
+def test_accept_without_an_observed_close_still_accounts_for_the_end(monkeypatch):
+    monkeypatch.setattr(accounting, 'BACKEND', 'a')
+    monkeypatch.setattr(accounting, 'REVISION', 'testaccepted')
+    writes = []
+
+    async def write(self, event, at, outcome):
+        writes.append((event, outcome))
+
+    monkeypatch.setattr(accounting.Socket, '_write', write)
+    accepted = accounting._UPGRADES.labels('a', 'testaccepted', 'accepted')
+    previous = accepted._value.get()
+
+    async def app(scope, receive, send):
+        await send({'type': 'websocket.accept'})
+        assert accepted._value.get() == previous + 1
+
+    async def send(message):
+        pass
+
+    asyncio.run(accounting.ListenRolloutMiddleware(app)({'type': 'websocket', 'path': '/v4/listen'}, None, send))
+    assert writes == [('end', 'unclassified')]
+    assert accepted._value.get() == previous + 1
+
+
 @pytest.mark.parametrize(('capture_id', 'expected'), [('capture', 'planned_drain'), (None, 'planned_unclassified')])
 def test_planned_end_without_identity_stays_unclassified(monkeypatch, capture_id, expected):
     monkeypatch.setattr(accounting, 'is_draining', lambda: True)

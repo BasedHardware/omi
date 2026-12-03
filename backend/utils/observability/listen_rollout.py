@@ -1,19 +1,24 @@
 # LIFECYCLE: permanent
 """Socket accounting for the weighted Listen rollout.
 
-Redis holds short-lived capture correlation and settles ends on a common
-120-second delay. Every exporter publishes the same revision counters.
+Redis holds short-lived capture correlation and settles ends after a common
+120-second attribution window. Every exporter publishes the same revision counters.
 """
 
 import asyncio
+from collections.abc import Iterable
 import hashlib
 import os
 import re
 import time
+from typing import Any
 from uuid import uuid4
 
 from prometheus_client import REGISTRY, Counter
-from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
+from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily, Metric
+from prometheus_client.registry import Collector
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.websockets import WebSocket
 
 from utils.stt.pod_drain import is_draining
 
@@ -125,17 +130,17 @@ return snapshot
 """
 
 
-class Snapshot:
+class Snapshot(Collector):
     # Replace the tuple in one operation for the metrics server thread.
-    value = (0, {})
+    value: tuple[int, dict[str, dict[str, str]]] = (0, {})
 
-    def describe(self):
+    def describe(self) -> Iterable[Metric]:
         return [
             CounterMetricFamily('omi_listen_rollout_socket_ends', '', labels=['backend', 'revision', 'outcome']),
             GaugeMetricFamily(FRESHNESS_METRIC, '', labels=['backend', 'revision']),
         ]
 
-    def collect(self):
+    def collect(self) -> Iterable[Metric]:
         counter = CounterMetricFamily(
             'omi_listen_rollout_socket_ends',
             'Settled socket ends by original socket slot and revision, replicated across exporters',
@@ -167,7 +172,7 @@ if ENABLED:
                 _SESSIONS.labels(BACKEND, REVISION, dispatch, terminal, outcome)
 
 
-async def _redis(script, keys, args):
+async def _redis(script: str, keys: list[str], args: list[str | int]) -> Any:
     from database.redis_db import get_async_redis_client
 
     async with asyncio.timeout(0.5):
@@ -175,7 +180,7 @@ async def _redis(script, keys, args):
         return await client.eval(script, len(keys), *keys, *args)
 
 
-async def refresh_forever():
+async def refresh_forever() -> None:
     while True:
         try:
             result = await _redis(_SETTLE, [_PENDING, _REVISIONS], [_IDENTITY, _ENDS, '500'])
@@ -193,21 +198,27 @@ async def refresh_forever():
 
 
 class Socket:
-    def __init__(self):
+    def __init__(self) -> None:
         self.nonce = uuid4().hex
-        self.capture = None
-        self.writes = []
+        self.capture: str | None = None
+        self.writes: list[asyncio.Task[None]] = []
+        self.upgrade: str | None = None
         self.end_seen = False
         self.dispatch = 'not_attempted'
         self.terminal = 'pre_runtime'
         self.session_recorded = False
 
-    def bind_capture(self, uid, capture_id):
+    def record_upgrade(self, outcome: str) -> None:
+        if self.upgrade is None:
+            self.upgrade = outcome
+            _UPGRADES.labels(BACKEND, REVISION, outcome).inc()
+
+    def bind_capture(self, uid: str, capture_id: str | None) -> None:
         self.terminal = 'other'
         if capture_id:
             self.capture = hashlib.sha256(f'{uid}\0{capture_id}'.encode()).hexdigest()
 
-    async def _write(self, event, at, outcome):
+    async def _write(self, event: str, at: int, outcome: str) -> None:
         try:
             await _redis(
                 _RECORD,
@@ -217,11 +228,11 @@ class Socket:
         except Exception:
             _ERRORS.labels(BACKEND, REVISION).inc()
 
-    def first_audio(self):
+    def first_audio(self) -> None:
         if self.capture:
             self.writes.append(asyncio.create_task(self._write('start', time.time_ns() // 1_000_000, '')))
 
-    def end(self, code):
+    def end(self, code: int | None) -> None:
         if self.end_seen:
             return
         self.end_seen = True
@@ -232,61 +243,58 @@ class Socket:
             outcome = 'ended' if self.capture and code is not None else 'unclassified'
         self.writes.append(asyncio.create_task(self._write('end', time.time_ns() // 1_000_000, outcome)))
 
-    def session_outcome(self, outcome):
+    def session_outcome(self, outcome: str) -> None:
         if not self.session_recorded:
             self.session_recorded = True
             _SESSIONS.labels(BACKEND, REVISION, self.dispatch, self.terminal, outcome).inc()
 
 
-def socket_for(websocket):
-    if ENABLED:
-        return websocket.scope.get(_COOKIE)
-    return None
+def socket_for(websocket: WebSocket) -> Socket | None:
+    if not ENABLED:
+        return None
+    socket = websocket.scope.get('state', {}).get(_COOKIE)
+    return socket if isinstance(socket, Socket) else None
 
 
 class ListenRolloutMiddleware:
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope['type'] != 'websocket' or scope['path'] not in ('/v4/listen', '/v4/web/listen'):
             await self.app(scope, receive, send)
             return
-        socket = scope[_COOKIE] = Socket()
-        upgrade = None
+        socket = Socket()
+        scope.setdefault('state', {})[_COOKIE] = socket
 
-        def count_upgrade(outcome):
-            nonlocal upgrade
-            if upgrade is None:
-                upgrade = outcome
-                _UPGRADES.labels(BACKEND, REVISION, outcome).inc()
-
-        async def observe_receive():
+        async def observe_receive() -> Message:
             message = await receive()
             if message['type'] == 'websocket.disconnect':
-                if upgrade == 'accepted':
+                if socket.upgrade == 'accepted':
                     socket.end(message.get('code'))
                 else:
-                    count_upgrade('client_error')
+                    socket.record_upgrade('client_error')
             return message
 
-        async def observe_send(message):
+        async def observe_send(message: Message) -> None:
             await send(message)
             if message['type'] == 'websocket.accept':
-                count_upgrade('accepted')
+                socket.record_upgrade('accepted')
             elif message['type'] == 'websocket.http.response.start':
-                count_upgrade('server_error' if message['status'] >= 500 else 'client_error')
+                socket.record_upgrade('server_error' if message['status'] >= 500 else 'client_error')
             elif message['type'] == 'websocket.close':
-                if upgrade == 'accepted':
+                if socket.upgrade == 'accepted':
                     socket.end(message.get('code'))
                 else:
-                    count_upgrade('server_error' if message.get('code') in (1011, 1012, 1013, 1014) else 'client_error')
+                    socket.record_upgrade(
+                        'server_error' if message.get('code') in (1011, 1012, 1013, 1014) else 'client_error'
+                    )
 
         try:
             await self.app(scope, observe_receive, observe_send)
         finally:
-            count_upgrade('server_error')
-            if upgrade == 'accepted':
+            socket.record_upgrade('server_error')
+            if socket.upgrade == 'accepted':
                 socket.end(None)
                 socket.session_outcome('excluded')
                 if socket.writes:
