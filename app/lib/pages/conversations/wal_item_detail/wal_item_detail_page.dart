@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
@@ -125,6 +126,25 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
 
   String _formatTransferEta(int seconds) => OmiDuration.compact(seconds, context.l10n);
 
+  List<Widget> _recordingTimeHeader() {
+    final start = recordingDisplayDate(widget.wal.timerStart);
+    final dates = OmiDateFormat.of(context);
+    return [
+      Text(start == null ? context.l10n.onTheWayNoDate : dates.date(start), style: OmiType.title1),
+      if (start != null) ...[
+        const SizedBox(height: 4),
+        Text(
+          dates.time(start),
+          style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                color: Colors.grey.shade400,
+                fontSize: 16,
+                fontWeight: FontWeight.w400,
+              ),
+        ),
+      ],
+    ];
+  }
+
   String _getStorageLocationLabel(WalStorage storage, BuildContext context) {
     switch (storage) {
       case WalStorage.sdcard:
@@ -170,19 +190,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
               child: Column(
                 children: [
-                  Text(
-                    OmiDateFormat.of(context).date(DateTime.fromMillisecondsSinceEpoch(widget.wal.timerStart * 1000)),
-                    style: OmiType.title1,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    OmiDateFormat.of(context).time(DateTime.fromMillisecondsSinceEpoch(widget.wal.timerStart * 1000)),
-                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                          color: Colors.grey.shade400,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w400,
-                        ),
-                  ),
+                  ..._recordingTimeHeader(),
                   const SizedBox(height: 8),
                   // Storage notice
                   Container(
@@ -327,19 +335,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
               child: Column(
                 children: [
-                  Text(
-                    OmiDateFormat.of(context).date(DateTime.fromMillisecondsSinceEpoch(widget.wal.timerStart * 1000)),
-                    style: OmiType.title1,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    OmiDateFormat.of(context).time(DateTime.fromMillisecondsSinceEpoch(widget.wal.timerStart * 1000)),
-                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                          color: Colors.grey.shade400,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w400,
-                        ),
-                  ),
+                  ..._recordingTimeHeader(),
                   const SizedBox(height: 8),
                   // Privacy notice
                   Container(
@@ -603,7 +599,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   }
 
   void _showFileDetailsDialog(BuildContext context) {
-    final recordingDate = DateTime.fromMillisecondsSinceEpoch(widget.wal.timerStart * 1000);
+    final recordingDate = recordingDisplayDate(widget.wal.timerStart);
     final estimatedSize = _estimateFileSize();
 
     showDialog<void>(
@@ -622,7 +618,10 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                 ),
               ),
               _buildDetailRow(context.l10n.recordingIdLabel, widget.wal.id),
-              _buildDetailRow(context.l10n.dateTimeLabel, OmiDateFormat.of(context).dateTime(recordingDate)),
+              _buildDetailRow(
+                context.l10n.dateTimeLabel,
+                recordingDate == null ? context.l10n.onTheWayNoDate : OmiDateFormat.of(context).dateTime(recordingDate),
+              ),
               _buildDetailRow(context.l10n.durationLabel, OmiDuration.long(widget.wal.seconds, context.l10n)),
               _buildDetailRow(context.l10n.audioFormatLabel, widget.wal.codec.toFormattedString()),
               _buildDetailRow(context.l10n.storageLocationLabel, _getStorageLocationLabel(widget.wal.storage, context)),

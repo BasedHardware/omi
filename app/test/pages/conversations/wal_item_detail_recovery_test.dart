@@ -66,7 +66,7 @@ class _Sync extends ChangeNotifier implements SyncProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<_Sync> _open(WidgetTester tester, {WalStorage storage = WalStorage.disk}) async {
+Future<_Sync> _open(WidgetTester tester, {WalStorage storage = WalStorage.disk, int timerStart = 1700000000}) async {
   final sync = _Sync();
   tester.view.physicalSize = const Size(1170, 2532);
   tester.view.devicePixelRatio = 3;
@@ -78,7 +78,7 @@ Future<_Sync> _open(WidgetTester tester, {WalStorage storage = WalStorage.disk})
       supportedLocales: AppLocalizations.supportedLocales,
       home: WalItemDetailPage(
           wal: Wal(
-        timerStart: 1700000000,
+        timerStart: timerStart,
         codec: BleAudioCodec.opus,
         seconds: 30,
         status: WalStatus.miss,
@@ -91,6 +91,31 @@ Future<_Sync> _open(WidgetTester tester, {WalStorage storage = WalStorage.disk})
 }
 
 void main() {
+  for (final storage in [WalStorage.disk, WalStorage.sdcard]) {
+    testWidgets('${storage.name} details omit an untrusted date and time', (tester) async {
+      final start = DateTime(2050, 1, 15, 11, 59).millisecondsSinceEpoch ~/ 1000;
+      final sync = await _open(tester, storage: storage, timerStart: start);
+      if (storage == WalStorage.disk) {
+        sync.requests.single.complete([0.1, 0.4]);
+        await tester.pump();
+      } else {
+        expect(find.text('Transfer to Phone'), findsOneWidget);
+      }
+      expect(find.textContaining(RegExp(r'2050|11:59')), findsNothing);
+      expect(find.text('No date'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Recording Info'));
+      await tester.pumpAndSettle();
+      expect(find.text('Date & Time'), findsOneWidget);
+      expect(find.text('No date'), findsNWidgets(2));
+      expect(find.text('30 secs'), findsOneWidget);
+      expect(find.textContaining(RegExp(r'2050|11:59')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('Transfer to Phone shows only the selected recording’s measured progress', (tester) async {
     final sync = await _open(tester, storage: WalStorage.sdcard);
     await tester.tap(find.text('Transfer to Phone'));
