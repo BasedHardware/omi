@@ -803,6 +803,10 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
+  // Retained locally so a resolved chunk can still be joined to its server receipt.
+  String? _lastDiagnosticReceipt;
+  String? get lastDiagnosticReceipt => _lastDiagnosticReceipt;
+
   /// Server job id assigned when this recording's audio was uploaded (HTTP 202).
   /// The reconciler polls this to resolve [WalStatus.uploaded] → synced / miss /
   /// corrupted. Null until uploaded. Multiple WALs in one upload batch share it.
@@ -810,6 +814,7 @@ class Wal implements CustodyIndexRow {
   String? get jobId => _jobId;
   set jobId(String? value) {
     if (_jobId == value) return;
+    _lastDiagnosticReceipt = value ?? _jobId ?? lastDiagnosticReceipt;
     _jobId = value;
     _changed();
   }
@@ -1127,6 +1132,7 @@ class Wal implements CustodyIndexRow {
     Geolocation? geolocation,
     int retryCount = 0,
     int lastRetryAt = 0,
+    String? lastDiagnosticReceipt,
     String? jobId,
     int uploadedAt = 0,
     int jobPendingConfirmedAt = 0,
@@ -1187,6 +1193,7 @@ class Wal implements CustodyIndexRow {
         _geolocation = geolocation,
         _retryCount = retryCount,
         _lastRetryAt = lastRetryAt,
+        _lastDiagnosticReceipt = lastDiagnosticReceipt,
         _jobId = jobId,
         _uploadedAt = uploadedAt,
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
@@ -1268,6 +1275,7 @@ class Wal implements CustodyIndexRow {
           : null,
       retryCount: json['retry_count'] ?? 0,
       lastRetryAt: json['last_retry_at'] ?? 0,
+      lastDiagnosticReceipt: json['last_diagnostic_receipt'] as String?,
       jobId: json['job_id'],
       uploadedAt: json['uploaded_at'] ?? 0,
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
@@ -1343,6 +1351,7 @@ class Wal implements CustodyIndexRow {
       'geolocation': geolocation?.toJson(),
       'retry_count': retryCount,
       'last_retry_at': lastRetryAt,
+      if (lastDiagnosticReceipt != null) 'last_diagnostic_receipt': lastDiagnosticReceipt,
       'job_id': jobId,
       'uploaded_at': uploadedAt,
       'job_pending_confirmed_at': jobPendingConfirmedAt,
@@ -1420,6 +1429,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, identityHashCode(geolocation));
     h = _mixFingerprint(h, retryCount);
     h = _mixFingerprint(h, lastRetryAt);
+    h = _mixFingerprint(h, lastDiagnosticReceipt?.hashCode ?? 0);
     h = _mixFingerprint(h, jobId?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadedAt);
     h = _mixFingerprint(h, jobPendingConfirmedAt);

@@ -9,6 +9,13 @@ class AppLocalizationsIt extends AppLocalizations {
   AppLocalizationsIt([String locale = 'it']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Condividi i report sull’affidabilità delle registrazioni';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Circa ogni 12 ore, invia all’assistenza Omi gli orari esatti di registrazione dei segmenti, lo stato del caricamento e della conferma e lo stato del dispositivo. I report sono collegati al tuo account, vengono conservati per 30 giorni e non includono audio né testo delle conversazioni. Viene inviato un report anche quando apri questa schermata, al massimo una volta al minuto.';
+
+  @override
   String get sessionExpiredSignInAgain => 'La sessione è scaduta — accedi di nuovo.';
 
   @override
