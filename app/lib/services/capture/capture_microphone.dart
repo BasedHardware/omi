@@ -1,15 +1,16 @@
+// Binds an explicitly started microphone to coordinator-owned capture effects.
+// Stop drains the input and verifies its final accepted audio before processing.
 part of 'capture_controller.dart';
 
 extension _MicrophoneCapture on CaptureController {
+  static const killSwitchFlag = 'mobile-phone-mic-disabled';
+
   Future<void> _refreshMicrophoneGate() async {
-    final answer =
-        await AnalyticsManager().resolvedBooleanFeatureFlag(CaptureController._microphoneKillFlag, refresh: true);
-    if (answer == null ||
-        _captureControllerDisposed ||
-        answer == _preferences.getBool(CaptureController._microphoneKillFlag)) {
+    final answer = await AnalyticsManager().resolvedBooleanFeatureFlag(killSwitchFlag, refresh: true);
+    if (answer == null || _captureControllerDisposed || answer == _preferences.getBool(killSwitchFlag)) {
       return;
     }
-    await _preferences.saveBool(CaptureController._microphoneKillFlag, answer);
+    await _preferences.saveBool(killSwitchFlag, answer);
     if (_captureControllerDisposed) return;
     if (answer && _capture.readModel.phoneOwnsCapture) _queueMicrophoneStop('operator_disabled');
     _publishCaptureChange();

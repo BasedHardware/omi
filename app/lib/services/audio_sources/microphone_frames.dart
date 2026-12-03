@@ -1,3 +1,5 @@
+// Converts arbitrary microphone samples into the Opus frames used by capture.
+// Sample positions count real input and exclude final-frame padding.
 import 'dart:typed_data';
 
 import 'package:omi/services/audio_sources/audio_source.dart';

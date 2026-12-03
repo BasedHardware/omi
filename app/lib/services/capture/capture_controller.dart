@@ -474,7 +474,6 @@ class CaptureController extends ChangeNotifier
   Timer? _micHealth;
   DateTime? _micLastBytes;
 
-  static const _microphoneKillFlag = 'mobile-phone-mic-disabled';
   DateTime? _micFlagRead;
   bool get _phoneEnabled {
     final now = _now();
@@ -482,8 +481,8 @@ class CaptureController extends ChangeNotifier
       _micFlagRead = now;
       unawaited(_refreshMicrophoneGate());
     }
-    return !AnalyticsManager().isBooleanFeatureEnabledCached(_microphoneKillFlag) &&
-        !_preferences.getBool(_microphoneKillFlag);
+    return !AnalyticsManager().isBooleanFeatureEnabledCached(_MicrophoneCapture.killSwitchFlag) &&
+        !_preferences.getBool(_MicrophoneCapture.killSwitchFlag);
   }
 
   bool get canStartPhoneMic =>

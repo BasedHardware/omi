@@ -1,3 +1,5 @@
+// Routes encoded audio from every live input to the shared capture destinations.
+// WAL admission and live delivery use the same packets.
 part of 'capture_controller.dart';
 
 extension _CaptureFrameRouting on CaptureController {

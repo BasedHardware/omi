@@ -1,3 +1,5 @@
+// Owns the platform microphone and encoder for one explicitly started session.
+// Its caller supplies admission checks and the shared capture frame consumer.
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';

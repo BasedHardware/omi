@@ -1,3 +1,5 @@
+// Serializes platform microphone access across dictation and conversation capture.
+// Reports admission and final-write failures to their respective callers.
 class MicrophonePermissionDenied implements Exception {
   const MicrophonePermissionDenied();
 }
