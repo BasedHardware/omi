@@ -1,4 +1,4 @@
-"""PL-042: task creation must never undo or misreport a committed obligation.
+"""PL-042 and PL-896: a committed obligation must survive a failed delivery.
 
 Run the same contract over the reference simulator, legacy Firestore emulator
 and new Postgres outbox. Require the backends when claiming qualification:
@@ -7,10 +7,20 @@ and new Postgres outbox. Require the backends when claiming qualification:
 
 from __future__ import annotations
 
+import json
+from types import SimpleNamespace
+
 import pytest
 
+from database.legal_holds import DestructiveOperationInProgress
 from database.outbox import Claim, EnqueueResult, Outcome
+from tests.unit import test_conversation_smart_merge as merge_fixture
+from tests.unit.test_conversation_smart_merge import world  # noqa: F401
 from testing.store_fixtures import outbox_backend  # noqa: F401
+from utils.conversations import smart_merge
+from utils.enrichment.consumer import EnrichmentConsumer
+from utils.enrichment.outbox import LIVE_DEFER_SECONDS
+from utils.workers.consumer import http_response, run_push
 
 pytestmark = pytest.mark.integration
 
@@ -114,3 +124,73 @@ def test_pl042_committed_work_survives_task_create_failure(
 
     if leaked_wake_error:
         raise CommittedEnqueueReportedAsFailed('committed enqueue leaked the task-create failure')
+
+
+def test_pl896_fenced_survivor_refresh_replays_under_a_new_wake(outbox_backend, world, monkeypatch):  # noqa: F811
+    ob = outbox_backend
+    owner = ob.store_harness.seed_user('o')
+    monkeypatch.setattr(merge_fixture, 'UID', owner)
+    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
+    monkeypatch.setattr(smart_merge, 'time', SimpleNamespace(time=lambda: T0))
+    survivor_id = 'survivor'
+    world.add(
+        survivor_id,
+        0,
+        10,
+        smart_merge={'role': 'survivor', 'revision': 1, 'refreshed_revision': 0},
+        sync_content_revision=1,
+    )
+    queued = ob.outbox.enqueue(
+        ob.key(owner, survivor_id),
+        owner,
+        ob.payload(survivor_id, language='en', sync_hold=True, first_pending_at=T0),
+        T0,
+        policy_id='pl896-admitted-policy',
+        now=T0,
+    )
+    ob.wakes.clear()
+
+    def refresh(uid, conversation_id, language):
+        assert (uid, conversation_id, language) == (owner, survivor_id, 'en')
+        smart_merge.refresh_survivor(uid, conversation_id, owner='test-delivery', settled=True)
+
+    claims = []
+
+    class ObservingConsumer(EnrichmentConsumer):
+        def process(self, claim, heartbeat):
+            claims.append(claim)
+            return super().process(claim, heartbeat)
+
+    consumer = ObservingConsumer(ob.outbox, process=refresh)
+    world.vector_error = DestructiveOperationInProgress('synthetic write fence')
+    deferred = http_response(run_push(consumer, ob.outbox, queued.row_id, queued.wake_token, now=T0))
+    assert deferred.status_code == 200
+    assert json.loads(deferred.body) == {'status': 'deferred', 'reason': 'not_due'}
+
+    checkpoint = world.raw(survivor_id)['smart_merge']
+    assert (checkpoint['processed_revision'], checkpoint['processed_sync_revision']) == (1, 1)
+    assert checkpoint['refreshed_revision'] == 0
+    assert 'refresh_lease' not in checkpoint
+    assert world.vectors == []
+    ((row_id, wake_token, due),) = ob.wakes
+    assert row_id == queued.row_id and wake_token != queued.wake_token
+    assert due == T0 + LIVE_DEFER_SECONDS
+    assert not ob.outbox.ack(claims[0], 'processed', now=T0 + 1)
+    assert ob.outbox.claim(1, LEASE, now=due - 1) == []
+
+    world.vector_error = None
+    stale = run_push(consumer, ob.outbox, row_id, queued.wake_token, now=due)
+    assert stale.outcome is Outcome.STALE
+    assert len(claims) == 1 and world.vectors == []
+    assert ob.wakes == [(row_id, wake_token, due)]
+
+    assert run_push(consumer, ob.outbox, row_id, wake_token, now=due).outcome is Outcome.DONE
+    first, second = claims
+    assert first.lease_token != second.lease_token
+    assert (first.attempt, second.attempt) == (1, 2)
+    assert (second.row_id, second.owner_id, second.policy_id) == (row_id, owner, 'pl896-admitted-policy')
+    assert second.payload['first_pending_at'] == T0
+    assert world.raw(survivor_id)['smart_merge']['refreshed_revision'] == 1
+    assert [cid for cid, _ in world.processed] == [survivor_id]
+    assert world.vectors == [survivor_id]
+    assert run_push(consumer, ob.outbox, row_id, wake_token, now=due + 1).outcome is Outcome.STALE

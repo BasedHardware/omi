@@ -631,12 +631,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     // A tap before the open-time probe answered waits for it instead of doing nothing.
     if (!_hasPlayableAudio && _localProbe != null) await _localProbe;
     if (!mounted || widget.conversation == null) return false;
-    if (_localAudioMissing) {
-      // Try Again on a recording that is gone says so again, never a silent no-op.
-      _setFailure(_AudioFailure.unavailable, analyticsReason: 'local_audio_missing');
-      return false;
-    }
-    if (!_hasPlayableAudio) return false;
+    // Partial phone-only coverage can become complete after the ledger recovers.
+    // Let the normal load re-read it when the reader retries.
+    if (!_hasPlayableAudio && !_localAudioMissing) return false;
     // No player on screen means nothing may start playing: a seek from the page loads no audio.
     if (_noPlayerWhileLive(context.read<ConversationsV3Provider?>()?.v3 ?? false)) return false;
 
@@ -828,7 +825,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     // server round trip. Partial coverage, or a local load that fails, plays from the server.
     final local = await _findLocal(conversation).catchError((Object _) => LocalConversationAudio.none);
     if (!mounted || generation != _loadGeneration || widget.conversation?.id != conversation.id) return false;
-    _localAudio = local;
+    // Once this phone showed a recording, losing its last row still warrants a retry surface.
+    if (!_localAudioMissing || local.coverage != LocalAudioCoverage.none) _localAudio = local;
     final coverage = switch (local.coverage) {
       LocalAudioCoverage.full => ConversationAudioReadyLocalCoverage.full,
       LocalAudioCoverage.partial => ConversationAudioReadyLocalCoverage.partial,
@@ -841,7 +839,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       afterLocalFailure = true;
     }
     if (!conversation.hasAudio()) {
-      _setFailure(_AudioFailure.unavailable, analyticsReason: ConversationPlaybackPlan.noAudioFiles);
+      _setFailure(_AudioFailure.unavailable,
+          analyticsReason: _localAudioMissing ? 'local_audio_missing' : ConversationPlaybackPlan.noAudioFiles);
       return false;
     }
 
@@ -1528,8 +1527,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                     ),
                   if (showBackToCurrent && showRetry) const SizedBox(width: 8),
                   if (showRetry)
-                    OmiButton.tertiary(
+                    OmiButton.secondary(
                       key: const Key('detail_audio_retry'),
+                      pill: true,
                       size: OmiButtonSize.compact,
                       label: context.l10n.tryAgain,
                       onPressed: _retryAudio,

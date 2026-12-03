@@ -190,6 +190,11 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/omi/agent/customize": "dev:agent",
   "POST /api/omi/agent/customize": "dev:agent",
 
+  // Scheduled jobs (Control Tower proxy, lib/ops-jobs.ts)
+  "GET /api/omi/ops/jobs": "ops:read",
+  "PATCH /api/omi/ops/jobs": "ops:write",
+  "GET /api/omi/ops/jobs/history": "ops:read",
+
   // Team
   "GET /api/omi/team-members": "team:read",
   "GET /api/omi/team-members/audit": "team:read",

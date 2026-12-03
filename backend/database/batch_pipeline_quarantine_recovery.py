@@ -9,6 +9,7 @@ from google.api_core.exceptions import FailedPrecondition
 
 from database.firestore_read_origin import read_origin
 from database.batch_pipeline_recovery_fence import RecoveryFence
+from database.batch_pipeline_legacy_period import record_period
 from database.batch_pipeline_policy import (
     PROCESS_ENVIRONMENT,
     load_stage_policy,
@@ -316,8 +317,18 @@ class RecoveryStore(RecoveryFence):
         return self.store.run(commit)
 
     def start(
-        self, segment_id, token, now, *, provider="legacy_sync", operator_paid_attempt=False, local_silence=False
+        self,
+        segment_id,
+        token,
+        now,
+        *,
+        provider="legacy_sync",
+        operator_paid_attempt=False,
+        local_silence=False,
+        legacy_usage_period=None,
     ):
+        """``legacy_usage_period`` records a legacy funding decision (SCA-6157) with the intent."""
+
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             result = tx.get('results', segment_id)
@@ -349,6 +360,7 @@ class RecoveryStore(RecoveryFence):
             job['recovery']['started_at'] = now
             if operator_paid_attempt:
                 attempted(job['recovery'], 'soniox', max_attempts=2)
+            record_period(job, legacy_usage_period)
             tx.put('jobs', segment_id, job)
             return True
 
@@ -513,7 +525,17 @@ class RecoveryStore(RecoveryFence):
 
         return self.store.run(commit)
 
-    def start_duration_limited(self, segment_id, token, now, *, audio_uri, audio_seconds, operator_paid_attempt=False):
+    def start_duration_limited(
+        self,
+        segment_id,
+        token,
+        now,
+        *,
+        audio_uri,
+        audio_seconds,
+        operator_paid_attempt=False,
+        legacy_usage_period=None,
+    ):
         """Operator take-over of a duration-limited intent: refusal -> running.
 
         The exact mirror of hold_duration_limit: only the never-started guarded
@@ -560,12 +582,13 @@ class RecoveryStore(RecoveryFence):
             if operator_paid_attempt:
                 attempted(recovery, 'soniox', max_attempts=2)
             job['recovery_state'] = 'running'
+            record_period(job, legacy_usage_period)
             tx.put('jobs', segment_id, job)
             return True
 
         return self.store.run(commit)
 
-    def retry_paid_takeover(self, segment_id, token, now):
+    def retry_paid_takeover(self, segment_id, token, now, *, legacy_usage_period=None):
         """One explicit operator retry, with a new token fencing late writers."""
         next_token = uuid4().hex
 
@@ -594,6 +617,7 @@ class RecoveryStore(RecoveryFence):
             job['recovery'].update(started_at=now)
             attempted(job['recovery'], 'soniox')
             job['recovery_state'] = 'running'
+            record_period(job, legacy_usage_period)
             tx.put('jobs', segment_id, job)
             return next_token
 
