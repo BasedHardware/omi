@@ -9217,8 +9217,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncCardThrottlePaused => 'A szinkronizálás rövid időre szünetel — automatikusan folytatódik';
 
   @override
-  String get syncCardBackendBusy =>
-      'Az Omi szerverei leterheltek — a felvételeid szinkronizálódnak, amint felszabadul a kapacitás';
+  String get syncCardBackendBusy => 'A feltöltések egyelőre szünetelnek';
+
+  @override
+  String get syncCardPausedOnPhone => 'A hanganyagod ezen a telefonon van mentve.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'A jelenlegi firmware verziója nem határozható meg';
@@ -13432,7 +13434,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Hangfájlok';
 
   @override
-  String get syncDetailsServerJobs => 'Szerverfeladatok (kész / összes)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Eredményre váró feltöltött fájlok';
 
   @override
   String get syncDetailsCopy => 'Részletek másolása az ügyfélszolgálatnak';

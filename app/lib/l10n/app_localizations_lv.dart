@@ -9203,8 +9203,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizācija īslaicīgi apturēta — tā atsāksies automātiski';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi serveri ir noslogoti — jūsu ieraksti tiks sinhronizēti, tiklīdz atbrīvosies jauda';
+  String get syncCardBackendBusy => 'Augšupielādes pagaidām ir pauzētas';
+
+  @override
+  String get syncCardPausedOnPhone => 'Jūsu audio ir saglabāts šajā tālrunī.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nevar noteikt pašreizējo programmaparatūras versiju';
@@ -13413,7 +13415,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audio faili';
 
   @override
-  String get syncDetailsServerJobs => 'Servera uzdevumi (pabeigti / kopā)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Augšupielādētie faili, kas gaida rezultātus';
 
   @override
   String get syncDetailsCopy => 'Kopēt informāciju atbalstam';

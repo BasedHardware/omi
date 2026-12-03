@@ -9176,8 +9176,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkronisering er satt kort på pause — den fortsetter automatisk';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omis servere er travle — opptakene dine synkroniseres så snart kapasiteten er tilbake';
+  String get syncCardBackendBusy => 'Opplastinger er satt på pause inntil videre';
+
+  @override
+  String get syncCardPausedOnPhone => 'Lyden din er lagret på denne telefonen.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Kan ikke bestemme gjeldende fastvareversjon';
@@ -13382,7 +13384,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Lydfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobber (ferdig / totalt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Opplastede filer som venter på resultater';
 
   @override
   String get syncDetailsCopy => 'Kopier detaljer til kundestøtte';

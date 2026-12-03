@@ -7,7 +7,6 @@ from oauth import conversation_created as oauth_conversation_created_router
 from zapier import conversation_created as zapier_conversation_created_router
 from subscription import main as subscription_router
 from notifications import hey_omi
-from iq_rating import main as iq_rating_router
 
 # from ahda import client as ahda_realtime_transcription_router
 
@@ -30,7 +29,6 @@ async def root():
     return {
         "message": "OMI Plugins API",
         "available_routes": {
-            "score": "/score/?uid=USER_ID",
             "subscription": "/subscription/?uid=USER_ID",
             "docs": "/docs",
         },
@@ -57,6 +55,3 @@ app.include_router(subscription_router.router)
 
 # Notifications
 app.include_router(hey_omi.router)
-
-# IQ Rating
-app.include_router(iq_rating_router.router)

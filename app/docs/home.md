@@ -56,9 +56,11 @@ reader leaves, or that fails, closes the plans sheet back to Home
 ## Rules
 
 - Days are newest first; rows within a day are newest first by start time.
-- A step that runs past its deadline says "Taking longer than usual", never "failed"
-  (`HomeDeadlines`: 15 minutes for a conversation step, measured from when it finished;
-  30 minutes for a saved recording the server accepted). Server work has no client timeout.
+- A row whose step is still running says that step ("Transcribing…", "Writing summary…",
+  "Uploaded") however long it takes, and never shows a warning (David, 2026-12-02): a slow step
+  gives the reader nothing to do, and a rewrite that starts when late audio lands is not late.
+  The same rows on the day, episode and tasks lists follow this rule too. Server work has no
+  client timeout; a step that fails leaves Home for Activity.
 - Home holds what is capturing, in progress, done or locked. Anything that needs the reader
   is in Activity instead (`ActivityPage`):
   - **Needs attention** lists a failed conversation with Try Again (`NeedsAttentionSection`).
