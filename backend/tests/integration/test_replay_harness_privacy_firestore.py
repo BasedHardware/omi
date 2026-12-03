@@ -113,11 +113,18 @@ def test_stage_catches_stale_deletion_marker(monkeypatch):
     assert result.details['mismatches'] == 2 and result.details['probes'] == 6
 
 
+# DELETION_MARKER_FOUND_CACHE ships 'false' (SCA-3508 L2): only the absent marker is a cache hit.
+# With it on, the found marker the writer publishes is cached too, so the probes hit it as well.
+@pytest.mark.parametrize('found_cache, marker_hits', [('false', 1), ('true', 3)])
 @pytest.mark.parametrize('kind', ['grace_intent', 'wipe_intent', 'restore'])
-def test_deletion_marker_request_scope_rechecks_redis_after_another_request_writes(kind):
+def test_deletion_marker_request_scope_rechecks_redis_after_another_request_writes(kind, found_cache, marker_hits):
+    from testing.replay_harness.runtime_env import RuntimeEnv
     from testing.replay_harness.stages.privacy_cache import PrivacyCacheDriver
 
-    result = asyncio.run(PrivacyCacheDriver().run(single_case(kind, fault='request_memo', family='deletion_marker')))
+    # The replay environment clears os.environ; the switch reaches it only as a runtime env.
+    switch = RuntimeEnv('test', 'local', {'DELETION_MARKER_FOUND_CACHE': found_cache}, 0)
+    driver = PrivacyCacheDriver(runtime_env=switch)
+    result = asyncio.run(driver.run(single_case(kind, fault='request_memo', family='deletion_marker')))
     assert result.status == 'pass', result
     assert result.details['verified_transitions'] == 1
     evidence = result.details['transition_results'][0]['evidence']
@@ -127,7 +134,7 @@ def test_deletion_marker_request_scope_rechecks_redis_after_another_request_writ
     assert evidence['request_redis_probe_reads'] == [1] * 6
     assert evidence['request_deletion_observed']
     if kind != 'restore':
-        assert result.details['cache_events']['deletion_marker_cache:hit'] == 1
+        assert result.details['cache_events']['deletion_marker_cache:hit'] == marker_hits
 
 
 def test_stage_rejects_reintroduced_deletion_marker_request_memo(monkeypatch):
