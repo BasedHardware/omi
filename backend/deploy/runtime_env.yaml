@@ -990,6 +990,12 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            BILLING_RECOVERY_NAMESPACE:
+              value: dev-omi-billing-recovery
+              category: config
+            BILLING_RECOVERY_ACCEPT_LINKS:
+              value: 'false'
+              category: ops_kill
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -4000,7 +4006,16 @@ environments:
             PLAY_ACCOUNT_ID_HMAC_KEY:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
               version: latest
+            BILLING_RECOVERY_KEY:
+              secret: BILLING_RECOVERY_KEY
+              version: latest
           env:
+            BILLING_RECOVERY_NAMESPACE:
+              value: prod-omi-billing-recovery
+              category: config
+            BILLING_RECOVERY_ACCEPT_LINKS:
+              value: 'false'
+              category: ops_kill
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill

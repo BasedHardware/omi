@@ -1,7 +1,9 @@
 """Synthetic coverage for mailbox proof and Stripe entitlement ownership transfer."""
 
+import logging
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -36,6 +38,56 @@ def owner(store):
 def enroll(owner):
     code = records.start_email_proof(KEYS, owner, DIGEST)
     records.finish_email_proof(KEYS, code, UID, DIGEST)
+
+
+def test_partial_recovery_key_configuration_disables_recovery_once(monkeypatch, caplog):
+    monkeypatch.delenv('BILLING_RECOVERY_KEY', raising=False)
+    monkeypatch.setenv('BILLING_RECOVERY_NAMESPACE', 'test-namespace')
+    monkeypatch.setattr(records, '_configuration_warning_emitted', False)
+    caplog.set_level(logging.WARNING, logger=records.__name__)
+
+    assert records.configured_keys() is None
+    assert records.configured_keys() is None
+
+    warnings = [record.getMessage() for record in caplog.records if record.name == records.__name__]
+    assert warnings == ['Billing recovery key configuration is incomplete or invalid; recovery is disabled']
+
+
+def test_purge_account_records_deletes_all_owned_record_kinds(monkeypatch):
+    client = Mock()
+    collection_names = (records.OWNER_COLLECTION, records.CHECKOUT_COLLECTION, records.CHALLENGE_COLLECTION)
+    collections = {name: Mock() for name in collection_names}
+    client.collection.side_effect = lambda name: collections[name]
+    snapshots = []
+    expected_fields = {
+        records.OWNER_COLLECTION: ['uid'],
+        records.CHECKOUT_COLLECTION: ['uid'],
+        records.CHALLENGE_COLLECTION: ['uid', 'source_uid', 'destination_uid'],
+    }
+    for name in collection_names:
+        queries = []
+        for field in expected_fields[name]:
+            query = Mock()
+            query.limit.return_value = query
+            reference = object()
+            query.stream.return_value = [SimpleNamespace(reference=reference)]
+            queries.append((field, query, reference))
+            snapshots.append(reference)
+        collections[name].where.side_effect = [query for _, query, _ in queries]
+        collections[name]._expected_queries = queries
+    batch = Mock()
+    client.batch.return_value = batch
+    monkeypatch.setattr(records, 'get_data_plane_firestore_client', lambda: client)
+
+    assert records.purge_account_records(UID) == len(snapshots)
+    assert [mock_call.args[0] for mock_call in batch.delete.call_args_list] == snapshots
+    assert batch.commit.call_count == len(snapshots)
+    for name in collection_names:
+        queries = collections[name]._expected_queries
+        actual_fields = [
+            mock_call.kwargs['filter'].field_path for mock_call in collections[name].where.call_args_list
+        ]
+        assert actual_fields == [field for field, _, _ in queries]
 
 
 def test_mailbox_code_is_bound_to_original_login_and_can_only_be_used_once(owner):

@@ -572,6 +572,28 @@ def test_request_memo_crosses_fastapi_threadpool_and_resets(env, monkeypatch, en
     assert len(env[0].reads) == expected
 
 
+def test_request_dedupe_projects_stripe_renewal_state(env, monkeypatch):
+    enable(monkeypatch, 'request_read_dedupe')
+    subscription = env[0].docs['users/u']['subscription']
+    subscription.update({'stripe_subscription_id': 'sub_test', 'cancel_at_period_end': False})
+    env[0].docs['users/u']['stripe_renewal_state'] = {
+        'subscription_id': 'sub_test',
+        'cancel_at_period_end': True,
+        'revision': 'confirmed',
+    }
+
+    async def request():
+        scope = cache.request_read_scope()
+        await anext(scope)
+        try:
+            assert users.get_user_subscription('u').cancel_at_period_end is True
+        finally:
+            await scope.aclose()
+
+    asyncio.run(request())
+    assert len(env[0].reads) == 1
+
+
 def test_request_writer_invalidates_shared_snapshot_and_return_value(env, monkeypatch):
     enable(monkeypatch, 'request_read_dedupe')
 

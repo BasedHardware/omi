@@ -941,6 +941,8 @@ environment_shared:
             secret: SCREEN_FRAME_SIGNING_SECRET
             version: latest
         env:
+          BILLING_RECOVERY_NAMESPACE: {value: '{env}-omi-billing-recovery', category: config}
+          BILLING_RECOVERY_ACCEPT_LINKS: {value: 'false', category: ops_kill}
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}

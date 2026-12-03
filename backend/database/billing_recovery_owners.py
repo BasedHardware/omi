@@ -2,10 +2,12 @@
 
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import time
 from dataclasses import dataclass
+from threading import Lock
 
 from google.api_core.exceptions import AlreadyExists
 from google.cloud import firestore
@@ -24,6 +26,9 @@ CHECKOUT_COLLECTION = 'billing_recovery_checkouts'
 CHALLENGE_COLLECTION = 'billing_recovery_challenges'
 PROOF_TTL_SECONDS = 90 * 86400
 CHALLENGE_TTL_SECONDS = 10 * 60
+logger = logging.getLogger(__name__)
+_configuration_warning_lock = Lock()
+_configuration_warning_emitted = False
 
 
 class RecoveryRefused(Exception):
@@ -43,14 +48,54 @@ class RecoveryKeys:
         return self.digest('email', email.strip().lower())
 
 
+def _warn_misconfigured_keys() -> None:
+    global _configuration_warning_emitted
+    with _configuration_warning_lock:
+        if _configuration_warning_emitted:
+            return
+        _configuration_warning_emitted = True
+    logger.warning('Billing recovery key configuration is incomplete or invalid; recovery is disabled')
+
+
 def configured_keys() -> RecoveryKeys | None:
     secret = os.getenv('BILLING_RECOVERY_KEY')
     namespace = os.getenv('BILLING_RECOVERY_NAMESPACE')
     if not secret and not namespace:
         return None
-    if not secret or len(secret.encode()) < 32 or not namespace:
-        raise RuntimeError('Billing recovery key and namespace must be configured together')
-    return RecoveryKeys(namespace, secret.encode())
+    if not secret or not namespace or len(secret.encode()) < 32 or not namespace.strip():
+        _warn_misconfigured_keys()
+        return None
+    return RecoveryKeys(namespace.strip(), secret.encode())
+
+
+def purge_account_records(uid: str) -> int:
+    """Delete recovery records that refer to this account; propagate failures so wipes can retry."""
+    client = get_data_plane_firestore_client()
+    deleted = 0
+    collections = (
+        (OWNER_COLLECTION, ('uid',)),
+        (CHECKOUT_COLLECTION, ('uid',)),
+        (CHALLENGE_COLLECTION, ('uid', 'source_uid', 'destination_uid')),
+    )
+    for collection_name, owner_fields in collections:
+        for field in owner_fields:
+            while True:
+                snapshots = list(
+                    client.collection(collection_name)
+                    .where(filter=FieldFilter(field, '==', uid))
+                    .limit(450)
+                    .stream()
+                )
+                if not snapshots:
+                    break
+                batch = client.batch()
+                for snapshot in snapshots:
+                    batch.delete(snapshot.reference)
+                batch.commit()
+                deleted += len(snapshots)
+                if len(snapshots) < 450:
+                    break
+    return deleted
 
 
 def accepting_links() -> bool:
@@ -209,7 +254,13 @@ def require_purchase_owner(client, transaction, uid: str, subscription: dict, pl
 def offer_play_restore(keys: RecoveryKeys, destination_uid: str, purchase_key: str, owner_uid: str) -> None:
     client = get_data_plane_firestore_client()
     ref = client.collection(CHALLENGE_COLLECTION).document(keys.digest('play_restore', destination_uid))
-    ref.set({'purchase_key': purchase_key, 'uid': owner_uid, 'expires_at': int(time.time()) + CHALLENGE_TTL_SECONDS})
+    ref.set({
+        'purchase_key': purchase_key,
+        'uid': owner_uid,
+        'source_uid': owner_uid,
+        'destination_uid': destination_uid,
+        'expires_at': int(time.time()) + CHALLENGE_TTL_SECONDS,
+    })
 
 
 def play_restore_offer(keys: RecoveryKeys, destination_uid: str) -> dict | None:
@@ -313,7 +364,15 @@ def transfer(
                 },
             )
         else:
-            transaction.create(claim_ref, {'consumed': True, 'expires_at': now + CHALLENGE_TTL_SECONDS})
+            transaction.create(
+                claim_ref,
+                {
+                    'consumed': True,
+                    'source_uid': source_uid,
+                    'destination_uid': destination_uid,
+                    'expires_at': now + CHALLENGE_TTL_SECONDS,
+                },
+            )
             transaction.set(
                 owner_ref,
                 {

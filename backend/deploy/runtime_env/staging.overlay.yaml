@@ -144,6 +144,7 @@ cloud_run:
     ENCRYPTION_SECRET: staging-encryption-secret
     ADMIN_KEY: staging-admin-key
     METRICS_SECRET: staging-metrics-secret
+    BILLING_RECOVERY_KEY: staging-billing-recovery-key
     LIFECYCLE_EMAIL_SIGNING_SECRET: staging-lifecycle-email-signing-secret
     MEMORY_V3_CURSOR_SECRET: staging-memory-v3-cursor-secret
     SCREEN_FRAME_SIGNING_SECRET: staging-screen-frame-signing-secret
@@ -208,6 +209,7 @@ overlay:
           HOSTED_LID_API_URL: {category: service_discovery, value: 'http://127.0.0.1:9'}
           HOSTED_DIARIZATION_API_URL: {category: service_discovery, value: 'http://127.0.0.1:9'}
           HOSTED_SPEAKER_EMBEDDING_API_URL: {category: service_discovery, value: 'http://127.0.0.1:9'}
+          BILLING_RECOVERY_NAMESPACE: {category: config, value: staging-omi-billing-recovery}
           # Google Play Billing push and reconcile are prod-only: empty keeps staging's routes closed (403).
           PLAY_RTDN_OIDC_AUDIENCE: {category: service_discovery, value: ''}
           PLAY_RTDN_PUSH_SA: {category: service_discovery, value: ''}

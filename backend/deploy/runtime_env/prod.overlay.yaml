@@ -651,6 +651,11 @@ overlay:
           PLAY_ACCOUNT_ID_HMAC_KEY:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
+          # Durable 32+ character HMAC key for billing recovery ownership records. Create it and grant
+          # backend-runtime@ secretAccessor before first deploy; preserve it across deploys.
+          BILLING_RECOVERY_KEY:
+            secret: BILLING_RECOVERY_KEY
+            version: latest
         env:
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
