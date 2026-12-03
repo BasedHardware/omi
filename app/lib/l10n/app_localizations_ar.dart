@@ -9124,26 +9124,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncCardBackendBusy => 'الرفع متوقف مؤقتًا';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count تسجيلات محفوظة بأمان على هذا الهاتف. يعيد Omi المحاولة ما دام التطبيق مفتوحًا.',
-      one: '$count تسجيل محفوظ بأمان على هذا الهاتف. يعيد Omi المحاولة ما دام التطبيق مفتوحًا.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count تسجيلات محفوظة بأمان على هذا الهاتف. اضغط على مزامنة عند انتهاء التوقف.',
-      one: '$count تسجيل محفوظ بأمان على هذا الهاتف. اضغط على مزامنة عند انتهاء التوقف.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'تسجيلاتك الصوتية محفوظة على هذا الهاتف.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'تعذر تحديد إصدار البرنامج الثابت الحالي';

@@ -9230,26 +9230,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncCardBackendBusy => 'అప్‌లోడ్‌లు ప్రస్తుతానికి నిలిచిపోయాయి';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count రికార్డింగ్‌లు ఈ ఫోన్‌లో సురక్షితంగా ఉన్నాయి. యాప్ తెరిచి ఉన్నంత వరకు Omi మళ్లీ ప్రయత్నిస్తుంది.',
-      one: '$count రికార్డింగ్ ఈ ఫోన్‌లో సురక్షితంగా ఉంది. యాప్ తెరిచి ఉన్నంత వరకు Omi మళ్లీ ప్రయత్నిస్తుంది.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count రికార్డింగ్‌లు ఈ ఫోన్‌లో సురక్షితంగా ఉన్నాయి. విరామం ముగిసిన తర్వాత సమకాలీకరణను నొక్కండి.',
-      one: '$count రికార్డింగ్ ఈ ఫోన్‌లో సురక్షితంగా ఉంది. విరామం ముగిసిన తర్వాత సమకాలీకరణను నొక్కండి.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'మీ ఆడియో ఈ ఫోన్‌లో సేవ్ అయి ఉంది.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'ప్రస్తుత ఫర్మ్‌వేర్ సంస్కరణను నిర్ధారించలేకపోయాము';

@@ -9211,26 +9211,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get syncCardBackendBusy => 'ಅಪ್‌ಲೋಡ್‌ಗಳು ಸದ್ಯಕ್ಕೆ ವಿರಾಮದಲ್ಲಿವೆ';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಈ ಫೋನ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿವೆ. ಆ್ಯಪ್ ತೆರೆದಿರುವಾಗ Omi ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುತ್ತದೆ.',
-      one: '$count ರೆಕಾರ್ಡಿಂಗ್ ಈ ಫೋನ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿದೆ. ಆ್ಯಪ್ ತೆರೆದಿರುವಾಗ Omi ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುತ್ತದೆ.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಈ ಫೋನ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿವೆ. ವಿರಾಮ ಮುಗಿದಾಗ ಸಿಂಕ್ ಮಾಡಿ ಟ್ಯಾಪ್ ಮಾಡಿ.',
-      one: '$count ರೆಕಾರ್ಡಿಂಗ್ ಈ ಫೋನ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿದೆ. ವಿರಾಮ ಮುಗಿದಾಗ ಸಿಂಕ್ ಮಾಡಿ ಟ್ಯಾಪ್ ಮಾಡಿ.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'ನಿಮ್ಮ ಆಡಿಯೋ ಈ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'ಪ್ರಸ್ತುತ ಫರ್ಮ್‌ವೇರ್ ಆವೃತ್ತಿಯನ್ನು ನಿರ್ಧರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ';

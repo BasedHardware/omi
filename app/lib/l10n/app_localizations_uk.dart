@@ -9201,27 +9201,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get syncCardBackendBusy => 'Завантаження поки призупинено';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Записи в безпеці на цьому телефоні. Кількість: $count. Omi повторює спроби, поки застосунок відкритий.',
-      one: '$count запис у безпеці на цьому телефоні. Omi повторює спроби, поки застосунок відкритий.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          'Записи в безпеці на цьому телефоні. Кількість: $count. Коли пауза закінчиться, натисніть «Синхронізувати».',
-      one: '$count запис у безпеці на цьому телефоні. Коли пауза закінчиться, натисніть «Синхронізувати».',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Ваші записи збережено на цьому телефоні.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не вдається визначити поточну версію мікропрограми';

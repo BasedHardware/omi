@@ -9187,26 +9187,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncCardBackendBusy => 'আপলোড আপাতত বিরত';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$countটি রেকর্ডিং এই ফোনে নিরাপদে আছে। অ্যাপ খোলা থাকলে Omi আবার চেষ্টা করে।',
-      one: '$countটি রেকর্ডিং এই ফোনে নিরাপদে আছে। অ্যাপ খোলা থাকলে Omi আবার চেষ্টা করে।',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$countটি রেকর্ডিং এই ফোনে নিরাপদে আছে। বিরতি শেষ হলে সিঙ্ক করুন-এ ট্যাপ করুন।',
-      one: '$countটি রেকর্ডিং এই ফোনে নিরাপদে আছে। বিরতি শেষ হলে সিঙ্ক করুন-এ ট্যাপ করুন।',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'আপনার অডিও এই ফোনে সংরক্ষিত আছে।';
 
   @override
   String get unableToDetermineFirmwareVersion => 'বর্তমান ফার্মওয়্যার সংস্করণ নির্ধারণ করা যায়নি';

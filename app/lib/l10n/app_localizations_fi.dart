@@ -9182,26 +9182,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncCardBackendBusy => 'Lataukset on toistaiseksi pysäytetty';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count tallennetta on turvassa tällä puhelimella. Omi yrittää uudelleen, kun sovellus on auki.',
-      one: '$count tallenne on turvassa tällä puhelimella. Omi yrittää uudelleen, kun sovellus on auki.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count tallennetta on turvassa tällä puhelimella. Napauta Synkronoi, kun tauko päättyy.',
-      one: '$count tallenne on turvassa tällä puhelimella. Napauta Synkronoi, kun tauko päättyy.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Äänesi on tallennettu tähän puhelimeen.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nykyistä laiteohjelmistoversiota ei voida määrittää';

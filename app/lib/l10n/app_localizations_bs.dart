@@ -9201,27 +9201,7 @@ class AppLocalizationsBs extends AppLocalizations {
   String get syncCardBackendBusy => 'Otpremanje je zasad pauzirano';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          'Snimci su sigurni na ovom telefonu. Broj snimaka: $count. Omi ponovo pokušava dok je aplikacija otvorena.',
-      one: '$count snimak je siguran na ovom telefonu. Omi ponovo pokušava dok je aplikacija otvorena.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Snimci su sigurni na ovom telefonu. Broj snimaka: $count. Dodirnite Sinhronizuj kada pauza završi.',
-      one: '$count snimak je siguran na ovom telefonu. Dodirnite Sinhronizuj kada pauza završi.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Vaš zvuk je sačuvan na ovom telefonu.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nije moguće odrediti trenutnu verziju firmvera';

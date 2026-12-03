@@ -9200,26 +9200,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncCardBackendBusy => 'Muat naik dijeda buat masa ini';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count rakaman selamat pada telefon ini. Omi mencuba lagi selagi apl dibuka.',
-      one: '$count rakaman selamat pada telefon ini. Omi mencuba lagi selagi apl dibuka.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count rakaman selamat pada telefon ini. Ketik Segerak apabila jeda tamat.',
-      one: '$count rakaman selamat pada telefon ini. Ketik Segerak apabila jeda tamat.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Audio anda disimpan pada telefon ini.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Tidak dapat menentukan versi perisian tegar semasa';

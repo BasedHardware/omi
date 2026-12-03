@@ -9049,26 +9049,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncCardBackendBusy => 'アップロードは一時停止中です';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の録音はこのスマートフォンに保存されています。アプリを開いている間、Omiが再試行します。',
-      one: '録音$count件はこのスマートフォンに保存されています。アプリを開いている間、Omiが再試行します。',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の録音はこのスマートフォンに保存されています。一時停止が終わったら「同期」をタップしてください。',
-      one: '録音$count件はこのスマートフォンに保存されています。一時停止が終わったら「同期」をタップしてください。',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => '音声はこのスマートフォンに保存されています。';
 
   @override
   String get unableToDetermineFirmwareVersion => '現在のファームウェアバージョンを特定できません';

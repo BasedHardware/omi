@@ -316,7 +316,8 @@ void main() {
   const pages = {'multi-file card': AutoSyncPage(), 'classic card': SyncPage()};
 
   for (final entry in pages.entries) {
-    testWidgets('${entry.key}: a paced 503 reads as a pause with the phone copy named, then retries', (tester) async {
+    testWidgets('${entry.key}: a paced 503 reads as a pause with the phone copy named, and Sync returns after it',
+        (tester) async {
       final wal = _phoneWal('audio_paced_1790730000.bin');
       final (local, file) = await uploadThroughServer(tester, wal);
 
@@ -333,7 +334,7 @@ void main() {
         for (final scale in [1.0, _largestText]) {
           await pumpCard(tester, entry.value, sync, brightness: brightness, textScale: scale);
           expectReadable(tester, l.syncCardBackendBusy);
-          expectReadable(tester, l.syncCardPausedRetries(1));
+          expectReadable(tester, l.syncCardPausedOnPhone);
           expect(find.textContaining('busy'), findsNothing);
           expect(tester.takeException(), isNull);
         }
@@ -357,38 +358,58 @@ void main() {
     });
   }
 
-  testWidgets('Auto Sync off or held audio point at Sync; a spent retry budget gets no retry promise', (tester) async {
-    // A manual upload from On This Phone can arm the same cooldown and leave the recording held.
-    final cases = <String, (Wal, Future<void> Function(), String?)>{
-      'auto sync off': (
-        _phoneWal('audio_off_1790730000.bin'),
-        () async => SharedPreferencesUtil().autoSyncOfflineRecordings = false,
-        l.syncCardPausedTapSync(1),
-      ),
-      'held for the user': (
-        _phoneWal('audio_held_1790730000.bin', holdForUser: true),
-        () async {},
-        l.syncCardPausedTapSync(1),
-      ),
-      'retries spent': (_phoneWal('audio_spent_1790730000.bin'), () async {}, null),
+  testWidgets('the phone line needs every waiting recording on this phone, grouped or not, and never held audio',
+      (tester) async {
+    final pendant = Wal(
+      timerStart: 1790729000,
+      codec: BleAudioCodec.opus,
+      seconds: 60,
+      status: WalStatus.miss,
+      storage: WalStorage.sdcard,
+      device: 'omi',
+    );
+    // Each case arms the cooldown with a real 503 on its first recording, then shows the cards.
+    Wal phone(String name, {int start = 1790730000, bool held = false}) => Wal(
+          timerStart: start,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'omi',
+          filePath: '${name}_$start.bin',
+          holdForUser: held,
+        );
+    final first = phone('audio_frag'), second = phone('audio_frag', start: 1790730060);
+    final held = phone('audio_held', held: true), mixed = phone('audio_mixed');
+    // label: (recording the 503 refuses, what the cards list afterwards, whether the line shows)
+    final cases = <String, (Wal, List<Wal>, bool)>{
+      // The multi-file card groups these two into one recording row.
+      'two fragments of one recording': (first, [second, first], true),
+      'held for a manual upload': (held, [held], false),
+      'one phone copy, one still on the pendant': (mixed, [mixed, pendant], false),
+      // The refused phone copy was deleted; only pendant audio is left waiting.
+      'pendant only': (phone('audio_gone'), [pendant], false),
     };
-    for (final MapEntry(key: label, value: (wal, setup, hint)) in cases.entries) {
+    for (final MapEntry(key: label, value: (armed, wals, shows)) in cases.entries) {
       _limiter.clear();
-      await setup();
-      await uploadThroughServer(tester, wal);
+      final (_, file) = await uploadThroughServer(tester, armed);
       expect(_limiter.reason, RateLimitReason.backendBusy, reason: label);
-      // A manual upload re-arms the budget, so spend it afterwards, as later automatic failures do.
-      if (label == 'retries spent') wal.retryCount = walMaxAutoRetries;
-      final sync = _Sync([wal]);
+      expect(file.existsSync(), isTrue, reason: label);
+      if (identical(armed, first)) {
+        await tester.runAsync(
+            () async => File((await Wal.getFilePath(second.filePath))!).writeAsBytes(List<int>.filled(1024, 7)));
+      }
+      final sync = _Sync(wals);
       addTearDown(sync.dispose);
       for (final page in pages.values) {
         await pumpCard(tester, page, sync, brightness: Brightness.light);
         expectReadable(tester, l.syncCardBackendBusy);
-        if (hint != null) expectReadable(tester, hint);
-        expect(find.text(l.syncCardPausedRetries(1)), findsNothing, reason: label);
-        if (hint == null) expect(find.textContaining('safe on this phone'), findsNothing, reason: label);
+        if (shows) {
+          expectReadable(tester, l.syncCardPausedOnPhone);
+        } else {
+          expect(find.text(l.syncCardPausedOnPhone), findsNothing, reason: '$label on ${page.runtimeType}');
+        }
       }
-      SharedPreferencesUtil().autoSyncOfflineRecordings = true;
     }
   });
 
@@ -413,8 +434,7 @@ void main() {
       for (final page in pages.values) {
         await pumpCard(tester, page, sync, brightness: Brightness.light, textScale: _largestText);
         expectReadable(tester, l.syncCardBackendBusy);
-        expect(find.textContaining('safe on this phone'), findsNothing);
-        expect(find.textContaining('Omi retries'), findsNothing);
+        expect(find.text(l.syncCardPausedOnPhone), findsNothing);
       }
     }
   });
@@ -445,7 +465,7 @@ void main() {
       for (final page in pages.values) {
         await pumpCard(tester, page, sync, brightness: Brightness.light, textScale: _largestText, locale: locale);
         expectReadable(tester, loc.syncCardBackendBusy);
-        expectReadable(tester, loc.syncCardPausedRetries(1));
+        expectReadable(tester, loc.syncCardPausedOnPhone);
         expect(tester.takeException(), isNull);
       }
     }

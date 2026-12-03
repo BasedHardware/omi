@@ -8,13 +8,22 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Wal _wal({WalStorage storage = WalStorage.disk}) => Wal(
-      timerStart: 1790730000,
+Wal _wal({
+  WalStorage storage = WalStorage.disk,
+  String? filePath = 'audio_1790730000.bin',
+  int timerStart = 1790730000,
+  WalStatus status = WalStatus.miss,
+  bool holdForUser = false,
+}) =>
+    Wal(
+      timerStart: timerStart,
       codec: BleAudioCodec.opus,
       seconds: 60,
-      status: WalStatus.miss,
+      status: status,
       storage: storage,
       device: 'omi',
+      filePath: filePath,
+      holdForUser: holdForUser,
     );
 
 void main() {
@@ -57,29 +66,39 @@ void main() {
       expect(l.syncCardBackendBusy.toLowerCase(), isNot(contains('phone')));
       for (final locale in AppLocalizations.supportedLocales) {
         final loc = lookupAppLocalizations(locale);
-        for (final copy in [loc.syncCardBackendBusy, loc.syncCardPausedRetries(2), loc.syncCardPausedTapSync(2)]) {
+        for (final copy in [loc.syncCardBackendBusy, loc.syncCardPausedOnPhone]) {
           expect(copy, isNot(matches(RegExp('[–—]'))), reason: '$locale: $copy');
+          expect(copy, isNot(matches(RegExp(r'\d'))), reason: '$locale: count-free, no plural forms');
         }
-        expect(loc.syncCardPausedRetries(7), contains('7'), reason: '$locale names the count');
       }
     });
   });
 
   group('syncCooldownHint', () {
-    test('only server pacing gets a line, and only with a pending copy on this phone', () {
+    String? hint(List<Wal> pending, [RateLimitReason reason = RateLimitReason.backendBusy]) =>
+        syncCooldownHint(reason, l, pending: pending);
+
+    test('only server pacing gets a line', () {
       for (final reason in [null, ...RateLimitReason.values]) {
         if (reason == RateLimitReason.backendBusy) continue;
         expect(syncCooldownHint(reason, l, pending: [_wal()]), isNull, reason: '$reason');
       }
-      expect(syncCooldownHint(RateLimitReason.backendBusy, l, pending: const []), isNull);
-      expect(syncCooldownHint(RateLimitReason.backendBusy, l, pending: [_wal(storage: WalStorage.sdcard)]), isNull,
-          reason: 'audio still on the pendant is not on this phone');
-      expect(syncCooldownHint(RateLimitReason.backendBusy, l, pending: [_wal(), _wal()]), l.syncCardPausedRetries(2));
     });
 
-    test('Auto Sync off points at Sync instead of promising a retry', () {
-      SharedPreferencesUtil().autoSyncOfflineRecordings = false;
-      expect(syncCooldownHint(RateLimitReason.backendBusy, l, pending: [_wal()]), l.syncCardPausedTapSync(1));
+    test('names the phone only when every waiting recording has a file there, with no count', () {
+      // Two fragments of one grouped recording read the same as one: the line has no count.
+      final fragments = [_wal(timerStart: 1790730060, filePath: 'b.bin'), _wal(filePath: 'a.bin')];
+      expect(hint(fragments), l.syncCardPausedOnPhone);
+      expect(hint([_wal()]), l.syncCardPausedOnPhone);
+
+      expect(hint(const []), isNull);
+      expect(hint([_wal(storage: WalStorage.sdcard)]), isNull, reason: 'pendant-only audio');
+      expect(hint([_wal(), _wal(storage: WalStorage.sdcard)]), isNull, reason: 'part still on the pendant');
+      expect(hint([_wal(holdForUser: true)]), isNull, reason: 'held for a manual upload');
+      expect(hint([_wal(), _wal(holdForUser: true)]), isNull, reason: 'one held recording');
+      expect(hint([_wal(filePath: null)]), isNull, reason: 'index row without a file path');
+      expect(hint([_wal(filePath: '')]), isNull, reason: 'index row with an empty path');
+      expect(hint([_wal(), _wal(status: WalStatus.uploaded)]), isNull, reason: 'part already with the server');
     });
   });
 }

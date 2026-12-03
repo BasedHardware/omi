@@ -9183,26 +9183,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncCardBackendBusy => 'Unggahan dijeda untuk sementara';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count rekaman aman di ponsel ini. Omi mencoba lagi selama aplikasi terbuka.',
-      one: '$count rekaman aman di ponsel ini. Omi mencoba lagi selama aplikasi terbuka.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count rekaman aman di ponsel ini. Ketuk Sinkronkan setelah jeda selesai.',
-      one: '$count rekaman aman di ponsel ini. Ketuk Sinkronkan setelah jeda selesai.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Audio Anda tersimpan di ponsel ini.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Tidak dapat menentukan versi firmware saat ini';

@@ -9231,26 +9231,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncCardBackendBusy => 'Pujades en pausa de moment';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count enregistraments són segurs en aquest telèfon. Omi ho torna a provar mentre l\'app és oberta.',
-      one: '$count enregistrament és segur en aquest telèfon. Omi ho torna a provar mentre l\'app és oberta.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count enregistraments són segurs en aquest telèfon. Toca Sincronitzar quan acabi la pausa.',
-      one: '$count enregistrament és segur en aquest telèfon. Toca Sincronitzar quan acabi la pausa.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'El teu àudio està desat en aquest telèfon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'No s\'ha pogut determinar la versió actual del firmware';

@@ -9226,26 +9226,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncCardBackendBusy => 'Încărcările sunt în pauză deocamdată';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count înregistrări sunt în siguranță pe acest telefon. Omi reîncearcă cât timp aplicația este deschisă.',
-      one: '$count înregistrare este în siguranță pe acest telefon. Omi reîncearcă cât timp aplicația este deschisă.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count înregistrări sunt în siguranță pe acest telefon. Atinge Sincronizează când se termină pauza.',
-      one: '$count înregistrare este în siguranță pe acest telefon. Atinge Sincronizează când se termină pauza.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Audio-ul tău este salvat pe acest telefon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nu se poate determina versiunea curentă a firmware-ului';

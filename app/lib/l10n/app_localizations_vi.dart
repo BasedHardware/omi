@@ -9182,26 +9182,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncCardBackendBusy => 'Tải lên đang tạm dừng';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count bản ghi âm vẫn an toàn trên điện thoại này. Omi sẽ thử lại khi ứng dụng đang mở.',
-      one: '$count bản ghi âm vẫn an toàn trên điện thoại này. Omi sẽ thử lại khi ứng dụng đang mở.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count bản ghi âm vẫn an toàn trên điện thoại này. Nhấn Đồng bộ khi hết tạm dừng.',
-      one: '$count bản ghi âm vẫn an toàn trên điện thoại này. Nhấn Đồng bộ khi hết tạm dừng.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Âm thanh của bạn được lưu trên điện thoại này.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Không thể xác định phiên bản firmware hiện tại';

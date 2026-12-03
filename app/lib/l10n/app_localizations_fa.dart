@@ -9182,26 +9182,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncCardBackendBusy => 'بارگذاری فعلاً متوقف است';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count ضبط در این گوشی محفوظ است. تا وقتی برنامه باز است، Omi دوباره تلاش می‌کند.',
-      one: '$count ضبط در این گوشی محفوظ است. تا وقتی برنامه باز است، Omi دوباره تلاش می‌کند.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count ضبط در این گوشی محفوظ است. وقتی توقف تمام شد، روی همگام‌سازی بزنید.',
-      one: '$count ضبط در این گوشی محفوظ است. وقتی توقف تمام شد، روی همگام‌سازی بزنید.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'صدای شما در این گوشی ذخیره شده است.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'تعیین نسخه فعلی سفت‌افزار امکان‌پذیر نیست';

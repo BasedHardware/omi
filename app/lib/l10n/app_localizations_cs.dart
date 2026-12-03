@@ -9182,28 +9182,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncCardBackendBusy => 'Nahrávání je zatím pozastaveno';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          'Nahrávky jsou bezpečně v tomto telefonu. Počet nahrávek: $count. Omi to zkouší znovu, dokud je aplikace otevřená.',
-      one: '$count nahrávka je bezpečně v tomto telefonu. Omi to zkouší znovu, dokud je aplikace otevřená.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          'Nahrávky jsou bezpečně v tomto telefonu. Počet nahrávek: $count. Po skončení pauzy klepněte na Synchronizovat.',
-      one: '$count nahrávka je bezpečně v tomto telefonu. Po skončení pauzy klepněte na Synchronizovat.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Váš zvuk je uložený v tomto telefonu.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nelze určit aktuální verzi firmwaru';

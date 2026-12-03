@@ -9163,26 +9163,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get syncCardBackendBusy => 'अपलोड अभी रुके हैं';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count रिकॉर्डिंग इस फ़ोन पर सुरक्षित हैं। ऐप खुला रहने पर Omi फिर कोशिश करता है।',
-      one: '$count रिकॉर्डिंग इस फ़ोन पर सुरक्षित है। ऐप खुला रहने पर Omi फिर कोशिश करता है।',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count रिकॉर्डिंग इस फ़ोन पर सुरक्षित हैं। रुकावट खत्म होने पर सिंक पर टैप करें।',
-      one: '$count रिकॉर्डिंग इस फ़ोन पर सुरक्षित है। रुकावट खत्म होने पर सिंक पर टैप करें।',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'आपका ऑडियो इस फ़ोन पर सेव है।';
 
   @override
   String get unableToDetermineFirmwareVersion => 'वर्तमान फ़र्मवेयर संस्करण निर्धारित नहीं किया जा सका';

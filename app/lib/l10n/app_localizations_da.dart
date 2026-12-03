@@ -9170,26 +9170,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncCardBackendBusy => 'Uploads er sat på pause indtil videre';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count optagelser er i sikkerhed på denne telefon. Omi prøver igen, mens appen er åben.',
-      one: '$count optagelse er i sikkerhed på denne telefon. Omi prøver igen, mens appen er åben.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count optagelser er i sikkerhed på denne telefon. Tryk på Synkroniser, når pausen er slut.',
-      one: '$count optagelse er i sikkerhed på denne telefon. Tryk på Synkroniser, når pausen er slut.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Din lyd er gemt på denne telefon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Kan ikke fastslå den aktuelle firmware-version';

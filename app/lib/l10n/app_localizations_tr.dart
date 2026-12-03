@@ -9192,26 +9192,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncCardBackendBusy => 'Yüklemeler şimdilik duraklatıldı';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count kayıt bu telefonda güvende. Omi, uygulama açıkken yeniden dener.',
-      one: '$count kayıt bu telefonda güvende. Omi, uygulama açıkken yeniden dener.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count kayıt bu telefonda güvende. Duraklama bitince Senkronize Et\'e dokunun.',
-      one: '$count kayıt bu telefonda güvende. Duraklama bitince Senkronize Et\'e dokunun.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Sesin bu telefonda kayıtlı.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Mevcut donanım yazılımı sürümü belirlenemiyor';

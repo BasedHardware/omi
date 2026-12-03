@@ -9215,28 +9215,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get syncCardBackendBusy => 'Загрузка пока приостановлена';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          'Записи в безопасности на этом телефоне. Количество: $count. Omi повторяет попытки, пока приложение открыто.',
-      one: '$count запись в безопасности на этом телефоне. Omi повторяет попытки, пока приложение открыто.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          'Записи в безопасности на этом телефоне. Количество: $count. Когда пауза закончится, нажмите «Синхронизация».',
-      one: '$count запись в безопасности на этом телефоне. Когда пауза закончится, нажмите «Синхронизация».',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Ваши записи сохранены на этом телефоне.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не удаётся определить текущую версию прошивки';

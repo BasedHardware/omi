@@ -9131,26 +9131,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get syncCardBackendBusy => 'การอัปโหลดหยุดชั่วคราว';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'การบันทึก $count รายการปลอดภัยบนโทรศัพท์เครื่องนี้ Omi จะลองใหม่ขณะที่แอปเปิดอยู่',
-      one: 'การบันทึก $count รายการปลอดภัยบนโทรศัพท์เครื่องนี้ Omi จะลองใหม่ขณะที่แอปเปิดอยู่',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'การบันทึก $count รายการปลอดภัยบนโทรศัพท์เครื่องนี้ แตะ ซิงค์ เมื่อการหยุดชั่วคราวสิ้นสุด',
-      one: 'การบันทึก $count รายการปลอดภัยบนโทรศัพท์เครื่องนี้ แตะ ซิงค์ เมื่อการหยุดชั่วคราวสิ้นสุด',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'เสียงของคุณบันทึกอยู่ในโทรศัพท์เครื่องนี้';
 
   @override
   String get unableToDetermineFirmwareVersion => 'ไม่สามารถระบุเวอร์ชันเฟิร์มแวร์ปัจจุบันได้';

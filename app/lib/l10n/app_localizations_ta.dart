@@ -9253,28 +9253,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get syncCardBackendBusy => 'பதிவேற்றங்கள் தற்போது இடைநிறுத்தப்பட்டுள்ளன';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          '$count பதிவுசெய்தல்கள் இந்த ஃபோனில் பாதுகாப்பாக உள்ளன. ஆப் திறந்திருக்கும்போது Omi மீண்டும் முயற்சிக்கும்.',
-      one: '$count பதிவுசெய்தல் இந்த ஃபோனில் பாதுகாப்பாக உள்ளது. ஆப் திறந்திருக்கும்போது Omi மீண்டும் முயற்சிக்கும்.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          '$count பதிவுசெய்தல்கள் இந்த ஃபோனில் பாதுகாப்பாக உள்ளன. இடைநிறுத்தம் முடிந்ததும் ஒத்திசை என்பதைத் தட்டவும்.',
-      one: '$count பதிவுசெய்தல் இந்த ஃபோனில் பாதுகாப்பாக உள்ளது. இடைநிறுத்தம் முடிந்ததும் ஒத்திசை என்பதைத் தட்டவும்.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'உங்கள் ஆடியோ இந்த ஃபோனில் சேமிக்கப்பட்டுள்ளது.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'தற்போதைய ஃபார்ம்வேர் பதிப்பை தீர்மானிக்க முடியவில்லை';

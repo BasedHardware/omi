@@ -9185,26 +9185,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncCardBackendBusy => 'Uppladdningar pausade tills vidare';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count inspelningar är tryggt sparade på den här telefonen. Omi försöker igen medan appen är öppen.',
-      one: '$count inspelning är tryggt sparad på den här telefonen. Omi försöker igen medan appen är öppen.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count inspelningar är tryggt sparade på den här telefonen. Tryck på Synkronisera när pausen är slut.',
-      one: '$count inspelning är tryggt sparad på den här telefonen. Tryck på Synkronisera när pausen är slut.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Ditt ljud är sparat på den här telefonen.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Det gick inte att fastställa aktuell firmwareversion';

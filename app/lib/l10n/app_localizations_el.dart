@@ -9247,27 +9247,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncCardBackendBusy => 'Οι μεταφορτώσεις είναι σε παύση προς το παρόν';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          '$count ηχογραφήσεις είναι ασφαλείς σε αυτό το τηλέφωνο. Το Omi ξαναδοκιμάζει όσο η εφαρμογή είναι ανοιχτή.',
-      one: '$count ηχογράφηση είναι ασφαλής σε αυτό το τηλέφωνο. Το Omi ξαναδοκιμάζει όσο η εφαρμογή είναι ανοιχτή.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count ηχογραφήσεις είναι ασφαλείς σε αυτό το τηλέφωνο. Πατήστε Συγχρονισμός όταν τελειώσει η παύση.',
-      one: '$count ηχογράφηση είναι ασφαλής σε αυτό το τηλέφωνο. Πατήστε Συγχρονισμός όταν τελειώσει η παύση.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Ο ήχος σας είναι αποθηκευμένος σε αυτό το τηλέφωνο.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Δεν είναι δυνατός ο προσδιορισμός της τρέχουσας έκδοσης firmware';

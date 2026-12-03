@@ -9209,28 +9209,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get syncCardBackendBusy => 'Przesyłanie na razie wstrzymane';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          'Nagrania są bezpieczne na tym telefonie. Liczba nagrań: $count. Omi ponawia próbę, gdy aplikacja jest otwarta.',
-      one: '$count nagranie jest bezpieczne na tym telefonie. Omi ponawia próbę, gdy aplikacja jest otwarta.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other:
-          'Nagrania są bezpieczne na tym telefonie. Liczba nagrań: $count. Po zakończeniu przerwy dotknij Synchronizuj.',
-      one: '$count nagranie jest bezpieczne na tym telefonie. Po zakończeniu przerwy dotknij Synchronizuj.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Twoje nagrania są zapisane na tym telefonie.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nie można określić bieżącej wersji oprogramowania układowego';

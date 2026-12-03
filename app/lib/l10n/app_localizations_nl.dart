@@ -9203,26 +9203,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get syncCardBackendBusy => 'Uploads voorlopig gepauzeerd';
 
   @override
-  String syncCardPausedRetries(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count opnamen staan veilig op deze telefoon. Omi probeert het opnieuw zolang de app open is.',
-      one: '$count opname staat veilig op deze telefoon. Omi probeert het opnieuw zolang de app open is.',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String syncCardPausedTapSync(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count opnamen staan veilig op deze telefoon. Tik op Synchroniseren als de pauze voorbij is.',
-      one: '$count opname staat veilig op deze telefoon. Tik op Synchroniseren als de pauze voorbij is.',
-    );
-    return '$_temp0';
-  }
+  String get syncCardPausedOnPhone => 'Je audio staat opgeslagen op deze telefoon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Kan de huidige firmwareversie niet bepalen';
