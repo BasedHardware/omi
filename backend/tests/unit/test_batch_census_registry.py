@@ -374,7 +374,8 @@ def test_dead_and_quarantine_reasons_are_bounded():
 def test_memory_outbox_states_match_the_model():
     from models.memory_apply import MemoryOutboxStatus
 
-    assert states_for('memory_outbox') == {status.value for status in MemoryOutboxStatus}
+    assert states_for('memory_outbox') | {'delivered'} == {status.value for status in MemoryOutboxStatus}
+    assert 'memory_outbox:delivered' in batch_census.HISTORY_STOCKS
 
 
 def test_collection_names_match_code():

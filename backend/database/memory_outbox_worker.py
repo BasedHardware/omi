@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from utils.observability.queue_flow import record_queue_rows
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, cast
 
 from google.cloud.firestore_v1 import FieldFilter
@@ -231,6 +232,7 @@ def run_canonical_memory_outbox_worker_tick(
             patch={
                 "status": MemoryOutboxStatus.delivered.value,
                 "delivered_at": observed_now,
+                "expires_at": observed_now + timedelta(days=7),
                 "updated_at": observed_now,
                 "settled_reason": outcome.settled_reason,
                 "side_effect_action": outcome.side_effect_action,
@@ -241,6 +243,7 @@ def run_canonical_memory_outbox_worker_tick(
             },
         )
         if not delivered:
+            record_queue_rows("memory_outbox", "noop")
             summary["ack_failed_count"] += 1
             summary["errors"].append(
                 {
@@ -251,6 +254,7 @@ def run_canonical_memory_outbox_worker_tick(
             )
             return ProcessOutcome.retry("lease_ownership_lost", reason="lease_ownership_lost")
 
+        record_queue_rows("memory_outbox", "done")
         summary["delivered_count"] += 1
         summary["stale_settled_count"] += int(outcome.stale)
         summary["barrier_count"] += int(outcome.barrier)
@@ -717,6 +721,7 @@ def _settle_failure(
         patch["dead_letter_reason"] = decision.reason
 
     acknowledged = _ack_leased_event(db_client=db_client, lease=lease, patch=patch)
+    record_queue_rows("memory_outbox", "parked" if acknowledged and decision.terminal else "noop")
     if not acknowledged:
         summary["ack_failed_count"] += 1
         summary["errors"].append(

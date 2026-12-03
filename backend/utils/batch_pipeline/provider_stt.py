@@ -765,6 +765,7 @@ class UnitOutcome:
     reason: str  # ConsumerReason value, or a RetryReason value for 'retry'
     available_at: float | None = None
     provider_reason: str = 'none'  # ProviderSttReason value, for metrics only
+    defer_cause: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1080,15 +1081,15 @@ class ProviderSttStage:
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.LEGACY_PERIOD)
         else:
             funding_now = self.clock()
-            wait = funding_retry_seconds(
-                self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
-                job=job,
-                now=funding_now,
-            )
+            decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
+            wait = funding_retry_seconds(decision, job=job, now=funding_now)
             if wait is not None:
                 retry_at = funding_now + wait
                 self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
-                return UnitOutcome('deferred', 'not_due', retry_at)
+                durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
+                return UnitOutcome(
+                    'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
+                )
         attempts = attempts_of(job)
         candidates = self._candidates(route)
         open_services = [service for service in candidates if _can_attempt(attempts, service)]
@@ -1114,15 +1115,15 @@ class ProviderSttStage:
         # one durable provider intent; denial must leave it unspent.
         if route.provider_reason != 'byok' and legacy is None:
             funding_now = self.clock()
-            wait = funding_retry_seconds(
-                self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
-                job=job,
-                now=funding_now,
-            )
+            decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
+            wait = funding_retry_seconds(decision, job=job, now=funding_now)
             if wait is not None:
                 retry_at = funding_now + wait
                 self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
-                return UnitOutcome('deferred', 'not_due', retry_at)
+                durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
+                return UnitOutcome(
+                    'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
+                )
         if not open_services:
             # Only after a failover back to pending: every permitted vendor is spent or forbidden.
             reason = (job.get('provider_intent') or {}).get('failure') or {
@@ -1330,7 +1331,7 @@ class ProviderSttStage:
             return UnitOutcome('done', 'superseded')
         vendor_metrics.hold_transition(VendorHoldOutcome.HELD)
         self._log('vendor_held', hold.reason.value)
-        return UnitOutcome('deferred', 'not_due', hold.redrive_at)
+        return UnitOutcome('deferred', 'not_due', hold.redrive_at, defer_cause='vendor_hold')
 
     def _held(self, segment_id: str, job: dict) -> UnitOutcome | None:
         """A held unit's delivery: redrive when due (or early when a waited-for vendor is back);
@@ -1344,10 +1345,12 @@ class ProviderSttStage:
             if not held_redrive_enabled():
                 # Parked: no redrive and no new redrive_at, so the hold goes stale after the grace
                 # and guards measure it as a wedge instead of excluding it.
-                return UnitOutcome('deferred', 'not_due', max(hold.redrive_at, now) + held_redrive_seconds())
+                return UnitOutcome(
+                    'deferred', 'not_due', max(hold.redrive_at, now) + held_redrive_seconds(), defer_cause='vendor_hold'
+                )
             early = any(self._allows_quietly(service) for service in hold.waiting_for)
             if now < hold.redrive_at and not early:
-                return UnitOutcome('deferred', 'not_due', hold.redrive_at)
+                return UnitOutcome('deferred', 'not_due', hold.redrive_at, defer_cause='vendor_hold')
         if self.protocol.redrive(segment_id, now) is None:
             return UnitOutcome('done', 'superseded')
         vendor_metrics.hold_transition(VendorHoldOutcome.REDRIVEN)
@@ -1566,7 +1569,7 @@ class ProviderSttConsumer:
         if unit.outcome == 'retry':
             return Result(Outcome.RETRY, RetryReason(unit.reason), self.clock() + RETRY_SECONDS)
         outcome = {'done': Outcome.DONE, 'deferred': Outcome.DEFERRED, 'discarded': Outcome.DISCARDED}[unit.outcome]
-        return Result(outcome, ConsumerReason(unit.reason), unit.available_at)
+        return Result(outcome, ConsumerReason(unit.reason), unit.available_at, defer_cause=unit.defer_cause)
 
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         segment_id = self._segment(claim)

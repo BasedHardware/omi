@@ -86,7 +86,11 @@ class FakeQuery:
     def stream(self, timeout=None):
         self.store.calls.append(('stream', self.name, self.scope, self.filters, self.order, self.projection, timeout))
         row = self.store.oldest.get(self.name)
-        return iter([FakeSnapshot({self.order: row})] if row is not None else [])
+        if row is None:
+            return iter([])
+        for key in reversed(self.order.split('.')):
+            row = {key: row}
+        return iter([FakeSnapshot(row)])
 
 
 class FakeClient:
@@ -215,6 +219,95 @@ def test_publish_keeps_the_previous_observation_for_a_failed_stock():
 
 def test_publish_ignores_a_key_this_build_no_longer_declares():
     assert metrics.publish({'batch:gone': StockSample(units=4, oldest_at=None)}, now=1.0) == 0
+
+
+def test_enrichment_pending_excludes_dormant_receipts_and_blocks_at_both_queries():
+    client = FakeClient(counts={'sync_reprocess_outbox': 9001})
+    sample = sample_entry(client, BY_KEY['enrichment_outbox:pending'], now=1000, timeout=5)
+    assert sample.units == 9001
+    assert all(call[3] == (('dormant', '==', False),) for call in client.calls)
+
+
+def test_held_derived_and_terminal_rows_do_not_inflate_the_runnable_total():
+    import asyncio
+    from config.batch_census import DERIVED_STOCKS, HISTORY_STOCKS
+    from utils.sync import batch_census as sweep
+
+    assert {'batch:committed_hidden', 'batch:allowance_refused'} <= DERIVED_STOCKS
+    assert HISTORY_STOCKS.isdisjoint(BY_KEY)
+    client = FakeClient(counts={'batch_pipeline_prod_jobs': 3, 'batch_pipeline_prod_results': 100})
+    entries = tuple(
+        BY_KEY[key]
+        for key in (
+            'batch:ready_runnable',
+            'batch:ready',
+            'batch:ready_parked',
+            'batch:committed_hidden',
+            'batch:deep_backlog',
+            'batch:allowance_refused',
+            'batch:allowance_held',
+        )
+    )
+    result = asyncio.run(sweep.snapshot(firestore_client=client, entries=entries, now=1000.0))
+    assert result['units'] == 3
+
+
+def test_account_erasure_deadline_ages_only_unresolved_account_deletion_intents():
+    from datetime import datetime, timezone
+
+    key = 'batch_privacy_late_sweeps'
+    client = FakeClient(counts={key: 52}, oldest={key: datetime.fromtimestamp(10, timezone.utc)})
+    sample = sample_entry(client, BY_KEY['privacy_late_erasure:account_deleted'], now=20, timeout=5)
+    assert sample.units == 52 and sample.oldest_at == 10
+    assert all(call[3] == (('reason', '==', 'account_deleted'),) for call in client.calls)
+    assert client.calls[1][4:6] == ('changed_at', ('changed_at',))
+
+
+@pytest.mark.parametrize(
+    ('key', 'scope', 'filters'),
+    [
+        ('record_projection_rebuild:pending', COLLECTION, ()),
+        ('conversation_batch_purge:ready', COLLECTION, (('due_at', '<=', None),)),
+        ('frame_deletion_outbox:pending', COLLECTION_GROUP, ()),
+        (
+            'vector_repair_outbox:active',
+            COLLECTION_GROUP,
+            (('event_type', '==', 'vector_repair_purge'), ('status', 'in', ['pending', 'in_progress'])),
+        ),
+        ('dream_due:ready', COLLECTION, (('due_at', '<=', None),)),
+    ],
+)
+def test_flow_depth_counts_only_live_work_without_an_oldest_read(key, scope, filters):
+    from datetime import datetime, timezone
+    from config.batch_census import COLLECTIONS
+
+    entry = BY_KEY[key]
+    (name,) = COLLECTIONS[entry.collection]
+    client = FakeClient(counts={name: 2_000_001})
+    sample = sample_entry(client, entry, now=3600.0, timeout=5)
+    if key in {'dream_due:ready', 'conversation_batch_purge:ready'}:
+        filters = (('due_at', '<=', datetime.fromtimestamp(3600, timezone.utc)),)
+    assert client.calls == [('count', name, scope, filters, 5)]
+    assert sample.units == 2_000_001
+
+
+def test_privacy_and_wal_counts_cross_the_old_10001_ceiling(monkeypatch):
+    from unittest.mock import Mock
+    from database import privacy_check_metrics as privacy, record_wal_handoff as wal
+
+    client = Mock()
+    collection = client.collection.return_value
+    count = Mock()
+    count.count.return_value.get.return_value = [[SimpleNamespace(value=48823)]]
+    collection.order_by.return_value = count
+    privacy.observe_post_window_pending(collection, 'execute_at', 'artifact_execution')
+    assert privacy.POST_WINDOW_PENDING.labels('artifact_execution')._value.get() == 48823
+    count.limit.assert_not_called()
+    monkeypatch.setattr(wal, 'intake_collection', lambda *args: collection)
+    collection.where.return_value = count
+    count.limit.return_value.stream.return_value = [FakeSnapshot({'wal_pending_since': 11})]
+    assert wal.pending_sample(client, 'test') == (48823, 11)
+    count.limit.assert_called_once_with(1)  # Only the oldest-row lookup limits results.
 
 
 # --- audit coverage ---------------------------------------------------------
@@ -348,11 +441,8 @@ def test_checked_in_alert_export_matches_the_registry():
         assert by_uid[rule['uid']] == rule
 
 
-def test_every_alarmed_stock_has_a_rule_and_no_rule_outlives_its_entry():
-    module = _rendered_rules()
-    expected = {module.rule_uid(entry) for entry in ENTRIES if entry.age_alarm_seconds}
-    rendered = {rule['uid'] for rule in module.rules()} - {module.BLIND_UID, module.SNAPSHOT_BLIND_UID}
-    assert rendered == expected
+def test_queue_rules_retire_the_blanket_age_alarms():
+    assert not any(rule['uid'].startswith('omi-census-age-') for rule in _rendered_rules().rules())
 
 
 def test_alert_uids_fit_grafana_and_name_their_identity():
@@ -361,29 +451,24 @@ def test_alert_uids_fit_grafana_and_name_their_identity():
         assert len(rule['uid']) <= 40, rule['uid']
         assert rule['labels']['alert_identity'] == rule['uid']
         assert rule['labels']['impact'] == 'product'
-        assert rule['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
+        if rule['labels']['component'] == 'queue-flow':
+            receiver = (
+                'Omi - Queue flow phone wake'
+                if rule['labels']['severity'] == 'critical'
+                else 'Omi - Goal Pipeline (Telegram)'
+            )
+        else:
+            receiver = 'Omi - Services Alerting (Telegram)'
+        assert rule['notification_settings']['receiver'] == receiver
 
 
-def test_age_alarms_take_age_and_freshness_from_the_same_newest_source():
-    """A stale replica's retained age must not borrow a newer replica's observation.
-
-    The expression joins on the full label set (``A and B`` matches labels), then
-    keeps only the source whose observation is the fleet maximum, then requires
-    that source to be fresh. Bare ``max()`` of each gauge is the failure mode:
-    it can pin a page on a dead replica's last reading forever.
-    """
-    module = _rendered_rules()
-    rules = {rule['uid']: rule for rule in module.rules()}
-    for entry in ENTRIES:
-        if entry.age_alarm_seconds is None:
-            continue
-        rule = rules[module.rule_uid(entry)]
-        expr = rule['data'][0]['model']['expr']
-        assert 'omi_batch_pipeline_census_state_oldest_age_seconds' in expr, entry.key
-        assert ' and ' in expr, entry.key
-        assert '== scalar(max(' in expr, entry.key
-        assert f'< {module.FRESH_SECONDS}' in expr, entry.key
-        assert rule['data'][1]['model']['expression'] == f'$A > {entry.age_alarm_seconds}', entry.key
+def test_erasure_deadline_reads_age_and_freshness_from_the_same_newest_source():
+    rules = {rule['uid']: rule for rule in _rendered_rules().rules()}
+    expr = rules['omi-erasure-account-deadline']['data'][0]['model']['expr']
+    assert 'omi_batch_pipeline_census_state_oldest_age_seconds' in expr
+    assert '== scalar(max(' in expr
+    assert 'time() - 1800' in expr
+    assert '> 86400' in expr
 
 
 def test_alarmed_stocks_are_aged_from_an_acceptance_clock():
@@ -461,7 +546,7 @@ def test_census_series_survive_the_sync_scrape_and_ingestion_allowlist():
             metric_names(node['model'].get('expr', ''))
             for rule in module.rules()
             for node in rule['data']
-            if prometheus(node)
+            if prometheus(node) and node['datasourceUid'] == 'prometheus'
         )
     )
     assert queried
@@ -481,3 +566,8 @@ def test_census_series_survive_the_sync_scrape_and_ingestion_allowlist():
             for prefix in prefixes
             if prefix.endswith('_')
         )
+
+
+def test_staged_transcript_deadline_uses_nested_settlement_clock():
+    client = FakeClient(counts={'batch_pipeline_prod_jobs': 2}, oldest={'batch_pipeline_prod_jobs': 123})
+    assert sample_entry(client, BY_KEY['batch:result_ready'], now=1000, timeout=1) == StockSample(2, 123)

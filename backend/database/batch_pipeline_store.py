@@ -28,6 +28,8 @@ from config.batch_pipeline import (
     contention_retry_enabled,
     control_candidate_fanout,
 )
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow
 from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_DUE_FIELD,
     PROJECTION_FINISH_STATES as PROJECTION_FINISH_STATES,
@@ -141,6 +143,7 @@ class FirestoreTransaction:
         self.writes: dict[tuple[str, str], dict] = {}
         self.patches: dict[tuple[str, str], dict] = {}
         # Documents outside the batch tables that join this transaction (the provider-STT outbox row).
+        self.provider_admissions: set[str] = set()
         self.external: dict[Any, tuple[Any, dict]] = {}
         # Reads that go through the raw transaction instead of the cache (queries, privacy state):
         # their kind only, so contention logs can name them.
@@ -198,6 +201,9 @@ class FirestoreTransaction:
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
         self.patches.setdefault((table, key), {}).update(deepcopy(fields))
+
+    def note_provider_admission(self, row_id: str) -> None:
+        self.provider_admissions.add(row_id)
 
     def defer_set(self, ref: Any, value: dict) -> None:
         """Set a document outside the batch tables at flush, after every read of this transaction.
@@ -393,6 +399,8 @@ class FirestoreStore:
             result = self._run_committed(client, commit, last_view)
         else:
             result = self._run_committed(client, commit, last_view, before_attempt=before_attempt)
+        if last_view:
+            batch_pipeline_queue_flow.observe_commit(last_view[0])
         for hit in last_view[0].tokenless_hits if last_view else ():
             write_audit.submit(client, hit)
         for key, priority in sorted(last_view[0].hinted_activations) if last_view else ():
@@ -496,7 +504,7 @@ class FirestoreStore:
 
         ref = self.client.collection(f'{self.namespace}_jobs').document(segment_id)
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def cancel(transaction):
             job = ref.get(transaction=transaction).to_dict() or {}
             if not job or not job.get('recovery'):
@@ -515,6 +523,7 @@ class FirestoreStore:
                     expected_generation=binding.privacy_generation,
                 )
             except BatchPrivacyBlocked:
+                batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})
                 return True
             return False

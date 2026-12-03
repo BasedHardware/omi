@@ -69,7 +69,10 @@ def _scope(client: Any, entry: CensusEntry, name: str) -> Any:
 
 
 def _resolved(value: object, now: float) -> object:
-    return now - value.seconds if isinstance(value, AgeCutoff) else value
+    if isinstance(value, AgeCutoff):
+        cutoff = now - value.seconds
+        return datetime.fromtimestamp(cutoff, timezone.utc) if value.timestamp else cutoff
+    return value
 
 
 def _in_values(value: object) -> list[Any]:
@@ -111,7 +114,11 @@ def sample_entry(client: Any, entry: CensusEntry, *, now: float, timeout: float)
         rows = list(query.select([entry.clock]).order_by(entry.clock).limit(1).stream(timeout=timeout))
         if not rows:
             continue
-        moment = _epoch((rows[0].to_dict() or {}).get(entry.clock))
+        # A Firestore field mask retains the nested map, e.g. provider_intent.settled_at.
+        value = rows[0].to_dict() or {}
+        for part in entry.clock.split('.'):
+            value = value.get(part) if isinstance(value, dict) else None
+        moment = _epoch(value)
         # A malformed clock is not a measured age; the sentinel covers it.
         if moment is not None:
             oldest = moment if oldest is None else min(oldest, moment)

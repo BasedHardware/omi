@@ -1291,3 +1291,35 @@ def test_control_write_kill_switch_restores_the_unconditional_write(monkeypatch)
     queue.enqueue(item('a', capture=1), now=10)
     queue.enqueue(item('b', capture=2), now=11)
     assert len(puts) == 2
+
+
+def test_committed_queue_flow_counts_runnable_ownership_and_skips_blind_writes(monkeypatch):
+    from types import SimpleNamespace
+    from database import batch_pipeline_queue_flow as flow
+
+    events = []
+    monkeypatch.setattr(flow, 'record_queue_rows', lambda queue, event, count: events.append((queue, event, count)))
+    job, peer, blind = ('jobs', 'one'), ('jobs', 'two'), ('jobs', 'blind')
+    route = {'stt_route': {'stt_route': 'provider'}, 'fresh_capture': False}
+    view = SimpleNamespace(
+        cache={job: {'state': 'leased'}, peer: {'state': 'provider_running', **route}},
+        writes={job: {'state': 'allowance_held'}, blind: {'state': 'ready'}},
+        patches={peer: {'state': 'result_ready'}},
+        provider_admissions={'one'},
+    )
+    flow.observe_commit(view)
+    assert sorted(events) == sorted(
+        [
+            ('batch_jobs', 'parked', 1),
+            ('batch_allowance', 'parked', 1),
+            ('batch_backlog_release', 'in', 1),
+            ('provider_stt_outbox', 'in', 1),
+        ]
+    )
+    events.clear()
+    view.cache = {job: {'state': 'retry'}, peer: {'state': 'result_ready', **route}}
+    view.writes = {job: {'state': 'leased'}}
+    view.patches = {peer: {'state': 'committed'}}
+    view.provider_admissions.clear()
+    flow.observe_commit(view)
+    assert events == [('batch_backlog_release', 'done', 1)]

@@ -90,6 +90,7 @@ from utils.batch_pipeline.recovery_disposition import (
     log_result_held,
 )
 
+from utils.observability.queue_flow import record_queue_rows
 from utils.cloud_tasks import enqueue_named_task, named_task_exists
 from utils.sync.stage import current_stage
 
@@ -143,6 +144,9 @@ WINDOW_OLDEST_WAIT = Gauge(
 def count_dispatch(lane, outcome) -> None:
     # Telemetry only: it must never change a dispatch outcome.
     try:
+        if outcome in ('disabled', 'held', 'result_held'):
+            record_queue_rows('batch_quarantine', 'noop')
+            record_queue_rows('batch_recovery', 'noop')
         DISPATCHES.labels(lane, outcome if outcome in DISPATCH_OUTCOMES else 'other').inc()
     except Exception:
         pass

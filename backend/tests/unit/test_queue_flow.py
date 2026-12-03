@@ -1,0 +1,102 @@
+from pathlib import Path
+import json
+import re
+
+
+from config.queue_flow import EVENTS, HOLDS, QUEUES
+from scripts.queue_flow_rules import flow_alerts, recording_rules
+from utils.observability import queue_flow as flow
+
+
+def test_default_on_and_kill_switch(monkeypatch):
+    for key in ('QUEUE_FLOW_METRICS_ENABLED', 'QUEUE_FLOW_LOG_EXPORT', 'K_SERVICE', 'CLOUD_RUN_JOB'):
+        monkeypatch.delenv(key, raising=False)
+    child = flow.ROWS.labels('memory_outbox', 'done')
+    before = child._value.get()
+    flow.record_queue_rows('memory_outbox', 'done', 3)
+    monkeypatch.setenv('QUEUE_FLOW_METRICS_ENABLED', 'off')
+    flow.record_queue_rows('memory_outbox', 'done', 20)
+    assert child._value.get() == before + 3
+
+
+def test_metric_exception_and_bad_arguments_stay_off_the_write_path(monkeypatch, caplog):
+    monkeypatch.setattr(flow.ROWS, 'labels', lambda *_: 1 / 0)
+    for args in [
+        ('private-user-id', 'done'),
+        ('memory_outbox', 'private-user-id'),
+        ('memory_outbox', 'done', -1),
+        ('memory_outbox', 'done'),
+    ]:
+        flow.record_queue_rows(*args)
+    assert caplog.text.count('event=queue_flow_metric_dropped') == 4
+    assert 'private-user-id' not in caplog.text
+
+
+def test_cloud_run_aggregates_updates_without_logging_on_the_caller(monkeypatch, capsys):
+    from unittest.mock import Mock
+
+    timer = Mock()
+    monkeypatch.setattr(flow, 'Timer', timer)
+    monkeypatch.setattr(flow, '_timer', None)
+    monkeypatch.setattr(flow, '_pending', flow.Counts())
+    monkeypatch.setenv('K_SERVICE', 'backend')
+    for count in (2, 4):
+        flow.record_queue_rows('memory_outbox', 'in', count)
+    assert capsys.readouterr().out == ''
+    timer.return_value.start.assert_called_once()
+    flow._flush()
+    assert json.loads(capsys.readouterr().out) == dict(
+        metric='omi_queue_rows', queue='memory_outbox', event='in', rows=6
+    )
+
+
+def test_every_queue_has_four_rules_and_all_labels_are_bounded():
+    from collections import Counter
+
+    kinds = Counter((queue, kind) for kind, _, _, _, names, _ in flow_alerts() for queue in names)
+    for queue in QUEUES:
+        assert re.fullmatch(r'[a-z][a-z0-9_-]+', queue)
+        for kind in ('no-drain', 'growth', 'waste', 'silence'):
+            assert kinds[queue, kind] == 1
+    assert EVENTS == {'in', 'done', 'noop', 'parked', 'released'}
+
+
+def test_hold_ruling_and_runtime_date_gauge_agree_with_alert_export():
+    import yaml
+
+    backend = Path(__file__).resolve().parents[2]
+    rules = json.loads((backend / 'charts/monitoring/alerts/batch-census.json').read_text())
+    hold_rules = {r['uid'] for r in rules if r['uid'].startswith('omi-hold-')}
+    flow.publish_hold_reviews()
+    samples = {s.labels['hold'] for metric in flow.REVIEW_BY.collect() for s in metric.samples}
+    for hold in HOLDS:
+        assert (backend.parent / hold.release_path).is_file()
+        assert bool(hold.kept_by_ruling) != bool(hold.review_by)
+        assert (hold.name in samples) == bool(hold.review_by)
+        assert (f'omi-hold-{hold.name}' in hold_rules) == bool(hold.review_by)
+    assert next(h for h in HOLDS if h.name == 'free_cap').review_by is None
+    sidecar = yaml.safe_load((backend / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+    assert any(
+        r.get('action') == 'keep' and re.fullmatch(r['regex'], flow.REVIEW_BY._name)
+        for r in sidecar['spec']['endpoints'][0]['metricRelabeling']
+    )
+
+
+def test_generated_recording_manifest_and_log_metric_transport():
+    root = Path(__file__).resolve().parents[2] / 'charts/monitoring/queue-flow'
+    assert json.loads((root / 'recording-rules.json').read_text()) == recording_rules()
+    (log_metric,) = json.loads((root / 'log-metrics.json').read_text())
+    assert log_metric['valueExtractor'] == 'EXTRACT(jsonPayload.rows)'
+    assert set(log_metric['labelExtractors']) == {'queue', 'event'}
+
+
+def test_replay_checks_both_known_stop_dates_and_a_healthy_default():
+    from tests.promql.queue_flow import fixture
+
+    _, cases = fixture()
+    checks = cases['tests'][0]['alert_rule_test']
+    assert [(check['eval_time'], [r['exp_labels']['queue'] for r in check['exp_alerts']]) for check in checks] == [
+        ('3h', ['memory_outbox']),
+        ('1h', ['batch_backlog_release']),
+        ('3h', []),
+    ]

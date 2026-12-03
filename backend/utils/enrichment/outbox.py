@@ -11,6 +11,8 @@ from utils.observability.sweep_age import skip_ancient
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ConsumerReason
 
+from utils.observability.queue_flow import record_queue_rows
+from datetime import datetime, timedelta, timezone
 import hashlib
 import math
 import logging
@@ -208,6 +210,31 @@ def _mutate(document_id: str, operation: Callable[[Row | None], tuple[Row | None
     return _cas(get_firestore_client(), document_id, operation)
 
 
+def flow_state(row: Row | None) -> str:
+    if row is None:
+        return 'absent'
+    if not row.get('dormant'):
+        return 'live'
+    if row.get('summary_seen') and not row.get('uid') and not row.get('conversation_id'):
+        return 'receipt'
+    return 'held'
+
+
+def flow_event(before: str, new: Row | None) -> str | None:
+    after = flow_state(new)
+    if before == after:
+        return None
+    if after == 'live':
+        return 'released' if before == 'held' else 'in'
+    if before == 'live':
+        return 'parked' if after == 'held' else 'done'
+    return None
+
+
+def first_summary_receipt_expiry(now: float) -> datetime:
+    return datetime.fromtimestamp(now, timezone.utc) + timedelta(days=30)
+
+
 def _cas(client: Any, document_id: str, operation: Callable[[Row | None], tuple[Row | None, ResultT]]) -> ResultT:
     ref = client.collection(COLLECTION).document(document_id)
 
@@ -217,6 +244,7 @@ def _cas(client: Any, document_id: str, operation: Callable[[Row | None], tuple[
     for attempt in range(10):
         snapshot = ref.get()
         old = snapshot.to_dict() if snapshot.exists else None
+        before = flow_state(old)
         new, result = operation(old)
         if new == old:
             return result
@@ -229,6 +257,9 @@ def _cas(client: Any, document_id: str, operation: Callable[[Row | None], tuple[
                     ref.delete(option=fence)
                 else:
                     ref.update(new, option=fence)
+            event = flow_event(before, new)
+            if event is not None:
+                record_queue_rows('enrichment_outbox', event)
             return result
         except (AlreadyExists, FailedPrecondition, NotFound):
             if attempt == 9:
@@ -606,6 +637,8 @@ def mark_update(
             row['first_summary_policy_source'] = 'creation' if not old or old.get('dormant') else 'fallback'
             if stamps is not None:
                 stamps.append((row['first_summary_policy_source'], candidate.policy_id))
+        if 'expires_at' in row:
+            row['expires_at'] = None  # CAS updates merge fields; reopening must disarm Firestore TTL.
         row['dormant'] = False
         row['summary_repair'] = False
         row['effects_only'] = effects_only
@@ -856,6 +889,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     record_summary_stamps(stamps)
     if expired_sources:
         record_notes_hold.record_timeout(get_firestore_client(), claim_owner[0], expired_sources, now=current)
+    if status in {'deferred', 'busy'}:
+        record_queue_rows('enrichment_outbox', 'noop')
     if status == 'deferred':
         assert row is not None
         _enqueue(row)
@@ -1115,6 +1150,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                 settled = dict(old)
                 settled.update(
                     summary_seen=True,
+                    expires_at=first_summary_receipt_expiry(current),
                     dormant=True,
                     due_at=None,
                     lease_until=0,

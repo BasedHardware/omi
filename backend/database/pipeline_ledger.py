@@ -33,6 +33,7 @@ from config.refactor_modes import pipeline_ledger_enabled
 from database._client import get_firestore_client, run_transactional
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from utils.observability.queue_flow import record_queue_rows
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import (
     PipelineLedgerFailureReason,
@@ -438,6 +439,11 @@ def _commit(
     outcome = run_transactional(client, commit, transient=True)
     if outcome == 'written':
         try:
+            previous = hops[0]['from']
+            was_live = previous is not None and not is_terminal(previous)
+            live = not hops[-1]['terminal']
+            if was_live != live:
+                record_queue_rows('pipeline_ledger', 'in' if live else 'done')
             for hop in hops:
                 previous = hop['from']
                 _TRANSITION.labels(**{'from': stage_label(previous or 'none'), 'to': stage_label(hop['to'])}).inc()

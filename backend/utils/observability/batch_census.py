@@ -23,6 +23,7 @@ from typing import Any, Iterable, Mapping
 from prometheus_client import Counter, Gauge
 
 from config.batch_census import BY_KEY, ENTRIES, CensusEntry
+from utils.observability.queue_flow import publish_hold_reviews
 
 logger = logging.getLogger(__name__)
 LABELS = ('machine', 'state')
@@ -102,6 +103,7 @@ def publish(samples: Mapping[str, Any], *, failures: Iterable[str] = (), now: fl
         if entry is None:
             continue
         SAMPLE_FAILURES.labels(**_labels(entry)).inc()
+    publish_hold_reviews()
     STOCKS.set(len(ENTRIES))
     SNAPSHOT_TIMESTAMP.set(moment)
     return published

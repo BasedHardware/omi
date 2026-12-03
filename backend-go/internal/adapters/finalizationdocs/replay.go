@@ -165,7 +165,7 @@ func reopen(tx *docstore.Tx, ref docstore.Ref, job document, epoch, grants int64
 	job["updated_at"], job["reconcile_after_at"], job["dispatch_requested_at"] = now, now, now
 	job["attempt_count"], job["worker_claim_count"], job["task_retry_count"] = int64(0), int64(0), int64(0)
 	job["lease_counts_worker_attempt"], job["sync_revision_waiting"] = false, false
-	for _, field := range []string{"terminal_at", "terminal_outcome", "last_failure_code", "lease_expires_at", "leased_at", "fanout_lease_epoch", "fanout_started_at", "sync_revision_wait_started_at", "sync_revision_not_before", "sync_revision_redispatch_count"} {
+	for _, field := range []string{"expires_at", "terminal_at", "terminal_outcome", "last_failure_code", "lease_expires_at", "leased_at", "fanout_lease_epoch", "fanout_started_at", "sync_revision_wait_started_at", "sync_revision_not_before", "sync_revision_redispatch_count"} {
 		delete(job, field)
 	}
 	return tx.Set(ref, job)

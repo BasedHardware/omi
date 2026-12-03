@@ -15,7 +15,7 @@ import logging
 import time
 from typing import Any
 
-from config.batch_census import ENTRIES, CensusEntry
+from config.batch_census import ENTRIES, RUNNABLE_STOCKS, CensusEntry
 from database import batch_census_export
 from utils.executors import db_executor, run_blocking
 from utils.observability.batch_census import publish
@@ -90,7 +90,7 @@ async def snapshot(
         else:
             samples[key] = sample
     published = publish(samples, failures=failures, now=now)
-    units = sum(int(sample.units) for sample in samples.values())
+    units = sum(int(sample.units) for key, sample in samples.items() if key in RUNNABLE_STOCKS)
     outcome = OUTCOME_PARTIAL if failures else OUTCOME_OK
     logger.info(
         'event=batch_census outcome=%s stocks=%d failed=%d units=%d',

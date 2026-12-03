@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from typing import Any, Iterator, List, Optional, Tuple
 from uuid import uuid4
 
@@ -155,6 +156,7 @@ def accept_deletion(
             transaction.update(obligation_ref, owed_fields)  # generation/attempts/lease survive a re-accept
         else:
             transaction.set(obligation_ref, owed_fields)
+            stage_queue_rows(transaction, 'conversation_erasure', 'in')
 
     _in_transaction(client, body)
 
@@ -190,6 +192,8 @@ def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]
         transaction.update(tombstone_ref, {'legal_hold_deferred': True, 'erasure_armed': True})
         fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
         fields['audio_purge_revision'] = None
+        if not owed:
+            stage_queue_rows(transaction, 'conversation_erasure', 'in')
         transaction.set(obligation_ref, fields, merge=True)
 
     _in_transaction(client, body)
@@ -219,6 +223,8 @@ def owe_audio_purge(uid: str, conversation_id: str, *, source_ids: List[str], du
             fields['due_at'] += timedelta(seconds=due_in_seconds)
         else:
             del fields['due_at']  # an earlier arm keeps its schedule
+        if not owed:
+            stage_queue_rows(transaction, 'conversation_erasure', 'in')
         transaction.set(obligation_ref, fields, merge=True)
         return revision if can_settle else None
 
@@ -245,6 +251,7 @@ def settle_audio_purge(uid: str, conversation_id: str, *, revision: str, source_
             return False
         if not {str(source) for source in owed.get('audio_source_ids') or []} <= set(source_ids):
             return False
+        stage_queue_rows(transaction, 'conversation_erasure', 'done')
         transaction.delete(obligation_ref)
         return True
 
@@ -254,7 +261,7 @@ def settle_audio_purge(uid: str, conversation_id: str, *, revision: str, source_
 def _in_transaction(client: Any, body: Any) -> Any:
     from google.cloud import firestore
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def run(transaction):
         return body(transaction)
 
@@ -291,8 +298,10 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 raise ConversationDeleteTargetChanged(conversation_id)
             tombstone = tombstone_ref.get(transaction=transaction)
             row = row_snapshot.to_dict() or {}
-            for reference, _ in obligations:
-                reference.get(transaction=transaction)
+            for reference, fields in obligations:
+                snapshot = reference.get(transaction=transaction)
+                if not snapshot.exists and not fields.get('post_window'):
+                    stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             if not tombstone.exists:
                 transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
             arm_jobs(transaction)

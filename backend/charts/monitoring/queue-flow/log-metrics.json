@@ -1,0 +1,34 @@
+[
+  {
+    "name": "omi_queue_rows",
+    "description": "Sum of batched row deltas from Cloud Run and short-lived GKE jobs. Only registered queue and event names are emitted.",
+    "filter": "resource.labels.project_id=\"based-hardware\" AND (resource.type=\"cloud_run_revision\" OR resource.type=\"cloud_run_job\" OR (resource.type=\"k8s_container\" AND resource.labels.namespace_name=\"prod-omi-backend\")) AND jsonPayload.metric=\"omi_queue_rows\" AND jsonPayload.rows>=0",
+    "metricDescriptor": {
+      "metricKind": "DELTA",
+      "valueType": "DISTRIBUTION",
+      "unit": "1",
+      "labels": [
+        {
+          "key": "queue",
+          "valueType": "STRING"
+        },
+        {
+          "key": "event",
+          "valueType": "STRING"
+        }
+      ]
+    },
+    "labelExtractors": {
+      "queue": "EXTRACT(jsonPayload.queue)",
+      "event": "EXTRACT(jsonPayload.event)"
+    },
+    "valueExtractor": "EXTRACT(jsonPayload.rows)",
+    "bucketOptions": {
+      "explicitBuckets": {
+        "bounds": [
+          1
+        ]
+      }
+    }
+  }
+]

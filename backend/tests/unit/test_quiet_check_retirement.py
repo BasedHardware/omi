@@ -35,6 +35,7 @@ def seeded(row=None):
 
 def assert_retired(store):
     assert store.rows[JOB]['status'] == 'quiet_done'
+    assert store.rows[JOB]['expires_at'] == store.rows[JOB]['updated_at'] + timedelta(days=90)
     # The narrow fixture preserves DELETE_FIELD; SDK deletion is covered in the emulator.
     assert store.rows[JOB]['reconcile_after_at'] is firestore.DELETE_FIELD
     assert store.rows[JOB]['dispatch_generation'] == 7
@@ -227,6 +228,7 @@ def test_processing_rollback_restores_index_and_fences_pre_admission_deliveries(
     job = store.rows[JOB]
     assert store.rows[ROW]['status'] == 'in_progress'
     assert job['status'] == 'waiting_quiet' and job['dispatch_generation'] == 8
+    assert job['expires_at'] is firestore.DELETE_FIELD
     assert isinstance(job['reconcile_after_at'], datetime)
     assert job['due_at'] == job['reconcile_after_at']
     checks.stop_quiet_check(JOB[-1], 7, firestore_client=store)

@@ -976,6 +976,7 @@ def test_barriers_settle_without_item_hydration_or_external_side_effect():
     assert result["delivered_count"] == 2
     assert result["barrier_count"] == 2
     assert calls == []
+    assert db.docs[_event_path("projection-barrier")]["expires_at"] == NOW + timedelta(days=7)
     assert db.docs[_event_path("projection-barrier")]["settled_reason"] == "barrier"
     assert db.docs[_event_path("vector-barrier")]["settled_reason"] == "barrier"
 

@@ -10519,8 +10519,7 @@ status, erasure and outstanding work. Keep a receipt-capable artifact serving
 until all obligations have settled; an older artifact cannot interpret them.
 
 The existing fleet timeliness sampler exports
-`omi_record_wal_handoff_pending_files` (capped at 10001; a saturated value is a
-lower bound), `omi_record_wal_handoff_oldest_age_seconds`, and the last successful
+`omi_record_wal_handoff_pending_files` (exact indexed count), `omi_record_wal_handoff_oldest_age_seconds`, and the last successful
 sample timestamp. An unavailable sample exports unknown values, never a healthy
 zero. Answer counters have only `accepted`, `replayed`, and `refused` outcomes.
 The exact `omi_record_wal_handoff_pending_bytes` gauge includes conservative

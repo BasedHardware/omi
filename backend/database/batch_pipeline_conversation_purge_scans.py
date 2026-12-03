@@ -15,6 +15,7 @@ import time
 from contextlib import contextmanager
 from hashlib import sha256
 from datetime import datetime, timedelta, timezone
+from utils.observability.queue_flow import record_queue_rows
 from typing import Any, Callable, Iterable, Iterator
 from uuid import uuid4
 
@@ -456,7 +457,12 @@ class ScanProgress(jobs.RunProgress):
             )
             return False
 
-        return _in_transaction(self.client, body)
+        finished = _in_transaction(self.client, body)
+        if finished:
+            record_queue_rows('conversation_batch_purge', 'done', len(self.scan['members']))
+        elif outcome != 'checkpointed':
+            record_queue_rows('conversation_batch_purge', 'noop')
+        return finished
 
 
 class _MemberProgress:

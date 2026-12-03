@@ -2474,9 +2474,17 @@
         "logging_googleapis_com:user_omi_pipeline_owner_drain_claim_busy",
         "omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds",
         "omi_batch_pipeline_privacy_post_window_dead_letter_units",
-        "omi_batch_pipeline_privacy_post_window_dead_letters_total"
+        "omi_batch_pipeline_privacy_post_window_dead_letters_total",
+        "cloudtasks_googleapis_com:queue_task_attempt_count",
+        "omi_batch_pipeline_census_state_observed_at_seconds",
+        "omi_batch_pipeline_census_state_oldest_age_seconds",
+        "omi_held_content_fleet_snapshot_timestamp_seconds",
+        "omi_queue_hold_review_by_seconds",
+        "omi_queue_input_observed",
+        "omi_queue_runnable_depth",
+        "omi_queue_window_rows"
       ],
-      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json. The batch privacy counter and stock gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series."
+      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json. The batch privacy counter and stock gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog."
     }
   }
 }

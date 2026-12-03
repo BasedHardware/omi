@@ -83,14 +83,14 @@ POST_WINDOW_OPERATIONS = Counter(
 )
 POST_WINDOW_PENDING = Gauge(
     'omi_batch_pipeline_privacy_post_window_pending',
-    'Durable delayed erasure work by phase, capped at 10001 (10001 means at least that many)',
+    'Exact count of durable delayed erasure work by phase',
     ['phase'],
 )
 
 
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
     try:
-        result = collection.order_by(schedule_field).limit(10001).count().get(timeout=5, retry=None)
+        result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)
         POST_WINDOW_PENDING.labels(phase).set(result[0][0].value)
     except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
         logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)

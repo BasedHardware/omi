@@ -55,14 +55,15 @@ email or conversation id is read or exported.
   measurement.
 - **A stock with no immutable acceptance clock publishes `-1`, not an age.**
   The memory outbox (`MemoryOutboxEvent`) and the speaker final-pass outbox
-  carry only retry/wake clocks today, so those seven stocks publish their count
+  carry only retry/wake clocks today, so these stocks publish their count
   with the undated sentinel and deliberately have **no dwell alarm**: an unknown
   age cannot have a threshold. Stamping an acceptance timestamp at those writers
   is the follow-up that turns them into dwell stocks; until then their counts
   are the reading and `-1` is honest.
 - **Production only, one collection per stock.** Every stage-scoped stock reads
   its production collection (`batch_pipeline_prod_*`, `memory_outbox`,
-  `sync_reprocess_outbox`, `stt_cap_holds`, `pipeline_ledger`). Dev-stage
+  `sync_reprocess_outbox`, `stt_cap_holds`, `pipeline_ledger`,
+  `batch_privacy_late_sweeps`). Dev-stage
   collections are excluded from production totals, so each registered
   `(machine, state)` costs exactly one count aggregation and at most one
   clock-only oldest-row read.
@@ -79,16 +80,21 @@ email or conversation id is read or exported.
 
 ## Stocks and thresholds
 
-The registry is the source of truth (`backend/config/batch_census.py`); the
-generator renders one rule per stock that sets `age_alarm_seconds`.
+Census queries are defined in `backend/config/batch_census.py`. Queue owners,
+drain windows and hold review dates are defined in `backend/config/queue_flow.py`.
 
 | machine | stocks |
 |---|---|
 | `batch` | every job state (`record_pending` … `dead`, provider trio, `record_recovery_waiting`, `allowance_held`) plus `committed_hidden`, `ready_parked`, `allowance_refused`, `deep_backlog` |
 | `batch_projection` | result projection states (`pending`, `persisted`, `ready`, `quarantine_held`, `completed`, `erased`, `claimed`) |
 | `batch_recovery` | recovery intents (`held`, `prepared`, `running`, `failed_held`, `recovered`, `cancelled`) |
-| `provider_outbox` | `open`, `closed` |
-| `memory_outbox` | `pending`, `processing`, `delivered`, `retryable_failure`, `dead_letter` (count + `-1`, no acceptance clock) |
+| `provider_outbox` | `open` |
+| `privacy_late_erasure` | `account_deleted` |
+| `record_projection_rebuild` | all outstanding playback repair markers |
+| `frame_deletion_outbox` | all outstanding frame deletion receipts |
+| `dream_due` | owner rows whose scheduled time has arrived |
+| `vector_repair_outbox` | pending or in-progress vector repair events |
+| `memory_outbox` | `pending`, `processing`, `retryable_failure`, `dead_letter` (count + `-1`, no acceptance clock) |
 | `enrichment_outbox` | `pending`, `parked`, `sync_hold` (`sync_reprocess_outbox`) |
 | `speaker_outbox` | `open`, `terminal_pending` (`batch_pipeline_prod_speaker_final_pass_outbox`, count + `-1`) |
 | `cap_hold` | over-cap holds: `held`, `staging`, `sealing`, `retained`, `batch_admitted` (`stt_cap_holds`) |
@@ -104,35 +110,27 @@ from `compute_decision.at`, preserving visibility of allowance/budget refusals
 that have not been parked. `batch:allowance_held` counts the explicit job state
 introduced by allowance parking, from `enqueued_at`. Both are durable until
 the plan changes, so measured and not paged; they overlap and must not be summed.
-The registry now contains 55 stocks; acceptance always compares fresh-stock
-count with the deployed registered-stock count.
+The census response's `units` field sums the runnable stocks listed in
+`RUNNABLE_STOCKS`. Individual gauges also expose terminal outcomes, held
+populations and overlapping predicates for diagnosis. Both `batch:committed_hidden`
+and `batch:allowance_refused` overlap other stocks and are excluded from the
+total. Enrichment pending counts explicit `dormant == false` records.
+The census omits closed provider receipts and delivered memory events.
 
-Job and projection thresholds, all on dwell from acceptance: `ready_runnable` /
-`result_ready` / `committed_hidden` / projection `ready` 2 h; `retry` 6 h;
-`leased` none (a live lease is owned, not stuck); `record_pending` 13 days (the
-barrier-approach page one day before the 14-day record deadline);
-`quarantined`, `privacy_blocked`, `vendor_held`, `record_recovery_waiting`,
-`quarantine_held` 24 h; `provider_running` 6 h; `provider_pending` 7 days;
-`cap_hold:staging` / `sealing` 1 h; `pipeline_ledger` 6 h / 1 h / 30 min / 30 min;
-`speaker_outbox:open` 6 h and `:terminal_pending` 24 h; `enrichment_outbox:pending`
-24 h; `provider_outbox:open` 24 h; `memory_outbox` 24 h pending/retryable, 1 h
-processing. This paragraph is illustrative, not exhaustive (projection
-`pending` / `persisted` and the recovery stocks also have thresholds).
-The complete list is `backend/charts/monitoring/alerts/batch-census.json`,
-generated from the registry's `age_alarm_seconds`.
+Queue alerts check admissions, completions, visits without progress, and
+telemetry silence. Staged transcript loss and account erasure have separate
+deadlines. The account erasure census uses the original `changed_at` for
+unresolved `account_deleted` late-sweep rows, including retained dead letters.
 
 ## Cost
 
-A pass costs one `count()` aggregation per stock plus at most one oldest-row
-pointer read, over production collections only. Firestore bills a count at one
-read per 1,000 matched index entries (minimum one), so a pass is bounded by
-roughly the registry's declared ceilings divided by 1,000: about 25k reads at
-today's ceilings, about 3.6M reads/day at the 10-minute cadence (on the order of
-a dollar a day), and much less in practice because the ceilings are upper
-bounds. Staging both prod and dev collections would have doubled every
-stage-scoped stock, which is why dev is excluded. Record the measured first
-production pass here; if it is materially above that bound, lower the cadence
-rather than removing stocks.
+At the ten-minute schedule, each count costs
+`144 × max(1, ceil(matching index entries / 1000))` reads per day. A stock
+with a clock adds 144 single-row lookups. The frame, vector, playback marker,
+and Dream stocks use only COUNT. At two million playback markers the marker
+stock costs approximately 288,000 reads per day. Closed provider receipts and
+delivered memory events incur zero census reads. The account-deletion cohort
+costs 288 reads/day while at or below 1,000 matching rows.
 
 ## Responding to a breach
 
@@ -168,9 +166,11 @@ alert or dashboard to production.
    `grafana_dashboard_provisioning.yml` with `environment=prod` and
    `scope=census`. That scope resolves from
    `backend/charts/monitoring/provisioning-scopes.json` to this dashboard and
-   to the 29 rules `alerts/batch-census.json` contributes (27 age rules and two
-   blind rules); it skips the Business boards, writes no other board, rule or
-   folder, and its rollback backup holds only the definitions it can change.
+   to the rules in `alerts/batch-census.json`. After all replacement definitions
+   pass readback, the dispatch pauses the 27 historical age alarms listed in
+   `retired-census-age-rules.json` that are still active and match their reviewed
+   definitions. An edited historical alarm requires owner review. Its pre-write
+   backup includes the complete original definition of each alarm it can pause.
    The dispatch prints `SCOPE census: …` with the selected dashboard UIDs and
    rule UIDs, then verifies each installed UID by read-back. Roll back a scoped
    apply by restoring exactly those definitions from the run's
@@ -184,5 +184,4 @@ alert or dashboard to production.
 `BATCH_CENSUS_EXPORT_ENABLED=false` on `backend-sync` makes the endpoint return
 `disabled` without sampling; existing series then go stale and the snapshot
 blind alarm fires, which is the intended signal. Removing the scheduler job is a
-complete rollback: nothing else reads this signal. The metric families are
-additive and no existing gauge, alarm or threshold changes meaning.
+complete rollback: nothing else reads this signal. For queue flow counters, set `QUEUE_FLOW_METRICS_ENABLED=false` on the emitters.

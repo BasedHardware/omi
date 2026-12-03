@@ -42,6 +42,7 @@ from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.batch_privacy_write_cache import TOKENLESS, invalidate_tokenless
 from database.batch_privacy_late_intents import late_sweep_writes
 from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
+from utils.observability.queue_flow import record_queue_rows
 from utils.executors import db_executor, run_blocking
 from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope
 from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS, TOKEN_FIELD, SCHEMA_FIELD, TOKEN_SCHEMA
@@ -248,7 +249,9 @@ def token_write(path: str) -> Write:
     )
 
 
-def augment_commit(request: Any, *, invalidations: set[str] | None = None) -> tuple[Any, int]:
+def augment_commit(
+    request: Any, *, invalidations: set[str] | None = None, sweep_counts: list[int] | None = None
+) -> tuple[Any, int]:
     writes = (request.get('writes') if isinstance(request, dict) else request.writes) or ()
     count = len(writes)
     home_writes = augment_home_writes(writes)
@@ -266,7 +269,10 @@ def augment_commit(request: Any, *, invalidations: set[str] | None = None) -> tu
     # no generation, blocked or purging field is changed by this masked write.
     prepared.writes.extend(token_write(path) for path in sorted(tokens))
     if tokens:
-        prepared.writes.extend(late_sweep_writes(writes))
+        intents = late_sweep_writes(writes)
+        prepared.writes.extend(intents)
+        if sweep_counts is not None:
+            sweep_counts.append(len(intents))
     # Preserve expanded atomic batches. The installed list-projection writer
     # already emits >500 writes in a Commit (covered by emulator tests). The
     # server owns request-size/transaction limits; never split the request or
@@ -292,8 +298,9 @@ def _wrap_commit(original: Any) -> Any:
             raise ValueError('request and flattened commit fields cannot both be supplied')
         source = request if request is not None else fields
         invalidations: set[str] = set()
-        prepared, count = augment_commit(source, invalidations=invalidations)
-        return prepared, count, source, invalidations
+        sweeps = []
+        prepared, count = augment_commit(source, invalidations=invalidations, sweep_counts=sweeps)
+        return prepared, count, source, invalidations, sum(sweeps)
 
     def response(value, count):
         if len(value.write_results) == count:
@@ -306,13 +313,15 @@ def _wrap_commit(original: Any) -> Any:
 
         @functools.wraps(original)
         async def async_wrapped(client, request=None, **kwargs):
-            prepared, count, source, invalidations = prepare(request, kwargs)
+            prepared, count, source, invalidations, sweeps = prepare(request, kwargs)
             result = await original(client, request=prepared, **kwargs)
             if invalidations and getattr(result, "commit_time", None):
                 try:
                     await run_blocking(db_executor, invalidate_tokenless, invalidations, result.commit_time)
                 except Exception as error:
                     _invalidation_failed(error)
+            if sweeps:
+                record_queue_rows('privacy_late_erasure', 'in', sweeps)
             _observe_account_writes(source)
             return response(result, count)
 
@@ -322,13 +331,15 @@ def _wrap_commit(original: Any) -> Any:
 
         @functools.wraps(original)
         def sync_wrapped(client, request=None, **kwargs):
-            prepared, count, source, invalidations = prepare(request, kwargs)
+            prepared, count, source, invalidations, sweeps = prepare(request, kwargs)
             result = original(client, request=prepared, **kwargs)
             if invalidations and getattr(result, "commit_time", None):
                 try:
                     invalidate_tokenless(invalidations, result.commit_time)
                 except Exception as error:
                     _invalidation_failed(error)
+            if sweeps:
+                record_queue_rows('privacy_late_erasure', 'in', sweeps)
             _observe_account_writes(source)
             return response(result, count)
 

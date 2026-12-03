@@ -3,6 +3,7 @@
 from typing import Any
 import uuid
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
 from config.record_latency import record_notes_eager_enabled
@@ -21,7 +22,7 @@ def discard_blocked(document_id: str) -> bool:
     client = outbox.get_firestore_client()
     ref = client.collection(outbox.COLLECTION).document(document_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def discard(transaction):
         row = ref.get(transaction=transaction).to_dict() or {}
         if not row or (row.get('dormant') and not outbox.ownership_parked(row)):
@@ -37,6 +38,8 @@ def discard_blocked(document_id: str) -> bool:
                 # Invalid topology is not evidence of user deletion. The real
                 # callback defers unresolved redirects without forgetting debt.
                 return False
+            if not row.get('dormant'):
+                stage_queue_rows(transaction, 'enrichment_outbox', 'done')
             transaction.delete(ref)
             return True
         return False
@@ -58,7 +61,7 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
     client = reprocess.get_firestore_client()
     source = client.collection(reprocess.COLLECTION).document(document_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def transfer(transaction: Any):
         donor = source.get(transaction=transaction).to_dict() or {}
         if donor.get('owner') != owner or donor.get('task_token') != token or donor.get('dormant'):
@@ -172,6 +175,11 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
             pending.update(task_token=uuid.uuid4().hex, task_due_at=pending['due_at'], lease_until=0, owner=None)
             pending.pop('wake_generation', None)
         pending.pop('wake_check_after', None)
+        pending.pop('expires_at', None)
+        event = reprocess.flow_event(reprocess.flow_state(previous or None), pending)
+        if event is not None:
+            stage_queue_rows(transaction, 'enrichment_outbox', event)
+        stage_queue_rows(transaction, 'enrichment_outbox', 'done')
         transaction.set(target, pending)
         transaction.delete(source)
         return None if pending.get('dormant') else pending
