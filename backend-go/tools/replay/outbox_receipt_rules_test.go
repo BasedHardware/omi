@@ -52,3 +52,101 @@ func TestSettledOutboxReceiptComparison(t *testing.T) {
 		})
 	}
 }
+
+const summaryReceiptKey = "sync_reprocess_outbox/receipt"
+
+func settledSummaryReceiptPair() (map[string]any, map[string]any) {
+	const owner = "00000000000040008000000000000001"
+	python := map[string]any{
+		"dormant": true, "summary_seen": true, "version": json.Number("4"),
+		"lease_until": json.Number("0"), "owner": owner, "summary_seen_by": owner,
+	}
+	goRow := maps.Clone(python)
+	goRow["lease_until"], goRow["summary_seen_by"] = json.Number("0.0"), nil
+	return python, goRow
+}
+
+func checkSummarySeenByDifference(t *testing.T, diffs []difference, prefix string, allowed bool) {
+	t.Helper()
+	path := prefix + "/derived_documents/" + escapePointer(summaryReceiptKey) + "/summary_seen_by"
+	for _, diff := range diffs {
+		if diff.Path == path {
+			if (diff.Reason != "") != allowed {
+				t.Fatalf("reviewed = %v, want %v: %+v", diff.Reason != "", allowed, diff)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing summary_seen_by difference at %s: %+v", path, diffs)
+}
+
+func TestClearedSummarySeenByRequiresSettledInactiveSameVersion(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name   string
+		change func(map[string]any, map[string]any)
+	}{
+		{"approved", nil},
+		{"different version", func(_, goRow map[string]any) { goRow["version"] = json.Number("5") }},
+		{"versions absent", func(py, goRow map[string]any) {
+			delete(py, "version")
+			delete(goRow, "version")
+		}},
+		{"leased", func(py, _ map[string]any) { py["lease_until"] = json.Number("123.5") }},
+		{"missing lease proof", func(_, goRow map[string]any) { delete(goRow, "lease_until") }},
+		{"active", func(_, goRow map[string]any) { goRow["dormant"] = false }},
+		{"unsettled", func(py, _ map[string]any) { py["summary_seen"] = false }},
+		{"dispatch present", func(_, goRow map[string]any) { goRow["dispatch"] = map[string]any{} }},
+		{"conversation present", func(_, goRow map[string]any) { goRow["conversation_id"] = "fixture" }},
+		{"foreign marker", func(py, _ map[string]any) { py["summary_seen_by"] = "00000000000040008000000000000002" }},
+		{"non UUID owner", func(py, _ map[string]any) { py["owner"], py["summary_seen_by"] = "other", "other" }},
+		{"Go marker absent", func(_, goRow map[string]any) { delete(goRow, "summary_seen_by") }},
+		{"Python marker absent S157", func(py, _ map[string]any) { delete(py, "summary_seen_by") }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			pyRow, goRow := settledSummaryReceiptPair()
+			if test.change != nil {
+				test.change(pyRow, goRow)
+			}
+			py := &observation{Derived: map[string]any{summaryReceiptKey: pyRow}}
+			goRun := &observation{Derived: map[string]any{summaryReceiptKey: goRow}}
+			checkSummarySeenByDifference(t, compareObservations(py, goRun), "", test.change == nil)
+		})
+	}
+}
+
+func TestClearedSummarySeenByBeforeErasureRequiresReceiptRemoval(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name          string
+		pythonRetains bool
+		goRetains     bool
+		noGoFinalView bool
+	}{
+		{name: "both removed"},
+		{name: "Python retains", pythonRetains: true},
+		{name: "Go retains", goRetains: true},
+		{name: "both retain identical receipts", pythonRetains: true, goRetains: true},
+		{name: "Go final view unavailable", noGoFinalView: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			py, goRun, _ := pairedErasureRuns(t)
+			pyRow, goRow := settledSummaryReceiptPair()
+			py.BeforeErasure.Derived[summaryReceiptKey] = pyRow
+			goRun.BeforeErasure.Derived[summaryReceiptKey] = goRow
+			if test.pythonRetains {
+				py.Derived[summaryReceiptKey] = goRow
+			}
+			if test.goRetains {
+				goRun.Derived[summaryReceiptKey] = goRow
+			}
+			if test.noGoFinalView {
+				goRun.Derived = nil
+			}
+			allowed := !test.pythonRetains && !test.goRetains && !test.noGoFinalView
+			checkSummarySeenByDifference(t, compareObservations(py, goRun), "/before_erasure", allowed)
+		})
+	}
+}

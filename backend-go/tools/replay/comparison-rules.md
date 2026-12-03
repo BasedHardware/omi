@@ -116,6 +116,7 @@ IDs may differ only after each side binds them to its own write or queue job.
 | `memory_state/released_memory_changes_v1.token` | Require a fresh UUIDv4 value, absent from seeded values, unique on that side, and stored in the matching owner's state document. |
 | Goal event ID and path | Each event ID matches its path, parent goal and latest progress sequence; semantic payloads are compared after removing only the independently checked ID and timestamp. |
 | `batch_pipeline_privacy/{sha256(uid)}.memo_token` and `.memo_schema` | Both sides must have distinct, fresh Python-format UUIDv4 hex tokens absent from seeded values, matching memo schema, and generation/account_epoch/purging/blocked/memo_blocked equal to each side's seed and to the other side. Measured Go reads, writes and deletes must each be at most the paired Python count for the same privacy document. |
+| `sync_reprocess_outbox/{id}.summary_seen_by` | Platform ruling `01a239da-72b5-779a-8892-c79020bbff04` permits Python's own receipt-owner UUIDv4 against explicit Go null when both receipts are dormant, settled, have cleared dispatch subjects, share an integer row version, and have zero lease expiry. The pre-erasure comparison also requires the receipt to be absent from both final views under the paired erasure checks. |
 
 `invalid_token_binding` rows include a per-slot `failure_reason` such as
 `prepared_source_version_mismatch` or `home_dirty_receipt_missing`. The reason contains no token

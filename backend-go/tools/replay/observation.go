@@ -29,6 +29,7 @@ func compareObservationsForRun(python, goRun *observation, pythonTokens, goToken
 	pairedErasure := pythonFinalization != python && goFinalization != goRun
 	if !pairedErasure {
 		reviewSpeakerDifferences(&diffs, pythonFinalization, goFinalization)
+		reviewClearedSummarySeenBy(diffs, python, goRun, nil, nil)
 	}
 	reviewRuledSyncWrites(&diffs, python, goRun)
 	applyComparisonRules(diffs, python, goRun, pythonTokens, goTokens)
@@ -44,6 +45,9 @@ func compareObservationsForRun(python, goRun *observation, pythonTokens, goToken
 		pyPreTokens := homeTokenCountsForView(pythonTokens, python, pythonFinalization)
 		goPreTokens := homeTokenCountsForView(goTokens, goRun, goFinalization)
 		applyComparisonRules(preWipe, pythonFinalization, goFinalization, pyPreTokens, goPreTokens)
+		if python.Derived != nil && goRun.Derived != nil {
+			reviewClearedSummarySeenBy(preWipe, pythonFinalization, goFinalization, python.Derived, goRun.Derived)
+		}
 		validateTimestampEvidence(&preWipe, "python", pythonFinalization)
 		validateTimestampEvidence(&preWipe, "go", goFinalization)
 		validateHomeTokenEvidence(&preWipe, "python", pythonFinalization, pyPreTokens)
