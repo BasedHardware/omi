@@ -34,6 +34,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from .retention_contract import floor_violations, load as load_retention_contract
+else:
+    from retention_contract import floor_violations, load as load_retention_contract
+
 CHUNKS_PREFIX = "chunks/"
 ALLOWED_ACTIONS = {"Delete", "SetStorageClass"}
 ALLOWED_SOURCE_CLASSES = {"STANDARD", "MULTI_REGIONAL"}
@@ -202,6 +207,8 @@ def validate_against_live(
     versioning = live.get("versioning")
     enabled = versioning.get("enabled") if isinstance(versioning, Mapping) else None
     if bucket == REGIONAL_BUCKET:
+        if floor_violations(load_retention_contract(), bucket, desired.get("lifecycle")):
+            errors.append("regional lifecycle conflicts with the accepted staging retention floor")
         soft_delete = live.get("softDeletePolicy")
         retention = soft_delete.get("retentionDurationSeconds") if isinstance(soft_delete, Mapping) else None
         location = str(live.get("location") or "").lower()

@@ -333,13 +333,17 @@ def test_regional_apply_and_rollback_are_scoped_to_the_derived_bucket():
         "location": "US-CENTRAL1",
         "softDeletePolicy": {"retentionDurationSeconds": "604800"},
     }
-    assert validate_against_live(desired, live) == []
-    assert validate_against_live(desired, {**live, "location": "US"})
+    assert validate_against_live(desired, live) == [
+        "regional lifecycle conflicts with the accepted staging retention floor"
+    ]
+    assert len(validate_against_live(desired, {**live, "location": "US"})) == 2
     applied_rules = _rules(desired)
     applied_rules[-1]["condition"]["sizeAboveBytes"] = "131072"
     applied = {**live, "lifecycle": {"rule": applied_rules}}
     desired = _load("prod-regional.json")
-    assert validate_against_live(desired, applied, expect_applied=True) == []
+    assert validate_against_live(desired, applied, expect_applied=True) == [
+        "regional lifecycle conflicts with the accepted staging retention floor"
+    ]
     assert validate_against_live(rollback, applied, allow_rule_removal_of=_rules(desired)) == []
     applied_rules.append({"action": {"type": "Delete"}, "condition": {"age": 1, "matchesPrefix": ["audio/"]}})
     assert validate_against_live(rollback, applied, allow_rule_removal_of=_rules(desired))

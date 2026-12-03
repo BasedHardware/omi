@@ -59,7 +59,11 @@ admission gates. It requires `APPLY_STORAGE_LIFECYCLE_PROD_REGIONAL` and a
 bucket-scoped workflow identity authorized for describe, notification list,
 and lifecycle update. Provisioning that access needs separate approval.
 
-Get David's approval before applying. Estimate objects already eligible under
+Get David's approval before applying. The shared retention floor currently
+prohibits the proposed age-based `syncing/` Delete. Resolve the conflict
+with the staging-custody owner and record the approved resolution in
+`retention_contract.json` before dispatch. The validator blocks apply while the
+floor is violated. Estimate objects already eligible under
 each rule and the transition charges before the write, since age rules also
 match existing data. Only `merged/`, `playback/`, and `syncing/` expire.
 The age-30 Coldline transition is for Standard batch chunks over 128 KiB.
