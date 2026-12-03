@@ -119,6 +119,12 @@ import 'package:omi/backend/schema/message_event.dart'
         SegmentsDeletedEvent,
         SttCapLiveHeldEvent;
 
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/wals/wal_ring_position.dart' show ringDeviceKey;
+import 'package:omi/providers/user_provider.dart';
+import 'package:provider/provider.dart' show ReadContext;
+
+part 'capture_pendant_journal.dart';
 part 'capture_speaker_events.dart';
 part 'capture_transcript_snapshot.dart';
 part 'capture_uplink_policy.dart';
@@ -142,7 +148,11 @@ class _CaptureSocketEventListener implements ITransctiptSegmentSocketServiceList
 
   @override
   void onMessageEventReceived(MessageEvent event) {
-    if (_isCurrent) controller.onMessageEventReceived(event);
+    if (!_isCurrent) return;
+    if (event is MessageServiceStatusEvent && (event.status == 'ready' || event.status == 'pendant_journal_policy')) {
+      controller._journalAdvertisement(event.pendantJournal);
+    }
+    controller.onMessageEventReceived(event);
   }
 
   @override
@@ -2302,6 +2312,9 @@ class CaptureController extends ChangeNotifier
           _commandBytes.add(payload);
         }
 
+        if (blePayload != null &&
+            codec == BleAudioCodec.opusFS320 &&
+            _journalPacket(packetIndex, snapshot[2], blePayload)) return;
         _checkLocalPreviewGate(codec);
 
         // Batch routing happens before either ordinary WAL or WS ownership.
@@ -3129,6 +3142,7 @@ class CaptureController extends ChangeNotifier
     _stopLimitlessCustomLiveWatch();
     _clearIngressByteObserver();
     _uplinkSilence.cancel();
+    PendantJournal.instance.disconnect(this);
     _captureControllerDisposed = true;
     _retireConversationClosures(accountChanged: false);
     _reconnectGraceTimer?.cancel();

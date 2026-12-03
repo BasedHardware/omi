@@ -1,0 +1,49 @@
+part of 'capture_controller.dart';
+
+extension _PendantJournalCapture on CaptureController {
+  void _journalAdvertisement(Object? capability) {
+    final device = _recordingDevice;
+    final lane = PendantJournal.instance;
+    if (device == null || capability == null) {
+      lane.disconnect(this);
+      return;
+    }
+    final owner = _preferences.uid;
+    final policy = _preferences.capturePolicy.revision;
+    final deviceRevision = _deviceIdentityRevision;
+    bool eligible() {
+      if (_captureControllerDisposed ||
+          _recordingDevice?.id != device.id ||
+          _deviceIdentityRevision != deviceRevision ||
+          _preferences.uid != owner ||
+          !_admitsCapture(policy) ||
+          _omiCallActive ||
+          device.type != DeviceType.omi ||
+          _preferences.batchModeEnabled ||
+          _shouldEnableNativeBackgroundStreaming ||
+          _preferences.customSttConfig.isEnabled ||
+          _socket?.customSttMode == true ||
+          OnDeviceTranscriptionController.instance.shouldKeepAudioLocal ||
+          deviceOnboardingProvider?.isOnboardingActive == true) return false;
+      final user = globalNavigatorKey.currentContext?.read<UserProvider>();
+      return user != null && user.privateCloudSyncKnown && user.privateCloudSyncEnabled;
+    }
+
+    unawaited(lane.advertise(this, capability,
+        owner: owner,
+        device: ringDeviceKey(device.id),
+        firmware: device.firmwareRevision,
+        eligible: eligible,
+        stream: () =>
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
+            _socket?.state == SocketServiceState.connected));
+  }
+
+  bool _journalPacket(int counter, int fragment, List<int> payload) {
+    final barrier = _pendingEnd;
+    final exact = barrier?.barrier == EndBarrier.pendantMarker && barrier?.targetPacket == counter;
+    final accepted = PendantJournal.instance.append(this, counter, fragment, payload, end: exact);
+    if (accepted && exact) barrier?.complete(EndLane.pending);
+    return accepted;
+  }
+}

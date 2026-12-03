@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
 
 import 'package:awesome_notifications/awesome_notifications.dart';
 
@@ -253,6 +255,10 @@ class UserProvider with ChangeNotifier {
       // (and lose recordings the user meant to keep) on a transient error.
       if (enabled != null) {
         _privateCloudSyncEnabled = enabled;
+        if (enabled) {
+          unawaited(PendantJournal.instance.recover(
+              SharedPreferencesUtil().uid, () => generation == _sessionGeneration && _privateCloudSyncEnabled));
+        }
         _privateCloudSyncKnown = true;
       }
     } catch (e) {
