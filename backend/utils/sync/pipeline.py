@@ -58,7 +58,6 @@ from utils.sync import cap_recovery_provider
 from utils.sync.staging_custody import add_staging_derivatives, cleanup_sync_staging, make_staging_custody_receipt
 from utils.sync import conversation_turn as conversation_turn_lease
 
-from utils.audio_index_writer import finalize_files
 from database import conversations as conversations_db
 from database import capture_end as capture_end_db
 from database.summary_processing import claim_from_snapshot
@@ -2270,6 +2269,8 @@ def _finalize_sync_audio_files(uid: str, response: dict):
     persist them on each conversation — exactly as the realtime flush does — then warm the
     playback artifact. Rebuild+replace is idempotent across retries (create_audio_files_from_chunks
     always rebuilds from the full chunk listing)."""
+    from utils.audio_index_writer import finalize_files
+
     conversation_ids = set(response.get('new_memories', set())) | set(response.get('updated_memories', set()))
     for conversation_id in conversation_ids:
         try:
