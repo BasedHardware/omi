@@ -13,6 +13,7 @@ import 'package:omi/pages/home/widgets/home_daily_recaps_setting.dart';
 import 'package:omi/pages/settings/developer_firmware_flash_page.dart';
 import 'package:omi/pages/settings/developer_mcp_section.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
+import 'package:omi/pages/speechsign/speechsign_webview_page.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/pages/settings/widgets/developer_api_keys_section.dart';
 import 'package:omi/providers/developer_mode_provider.dart';
@@ -313,6 +314,12 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
           subtitle: l10n.dailyRecapsOnHomeDescription,
           value: HomeDailyRecapsSetting.enabled,
           onChanged: (v) => setState(() => HomeDailyRecapsSetting.enabled = v),
+        ),
+        OmiSettingsRow(
+          leading: const FaIcon(FontAwesomeIcons.hands),
+          title: 'SpeechSign (Preview)',
+          subtitle: 'Open SpeechSign sign-language avatar webview',
+          onTap: () => routeToPage(context, const SpeechSignWebViewPage()),
         ),
       ],
     );
