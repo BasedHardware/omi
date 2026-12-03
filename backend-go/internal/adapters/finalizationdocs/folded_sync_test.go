@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -80,11 +83,7 @@ func TestFoldedSyncExpirySealsPausedProducerBeforeSQLFences(t *testing.T) {
 	h := queuetest.Open(t, queuetest.Policy(), kind)
 	service := finalization.Service{Queue: h.Store, Lifecycle: store, Folded: store}
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
-	plan, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
-	intent := plan.Intent
-	if err != nil || intent.OwnerEpoch != 2 {
-		t.Fatalf("plan = %+v %v", intent, err)
-	}
+	intent := firstFoldedIntent(req.Ref)
 	if _, err := service.StageFoldedSync(t.Context(), intent); err != nil {
 		t.Fatal(err)
 	}
@@ -93,8 +92,12 @@ func TestFoldedSyncExpirySealsPausedProducerBeforeSQLFences(t *testing.T) {
 	if *job.Outcome != queue.TerminalFenced {
 		t.Fatalf("expiry job = %+v", job)
 	}
-	if err := store.BindFoldedSync(t.Context(), scope, plan); !errors.Is(err, finalization.ErrStale) {
-		t.Fatalf("late bind = %v", err)
+	late, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, func(finalization.Intent, bool) error {
+		t.Fatal("expired admission reached SQL")
+		return nil
+	})
+	if err != nil || late != (finalization.Intent{}) {
+		t.Fatalf("late admission = %v, %v", late, err)
 	}
 	if row := read(t, bench, conversationPath); row["finalization_engine"] != "python" ||
 		row["finalization_owner_epoch"] != int64(2) || row[foldedCustodyField] != nil {
@@ -113,18 +116,17 @@ func TestFoldedSyncBindWinsExpiryAndRefusesOversize(t *testing.T) {
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
 	pending["large"] = strings.Repeat("s", foldedAdmissionBytes)
 	put(t, bench, conversationPath, pending)
-	if _, err := store.PlanFoldedSync(t.Context(), scope, req.Ref); !errors.Is(err, ErrFoldedSize) {
-		t.Fatalf("oversize plan = %v", err)
+	if _, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, func(finalization.Intent, bool) error {
+		t.Fatal("oversize admission reached SQL")
+		return nil
+	}); !errors.Is(err, ErrFoldedSize) {
+		t.Fatalf("oversize admission = %v", err)
 	}
 	delete(pending, "large")
 	put(t, bench, conversationPath, pending)
-	plan, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
-	intent := plan.Intent
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.BindFoldedSync(t.Context(), scope, plan); err != nil {
-		t.Fatal(err)
+	intent, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, acceptFoldedReservation)
+	if err != nil || intent != firstFoldedIntent(req.Ref) {
+		t.Fatalf("admission = %v, %v", intent, err)
 	}
 	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
 	if expired, err := store.ExpireFoldedSync(t.Context(), guard, intent); expired || err != nil {
@@ -135,80 +137,85 @@ func TestFoldedSyncBindWinsExpiryAndRefusesOversize(t *testing.T) {
 	}
 }
 
-func TestFoldedSyncRefusesSourceThatEntersHoldBeforeBind(t *testing.T) {
-	store, bench, req := setup(t)
-	store.SyncOnly = true
-	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
-		return tx.UpdateAtVersion(ref, fields, version)
-	}
-	source := document{"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1)}
-	put(t, bench, conversationPath, source)
-	scope := queue.AdmittingForTest(t, req.Ref.Owner)
-	plan, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
-	if err != nil || plan.Bound || !plan.Intent.FoldedSync() {
-		t.Fatalf("plan before hold = %+v, %v, %v", plan.Intent, plan.Bound, err)
-	}
-
-	source["sync_processing_hold"] = document{"held": true}
-	put(t, bench, conversationPath, source)
-	if err := store.BindFoldedSync(t.Context(), scope, plan); !errors.Is(err, finalization.ErrStale) {
-		t.Fatalf("bind after hold = %v", err)
-	}
-	if plan, err := store.PlanFoldedSync(t.Context(), scope, req.Ref); err != nil || plan.Bound || plan.Intent != (finalization.Intent{}) {
-		t.Fatalf("plan after hold = %+v, %v, %v", plan.Intent, plan.Bound, err)
-	}
-	row := read(t, bench, conversationPath)
-	if row["finalization_engine"] != "pending" || row["finalization_owner_epoch"] != int64(1) ||
-		row[foldedCustodyField] != nil || !field[bool](field[map[string]any](row, "sync_processing_hold"), "held") {
-		t.Fatalf("hold changed custody: %+v", row)
+func firstFoldedIntent(ref finalization.Ref) finalization.Intent {
+	return finalization.Intent{
+		Ref: ref, JobID: finalization.JobID(ref, 1), Trigger: rules.SyncUpdate,
+		OwnerEpoch: 2, Revision: 1, SourceRevision: 1,
 	}
 }
 
-func TestFoldedSyncPlanRechecksVersionAndDeletionAtBind(t *testing.T) {
+func acceptFoldedReservation(finalization.Intent, bool) error { return nil }
+
+func TestFoldedSyncAdmissionRefusesHoldAndDeletionBeforeReservation(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		want error
 	}{
-		{"metadata", nil},
+		{"processing hold", nil},
 		{"account deletion", docstore.ErrOwnerDeleting},
-		{"conversation tombstone", finalization.ErrStale},
+		{"conversation tombstone", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, bench, req := setup(t)
 			store.SyncOnly = true
-			store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
-				return tx.UpdateAtVersion(ref, fields, version)
-			}
 			source := document{"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
 				"finalization_engine": "pending", "finalization_owner_epoch": int64(1)}
-			put(t, bench, conversationPath, source)
-			scope := queue.AdmittingForTest(t, req.Ref.Owner)
-			plan, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
-			if err != nil || plan.SourceVersion.IsZero() {
-				t.Fatalf("plan = %+v, %v", plan.Intent, err)
-			}
 			switch tc.name {
-			case "metadata":
-				source["title"] = "updated"
-				put(t, bench, conversationPath, source)
+			case "processing hold":
+				source["sync_processing_hold"] = document{"held": true}
 			case "account deletion":
 				bench.Mark(t, req.Ref.Owner, document{"wipe_status": "running"})
 			case "conversation tombstone":
 				put(t, bench, "users/"+req.Ref.Owner+"/deleted_conversations/"+req.Ref.ID, document{"deleted": true})
 			}
-			if err := store.BindFoldedSync(t.Context(), scope, plan); !errors.Is(err, tc.want) {
-				t.Fatalf("bind error = %v, want %v", err, tc.want)
+			put(t, bench, conversationPath, source)
+			scope := queue.AdmittingForTest(t, req.Ref.Owner)
+			intent, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, func(finalization.Intent, bool) error {
+				t.Fatal("refused admission reached SQL")
+				return nil
+			})
+			if !errors.Is(err, tc.want) || intent != (finalization.Intent{}) {
+				t.Fatalf("admission = %v, %v, want %v", intent, err, tc.want)
 			}
-			saved := read(t, bench, conversationPath)
-			if tc.want == nil {
-				if saved["title"] != "updated" || saved["finalization_job_id"] != plan.Intent.JobID {
-					t.Fatalf("compatible update was lost or did not bind: %+v", saved)
-				}
-			} else if saved[foldedCustodyField] != nil {
-				t.Fatalf("deletion fence left Go custody: %+v", saved)
+			if saved := read(t, bench, conversationPath); saved[foldedCustodyField] != nil {
+				t.Fatalf("refused admission left Go custody: %+v", saved)
 			}
 		})
+	}
+}
+
+func TestFoldedSyncAdmissionRetriesReservationAndReusesCommittedBinding(t *testing.T) {
+	store, bench, req := setup(t)
+	store.SyncOnly = true
+	var bindAttempts int
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		bindAttempts++
+		if bindAttempts == 1 {
+			return status.Error(codes.Aborted, "retry fixture bind")
+		}
+		return tx.UpdateAtVersion(ref, fields, version)
+	}
+	put(t, bench, conversationPath, document{
+		"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
+		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+	})
+	kind := finalization.Declaration()
+	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
+	h := queuetest.Open(t, queuetest.Policy(), kind)
+	service := finalization.Service{Queue: h.Store, Lifecycle: store, Folded: store}
+	req.Trigger, req.DispatchAvailable = rules.SyncUpdate, true
+	req.PendingOwnerEpoch, req.ExpectedSourceRevision = 1, 1
+	intent, err := service.Admit(t.Context(), req)
+	if err != nil || intent != firstFoldedIntent(req.Ref) || bindAttempts != 2 {
+		t.Fatalf("admission = %v, %v, binds = %d", intent, err, bindAttempts)
+	}
+	repeated, err := service.Admit(t.Context(), req)
+	if err != nil || repeated != intent || bindAttempts != 2 {
+		t.Fatalf("same-key retry = %v, %v, binds = %d", repeated, err, bindAttempts)
+	}
+	bench.Mark(t, req.Ref.Owner, document{"wipe_status": "running"})
+	if _, err := service.Admit(t.Context(), req); !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("same-key retry after account deletion = %v", err)
 	}
 }
 
@@ -218,8 +225,12 @@ type bindOnExpiry struct {
 }
 
 func (s bindOnExpiry) ExpireFoldedSync(ctx context.Context, g queue.Guarded, intent finalization.Intent) (bool, error) {
-	if err := s.BindFoldedSync(ctx, s.admit, finalization.FoldedSyncPlan{Intent: intent}); err != nil {
+	bound, err := s.AdmitFoldedSync(ctx, s.admit, intent.Ref, acceptFoldedReservation)
+	if err != nil {
 		return false, err
+	}
+	if bound != intent {
+		return false, finalization.ErrStale
 	}
 	return s.Store.ExpireFoldedSync(ctx, g, intent)
 }
@@ -250,11 +261,7 @@ func TestFoldedSyncBindDuringExhaustionReactivatesSameSQLJob(t *testing.T) {
 	h := queuetest.Open(t, policy, kind)
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
 	service := &finalization.Service{Queue: h.Store, Lifecycle: store, Folded: bindOnExpiry{Store: store, admit: scope}}
-	plan, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
-	intent := plan.Intent
-	if err != nil {
-		t.Fatal(err)
-	}
+	intent := firstFoldedIntent(req.Ref)
 	staged, err := service.StageFoldedSync(t.Context(), intent)
 	if err != nil {
 		t.Fatal(err)

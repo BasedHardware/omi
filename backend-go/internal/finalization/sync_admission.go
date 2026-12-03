@@ -11,21 +11,20 @@ func (s *Service) admitFoldedSync(ctx context.Context, req AdmissionRequest) (In
 	var intent Intent
 	err := s.Queue.Tenant(ctx, ref.Owner, func(scope *queue.Scope) error {
 		return scope.Subject(ctx, Kind, ref.ID, func() error {
-			plan, err := s.Folded.PlanFoldedSync(ctx, scope.Admitting(), ref)
-			intent = plan.Intent
-			if err != nil || intent == (Intent{}) {
+			var terminal bool
+			err := scope.WithEnqueue(ctx, func(admitting queue.Admitting, enqueue func(queue.NewJob) (queue.Job, error)) error {
+				var admitErr error
+				intent, admitErr = s.Folded.AdmitFoldedSync(ctx, admitting, ref, func(in Intent, bound bool) error {
+					var reserveErr error
+					terminal, reserveErr = reserveFoldedSync(enqueue, req, in, bound)
+					return reserveErr
+				})
+				return admitErr
+			})
+			if err != nil || intent == (Intent{}) || terminal {
 				return err
 			}
-			if intent.Ref != ref || !intent.FoldedSync() {
-				return ErrInvalid
-			}
-			if req.PendingOwnerEpoch > 0 && intent.OwnerEpoch-1 != req.PendingOwnerEpoch {
-				return ErrStale
-			}
-			if !plan.Bound && req.ExpectedSourceRevision > 0 && intent.SourceRevision != req.ExpectedSourceRevision {
-				return ErrSourceChanged
-			}
-			return s.scheduleFoldedSync(ctx, scope, plan)
+			return scope.Activate(ctx, intent.JobID)
 		})
 	})
 	if err != nil {
@@ -34,27 +33,31 @@ func (s *Service) admitFoldedSync(ctx context.Context, req AdmissionRequest) (In
 	return intent, nil
 }
 
-// The caller holds the subject lock through queue reservation and Firestore binding.
-func (s *Service) scheduleFoldedSync(ctx context.Context, scope *queue.Scope, plan FoldedSyncPlan) error {
-	intent := plan.Intent
-	job, err := enqueueIntent(ctx, scope, intent)
+func reserveFoldedSync(enqueue func(queue.NewJob) (queue.Job, error), req AdmissionRequest, in Intent, bound bool) (bool, error) {
+	if in.Ref != req.Ref || !in.FoldedSync() {
+		return false, ErrInvalid
+	}
+	if req.PendingOwnerEpoch > 0 && in.OwnerEpoch-1 != req.PendingOwnerEpoch {
+		return false, ErrStale
+	}
+	if !bound && req.ExpectedSourceRevision > 0 && in.SourceRevision != req.ExpectedSourceRevision {
+		return false, ErrSourceChanged
+	}
+	newJob, err := in.newJob()
 	if err != nil {
-		return err
+		return false, err
 	}
-	if job.Outcome != nil {
-		if plan.Bound && *job.Outcome == queue.TerminalSuccess {
-			return nil
-		}
-		return queue.ErrState
+	job, err := enqueue(newJob)
+	if err != nil {
+		return false, err
 	}
-	// The plan verified a live binding. An already active job can reuse
-	// it without another Firestore transaction.
-	if !plan.Bound || job.Initializing {
-		if err := s.Folded.BindFoldedSync(ctx, scope.Admitting(), plan); err != nil {
-			return err
-		}
+	if !matchesEnqueuedIntent(job, in) {
+		return false, ErrInvalid
 	}
-	return scope.Activate(ctx, intent.JobID)
+	if job.Outcome != nil && (!bound || *job.Outcome != queue.TerminalSuccess) {
+		return false, queue.ErrState
+	}
+	return job.Outcome != nil, nil
 }
 
 func (s *Service) expireFoldedSync(ctx context.Context, run *queue.Reconcile, intent Intent) (bool, error) {

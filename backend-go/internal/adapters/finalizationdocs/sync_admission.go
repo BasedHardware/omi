@@ -23,24 +23,44 @@ const (
 // ErrFoldedSize is a serving admission refusal before Go takes custody.
 var ErrFoldedSize = errors.New("finalization documents: folded admission exceeds size budget")
 
-// PlanFoldedSync reads the owner fence before reserving the SQL queue job.
-func (s Store) PlanFoldedSync(ctx context.Context, a queue.Admitting, ref finalization.Ref) (finalization.FoldedSyncPlan, error) {
-	var plan finalization.FoldedSyncPlan
-	err := s.foldedAdmissionTxn(ctx, a, ref, "admission_plan", func(_ *docstore.Tx, _ docstore.Ref, row document, version time.Time) error {
+// AdmitFoldedSync keeps the live deletion markers and the source in the same
+// transaction as the bind. The SQL reservation remains initializing until commit.
+func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, ref finalization.Ref, reserve func(finalization.Intent, bool) error) (finalization.Intent, error) {
+	var reserved finalization.Intent
+	err := s.foldedAdmissionTxn(ctx, a, ref, "admission", func(tx *docstore.Tx, path docstore.Ref, row document, version time.Time) error {
 		intent := plannedSyncIntent(ref, row)
-		plan = finalization.FoldedSyncPlan{Intent: intent}
-		if !intent.FoldedSync() {
+		// An aborted attempt may already have reserved SQL. Do not switch
+		// to another input or bind after the original input becomes ineligible.
+		if reserved != (finalization.Intent{}) && intent != reserved {
+			return finalization.ErrStale
+		}
+		if intent == (finalization.Intent{}) {
 			return nil
 		}
-		plan.Bound = row[foldedCustodyField] != nil
-		if plan.Bound {
+		bound := row[foldedCustodyField] != nil
+		var patch document
+		if !bound {
+			if s.StageSyncBind == nil {
+				return finalization.ErrInvalid
+			}
+			patch = syncBinding(intent, s.Clock.Now().UTC())
+			if err := checkFoldedSize(row, patch); err != nil {
+				return err
+			}
+		}
+		if err := reserve(intent, bound); err != nil {
+			return err
+		}
+		reserved = intent
+		if bound {
 			return nil
 		}
-		plan.SourceVersion = version
-		plan.PlannedAt = s.Clock.Now().UTC()
-		return checkFoldedSize(row, syncBinding(intent, plan.PlannedAt))
+		return s.StageSyncBind(tx, ref, path, patch, version)
 	})
-	return plan, err
+	if err != nil {
+		return finalization.Intent{}, err
+	}
+	return reserved, nil
 }
 
 func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
@@ -89,58 +109,6 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 		return finalization.Intent{}
 	}
 	return finalization.Intent{}
-}
-
-// BindFoldedSync commits the planned binding under live deletion guards and
-// the exact source version. A changed source goes through the full recheck.
-func (s Store) BindFoldedSync(ctx context.Context, a queue.Admitting, plan finalization.FoldedSyncPlan) error {
-	intent := plan.Intent
-	if s.StageSyncBind == nil || !s.SyncOnly || !intent.FoldedSync() {
-		return finalization.ErrInvalid
-	}
-	if plan.SourceVersion.IsZero() {
-		return s.bindFoldedSync(ctx, a, intent)
-	}
-	path, err := conversationRef(intent.Ref)
-	if err != nil {
-		return err
-	}
-	attempts, err := s.Docs.FencedLimited(ctx, a, intent.Ref.Owner, foldedTxnAttempts, func(tx *docstore.Tx) error {
-		deleted, tombstoneErr := conversationTombstoned(tx, intent.Ref)
-		if tombstoneErr != nil {
-			return tombstoneErr
-		}
-		if deleted {
-			return finalization.ErrStale
-		}
-		return s.StageSyncBind(tx, intent.Ref, path, syncBinding(intent, plan.PlannedAt), plan.SourceVersion)
-	})
-	if s.ObserveFoldedAttempts != nil {
-		s.ObserveFoldedAttempts("admission_bind", attempts)
-	}
-	if docstore.IsVersionConflict(err) {
-		// A compatible metadata update can preserve the same intent. Read
-		// current source facts before retrying, including the size limit.
-		return s.bindFoldedSync(ctx, a, intent)
-	}
-	return classify(err)
-}
-
-func (s Store) bindFoldedSync(ctx context.Context, a queue.Admitting, intent finalization.Intent) error {
-	now := s.Clock.Now().UTC()
-	return s.foldedAdmissionTxn(ctx, a, intent.Ref, "admission_bind", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
-		if plannedSyncIntent(intent.Ref, row) != intent {
-			return finalization.ErrStale
-		}
-		if row[foldedCustodyField] != nil {
-			return nil
-		}
-		patch := syncBinding(intent, now)
-		if err := checkFoldedSize(row, patch); err != nil {
-			return err
-		}
-		return s.StageSyncBind(tx, intent.Ref, ref, patch, time.Time{})
-	})
 }
 
 func syncBinding(intent finalization.Intent, now time.Time) document {

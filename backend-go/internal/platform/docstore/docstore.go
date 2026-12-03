@@ -316,14 +316,6 @@ func (t *Tx) UpdateAtVersion(ref Ref, fields map[string]any, version time.Time) 
 	return t.tx.Update(t.store.client.Doc(ref.path), updates, firestore.LastUpdateTime(version))
 }
 
-// IsVersionConflict identifies a rejected conditional update so a caller can
-// rebuild its plan from the current source.
-func IsVersionConflict(err error) bool {
-	var fault *CallError
-	return errors.Is(err, ErrMissing) || errors.As(err, &fault) &&
-		fault.Kind == KindRejected && fault.Code == codes.FailedPrecondition.String()
-}
-
 // classify turns an SDK error into one of this package's errors. An error that fn returned
 // itself, including this package's sentinels, passes through unchanged.
 func classify(err error) error {

@@ -177,15 +177,12 @@ func TestUnreadableFoldedSyncDeadLetterLeavesNoAttentionItem(t *testing.T) {
 		"transcript_segments": ciphertext, "transcript_segments_compressed": true,
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
-	plan, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
+	intent, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, acceptFoldedReservation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bindErr := store.BindFoldedSync(t.Context(), scope, plan); bindErr != nil {
-		t.Fatal(bindErr)
-	}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, plan.Intent.JobID)
-	claim := finalization.Claim{Intent: plan.Intent, Epoch: 1}
+	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	claim := finalization.Claim{Intent: intent, Epoch: 1}
 	if _, _, beginErr := store.BeginSync(t.Context(), guard, claim); beginErr != nil {
 		t.Fatal(beginErr)
 	}

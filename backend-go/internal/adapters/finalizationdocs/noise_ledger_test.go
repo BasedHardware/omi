@@ -22,13 +22,9 @@ func TestFoldedEmptyDiscardSettlesJobWithConversation(t *testing.T) {
 		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
-	plan, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
-	intent := plan.Intent
+	intent, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, acceptFoldedReservation)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if bindErr := store.BindFoldedSync(t.Context(), scope, plan); bindErr != nil {
-		t.Fatal(bindErr)
 	}
 	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
 	claim := finalization.Claim{Intent: intent, Epoch: 1}
@@ -84,12 +80,8 @@ func testFoldedLedgerReconciliation(t *testing.T, discard bool) {
 		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
-	plan, planErr := store.PlanFoldedSync(t.Context(), scope, req.Ref)
-	intent := plan.Intent
-	if planErr != nil {
-		t.Fatal(planErr)
-	}
-	if err := store.BindFoldedSync(t.Context(), scope, plan); err != nil {
+	intent, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, acceptFoldedReservation)
+	if err != nil {
 		t.Fatal(err)
 	}
 	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)

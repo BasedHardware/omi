@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -135,6 +136,38 @@ func (sc *Scope) Enqueue(ctx context.Context, n NewJob) (Job, bool, error) {
 		sc.store.signal()
 	}
 	return job, inserted, err
+}
+
+// WithEnqueue lends a tenant-scoped enqueue operation to a synchronous
+// admission callback. It revokes the operation before returning so a backend
+// transaction cannot retain access to the pinned queue connection.
+func (sc *Scope) WithEnqueue(ctx context.Context, fn func(Admitting, func(NewJob) (Job, error)) error) error {
+	reservation := &scopedEnqueue{scope: sc}
+	defer reservation.close()
+	return fn(sc.Admitting(), func(n NewJob) (Job, error) {
+		return reservation.enqueue(ctx, n)
+	})
+}
+
+type scopedEnqueue struct {
+	mu    sync.Mutex
+	scope *Scope
+}
+
+func (r *scopedEnqueue) enqueue(ctx context.Context, n NewJob) (Job, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.scope == nil || !r.scope.open.Load() {
+		return Job{}, ErrState
+	}
+	job, _, err := r.scope.Enqueue(ctx, n)
+	return job, err
+}
+
+func (r *scopedEnqueue) close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.scope = nil
 }
 
 type jobReader interface {

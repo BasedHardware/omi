@@ -17,20 +17,11 @@ type Outbox interface {
 	Admit(ctx context.Context, a queue.Admitting, req AdmissionRequest, decide func(rules.AdmissionFacts) rules.AdmissionAction) (Intent, error)
 }
 
-// FoldedAdmission plans from the serving source and arbitrates bind versus
-// expiry on that same conversation. Planning never transfers custody.
+// FoldedAdmission binds the serving source after reserve succeeds. A Firestore
+// retry can call reserve again for the same intent. Queue activation follows commit.
 type FoldedAdmission interface {
-	PlanFoldedSync(context.Context, queue.Admitting, Ref) (FoldedSyncPlan, error)
-	BindFoldedSync(context.Context, queue.Admitting, FoldedSyncPlan) error
+	AdmitFoldedSync(ctx context.Context, a queue.Admitting, ref Ref, reserve func(Intent, bool) error) (Intent, error)
 	ExpireFoldedSync(context.Context, queue.Guarded, Intent) (bool, error)
-}
-
-// FoldedSyncPlan carries the validated source binding across SQL reservation.
-type FoldedSyncPlan struct {
-	Intent        Intent
-	Bound         bool
-	SourceVersion time.Time
-	PlannedAt     time.Time
 }
 
 // FoldedHandback changes epoch and adopts settled progress in one Firestore
