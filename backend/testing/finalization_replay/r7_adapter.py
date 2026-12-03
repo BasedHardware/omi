@@ -112,6 +112,28 @@ def align_frozen_scope_seed(cases):
         first['speaker_id_scope'] = ':'.join(('legacy-conversation', capture, str(speaker_id)))
 
 
+def run_frozen_lifecycle(diag, cases, side, binary, database, backend, state_type, metrics):
+    align_frozen_scope_seed(cases)
+    assignment = run_path(str(Path(__file__).with_name('r7_assignment.py')))
+    case_name = assignment['UNREADABLE_SCOPE_CASE']
+    scope_witness = assignment['scope_witness']
+    seed = state_type.seed
+    witness = {}
+
+    def observe_seed(state, provider_url):
+        seed(state, provider_url)
+        if state.case['name'] == case_name:
+            with metrics.suspend_meter():
+                witness['seed'] = scope_witness(state.conversation.get().to_dict() or {})
+
+    with patch.object(state_type, 'seed', observe_seed):
+        results = diag._run_side(cases, side, binary, database, diag.DEFAULT_TEST_KEY, backend, SETTINGS)
+    for result in results:
+        if result['name'] == case_name and side in result:
+            result[side]['scope_witness'] = witness
+    return results
+
+
 def run_child(backend, side, phase, binary):
     # -I drops the caller's cwd, PYTHONPATH and user site. There is only one
     # product backend root in this process, even for Python imports on Go's side.
@@ -136,8 +158,7 @@ def run_child(backend, side, phase, binary):
                 privacy['observe_python'](metrics, state.CaseState) as annotate_privacy,
             ):
                 if side == 'python':
-                    align_frozen_scope_seed(cases)
-                    result = diag._run_side(cases, side, binary, database, diag.DEFAULT_TEST_KEY, backend, SETTINGS)
+                    result = run_frozen_lifecycle(diag, cases, side, binary, database, backend, state.CaseState, metrics)
                 else:
                     result = candidate_lifecycle(
                         raw_cases, cases, binary, database, diag.DEFAULT_TEST_KEY, backend, diag

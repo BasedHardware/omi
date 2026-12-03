@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 	"time"
@@ -8,6 +9,53 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 )
+
+func TestCaptureSyncSpeakersPreservesBatchAuthorityAndWithdrawsConflictingSyncClaims(t *testing.T) {
+	t.Parallel()
+	store := Store{Clock: clock.Fixed{T: time.Unix(1, 0)}, Codec: crypt.New("synthetic conversations test key")}
+	ref := Ref{Owner: "fixture-owner", ID: "fixture-conversation"}
+	batch := map[string]any{
+		"text": "batch", "speaker_id": 0, "speaker_id_scope": "final:batch:unit",
+		"speaker_match_source": "batch_pyannote", "start": 0, "end": 12,
+	}
+	first := map[string]any{
+		"text": "first", "speaker_id": 1, "speaker_id_scope": "sync:one", "is_user": true,
+		"speaker_match_source": "sync_embedding", "start": 12, "end": 24,
+	}
+	second := map[string]any{
+		"text": "second", "speaker_id": 2, "speaker_id_scope": "sync:two", "is_user": true,
+		"speaker_match_source": "sync_embedding", "start": 24, "end": 36,
+	}
+	row := map[string]any{"data_protection_level": "standard", "transcript_segments": []any{batch, first}}
+	fields := map[string]any{}
+	if err := store.stageSyncSpeakers(ref, fields, row); err != nil || len(fields) != 0 {
+		t.Fatalf("a single sync claim changed batch resolution: %v, %v", fields, err)
+	}
+
+	row["transcript_segments"] = []any{batch, first, second}
+	if err := store.stageSyncSpeakers(ref, fields, row); err != nil {
+		t.Fatal(err)
+	}
+	if resolution := field[map[string]any](fields, "speaker_resolution"); resolution["status"] != "unavailable" {
+		t.Fatalf("mixed scopes require unavailable resolution: %v", resolution)
+	}
+	raw, err := store.decodeTranscript(ref.Owner, fields["transcript_segments"], true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if original, err := json.Marshal(batch); err != nil || !bytes.Equal(raw[0], original) {
+		t.Fatalf("batch segment changed: %s, %v", raw[0], err)
+	}
+	for _, part := range raw[1:] {
+		var doc map[string]any
+		if err := json.Unmarshal(part, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc["is_user"] != false || doc["speaker_identity_status"] != "ambiguous" {
+			t.Fatalf("conflicting automatic owner retained: %v", doc)
+		}
+	}
+}
 
 func TestCaptureSyncSpeakersWithdrawsConflictingAutomaticOwners(t *testing.T) {
 	t.Parallel()

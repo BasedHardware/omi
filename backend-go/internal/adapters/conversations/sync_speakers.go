@@ -54,7 +54,7 @@ func (s Store) stageSyncSpeakers(ref Ref, fields, row map[string]any) error {
 		return err
 	}
 	segments, scopes, err := captureSegments(raw)
-	if err != nil || segments == nil {
+	if err != nil {
 		return err
 	}
 
@@ -64,6 +64,9 @@ func (s Store) stageSyncSpeakers(ref Ref, fields, row map[string]any) error {
 		resolution, err := captureSyncSpeakers(raw, segments)
 		if err != nil {
 			return err
+		}
+		if resolution.Status == "" {
+			return nil
 		}
 		status = resolution.Status
 		fields["speaker_resolution"] = map[string]any{
@@ -89,9 +92,6 @@ func captureSegments(raw []json.RawMessage) ([]captureSegment, []string, error) 
 		seg := &segments[i]
 		if err := json.Unmarshal(item, seg); err != nil {
 			return nil, nil, ErrUndecodable
-		}
-		if strings.HasPrefix(seg.Scope, "final:batch:") || strings.HasPrefix(seg.Provider.Scope, "final:batch:") {
-			return nil, nil, nil
 		}
 		if scope := resolverIdentifier(seg.Scope); scope != "" && len(scopes) < 8 && !slices.Contains(scopes, scope) {
 			scopes = append(scopes, scope)
@@ -128,7 +128,9 @@ func captureSyncSpeakers(raw []json.RawMessage, segments []captureSegment) (capt
 	ownerVoices := make(map[voice]struct{})
 	scopes := make(map[string]struct{})
 	speech := make(map[int]float64)
+	batch := false
 	for _, seg := range segments {
+		batch = batch || seg.batchAuthoritative()
 		id := seg.id()
 		if seg.IsUser && strings.HasPrefix(seg.Scope, "sync:") {
 			ownerVoices[voice{seg.Scope, id}] = struct{}{}
@@ -137,6 +139,12 @@ func captureSyncSpeakers(raw []json.RawMessage, segments []captureSegment) (capt
 			scopes[seg.Scope] = struct{}{}
 			speech[id] += max(0, seg.End-seg.Start)
 		}
+	}
+	conflicting := len(ownerVoices) > 1
+	if batch && !conflicting {
+		// The stored batch resolution owns this transcript. Only a legacy
+		// sync owner conflict needs capture-only abstention here.
+		return captureResolution{}, nil
 	}
 	result := captureResolution{Status: "capture", Participants: []int{}}
 	if len(scopes) > 1 {
@@ -150,7 +158,7 @@ func captureSyncSpeakers(raw []json.RawMessage, segments []captureSegment) (capt
 		slices.Sort(result.Participants)
 	}
 
-	changed, err := updateCaptureIdentities(raw, segments, len(ownerVoices) > 1)
+	changed, err := updateCaptureIdentities(raw, segments, conflicting)
 	result.Changed = changed
 	return result, err
 }
@@ -158,6 +166,9 @@ func captureSyncSpeakers(raw []json.RawMessage, segments []captureSegment) (capt
 func updateCaptureIdentities(raw []json.RawMessage, segments []captureSegment, conflicting bool) (bool, error) {
 	changed := false
 	for i, seg := range segments {
+		if seg.batchAuthoritative() {
+			continue
+		}
 		var doc map[string]json.RawMessage
 		if err := json.Unmarshal(raw[i], &doc); err != nil || doc == nil {
 			return false, ErrUndecodable
@@ -172,6 +183,10 @@ func updateCaptureIdentities(raw []json.RawMessage, segments []captureSegment, c
 		raw[i], changed = updated, true
 	}
 	return changed, nil
+}
+
+func (s captureSegment) batchAuthoritative() bool {
+	return strings.HasPrefix(s.Scope, "final:batch:") || strings.HasPrefix(s.Provider.Scope, "final:batch:")
 }
 
 func (s captureSegment) id() int {

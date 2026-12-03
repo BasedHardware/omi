@@ -14,6 +14,22 @@ PRIVACY_COUNTERS = {
     operation: f'batch_pipeline_privacy_document_{operation}' for operation in ('reads', 'writes', 'deletes')
 }
 _MEMO_TOKEN = re.compile(r'[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}')
+UNREADABLE_SCOPE_CASE = 'unreadable-ciphertext-dead-letters'
+
+
+def scope_witness(row):
+    index = row.get('recording_speaker_scopes')
+    segments = row.get('transcript_segments')
+    return {
+        'index_present': 'recording_speaker_scopes' in row,
+        'index_count': len(index) if isinstance(index, list) else None,
+        'creation_provenance': row.get('recording_speaker_scopes_at_creation'),
+        'transcript_encoding': type(segments).__name__,
+        'plaintext_segments': len(segments) if isinstance(segments, list) else None,
+        'scoped_segments': sum(bool(segment.get('speaker_id_scope')) for segment in segments)
+        if isinstance(segments, list)
+        else None,
+    }
 
 
 def privacy_operations(counts):
@@ -39,7 +55,7 @@ def _assignment_row(case, state, seed_document, encryption, *, recent_end=None):
             if field in row:
                 row[field] += offset
     segments = row['transcript_segments']
-    if case['name'] == 'unreadable-ciphertext-dead-letters':
+    if case['name'] == UNREADABLE_SCOPE_CASE:
         segments = seed_document({**case, 'document': {}}, state.cid)['transcript_segments']
     elif row.get('transcript_segments_compressed'):
         if isinstance(segments, str):
@@ -155,6 +171,16 @@ def measure_assignment(cases, side):
                         'memo_rotations_observed': memo_rotation(privacy_before, privacy_after),
                         'hold_pending': bool((stored.get(hold.FIELD) or {}).get('pending_since')),
                         'reads_by_path_and_call_site': state.read_sources.rows(),
+                        **(
+                            {
+                                'scope_witness': {
+                                    'assignment_input': scope_witness(row),
+                                    'committed': scope_witness(stored),
+                                }
+                            }
+                            if case['name'] == UNREADABLE_SCOPE_CASE
+                            else {}
+                        ),
                     }
                 )
     return results

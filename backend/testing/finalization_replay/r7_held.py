@@ -22,7 +22,7 @@ from testing.finalization_replay.corpus import seed_document
 from testing.finalization_replay.metrics import suspend_meter
 from testing.finalization_replay.ordinary_sync_retry import UNREADABLE
 from testing.finalization_replay.providers import allow_provider_port
-from testing.finalization_replay.r7_assignment import _assign, _assignment_row
+from testing.finalization_replay.r7_assignment import _assign, _assignment_row, privacy_operations, scope_witness
 from utils import encryption
 from utils.byok import has_byok_keys, set_byok_keys
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
@@ -178,6 +178,11 @@ def assign_and_enqueue(state, scope):
         'source_revision': revision,
         'outbox_key': row_id,
     }
+    if state.case['name'] == UNREADABLE:
+        state.held_assignment['scope_witness'] = {
+            'assignment_input': scope_witness(row),
+            'committed': scope_witness(stored),
+        }
     return ref, marked, hold
 
 
@@ -196,9 +201,23 @@ class HeldDelivery:
         with suspend_meter():
             return self.ref.get().to_dict() or {}
 
-    def deliver(self, token, now):
+    def deliver(self, token, now, *, phase):
         self.now = now
-        return self.consumer.run_push(self.ref.id, token, now=now).outcome.value
+        before = self.state.cost()['firestore_operations']
+        outcome = self.consumer.run_push(self.ref.id, token, now=now).outcome.value
+        after = self.state.cost()['firestore_operations']
+        counts = {key: after[key] - before[key] for key in before}
+        self.state.held_assignment.setdefault('delivery_operations', []).append(
+            {
+                'phase': phase,
+                'outcome': outcome,
+                'reads': counts['document_reads'] + counts['query_documents'],
+                'writes': counts['writes'],
+                'deletes': counts['deletes'],
+                'privacy': privacy_operations(counts),
+            }
+        )
+        return outcome
 
     def verify_quiet(self):
         # Before the due delivery the same callback refuses to release the hold.
@@ -212,7 +231,8 @@ class HeldDelivery:
 
     def recover(self):
         token = self.marked['task_token']
-        require(self.deliver(token, self.due + 1) == 'deferred', 'queued recovery did not defer')
+        outcome = self.deliver(token, self.due + 1, phase='lost_response_recovery')
+        require(outcome == 'deferred', 'queued recovery did not defer')
         parked = self.read_outbox()
         # Ownership parking puts the same obligation back on the sweep lane.
         require(
@@ -239,8 +259,9 @@ class HeldDelivery:
         token = renewed.get('task_token')
         old = self.marked['task_token']
         require(repaired['repaired'] >= 1 and token and token != old, 'sweep did not rotate the held wake')
-        require(self.deliver(old, now) == 'stale', 'old held wake was accepted')
-        require(self.deliver(token, now) == 'done', 'new held wake did not acknowledge')
+        require(self.deliver(old, now, phase='superseded_wake') == 'stale', 'old held wake was accepted')
+        outcome = self.deliver(token, now, phase='guarded_acknowledgement')
+        require(outcome == 'done', 'new held wake did not acknowledge')
         retained = self.read_outbox()
         require(not retained.get('uid') and not retained.get('conversation_id'), 'settled outbox still has an owner')
 
@@ -289,7 +310,7 @@ def drive_admission(state, delivery, origin, connect, connect_ex):
         ):
             delivery.verify_quiet()
             require(not requests, 'admission POST arrived before the quiet deadline')
-            outcome = delivery.deliver(delivery.marked['task_token'], delivery.due)
+            outcome = delivery.deliver(delivery.marked['task_token'], delivery.due, phase='initial_admission')
             if state.case.get('own_key'):
                 require(
                     decisions == [False] and not requests and outcome == 'done',
@@ -352,6 +373,9 @@ def run_worker(
                             }
                         )
                         state.expected_ciphertext = state.conversation.get().to_dict()
+                        state.held_assignment['scope_witness']['after_ciphertext_injection'] = scope_witness(
+                            state.expected_ciphertext
+                        )
                 send_control(process, binding)
             require(read_control(process, 'ORDINARY_SYNC_CHECKPOINT=') == 'settlement', 'missing worker settlement')
             wait_for_background()
