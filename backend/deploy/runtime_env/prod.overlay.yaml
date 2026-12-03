@@ -325,7 +325,8 @@ overlay:
     pusher:
       env:
         # SCA-2304: preserve the rollback after the pusher latency breaches. Re-asserted by the 2026-12-03 break-glass fold-back
-        # (run 47001650092); stays off until requalified (2026-11-15-pusher-codec-latency-budget.md).
+        # (run 47001650092); compression stays off until requalified
+        # (listen_pusher_pipeline/changes/2026-11-15-pusher-codec-latency-budget.md).
         AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED: {value: 'false', category: ops_kill}
         NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
