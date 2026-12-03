@@ -26,6 +26,9 @@ gcpServiceAccount: ""
 namespace: batch_pipeline_prod
 stage: prod
 dataPlaneProject: ""
+# Named Firestore database (SCA-6184 cutover sets omi-uc1). Empty emits nothing: the
+# process stays on (default), and staging keeps its post-render FIRESTORE_DATABASE_ID.
+firestoreDatabaseId: ""
 bucket: ""
 secretName: ""
 # Optional existing namespace-scoped decision-cache credentials. Leave empty

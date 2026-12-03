@@ -257,6 +257,9 @@ spec:
             - {name: BATCH_PIPELINE_WORDS_PROVIDER, value: parakeet}
             - {name: BATCH_PIPELINE_DIARIZER, value: pyannote}
             - {name: OMI_FIRESTORE_DATA_PLANE_PROJECT, value: {{ required "explicit customer data plane project required" .Values.dataPlaneProject | quote }}}
+{{- if .Values.firestoreDatabaseId }}
+            - {name: FIRESTORE_DATABASE_ID, value: {{ .Values.firestoreDatabaseId | quote }}}
+{{- end }}
             - {name: OMI_ENV_STAGE, value: {{ .Values.stage | quote }}}
             - {name: BATCH_PIPELINE_NAMESPACE, value: {{ .Values.namespace | quote }}}
             - {name: BUCKET_BATCH_PIPELINE, value: {{ required "dedicated staging bucket required" .Values.bucket | quote }}}

@@ -29102,6 +29102,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Switch'**
   String get onDeviceModelSwitch;
+
+  /// Firmware update blocked: the pendant's low battery reading is not believable (stuck or unconfirmed), so the app asks the user to charge it instead of quoting the number.
+  ///
+  /// In en, this message translates to:
+  /// **'Put Omi on its charger to update. Its battery reading may be out of date.'**
+  String get firmwareBatteryNeedsCharger;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

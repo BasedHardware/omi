@@ -1,6 +1,6 @@
 {
   "name": "home_background_inside_long_stretch",
-  "description": "One ten-minute stretch: a real conversation (about 620 words), a short background piece the wearer takes no part in (about 40 words, wearer not recognised: no line of the recording is the wearer's), then the conversation again (about 730 words). Production judges each piece on the whole stretch's words, so the background piece reaches Home as wearer_recognition_uncertain. Under CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=150 it is judged on its own words and hidden; both conversation pieces stay on Home. Production 2026-11-28 shape.",
+  "description": "One ten-minute stretch: a real conversation (about 620 words), a short background piece the wearer takes no part in (about 40 words, wearer not recognised: no line of the recording is the wearer's), then the conversation again (about 730 words). Production judges each piece on the whole stretch's words, so the background piece reaches Home as wearer_recognition_uncertain. Under CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=150 it is judged on its own words and marked uncertain_background_below_word_minimum; with CONVERSATIONS_V3_HOME_LIST_SHORT=on (production since 2026-12-02) it stays listed under that reason instead of being hidden. Both conversation pieces stay on Home. Production 2026-11-28 shape.",
   "origins": [
     {
       "id": "O",
@@ -1010,9 +1010,9 @@
   ],
   "expect": [
     {
-      "label": "background_hidden",
+      "label": "background_listed_under_minimum",
       "conversation_of": "A",
-      "visible": false,
+      "visible": true,
       "hidden_reason": "uncertain_background_below_word_minimum"
     },
     {

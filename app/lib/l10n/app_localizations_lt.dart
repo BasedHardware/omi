@@ -16582,4 +16582,8 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Perjungti';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs.';
 }

@@ -11,6 +11,8 @@ gcpServiceAccount: batch-pipeline-worker@based-hardware.iam.gserviceaccount.com
 bucket: based-hardware-batch-pipeline-staging
 audioDerivedBucket: null
 dataPlaneProject: based-hardware
+# Empty = (default) nam5; set to omi-uc1 at the SCA-6184 cutover.
+firestoreDatabaseId: ""
 stage: prod
 namespace: batch_pipeline_prod
 secretName: prod-omi-backend-secrets

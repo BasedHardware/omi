@@ -42,7 +42,6 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
         'utils/llm/speaker_evidence_prompt.py',
         'utils/llm/conversation_prompt_context.py',
         'utils/llm/output_language.py',
-        'utils/llm/action_item_v2.py',
         'utils/llm/conversation_processing.py',
         'utils/prompts.py',
         'models/structured.py',
@@ -87,7 +86,10 @@ PINNED: dict[str, dict[str, str]] = {
         # code path called it, so prompt text and output are unchanged.
         # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
         # SCA-4388 also changes explicit-template empty handling in a hashed module.
-        'notes-11': '23551a2f2a3e03f5cb27bb7dd77abbde446b65b00923b0edd2b0c848389db45f',
+        # Refreshed in place again (2026-12-01): deleting the ACTION_ITEMS_V2 arm removes utils/llm/action_item_v2.py
+        # from the sources and a prompt swap in conversation_processing.py that never ran for any account (no mode
+        # or cohort was ever bound), so prompt inputs and output are unchanged.
+        'notes-11': 'ad4467431b6707c53ec21fa11e69573834d30a61a12532aa232cf51d998a96c3',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

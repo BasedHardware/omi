@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Aquest telèfon té menys de 6 GB de memòria, per això fa servir Whisper base en lloc dels models més grans.",
     "onDeviceModelSwitchTitle": "Vols canviar el model de reconeixement de veu?",
     "onDeviceModelSwitchMessage": "S'eliminarà el model actual d'aquest telèfon i es baixarà {model} ({size}).",
-    "onDeviceModelSwitch": "Canvia"
+    "onDeviceModelSwitch": "Canvia",
+    "firmwareBatteryNeedsCharger": "Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada."
 }

@@ -567,6 +567,16 @@ def entries():
                 'transaction': (None, 'transaction binding only, no shape change'),
             },
         ),
+        DriverEntry(
+            'database.batch_pipeline_store.recent_pending',
+            base={'owner_key': 'owner-hash'},
+            domains={'namespace': namespaces},
+            neutrals={
+                'since': (2900000.0, 'capture window operand only; the range sits on the first ordered field'),
+                'limit': (160, 'bounded page only'),
+                'timeout': (None, 'read deadline only, no shape change'),
+            },
+        ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.first_ready_pending',
             covered_by=('database.batch_pipeline_store.first_ready_pending',),
