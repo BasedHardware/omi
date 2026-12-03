@@ -102,8 +102,8 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
                         uid, cid, observed_update_time=attempt.update_time, allow_legacy=True, firestore_client=client
                     )
                 ] += 1
-            elif result is True or result is False or result == 'unchanged':
-                if result is True:
+            elif result in (True, False, 'unchanged', 'wake_pending'):
+                if result is True or result == 'wake_pending':
                     # Before retiring the debt: a repaired recording's conversation gains its player only
                     # through a v3 pass. A failed wake keeps the marker for the next pass.
                     _wake_v3(uid, cid)
@@ -112,7 +112,8 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
                     timeout=budget.timeout(),
                     retry=None,
                 )
-                counts['unchanged' if result == 'unchanged' else 'rebuilt' if result else 'owner_gone'] += 1
+                disposition = {True: 'rebuilt', False: 'owner_gone', 'wake_pending': 'wake_retried'}
+                counts[disposition.get(result, 'unchanged')] += 1
             else:
                 counts['deferred'] += 1
         except (FailedPrecondition, NotFound):

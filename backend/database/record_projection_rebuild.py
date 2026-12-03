@@ -188,7 +188,7 @@ def apply_projection(uid, cid, payload, *, expected_audio_files, firestore_clien
                 return None
             # An existing recording marker may owe a wake after a previous
             # write committed and the worker stopped before marking v3 pending.
-            return True if row.get('recording') else 'unchanged'
+            return 'wake_pending' if row.get('recording') else 'unchanged'
         tx.update(ref, {'audio_files': projected})
         # A retained socket worker may still publish a later tail. Its existing
         # producer fence is read-only here: repair never clears or seals it.

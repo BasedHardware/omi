@@ -84,7 +84,7 @@ def discover(
     return expected, chunks, files, raw_complete
 
 
-def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged'] | None:
+def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wake_pending'] | None:
     """Full metadata rebuild with deletion/privacy and prior projection CAS.
 
     None retains debt for incomplete discovery. Uncovered originals are decoded
