@@ -212,7 +212,7 @@ Never log raw sensitive data. Use `sanitize()` and `sanitize_pii()` from `utils/
 
 ## Testing
 
-`deploy/state_readers.yaml`: batch-state writes name every reader's minimum version and switch owner (`pytest tests/unit/test_state_readers_registry.py`).
+For batch-state writes, list readers, minimum versions and the switch owner in `deploy/state_readers.yaml`.
 
 ```bash
 bash test.sh tests/unit/test_x.py  # Start here: just these files
