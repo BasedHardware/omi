@@ -8,7 +8,7 @@ Count = Annotated[int, Field(ge=0, le=2147483647)]
 Timestamp = Annotated[int, Field(ge=1, lt=4102444800000)]
 Digest = Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
 Receipt = Annotated[
-    str, Field(pattern=r'^(bp_wh_[0-9a-f]{64}|(bp_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
+    str, Field(pattern=r'^(bp_(wh_)?[0-9a-f]{64}|(bp_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
 ]
 
 

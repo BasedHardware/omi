@@ -21,7 +21,8 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 const _period = Duration(hours: 12);
-final _receipt = RegExp(r'^(bp_wh_[0-9a-f]{64}|(bp_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$');
+final _receipt =
+    RegExp(r'^(bp_(wh_)?[0-9a-f]{64}|(bp_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$');
 
 /// Never serialize the WAL itself: it also owns audio, locations and conversation material.
 Map<String, Object>? chunkDiagnosticRow(Wal wal,

@@ -66,6 +66,10 @@ void main() {
     expect(row(example()..onDeviceOnly = true), isNull);
     expect(row(example()..holdForUser = true), isNull);
     expect(row(example(), since: start + 1), isNull);
+    for (final prefix in ['bp_', 'bp_wh_']) {
+      final handle = prefix + 'a' * 64;
+      expect(row(example()..jobId = handle)!['receipt'], handle);
+    }
     expect(row(example()..jobId = 'private-text'), isNot(contains('receipt')));
   });
 }

@@ -132,7 +132,7 @@ def test_firestore_page_replay_lookup_pagination_and_expiry(monkeypatch):
     uid = uuid4().hex
     payload = page()
     now = datetime.now(timezone.utc)
-    handle = f'bp_{uuid4()}'
+    handle = 'bp_' + uuid4().hex + uuid4().hex
     payload['chunks'][0]['receipt'] = handle
     intake = store.FirestoreTransaction.intake_reference(db, 'batch_pipeline_dev', handle)
     intake.set({'owner_id': uid, 'content_id': 'fixture-content', 'accepted_at': 100})
