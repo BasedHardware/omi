@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal, Mapping
 
 from google.cloud import firestore
@@ -35,6 +36,7 @@ OPEN, CLOSED = 'open', 'closed'
 TABLE = 'provider_stt_outbox'
 TASK_PREFIX = 'pst'
 OUTBOX_SUFFIX = f'_{TABLE}'
+CLOSED_RETENTION = timedelta(days=14)
 RUNNING_RECOVERY_PAGE_SIZE = 25
 # Held jobs are cheap to page (one field read each); 100 per two-minute pass rotates ~3,000 holds an hour.
 HELD_RECOVERY_PAGE_SIZE = 100
@@ -192,8 +194,24 @@ class FirestoreProviderSttOutbox:
         return False
 
     @staticmethod
-    def _close(row: Mapping[str, Any], reason: str) -> Row:
-        return {**row, 'state': CLOSED, 'closed_reason': reason, 'lease_token': None, 'lease_until': 0.0}
+    def _close(row: Mapping[str, Any], reason: str, now: float) -> Row:
+        return {
+            **row,
+            'state': CLOSED,
+            'closed_reason': reason,
+            'closed_at': now,
+            'expires_at': datetime.fromtimestamp(now, tz=timezone.utc) + CLOSED_RETENTION,
+            'lease_token': None,
+            'lease_until': 0.0,
+        }
+
+    def _discard_blocked(self, row_id: str, row: Row, now: float) -> bool:
+        def close(old: Row | None) -> tuple[Row | None, bool]:
+            if not old or old.get('state') != OPEN or old.get('task_token') != row.get('task_token'):
+                return old, False
+            return self._close(old, 'privacy_blocked', now), True
+
+        return self._mutate(row_id, close)
 
     @staticmethod
     def owns_claim_in_transaction(tx, claim: Claim, now: float) -> bool:
@@ -205,7 +223,7 @@ class FirestoreProviderSttOutbox:
         if not cls.owns_claim_in_transaction(tx, claim, now):
             return False
         row = tx.get(TABLE, claim.row_id)
-        tx.put(TABLE, claim.row_id, {**cls._close(row, 'allowance_held'), 'closed_at': now})
+        tx.put(TABLE, claim.row_id, cls._close(row, 'allowance_held', now))
         return True
 
     @staticmethod
@@ -275,8 +293,8 @@ class FirestoreProviderSttOutbox:
         snapshot = self._ref(row_id).get()
         current = snapshot.to_dict() if snapshot.exists else None
         if current and current.get('state') == OPEN and self._blocked(row_id, current['owner_id']):
-            self._mutate(row_id, lambda old: (self._close(old, 'privacy_blocked') if old else old, None))
-            return Outcome.DISCARDED
+            discarded = self._discard_blocked(row_id, current, now)
+            return Outcome.DISCARDED if discarded else Outcome.STALE
         lease_token = uuid.uuid4().hex
 
         def claim(old: Row | None) -> tuple[Row | None, tuple[Outcome | None, Row | None]]:
@@ -335,7 +353,7 @@ class FirestoreProviderSttOutbox:
         def close(old: Row | None) -> tuple[Row | None, bool]:
             if not _holds(old, claim):
                 return old, False
-            return {**self._close(old, reason[:40]), 'closed_at': now}, True  # type: ignore[arg-type]
+            return self._close(old, reason[:40], now), True  # type: ignore[arg-type]
 
         return self._mutate(claim.row_id, close)
 
@@ -391,8 +409,7 @@ class FirestoreProviderSttOutbox:
             row = snapshot.to_dict() or {}
             try:
                 if self._blocked(snapshot.id, row['owner_id']):
-                    self._mutate(snapshot.id, lambda old: (self._close(old, 'privacy_blocked') if old else old, None))
-                    discarded += 1
+                    discarded += int(self._discard_blocked(snapshot.id, row, now))
                     continue
                 if not _ready_to_rewake(row, now):
                     continue

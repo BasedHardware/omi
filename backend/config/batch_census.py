@@ -514,15 +514,6 @@ PROVIDER_OUTBOX_ENTRIES = (
         ceiling=400_000,
         age_alarm_seconds=86400,
     ),
-    _simple(
-        'provider_outbox',
-        'closed',
-        'provider_outbox',
-        'state',
-        clock='created_at',
-        clock_verified=True,
-        ceiling=400_000,
-    ),
 )
 
 # --- memory outbox ----------------------------------------------------------

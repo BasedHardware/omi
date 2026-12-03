@@ -387,6 +387,10 @@ def test_collection_names_match_code():
     assert batch_census.COLLECTIONS['speaker_outbox'] == ('batch_pipeline_prod_speaker_final_pass_outbox',)
 
 
+def test_provider_outbox_census_counts_open_work_only():
+    assert states_for('provider_outbox') == {'open'}
+
+
 # --- registry shape ---------------------------------------------------------
 
 
