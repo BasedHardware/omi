@@ -45,7 +45,10 @@ def test_dashboard_row_names_the_signal_and_reads_the_same_metrics():
     row = next(panel for panel in doc['panels'] if panel.get('title') == 'Did the user get a transcript?')
     assert row['type'] == 'row'
     children = [panel for panel in doc['panels'] if panel['gridPos']['y'] > row['gridPos']['y']][:3]
-    exprs = ' '.join(target['expr'] for panel in children for target in panel.get('targets', []))
+    # Cloud Monitoring targets (where these Cloud Run gauges live) keep their PromQL under promQLQuery.
+    exprs = ' '.join(
+        target.get('expr') or target['promQLQuery']['expr'] for panel in children for target in panel.get('targets', [])
+    )
     assert 'omi_batch_pipeline_delivered_share_ratio' in exprs
     assert 'omi_batch_pipeline_delivered_share_units' in exprs
     assert 'omi_batch_pipeline_delivered_share_admitted_units' in exprs
