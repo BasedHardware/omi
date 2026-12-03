@@ -61,14 +61,12 @@ succeeds. The deletion transaction rereads content, session identity and the lea
 a reconnect or late content write prevents deletion. Empty rows never enter paid
 processing through this path.
 
-User deletion records its tombstone before purging all 128 bounded continuation
-chunk documents, including when the parent conversation is absent. Staging stores
-an encrypted payload and a seven-day `expires_at`; expired parts cannot assemble a
-conversation and a retry replaces an expired index. Physical expiry requires the
-Firestore TTL policy for collection group `from_segments_chunks`, field `expires_at`
-to be enabled before the continuation cohort serves. This source integration does
-not apply a database policy or change a runtime cohort. Account erasure also reaches
-the staging collection directly.
+Chunked from-segments continuation uploads are retired (2026-12-01): the endpoint
+refuses a request carrying `chunk_index`/`chunk_count` with 409, as it did while the
+mode was off, and no code writes the encrypted staging collection `from_segments_chunks`
+any more. User deletion still records its tombstone and then purges the 128 bounded
+chunk slots, and account erasure still reaches the collection, so any row left from a
+test environment is removed with its owner. No Firestore TTL policy is applied.
 
 ## Default and rollout contract
 
@@ -79,7 +77,8 @@ is set in a manifest. Rollback disables new admission, while durable lifecycle j
 continue reconciling. Runtime TTL activation, PostHog row configuration and cohort
 expansion are separate operator work.
 
-The reviewed TTL declaration is `backend/deploy/from-segments-retention.json`.
+The TTL declaration for that collection stays at `backend/deploy/from-segments-retention.json`;
+it was never applied and nothing writes the collection now.
 A credential-free plan is available with:
 
 ```sh
