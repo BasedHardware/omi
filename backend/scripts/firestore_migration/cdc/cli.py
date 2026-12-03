@@ -64,7 +64,12 @@ def _add_log_args(p: argparse.ArgumentParser) -> None:
 def _add_pair(p: argparse.ArgumentParser) -> None:
     p.add_argument('--source', type=_db, required=True, help='project/database to copy from')
     p.add_argument('--target', type=_db, required=True, help='project/database to copy to')
-    p.add_argument('--rewrite-references', action='store_true', help='point reference values at the target db')
+    p.add_argument(
+        '--keep-source-references',
+        dest='rewrite_references',
+        action='store_false',
+        help='leave reference values naming the source db (default: point them at the target, as import does)',
+    )
 
 
 def _check_confirm(args: argparse.Namespace) -> None:

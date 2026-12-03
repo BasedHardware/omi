@@ -673,3 +673,9 @@ def test_dlq_replay_does_not_ack_when_the_log_write_fails():
     with pytest.raises(RuntimeError, match='bigquery down'):
         dlq.replay_dlq(session, 'projects/p/subscriptions/dlq', Copier(store, SRC, DST), broken)
     assert session.acked == []
+
+
+def test_worker_rewrites_references_by_default_like_import():
+    assert worker.rewrite_references_enabled({}) is True
+    assert worker.rewrite_references_enabled({'CDC_REWRITE_REFERENCES': '1'}) is True
+    assert worker.rewrite_references_enabled({'CDC_REWRITE_REFERENCES': '0'}) is False

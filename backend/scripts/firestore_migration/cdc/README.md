@@ -26,9 +26,10 @@ cli.py compare: byte-exact compare of logged paths, named paths, or whole collec
   map keys are copied bit for bit. `compare` uses deterministic protobuf serialization, so a NaN equals a NaN and an
   int 1 differs from a double 1.0. `create_time` and `update_time` are server metadata and **will** differ; see
   `timestamp-audit.md` in the run folder for what that changes.
-- **Reference values** keep naming the source database unless `--rewrite-references` / `CDC_REWRITE_REFERENCES=1` is
-  set. Firestore accepted cross-database references in the dev proof. What a PITR export/import does to them is GCP
-  question 4: use the same setting the import uses, so CDC copies match imported documents.
+- **Reference values** that name the source database are pointed at the target by default, the same as a PITR
+  import does (measured in dev 2026-12-03: top-level, array and map references all came back naming the target), and
+  `verify.py` fails any target reference still naming the source. `--keep-source-references` /
+  `CDC_REWRITE_REFERENCES=0` turns that off.
 - **Copy first, log second, then ack.** If the log write fails, the worker returns 503 and Eventarc redelivers; the copy
   is idempotent. A transient copy failure is logged as `failed` *before* the 503, so the path is covered by reconcile even
   if redelivery never succeeds (Pub/Sub keeps messages 24 h). A permanent copy failure (for example INVALID_ARGUMENT) is

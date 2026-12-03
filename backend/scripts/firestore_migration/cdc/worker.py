@@ -13,7 +13,8 @@ Status codes are the retry contract with Eventarc (Pub/Sub push):
 - 204 for events from another database (a misrouted trigger); counted and dropped.
 
 Config (env): CDC_SOURCE_DB, CDC_TARGET_DB (``project/database``), CDC_LOG_PROJECT,
-CDC_LOG_DATASET, CDC_LOG_TABLE (default ``changes``), CDC_REWRITE_REFERENCES,
+CDC_LOG_DATASET, CDC_LOG_TABLE (default ``changes``), CDC_REWRITE_REFERENCES (default ``1``:
+point source-database references at the target, as import does; ``0`` keeps them),
 CDC_VERIFY_AFTER_WRITE (``1`` to enable), PORT (default 8080).
 """
 
@@ -188,6 +189,12 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
+def rewrite_references_enabled(env: Mapping[str, str]) -> bool:
+    # Import rewrites references to the target database (measured in dev 2026-12-03), and verify.py fails a
+    # target reference that still names the source, so the copies must match: rewrite unless told not to.
+    return env.get('CDC_REWRITE_REFERENCES', '1') != '0'
+
+
 def build_from_env(env: Mapping[str, str] = os.environ) -> tuple[EventProcessor, Any]:
     from .changelog import BigQueryChangeLog, GroupCommitLog
     from .docio import GapicDocStore
@@ -206,7 +213,7 @@ def build_from_env(env: Mapping[str, str] = os.environ) -> tuple[EventProcessor,
         GapicDocStore(),
         source,
         target,
-        rewrite_references=env.get('CDC_REWRITE_REFERENCES') == '1',
+        rewrite_references=rewrite_references_enabled(env),
         verify_after_write=env.get('CDC_VERIFY_AFTER_WRITE') == '1',
     )
     return EventProcessor(copier, group.append), group
