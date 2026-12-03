@@ -67,6 +67,15 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           filter: blob:none
+          # This job reads the working tree only for the ci-tier composite
+          # action; the scope diff below is name-only over commit trees. A full
+          # checkout hydrates all ~25k blobs in one on-demand promisor fetch
+          # that actions/checkout never retries: run 46948021226 attempt 1 spent
+          # the whole five-minute step cap there and failed at "Checkout code",
+          # while attempt 2 on the same commit hydrated in 39 s and passed.
+          # Scoping the tree keeps that hydration to a handful of blobs.
+          sparse-checkout: |
+            .github/actions/ci-tier
 
       - name: Fetch hermetic scope base history
         if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
