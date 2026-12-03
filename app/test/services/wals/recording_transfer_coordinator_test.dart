@@ -637,7 +637,7 @@ void main() {
       expect(harness.drainedWalIds, ['wal-1', 'due-mobile-batch']);
     });
 
-    for (final trigger in [WakeTrigger.mobileBatchReady, WakeTrigger.periodic]) {
+    for (final trigger in [WakeTrigger.mobileBatchReady, WakeTrigger.liveTailDurable, WakeTrigger.periodic]) {
       test('${trigger.name}: a phone file that closes during the second background pass', () async {
         final harness = _TransferHarness(backlog: ['file-1']);
         addTearDown(harness.dispose);
@@ -664,7 +664,7 @@ void main() {
         await first;
         await harness.coordinator.waitUntilIdle();
 
-        if (trigger == WakeTrigger.mobileBatchReady) {
+        if (trigger != WakeTrigger.periodic) {
           expect(harness.drainedWalIds, ['file-1', 'file-2', 'file-3']);
           expect(harness.discoveryPasses, 0, reason: 'a ready phone file never starts device discovery');
         } else {
