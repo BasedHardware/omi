@@ -1,4 +1,5 @@
 // Read-only process timing and filesystem allocation for the optional census report.
+// Every probe fails soft to null; none of it can change custody or reclaim decisions.
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';

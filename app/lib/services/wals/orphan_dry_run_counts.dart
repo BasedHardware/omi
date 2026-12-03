@@ -1,4 +1,5 @@
 // Observations only. This census projection owns no writer, lease or reclaim executor.
+// It buckets every audio file by source, age, reclaim predicate and blocking gate, as counts.
 part of 'recording_inventory.dart';
 
 typedef OrphanDryRunObservation = ({DateTime at, bool reclaimOff});

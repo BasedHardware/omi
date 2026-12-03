@@ -1,4 +1,5 @@
 // Counts, custody immutability, report privacy and durable scheduling for the dry run.
+// The dry run must never move, delete or rewrite a recording; these tests pin that.
 import 'dart:convert';
 import 'dart:io';
 

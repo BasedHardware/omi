@@ -1,4 +1,5 @@
 // Owns the daily counts report. Its only writable file destination is the report.
+// Kill switch: --dart-define=OMI_ORPHAN_RECLAIM_DRY_RUN=false turns the audit off entirely.
 import 'dart:convert';
 import 'dart:io';
 
