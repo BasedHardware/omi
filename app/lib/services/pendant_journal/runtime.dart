@@ -1,3 +1,5 @@
+// Owns journal admission, replay and erasure for the authenticated account.
+// A sign-out hold fences transport callbacks before exposing pending originals.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
