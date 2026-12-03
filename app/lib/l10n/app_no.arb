@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Bytte talmodell?",
     "onDeviceModelSwitchMessage": "Den nåværende modellen slettes fra denne telefonen, og {model} ({size}) lastes ned.",
     "onDeviceModelSwitch": "Bytt",
-    "firmwareBatteryNeedsCharger": "Legg Omi på laderen for å oppdatere. Batteriavlesningen kan være utdatert."
+    "firmwareBatteryNeedsCharger": "Legg Omi på laderen for å oppdatere. Batteriavlesningen kan være utdatert.",
+    "pairingDeviceStillConnecting": "Kobler fortsatt · hold enheten nær telefonen din",
+    "pairingDeviceTapToRetry": "Trykk for å prøve igjen",
+    "pairingStopConnecting": "Stopp tilkoblingen",
+    "pairingNotNearbyCount": "Ikke i nærheten ({count})"
 }

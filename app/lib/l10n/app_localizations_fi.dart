@@ -16614,4 +16614,18 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Yhdistetään yhä · pidä laite puhelimen vieressä';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Yritä uudelleen napauttamalla';
+
+  @override
+  String get pairingStopConnecting => 'Lopeta yhdistäminen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ei lähellä ($count)';
+  }
 }

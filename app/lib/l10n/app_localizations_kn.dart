@@ -16662,4 +16662,18 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'ನವೀಕರಿಸಲು Omi ಅನ್ನು ಚಾರ್ಜರ್‌ನಲ್ಲಿ ಇರಿಸಿ. ಬ್ಯಾಟರಿ ಮಾಹಿತಿ ಹಳೆಯದಾಗಿರಬಹುದು.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'ಇನ್ನೂ ಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ · ಅದನ್ನು ನಿಮ್ಮ ಫೋನ್ ಬಳಿ ಇರಿಸಿ';
+
+  @override
+  String get pairingDeviceTapToRetry => 'ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಲು ಟ್ಯಾಪ್ ಮಾಡಿ';
+
+  @override
+  String get pairingStopConnecting => 'ಸಂಪರ್ಕಿಸುವುದನ್ನು ನಿಲ್ಲಿಸಿ';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'ಹತ್ತಿರದಲ್ಲಿಲ್ಲ ($count)';
+  }
 }

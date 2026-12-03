@@ -16645,4 +16645,18 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Покладіть Omi на зарядний пристрій, щоб оновити. Показання батареї можуть бути застарілими.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Триває підключення · тримайте пристрій поруч із телефоном';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Торкніться, щоб спробувати ще раз';
+
+  @override
+  String get pairingStopConnecting => 'Скасувати підключення';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Немає поруч ($count)';
+  }
 }

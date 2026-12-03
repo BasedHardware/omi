@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Pārslēgt runas modeli?",
     "onDeviceModelSwitchMessage": "Pašreizējais modelis tiks dzēsts no šī tālruņa, un tiks lejupielādēts {model} ({size}).",
     "onDeviceModelSwitch": "Pārslēgt",
-    "firmwareBatteryNeedsCharger": "Lai atjauninātu, novietojiet Omi uz lādētāja. Akumulatora rādījums var būt novecojis."
+    "firmwareBatteryNeedsCharger": "Lai atjauninātu, novietojiet Omi uz lādētāja. Akumulatora rādījums var būt novecojis.",
+    "pairingDeviceStillConnecting": "Vēl savienojas · turiet to blakus tālrunim",
+    "pairingDeviceTapToRetry": "Pieskarieties, lai mēģinātu vēlreiz",
+    "pairingStopConnecting": "Pārtraukt savienošanu",
+    "pairingNotNearbyCount": "Nav tuvumā ({count})"
 }

@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Tukar model pertuturan?",
     "onDeviceModelSwitchMessage": "Model semasa akan dipadamkan daripada telefon ini dan {model} ({size}) akan dimuat turun.",
     "onDeviceModelSwitch": "Tukar",
-    "firmwareBatteryNeedsCharger": "Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini."
+    "firmwareBatteryNeedsCharger": "Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini.",
+    "pairingDeviceStillConnecting": "Masih menyambung · letakkan ia di sebelah telefon anda",
+    "pairingDeviceTapToRetry": "Ketik untuk cuba lagi",
+    "pairingStopConnecting": "Hentikan penyambungan",
+    "pairingNotNearbyCount": "Tidak berdekatan ({count})"
 }

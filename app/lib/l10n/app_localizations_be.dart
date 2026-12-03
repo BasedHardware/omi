@@ -16651,4 +16651,18 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Пакладзіце Omi на зарадную прыладу для абнаўлення. Паказанне батарэі можа быць неактуальным.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Усё яшчэ падключаем · трымаеце побач з тэлефонам';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Націсніце, каб паспрабаваць яшчэ раз';
+
+  @override
+  String get pairingStopConnecting => 'Спыніць падключэнне';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Не поблизу ($count)';
+  }
 }

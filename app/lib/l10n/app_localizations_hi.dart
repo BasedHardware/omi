@@ -16593,4 +16593,18 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'अपडेट के लिए Omi को उसके चार्जर पर रखें। इसकी बैटरी की रीडिंग पुरानी हो सकती है।';
+
+  @override
+  String get pairingDeviceStillConnecting => 'अभी भी कनेक्ट हो रहा है · इसे अपने फ़ोन के पास रखें';
+
+  @override
+  String get pairingDeviceTapToRetry => 'फिर से प्रयास करने के लिए टैप करें';
+
+  @override
+  String get pairingStopConnecting => 'कनेक्ट करना रोकें';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'पास में नहीं ($count)';
+  }
 }

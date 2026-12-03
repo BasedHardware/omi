@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "音声モデルを切り替えますか？",
     "onDeviceModelSwitchMessage": "現在のモデルはこのスマートフォンから削除され、{model}（{size}）がダウンロードされます。",
     "onDeviceModelSwitch": "切り替える",
-    "firmwareBatteryNeedsCharger": "更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。"
+    "firmwareBatteryNeedsCharger": "更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。",
+    "pairingDeviceStillConnecting": "接続中です · スマホの近くに置いてください",
+    "pairingDeviceTapToRetry": "タップして再試行",
+    "pairingStopConnecting": "接続を停止",
+    "pairingNotNearbyCount": "近くにない（{count}）"
 }

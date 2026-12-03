@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "¿Cambiar el modelo de voz?",
     "onDeviceModelSwitchMessage": "El modelo actual se eliminará de este teléfono y se descargará {model} ({size}).",
     "onDeviceModelSwitch": "Cambiar",
-    "firmwareBatteryNeedsCharger": "Coloca Omi en su cargador para actualizarlo. Es posible que la lectura de su batería esté desactualizada."
+    "firmwareBatteryNeedsCharger": "Coloca Omi en su cargador para actualizarlo. Es posible que la lectura de su batería esté desactualizada.",
+    "pairingDeviceStillConnecting": "Aún conectándose · mantenlo cerca de tu teléfono",
+    "pairingDeviceTapToRetry": "Toca para intentarlo de nuevo",
+    "pairingStopConnecting": "Detener conexión",
+    "pairingNotNearbyCount": "No están cerca ({count})"
 }

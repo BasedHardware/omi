@@ -16526,4 +16526,18 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'วาง Omi บนที่ชาร์จเพื่ออัปเดต ค่าแบตเตอรี่อาจไม่เป็นปัจจุบัน';
+
+  @override
+  String get pairingDeviceStillConnecting => 'ยังเชื่อมต่ออยู่ · วางไว้ข้างโทรศัพท์ของคุณ';
+
+  @override
+  String get pairingDeviceTapToRetry => 'แตะเพื่อลองอีกครั้ง';
+
+  @override
+  String get pairingStopConnecting => 'หยุดการเชื่อมต่อ';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'ไม่อยู่ใกล้ ($count)';
+  }
 }

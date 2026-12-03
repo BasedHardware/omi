@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Chuyển mô hình nhận dạng giọng nói?",
     "onDeviceModelSwitchMessage": "Mô hình hiện tại sẽ bị xóa khỏi điện thoại này và {model} ({size}) sẽ được tải xuống.",
     "onDeviceModelSwitch": "Chuyển",
-    "firmwareBatteryNeedsCharger": "Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ."
+    "firmwareBatteryNeedsCharger": "Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.",
+    "pairingDeviceStillConnecting": "Vẫn đang kết nối · hãy giữ thiết bị cạnh điện thoại của bạn",
+    "pairingDeviceTapToRetry": "Nhấn để thử lại",
+    "pairingStopConnecting": "Dừng kết nối",
+    "pairingNotNearbyCount": "Không ở gần ({count})"
 }

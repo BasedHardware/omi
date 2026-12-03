@@ -16755,4 +16755,18 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Placez Omi sur son chargeur pour le mettre à jour. Le niveau de batterie indiqué peut être obsolète.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Connexion en cours · gardez-le à côté de votre téléphone';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Touchez pour réessayer';
+
+  @override
+  String get pairingStopConnecting => 'Arrêter la connexion';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Pas à proximité ($count)';
+  }
 }

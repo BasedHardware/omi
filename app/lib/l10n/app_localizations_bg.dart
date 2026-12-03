@@ -16669,4 +16669,18 @@ class AppLocalizationsBg extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Поставете Omi на зарядното устройство за актуализация. Показанието на батерията може да е остаряло.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Все още се свързва · дръжте го до телефона ви';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Докоснете, за да опитате отново';
+
+  @override
+  String get pairingStopConnecting => 'Спрете свързването';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Извън обхват ($count)';
+  }
 }

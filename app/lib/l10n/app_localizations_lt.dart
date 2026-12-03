@@ -16637,4 +16637,18 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vis jungiamasi · laikykite jį šalia telefono';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Palieskite, kad bandytumėte dar kartą';
+
+  @override
+  String get pairingStopConnecting => 'Stabdyti jungimąsi';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nėra netoliese ($count)';
+  }
 }

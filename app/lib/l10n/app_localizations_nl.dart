@@ -16657,4 +16657,18 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Zet Omi op de oplader om bij te werken. De batterijstatus is mogelijk verouderd.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Nog steeds aan het verbinden · houd hem bij je telefoon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tik om opnieuw te proberen';
+
+  @override
+  String get pairingStopConnecting => 'Stop met verbinden';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Niet in de buurt ($count)';
+  }
 }

@@ -12498,5 +12498,9 @@
     "onDeviceModelSwitchTitle": "Променити модел за препознавање говора?",
     "onDeviceModelSwitchMessage": "Тренутни модел ће бити обрисан са овог телефона, а {model} ({size}) ће бити преузет.",
     "onDeviceModelSwitch": "Промени",
-    "firmwareBatteryNeedsCharger": "Ставите Omi на пуњач за ажурирање. Очитавање батерије можда је застарело."
+    "firmwareBatteryNeedsCharger": "Ставите Omi на пуњач за ажурирање. Очитавање батерије можда је застарело.",
+    "pairingDeviceStillConnecting": "Још увек се повезује · држите га уз телефон",
+    "pairingDeviceTapToRetry": "Додирните да покушате поново",
+    "pairingStopConnecting": "Зауставите повезивање",
+    "pairingNotNearbyCount": "Нису у близини ({count})"
 }

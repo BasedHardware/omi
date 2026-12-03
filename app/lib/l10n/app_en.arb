@@ -20577,5 +20577,26 @@
     "firmwareBatteryNeedsCharger": "Put Omi on its charger to update. Its battery reading may be out of date.",
     "@firmwareBatteryNeedsCharger": {
         "description": "Firmware update blocked: the pendant's low battery reading is not believable (stuck or unconfirmed), so the app asks the user to charge it instead of quoting the number."
+    },
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "@pairingDeviceStillConnecting": {
+        "description": "Subtitle on a device row in the 'Your devices' list when connecting to that pendant has taken more than 20 seconds. Short; shown under the device name."
+    },
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "@pairingDeviceTapToRetry": {
+        "description": "Second part of a device row's subtitle after 'Couldn't connect', joined with ' · '. Tapping the row retries the connection."
+    },
+    "pairingStopConnecting": "Stop connecting",
+    "@pairingStopConnecting": {
+        "description": "Button shown while a slow connection to a device from the 'Your devices' list is running; stops the attempt and returns to the list."
+    },
+    "pairingNotNearbyCount": "Not nearby ({count})",
+    "@pairingNotNearbyCount": {
+        "description": "Row in the 'Your devices' list that expands to show the set-up devices that are not near the phone. {count} is how many there are.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
     }
 }

@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Perjungti kalbos modelį?",
     "onDeviceModelSwitchMessage": "Dabartinis modelis bus ištrintas iš šio telefono, o {model} ({size}) bus atsisiųstas.",
     "onDeviceModelSwitch": "Perjungti",
-    "firmwareBatteryNeedsCharger": "Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs."
+    "firmwareBatteryNeedsCharger": "Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs.",
+    "pairingDeviceStillConnecting": "Vis jungiamasi · laikykite jį šalia telefono",
+    "pairingDeviceTapToRetry": "Palieskite, kad bandytumėte dar kartą",
+    "pairingStopConnecting": "Stabdyti jungimąsi",
+    "pairingNotNearbyCount": "Nėra netoliese ({count})"
 }

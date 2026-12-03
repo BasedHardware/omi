@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Byta talmodell?",
     "onDeviceModelSwitchMessage": "Den nuvarande modellen tas bort från den här telefonen och {model} ({size}) laddas ner.",
     "onDeviceModelSwitch": "Byt",
-    "firmwareBatteryNeedsCharger": "Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell."
+    "firmwareBatteryNeedsCharger": "Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell.",
+    "pairingDeviceStillConnecting": "Ansluter fortfarande · håll den nära din telefon",
+    "pairingDeviceTapToRetry": "Tryck för att försöka igen",
+    "pairingStopConnecting": "Avbryt anslutningen",
+    "pairingNotNearbyCount": "Inte i närheten ({count})"
 }
