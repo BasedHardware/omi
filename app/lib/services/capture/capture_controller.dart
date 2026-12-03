@@ -3284,7 +3284,10 @@ class CaptureController extends ChangeNotifier
   }
 
   void _onOmiCallStateChanged() {
-    if (!_captureControllerDisposed && _omiCallActive) _callCaptureEpoch++;
+    if (!_captureControllerDisposed && _omiCallActive) {
+      _callCaptureEpoch++;
+      _micIntent++;
+    }
     if (_omiCallActive && (_microphone != null || _captureInstance?.readModel.phoneOwnsCapture == true)) {
       _queueMicrophoneStop('call');
     }
