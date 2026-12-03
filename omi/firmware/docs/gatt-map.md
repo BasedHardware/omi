@@ -249,6 +249,8 @@ to three times at 100-ms intervals.
 
 ### CV1 add-device request (3.0.26)
 
-Write the single byte `01` with response to `19b10017-e8f2-537e-4f6c-d104768a1214` in the settings service on a bonded, encrypted connection. The owner has 60 seconds to start and complete a single tap. The pendant consumes that tap locally and opens a 120-second window for one new bond. A full table refuses the request. A triple tap remains available without a phone. The first normal boot that completes legacy-bond migration also opens a 120-second first-setup window. Subsequent normal boots require physical consent.
+Write the single byte `01` with response to `19b10017-e8f2-537e-4f6c-d104768a1214` in the settings service on a bonded, encrypted connection. The bonded link is the owner's authorization, so no tap is needed. About 300 ms after the response, the pendant opens a 120-second window for one new bond and drops bonded links, the requester's included, so the new phone or computer can connect. A full table refuses the request. A triple tap opens the same window without a phone.
+
+A pendant with no bonds (new, after the reset gesture, or after the 3.0.26 migration clears legacy bonds) admits the first bonding central without a window. Once one bond exists, every new bond needs a window.
 
 See the [owner firmware guide](cv1-owner-firmware.md) for the developer GATT service.

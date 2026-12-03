@@ -34,7 +34,6 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
-import 'package:omi/services/devices/pendant_pairing_dialog.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
@@ -130,13 +129,15 @@ class _DeviceSettingsState extends State<DeviceSettings> {
 
   // Device features: LED dimming and mic gain.
 
-  Future<void> _pairAnotherDevice(String id) async {
+  /// Lets another phone or computer pair with this pendant. The bonded link is the
+  /// owner's authorization, so the pendant needs no tap; it drops this phone's link
+  /// for up to two minutes while the other device pairs, then this phone reconnects.
+  Future<void> _addPhoneOrComputer(String id) async {
     final connection = ServiceManager.instance().device.connectionFor(id);
     if (connection is! OmiDeviceConnection) return;
     try {
       await connection.requestAnotherDevice();
-      if (!mounted) return;
-      await showPendantPrompt(context, PendantPrompt.addDevice);
+      if (mounted) OmiFeedback.confirm(context, context.l10n.addPhoneOrComputerReady);
     } catch (_) {
       if (mounted) OmiFeedback.error(context, context.l10n.addDeviceRequestFailed);
     }
@@ -542,8 +543,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
         if (connected != null && BleBridge.instance.isBondedLinkPendant(connected.id))
           OmiSettingsRow(
             leading: const Icon(Icons.bluetooth_searching),
-            title: l10n.pairAnotherDevice,
-            onTap: () => _pairAnotherDevice(connected.id),
+            title: l10n.addPhoneOrComputer,
+            onTap: () => _addPhoneOrComputer(connected.id),
           ),
         // The interactive tutorial teaches CV1 button behaviour. DevKit, Glass and Neo share
         // DeviceType.omi, so gate on the GATT model as well.

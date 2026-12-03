@@ -358,8 +358,9 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
     final before = DeviceUtils.isValidFirmwareVersion(widget.device?.firmwareRevision)
         ? Version.parse(widget.device!.firmwareRevision)
         : null;
+    // Crossing into 3.0.26 clears the old pairing; reconnecting pairs again (the phone asks once).
     final bonded = Version(3, 0, 26);
-    final needsTap =
+    final needsPairing =
         isOmiCv1Device(widget.device) && before != null && before < bonded && target != null && target >= bonded;
     final message = switch (failure) {
       FirmwareUpdateFailure.download => context.l10n.firmwareDownloadFailedMessage,
@@ -367,7 +368,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       FirmwareUpdateFailure.notInstalled =>
         firmwareNotInstalledMessage(context.l10n, widget.device, observedFirmwareVersion ?? ''),
       FirmwareUpdateFailure.noReconnect =>
-        needsTap ? context.l10n.firmwarePostUpgradePairingGuidance : context.l10n.firmwareUpdateUnconfirmedMessage,
+        needsPairing ? context.l10n.firmwarePostUpgradePairingGuidance : context.l10n.firmwareUpdateUnconfirmedMessage,
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -419,10 +420,12 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
         ],
         OmiButton(
           key: const Key('firmware_update_try_again'),
-          label: context.l10n.tryAgain,
+          label: needsPairing && failure == FirmwareUpdateFailure.noReconnect
+              ? context.l10n.reconnect
+              : context.l10n.tryAgain,
           leading: const FaIcon(FontAwesomeIcons.arrowRotateLeft),
           expand: true,
-          onPressed: needsTap && failure == FirmwareUpdateFailure.noReconnect
+          onPressed: needsPairing && failure == FirmwareUpdateFailure.noReconnect
               ? () => reconnectToVerify(widget.device!)
               : batteryWarning != null
                   ? null

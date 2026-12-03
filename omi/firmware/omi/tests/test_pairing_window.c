@@ -29,8 +29,19 @@ static pairing_window_t ready_window(void)
 static void test_closed_by_default(void)
 {
     pairing_window_t w = ready_window();
-    check(pairing_window_admits(&w, 0, BONDING, 0, MAX_BONDS, false) == PAIRING_REFUSE_CLOSED,
-          "no pairing without a window");
+    check(pairing_window_admits(&w, 0, BONDING, 1, MAX_BONDS, false) == PAIRING_REFUSE_CLOSED,
+          "a paired pendant admits no new bond without a window");
+}
+
+static void test_unpaired_admits_first_bond(void)
+{
+    pairing_window_t w = ready_window();
+    check(pairing_window_admits(&w, 0, BONDING, 0, MAX_BONDS, false) == PAIRING_ADMIT,
+          "an unpaired pendant admits the first bonding pairing without a window");
+    check(pairing_window_admits(&w, 0, 0, 0, MAX_BONDS, false) == PAIRING_REFUSE_NOT_BONDING,
+          "an unpaired pendant still refuses a pairing that would not bond");
+    check(pairing_window_admits(&w, 0, BONDING, 1, MAX_BONDS, false) == PAIRING_REFUSE_CLOSED,
+          "after the first bond, the next central needs a window");
 }
 
 static void test_not_ready_never_opens(void)
@@ -109,6 +120,7 @@ static void test_displacement(void)
 int main(void)
 {
     test_closed_by_default();
+    test_unpaired_admits_first_bond();
     test_not_ready_never_opens();
     test_open_admits_one_bond();
     test_window_times_out();

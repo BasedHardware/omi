@@ -1,22 +1,20 @@
-// Shared mobile guidance for CV1 enrollment and pairing repair.
-// The caller chooses the prompt from the current link and platform state.
+// Shared mobile guidance for CV1 pairing repair. Normal pairing shows no app
+// dialog: only the phone's own pairing prompt. These appear only on failures.
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/services/devices/secure_link.dart';
 import 'package:omi/ui/feedback/omi_dialogs.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-enum PendantPrompt { firstSetup, addDevice, forgetIos, forgetAndroid }
+enum PendantPrompt { forgetIos, forgetAndroid }
 
 Future<void> showPendantPrompt(BuildContext context, PendantPrompt prompt) {
   final l10n = context.l10n;
-  final physical = prompt == PendantPrompt.firstSetup || prompt == PendantPrompt.addDevice;
   return showOmiAlert(
     context,
-    title: physical ? l10n.tapYourPendant : l10n.bluetooth,
+    title: l10n.bluetooth,
     message: switch (prompt) {
-      PendantPrompt.firstSetup => l10n.omiFirstPairingStep,
-      PendantPrompt.addDevice => l10n.confirmAnotherDevice,
       PendantPrompt.forgetIos => l10n.forgetPendantIos,
       PendantPrompt.forgetAndroid => l10n.forgetPendantAndroid,
     },
@@ -42,7 +40,7 @@ class PendantRecoveryDialog extends StatelessWidget {
         if (repair || retry) OmiDialogAction(label: l10n.cancel, onPressed: () => Navigator.pop(context)),
         OmiDialogAction(
             label: repair
-                ? l10n.repairPairing
+                ? l10n.reconnect
                 : retry
                     ? l10n.retry
                     : l10n.gotIt,

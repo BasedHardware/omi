@@ -67,7 +67,6 @@ static bool peer_has_bond(struct bt_conn *conn)
 #define BOND_CLEAR_PENDING 1U
 #define BOND_CLEAR_DONE 2U
 #define BOND_RESET_PENDING 3U
-static int64_t add_requested_at = -1;
 
 #define STORED_KEYS_SUBTREE "bt/keys"
 #define STORED_KEY_NAMES 8
@@ -180,8 +179,6 @@ static void set_ready(bool ready, bool failed)
 {
     k_spinlock_key_t key = k_spin_lock(&lock);
     pairing_window_set_ready(&window, ready);
-    if (!ready)
-        add_requested_at = -1;
     clear_failed = failed;
     k_spin_unlock(&lock, key);
 }
@@ -289,10 +286,9 @@ static void reset_work_handler(struct k_work *work)
     set_ready(false, false);
     /* The old owner's link must not survive the reset. */
     bt_conn_foreach(BT_CONN_TYPE_LE, disconnect_link, NULL);
-    if (!run_bond_clear(BOND_RESET_PENDING)) {
-        return;
-    }
-    open_window(PAIRING_WINDOW_RESET, PAIRING_WINDOW_NORMAL_MS);
+    /* Cleared and proven: the pendant is unpaired, so the next phone pairs
+     * without a further step. */
+    (void) run_bond_clear(BOND_RESET_PENDING);
 }
 static K_WORK_DEFINE(reset_work, reset_work_handler);
 
@@ -301,36 +297,35 @@ void ble_pairing_reset(void)
     k_work_submit(&reset_work);
 }
 
+/* The window displaces bonded links, including the requester's, so it opens
+ * after the write that asked for it has been answered. */
+static void add_work_handler(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    ble_pairing_add_device();
+}
+static K_WORK_DELAYABLE_DEFINE(add_work, add_work_handler);
+
 int ble_pairing_request_add(struct bt_conn *conn)
 {
+    /* The bonded, encrypted link is the owner's authorization: no tap. */
     if (!ble_link_secure(conn))
         return -EACCES;
     if (bonds_in_host() >= CONFIG_BT_MAX_PAIRED)
         return -ENOSPC;
     k_spinlock_key_t key = k_spin_lock(&lock);
     bool ready = window.enrollment_ready;
-    if (ready)
-        add_requested_at = k_uptime_get();
     k_spin_unlock(&lock, key);
-    return ready ? 0 : -EAGAIN;
+    if (!ready)
+        return -EAGAIN;
+    ble_open_mode_cancel_request();
+    (void) k_work_schedule(&add_work, K_MSEC(300));
+    return 0;
 }
 
 bool ble_pairing_single_tap(int64_t press_ms)
 {
-    k_spinlock_key_t key = k_spin_lock(&lock);
-    bool add = pairing_consume_add(&add_requested_at, press_ms, k_uptime_get());
-    k_spin_unlock(&lock, key);
-    if (add) {
-        ble_open_mode_cancel_request();
-        ble_pairing_add_device();
-        return true;
-    }
-    if (ble_open_mode_confirm(press_ms))
-        return true;
-    if (bonds_in_host() == 0U) {
-        open_window(PAIRING_WINDOW_FIRST_SETUP, PAIRING_WINDOW_NORMAL_MS);
-    }
-    return false;
+    return ble_open_mode_confirm(press_ms);
 }
 
 void ble_pairing_add_device(void)
@@ -444,11 +439,10 @@ int ble_pairing_start(void)
     } else {
         if (marker != 0 && marker != BOND_CLEAR_PENDING && marker != BOND_RESET_PENDING)
             return -EIO;
-        bool migration = marker != BOND_RESET_PENDING;
-        if (!run_bond_clear(migration ? BOND_CLEAR_PENDING : BOND_RESET_PENDING))
+        /* Afterwards the pendant is unpaired, so the phone that ran the update
+         * pairs again as soon as it reconnects. */
+        if (!run_bond_clear(marker == BOND_RESET_PENDING ? BOND_RESET_PENDING : BOND_CLEAR_PENDING))
             return -EIO;
-        if (migration)
-            open_window(PAIRING_WINDOW_FIRST_SETUP, PAIRING_WINDOW_NORMAL_MS);
     }
     return 0;
 }

@@ -1,6 +1,6 @@
 # CV1 owner firmware
 
-On a CV1 running 3.0.26, use a physically authorized bond for firmware updates. Open mode is optional. An owner can install a compatible application over encrypted SMP independently of the Omi update catalog.
+On a CV1 running 3.0.26, use a bonded connection for firmware updates. Open mode is optional. An owner can install a compatible application over encrypted SMP independently of the Omi update catalog.
 
 ## Image compatibility and return to stock
 
@@ -21,4 +21,4 @@ The service UUID is `19b1d000-e8f2-537e-4f6c-d104768a1214`. The characteristics 
 | 19b1d003 | Subscribe to live audio while enabled. |
 | 19b1d004 | Subscribe to button events while enabled. |
 
-The setting survives reboot. The ownership reset also disables it. Open mode exports live data only. Stored recordings, device control and SMP keep their normal encrypted permissions. Device pairing and ownership changes still require physical consent.
+The setting survives reboot. The ownership reset also disables it. Open mode exports live data only. Stored recordings, device control and SMP keep their normal encrypted permissions. Adding a device still needs a bonded link or a triple tap, and ownership changes still need the reset gesture.

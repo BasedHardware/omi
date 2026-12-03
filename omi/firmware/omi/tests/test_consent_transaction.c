@@ -33,12 +33,6 @@ static int register_callbacks(void)
 {
     return 0;
 }
-static unsigned windows;
-static void open_window(pairing_window_kind_t kind, int ms)
-{
-    assert(kind == PAIRING_WINDOW_FIRST_SETUP && ms == 120000);
-    windows++;
-}
 static void set_ready(bool value, bool failed)
 {
     (void) failed;
@@ -61,7 +55,7 @@ static int clear_bonds_verified(void)
 int main(void)
 {
     for (cut = 1; cut <= 4; cut++) {
-        marker = step = windows = 0;
+        marker = step = 0;
         keys = 4;
         dev = 1;
         ready = false;
@@ -71,20 +65,13 @@ int main(void)
         }
         assert(!ready);
         assert(ble_pairing_start() == 0);
-        assert(marker == BOND_CLEAR_DONE && !keys && !dev);
-        assert(windows == (cut < 4 ? 1u : 0u));
-        assert(ble_pairing_start() == 0 && windows == (cut < 4 ? 1u : 0u));
+        assert(marker == BOND_CLEAR_DONE && !keys && !dev && ready);
+        assert(ble_pairing_start() == 0 && ready);
     }
     marker = BOND_RESET_PENDING;
     cut = -1;
-    windows = 0;
-    assert(ble_pairing_start() == 0 && windows == 0);
-    int64_t request = 1000;
-    assert(!pairing_consume_add(&request, 900, 1001));
-    assert(pairing_consume_add(&request, 1002, 1003));
-    assert(!pairing_consume_add(&request, 2000, 2001));
-    request = 0;
-    assert(!pairing_consume_add(&request, 60000, 60001));
+    keys = 2;
+    assert(ble_pairing_start() == 0 && marker == BOND_CLEAR_DONE && !keys && ready);
     assert(open_consent_valid(true, true, 10, 14, 1));
     assert(!open_consent_valid(false, true, 10, 14, 1));
     assert(!open_consent_valid(true, false, 10, 14, 1));

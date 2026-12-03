@@ -2,37 +2,23 @@
   "version": 1,
   "images": [
     {
-      "file": "001-mobile-ios-first-enrollment.png",
-      "platform": "mobile-ios",
-      "description": "First enrollment pendant tap",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
       "file": "002-mobile-ios-update-pairing.png",
       "platform": "mobile-ios",
-      "description": "Reconnect guidance after a 3.0.26 update",
+      "description": "After a 3.0.26 update that did not reconnect: one Reconnect button (the phone asks to pair once)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "003-mobile-ios-pair-another-device.png",
+      "file": "003-mobile-ios-add-phone-or-computer.png",
       "platform": "mobile-ios",
-      "description": "Pair another device in device settings",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "004-mobile-ios-confirm-another-device.png",
-      "platform": "mobile-ios",
-      "description": "Confirm the add-device request with a tap",
+      "description": "Device settings: Add a phone or computer (no pendant tap; a short confirmation toast follows)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "005-mobile-ios-repair-pairing.png",
       "platform": "mobile-ios",
-      "description": "Repair a stale pairing on iOS",
+      "description": "Pendant was reset: one Reconnect action",
       "captured_by": "agent",
       "source": "visual-audit"
     },

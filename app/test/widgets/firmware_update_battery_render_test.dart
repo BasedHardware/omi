@@ -270,6 +270,7 @@ void main() {
     });
     await tester.pump();
     expect(find.text(en.firmwarePostUpgradePairingGuidance), findsOneWidget);
+    expect(find.text(en.reconnect), findsOneWidget);
     await capture(tester, '002-mobile-ios-update-pairing.png');
     debugDefaultTargetPlatformOverride = null;
   });

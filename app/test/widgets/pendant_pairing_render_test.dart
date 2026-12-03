@@ -63,8 +63,6 @@ Future<void> _capture(WidgetTester tester, String file) async {
 void main() {
   setUpAll(_loadFonts);
   for (final (platform, file, prompt) in [
-    (TargetPlatform.iOS, '001-mobile-ios-first-enrollment.png', PendantPrompt.firstSetup),
-    (TargetPlatform.iOS, '004-mobile-ios-confirm-another-device.png', PendantPrompt.addDevice),
     (TargetPlatform.iOS, '005-mobile-ios-repair-pairing.png', PairingLoss.staleKey),
     (TargetPlatform.iOS, '009-mobile-ios-retry-pairing.png', PairingLoss.cancelled),
     (TargetPlatform.android, '010-mobile-android-retry-pairing.png', PairingLoss.refused),

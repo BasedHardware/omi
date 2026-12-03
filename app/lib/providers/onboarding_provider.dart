@@ -13,7 +13,6 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/app_globals.dart';
-import 'package:omi/utils/device.dart';
 import 'package:omi/services/devices/pairing_repair.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -420,15 +419,6 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       }
       if (service.pairingRecoveryFor(device.id) != PairingLoss.staleKey) {
         service.clearStaleBondRecoveryRequirement(device.id);
-      }
-      final setupContext = globalNavigatorKey.currentContext;
-      if (device.type == DeviceType.omi &&
-          DeviceUtils.isOmiCv1(modelNumber: device.modelNumber, deviceName: device.name) &&
-          !SharedPreferencesUtil().btDevices.any((saved) => saved.id.toUpperCase() == device.id.toUpperCase()) &&
-          setupContext != null &&
-          setupContext.mounted) {
-        await showPendantPrompt(setupContext, PendantPrompt.firstSetup);
-        if (_isDisposed) return;
       }
       // On Android, associate via CompanionDeviceManager BEFORE GATT connection.
       // Device must still be advertising for the system chooser to find it.

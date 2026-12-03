@@ -35,7 +35,7 @@ int ble_pairing_start_safe(bool entered_by_hold);
 int ble_pairing_request_add(struct bt_conn *conn);
 
 /* Button gestures. */
-bool ble_pairing_single_tap(int64_t press_ms); /* opens the first-setup window when no bond is stored */
+bool ble_pairing_single_tap(int64_t press_ms); /* true when the tap confirmed developer open mode */
 void ble_pairing_add_device(void);             /* triple tap */
 void ble_pairing_reset(void);                  /* double tap, then hold: verified clear of every bond */
 

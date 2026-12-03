@@ -7,13 +7,15 @@
 /* Who may create a new bond. Kept free of Zephyr so tests/test_pairing_window.c
  * can run it on the host.
  *
- * Physical consent, not vendor lock: a central may create a bond only inside
- * a window that a physical action on the pendant opened. A central that
- * already holds a bond re-encrypts with its key and never needs a window.
+ * Owner consent, not vendor lock. A central that already holds a bond
+ * re-encrypts with its key and never needs a window. A new bond needs one of:
  *
- * - First setup: a single tap while no bond is stored.
- * - Add device: a triple tap, even while bonds exist. It admits one new bond.
- * - Reset: the reset gesture clears every bond (verified), then opens a window.
+ * - Unpaired pendant (new, reset, or just migrated): the first bonding central
+ *   is admitted without a window. Once one bond exists this path is closed.
+ * - Add device: a request from a bonded, encrypted link, or the triple tap
+ *   when no paired device is at hand. It admits one new bond.
+ * - Reset: the reset gesture clears every bond (verified), which makes the
+ *   pendant unpaired again.
  * - Recovery: the charger-hold SAFE entry.
  *
  * Every window admits exactly one bonding pairing and closes once that bond
@@ -94,11 +96,19 @@ static inline pairing_admit_t pairing_window_admits(pairing_window_t *w,
                                                     uint32_t max_bonds,
                                                     bool peer_has_bond)
 {
-    if (!pairing_window_is_open(w, now_ms)) {
+    if (!w->enrollment_ready) {
         return PAIRING_REFUSE_CLOSED;
     }
     if ((auth_req & PAIRING_AUTH_REQ_BONDING) == 0U) {
         return PAIRING_REFUSE_NOT_BONDING;
+    }
+    /* An unpaired pendant belongs to whoever pairs first; the owner reclaims a
+     * pendant someone else took with the reset gesture. */
+    if (bonds_stored == 0U) {
+        return PAIRING_ADMIT;
+    }
+    if (!pairing_window_is_open(w, now_ms)) {
+        return PAIRING_REFUSE_CLOSED;
     }
     if (!peer_has_bond && bonds_stored >= max_bonds) {
         return PAIRING_REFUSE_FULL;
@@ -119,15 +129,6 @@ static inline void pairing_window_bonded(pairing_window_t *w)
 static inline bool pairing_window_displaces(pairing_window_t *w, int64_t now_ms, bool peer_has_bond)
 {
     return peer_has_bond && pairing_window_is_open(w, now_ms) && w->kind == PAIRING_WINDOW_ADD_DEVICE;
-}
-
-static inline bool pairing_consume_add(int64_t *request, int64_t press, int64_t now)
-{
-    if (*request < 0 || press <= *request)
-        return false;
-    bool valid = now - *request < 60000;
-    *request = -1;
-    return valid;
 }
 
 #endif // PAIRING_WINDOW_H
