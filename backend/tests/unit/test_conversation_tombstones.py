@@ -41,6 +41,9 @@ class Store:
     def batch(self):
         return Batch()
 
+    def get_all(self, refs, *, field_paths):
+        return (ref.get(field_paths=field_paths) for ref in refs)
+
 
 class Transaction:
     def __init__(self, store):
@@ -80,7 +83,7 @@ class Ref:
 
     def get(self, transaction=None, field_paths=None):
         data = self.store.rows.get(self.path)
-        return SimpleNamespace(exists=data is not None, to_dict=lambda: data)
+        return SimpleNamespace(reference=self, exists=data is not None, to_dict=lambda: data)
 
     def create(self, data):
         if self.path in self.store.rows:
@@ -96,21 +99,21 @@ class Ref:
         return [self.collection(n) for n in names]
 
     def where(self, *, filter):
-        assert filter.field_path == 'uid'
         assert filter.op_string == '=='
-        return FinalizationJobsQuery(self, filter.value)
+        return EqualityQuery(self, filter.field_path, filter.value)
 
     def list_documents(self):
         # Firestore lists child references even when only their subcollections survive.
         prefix = self.path + '/'
         document_ids = {path[len(prefix) :].split('/', 1)[0] for path in self.store.rows if path.startswith(prefix)}
-        return [self.document(document_id) for document_id in sorted(document_ids)]
+        return (self.document(document_id) for document_id in sorted(document_ids))
 
 
-class FinalizationJobsQuery:
-    def __init__(self, collection, uid):
+class EqualityQuery:
+    def __init__(self, collection, field, value):
         self.collection = collection
-        self.uid = uid
+        self.field = field
+        self.value = value
 
     def select(self, fields):
         assert fields == []
@@ -124,7 +127,7 @@ class FinalizationJobsQuery:
         matches = (
             ref
             for ref in self.collection.list_documents()
-            if self.collection.store.rows.get(ref.path, {}).get('uid') == self.uid
+            if self.collection.store.rows.get(ref.path, {}).get(self.field) == self.value
         )
         for ref in islice(matches, self.size):
             yield SimpleNamespace(reference=ref)
@@ -407,7 +410,7 @@ def test_account_job_purge_retries_after_a_later_batch_failure(store, monkeypatc
     assert [ref.id for ref in collection.list_documents()] == ['job-450']
     assert caplog.messages == []
     user_data_deletion.purge_finalization_jobs('u', store)
-    assert collection.list_documents() == []
+    assert list(collection.list_documents()) == []
     user_data_deletion.purge_finalization_jobs('u', store)
     assert caplog.messages == [
         'account_erasure_finalization_jobs_purged deleted=1 remaining=0 revision=backend-test',
