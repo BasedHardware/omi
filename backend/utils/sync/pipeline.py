@@ -1257,13 +1257,10 @@ def _reprocess_conversation_after_update(
     already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in REPROCESS_TRIGGERS
     # A visible row already accepted, but a discarded row can still accept when it becomes visible.
     already_visible_finalized = already_sync_processed and not was_discarded
-    # SCA-3508 (c'): privacy pre-call check right before the summary LLM work
-    # (BPP_CERT_MODE off: no read, unchanged). A refusal sends nothing to the model.
     from database import batch_privacy_cert
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
     try:
-        # The client factory is called only when BPP_CERT_MODE is not off.
         permit = batch_privacy_cert.authorize_precall(get_firestore_client, uid, (conversation_id,), 'summary_precall')
     except BatchPrivacyBlocked as error:
         if context is not None:
@@ -1282,8 +1279,7 @@ def _reprocess_conversation_after_update(
                 first_party_only=first_week_forced,
                 user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
                 persistence_observer=_require_current_conversation_persistence,
-                # Deserialize drops relevance_decision. The raw row still has it:
-                # sync_update means a previous enrichment, sync_intake or absence does not.
+                # The raw row retains the prior relevance decision.
                 prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
             )
     except BatchPrivacyBlocked as error:
