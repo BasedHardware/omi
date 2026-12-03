@@ -248,6 +248,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | homeRowClockStarted | home_row_clock_started | journey, start_app_state, hold_arm, clock | active | mobile-home-row-latency |
 | homeRowFirstVisible | home_row_first_visible | journey, start_app_state, hold_arm, elapsed_ms | active | mobile-home-row-latency |
 | homeRowCompletedVisible | home_row_completed_visible | journey, start_app_state, hold_arm, elapsed_ms | active | mobile-home-row-latency |
+| pendantStopQuestionShown | Pendant Stop Question Shown | none | active | pendant-stop-question |
+| pendantStopQuestionAnswered | Pendant Stop Question Answered | reason, days_without_connection, note_provided, plan | active | pendant-stop-question |
+| pendantStopQuestionDismissed | Pendant Stop Question Dismissed | none | active | pendant-stop-question |
 
 ## App Review Opportunity decisions
 
