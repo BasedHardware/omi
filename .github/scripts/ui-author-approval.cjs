@@ -1,7 +1,9 @@
 // Account-scoped UI approval. All inputs are API data, never executable PR code.
 const {setTimeout: delay} = require('node:timers/promises');
 const ACTOR_ID = 9387252; // Git-on-my-level, stable across login renames.
-const NIK_ID = 43514161;
+const NIK_ID = 43514161; // kodjima33
+const PETER_ID = 20745917; // Nizarius
+const EXEMPT_PR_AUTHOR_IDS = new Set([PETER_ID, NIK_ID]);
 const APPROVER_IDS = new Set([NIK_ID, ACTOR_ID]);
 // Exact default outputs of backend/scripts/generate_{ts,swift}_openapi_types.py.
 // Keep this bounded: other generated files can still contain UI.
@@ -382,6 +384,7 @@ async function evaluateMergeGroup({github, context}) {
         if (pr.state !== 'open' || pr.head.sha !== summary.head.sha || pr.base.ref !== 'main') {
           throw new Error('A merge-group PR changed during UI approval verification');
         }
+        if (EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) continue;
         const {files,commits} = await evidence(github,context.repo,pr);
         const comments = await github.paginate(github.rest.issues.listComments, {
           ...context.repo,issue_number:pr.number,per_page:100,
@@ -447,16 +450,21 @@ async function evaluateHead({github, context, headSha, requestId}) {
       if (!/^[a-f0-9]{40}$/.test(data.object?.sha || '')) throw new Error('Invalid main snapshot');
       return data.object.sha;
     };
-    const main = stack ? await readMain() : null;
+    let main;
     // All stacks use the same immutable main comparison so inherited UI
     // changes and authors count. Approval comments remain scoped to each PR.
-    const stackEvidence = stack ? await evidence(github,repo,{base:{sha:main},head:{sha}}) : null;
+    let stackEvidence;
     let allowed = true;
     for (const summary of candidates) {
       const pr = (await github.rest.pulls.get({...repo,pull_number:summary.number})).data;
       if (pr.state !== 'open' || pr.head.sha !== sha || pr.base.ref !== summary.base.ref
         || pr.base.sha !== summary.base.sha) {
         throw new Error('PR snapshot changed');
+      }
+      if (EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) continue;
+      if (stack && !stackEvidence) {
+        main = await readMain();
+        stackEvidence = await evidence(github,repo,{base:{sha:main},head:{sha}});
       }
       const {files,commits} = stackEvidence || await evidence(github,repo,pr);
       const comments = await github.paginate(github.rest.issues.listComments, {
@@ -483,7 +491,7 @@ async function evaluateHead({github, context, headSha, requestId}) {
     }
     const latest = await sameHeadCandidates(github,repo,sha);
     const signature = list => list.map(pr => JSON.stringify([pr.number,pr.base.ref,pr.base.sha])).sort().join(',');
-    if (signature(latest) !== signature(candidates) || (stack && await readMain() !== main)) {
+    if (signature(latest) !== signature(candidates) || (main && await readMain() !== main)) {
       throw new Error('PR set or main moved during verification');
     }
     await status(allowed ? 'success' : 'failure',allowed
