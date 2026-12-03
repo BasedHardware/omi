@@ -209,12 +209,16 @@ def test_a_full_page_of_units_is_followed_to_the_newest_audio(monkeypatch):
 
 def test_a_slow_conversation_read_serves_no_card(monkeypatch):
     from concurrent.futures import Future
+    from unittest.mock import Mock
 
+    read = Mock(spec=Future)
+    read.result.side_effect = TimeoutError
     monkeypatch.setattr(pending_audio, 'record_fallback', lambda **labels: None)
-    monkeypatch.setattr(pending_audio, 'READ_TIMEOUT_SECONDS', 0.01)
-    monkeypatch.setattr(pending_audio.conversation_list_executor, 'submit', lambda *a, **k: Future())
+    monkeypatch.setattr(pending_audio.conversation_list_executor, 'submit', lambda *a, **k: read)
     kwargs, _ = readers([unit(900, 200.0)])
     assert pending_audio.card(UID, now=NOW, read_units=kwargs['read_units']) is None
+    read.result.assert_called_once_with(timeout=pending_audio.READ_TIMEOUT_SECONDS)
+    read.cancel.assert_called_once_with()
 
 
 def test_a_failed_conversation_read_serves_no_card(monkeypatch):
