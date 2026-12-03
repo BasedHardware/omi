@@ -245,8 +245,8 @@ def begin_snapshot(conversations_ref: Any) -> Any:
     share a snapshot by reading inside one read-only transaction instead.
     ``max_attempts=1``: nothing here may be retried behind the caller's back.
     """
-    client = getattr(conversations_ref, '_client', None)
-    transaction = client.transaction(read_only=True, max_attempts=1)
+    # A query without a client raises here, and the caller reads the offset page instead.
+    transaction = conversations_ref._client.transaction(read_only=True, max_attempts=1)
     transaction._begin()
     return transaction
 
