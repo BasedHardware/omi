@@ -101,7 +101,7 @@ extension _MicrophoneCapture on CaptureController {
     _micLastBytes = _now();
     final policyRevision = _preferences.capturePolicy.revision;
     await input.start((frame) {
-      if (!owned()) return;
+      if (!owned() || _deletingCaptureOwner == uid) return;
       _micLastBytes = _now();
       _recordingTelemetry.observeAudio(frame.payload.length);
       _consumeCaptureFrames(

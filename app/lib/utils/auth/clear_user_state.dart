@@ -31,12 +31,12 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// Wipes in-memory user-scoped state from every provider so a subsequent
 /// login (different account) doesn't briefly render the previous user's
 /// conversations, memories, messages, action items, etc.
-Future<void> clearAllUserState(BuildContext context, {bool accountDeleted = false}) async {
+Future<void> clearAllUserState(BuildContext context, {Future<bool>? captureRetirement}) async {
   final sync = context.read<SyncProvider>();
   context.read<ConversationProvider>().clearUserData();
   context.read<MessageProvider>().clearUserData();
   context.read<MemoriesProvider>().clearUserData();
-  final retiringCapture = context.read<CaptureProvider>().clearUserData(accountDeleted: accountDeleted);
+  final retiringCapture = captureRetirement ?? context.read<CaptureProvider>().clearUserData();
   context.read<AppProvider>().clearUserData();
   context.read<PeopleProvider>().clearUserData();
   context.read<SpeakerTagPromptsProvider>().clearUserData();

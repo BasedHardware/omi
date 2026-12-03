@@ -187,11 +187,11 @@ class LiveWalReceipt {
     final record = await _read(pending, name);
     return record != null &&
         record.binding == expected &&
-        !(await _indexedBasenames(primary, backup)).contains(name.toLowerCase()) &&
+        !(await indexedBasenames(primary, backup)).contains(name.toLowerCase()) &&
         await _matchesPurgeAudio(audio, record.length, record.binding.digest);
   }
 
-  static Future<Set<String>> _indexedBasenames(File primary, File backup) async {
+  static Future<Set<String>> indexedBasenames(File primary, File backup, {Set<String> exceptOwners = const {}}) async {
     final names = <String>{};
     final indexes = [primary, backup];
     // Index repair can discard a malformed row while retaining its file
@@ -213,7 +213,8 @@ class LiveWalReceipt {
         final rows = (jsonDecode(content) as Map)['wals'] as List;
         final basenames = <String>[];
         for (final row in rows) {
-          final filePath = (row as Map)['file_path'];
+          if (exceptOwners.contains((row as Map)['owner_uid'])) continue;
+          final filePath = row['file_path'];
           if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
         }
         return basenames;
@@ -248,7 +249,7 @@ class LiveWalReceipt {
           continue;
         }
         if (record == null || !owners.contains(record.binding.owner) || !mayDelete(name)) continue;
-        indexedNames ??= await _indexedBasenames(primary, backup);
+        indexedNames ??= await indexedBasenames(primary, backup);
         if (indexedNames.contains(name.toLowerCase())) continue;
         try {
           final audio = File(path.join(documents.path, name));

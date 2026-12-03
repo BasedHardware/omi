@@ -463,6 +463,7 @@ class CaptureController extends ChangeNotifier
   int? _requestedMicIntent;
   int _micCallEpoch = 0;
   int _micIntent = 0;
+  String? _deletingCaptureOwner;
   bool _micUsedBatch = false;
   Timer? _micHealth;
   DateTime? _micLastBytes;
@@ -483,6 +484,7 @@ class CaptureController extends ChangeNotifier
       _auth.isSignedIn() &&
       _preferences.uid.isNotEmpty &&
       _phoneEnabled &&
+      _preferences.uid != _deletingCaptureOwner &&
       !_preferences.batchModeEnabled &&
       MicrophoneAccess.available &&
       _capture.state.phase == CapturePhase.idle &&
@@ -3066,6 +3068,11 @@ class CaptureController extends ChangeNotifier
     _segmentArrivals.clear();
     _liveSocketIdentity = null;
     final microphone = _microphone != null || _micStarting || _captureInstance?.state.active?.deviceId == 'phone-mic';
+    final batch = _mobileStandardBatch;
+    if (accountDeleted) {
+      _deletingCaptureOwner = _preferences.uid;
+      batch?.buffer.blockDeletedOwner(_preferences.uid);
+    }
     final edge = CaptureIdentityChanged(accountDeleted: accountDeleted);
     final retiring = microphone && _captureInstance != null ? _dispatchWithResumeFence(edge) : null;
     if (retiring == null && _captureInstance != null) unawaited(_dispatchLogged(edge));
@@ -3089,7 +3096,9 @@ class CaptureController extends ChangeNotifier
     taggingSegmentIds = [];
     notifyListeners();
     // The caller must distinguish indexed custody from an owner-private retry.
-    return retiring == null || !(await retiring).failed;
+    final stopped = retiring == null || !(await retiring).failed;
+    if (accountDeleted) await batch?.buffer.pending;
+    return stopped;
   }
 
   void _startMetricsTracking() {

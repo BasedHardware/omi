@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,11 @@ import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/mobile_batch_vad.dart';
+import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 import '../../support/capture/capture_replay_world.dart';
@@ -35,7 +41,73 @@ class _Input implements MicrophoneInput {
   Future<void> stop() async => stopped = true;
 }
 
+class _Vad implements MobileBatchVad {
+  @override
+  Future<double> probability(List<int> opus) async => 1;
+  @override
+  Future<void> close() async {}
+}
+
 void main() {
+  for (final restart in [false, true]) {
+    test('accepted deletion removes the open phone batch and preserves other owners (restart: $restart)', () async {
+      final directory = await Directory.systemTemp.createTemp('mic-deletion-');
+      final input = _Input();
+      final world = await CaptureReplayWorld.boot(
+          tempDir: directory, initialPrefs: {'uid': 'deleted'}, microphoneInput: () => input);
+      final published = <String?>[];
+      final buffer = MobileBatchBuffer(directory: directory, publish: (wal) async => published.add(wal.ownerUid));
+      final visibility = ListenClientState.instance..resetForTest();
+      final lane = MobileStandardBatch(
+          buffer: buffer,
+          loadVad: () async => _Vad(),
+          freeDiskBytes: () async => 1 << 40,
+          visibility: visibility,
+          ownerUid: () => SharedPreferencesUtil().uid,
+          now: DateTime.now);
+      world.controller.installMobileStandardBatch(lane);
+      addTearDown(() async {
+        await world.dispose();
+        await directory.delete(recursive: true);
+      });
+      await world.controller.startPhoneMic();
+      world.socket!.emitServerMessage('{"type":"service_status","status":"ready","mobile_standard_batch":true}');
+      await lane.pendingInitialization;
+      input.frame(0);
+      expect(buffer.hasFrames, isTrue);
+      final journal = (await directory.list().where((e) => e.path.endsWith('.batch-journal')).single) as File;
+      final metadata = jsonDecode(await journal.readAsString()) as Map<String, dynamic>;
+      final name = metadata['file_path'] as String;
+      final audio = File('${directory.path}/$name');
+      expect(await audio.exists(), isTrue);
+      final device = metadata['device'] as String;
+      const otherDevice = 'omimobilebatchphonemic1234567890abcdef1234567890abcdef';
+      final otherName = name.replaceFirst(device, otherDevice);
+      final otherAudio = await audio.copy('${directory.path}/$otherName');
+      final otherJournal = File('${otherAudio.path}.batch-journal');
+      await otherJournal.writeAsString(
+          jsonEncode({...metadata, 'owner_uid': 'other', 'file_path': otherName, 'device': otherDevice}));
+      final torn = await audio.copy('${audio.path}.torn');
+      await saveDeletedAccountUids(['deleted']);
+      expect(await world.controller.clearUserData(accountDeleted: true), isTrue);
+      expect(input.stopped, isTrue);
+      expect(world.controller.canStartPhoneMic, isFalse);
+      expect(published, isEmpty);
+      if (restart) {
+        world.killProcess();
+        await world.reconstructProcess();
+      } else {
+        await world.wal.syncs.phone.purgeAccountWals('deleted');
+      }
+      expect(await audio.exists(), isFalse);
+      expect(await torn.exists(), isFalse);
+      expect(await journal.exists(), isFalse);
+      expect(await otherAudio.exists(), isTrue);
+      expect(await otherJournal.exists(), isTrue);
+      expect(world.wal.syncs.phone.testWals.where((w) => w.ownerUid == 'deleted'), isEmpty);
+    });
+  }
+
   test('real controller attributes phone socket, seals tail and rejects callbacks after restart', () async {
     final directory = await Directory.systemTemp.createTemp('mic-custody-');
     final inputs = <_Input>[];

@@ -162,6 +162,21 @@ class WalFileManager {
         return LiveWalReceipt.matchesPendingPurge(audio, wal, primary, backup);
       });
 
+  static Future<int> purgeDeletedBatchJournals(Set<String> owners, {required bool Function(String) mayDelete}) =>
+      _saveLock.withResource(() async {
+        final primary = _walFile;
+        final backup = _walBackupFile;
+        if (primary == null || backup == null) return 0;
+        try {
+          return await MobileBatchBuffer.purgeDeletedJournals(primary.parent, owners,
+              mayDelete: mayDelete,
+              protectedNames: () => LiveWalReceipt.indexedBasenames(primary, backup, exceptOwners: owners));
+        } catch (error) {
+          Logger.debug('Batch journal purge deferred: ${error.runtimeType}');
+          return 0;
+        }
+      });
+
   static Future<List<Wal>> _loadWals() async {
     final indexed = await _loadIndexedWals();
     return MobileBatchBuffer.recover(_walFile!.parent, indexed);

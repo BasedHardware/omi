@@ -67,6 +67,12 @@ class MobileBatchBuffer {
   int _files = 0;
   Future<void> _pending = Future.value();
   bool failed = false;
+  final _deletedOwners = <String>{};
+
+  /// Fence new frames and queued publications before closing the active writer.
+  void blockDeletedOwner(String uid) {
+    if (uid.isNotEmpty) _deletedOwners.add(uid);
+  }
 
   /// Read durable journals, including failed seals and prior processes. A
   /// recovered journal may overlap the index: over-count until acceptance,
@@ -223,7 +229,7 @@ class MobileBatchBuffer {
       _refreshIfRefused(overBudget);
       if (overBudget()) return false;
     }
-    if (failed || uid.isEmpty || !codec.isOpusSupported()) return false;
+    if (failed || uid.isEmpty || _deletedOwners.contains(uid) || !codec.isOpusSupported()) return false;
     if (!batchRingProofEnabled) liveContext = null;
     var accepted = false;
     _journalRevision++;
@@ -388,6 +394,11 @@ class MobileBatchBuffer {
           // carry the hold stamp even if this optional checkpoint failed.
         }
       }
+      // An accepted deletion owns this journal. Leave its exact owner record for purge.
+      if (_deletedOwners.contains(wal.ownerUid)) {
+        onPublishFailed?.call(wal);
+        return;
+      }
       await publish(wal);
       published = true;
       // publish persists the shared WAL index before removing the journal.
@@ -416,6 +427,45 @@ class MobileBatchBuffer {
   static bool _isBatchAudio(String path) =>
       path.endsWith('.bin') && path.startsWith('audio_omimobilebatch', path.lastIndexOf('/') + 1);
 
+  static final _batchDevice = RegExp(r'^omimobilebatch(?:phonemic)?[0-9a-f]{32}$');
+
+  /// Only an exact, owner-stamped batch journal authorizes removing its sibling files.
+  /// Remove the journal last so an interrupted purge can retry with the same proof.
+  static Future<int> purgeDeletedJournals(Directory directory, Set<String> owners,
+      {required bool Function(String) mayDelete, required Future<Set<String>> Function() protectedNames}) async {
+    if (owners.isEmpty || !await directory.exists()) return 0;
+    var removed = 0;
+    Set<String>? reserved;
+    const suffix = '.batch-journal';
+    await for (final entry in directory.list(followLinks: false)) {
+      if (entry is! File || !entry.path.endsWith(suffix)) continue;
+      final basename = entry.uri.pathSegments.last;
+      final name = basename.substring(0, basename.length - suffix.length);
+      if (!_isBatchAudio(name)) continue;
+      Object? metadata;
+      try {
+        metadata = jsonDecode(await entry.readAsString());
+      } on FormatException {
+        continue;
+      }
+      if (metadata is! Map || metadata['file_path'] != name || !owners.contains(metadata['owner_uid'])) continue;
+      final device = metadata['device'];
+      if (device is! String || !_batchDevice.hasMatch(device) || !name.startsWith('audio_${device}_')) continue;
+      reserved ??= await protectedNames();
+      if (reserved.contains(name.toLowerCase())) continue;
+      final audio = entry.path.substring(0, entry.path.length - suffix.length);
+      for (final path in [audio, '$audio.torn', '${entry.path}.tmp', entry.path]) {
+        final type = await FileSystemEntity.type(path, followLinks: false);
+        if (!mayDelete(name)) break;
+        if (type == FileSystemEntityType.notFound) continue;
+        if (type != FileSystemEntityType.file) break;
+        await File(path).delete();
+        if (path == entry.path) removed++;
+      }
+    }
+    return removed;
+  }
+
   /// Recover only unindexed journals. Never resurrect a completed/indexed WAL
   /// or cross ownership: the existing loader subsequently partitions by uid.
   static Future<List<Wal>> recover(Directory directory, List<Wal> indexed) async {
@@ -435,7 +485,12 @@ class MobileBatchBuffer {
         }
         final wal = Wal.fromJson(metadata);
         final name = wal.filePath;
-        if (name == null || name.contains('/') || !_isBatchAudio(name) || !wal.codec.isOpusSupported()) continue;
+        if (name == null ||
+            entry.uri.pathSegments.last != '$name.batch-journal' ||
+            !_isBatchAudio(name) ||
+            !wal.codec.isOpusSupported()) {
+          continue;
+        }
         if (known.contains(name)) continue;
         final audio = File('${directory.path}/$name');
         if (!await audio.exists()) continue;
