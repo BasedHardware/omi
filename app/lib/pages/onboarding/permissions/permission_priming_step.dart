@@ -95,20 +95,31 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
         ],
         footer: [
           const SizedBox(height: OmiSpacing.xl),
-          OmiButton(
-            key: Key('permission_priming_allow_${widget.permission.name}'),
-            label: canAsk ? copy.cta : l10n.openSettings,
-            expand: true,
-            maxLines: null,
-            isLoading: _asking,
-            onPressed: _allow,
-          ),
-          const SizedBox(height: OmiSpacing.xxs),
-          OmiButton.tertiary(
-            key: Key('permission_priming_not_now_${widget.permission.name}'),
-            label: l10n.notNow,
-            expand: true,
-            onPressed: _next,
+          // The pinned buttons stop growing at 2x, as on sign-in, so a label wraps by whole words and
+          // the copy above keeps room on a small phone.
+          MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OmiButton(
+                  key: Key('permission_priming_allow_${widget.permission.name}'),
+                  label: canAsk ? copy.cta : l10n.openSettings,
+                  expand: true,
+                  maxLines: null,
+                  isLoading: _asking,
+                  onPressed: _allow,
+                ),
+                const SizedBox(height: OmiSpacing.xxs),
+                OmiButton.tertiary(
+                  key: Key('permission_priming_not_now_${widget.permission.name}'),
+                  label: l10n.notNow,
+                  expand: true,
+                  maxLines: null,
+                  onPressed: _next,
+                ),
+              ],
+            ),
           ),
         ],
       ),

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-after-not-now-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding, the screen after Not Now on Hold Omi close, light. Left main: Tell Omi about your week asks to Connect Device. Right this change: How did you find us?",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-after-not-now-dark-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Same screen in dark. Left main, right this change.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-notifications-xxxl-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Notifications step at the largest text size. Left main: preview overflows by 74 px, CTA cut to Allow noti... Right this change: preview keeps its size, Allow Notifications wraps by whole words.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-notifications-light-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Notifications step at default text, light. Left main Allow notifications, right Allow Notifications.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

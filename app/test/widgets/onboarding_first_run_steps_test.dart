@@ -140,6 +140,9 @@ void main() {
         matching: find.text('Allow Notifications'),
       ));
       expect(cta.maxLines, isNull);
+      // The pinned label stops growing at 2x, so "Notifications" never breaks inside the word.
+      final scale = MediaQuery.textScalerOf(tester.element(find.text('Allow Notifications'))).scale(10) / 10;
+      expect(scale, 2);
     });
   });
 
