@@ -18,7 +18,7 @@
     {
       "file": "003-mobile-ios-notifications-xxxl-before-after.png",
       "platform": "mobile-ios",
-      "description": "Notifications step at the largest text size. Left main: preview overflows by 74 px, CTA cut to Allow noti... Right this change: preview keeps its size, Allow Notifications wraps by whole words.",
+      "description": "Notifications step at the largest text size. Left main: preview overflows by 74 px, CTA cut to Allow noti... Middle and right this change: preview keeps its size, title and body at full size, scrolling to Allow Notifications (whole words) and Not Now at full size.",
       "captured_by": "agent",
       "source": "screencapture"
     },
