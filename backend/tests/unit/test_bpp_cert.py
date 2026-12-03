@@ -66,6 +66,8 @@ class World:
         monkeypatch.setattr(privacy, 'ttl_disabled', lambda: False)
         monkeypatch.setattr(cert, '_epochs', {})
         monkeypatch.setattr(cert, '_accepted', {})
+        # Serving-path tests pin the owner outside the 1 % parallel-walk sample.
+        monkeypatch.setattr(cert, 'parallel_sample', lambda _uid: False)
         monkeypatch.setenv('REDIS_DB_HOST', 'synthetic')
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({'bpp_shared_owner_cache': 100}))
         monkeypatch.setenv('BPP_CERT_MODE', 'on')
@@ -126,6 +128,44 @@ def test_on_serves_only_the_lever_cohort(w, monkeypatch):
     assert w.walked(), 'outside the cohort the live walk still decides'
 
 
+_REAL_PARALLEL_SAMPLE = cert.parallel_sample
+
+
+def _sampled_uid(want: bool) -> str:
+    return next(f'uid-{n}' for n in range(100_000) if _REAL_PARALLEL_SAMPLE(f'uid-{n}') is want)
+
+
+def test_parallel_sample_is_one_percent_of_the_serving_cohort():
+    sampled = sum(_REAL_PARALLEL_SAMPLE(f'uid-{n}') for n in range(20_000))
+    assert 140 <= sampled <= 260
+
+
+def test_on_keeps_a_one_percent_live_sample_comparing_by_cohort(w, monkeypatch):
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({'bpp_shared_owner_cache': 100}))
+    monkeypatch.setattr(cert, 'parallel_sample', _REAL_PARALLEL_SAMPLE)
+    assert cert.owner_mode(_sampled_uid(False)) == 'on'
+    assert cert.owner_mode(_sampled_uid(True)) == 'sample'
+    monkeypatch.setattr(cert, 'parallel_sample', lambda _uid: True)
+    assert cert.owner_mode(UID) == 'sample'
+    agree = count(cert.DECISIONS, 'store_post_intake', 'sample', 'agree')
+    hits = count(cert.HITS, 'store_post_intake', 'sample')
+    assert w.check() == 7 and w.certificate() is not None
+    w.reads.clear()
+    assert w.check() == 7
+    assert w.walked(), 'the sampled owner still walks live while on'
+    assert count(cert.HITS, 'store_post_intake', 'sample') == hits + 1
+    assert count(cert.DECISIONS, 'store_post_intake', 'sample', 'agree') == agree + 2
+
+
+def test_serving_fallbacks_are_not_counted_as_comparisons(w, monkeypatch):
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({'bpp_shared_owner_cache': 100}))
+    monkeypatch.setattr(cert, 'parallel_sample', lambda _uid: False)
+    before = sum(count(cert.DECISIONS, 'store_post_intake', c, o) for c in cert.COHORTS for o in cert.OUTCOMES)
+    assert w.check() == 7
+    after = sum(count(cert.DECISIONS, 'store_post_intake', c, o) for c in cert.COHORTS for o in cert.OUTCOMES)
+    assert after == before
+
+
 def test_off_never_touches_redis_or_the_epoch(w, monkeypatch):
     monkeypatch.setenv('BPP_CERT_MODE', 'off')
     assert w.check() == 7
@@ -163,12 +203,12 @@ def test_redirect_hops_are_covered(w):
 def test_shadow_never_serves_and_counts_agreement(w, monkeypatch):
     monkeypatch.setenv('BPP_CERT_MODE', 'shadow')
     w.check()
-    agree = count(cert.DECISIONS, 'store_post_intake', 'agree')
+    agree = count(cert.DECISIONS, 'store_post_intake', 'shadow', 'agree')
     shadow_hits = count(cert.HITS, 'store_post_intake', 'shadow')
     w.reads.clear()
     assert w.check() == 7
     assert w.walked()
-    assert count(cert.DECISIONS, 'store_post_intake', 'agree') == agree + 1
+    assert count(cert.DECISIONS, 'store_post_intake', 'shadow', 'agree') == agree + 1
     assert count(cert.HITS, 'store_post_intake', 'shadow') == shadow_hits + 1
 
 
@@ -177,10 +217,10 @@ def test_shadow_counts_an_unfenced_change_as_cert_allow_full_deny(w, monkeypatch
     w.check()
     w.db.rows[TOMBSTONE] = {}
     monkeypatch.setenv('BPP_CERT_MODE', 'shadow')
-    unsafe = count(cert.DECISIONS, 'store_post_intake', 'cert_allow_full_deny')
+    unsafe = count(cert.DECISIONS, 'store_post_intake', 'shadow', 'cert_allow_full_deny')
     with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
         w.check()
-    assert count(cert.DECISIONS, 'store_post_intake', 'cert_allow_full_deny') == unsafe + 1
+    assert count(cert.DECISIONS, 'store_post_intake', 'shadow', 'cert_allow_full_deny') == unsafe + 1
     # This is exactly the exposure the 1 h shadow gate and SCA-6041 exist for:
     # in on mode the certificate would still allow within its lifetime.
     monkeypatch.setenv('BPP_CERT_MODE', 'on')
@@ -242,15 +282,18 @@ def test_scope_widening_walks_and_mints_the_union(w):
 @pytest.mark.parametrize(
     'site, age, hit',
     [
-        ('store_intake', 300 - 30, True),
-        ('store_intake', 300 - 29, False),
-        ('store_post_intake', 300 - 29, True),
-        ('store_post_intake', 900 - 30, True),
-        ('store_post_intake', 900 - 29, False),
-        ('projection_session', 900 - 30, True),
+        ('store_intake', 300 - 270, True),
+        ('store_intake', 300 - 269, False),
+        ('store_post_intake', 300 - 269, True),
+        ('store_post_intake', 900 - 270, True),
+        ('store_post_intake', 900 - 269, False),
+        ('projection_session', 900 - 270, True),
+        ('projection_session', 900 - 269, False),
     ],
 )
 def test_expiry_is_static_per_site_and_uses_server_time(w, site, age, hit):
+    """No token rotation: only server time moves. The 270 s Firestore transaction
+    lifetime is reserved inside L, so an accepted commit lands by issued_at + L."""
     w.check()
     w.now[0] = T0 + timedelta(seconds=age)
     w.reads.clear()
@@ -295,14 +338,15 @@ def test_unlisted_site_never_uses_a_certificate(w):
 
 # --- attempt-local acceptance and the commit budget -------------------------------------------
 def test_retry_that_crosses_expiry_walks_in_that_attempt(w):
+    """No token rotation: the retry's own token read is past issued_at + L - 270 s."""
     w.check()
     first = w.transaction()
-    w.now[0] = T0 + timedelta(seconds=860)
+    w.now[0] = T0 + timedelta(seconds=620)
     w.reads.clear()
     w.check(tx=first)
     assert w.reads == [TOKEN] and cert.transaction_id(first) in cert._accepted
     retry = w.transaction()  # a retry is a new transaction id and a new token read
-    w.now[0] = T0 + timedelta(seconds=880)
+    w.now[0] = T0 + timedelta(seconds=640)
     w.reads.clear()
     w.check(tx=retry)
     assert w.walked() and cert.transaction_id(retry) not in cert._accepted
@@ -527,10 +571,10 @@ def test_precall_shadow_lets_the_live_walk_decide(w, monkeypatch):
     w.check()
     w.db.rows[TOMBSTONE] = {}  # unfenced change: certificate still matches
     monkeypatch.setenv('BPP_CERT_MODE', 'shadow')
-    unsafe = count(cert.DECISIONS, 'stt_precall', 'cert_allow_full_deny')
+    unsafe = count(cert.DECISIONS, 'stt_precall', 'shadow', 'cert_allow_full_deny')
     with pytest.raises(privacy.BatchPrivacyBlocked):
         cert.authorize_precall(w.db, UID, ('source',), 'stt_precall')
-    assert count(cert.DECISIONS, 'stt_precall', 'cert_allow_full_deny') == unsafe + 1
+    assert count(cert.DECISIONS, 'stt_precall', 'shadow', 'cert_allow_full_deny') == unsafe + 1
 
 
 def test_transactional_site_is_not_a_precall_site(w):

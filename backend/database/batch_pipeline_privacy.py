@@ -429,8 +429,8 @@ def _assert_batch_write_allowed_memo(
                     return candidate.generation
                 cert_module.fallback(cert[0], 'ineligible')
                 candidate = cert_module.Evaluation(cert[0], False, 'ineligible')
-            elif cert[1] == 'shadow' and candidate.accepted:
-                cert_module.HITS.labels(cert[0], 'shadow').inc()
+            elif cert[1] in cert_module.COHORTS and candidate.accepted:
+                cert_module.HITS.labels(cert[0], cert[1]).inc()
         if owner_on and eligible:
             try:
                 served = _owner_decision(
@@ -586,14 +586,18 @@ def _owner_store(owner_key, version, generation, certified_ids, user_sync_enable
 
 
 def _cert_observe(cert, candidate, *, allowed: bool) -> None:
-    """Shadow comparison of the certificate candidate with the decision that served."""
-    if cert is None or candidate is None:
+    """Shadow comparison of the certificate candidate with the decision that served.
+
+    Counted only for comparison cohorts (shadow, and the parallel-walk sample
+    while on); a serving owner's fallback walk is not a comparison.
+    """
+    if cert is None or candidate is None or cert[1] not in cert_module.COHORTS:
         return
     if candidate.accepted and not allowed:
-        cert_module.decision(cert[0], 'cert_allow_full_deny')
+        cert_module.decision(cert[0], 'cert_allow_full_deny', cert[1])
     else:
         # A fallback candidate would have walked live, so it decides as the walk does.
-        cert_module.decision(cert[0], 'agree')
+        cert_module.decision(cert[0], 'agree', cert[1])
 
 
 def _owner_decision(

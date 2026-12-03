@@ -6,8 +6,13 @@
 missing, malformed or frozen document makes every process accept and mint no
 certificate, so nothing creates it implicitly: Operations runs `provision`
 once as the activation step, `freeze` before any console edit or restore, and
-`restore` (a new random value, unfrozen) only after `bpp_cert_global_epoch_state`
-shows the freeze on every serving revision. Dry run unless `--apply`.
+`restore` (a new random value, unfrozen) last. Between them: wait until
+`bpp_cert_global_epoch_state{state="frozen"}` reports on every pod of every
+serving revision (old revisions included), then a further 275 s (Firestore's
+270 s server transaction lifetime bounds any commit already served by a
+certificate, plus the 5 s pre-call start window) before editing. The drain of
+external requests already started is the runbook's, not this tool's. Dry run
+unless `--apply`.
 """
 
 from __future__ import annotations

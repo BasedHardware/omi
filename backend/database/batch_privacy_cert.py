@@ -14,11 +14,15 @@ A check accepts it only when ALL of these hold, else it walks live:
   readable, well-formed and not frozen;
 - ``token.read_time + S <= issued_at + L(site)``, all server time. ``L`` is a
   static property of the checking site (300 s at intake, 900 s after it).
-  ``S`` is 30 s for transactional checks, enforced at the Commit boundary
-  (``enforce_commit``: abort when more than 20 s passed since the accepting
-  token read was sent, otherwise send the Commit with a 10 s deadline and no
-  hidden resend). ``S`` is 5 s for nontransactional pre-call checks, whose
-  caller must start the call within 5 s of the token read or check again.
+  ``S`` is 270 s for transactional checks: Firestore's server-enforced
+  maximum transaction lifetime, so a Commit served by a certificate cannot take
+  effect after ``issued_at + L`` whatever its RPC outcome (intake therefore
+  accepts only for 30 s after issue). ``enforce_commit`` adds a tighter
+  normal-case limit (abort when more than 20 s passed since the accepting token
+  read was sent, otherwise a 10 s Commit deadline and no hidden resend); it is
+  not part of the safety bound. ``S`` is 5 s for nontransactional pre-call
+  checks, whose caller must start the call within 5 s of the token read or
+  check again.
 
 Acceptance is attempt-local: it is keyed to the Firestore transaction id and
 never carried to a retry, which reads a new token and re-evaluates.
@@ -32,6 +36,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
+import hashlib
 import logging
 import os
 import threading
@@ -49,9 +54,15 @@ logger = logging.getLogger(__name__)
 BPP_CERT_MODE_ENV = 'BPP_CERT_MODE'
 MODES = ('off', 'shadow', 'on')
 
-COMMIT_BUDGET_SECONDS = 20.0  # B: monotonic, accepting token read sent -> Commit sent
-COMMIT_DEADLINE_SECONDS = 10.0  # C: Commit RPC deadline
-TRANSACTIONAL_MARGIN_SECONDS = COMMIT_BUDGET_SECONDS + COMMIT_DEADLINE_SECONDS  # S for transactional checks
+COMMIT_BUDGET_SECONDS = 20.0  # B: monotonic, accepting token read sent -> Commit sent (normal-case limit)
+COMMIT_DEADLINE_SECONDS = 10.0  # C: Commit RPC deadline (normal-case limit, not the safety bound)
+# Firestore's server-enforced maximum transaction lifetime: a Commit cannot take
+# effect more than 270 s after its transaction began, and the token read is
+# inside that transaction. This, not the client RPC deadline, is the bound.
+FIRESTORE_TRANSACTION_LIFETIME_SECONDS = 270.0
+# S for transactional checks: the whole server bound is reserved inside L, so a
+# commit served by a certificate lands no later than issued_at + L.
+TRANSACTIONAL_MARGIN_SECONDS = FIRESTORE_TRANSACTION_LIFETIME_SECONDS
 PRECALL_MARGIN_SECONDS = 5.0  # S for nontransactional pre-call checks
 INTAKE_LIFETIME_SECONDS = 300.0
 POST_INTAKE_LIFETIME_SECONDS = 900.0
@@ -78,11 +89,16 @@ FALLBACK_REASONS = (
     'precall_stale',
 )
 OUTCOMES = ('agree', 'cert_allow_full_deny', 'cert_deny_full_allow')
+# Comparison cohorts: 'shadow' owners (env shadow, or outside the serving uid
+# cohort) and the 'sample' of serving-cohort owners whose live walk keeps
+# deciding while `on`, so unsafe allows stay measurable during every ramp hold.
+COHORTS = ('shadow', 'sample')
+PARALLEL_SAMPLE_BASIS_POINTS = 100  # 1 % of serving-cohort owners, by a uid hash independent of the lever's
 
 DECISIONS = Counter(
     'bpp_cert_decision_total',
-    'Certificate candidate versus the serving authority decision, per checking site',
-    ['site', 'outcome'],
+    'Certificate candidate versus the serving authority decision, per checking site and comparison cohort',
+    ['site', 'cohort', 'outcome'],
 )
 FALLBACKS = Counter(
     'bpp_cert_fallback_total',
@@ -95,8 +111,10 @@ EPOCH_FETCHES = Counter('bpp_cert_global_epoch_fetch_total', 'Global epoch docum
 EPOCH_STATE = Gauge('bpp_cert_global_epoch_state', 'This process: 1 for the current global epoch state', ['state'])
 MODE_STATE = Gauge('bpp_cert_mode', 'This process: 1 for the BPP_CERT_MODE it last read', ['mode'])
 for _site in SITES:
-    for _outcome in OUTCOMES:
-        DECISIONS.labels(_site, _outcome)
+    for _cohort in COHORTS:
+        for _outcome in OUTCOMES:
+            DECISIONS.labels(_site, _cohort, _outcome)
+        HITS.labels(_site, _cohort)
     for _reason in FALLBACK_REASONS:
         FALLBACKS.labels(_site, _reason)
 _EPOCH_STATES = ('ok', 'frozen', 'missing', 'malformed', 'unreadable')
@@ -137,18 +155,26 @@ def mode(environ=None) -> str:
     return value
 
 
-def owner_mode(uid: str, environ=None) -> str:
-    """The mode for one owner: ``on`` serves only the ``bpp_shared_owner_cache`` uid cohort.
+def parallel_sample(uid: str) -> bool:
+    digest = hashlib.sha256(f'bpp_cert_parallel_walk:{uid}'.encode()).digest()
+    return int.from_bytes(digest[:8], 'big') % 10_000 < PARALLEL_SAMPLE_BASIS_POINTS
 
-    Release ramps that FIRESTORE_READ_LEVERS cohort 1 -> 10 -> 50 -> 100 %; every
-    other owner stays in shadow while the env says ``on``.
+
+def owner_mode(uid: str, environ=None) -> str:
+    """``off``, ``shadow``, ``sample`` or ``on`` for one owner.
+
+    ``on`` serves only the ``bpp_shared_owner_cache`` uid cohort (Release ramps it
+    1 -> 10 -> 50 -> 100 %); every other owner stays in ``shadow``. A 1 % uid
+    ``sample`` of the serving cohort keeps walking live and comparing, as shadow does.
     """
     from config.firestore_read_levers import lever_enabled
 
     current = mode(environ)
-    if current == 'on' and not lever_enabled('bpp_shared_owner_cache', uid):
+    if current != 'on':
+        return current
+    if not lever_enabled('bpp_shared_owner_cache', uid):
         return 'shadow'
-    return current
+    return 'sample' if parallel_sample(uid) else 'on'
 
 
 def fallback(site: str, reason: str) -> None:
@@ -158,9 +184,9 @@ def fallback(site: str, reason: str) -> None:
         pass
 
 
-def decision(site: str, outcome: str) -> None:
+def decision(site: str, outcome: str, cohort: str = 'shadow') -> None:
     try:
-        DECISIONS.labels(site if site in SITES else 'other', outcome).inc()
+        DECISIONS.labels(site if site in SITES else 'other', cohort if cohort in COHORTS else 'shadow', outcome).inc()
     except Exception:
         pass
 
@@ -485,7 +511,7 @@ def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, exp
     if not evaluation.accepted:
         fallback(site, evaluation.reason)
     else:
-        HITS.labels(site, 'shadow').inc()
+        HITS.labels(site, current).inc()
     live_sent = time.monotonic()
     try:
         assert_batch_write_allowed(
@@ -497,9 +523,9 @@ def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, exp
             allow_token_mint=False,
         )
     except BatchPrivacyBlocked:
-        decision(site, 'cert_allow_full_deny' if evaluation.accepted else 'agree')
+        decision(site, 'cert_allow_full_deny' if evaluation.accepted else 'agree', current)
         raise
-    decision(site, 'agree')
+    decision(site, 'agree', current)
     return Permit(live_sent + PRECALL_MARGIN_SECONDS, 'live')
 
 

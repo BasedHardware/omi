@@ -52,6 +52,7 @@ def w(monkeypatch):
     monkeypatch.setattr(privacy, 'ttl_disabled', lambda: False)
     monkeypatch.setattr(cert, '_epochs', {})
     monkeypatch.setattr(cert, '_accepted', {})
+    monkeypatch.setattr(cert, 'parallel_sample', lambda _uid: False)
     monkeypatch.setenv('BPP_CERT_MODE', 'on')
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_shared_owner_cache":100}')
     walks = []
