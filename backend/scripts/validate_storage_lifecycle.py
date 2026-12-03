@@ -206,13 +206,17 @@ def validate_against_live(
     versioning = live.get("versioning")
     enabled = versioning.get("enabled") if isinstance(versioning, Mapping) else None
     if bucket == REGIONAL_BUCKET:
-        if floor_violations(load_retention_contract(), bucket, desired.get("lifecycle")):
+        retention_contract = load_retention_contract()
+        if floor_violations(retention_contract, bucket, desired.get("lifecycle")):
             errors.append("regional lifecycle conflicts with the accepted staging retention floor")
         soft_delete = live.get("softDeletePolicy")
         retention = soft_delete.get("retentionDurationSeconds") if isinstance(soft_delete, Mapping) else None
         location = str(live.get("location") or "").lower()
-        if live_name != REGIONAL_BUCKET or location != "us-central1" or str(retention) != "604800":
-            errors.append("regional preflight requires the us-central1 derived bucket with seven-day soft delete")
+        if live_name != REGIONAL_BUCKET or location != "us-central1":
+            errors.append("regional preflight requires the us-central1 derived bucket")
+        ceiling = retention_contract["buckets"][bucket]["ceiling"]["soft_delete_seconds_max"]
+        if str(retention) != str(ceiling):
+            errors.append(f"regional preflight requires an explicit soft-delete duration of {ceiling} seconds")
     elif enabled is not True:
         errors.append("live bucket versioning must be enabled; it is the only undo for a mass-delete bug")
 

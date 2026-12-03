@@ -331,13 +331,17 @@ def test_regional_apply_and_rollback_are_scoped_to_the_derived_bucket():
     live = {
         "name": desired["bucket"],
         "location": "US-CENTRAL1",
-        "softDeletePolicy": {"retentionDurationSeconds": "604800"},
+        "softDeletePolicy": {"retentionDurationSeconds": "0"},
     }
     assert validate_desired_document(desired) == []
     assert validate_against_live(desired, live) == []
     assert validate_against_live(desired, {**live, "location": "US"}) == [
-        "regional preflight requires the us-central1 derived bucket with seven-day soft delete"
+        "regional preflight requires the us-central1 derived bucket"
     ]
+    for policy in ({"retentionDurationSeconds": "604800"}, {}):
+        assert validate_against_live(desired, {**live, "softDeletePolicy": policy}) == [
+            "regional preflight requires an explicit soft-delete duration of 0 seconds"
+        ]
     unsafe = _load("prod-regional.json")
     unsafe["lifecycle"]["rule"].append(
         {"action": {"type": "Delete"}, "condition": {"age": 1, "matchesPrefix": ["syncing/"]}}

@@ -61,13 +61,16 @@ listing) and `storage.buckets.update` (lifecycle apply and rollback) on
 `omi-audio-derived-uc1` to the existing GitHub WIF service account
 `omi-ci-schema-prod@based-hardware.iam.gserviceaccount.com`.
 
-Get David's approval before applying. Estimate objects already eligible under
+Before dispatch, record the production design and David's ANX approval in the
+release issue for the prod environment reviewer. Estimate objects already eligible under
 each rule and the transition charges before the write, since age rules also
 match existing data. The policy expires `merged/` after 3 days and `playback/`
 after 30 days. The validator enforces the accepted-staging retention floor
 for `syncing/`.
 The age-30 Coldline transition is for Standard batch chunks over 128 KiB.
-The workflow checks the current seven-day soft-delete policy, writes only
-the lifecycle field with the observed metageneration, and verifies the result.
+The regional retention contract requires an explicit zero-second soft-delete
+duration. If live metadata differs, reconcile the bucket through a separately
+approved retention change before dispatch. The workflow writes only the
+lifecycle field with the observed metageneration and verifies the result.
 Rollback removes these three rules from the bucket only while the live rules
 remain within that scope. Rollback cannot undo actions already performed.
