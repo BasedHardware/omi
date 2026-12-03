@@ -1,11 +1,17 @@
-"""Shared, token-certified batch decisions. Redis is optional acceleration."""
+"""Redis storage for the shared owner privacy certificate (SCA-3508 (c')).
+
+Redis is optional acceleration, never authority: every use re-reads the
+durable token inside the caller's transaction (``database.batch_privacy_cert``).
+Entries hold no content: hashed conversation ids, a token version, a
+generation, a global epoch and the server time of the minting walk's first read.
+The v2 key never parses an entry written by the retired v1 (client-time) format.
+"""
 
 import hashlib
 import json
 import os
 import time
 from dataclasses import dataclass
-from datetime import datetime
 from functools import lru_cache
 from math import floor, isfinite
 
@@ -15,30 +21,28 @@ from redis import RedisError
 from database.redis_connection import create_bounded_redis_client
 from utils.observability.fallback import record_fallback
 
-TTL_SECONDS = 300
 MAX_IDS = 256
-MAX_BYTES = 20 * 1024
+MAX_BYTES = 24 * 1024
 REDIS_RETRY_SECONDS = 5
 _redis_retry_at = 0.0
 OUTCOMES = Counter(
     'omi_batch_pipeline_privacy_owner_cache_total',
-    'Shared batch privacy cache outcomes',
+    'Shared batch privacy certificate storage outcomes',
     ['outcome'],
 )
-SHADOW = Counter(
-    'omi_batch_pipeline_privacy_owner_shadow_total',
-    'Tokenless candidate comparisons against current authority',
-    ['outcome'],
-)
-for _outcome in ('match', 'authority_changed', 'mismatch', 'unavailable'):
-    SHADOW.labels(_outcome)
+
+
+class Unavailable(Exception):
+    """Redis could not answer; the caller walks live and never treats this as a miss-then-mint."""
 
 
 @dataclass(frozen=True)
-class Decision:
-    started: float
-    version: tuple[str, str, int]
+class Certificate:
+    issued_at: float  # server read_time (epoch seconds) of the minting walk's earliest read
+    version: tuple  # (token, revision isoformat, nanoseconds), see batch_privacy_attempt.token_version
     generation: int
+    covered: frozenset  # sha256 of each verified conversation id, redirect hops included
+    epoch: str
 
 
 @lru_cache(maxsize=1)
@@ -57,10 +61,10 @@ def available(client) -> bool:
 
 def _key(client, owner: str) -> str:
     scope = hashlib.sha256(client._database_string.encode()).hexdigest()
-    return f'batch-privacy-owner:v1:{scope}:{owner}'
+    return f'batch-privacy-owner:v2:{scope}:{owner}'
 
 
-def _coverage(ids) -> frozenset[str]:
+def coverage(ids) -> frozenset[str]:
     return frozenset(hashlib.sha256(cid.encode()).hexdigest() for cid in ids)
 
 
@@ -71,31 +75,33 @@ def _fallback(error: Exception, *, outcome: str) -> None:
     OUTCOMES.labels(outcome).inc()
     record_fallback(
         component='batch_pipeline_privacy',
-        from_mode='redis_owner_cache',
+        from_mode='redis_owner_certificate',
         to_mode='transactional_authority',
         reason='unavailable',
         outcome='degraded',
     )
 
 
-def read(client, owner: str, ids, expected_generation: int | None, *, shadow: bool = False) -> Decision | None:
-    key = _key(client, owner)
-    if len(ids) > MAX_IDS:
-        OUTCOMES.labels('uncovered').inc()
+def read_certificate(client, owner: str) -> Certificate | None:
+    """The stored certificate, None when absent or malformed; ``Unavailable`` on Redis faults."""
+    if not available(client):
+        raise Unavailable()
+    try:
+        OUTCOMES.labels('get_attempt').inc()
+        raw = _redis().get(_key(client, owner))
+    except RedisError as error:
+        _fallback(error, outcome='get_error')
+        raise Unavailable() from None
+    if raw is None:
+        OUTCOMES.labels('miss').inc()
         return None
     try:
-        connection = _redis()
-        OUTCOMES.labels('shadow_get_attempt' if shadow else 'certified_get_attempt').inc()
-        raw = connection.get(key)
-        if raw is None:
-            OUTCOMES.labels('miss').inc()
-            return None
         if len(raw) > MAX_BYTES:
-            raise ValueError('oversized cache entry')
-        started, (token, revision, nanos), generation, covered = json.loads(raw)
+            raise ValueError('oversized certificate')
+        issued_at, (token, revision, nanos), generation, covered, epoch = json.loads(raw)
         if (
-            type(started) not in (int, float)
-            or not isfinite(started)
+            type(issued_at) not in (int, float)
+            or not isfinite(issued_at)
             or not isinstance(token, str)
             or not isinstance(revision, str)
             or type(nanos) is not int
@@ -103,53 +109,35 @@ def read(client, owner: str, ids, expected_generation: int | None, *, shadow: bo
             or not isinstance(covered, list)
             or len(covered) > MAX_IDS
             or any(not isinstance(value, str) or len(value) != 64 for value in covered)
+            or not isinstance(epoch, str)
+            or not epoch
         ):
-            raise ValueError('invalid cache entry')
-        age = time.time() - started
-        if not 0 <= age < TTL_SECONDS:
-            OUTCOMES.labels('expired').inc()
-            return None
-        coverage = frozenset(covered)
-        if (expected_generation is not None and expected_generation != generation) or not _coverage(ids) <= coverage:
-            OUTCOMES.labels('uncovered').inc()
-            return None
-        OUTCOMES.labels('covered').inc()
-        return Decision(started, (token, revision, nanos), generation)
-    except (RedisError, ValueError, TypeError, OverflowError) as error:
-        _fallback(error, outcome='get_error')
+            raise ValueError('invalid certificate')
+    except (ValueError, TypeError, OverflowError):
+        OUTCOMES.labels('malformed').inc()
         return None
+    OUTCOMES.labels('found').inc()
+    return Certificate(float(issued_at), (token, revision, nanos), generation, frozenset(covered), epoch)
 
 
-def store(client, owner: str, ids, version, generation: int, *, started: float) -> None:
-    if len(ids) > MAX_IDS or time.monotonic() < _redis_retry_at:
-        return
-    key = _key(client, owner)
-    remaining = floor((started + TTL_SECONDS - time.time()) * 1000)
-    if not 0 < remaining <= TTL_SECONDS * 1000:
-        return
-    payload = json.dumps((started, version, generation, sorted(_coverage(ids))), separators=(',', ':'))
+def store_certificate(client, owner: str, certificate: Certificate, *, ttl_seconds: float) -> bool:
+    """Write a certificate. The Redis TTL only collects garbage; expiry is decided in server time."""
+    if not available(client) or len(certificate.covered) > MAX_IDS:
+        return False
+    payload = json.dumps(
+        (
+            certificate.issued_at,
+            list(certificate.version),
+            certificate.generation,
+            sorted(certificate.covered),
+            certificate.epoch,
+        ),
+        separators=(',', ':'),
+    )
     try:
-        _redis().set(key, payload, px=remaining)
+        _redis().set(_key(client, owner), payload, px=max(1, floor(ttl_seconds * 1000)))
         OUTCOMES.labels('stored').inc()
+        return True
     except (RedisError, ValueError) as error:
         _fallback(error, outcome='set_error')
-
-
-def compare(candidate: Decision | None, live_version, live_generation: int | None) -> None:
-    if candidate is None:
-        return
-    if live_version is None:
-        outcome = 'unavailable'
-    elif live_generation == candidate.generation:
-        outcome = 'match'
-    else:
-        # A changed revision alone cannot excuse a mismatch: the authoritative
-        # mutation must be newer than the actual authority read that filled Redis.
-        revision = datetime.fromisoformat(live_version[1]).timestamp()
-        allowed = (
-            live_version != candidate.version
-            and candidate.started < revision <= time.time()
-            and revision - candidate.started < TTL_SECONDS
-        )
-        outcome = 'authority_changed' if allowed else 'mismatch'
-    SHADOW.labels(outcome).inc()
+        return False

@@ -10461,6 +10461,15 @@ audio recorded seconds ago shares a class with every owner's catch-up audio of t
 class when the upload's age, as the upload route already computes it, is at most `FRESH_CAPTURE_LAG_SECONDS`
 (10 minutes).
 
+The upload route counts that age from the start of the upload's oldest file, so one long file, or a file that
+ended seconds ago sent together with older ones, is past the bar as a whole. Of such an upload only the units
+whose own audio ended at most `FRESH_CAPTURE_LAG_SECONDS` before the admission clock, and not after it, and
+whose capture clock is not flagged untrusted (`capture_time_trust`), are served with the fresh class
+(`fresh_class.ended_inside_bar`; `admit(..., fresh_unit_priority=)`); its other units keep the recent class.
+The same rule, pause and exclusions apply. `omi_batch_pipeline_sync_priority_assigned_total` counts such a
+unit under `rule="unit_end"`; a unit on the allowance-park path is counted in the class of its upload.
+See the [change note](./listen_pusher_pipeline/changes/2026-12-03-fresh-class-units-of-older-uploads.md).
+
 Only the class the scheduler serves changes. The job row carries `priority` 0 and `admitted_priority` 1; the
 work item, the sync lane on the intake row, compute admission, the fair-use meter source, the enrichment queue
 binding, the upload hold window and the merge class (`fresh_capture`) read what they read before. A promotion
