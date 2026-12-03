@@ -53,35 +53,57 @@ def test_open_barrier_backs_off_by_age(drained, enqueued_ago, delay):
     assert run(100000.0 - enqueued_ago, ValueError(live.BARRIER_NOT_CLOSED)) == delay
 
 
-@pytest.mark.parametrize('age,delay', [(0, 60), (599, 60), (600, 300), (3599, 300), (3600, 900), (86400, 3600)])
-def test_failure_retry_delay_steps(age, delay):
+@pytest.mark.parametrize('age,delay', [(0, 60), (599, 60), (600, 300), (3599, 300), (3600, 900), (9e6, 900)])
+def test_failure_retry_delay_steps_are_capped_at_fifteen_minutes(age, delay):
     from config.record_drain import failure_retry_delay
 
     assert failure_retry_delay(age) == delay
 
 
-@pytest.mark.parametrize('enqueued_ago,delay', [(30, 60), (1800, 300), (3 * 3600, 900), (2 * 86400, 3600)])
-def test_other_admission_errors_back_off_by_age(drained, enqueued_ago, delay):
-    run, _ = drained
-    assert run(100000.0 - enqueued_ago, ValueError('retained capture not durable yet')) == delay
-    assert run(100000.0 - enqueued_ago, RuntimeError('store contention')) == delay
+NOT_READY = 'retained capture tail not durable yet'
 
 
-def test_young_failures_keep_the_fast_retry(drained):
+@pytest.mark.parametrize('enqueued_ago,delay', [(30, 60), (1800, 300), (3 * 3600, 900), (2 * 86400, 900)])
+@pytest.mark.parametrize(
+    'reason',
+    ['retained capture not durable yet', NOT_READY, 'retained capture finish missing', 'invalid retained audio size'],
+)
+def test_not_ready_and_deterministic_refusals_back_off_by_age(drained, enqueued_ago, delay, reason):
     run, _ = drained
-    assert run(100000.0 - 30, ValueError('invalid retained audio size')) == 60
-    assert run(None, RuntimeError('store contention')) == 60
+    assert run(100000.0 - enqueued_ago, ValueError(reason)) == delay
+
+
+@pytest.mark.parametrize(
+    'error',
+    [
+        RuntimeError('store contention'),
+        RuntimeError(NOT_READY),  # Only a ValueError carries a refusal.
+        ValueError('audio staging reservation missing or reclaimed'),
+        ValueError('partial continuation changed'),
+        ValueError('some new transient text'),
+    ],
+)
+def test_transient_failures_keep_the_flat_retry(drained, error):
+    run, _ = drained
+    assert run(100000.0 - 2 * 86400, error) == 60
+
+
+def test_backoff_reasons_are_known_admission_refusals():
+    from config.record_drain import FAILURE_BACKOFF_REASONS
+    from utils.batch_pipeline import live
+
+    assert FAILURE_BACKOFF_REASONS <= live._RETRY_REASONS
+    assert live.BARRIER_NOT_CLOSED not in FAILURE_BACKOFF_REASONS
 
 
 def test_failure_kill_switch_restores_the_flat_retry(drained):
     run, live = drained
-    assert run(100000.0 - 2 * 86400, ValueError('invalid retained audio size'), failure_env='off') == 60
     for off in ('off', 'false', '0', 'no'):
-        assert run(100000.0 - 2 * 86400, RuntimeError('store contention'), failure_env=off) == 60
-    # The barrier switch is independent of the failure switch.
+        assert run(100000.0 - 2 * 86400, ValueError(NOT_READY), failure_env=off) == 60
+    # The two switches are independent in both directions.
     assert run(100000.0 - 2 * 86400, ValueError(live.BARRIER_NOT_CLOSED), failure_env='off') == 3600
     assert run(100000.0 - 2 * 86400, ValueError(live.BARRIER_NOT_CLOSED), env='off') == 60
-    assert run(100000.0 - 2 * 86400, RuntimeError('store contention'), env='off') == 3600
+    assert run(100000.0 - 2 * 86400, ValueError(NOT_READY), env='off') == 900
 
 
 def test_successful_admission_is_not_deferred_by_the_failure_backoff(drained, monkeypatch):

@@ -41,6 +41,7 @@ from config.record_drain import (
     record_drain_privacy_defer_seconds,
     record_drain_idle_without_progress_enabled,
     barrier_retry_delay,
+    failure_backs_off,
     failure_retry_delay,
     record_drain_barrier_backoff_enabled,
     record_drain_failure_backoff_enabled,
@@ -889,7 +890,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
     async def admit_and_defer(segment, pending, lease):
         nonlocal partial_count, privacy_blocked, admitted
         partial_count += bool(pending.get('partial_coordinator'))
-        failed = barrier_open = False
+        failed = barrier_open = not_ready = False
         barrier_error = None
         try:
             if provider_outbox_factory is None:
@@ -906,6 +907,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         except Exception as error:
             failed = True
             barrier_open = isinstance(error, ValueError) and str(error) == BARRIER_NOT_CLOSED
+            not_ready = failure_backs_off(error)
             barrier_error = error
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, run=pending.get('partial_run'))
@@ -959,12 +961,13 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
             elif barrier_open and record_drain_barrier_backoff_enabled():
                 # The capture is not finalized yet: back off by how long it has waited.
                 delay = barrier_retry_delay(age)
-            elif failed and not barrier_open and record_drain_failure_backoff_enabled():
-                # Every failed attempt re-lists the conversation and re-downloads
-                # each pack's custody manifest. A row that keeps failing (for
-                # example a tail that never uploaded) re-read ~1.1k manifests/s
-                # fleet-wide at a flat 60 s (2026-12-03, SCA-6215). Young rows
-                # keep the fast retry; a seal wake still pulls a row forward.
+            elif not_ready and not barrier_open and record_drain_failure_backoff_enabled():
+                # A not-ready or deterministic refusal re-lists the conversation and
+                # re-downloads each pack's custody manifest on every attempt: at a
+                # flat 60 s that was ~1.1k manifests/s fleet-wide (2026-12-03,
+                # SCA-6215). Young rows keep the fast retry, the delay is capped at
+                # 15 min, transient failures stay at 60 s, and a seal wake still
+                # pulls a row forward.
                 delay = failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.

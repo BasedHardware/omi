@@ -87,14 +87,38 @@ def barrier_retry_delay(age_seconds: float) -> int:
     return _retry_delay(BARRIER_RETRY_STEPS, BARRIER_RETRY_MAX_SECONDS, age_seconds)
 
 
-# A record_pending row whose admission fails for any other reason (missing tail,
-# retained capture not durable yet, a staging or attest error) re-lists the
-# conversation and re-downloads every pack's custody manifest on each attempt.
-# At a flat 60 s that was ~1.1k manifest reads/s fleet-wide (2026-12-03,
-# SCA-6215). Young rows keep the fast retry; transient errors on young rows
-# are unaffected.
-FAILURE_RETRY_STEPS = ((600, 60), (3600, 300), (86400, 900))
-FAILURE_RETRY_MAX_SECONDS = 3600
+# Admission refusals that a 60 s retry cannot clear: the audio is not durable
+# yet (late tail or finish), or the retained capture is deterministically
+# refused. Each attempt re-lists the conversation and re-downloads every pack's
+# custody manifest; at a flat 60 s a stuck backlog re-read ~1.1k manifests/s
+# fleet-wide (2026-12-03, SCA-6215). Transient store, staging, attest and
+# partial-continuation failures keep the 60 s retry. The ceiling bounds both a
+# late tail that lands without a seal wake and the residual defer after the
+# kill switch is turned off to 15 minutes.
+FAILURE_BACKOFF_REASONS = frozenset(
+    {
+        'retained capture not durable yet',
+        'retained capture tail not durable yet',
+        'retained capture finish missing',
+        'retained capture unit budget exceeded',
+        'retained capture reference budget exceeded',
+        'retained audio source exceeds size budget',
+        'invalid retained audio size',
+        'retained capture checksum mismatch',
+        'invalid encrypted audio frame',
+        'truncated encrypted audio length',
+        'conflicting retained audio overlap',
+        'retained source has no aligned audio',
+        'unit has no capture end',
+    }
+)
+FAILURE_RETRY_STEPS = ((600, 60), (3600, 300))
+FAILURE_RETRY_MAX_SECONDS = 900
+
+
+def failure_backs_off(error: BaseException) -> bool:
+    """Only a ValueError whose exact text is a not-ready or deterministic refusal."""
+    return type(error) is ValueError and str(error) in FAILURE_BACKOFF_REASONS
 
 
 def record_drain_failure_backoff_enabled() -> bool:
