@@ -29,9 +29,8 @@ derived-document diff, with the finalization disposition and queue binding check
 
 The approved timestamp, goal-event and Home-token rules for the 438-difference
 ordinary-sync report are recorded in [`comparison-rules.md`](comparison-rules.md).
-Each rule checks side-local evidence before explaining a difference. The
-`finalization_job_id` difference remains unexplained pending the required reader and
-queue-binding evidence. No rule treats null and absent as equivalent; Go must match
+Each rule checks side-local evidence before explaining a difference. A Go-only `finalization_job_id` can be explained by a verified completed folded
+conversation status binding. Other job ID differences remain unexplained. No rule treats null and absent as equivalent; Go must match
 Python's stored writes.
 
 ## Run

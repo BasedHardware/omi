@@ -114,6 +114,10 @@ func approvedGoOnlyDifference(path string, python, goRun *observation) string {
 			if (hasGoFenceMarker(goRun) || (goRun.Admitted != nil && goRun.Admitted.Engine == "go")) && goFenceBinds(goRun) && !hasDocumentField(python.Document, field) {
 				return "Go ownership fence fields bind to its admitted job; the Python row carries no Go fence metadata"
 			}
+		case "finalization_job_id":
+			if !hasDocumentField(python.Document, field) && completedFoldedStatusBinds(goRun) {
+				return "Platform 2026-12-03: completed Go binding serves the authenticated conversation finalization status"
+			}
 		case "fanout_key":
 			if goAdmissionBinds(goRun) && !hasDocumentField(python.Document, field) {
 				return "Go fanout key binds to its admitted queue job; the Python row carries no Go fanout key"
@@ -147,4 +151,28 @@ func admissionBinds(run *observation) bool {
 		return false
 	}
 	return documentField(run, "finalization_job_id") == run.Admitted.Job
+}
+
+// Mirror the completed Go fallback in the authenticated Python conversation
+// status reader. Observation disposition alone does not prove a folded binding.
+func completedFoldedStatusBinds(run *observation) bool {
+	job, ok := documentField(run, "finalization_job_id").(string)
+	if !ok || job == "" || run.OwnerID == "" || run.ConversationID == "" ||
+		documentField(run, "finalization_engine") != "go" ||
+		documentField(run, "deleted") == true || documentField(run, "is_locked") == true {
+		return false
+	}
+	custody, ok := documentField(run, "go_finalization_custody").(map[string]any)
+	if !ok || custody["generation"] != "conversation_v1" || custody["job_id"] != job ||
+		custody["uid"] != run.OwnerID || custody["conversation_id"] != run.ConversationID ||
+		custody["processing_trigger"] != "sync_update" || custody["finalization_engine"] != "go" ||
+		custody["status"] != "completed" {
+		return false
+	}
+	epoch, epochOK := integerValue(documentField(run, "finalization_owner_epoch"))
+	revision, revisionOK := integerValue(documentField(run, "finalization_revision"))
+	custodyEpoch, custodyEpochOK := integerValue(custody["finalization_owner_epoch"])
+	custodyRevision, custodyRevisionOK := integerValue(custody["finalization_revision"])
+	return epochOK && epoch > 0 && revisionOK && revision > 0 &&
+		custodyEpochOK && custodyEpoch == epoch && custodyRevisionOK && custodyRevision == revision
 }

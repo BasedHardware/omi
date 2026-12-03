@@ -224,8 +224,12 @@ The two grace-cancellation emulator witnesses use the same pinned lane heads:
 
 `go_finalization_notes_input_hash` and `go_finalization_notes_output_hash` are `go_gap` on
 SCA-3551: Go will write Python's notes keys instead. They are not approved as by design.
-`conversation.finalization_job_id` is also `go_gap`: the Go status route resolves that pointer
-and returns it as `job_id`, while the Go ID breaks Python's status lookup.
+The 2026-12-03 Platform ruling approves a Go-only `conversation.finalization_job_id`
+when its folded `conversation_v1` custody binds the same job, owner, conversation,
+epoch and revision and reports `completed` for ordinary sync. W1's rollback
+guard exercises `GET /v1/conversations/{conversation_id}/finalization` with Workerd
+unavailable, checking 200 with the binding and 404 after removing or changing it.
+Dead letters and other job ID differences stay unexplained.
 
 The unreadable-ciphertext case compares Python's first-summary retries through its durable
 enrichment age park with Go's unreadable-ciphertext dead letter. The status difference and
