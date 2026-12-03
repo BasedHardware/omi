@@ -220,7 +220,14 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
         'BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT',
         'BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED',
     }
-    assert pump['forbidden_env'] == [*integration['forbidden_env'], *sorted(integration_only_logging)]
+    # SCA-3508 (c'): the pump has no certificate site, so it drops the certificate binding.
+    no_certificate_site = {'BPP_CERT_MODE'}
+    assert pump['forbidden_env'] == [
+        *integration['forbidden_env'],
+        *sorted(integration_only_logging),
+        *sorted(no_certificate_site),
+    ]
+    assert not no_certificate_site & set(pump['env'])
     assert pump['service_account'] == integration['service_account']
     train_pins = {'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'BATCH_PROJECTION_OUTBOX'}
     live_title_key = 'CONVERSATIONS_V3_LIVE_TITLE'
@@ -240,6 +247,7 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     overridden = (
         set(ACTIVE_OVERRIDES)
         | integration_only_logging
+        | no_certificate_site
         | recovery_empty_switches
         | {
             'BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED',

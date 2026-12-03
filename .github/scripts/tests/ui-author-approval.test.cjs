@@ -113,6 +113,15 @@ test('merge-group resolver can create approval marker comments', () => {
   const [resolveJob] = workflow.split('\n  guard:\n');
   assert.match(resolveJob,/^      issues: write$/m);
 });
+test('comment requests skip bot authors and edits that touch no UI command', () => {
+  const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
+  const [resolveJob] = workflow.split('\n  guard:\n');
+  assert.match(resolveJob,/github\.event\.comment\.user\.type != 'Bot'/);
+  assert.match(resolveJob,/github\.event\.action != 'edited'/);
+  assert.match(resolveJob,/contains\(github\.event\.comment\.body, '-ui '\)/);
+  assert.match(resolveJob,/contains\(github\.event\.changes\.body\.from, '-ui '\)/);
+  assert.match(resolveJob,/github\.event_name == 'merge_group'/);
+});
 test('over 100 same-head requests coalesce on main and keep the latest decision', async () => {
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
   const [requestJob, workerJob] = workflow.split('\n  guard:\n');
