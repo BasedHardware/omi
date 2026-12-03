@@ -1,0 +1,27 @@
+WITH paid AS (
+    SELECT d.day AS day, toString(s.metadata.uid) AS uid, count() AS paying,
+        countIf(toDate(toTimeZone(s.ended_at, 'America/New_York')) = d.day) AS ended
+    FROM (SELECT toDate(toTimeZone(now(), 'America/New_York')) - 1 - number AS day FROM numbers(7)) AS d
+    CROSS JOIN stripe.stripe.subscription AS s
+    WHERE toDate(toTimeZone(s.start_date, 'America/New_York')) < d.day
+        AND (s.trial_end IS NULL OR toDate(toTimeZone(s.trial_end, 'America/New_York')) < d.day)
+        AND (s.ended_at IS NULL OR toDate(toTimeZone(s.ended_at, 'America/New_York')) >= d.day)
+    GROUP BY d.day, uid
+), baseline AS (
+    SELECT toDate(toTimeZone(timestamp, 'America/New_York')) + 1 AS day, uid,
+        if(uniqExact(mobile_release) = 1, min(mobile_release), 'mixed') AS prior_release
+    FROM (@@mobile_events@@)
+    GROUP BY day, uid
+), assignments AS (
+    SELECT distinct_id AS uid, @@assignment@@ AS rollout_assignment FROM person_distinct_ids
+    WHERE person_id IN COHORT @@treatment@@ OR person_id IN COHORT @@control@@
+)
+SELECT p.day AS day, coalesce(nullIf(b.prior_release, ''), 'unknown') AS mobile_release,
+    coalesce(nullIf(a.rollout_assignment, ''), 'unassigned') AS rollout_assignment,
+    sum(p.paying) AS paying_at_start, sum(p.ended) AS ended_subscriptions,
+    round(100 * ended_subscriptions / nullIf(paying_at_start, 0), 2) AS churn_pct
+FROM paid AS p LEFT JOIN baseline AS b ON b.day = p.day AND b.uid = p.uid
+LEFT JOIN assignments AS a ON a.uid = p.uid
+GROUP BY p.day, mobile_release, rollout_assignment
+ORDER BY p.day DESC, paying_at_start DESC
+LIMIT 10000

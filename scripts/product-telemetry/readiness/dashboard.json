@@ -585,6 +585,89 @@
         }
       },
       "visual": "diagnostic-openers-per-100-conversation-readers-by-day"
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 128,
+        "w": 12,
+        "h": 3
+      },
+      "body": "## Mobile releases\n\nCompare builds within a rollout assignment and calendar day. The phone reports its own build. Readiness uses the account’s observed build in the hour before recording started. Churn uses observations from the previous New York day. Mixed and unknown rows show attribution coverage."
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 131,
+        "w": 12,
+        "h": 6
+      },
+      "name": "Observed mobile users, diagnostics and recording starts by build",
+      "description": "Identified production users observed on each platform/build. A person using two builds counts once in each. Diagnostic openers per 100 readers uses independent person counts. Recording starts count received events.",
+      "sql": "release-activity",
+      "visual": "batch-stage-durations-and-sample-sizes-today-and-trailing-7-days"
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 137,
+        "w": 12,
+        "h": 6
+      },
+      "name": "Phone battery discharge by build",
+      "description": "Same-build intervals up to one hour with unplugged endpoints and no observed charging. Whole-phone percentage points lost per observed hour. Includes sample and coverage counts.",
+      "sql": "release-battery",
+      "visual": "batch-stage-durations-and-sample-sizes-today-and-trailing-7-days"
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 143,
+        "w": 12,
+        "h": 6
+      },
+      "name": "Five-minute conversation readiness by preceding mobile build",
+      "description": "Automatically ended v3 conversations listed on Home. Build is the account’s observation in the complete hour before capture started. Accounts with missing or conflicting evidence stay in the denominator.",
+      "sql": "release-readiness",
+      "visual": "batch-stage-durations-and-sample-sizes-today-and-trailing-7-days"
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 149,
+        "w": 12,
+        "h": 6
+      },
+      "name": "Paid churn by mobile build at start of day",
+      "description": "Seven complete New York days. For each subscription paying at midnight, the release comes from the preceding calendar day. Includes subscriptions with no observed mobile account/build.",
+      "sql": "release-churn",
+      "visual": "batch-stage-durations-and-sample-sizes-today-and-trailing-7-days",
+      "event_window": "timestamp >= toStartOfDay(toTimeZone(now(), 'America/New_York')) - INTERVAL 8 DAY AND timestamp < toStartOfDay(toTimeZone(now(), 'America/New_York'))"
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 155,
+        "w": 12,
+        "h": 6
+      },
+      "name": "Same accounts on successive observed builds",
+      "description": "Complete consecutive New York days with one observed build per platform on each day. The same accounts supply both days’ diagnostic opens and reader counts. A device switch or downgrade can also change the observed build.",
+      "sql": "release-transition",
+      "visual": "batch-stage-durations-and-sample-sizes-today-and-trailing-7-days",
+      "event_window": "timestamp >= toStartOfDay(toTimeZone(now(), 'America/New_York')) - INTERVAL 8 DAY AND timestamp < toStartOfDay(toTimeZone(now(), 'America/New_York'))"
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 161,
+        "w": 12,
+        "h": 6
+      },
+      "name": "Recording resource samples by build and journal setting",
+      "description": "Pilot only. CPU and instrumented WAL/upload bytes per measured hour, and p90 sampled process RSS. Empty until the resource sample is released and admitted. The journal column records the client switch at interval endpoints.",
+      "sql": "release-resources",
+      "visual": "batch-stage-durations-and-sample-sizes-today-and-trailing-7-days"
     }
   ]
 }

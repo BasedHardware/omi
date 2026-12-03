@@ -1,0 +1,23 @@
+WITH user_days AS (
+    SELECT uid, toDate(toTimeZone(timestamp, 'America/New_York')) AS day, platform,
+        @@assignment@@ AS rollout_assignment,
+        if(uniqExact(mobile_release) = 1, min(mobile_release), 'mixed') AS current_release,
+        countIf(event = 'Diagnostics Opened') AS opens, countIf(event = 'Conversation List Item Clicked') AS reads
+    FROM (@@mobile_events@@)
+    GROUP BY uid, day, platform, rollout_assignment
+), pairs AS (
+    SELECT *, lagInFrame(day) OVER history AS prior_day,
+        lagInFrame(current_release) OVER history AS prior_release,
+        lagInFrame(opens) OVER history AS prior_opens, lagInFrame(reads) OVER history AS prior_reads
+    FROM user_days
+    WINDOW history AS (PARTITION BY uid, platform, rollout_assignment ORDER BY day ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
+)
+SELECT day, prior_release, current_release, rollout_assignment, count() AS paired_accounts,
+    sum(prior_opens) AS opens_before, sum(opens) AS opens_after,
+    countIf(prior_reads > 0) AS readers_before, countIf(reads > 0) AS readers_after
+FROM pairs
+WHERE day = prior_day + 1 AND prior_release != current_release
+    AND prior_release NOT IN ('unknown','mixed') AND current_release NOT IN ('unknown','mixed')
+GROUP BY day, prior_release, current_release, rollout_assignment
+ORDER BY day DESC, paired_accounts DESC
+LIMIT 10000

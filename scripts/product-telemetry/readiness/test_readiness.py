@@ -73,7 +73,19 @@ class ReadinessTest(unittest.TestCase):
             for label, owner in [("control", "stream-account"), ("treatment", "test-account")]:
                 (root / (label + "-ids.txt")).write_text(owner)
             series, checkpoints, latency = [root / name for name in ("series", "checkpoints", "latency")]
-            run("dashboard_series", series, "--snapshot", read_at, "--cohort-dir", root)
+            build_hours = root / "observed.csv"
+            build_hours.write_text(
+                "uid,hour_epoch,mobile_release,expected_rows\n"
+                f"test-account,{finish - 7200},ios/101,2\n"
+                f"test-account,{finish - 3600},ios/102,2\n"
+            )
+            run("dashboard_series", series, "--snapshot", read_at, "--cohort-dir", root, "--build-hours", build_hours)
+            releases = json.loads(series.read_text())["mobile_release_rows"]
+            self.assertEqual(
+                [(r["mobile_release"], r["rollout_assignment"], r["conversations"], r["combined"]) for r in releases],
+                [("ios/101", "treatment", 6, 0), ("unknown", "control", 1, 1)],
+            )
+            self.assertNotIn("test-account", series.read_text())
             run("dashboard_checkpoints", series, checkpoints)
             run("dashboard_latency", series, latency)
             data = json.loads(latency.read_text())
@@ -86,7 +98,7 @@ class ReadinessTest(unittest.TestCase):
             self.assertEqual(week["checkpoints"]["total_seconds"], 6 * 300)
             self.assertEqual(week["checkpoints"]["both5"], 1)
             self.assertEqual(
-                len(saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)), 6
+                len(saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)), 7
             )
 
 

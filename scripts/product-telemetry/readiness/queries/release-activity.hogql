@@ -1,0 +1,11 @@
+SELECT toDate(toTimeZone(timestamp, 'America/New_York')) AS day, mobile_release, @@assignment@@ AS rollout_assignment,
+    uniqExact(person_id) AS observed_people,
+    countIf(event = 'Diagnostics Opened') AS diagnostic_opens,
+    uniqExactIf(person_id, event = 'Diagnostics Opened') AS diagnostic_openers,
+    uniqExactIf(person_id, event = 'Conversation List Item Clicked') AS readers,
+    round(100 * diagnostic_openers / nullIf(readers, 0), 2) AS openers_per_100_readers,
+    countIf(event = 'Recording Started') AS observed_recording_starts
+FROM (@@mobile_events@@)
+GROUP BY day, mobile_release, rollout_assignment
+ORDER BY day DESC, observed_people DESC
+LIMIT 10000

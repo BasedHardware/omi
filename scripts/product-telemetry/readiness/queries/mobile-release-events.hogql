@@ -1,0 +1,13 @@
+SELECT timestamp, event, distinct_id AS uid, person_id, properties AS props,
+    if(properties.$os = 'Android', 'android', 'ios') AS platform,
+    coalesce(nullIf(toString(properties.$app_build), ''), toString(properties.app_build), '') AS candidate,
+    if(match(candidate, '^[1-9][0-9]{0,9}$')
+        AND (NOT match(coalesce(toString(properties.app_build), ''), '^[1-9][0-9]{0,9}$')
+            OR toString(properties.app_build) = candidate),
+        concat(platform, '/', candidate), 'unknown') AS mobile_release
+FROM events
+WHERE @@event_window@@
+    AND properties.$is_identified = true
+    AND properties.client_app_profile = 'production'
+    AND ((properties.$os IN ('iOS','iPadOS') AND properties.$app_namespace = 'com.friend-app-with-wearable.ios12')
+        OR (properties.$os = 'Android' AND properties.$app_namespace = 'com.friend.ios'))

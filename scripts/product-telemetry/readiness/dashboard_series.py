@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from mobile_release import load_hours, score_with_release
 from snapshot import Snapshot, connection_args, report
 
 NY = ZoneInfo("America/New_York")
@@ -56,6 +57,7 @@ if __name__ == "__main__":
     ap.add_argument("output", type=Path)
     ap.add_argument("--cohort-dir", required=True, type=Path)
     ap.add_argument("--snapshot")
+    ap.add_argument("--build-hours", type=Path, nargs="+", help="Private hourly release observation CSV exports")
     connection_args(ap)
     args = ap.parse_args()
     read_at = report.parse_time(args.snapshot) if args.snapshot else int(time.time() // 60) * 60
@@ -73,6 +75,7 @@ if __name__ == "__main__":
     if segments["treatment"] & segments["control"]:
         raise ValueError("Treatment and control memberships overlap")
     groups = {account: group for group, accounts in segments.items() for account in accounts}
+    hours = load_hours(args.build_hours) if args.build_hours else {}
     legacy, by_user = defaultdict(Counter), defaultdict(list)
     first = int(start - report.MAX_CONVERSATION_SECONDS)
     bounds = [(t, min(t + 600, read_at)) for t in range(first, int(read_at), 600)]
@@ -93,8 +96,14 @@ if __name__ == "__main__":
             rates[window, group].append(v["yes"] / v["n"])
             legacy_vol[window, group] += v["n"]
     cells = defaultdict(Counter)
+    release_cells = defaultdict(Counter)
+    score = partial(score_with_release, store=store, collect=collect, hours=hours, timezone=NY)
     with ThreadPoolExecutor(22) as pool:
-        for i, (uid, counts) in enumerate(pool.map(partial(store.score_account, collect=collect), by_user.items())):
+        for i, (uid, counts, releases) in enumerate(pool.map(score, by_user.items())):
+            for (day, release), totals in releases.items():
+                cell = release_cells[day, release, groups.get(uid, "unassigned")]
+                cell.update(totals)
+                cell["accounts"] += 1
             for (window, audio), counter in counts.items():
                 for group in ["all"] + ([groups[uid]] if uid in groups else []):
                     cell = cells[window, group, audio]
@@ -119,5 +128,10 @@ if __name__ == "__main__":
                 **c,
             )
         )
-    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, rows=rows)))
+    data = dict(snapshot=read_at, cutoff=cutoff, rows=rows)
+    data["mobile_release_rows"] = [
+        dict(day_epoch=day, mobile_release=release, rollout_assignment=group, **totals)
+        for (day, release, group), totals in sorted(release_cells.items())
+    ]
+    args.output.write_text(json.dumps(data))
     print("published file rows", len(rows), flush=True)

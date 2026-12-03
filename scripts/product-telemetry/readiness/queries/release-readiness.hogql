@@ -1,0 +1,7 @@
+SELECT toDate(toTimeZone(toDateTime(day_epoch), 'America/New_York')) AS day, mobile_release, rollout_assignment,
+    toDateTime(cutoff_epoch) AS snapshot_through, accounts, conversations, round(100 * records / conversations, 2) AS record_in_5m_pct,
+    round(100 * transcripts / conversations, 2) AS text_in_5m_pct,
+    round(100 * combined / conversations, 2) AS both_in_5m_pct
+FROM conversation_readiness_mobile_release
+ORDER BY day DESC, conversations DESC
+LIMIT 10000
