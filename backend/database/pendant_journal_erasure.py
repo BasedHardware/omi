@@ -1,6 +1,7 @@
 """Erase originals under a generation fence. A crash leaves a discoverable erasure request."""
 
 from database.pendant_journal_intake import dispatch_queue, erasure_queue, owners
+from database.pendant_journal_queries import child_rows
 from database.legal_holds import journal_erasure_unit
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.pendant_journal_page import Key
@@ -20,6 +21,11 @@ def qualify_bucket(bucket):
         or bucket.default_event_based_hold
     ):
         raise RuntimeError('journal bucket does not permit immediate physical erasure')
+
+
+def revoke_journal_recordings(uid, *, delete_recordings):
+    erase_owner(uid, revoke=True)
+    delete_recordings(uid)
 
 
 def erase_owner(uid, *, client=None, bucket=None, revoke=False, expected=None, stage=None):
@@ -87,20 +93,20 @@ def _erase_generation(uid, owner_key, repo, root, pending, generation, bucket):
                     return
         raise RuntimeError('more journal versions to erase')
 
-    for snap in root.collection('intents').stream():
+    for snap in child_rows(root, 'intents'):
         row = snap.to_dict()
         # Both the Firestore intent and its immutable object locator include generation.
         if row['key'][3] != generation:
             continue
         ref = snap.reference
-        for prior in ref.collection('pendant_journal_prior_attempts').stream():
+        for prior in child_rows(ref, 'pendant_journal_prior_attempts'):
             erase_object({**prior.to_dict(), 'object': prior.id})
             remove(prior.reference)
         erase_object(row)
         remove(ref)
     queue = dispatch_queue(repo.client, repo.stage)
     for collection in ('pendant_journal_work', 'pages', 'epochs', 'quota'):
-        for snap in root.collection(collection).stream():
+        for snap in child_rows(root, collection):
             if collection == 'pendant_journal_work':
                 remove(snap.reference, queue.document(snap.id))
             else:

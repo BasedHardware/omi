@@ -274,6 +274,17 @@ def _is_pcm_codec(filename: str) -> bool:
     return '_pcm16_' in filename or '_pcm8_' in filename
 
 
+def observed_upload_names(files):
+    from utils.batch_pipeline import pendant_journal_shadow
+
+    names = [file.filename or '' for file in files]
+    if pendant_journal_shadow.enabled():
+        for file, name in zip(files, names):
+            if detect_source_from_filenames([name]).value == 'omi':
+                pendant_journal_shadow.legacy('upload', getattr(file, 'size', None))
+    return names
+
+
 def detect_source_from_filenames(filenames: List[Optional[str]]) -> ConversationSource:
     """Detect the conversation source for a /v2/sync-local-files batch from uploaded filenames.
 

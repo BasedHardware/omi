@@ -1,5 +1,6 @@
 """Language eligibility before new sync batch custody; independent of legacy mode."""
 
+import logging
 import os
 
 from config import reliability_experiments
@@ -195,3 +196,15 @@ def batch_admission_language(user: dict, conversation: dict) -> tuple[str | None
             return None, MULTILINGUAL_PROFILE
         return conversation_language, None
     return effective or user_language, None
+
+
+def upload_admission_language(user: dict, target: dict) -> tuple[str | None, str | None]:
+    """``batch_admission_language``, with a multilingual-profile upload classified on audio like an unknown one.
+
+    Its admission language is 'multi' (never the conversation's supported pin) where legacy draining or dark
+    admits it unsampled. Outside ``accept_upload``, which is at the type checker's complexity limit."""
+    language, reason = batch_admission_language(user, target)
+    if reason != MULTILINGUAL_PROFILE:
+        return language, reason
+    logging.getLogger(__name__).info('event=batch_admission_language outcome=reclassified reason=%s', reason)
+    return 'multi', 'unknown_multilingual_conversation'

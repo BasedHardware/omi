@@ -17,10 +17,9 @@ from fastapi.responses import JSONResponse
 
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
 from config.batch_pipeline_language import (
-    MULTILINGUAL_PROFILE,
     admission_language_exclusion_enabled,
     admission_language_sample_enabled,
-    batch_admission_language,
+    upload_admission_language as _batch_admission,
     declared_language,
     profile_inherited_language,
     unsupported_declaration_kept,
@@ -136,18 +135,6 @@ def _speech_windows(wav: bytes) -> list[bytes] | None:
             target.writeframes(speech[start : start + step])
         windows.append(output.getvalue())
     return windows
-
-
-def _batch_admission(user: dict, target: dict) -> tuple[str | None, str | None]:
-    """``batch_admission_language``, with a multilingual-profile upload classified on audio like an unknown one.
-
-    Its admission language is 'multi' (never the conversation's supported pin) where legacy draining or dark
-    admits it unsampled. Outside ``accept_upload``, which is at the type checker's complexity limit."""
-    language, reason = batch_admission_language(user, target)
-    if reason != MULTILINGUAL_PROFILE:
-        return language, reason
-    logger.info('event=batch_admission_language outcome=reclassified reason=%s', reason)
-    return 'multi', 'unknown_multilingual_conversation'
 
 
 def _sampled_refusal(target: dict, user: dict, evidence, reason: str = 'unknown_multilingual_conversation') -> None:

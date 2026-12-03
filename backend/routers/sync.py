@@ -41,7 +41,6 @@ from services import summary_debt_repair
 from config.policy import resolve_batch_policy
 from config.reliability_experiments import enabled as experiment, warm as warm_experiments
 from config.policy.ramp import audio_span
-from utils.batch_pipeline import pendant_journal_shadow
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.sync.recovery_source import recovery_source_conversation
@@ -221,6 +220,7 @@ from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.sync.files import (
     decode_files_to_wav,
     detect_source_from_filenames,
+    observed_upload_names,
     get_timestamp_from_path,
     get_wav_duration,
     retrieve_file_paths,
@@ -887,13 +887,8 @@ async def sync_local_files_v2(
     """
     # Empty/torn-header clips contain no audio frames. Acknowledge them before
     # clock/age admission; a bogus date on zero audio has nothing to recover.
-    # Bind the request's trace before any handler or custody-wait mark can fire.
     designed_refusal.bind_request(x_cloud_trace_context)
-    upload_filenames = [f.filename or '' for f in files]
-    if pendant_journal_shadow.enabled():
-        for file in files:
-            if detect_source_from_filenames([file.filename or '']).value == 'omi':
-                pendant_journal_shadow.legacy('upload', getattr(file, 'size', None))
+    upload_filenames = observed_upload_names(files)
     supplied_conversation_id = conversation_id  # Authenticate original custody proof before ignoring a stale target.
     repair_identity = repair_job_id if isinstance(repair_job_id, str) else None
     capture_received_at = time.time()
@@ -4723,14 +4718,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)
 @read_origin('job:cap_hold_recovery')
 async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    from utils.batch_pipeline import pendant_journal_worker
-
-    result = await cap_hold_redrive.sweep()
-    try:
-        await pendant_journal_worker.sweep()
-    except Exception as error:
-        logger.warning('event=pendant_journal_sweep_deferred type=%s', type(error).__name__)
-    return result
+    return await cap_hold_redrive.sweep_with_journal()
 
 
 @router.post('/v2/batch-census/run', include_in_schema=False)

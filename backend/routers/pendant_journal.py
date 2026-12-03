@@ -25,10 +25,9 @@ async def wake(work):
     from database._client import get_data_plane_firestore_client
 
     try:
-        client = get_data_plane_firestore_client()
+        client = await run_blocking(db_executor, get_data_plane_firestore_client)
         stage = service.stage_name()
-        reference = dispatch_queue(client, stage).document(work)
-        snapshot = await run_blocking(db_executor, reference.get)
+        snapshot = await run_blocking(db_executor, lambda: dispatch_queue(client, stage).document(work).get())
         if snapshot.exists:
             await process(client, stage, snapshot)
     except Exception as error:

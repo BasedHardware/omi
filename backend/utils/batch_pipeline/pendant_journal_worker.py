@@ -65,8 +65,6 @@ def units(source, extents, registered_at, max_seconds):
 
 
 async def admit(uid, key, work_id, extents, registered_at, store):
-    from dataclasses import replace
-    from config.policy.batch import resolve_batch_policy
     from utils.batch_pipeline.intake import accept_upload, JOB_PREFIX
     from starlette.responses import JSONResponse
     import json
@@ -82,7 +80,6 @@ async def admit(uid, key, work_id, extents, registered_at, store):
             content_id=work_id,
             paths=[str(path)],
             admission_store=store,
-            policy=replace(resolve_batch_policy(uid), batch_enabled=True),
             lane='backfill',
             recording_age_seconds=max(0, time.time() - registered_at),
             source='omi',
@@ -109,7 +106,7 @@ async def process(client, stage, snapshot, *, bucket=None, submit=admit):
     if repo.stage != stage:
         return
     owner, device, epoch, generation, page = row['key']
-    key = Key(owner, Source(device, epoch), generation, page)
+    key = await run_blocking(db_executor, Key, owner, Source(device, epoch), generation, page)
     token = token_hex(16)
 
     def reserve(tx):
@@ -156,20 +153,14 @@ async def process(client, stage, snapshot, *, bucket=None, submit=admit):
 async def sweep(*, client=None, bucket=None, submit=admit):
     from database._client import get_data_plane_firestore_client
     from utils.batch_pipeline.pendant_journal_service import stage_name
-    from google.cloud.firestore_v1.base_query import FieldFilter
 
-    client = get_data_plane_firestore_client() if client is None else client
+    client = await run_blocking(db_executor, get_data_plane_firestore_client) if client is None else client
     stage = stage_name()
     from database.pendant_journal_erasure import erase_owner
 
-    queue = dispatch_queue(client, stage)
-    erasures = erasure_queue(client, stage)
-    due = await run_blocking(
-        db_executor,
-        lambda: list(
-            erasures.where(filter=FieldFilter('available', '<=', time.time())).order_by('available').limit(8).stream()
-        ),
-    )
+    from database.pendant_journal_queries import due_rows
+
+    due = await run_blocking(db_executor, lambda: due_rows(erasure_queue(client, stage), time.time(), 8))
     for item in due:
         row = item.to_dict()
         try:
@@ -186,12 +177,7 @@ async def sweep(*, client=None, bucket=None, submit=admit):
             import logging
 
             logging.getLogger(__name__).exception('event=pendant_journal_erasure_deferred')
-    pending = await run_blocking(
-        db_executor,
-        lambda: list(
-            queue.where(filter=FieldFilter('available', '<=', time.time())).order_by('available').limit(16).stream()
-        ),
-    )
+    pending = await run_blocking(db_executor, lambda: due_rows(dispatch_queue(client, stage), time.time(), 16))
     errors = await asyncio.gather(
         *(process(client, stage, item, bucket=bucket, submit=submit) for item in pending), return_exceptions=True
     )
