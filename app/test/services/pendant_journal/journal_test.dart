@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:omi/services/pendant_journal/leaf.dart';
 import 'package:omi/services/pendant_journal/store.dart';
 import 'package:omi/services/pendant_journal/transport.dart';
@@ -131,6 +132,48 @@ void main() {
       expect(tiny.pendingFrames(key.owner), n);
     } finally {
       tiny.dispose();
+    }
+  });
+  test('at capacity a new epoch declines while STORED originals stay on disk', () {
+    final path = '${dir.path}/retention.sqlite';
+    final limited = PendantJournalStore.open(path, maxPages: 32);
+    final src = limited.start(key);
+    final payload = [0xf8, ...List.filled(1200, 1)];
+    var n = 0;
+    while (limited.hasWriterCapacity) {
+      expect(limited.append(src, n++, 0, payload), isTrue);
+    }
+    limited.closeSource(src);
+    limited.markStored(limited.nextPage(key.owner, 1, live: false));
+    expect(limited.pendingFrames(key.owner), 1); // The last long packet has no witnessed boundary.
+    expect(
+        () => limited.start((owner: key.owner, device: key.device, epoch: '12' * 16, generation: 1)), throwsStateError);
+    limited.dispose();
+    final db = sqlite3.open(path);
+    try {
+      final rows = db.select('SELECT packet FROM frames WHERE stored=1');
+      expect(rows.length, n - 1);
+      expect(rows.first['packet'], payload);
+    } finally {
+      db.dispose();
+    }
+  });
+  test('the receiver can withdraw enrollment independently of a transient transport outage', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var status = HttpStatus.serviceUnavailable;
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.statusCode = status;
+      await request.response.close();
+    });
+    try {
+      final transport =
+          JournalTransport(Uri.parse('http://127.0.0.1:${server.port}/intake'), () async => 'test', () => true);
+      await expectLater(transport.call({}, false), throwsA(isA<HttpException>()));
+      status = HttpStatus.notFound;
+      await expectLater(transport.call({}, false), throwsA(isA<JournalAdmissionRefused>()));
+    } finally {
+      await server.close(force: true);
     }
   });
   final url = Platform.environment['OMI_JOURNAL_REHEARSAL'];

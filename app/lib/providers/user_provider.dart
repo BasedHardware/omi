@@ -33,6 +33,7 @@ class UserProvider with ChangeNotifier {
   /// Fetches the server's private-cloud-sync flag. Returns `null` on a failed
   /// fetch so the loader can preserve the last known state. Injectable for tests.
   final Future<bool?> Function() _privateCloudSyncFetcher;
+  final PendantJournal _pendantJournal;
 
   /// Persists the private-cloud-sync flag. Returns `false` when the write did
   /// not take effect (no response / non-200 / status != ok). Injectable for tests.
@@ -51,12 +52,14 @@ class UserProvider with ChangeNotifier {
   final Future<bool> Function(List<String> vocabulary) _vocabularySetter;
 
   UserProvider({
+    PendantJournal? pendantJournal,
     Future<bool?> Function()? privateCloudSyncFetcher,
     Future<bool> Function(bool value)? privateCloudSyncSetter,
     Future<Map<String, dynamic>?> Function()? trainingDataFetcher,
     Future<Map<String, dynamic>?> Function()? transcriptionPreferencesFetcher,
     Future<bool> Function(List<String> vocabulary)? vocabularySetter,
-  })  : _privateCloudSyncFetcher = privateCloudSyncFetcher ?? getPrivateCloudSyncEnabled,
+  })  : _pendantJournal = pendantJournal ?? PendantJournal.instance,
+        _privateCloudSyncFetcher = privateCloudSyncFetcher ?? getPrivateCloudSyncEnabled,
         _privateCloudSyncSetter = privateCloudSyncSetter ?? setPrivateCloudSyncEnabled,
         _trainingDataFetcher = trainingDataFetcher ?? getTrainingDataOptIn,
         _transcriptionPreferencesFetcher = transcriptionPreferencesFetcher ?? getTranscriptionPreferences,
@@ -298,7 +301,7 @@ class UserProvider with ChangeNotifier {
 
     try {
       bool allowed() => current() && _privateCloudSyncKnown && _privateCloudSyncEnabled;
-      final journal = PendantJournal.instance;
+      final journal = _pendantJournal;
       if (!await journal.hasReplayWork(owner) || !current()) return;
       if (allowed()) await journal.recover(owner, allowed);
       if (current() && await journal.hasReplayWork(owner)) retry();
@@ -471,6 +474,11 @@ class UserProvider with ChangeNotifier {
       }
       _privateCloudSyncEnabled = value;
       _privateCloudSyncKnown = true;
+      if (value) {
+        unawaited(_resumePendantJournal(generation));
+      } else {
+        _journalRetry?.cancel();
+      }
       notifyListeners();
     } catch (e, stackTrace) {
       Logger.error('Failed to set private cloud sync: $e\n$stackTrace');
