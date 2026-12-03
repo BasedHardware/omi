@@ -93,6 +93,32 @@ struct OmiSavedReconnectTelemetry {
     }
 }
 
+/// CoreBluetooth relaunches the app in the background and iOS suspends it again
+/// within seconds, before Dart has started and asked for the saved pendant.
+/// Tracks which restored pendants still wait for Dart so the manager can hold
+/// one background task across that gap.
+struct OmiHeadlessAdoptionHold {
+    /// Shorter than the background-task allowance, so the hold ends itself.
+    static let limit: TimeInterval = 25
+    private(set) var waiting: Set<String> = []
+
+    /// True when the first pendant starts waiting: take the task.
+    mutating func wait(_ uuid: String) -> Bool {
+        waiting.insert(uuid).inserted && waiting.count == 1
+    }
+
+    /// True when Dart manages the last waiting pendant: release the task.
+    mutating func adopted(_ uuid: String) -> Bool {
+        waiting.remove(uuid) != nil && waiting.isEmpty
+    }
+
+    /// The pendants Dart never managed within the limit; non-empty means release the task.
+    mutating func expire() -> Set<String> {
+        defer { waiting.removeAll() }
+        return waiting
+    }
+}
+
 /// Native reconnect intent must be available before the Flutter engine starts.
 /// Capture authorization and recovery budgets deliberately do not enter this policy.
 struct OmiSavedReconnectIntent {

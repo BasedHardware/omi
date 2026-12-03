@@ -217,6 +217,36 @@ class AppLocalizationsLt extends AppLocalizations {
   String get tapSyncToStart => 'Paspauskite Sinchronizuoti, kad pradėtumėte';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Pakabukas neprijungtas. Prijunkite, kad sinchronizuotumėte.';
 
   @override
@@ -9160,7 +9190,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinchronizavimas trumpam pristabdytas — jis bus tęsiamas automatiškai';
 
   @override
-  String get syncCardBackendBusy => 'Omi serveriai užimti — jūsų įrašai bus sinchronizuoti, kai atsilaisvins pajėgumai';
+  String get syncCardBackendBusy => 'Įkėlimai kol kas pristabdyti';
+
+  @override
+  String get syncCardPausedOnPhone => 'Jūsų garso įrašai išsaugoti šiame telefone.';
 
   @override
   String get unableToDetermineFirmwareVersion =>
@@ -13374,7 +13407,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Garso failai';
 
   @override
-  String get syncDetailsServerJobs => 'Serverio užduotys (atlikta / iš viso)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Įkelti failai, kurių rezultatų dar laukiama';
 
   @override
   String get syncDetailsCopy => 'Kopijuoti informaciją palaikymo komandai';
@@ -15324,6 +15357,27 @@ class AppLocalizationsLt extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString nemokamų minučių',
+      one: '$limitString nemokamos minutės',
+    );
+    return 'Panaudota $usedString iš $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Atsinaujina $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Išnaudojote šio mėnesio $minutes min.';
   }
@@ -15671,6 +15725,24 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Kai kurie įrašai dar yra jūsų įrenginyje. Leiskite jiems užbaigti sinchronizavimą į telefoną, tada pradėkite atnaujinimą.';
+
+  @override
+  String get deleteFromServerTitle => 'Ištrinti visur?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Šis įrašas įkeltas, bet dar nepaverstas tekstu. Jį ištrynus visam laikui ištrinama ir kopija Omi serveriuose, todėl jis niekada nebus paverstas tekstu. To negalima atšaukti.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Jau paverstas tekstu. Norėdami pašalinti, ištrinkite jo pokalbį.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Šis įrašas ir toliau bus apdorojamas. Galėsi ištrinti pokalbį, kai jis pasirodys.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Ištrynus čia, kopija pašalinama iš telefono. Jau transkribuotų įrašų pokalbiai išlieka.';
 
   @override
   String get batteryRestartToRefresh => 'Paleiskite Omi iš naujo, kad atnaujintumėte';
@@ -16561,4 +16633,22 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Perjungti';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vis jungiamasi · laikykite jį šalia telefono';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Palieskite, kad bandytumėte dar kartą';
+
+  @override
+  String get pairingStopConnecting => 'Stabdyti jungimąsi';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nėra netoliese ($count)';
+  }
 }

@@ -218,6 +218,36 @@ class AppLocalizationsNl extends AppLocalizations {
   String get tapSyncToStart => 'Tik op Synchroniseren om te starten';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Hanger niet verbonden. Verbind om te synchroniseren.';
 
   @override
@@ -9170,8 +9200,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronisatie kort gepauzeerd — deze wordt automatisch hervat';
 
   @override
-  String get syncCardBackendBusy =>
-      'De servers van Omi zijn druk — je opnames worden gesynchroniseerd zodra er weer capaciteit is';
+  String get syncCardBackendBusy => 'Uploads voorlopig gepauzeerd';
+
+  @override
+  String get syncCardPausedOnPhone => 'Je audio staat opgeslagen op deze telefoon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Kan de huidige firmwareversie niet bepalen';
@@ -13387,7 +13419,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audiobestanden';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobs (klaar / totaal)';
+  String get syncDetailsUploadedFilesAwaitingResults =>
+      'Geüploade bestanden waarvan de resultaten nog niet binnen zijn';
 
   @override
   String get syncDetailsCopy => 'Details kopiëren voor support';
@@ -15343,6 +15376,27 @@ class AppLocalizationsNl extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString gratis minuten',
+      one: '$limitString gratis minuut',
+    );
+    return '$usedString van $_temp0 gebruikt';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Reset op $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Je hebt de $minutes minuten van deze maand gebruikt';
   }
@@ -15690,6 +15744,25 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Sommige opnames staan nog op je apparaat. Laat ze eerst volledig synchroniseren naar je telefoon en start daarna de update.';
+
+  @override
+  String get deleteFromServerTitle => 'Overal verwijderen?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Deze opname is geüpload maar nog niet getranscribeerd. Als je hem verwijdert, wordt ook de kopie op de servers van Omi definitief gewist, zodat hij nooit wordt getranscribeerd. Dit kan niet ongedaan worden gemaakt.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed =>
+      'Al getranscribeerd. Verwijder het bijbehorende gesprek om het te verwijderen.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Deze opname wordt nog verwerkt. Je kunt het gesprek verwijderen zodra het verschijnt.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Als je hier verwijdert, verdwijnt de kopie van je telefoon. Gesprekken van opnamen die al zijn getranscribeerd, blijven bewaard.';
 
   @override
   String get batteryRestartToRefresh => 'Start Omi opnieuw op om te vernieuwen';
@@ -16580,4 +16653,22 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Wijzigen';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Zet Omi op de oplader om bij te werken. De batterijstatus is mogelijk verouderd.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Nog steeds aan het verbinden · houd hem bij je telefoon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tik om opnieuw te proberen';
+
+  @override
+  String get pairingStopConnecting => 'Stop met verbinden';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Niet in de buurt ($count)';
+  }
 }

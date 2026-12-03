@@ -219,6 +219,36 @@ class AppLocalizationsEl extends AppLocalizations {
   String get tapSyncToStart => 'Πατήστε Συγχρονισμός για έναρξη';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Το περιδέραιο δεν είναι συνδεδεμένο. Συνδεθείτε για συγχρονισμό.';
 
   @override
@@ -9214,8 +9244,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Ο συγχρονισμός διακόπηκε προσωρινά — θα συνεχιστεί αυτόματα';
 
   @override
-  String get syncCardBackendBusy =>
-      'Οι διακομιστές της Omi είναι φορτωμένοι — οι ηχογραφήσεις σας θα συγχρονιστούν μόλις απελευθερωθεί χωρητικότητα';
+  String get syncCardBackendBusy => 'Οι μεταφορτώσεις είναι σε παύση προς το παρόν';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ο ήχος σας είναι αποθηκευμένος σε αυτό το τηλέφωνο.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Δεν είναι δυνατός ο προσδιορισμός της τρέχουσας έκδοσης firmware';
@@ -13436,7 +13468,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Αρχεία ήχου';
 
   @override
-  String get syncDetailsServerJobs => 'Εργασίες διακομιστή (ολοκληρωμένες / σύνολο)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Μεταφορτωμένα αρχεία σε αναμονή αποτελεσμάτων';
 
   @override
   String get syncDetailsCopy => 'Αντιγραφή λεπτομερειών για υποστήριξη';
@@ -15404,6 +15436,27 @@ class AppLocalizationsEl extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString δωρεάν λεπτά',
+      one: '$limitString δωρεάν λεπτό',
+    );
+    return 'Χρησιμοποιήθηκαν $usedString από $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Ανανέωση $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Χρησιμοποιήσατε τα $minutes λεπτά αυτού του μήνα';
   }
@@ -15753,6 +15806,25 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Μερικές ηχογραφήσεις βρίσκονται ακόμη στη συσκευή σας. Περιμένετε να ολοκληρωθεί ο συγχρονισμός τους στο τηλέφωνό σας και, στη συνέχεια, ξεκινήστε την ενημέρωση.';
+
+  @override
+  String get deleteFromServerTitle => 'Διαγραφή παντού;';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Αυτή η εγγραφή έχει μεταφορτωθεί αλλά δεν έχει μεταγραφεί ακόμη. Η διαγραφή της σβήνει οριστικά και το αντίγραφο στους διακομιστές της Omi, ώστε να μη μεταγραφεί ποτέ. Αυτή η ενέργεια δεν αναιρείται.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed =>
+      'Έχει ήδη μεταγραφεί. Διαγράψτε τη συνομιλία της για να την αφαιρέσετε.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Η επεξεργασία αυτής της εγγραφής θα συνεχιστεί. Μπορείς να διαγράψεις τη συνομιλία μόλις εμφανιστεί.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Η διαγραφή εδώ αφαιρεί το αντίγραφο από το τηλέφωνο. Οι συνομιλίες από ήδη απομαγνητοφωνημένες εγγραφές διατηρούνται.';
 
   @override
   String get batteryRestartToRefresh => 'Κάντε επανεκκίνηση του Omi για να ανανεωθεί η ένδειξη';
@@ -16653,4 +16725,22 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Αλλαγή';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Τοποθετήστε το Omi στον φορτιστή του για να ενημερωθεί. Η ένδειξη μπαταρίας μπορεί να μην είναι ενημερωμένη.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Η σύνδεση συνεχίζεται · κρατήστε το δίπλα στο τηλέφωνό σας';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Πατήστε για να δοκιμάσετε ξανά';
+
+  @override
+  String get pairingStopConnecting => 'Διακοπή σύνδεσης';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Εκτός εμβέλειας ($count)';
+  }
 }

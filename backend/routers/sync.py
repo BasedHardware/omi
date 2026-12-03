@@ -15,6 +15,7 @@ from utils.sync import future_capture_request, minimal_redrive, redrive_policy, 
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
+from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
 from utils.observability.sync_phases import sync_attempt, set_sync_metrics_lane
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
 import asyncio
@@ -36,8 +37,8 @@ from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, 
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from config.summary_guarantee import first_week_enabled, repair_enabled as summary_repair_enabled
-from services import first_week_forced_close, first_week_summary_closeout, summary_debt_repair
+from config.summary_guarantee import repair_enabled as summary_repair_enabled
+from services import summary_debt_repair
 from config.policy import resolve_batch_policy
 from config.reliability_experiments import enabled as experiment, warm as warm_experiments
 from config.policy.ramp import audio_span
@@ -122,12 +123,17 @@ from models.sync_audio import AudioPrecacheResponse, AudioUrlsResponse
 from routers.listen.contracts import persisted_started_seconds
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
-from utils.sync.admission_responses import sync_content_in_progress_response, sync_finalization_retrying
+from utils.sync.admission_responses import (
+    owner_cancelled_response,
+    sync_content_in_progress_response,
+    sync_finalization_retrying,
+)
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.other.storage import (
+    delete_rejected_upload_archives,
     archive_mobile_batch_raw_files,
     link_archive_captures,
     get_playback_artifact_signed_url,
@@ -374,6 +380,7 @@ async def _offer_shadow_upload(**kwargs) -> None:
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
 router.include_router(coverage_router)
+router.include_router(owner_cancel_router)
 
 
 async def _renew_custody_lease(uid, conversation_id):
@@ -867,6 +874,10 @@ async def sync_local_files_v2(
     x_omi_wal_coverage: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
     x_omi_wal_coverage_recovery: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
     x_omi_upload_trace: Optional[str] = Header(None, alias='X-Omi-Upload-Trace', include_in_schema=False),
+    x_omi_upload_provenance: Optional[str] = Header(None, alias='X-Omi-Upload-Provenance', include_in_schema=False),
+    x_omi_upload_measurement_seal_age_ms: Optional[List[str]] = Header(
+        None, alias='X-Omi-Upload-Measurement-Seal-Age-Ms', include_in_schema=False
+    ),
     x_omi_upload_hold: Optional[str] = Header(None, alias='X-Omi-Upload-Hold', include_in_schema=False),
     x_omi_upload_recovered: Optional[str] = Header(None, alias='X-Omi-Upload-Recovered', include_in_schema=False),
     x_omi_upload_journal_recovery: Optional[str] = Header(
@@ -1380,7 +1391,15 @@ async def sync_local_files_v2(
                 content={'code': 'sync_repair_bundle_changed', 'detail': 'Retain the original complete local upload'},
             )
 
+        ledger = await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
+        if ledger and ledger.get('status') == 'owner_cancelled':
+            return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
+
         archive_paths = None
+
+        async def erase_rejected_archives():
+            if archive_paths:
+                await run_blocking(sync_executor, delete_rejected_upload_archives, uid, job_id, archive_paths)
 
         async def archive_originals():
             nonlocal archive_paths
@@ -1537,6 +1556,19 @@ async def sync_local_files_v2(
                 if isinstance(x_omi_upload_wal_seal_age_ms, list) and len(x_omi_upload_wal_seal_age_ms) == 1
                 else None
             )
+            measurement_seal_age = (
+                parse_upload_age_ms(x_omi_upload_measurement_seal_age_ms[0], maximum=30 * 86_400_000)
+                if isinstance(x_omi_upload_measurement_seal_age_ms, list)
+                and len(x_omi_upload_measurement_seal_age_ms) == 1
+                else None
+            )
+            admission_measurement = capture_end.admission_measurement(
+                x_omi_upload_provenance,
+                measurement_seal_age,
+                x_omi_upload_trace if isinstance(x_omi_upload_trace, str) else None,
+                arrived_at=upload_arrived_at,
+                fresh_lane=lane_decision.lane is SyncLane.FRESH and not (upload_recovered or repair_identity),
+            )
             batch_response = await accept_batch_upload(
                 uid=uid,
                 job_id=job_id,
@@ -1567,6 +1599,11 @@ async def sync_local_files_v2(
                             'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
                             'upload_app_platform': x_app_platform,
                             'upload_wal_seal_age_ms': seal_age,
+                            'upload_fresh_journal_seal_age_ms': (
+                                measurement_seal_age
+                                if admission_measurement and admission_measurement[:2] == ('batch_journal', 'fresh')
+                                else None
+                            ),
                             **({'upload_hold_state': x_omi_upload_hold} if isinstance(x_omi_upload_hold, str) else {}),
                             'upload_recovered': upload_recovered,
                         }
@@ -1612,11 +1649,18 @@ async def sync_local_files_v2(
                 sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',
             )
             if batch_response is not None:
+                if (
+                    isinstance(batch_response, JSONResponse)
+                    and batch_response.status_code == 202
+                    and json.loads(batch_response.body).get('reason_code') == 'owner_cancelled'
+                ):
+                    await erase_rejected_archives()
                 # Count only a fresh admission this request (a re-ACK of prior
                 # custody, a fence/unavailable response, or a rehomed final-pass
                 # owner is a follow-on, not a batch landing).
                 if intake_evidence.batch_accepted and not intake_evidence.final_pass_owner_followed:
                     record_upload_outcome('batch')
+                    capture_end.observe_admission(admission_measurement, time.time() - upload_arrived_at)
                     observe_hold_age(
                         x_omi_upload_hold_age_ms,
                         x_omi_upload_hold,
@@ -1679,6 +1723,8 @@ async def sync_local_files_v2(
                 )
             await run_blocking(sync_executor, _cleanup_files, paths)
             await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
+            if decision.ownership is legacy_dark.LegacyOwnership.OWNER_CANCELLED:
+                await erase_rejected_archives()
             return (
                 legacy_dark.fence_response(decision, total_files=len(files), lane=lane_decision.lane.value)
                 or legacy_dark.admission_refused_response()
@@ -1735,6 +1781,10 @@ async def sync_local_files_v2(
             job_id,
             lane_decision.lane.value,
         )
+        if claim.get('outcome') == 'owner_cancelled':
+            await erase_rejected_archives()
+            await run_blocking(db_executor, mark_job_failed, job_id, 'Owner cancelled', reason_code='owner_cancelled')
+            return owner_cancelled_response(claim.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
         if claim.get('outcome') in {'completed', 'held'}:
             cached_result = claim.get('result') or {}
             await run_blocking(db_executor, mark_job_completed, job_id, cached_result)
@@ -2608,7 +2658,8 @@ async def _maintain_uid_sequencer_lease(
 @read_origin('job:sync_backfill_sequencer')
 async def sweep_sync_backfill_sequencer(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
     # Legacy-dark: ``dark`` stops claiming/dispatching only. Enrichment repair and
-    # summary-debt repair below keep running until C4 moves them (lead ruling 10-19).
+    # summary-debt repair below keep running until C4 moves them (lead ruling 10-19);
+    # the first-week close-out already moved to enrichment-maintenance (SCA-6268).
     if legacy_dark.sequencer_dispatch_allowed():
         outcomes = await run_blocking(db_executor, uid_sequencer.sweep)
     else:
@@ -2637,30 +2688,6 @@ async def sweep_sync_backfill_sequencer(_retry_count: int = Depends(verify_cloud
             outcomes['summary_debt_near_expiry_admitted'] = summary.get('near_expiry_admitted', 0)
             outcomes['summary_debt_errors'] = summary['errors']
             outcomes['summary_debt_expired_seen'] = summary['expired_seen']
-        if first_week_enabled():
-            # SCA-4790: its own lease and scan budget, so a slow or unindexed
-            # first-week page never consumes the repair phases' budget. It is
-            # independent of the unrelated summary-repair rollout switch.
-            try:
-                first_week = await run_blocking(db_executor, first_week_summary_closeout.tick)
-            except Exception as error:
-                logger.error('event=first_week_closeout outcome=error exception_type=%s', type(error).__name__)
-                first_week = {'scanned': 0, 'closed': 0, 'errors': 1}
-            outcomes['first_week_scanned'] = first_week['scanned']
-            outcomes['first_week_closed'] = first_week['closed']
-            outcomes['first_week_errors'] = first_week['errors']
-            outcomes['first_week_lease_busy'] = first_week.get('lease_busy', 0)
-            # SCA-4806: forced attempt for a capacity-refused row, before its
-            # window closes. Its own admission cap; ships off.
-            try:
-                forced = await run_blocking(db_executor, first_week_forced_close.tick)
-            except Exception as error:
-                logger.error('event=first_week_forced_close outcome=error exception_type=%s', type(error).__name__)
-                forced = {'forced': 0, 'skipped': 0, 'errors': 1, 'disabled': 0}
-            outcomes['first_week_forced'] = forced['forced']
-            outcomes['first_week_force_skipped'] = forced['skipped']
-            outcomes['first_week_force_errors'] = forced['errors']
-            outcomes['first_week_force_disabled'] = forced.get('disabled', 0)
     return JSONResponse(status_code=500 if outcomes.get('error') else 200, content={'outcomes': outcomes})
 
 

@@ -218,6 +218,36 @@ class AppLocalizationsCs extends AppLocalizations {
   String get tapSyncToStart => 'Klepněte na Synchronizovat';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Přívěsek není připojen. Připojte jej pro synchronizaci.';
 
   @override
@@ -9149,8 +9179,10 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronizace je krátce pozastavena — automaticky se obnoví';
 
   @override
-  String get syncCardBackendBusy =>
-      'Servery Omi jsou vytížené — vaše nahrávky se synchronizují, jakmile bude k dispozici kapacita';
+  String get syncCardBackendBusy => 'Odesílání je zatím pozastaveno';
+
+  @override
+  String get syncCardPausedOnPhone => 'Váš zvuk je uložený v tomto telefonu.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nelze určit aktuální verzi firmwaru';
@@ -13353,7 +13385,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Zvukové soubory';
 
   @override
-  String get syncDetailsServerJobs => 'Úlohy serveru (hotovo / celkem)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Nahrané soubory čekající na výsledky';
 
   @override
   String get syncDetailsCopy => 'Zkopírovat podrobnosti pro podporu';
@@ -15302,6 +15334,27 @@ class AppLocalizationsCs extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString bezplatných minut',
+      one: '$limitString bezplatné minuty',
+    );
+    return 'Využito $usedString z $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Obnoví se $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Využili jste letošních měsíčních $minutes minut';
   }
@@ -15647,6 +15700,24 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Některé nahrávky jsou stále ve vašem zařízení. Počkejte, až se synchronizují do telefonu, a potom spusťte aktualizaci.';
+
+  @override
+  String get deleteFromServerTitle => 'Smazat všude?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Tento záznam je nahraný, ale ještě nebyl přepsán. Smazáním se trvale vymaže i kopie na serverech Omi, takže nikdy nebude přepsán. Tuto akci nelze vrátit zpět.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Už byl přepsán. Chcete-li ho odstranit, smažte jeho konverzaci.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Zpracování tohoto záznamu bude pokračovat. Konverzaci můžete smazat, až se objeví.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Smazáním zde odstraníte kopii z telefonu. Konverzace již přepsaných záznamů zůstanou zachovány.';
 
   @override
   String get batteryRestartToRefresh => 'Restartujte Omi pro obnovení údaje';
@@ -16532,4 +16603,22 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Přepnout';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Pro aktualizaci položte Omi na nabíječku. Údaj o baterii může být zastaralý.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Stále se připojuje · držte zařízení u telefonu';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Klepnutím to zkusíte znovu';
+
+  @override
+  String get pairingStopConnecting => 'Zastavit připojování';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Mimo dosah ($count)';
+  }
 }

@@ -26,15 +26,15 @@ def bounded_app_platform(value):
     return 'ios' if value == 'ios' else 'unknown'
 
 
-def parse_upload_age_ms(value):
+def parse_upload_age_ms(value, *, maximum=MAX_UPLOAD_AGE_MS):
     if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
         return None
     # Bound conversion even for clients that send extra leading zeroes.
     digits = value.lstrip('0')
-    if len(digits) > 8:
+    if len(digits) > len(str(maximum)):
         return None
     age = int(digits or '0')
-    return age if age <= MAX_UPLOAD_AGE_MS else None
+    return age if age <= maximum else None
 
 
 def clock_fields(arrived_at, entitlement):
@@ -59,4 +59,7 @@ def context_fields(context):
             and fields.get('upload_hold_state', 'unknown') != 'unknown'
         ):
             fields['upload_wal_seal_age_ms'] = age
+    fresh_journal_age = context.get('upload_fresh_journal_seal_age_ms')
+    if type(fresh_journal_age) is int and 0 <= fresh_journal_age <= MAX_UPLOAD_AGE_MS:
+        fields['upload_fresh_journal_seal_age_ms'] = fresh_journal_age
     return fields

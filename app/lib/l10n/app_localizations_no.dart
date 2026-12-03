@@ -218,6 +218,36 @@ class AppLocalizationsNo extends AppLocalizations {
   String get tapSyncToStart => 'Trykk Synkroniser for å starte';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Anheng ikke tilkoblet. Koble til for å synkronisere.';
 
   @override
@@ -9146,8 +9176,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkronisering er satt kort på pause — den fortsetter automatisk';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omis servere er travle — opptakene dine synkroniseres så snart kapasiteten er tilbake';
+  String get syncCardBackendBusy => 'Opplastinger er satt på pause inntil videre';
+
+  @override
+  String get syncCardPausedOnPhone => 'Lyden din er lagret på denne telefonen.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Kan ikke bestemme gjeldende fastvareversjon';
@@ -13352,7 +13384,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Lydfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobber (ferdig / totalt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Opplastede filer som venter på resultater';
 
   @override
   String get syncDetailsCopy => 'Kopier detaljer til kundestøtte';
@@ -15306,6 +15338,27 @@ class AppLocalizationsNo extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString gratis minutter',
+      one: '$limitString gratis minutt',
+    );
+    return '$usedString av $_temp0 brukt';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Tilbakestilles $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Du har brukt månedens $minutes minutter';
   }
@@ -15653,6 +15706,24 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Noen opptak ligger fortsatt på enheten din. La dem fullføre synkroniseringen til telefonen din, og start deretter oppdateringen.';
+
+  @override
+  String get deleteFromServerTitle => 'Slette overalt?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Dette opptaket er lastet opp, men ikke transkribert ennå. Når du sletter det, slettes også kopien på Omis servere permanent, så det blir aldri transkribert. Dette kan ikke angres.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Allerede transkribert. Slett samtalen for å fjerne det.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Opptaket blir fortsatt behandlet. Du kan slette samtalen når den vises.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Hvis du sletter her, fjernes kopien fra telefonen. Samtaler fra opptak som allerede er transkribert, beholdes.';
 
   @override
   String get batteryRestartToRefresh => 'Start Omi på nytt for å oppdatere verdien';
@@ -16539,4 +16610,22 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Bytt';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Legg Omi på laderen for å oppdatere. Batteriavlesningen kan være utdatert.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Kobler fortsatt · hold enheten nær telefonen din';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Trykk for å prøve igjen';
+
+  @override
+  String get pairingStopConnecting => 'Stopp tilkoblingen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ikke i nærheten ($count)';
+  }
 }

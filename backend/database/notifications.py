@@ -19,12 +19,14 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import firestore
 from google.cloud.firestore import DELETE_FIELD
 from config.daily_summary_depth import VALID_DAILY_SUMMARY_DEPTHS, normalize_daily_summary_depth
+from config.plan_catalog import PAID_PLAN_IDS
 from ._client import db, get_firestore_client
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
+from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
@@ -517,6 +519,62 @@ def get_users_for_daily_summary_indexed(
             query_count,
             complete,
         )
+
+
+# The 48 h silent-device push (utils/other/silent_device_push.py). All three reads are served by
+# automatic single-field indexes, and none of them writes.
+_SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enabled', 'fcm_token']
+
+# Conversation sources an Omi pendant writes ('friend' is its earlier name). The server keeps no
+# pairing record, so a conversation from one of these is its proof that the account paired an Omi.
+OMI_DEVICE_SOURCES = ('omi', 'friend')
+
+
+def get_paid_plan_users(limit: int, *, firestore_client: Any = None) -> List[Tuple[str, Dict[str, Any]]]:
+    """Up to ``limit`` accounts whose stored plan is a paid one, as ``(uid, fields)``.
+
+    A past_due or fully cancelled subscription is stored as Basic (utils/subscription_state_machine.py),
+    so those accounts are not read at all.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = (
+        client.collection('users')
+        .where(filter=FieldFilter('subscription.plan', 'in', sorted(PAID_PLAN_IDS)))
+        .limit(limit)
+        .select(_SILENT_DEVICE_USER_FIELDS)
+    )
+    return [(str(doc.id), _typed_doc(doc)) for doc in query.stream()]
+
+
+def get_newest_conversation_at(uid: str, *, firestore_client: Any = None) -> Optional[datetime]:
+    """When the account's newest conversation of any source was created; None when it has none."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .order_by('created_at', direction=firestore.Query.DESCENDING)
+        .limit(1)
+        .select(['created_at'])
+    )
+    for doc in query.stream():
+        created_at = _typed_doc(doc).get('created_at')
+        return created_at if isinstance(created_at, datetime) else None
+    return None
+
+
+def has_omi_device_conversation(uid: str, *, firestore_client: Any = None) -> bool:
+    """Whether an Omi pendant ever recorded a conversation on this account."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .where(filter=FieldFilter('source', 'in', list(OMI_DEVICE_SOURCES)))
+        .limit(1)
+        .select(['source'])
+    )
+    return any(True for _ in query.stream())
 
 
 def _get_users_in_timezones(timezones: list[str], filter: str) -> List[Any]:

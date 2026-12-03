@@ -1,6 +1,24 @@
 {
   "indexes": [
     {
+      "collectionGroup": "conversation_finalization_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "native_finish_transcript.state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "native_finish_transcript.updated_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "sync_reprocess_outbox",
       "queryScope": "COLLECTION",
       "fields": [

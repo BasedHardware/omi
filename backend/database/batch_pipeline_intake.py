@@ -34,6 +34,7 @@ from utils.batch_pipeline.provider_stt_admission import OVERFLOW_DUE_FIELD, OVER
 from utils.batch_pipeline.result_protocol import stamp
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.conversations.v3.policy import NATIVE_MANUAL_INPUT_REVISION, NATIVE_MANUAL_STOP
+from database import native_finish_transcript
 from utils.observability.stt_cap_dispatch import DispatchPath, DispatchReason, record_decision
 
 PROTOCOL = 'batch_v1'
@@ -297,6 +298,9 @@ def admit(
                     revision = record_barrier.get('record_upload_revision')
                     if type(revision) is int and revision > 0:
                         job[NATIVE_MANUAL_INPUT_REVISION] = revision
+                        finish = native_finish_transcript.identity(row)
+                        if finish:
+                            job[native_finish_transcript.UNIT_IDENTITY] = finish
                 job['record_ready_at'] = time.time()
                 finished = row.get('finished_at')
                 if isinstance(finished, datetime):

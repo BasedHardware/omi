@@ -411,6 +411,8 @@ class AnalyticsManager {
       'Calendar Enabled': _preferences.calendarEnabled,
       'Primary Language': _preferences.userPrimaryLanguage,
       'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
+      if (PlatformService.isIOS || PlatformService.isAndroid)
+        'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
     });
   }
 
@@ -643,16 +645,17 @@ class AnalyticsManager {
   final Set<String> _recordedFlagExposures = {};
 
   /// PostHog Experiments exposure (`$feature_flag_called`), once per identity/flag/arm; also sets `$feature/<key>`.
-  bool recordFeatureFlagExposure(String key, String variant) {
+  bool recordFeatureFlagExposure(String key, String variant, {DateTime? occurredAt}) {
     final identity = _settledDistinctId;
     if (identity == null || !_trackingEnabled) return false;
     if (!_recordedFlagExposures.add('$identity:$key:$variant')) return false;
     _adapter?.registerSuperProperties({'\$feature/$key': variant});
-    track(r'$feature_flag_called', properties: {r'$feature_flag': key, r'$feature_flag_response': variant});
+    _track(r'$feature_flag_called', {r'$feature_flag': key, r'$feature_flag_response': variant}, occurredAt);
     return true;
   }
 
-  void track(String eventName, {Map<String, dynamic>? properties}) =>
+  void track(String eventName, {Map<String, dynamic>? properties}) => _track(eventName, properties);
+  void _track(String eventName, Map<String, dynamic>? properties, [DateTime? occurredAt]) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
         if (adapter == null || !_trackingEnabled) return;
@@ -687,7 +690,7 @@ class AnalyticsManager {
             properties: props,
             ownedKeys: ownedKeys,
             eventId: const Uuid().v4(),
-            occurredAt: DateTime.now().toUtc(),
+            occurredAt: (occurredAt ?? DateTime.now()).toUtc(),
             identityEpoch: _identityEpoch,
           ),
         );
@@ -1693,6 +1696,51 @@ class AnalyticsManager {
           ),
         ),
       );
+
+  void checkoutOpened(
+          {required String plan,
+          required String billingInterval,
+          required String source,
+          required CheckoutOpenedProvider provider}) =>
+      const TypedEvents().emit(
+        CheckoutOpened(
+          provider: provider,
+          plan: _closedEnum(
+            CheckoutOpenedPlan.values,
+            _planWire(plan),
+            CheckoutOpenedPlan.unknown,
+            (value) => value.wireName,
+          ),
+          billingInterval: _closedEnum(
+            CheckoutOpenedBillingInterval.values,
+            _intervalWire(billingInterval),
+            CheckoutOpenedBillingInterval.unknown,
+            (value) => value.wireName,
+          ),
+          source: _closedEnum(
+            CheckoutOpenedSource.values,
+            source,
+            CheckoutOpenedSource.unknown,
+            (value) => value.wireName,
+          ),
+        ),
+      );
+
+  void allowanceBlockShown({
+    required AllowanceBlockShownSource source,
+    required String currentPlan,
+    required AllowanceBlockShownReason reason,
+  }) =>
+      const TypedEvents().emit(AllowanceBlockShown(
+        source: source,
+        currentPlan: _closedEnum(
+          AllowanceBlockShownCurrentPlan.values,
+          _planWire(currentPlan),
+          AllowanceBlockShownCurrentPlan.unknown,
+          (value) => value.wireName,
+        ),
+        reason: reason,
+      ));
 
   void upgradeSucceeded({required String previousPlan, required String newPlan, required String billingInterval}) {
     const TypedEvents().emit(
