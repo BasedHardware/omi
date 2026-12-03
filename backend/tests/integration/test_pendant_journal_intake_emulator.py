@@ -51,7 +51,9 @@ def test_socket_upload_race_replays_missing_only_across_new_receivers(world):
     assert new().offer(key, (a, b, c)) == ['stored'] * 3
     assert new().prepare(key, x, 100) == (['stored', 'stored'], None)
     assert sorted(
-        extent['start'] for doc in owner.collection('work').stream() for extent in doc.to_dict()['extents']
+        extent['start']
+        for doc in owner.collection('pendant_journal_work').stream()
+        for extent in doc.to_dict()['extents']
     ) == [0, 1, 2]
     assert owner.collection('quota').document('pending').get().to_dict() == {'objects': 0, 'bytes': 0}
     assert new().stored(key, x, packs[0]) == ['stored', 'stored']
@@ -66,7 +68,7 @@ def test_crash_or_revocation_between_create_and_commit_keeps_durable_intent(worl
     with pytest.raises(IntakeDenied):
         new().stored(key, (a,), Original(intent, 'demo', 2, 'bb' * 32))
     assert owner.collection('intents').document(intent.attempt).get().to_dict()['state'] == 'pending'
-    assert not list(owner.collection('work').stream())
+    assert not list(owner.collection('pendant_journal_work').stream())
     with pytest.raises(IntakeDenied):
         new().offer(key, (a,))
 
@@ -80,7 +82,7 @@ def test_end_before_bytes_holes_and_conflicting_replays(world):
     with pytest.raises(IntakeDenied):
         new().prepare(key, (d,), 32)
     assert new().offer(key, (a, b)) == ['missing', 'missing']
-    assert not list(owner.collection('work').stream())
+    assert not list(owner.collection('pendant_journal_work').stream())
 
 
 def test_authenticated_http_and_socket_share_the_same_coverage(world, tmp_path):
@@ -167,7 +169,7 @@ def test_processing_claim_rehydrates_original_and_obeys_erasure_fence(world, tmp
     _, attempt = new().prepare(key, (leaf[0],), len(pack(key.source, (leaf,))))
     original = store_pack(bucket, uid, attempt, key.source, (leaf,))
     new().stored(key, (leaf[0],), original)
-    (work,) = owner.collection('work').stream()
+    (work,) = owner.collection('pendant_journal_work').stream()
     now = time.time()
     first = new().claim_work(key, work.id, '11' * 16, now)
     assert new().claim_work(key, work.id, '12' * 16, now) is None

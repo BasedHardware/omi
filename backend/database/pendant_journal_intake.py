@@ -149,7 +149,7 @@ class Intake:
                 if frontier > epoch['frontier']:
                     tx.update(epoch_ref, {'frontier': frontier})
                 tx.set(page, next_page)
-                tx.create(owner.collection('work').document(obligation['id']), obligation)
+                tx.create(owner.collection('pendant_journal_work').document(obligation['id']), obligation)
             tx.update(intent, {'state': 'stored', 'original': evidence, 'unreferenced': next_page is None})
             tx.set(budget, {'objects': n - 1, 'bytes': b - row['bytes']})
             return states
@@ -180,7 +180,7 @@ class Intake:
             raise IntakeDenied('invalid work identity')
         if not math.isfinite(now) or not 1 <= lease <= 120:
             raise IntakeDenied('invalid work lease')
-        ref = self._owner(key).collection('work').document(work_id)
+        ref = self._owner(key).collection('pendant_journal_work').document(work_id)
 
         def claim(tx):
             self._check(tx, key)
@@ -208,7 +208,7 @@ class Intake:
 
         def lookup(tx):
             self._check(tx, key)
-            row = owner.collection('work').document(claimed['id']).get(transaction=tx).to_dict() or {}
+            row = owner.collection('pendant_journal_work').document(claimed['id']).get(transaction=tx).to_dict() or {}
             if row != claimed or row.get('state') != 'claimed' or row.get('key') != key.payload:
                 raise IntakeDenied('superseded work')
             record = owner.collection('intents').document(row['pack']).get(transaction=tx).to_dict() or {}
