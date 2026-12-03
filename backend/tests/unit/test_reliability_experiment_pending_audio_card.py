@@ -67,7 +67,6 @@ def test_the_newest_stretch_that_qualifies_is_the_card():
     [
         [],
         [unit(600, 59.0)],  # under a minute of audio
-        [unit(400, 90.0, queued_ago=30)],  # uploaded 30 s ago: it usually lands before a card is read
         [unit(200, 90.0, queued_ago=150)],  # ended 110 s ago: it may still be arriving
         [unit(600, 90.0, state='allowance_held')],
         [unit(600, 90.0, state='dead')],
@@ -79,6 +78,11 @@ def test_the_newest_stretch_that_qualifies_is_the_card():
 )
 def test_no_card_without_a_waiting_stretch(units):
     assert pending_audio.newest_stretch(units, T) is None
+
+
+def test_audio_has_its_card_from_the_moment_it_is_queued():
+    # Uploaded this second: the row does not wait for the audio to have queued for a while.
+    assert pending_audio.newest_stretch([unit(400, 90.0, queued_ago=0)], T) == (T - 400, T - 310)
 
 
 @pytest.mark.parametrize('state', ['ready', 'leased', 'retry'])

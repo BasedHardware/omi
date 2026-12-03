@@ -9212,8 +9212,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронизация ненадолго приостановлена — она возобновится автоматически';
 
   @override
-  String get syncCardBackendBusy =>
-      'Серверы Omi загружены — ваши записи синхронизируются, как только освободятся мощности';
+  String get syncCardBackendBusy => 'Загрузка пока приостановлена';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ваши записи сохранены на этом телефоне.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не удаётся определить текущую версию прошивки';
@@ -13426,7 +13428,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудиофайлы';
 
   @override
-  String get syncDetailsServerJobs => 'Задачи сервера (выполнено / всего)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Загруженные файлы, для которых ещё нет результатов';
 
   @override
   String get syncDetailsCopy => 'Скопировать данные для поддержки';

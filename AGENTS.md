@@ -30,7 +30,7 @@ Read the guide for the area you are changing. `CLAUDE.md` points here.
 ## Repository conventions
 
 - Use a task worktree based on current `origin/main`. `make setup` installs the repository hooks, including staged-file formatting. Keep Git identity in the user's configuration; temporary test identities use `git -c`.
-- Upstream `main` changes land through PRs with merge commits, never squash or direct pushes.
+- Upstream `main` changes land through PRs with merge commits, never squash or direct pushes. When a merge is authorized, submit the reviewed head to the merge queue with `gh pr merge <PR> --match-head-commit <SHA>`. If admission is waiting on CI, track required checks with `gh pr checks <PR> --required` and retry once eligible.
 - macOS development uses dev or `omi-*` named bundles. Do not stop or replace the production Omi or Omi Beta apps; bundle details and commands live in the macOS guide.
 - Migrate in-tree callers together rather than preserving retired APIs with compatibility wrappers. Released clients follow the compatibility contracts above.
 - Run the component's documented verification and `make preflight`. For PR metadata, start with `scripts/pr-preflight --suggest`, then validate the draft with `scripts/pr-preflight --pr-body-file <file>`. These tools identify required invariant citations and failure-class declarations.

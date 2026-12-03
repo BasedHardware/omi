@@ -37,8 +37,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   ({int seconds, int bytes})? freshRingBacklog;
   @override
-  ({int processed, int total}) get offlineServerProcessingCounts => (processed: 0, total: 0);
-  @override
   bool get isRateLimited => false;
   @override
   bool get isSyncing => false;
@@ -50,8 +48,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   bool get isLoadingWals => false;
   @override
   List<Wal> get allWals => wals;
-  @override
-  List<Wal> get uploadedWals => wals.where((w) => w.status == WalStatus.uploaded).toList();
   @override
   List<Wal> get missingWals => wals.where((w) => w.status == WalStatus.miss).toList();
   @override
@@ -357,6 +353,85 @@ void main() {
     await tester.pump();
     expect(find.text(l.unknown), findsOneWidget);
     await _capture(tester, '003-mobile-ios-unknown-ring-backlog.png');
+  });
+
+  testWidgets('Sync details copies uploaded files awaiting results without inferring completed jobs', (tester) async {
+    String? copied;
+    OmiClipboard.debugSystemConfirmsCopy = true;
+    addTearDown(() => OmiClipboard.debugSystemConfirmsCopy = null);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    Wal row(int offset, WalStatus status, {String? jobId}) => Wal(
+          timerStart: 1790730000 + offset,
+          codec: BleAudioCodec.opus,
+          seconds: 30,
+          status: status,
+          storage: WalStorage.disk,
+          device: 'phone',
+          jobId: jobId,
+        );
+    final first = Wal.fromJson(row(0, WalStatus.uploaded, jobId: 'shared-receipt').toJson());
+    final second = Wal.fromJson(row(60, WalStatus.uploaded, jobId: 'shared-receipt').toJson());
+    final sync = await _pump(tester, const AutoSyncPage(), WalStatus.uploaded, recordings: [
+      first,
+      second,
+      row(120, WalStatus.miss),
+      row(180, WalStatus.synced, jobId: 'earlier-receipt'),
+      row(240, WalStatus.uploadRejected),
+    ]);
+    final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+    await tester.tap(find.text(l.syncDetailsTitle));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(SyncDetailsSheet), findsOneWidget);
+    await _capture(tester, 'sync-details-default-text.png');
+
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pump();
+    final button = find.text(l.syncDetailsCopy);
+    final help = find.text(l.howSyncingWorks);
+    await tester.ensureVisible(help);
+    await tester.pump();
+    expect(tester.renderObject<RenderParagraph>(button).didExceedMaxLines, isFalse);
+    expect(tester.renderObject<RenderParagraph>(help).didExceedMaxLines, isFalse);
+    expect(tester.takeException(), isNull);
+    await _capture(tester, 'sync-details-compact-large-text.png');
+
+    Future<List<String>> copyLines() async {
+      copied = null;
+      await tester.ensureVisible(button);
+      await tester.tap(button.hitTestable());
+      await tester.pump();
+      expect(copied, isNotNull);
+      return copied!.split('\n');
+    }
+
+    final restored = await copyLines();
+    expect(restored, contains('Uploaded files awaiting results: 2'));
+    expect(restored.where((line) => line.startsWith('Server jobs')), isEmpty);
+
+    first.status = WalStatus.synced;
+    sync.notifyListeners();
+    await tester.pump();
+    expect(await copyLines(), contains('Uploaded files awaiting results: 1'));
+
+    second.status = WalStatus.synced;
+    sync.notifyListeners();
+    await tester.pump();
+    expect((await copyLines()).where((line) => line.startsWith('Uploaded files awaiting results')), isEmpty);
+    await tester.ensureVisible(help);
+    await tester.tap(help.hitTestable());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(l.syncFlowIntro), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Auto Sync reports processing without inventing a conversation result', (tester) async {

@@ -9254,8 +9254,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronisierung kurz pausiert — sie wird automatisch fortgesetzt';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omis Server sind ausgelastet — deine Aufnahmen werden synchronisiert, sobald wieder Kapazität verfügbar ist';
+  String get syncCardBackendBusy => 'Uploads vorerst pausiert';
+
+  @override
+  String get syncCardPausedOnPhone => 'Deine Audiodaten sind auf diesem Smartphone gespeichert.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Aktuelle Firmware-Version konnte nicht ermittelt werden';
@@ -13482,7 +13484,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audiodateien';
 
   @override
-  String get syncDetailsServerJobs => 'Serveraufträge (erledigt / gesamt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Hochgeladene Dateien mit ausstehenden Ergebnissen';
 
   @override
   String get syncDetailsCopy => 'Details für den Support kopieren';

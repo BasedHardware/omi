@@ -27,8 +27,8 @@ row while the owner has waiting audio (`utils/conversations/v3/pending_audio.py`
   followed from its last capture time, up to 3 reads; past that the card stands on the newest audio
   read. Both lanes put their units there: a sync upload at admission, a live recording at its seal.
 - **Stretch.** Units less than 5 minutes apart (the builder's conversation gap) are one stretch. The
-  newest stretch with at least 60 s of audio, whose oldest unit has waited at least 60 s and whose last
-  unit ended at least 120 s ago, is the card. Audio that ended later may still be arriving, and the app
+  newest stretch with at least 60 s of audio whose last unit ended at least 120 s ago is the card, from
+  the moment its units are queued (the first version also waited 60 s after the upload; removed 2026-12-03). Audio that ended later may still be arriving, and the app
   draws its own capture row for it. Units held by the allowance, dead units and units parked by recovery
   are not waiting and do not count.
 - **Not shown twice.** No card when one of the owner's conversations covers part of that time, or when

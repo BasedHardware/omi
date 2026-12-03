@@ -9170,7 +9170,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncCardThrottlePaused => 'Syncing paused briefly — it will resume automatically';
 
   @override
-  String get syncCardBackendBusy => 'Omi servers are busy — your recordings will sync once capacity returns';
+  String get syncCardBackendBusy => 'Uploads paused for now';
+
+  @override
+  String get syncCardPausedOnPhone => 'Your audio is saved on this phone.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Unable to determine current firmware version';
@@ -13364,7 +13367,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audio files';
 
   @override
-  String get syncDetailsServerJobs => 'Server jobs (done / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uploaded files awaiting results';
 
   @override
   String get syncDetailsCopy => 'Copy details for support';
@@ -15830,7 +15833,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
 
   @override
-  String get permissionPrimingNotificationsCta => 'Allow notifications';
+  String get permissionPrimingNotificationsCta => 'Allow Notifications';
 
   @override
   String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';
