@@ -115,7 +115,11 @@ def run():
         client.close()
 
 
-if __name__ == '__main__':
+def main():
     # A fresh synthetic key is sufficient for this one-process temporary archive.
     os.environ['ENCRYPTION_SECRET'] = secrets.token_hex(32)
     print(json.dumps(run(), sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()
