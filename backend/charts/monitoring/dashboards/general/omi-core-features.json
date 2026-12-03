@@ -695,7 +695,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Not a user outcome. All llm-gateway-metrics requests, volume-weighted. Embeddings and the chat model hide a bad model; read Gateway requests by model before calling this healthy. Restricted to job=llm-gateway-metrics so a heavy unfiltered query cannot time out and render as no traffic. A failed or empty query reads 'not measured', which is not zero traffic. Reads the recorded series lane_outcome:llm_gateway_requests:rate5m_offset5m (core-features/recording-rules.yaml), so it lags 5 minutes; over 24 h it matched the raw llm-gateway-metrics counter to 0.001 points (2026-12-03). The raw query timed out at 30 s in the dashboard batch.",
+      "description": "Not a user outcome. All llm-gateway-metrics requests, volume-weighted. Embeddings and the chat model hide a bad model; read Gateway requests by model before calling this healthy. The recorded rule sums every job's llm_gateway_requests_total; on 2026-12-03 only job llm-gateway-metrics carried that family (481 series). A failed or empty query reads 'not measured', which is not zero traffic. Reads the recorded series lane_outcome:llm_gateway_requests:rate5m_offset5m (core-features/recording-rules.yaml), so it lags 5 minutes; over 24 h it matched the raw llm-gateway-metrics counter to 0.001 points (2026-12-03). The raw query timed out at 30 s in the dashboard batch.",
       "fieldConfig": {
         "defaults": {
           "max": 100,
@@ -1237,7 +1237,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Oldest queued or leased finalization job: system-owned work only. Jobs waiting for user BYOK reconnect have a separate informational age gauge and do not page. Replicated per process; aggregate with max(). blocked_byok is excluded by the summary producer; user-side credential waits are not system-caused age. Read it with Queued: a low queue with a steadily climbing age is one stuck job or a few, while a growing queue is a backlog.",
+      "description": "Oldest queued or leased finalization job: system-owned work only. Jobs waiting for user BYOK reconnect have a separate informational age gauge and do not page. Only the summary leader refreshes these gauges and the lease rotates between backend-listen pods, while a former leader keeps exporting its last values; the tile reads the pod with the newest summary refresh (a plain max() across pods stayed at 31.5 days for 40+ minutes after the rows it reported were closed, 2026-12-03). blocked_byok is excluded by the summary producer; user-side credential waits are not system-caused age. Read it with Queued: a low queue with a steadily climbing age is one stuck job or a few, while a growing queue is a backlog.",
       "fieldConfig": {
         "defaults": {
           "noValue": "not reporting",
@@ -1324,7 +1324,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds)",
+          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
           "instant": true,
           "refId": "A",
           "legendFormat": "Oldest"
@@ -1334,7 +1334,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(listen_finalization_jobs{status=\"queued\"})",
+          "expr": "max(listen_finalization_jobs{status=\"queued\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
           "instant": true,
           "refId": "B",
           "legendFormat": "Queued"
@@ -1690,7 +1690,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Age of the oldest unfinished live-finalization job (left) and how many jobs are queued (right) over the selected range. A line that climbs one day per day is a single row that never finishes, not a backlog.",
+      "description": "Age of the oldest unfinished live-finalization job (left) and how many jobs are queued (right) over the selected range. A line that climbs one day per day is a single row that never finishes, not a backlog. Both lines read the pod with the newest summary refresh, as the tile does.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -1771,7 +1771,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds)",
+          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
           "range": true,
           "refId": "A"
         },
@@ -1780,7 +1780,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(listen_finalization_jobs{status=\"queued\"})",
+          "expr": "max(listen_finalization_jobs{status=\"queued\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
           "range": true,
           "refId": "B"
         }
@@ -1793,7 +1793,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "New dead letters per hour: the hourly rise of the same durable dead-letter count the tile reads, so the tile is this chart summed over the range. Steady arrivals and a one-off burst look different here.",
+      "description": "Rise of the durable dead-letter stock, as an hourly rate (bars wider than an hour on long ranges are averaged to per hour). Only increases are drawn: a replay out of dead letter is not subtracted here, while the tile reports the net change, so the bars can sum above the tile. Steady arrivals and a one-off burst look different here.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -1804,7 +1804,7 @@
           },
           "min": 0,
           "unit": "short",
-          "decimals": 0
+          "decimals": 1
         },
         "overrides": [
           {
@@ -1815,7 +1815,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "Dead letters / h"
+                "value": "Dead-letter stock rise / h"
               }
             ]
           }
@@ -1847,7 +1847,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "round(clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"}))[$__interval:1m]), 0))",
+          "expr": "clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"}))[$__interval:1m]), 0) / (${__interval_ms} / 3600000)",
           "range": true,
           "refId": "A"
         }
@@ -1918,7 +1918,7 @@
           "queryType": "promQL",
           "refId": "A",
           "promQLQuery": {
-            "expr": "(round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"created\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+            "expr": "((round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"created\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)) and on() (vector(time()) > ${__to:date:seconds} - 300)",
             "projectName": "based-hardware",
             "step": "$__range"
           },
@@ -1980,7 +1980,7 @@
           "queryType": "promQL",
           "refId": "A",
           "promQLQuery": {
-            "expr": "(round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"cancellation_requested\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+            "expr": "((round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"cancellation_requested\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)) and on() (vector(time()) > ${__to:date:seconds} - 300)",
             "projectName": "based-hardware",
             "step": "$__range"
           },
@@ -2042,7 +2042,7 @@
           "queryType": "promQL",
           "refId": "A",
           "promQLQuery": {
-            "expr": "(round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"cancellation_reverted\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+            "expr": "((round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"cancellation_reverted\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)) and on() (vector(time()) > ${__to:date:seconds} - 300)",
             "projectName": "based-hardware",
             "step": "$__range"
           },
@@ -2104,7 +2104,7 @@
           "queryType": "promQL",
           "refId": "A",
           "promQLQuery": {
-            "expr": "(round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"created\"}[$__range])) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) - round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"ended\"}[$__range])) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range]))))) and on() (vector(${__range_s}) >= 300)",
+            "expr": "((round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"created\"}[$__range])) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) - round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"ended\"}[$__range])) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range]))))) and on() (vector(${__range_s}) >= 300)) and on() (vector(time()) > ${__to:date:seconds} - 300)",
             "projectName": "based-hardware",
             "step": "$__range"
           },
@@ -2121,7 +2121,7 @@
         "type": "stackdriver",
         "uid": "beuxmaq8oxhq8e"
       },
-      "description": "Subscription events per calendar day (viewer time zone), last 14 days; the last bars are today so far. Same Cloud Run counters as the tiles above. Saves are cancellation requests the user took back.",
+      "description": "Subscription events per day: 24-hour windows from local midnight (viewer time zone; across a daylight-saving change a window starts an hour off midnight), last 14 days; the last bars are today so far. Same Cloud Run counters as the tiles above. Saves are cancellation requests the user took back.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -2316,7 +2316,7 @@
         "type": "stackdriver",
         "uid": "beuxmaq8oxhq8e"
       },
-      "description": "Home rows per user per day, one bar per calendar day (viewer time zone), last 14 days; the last bar is today so far. Same sum/count counters as the tile, read from Google Managed Prometheus because in-cluster Prometheus keeps only 10 days.",
+      "description": "Home rows per user per day: each bar is the 24 hours from local midnight (viewer time zone), last 14 days; the last bar is today so far. The emitter counts each user once per UTC day, so a bar that spans UTC midnight blends two UTC user-days (as the tile does for any range not aligned to UTC days): read it as a trend, not an exact per-user-day level. Same sum/count counters as the tile, read from Google Managed Prometheus because in-cluster Prometheus keeps only 10 days.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -2383,7 +2383,7 @@
           }
         }
       ],
-      "title": "Home rows / user / day \u00b7 daily",
+      "title": "Home rows / user / day \u00b7 daily trend",
       "type": "timeseries"
     },
     {
@@ -2474,7 +2474,7 @@
       ],
       "title": "Delivered within 5 min",
       "type": "stat",
-      "timeFrom": "1h",
+      "timeFrom": "10m",
       "hideTimeOverride": true
     },
     {
@@ -2655,7 +2655,7 @@
           }
         }
       ],
-      "timeFrom": "1h",
+      "timeFrom": "10m",
       "hideTimeOverride": true
     },
     {
@@ -2663,7 +2663,7 @@
         "type": "stackdriver",
         "uid": "beuxmaq8oxhq8e"
       },
-      "description": "Share of captured audio whose transcript was saved within 5 min, 1 h, 6 h and 24 h of being spoken, per calendar day (viewer time zone), all users. Grey bars (right axis) are how many audio pieces were saved that day. The last point is today so far. Source: `omi_batch_pipeline_capture_to_text_seconds` (since 2026-11-29; Nov 29 is a partial day).\n\nRead it with these caveats:\n- **Spoken \u2192 transcript saved, not audio arrival.** Timed from the end of the captured audio (`capture_at + duration`, the phone's clock for phone files) to the batch projection saving the part's words into a conversation. Upload, queue and transcription are all inside it.\n- **Counts pieces of audio, not minutes.** One sample per saved part, whatever its length.\n- **Days are the day the transcript was saved.** A backlog draining makes the drain day look late (Dec 1's low shares are mostly fleet backlog replay; compare the grey bar).\n- **Only saved parts with words.** Silence, quarantined units (e.g. `unsupported_language`), held and not-yet-delivered parts are absent, so a stall can look like a *better* day until the parts save.\n- **Duplicates count.** Phone copies of audio the live stream already delivered are included (about 40% of piece-audio on one checked account).\n- **Arrival can be on time while saving is late.** When transcript saving stalls (e.g. an account merge hold, SCA-6158), this shows the delay correctly; an arrival measure would not. On one account on Dec 1, 98% of audio reached the server within 1 h while this metric read 0% within 6 h.\n- **No 12 h line:** the histogram has no 12 h bucket (buckets 5 s to 24 h).\n\nA deduplicated \"spoken \u2192 server received\" comparison lives in the omi-workspace run record `data/run-2026-12-03-sync-details-check`. A future arrival panel can use `omi_sync_admitted_seal_to_accept_seconds` (PR #27137) once it serves.",
+      "description": "Share of captured audio whose transcript was saved within 5 min, 1 h, 6 h and 24 h of being spoken, per day: 24-hour windows from local midnight (viewer time zone; across a daylight-saving change a window starts an hour off midnight), all users. Grey bars (right axis) are how many audio pieces were saved that day. The last point is today so far. Source: `omi_batch_pipeline_capture_to_text_seconds` (since 2026-11-29; Nov 29 is a partial day).\n\nRead it with these caveats:\n- **Spoken \u2192 transcript saved, not audio arrival.** Timed from the end of the captured audio (`capture_at + duration`, the phone's clock for phone files) to the batch projection saving the part's words into a conversation. Upload, queue and transcription are all inside it.\n- **Counts pieces of audio, not minutes.** One sample per saved part, whatever its length.\n- **Days are the day the transcript was saved.** A backlog draining makes the drain day look late (Dec 1's low shares are mostly fleet backlog replay; compare the grey bar).\n- **Only saved parts with words.** Silence, quarantined units (e.g. `unsupported_language`), held and not-yet-delivered parts are absent, so a stall can look like a *better* day until the parts save.\n- **Duplicates count.** Phone copies of audio the live stream already delivered are included (about 40% of piece-audio on one checked account).\n- **Arrival can be on time while saving is late.** When transcript saving stalls (e.g. an account merge hold, SCA-6158), this shows the delay correctly; an arrival measure would not. On one account on Dec 1, 98% of audio reached the server within 1 h while this metric read 0% within 6 h.\n- **No 12 h line:** the histogram has no 12 h bucket (buckets 5 s to 24 h).\n\nA deduplicated \"spoken \u2192 server received\" comparison lives in the omi-workspace run record `data/run-2026-12-03-sync-details-check`. A future arrival panel can use `omi_sync_admitted_seal_to_accept_seconds` (PR #27137) once it serves.",
       "fieldConfig": {
         "defaults": {
           "custom": {

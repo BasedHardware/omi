@@ -75,8 +75,25 @@ def test_client_breakdown_keeps_legacy_unlabeled_failures_visible():
     assert '"reason", "legacy_unlabeled"' in expr
 
 
+# Only the summary leader refreshes listen_finalization_*; the lease rotates and a former leader keeps exporting its
+# last values, so a plain max() across pods reports whichever pod saw the worst state (31.5 days for 40+ minutes after
+# the rows were closed, 2026-12-03). Stuck-state tiles and their trends read the newest refresh.
+LATEST_SUMMARY = (
+    ' and on(pod) (listen_finalization_summary_last_success_timestamp_seconds'
+    ' == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))'
+)
+
+
+def test_stuck_trend_reads_the_same_freshest_summary_as_its_tile():
+    tile, trend = _panels()[30], _panels()[121]
+    assert [t['expr'] for t in trend['targets']] == [t['expr'] for t in tile['targets']]
+
+
 def test_system_owned_age_stays_separate_from_byok_waits():
-    assert _panels()[30]['targets'][0]['expr'] == 'max(listen_finalization_oldest_nonterminal_age_seconds)'
+    assert (
+        _panels()[30]['targets'][0]['expr']
+        == 'max(listen_finalization_oldest_nonterminal_age_seconds' + LATEST_SUMMARY + ')'
+    )
     # The producer's split and its distinct BYOK age are exercised by
     # test_conversation_finalization_jobs.test_oldest_nonterminal_age_sees_jobs_that_carry_no_reconcile_after_at.
     assert 'blocked_byok is excluded' in _panels()[30]['description']
@@ -141,7 +158,7 @@ def test_first_screen_keeps_outcome_thresholds_and_a_trend_under_each_tile():
 def test_oldest_job_shows_the_queue_that_separates_stuck_from_backlog():
     panel = _panels()[30]
     assert [t['legendFormat'] for t in panel['targets']] == ['Oldest', 'Queued']
-    assert panel['targets'][1]['expr'] == 'max(listen_finalization_jobs{status="queued"})'
+    assert panel['targets'][1]['expr'] == 'max(listen_finalization_jobs{status="queued"}' + LATEST_SUMMARY + ')'
     assert panel['fieldConfig']['overrides'][0]['matcher']['options'] == 'Queued'
 
 
@@ -304,9 +321,9 @@ def test_non_journey_metrics_match_the_observed_production_labels():
                         assert label in labels, (panel['id'], metric, label)
                         assert set(value.split('|')) <= labels[label], (panel['id'], metric, label, value)
                     seen.add(metric)
-    # The gateway tile and sparkline now read the recorded lane_outcome series; the raw family's labels stay
-    # pinned here so a panel that reads it again keeps the scrape job scope.
-    assert seen == set(allowed) - {'llm_gateway_requests_total'}
+    # The gateway tile and sparkline read the recorded lane_outcome series, so no panel may read the raw family
+    # today; one that reads it again must keep the scrape-job scope pinned above.
+    assert set(allowed) - seen <= {'llm_gateway_requests_total'}
 
 
 def test_scoped_stats_preserve_missing_telemetry_instead_of_fabricating_zero():
