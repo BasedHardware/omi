@@ -50,3 +50,20 @@ hold/privacy floors. Review the proposed Delete against that same strict cutoff
 before applying it and retain both checker receipts. Metadata denial or any failed
 prerequisite blocks qualification. No automatic batch scheduler/apply integration
 is claimed; out-of-band changes bypass this procedural detection.
+
+## Regional derived audio
+
+`prod-regional.json` is for `omi-audio-derived-uc1`. The manual
+`prod-regional` workflow target uses the prod reviewer and exact-main
+admission gates. It requires `APPLY_STORAGE_LIFECYCLE_PROD_REGIONAL` and a
+bucket-scoped workflow identity authorized for describe, notification list,
+and lifecycle update. Provisioning that access needs separate approval.
+
+Get David's approval before applying. Estimate objects already eligible under
+each rule and the transition charges before the write, since age rules also
+match existing data. Only `merged/`, `playback/`, and `syncing/` expire.
+The age-30 Coldline transition is for Standard batch chunks over 128 KiB.
+The workflow checks the current seven-day soft-delete policy, writes only
+the lifecycle field with the observed metageneration, and verifies the result.
+Rollback removes these four rules from the bucket only while the live rules
+remain within that scope. Rollback cannot undo actions already performed.
