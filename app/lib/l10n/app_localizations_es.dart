@@ -16632,4 +16632,8 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get signOutUploadIncomplete =>
       'Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.';
+
+  @override
+  String get signOutCouldNotFinish =>
+      'Sign-out could not finish. Check which account is open, then try signing out again.';
 }

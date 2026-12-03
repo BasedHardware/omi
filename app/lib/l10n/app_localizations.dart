@@ -29132,6 +29132,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.'**
   String get signOutUploadIncomplete;
+
+  /// Recovery guidance when a sign-out action or its local storage update fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign-out could not finish. Check which account is open, then try signing out again.'**
+  String get signOutCouldNotFinish;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

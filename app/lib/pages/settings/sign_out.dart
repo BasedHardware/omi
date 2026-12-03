@@ -188,7 +188,7 @@ Future<void> confirmAndSignOut(BuildContext context) async {
     if (root != null && root.mounted) routeToPage(root, const AppShell(), replace: true);
   } catch (_) {
     if (context.mounted && current()) {
-      await showOmiAlert(context, title: l10n.signOutQuestion, message: l10n.somethingWentWrong);
+      await showOmiAlert(context, title: l10n.signOutQuestion, message: l10n.signOutCouldNotFinish);
     }
   } finally {
     releaseHold?.call();

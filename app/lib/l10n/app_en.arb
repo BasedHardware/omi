@@ -20525,5 +20525,9 @@
     "signOutUploadIncomplete": "Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.",
     "@signOutUploadIncomplete": {
         "description": "Message when the phone did not receive a receipt for every pending range before sign-out."
+    },
+    "signOutCouldNotFinish": "Sign-out could not finish. Check which account is open, then try signing out again.",
+    "@signOutCouldNotFinish": {
+        "description": "Recovery guidance when a sign-out action or its local storage update fails."
     }
 }
