@@ -408,7 +408,9 @@ async def tts_synthesize(
     # only configured legacy provider (so the inline ElevenLabs-only path below
     # cannot serve it). Do not route solely because DEEPGRAM_API_KEY is present;
     # it is also used for STT and must not make provider choice accidental.
-    if req.output_format != DEFAULT_OUTPUT_FORMAT or (os.getenv('DEEPGRAM_API_KEY') and not os.getenv('ELEVENLABS_API_KEY')):
+    if req.output_format != DEFAULT_OUTPUT_FORMAT or (
+        os.getenv('DEEPGRAM_API_KEY') and not os.getenv('ELEVENLABS_API_KEY')
+    ):
         return await _stream_direct_tts(uid=uid, req=req, text=text, voice_id=voice_id, char_count=char_count)
 
     api_key = os.getenv('ELEVENLABS_API_KEY')
