@@ -137,7 +137,12 @@ def strict(monkeypatch):
 
 
 def sample(name, **labels):
-    return REGISTRY.get_sample_value(name, labels) or 0.0
+    # Collect only the requested series from the shared process registry.
+    for metric in REGISTRY.restricted_registry([name]).collect():
+        for value in metric.samples:
+            if value.name == name and value.labels == labels:
+                return value.value
+    return 0.0
 
 
 class Series:
