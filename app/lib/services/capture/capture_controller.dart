@@ -45,6 +45,7 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
+import 'package:omi/services/capture/background_socket_health.dart';
 import 'package:omi/services/capture/capture_coordinator.dart';
 import 'package:omi/services/capture/capture_end.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
@@ -79,6 +80,7 @@ import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
@@ -841,7 +843,7 @@ class CaptureController extends ChangeNotifier
         if (!isPaused) return;
         event = ResumeCaptureRequested(target: target);
       case 'finish':
-        event = FinishRequested(target: target);
+        event = FinishRequested(target: target, tappedAt: DateTime.now());
       default:
         throw ArgumentError.value(action, 'action');
     }
@@ -965,6 +967,24 @@ class CaptureController extends ChangeNotifier
   /// Consumed in _initiateWebsocket() to trigger onNetworkSocketReconnected()
   /// on the device connection (e.g. Limitless re-sends enable-data-stream).
   bool _socketReconnectPending = false;
+
+  final _backgroundSocketHealth = BackgroundSocketHealth();
+
+  String? get _socketHealthRecordingId => (Platform.isIOS || Platform.isAndroid) &&
+          recordingState == RecordingState.deviceRecord &&
+          _recordingDevice?.type == DeviceType.omi &&
+          !_preferences.useCustomStt
+      ? activeRecordingId
+      : null;
+
+  bool get _socketHealthBackground => !ListenClientState.instance.value.foreground;
+
+  void _sendBackgroundSocketHealth(TranscriptSegmentSocketService socket, Map<String, Object>? payload) {
+    if (payload != null) {
+      unawaited(socket.sendText(jsonEncode(payload)).then<void>((_) {}, onError: (Object _) {}));
+    }
+  }
+
   bool _sessionTransportInterrupted = false;
   bool _socketCloseQueued = false;
 
@@ -1139,7 +1159,7 @@ class CaptureController extends ChangeNotifier
       if (liveConversationId == null) {
         await finishCapture();
       } else {
-        await _requestFinish(FinishRequested(liveConversationId: liveConversationId));
+        await _requestFinish(FinishRequested(liveConversationId: liveConversationId, tappedAt: DateTime.now()));
       }
       final request = _lastProcessRequest;
       if (request == null) throw FinishMadeNoRequest();
@@ -1921,6 +1941,9 @@ class CaptureController extends ChangeNotifier
       await _releaseStaleTranscriptionSocket(socket);
       return;
     }
+    if (_socketHealthRecordingId case final id?) {
+      _sendBackgroundSocketHealth(socket, _backgroundSocketHealth.reconnected(_preferences.uid, id));
+    }
     await _loadInProgressConversation();
     if (!_captureSessionIsCurrent(sessionToken) || _deviceIdentityStale(deviceRevision)) {
       await _releaseStaleTranscriptionSocket(socket);
@@ -2290,6 +2313,17 @@ class CaptureController extends ChangeNotifier
         if (_voiceCommandSession != null && voiceCommandSupported && collectCommandAudio) {
           final payload = blePayload ?? source?.getSocketPayload(snapshot) ?? snapshot.sublist(3);
           _commandBytes.add(payload);
+        }
+
+        final socket = _socket;
+        if (_socketHealthRecordingId case final id? when frames.isNotEmpty) {
+          final payload = _backgroundSocketHealth.frame(
+            _preferences.uid,
+            id,
+            background: _socketHealthBackground,
+            connected: socket?.state == SocketServiceState.connected,
+          );
+          if (socket != null) _sendBackgroundSocketHealth(socket, payload);
         }
 
         _checkLocalPreviewGate(codec);
@@ -3201,7 +3235,7 @@ class CaptureController extends ChangeNotifier
   }
 
   /// Finish the current device conversation.
-  Future<void> finishCapture() => _requestFinish(const FinishRequested());
+  Future<void> finishCapture() => _requestFinish(FinishRequested(tappedAt: DateTime.now()));
 
   Future<void> _requestFinish(FinishRequested event) async {
     final outcome = await _capture.dispatch(event);
@@ -3363,6 +3397,11 @@ class CaptureController extends ChangeNotifier
 
   void _handleSocketClosed(TranscriptSegmentSocketService? socket, int generation, int? closeCode) {
     if (generation != _socketEventGeneration || (socket != null && !identical(_socket, socket))) return;
+    if (socket != null && !socket.stoppedIntentionally) {
+      if (_socketHealthRecordingId case final id?) {
+        _backgroundSocketHealth.closed(_preferences.uid, id, background: _socketHealthBackground);
+      }
+    }
     final closedGeneration = ++_socketEventGeneration;
     _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
@@ -4035,7 +4074,11 @@ class CaptureController extends ChangeNotifier
   }
 
   Future<void> forceProcessingCurrentConversation(
-      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket}) async {
+      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket, DateTime? tappedAt}) async {
+    // Every End, whatever the experiments: the instant it was asked for, taken before any wait below (a
+    // finish that came through the coordinator brings its own, from before it queued). It goes with the
+    // request for measurement only (X-Omi-End-Tapped-At); nothing on this phone reads it.
+    final endTappedAt = tappedAt ?? DateTime.now();
     // Reliability experiment end_checkpoint: the End is a barrier in the audio. Wait (bounded) until
     // its closing pendant packet has left this phone, then name the End and its lane so the server
     // finalizes only once that audio is transcribed. It also stamps the End time below.
@@ -4146,6 +4189,7 @@ class CaptureController extends ChangeNotifier
               : processInProgressConversationOutcome(
                   liveConversationId: liveConversationId,
                   endedAt: endedAt,
+                  endTappedAt: endTappedAt,
                   liveTail: liveTail,
                   endId: end?.endId,
                   endLane: endLane,
@@ -4733,7 +4777,7 @@ class CaptureController extends ChangeNotifier
           ClearPhoneRestoreMarkerStage() => _clearPhoneRestoreMarker(),
           RecordingMarkStage() => Future.sync(() => updateRecordingState(stage.state)),
           DeviceStopTelemetryStage() => _deviceStopTelemetryBody(cleanDevice: stage.cleanDevice),
-          ProcessConversationStage() => _processConversationBody(stage.liveConversationId),
+          ProcessConversationStage() => _processConversationBody(stage.liveConversationId, stage.tappedAt),
           SocketClosedStage() => _socketClosedBody(stage.closeCode, stage.generation),
           SocketConnectedStage() => _socketConnectedBody(stage.generation),
           SocketErrorStage() => _socketErrorBody(stage.error),
@@ -4760,8 +4804,8 @@ class CaptureController extends ChangeNotifier
             throw UnsupportedError('Phone capture was retired'),
         };
 
-  Future<void> _processConversationBody(String? liveConversationId) async {
-    await forceProcessingCurrentConversation(liveConversationId: liveConversationId);
+  Future<void> _processConversationBody(String? liveConversationId, DateTime? tappedAt) async {
+    await forceProcessingCurrentConversation(liveConversationId: liveConversationId, tappedAt: tappedAt);
     await _processInFlight;
   }
 }
