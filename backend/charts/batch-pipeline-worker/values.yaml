@@ -302,6 +302,7 @@ recordSealRepair:
   # Forbid still prevents overlap; minute ticks bound restart gaps after a 25m run.
   schedule: "* * * * *"
   projectionDebtDurableEnabled: true
+  playbackIndexReadDerive: "off"
   mode: apply
   workers: 8
   rowSeconds: 270

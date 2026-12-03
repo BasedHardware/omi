@@ -1,5 +1,6 @@
 """Pull a playback projection from the authenticated source's immutable objects."""
 
+import logging
 from collections import Counter as Counts
 import time
 
@@ -8,8 +9,12 @@ from prometheus_client import Counter, Histogram
 from database import record_projection_rebuild as jobs
 from database.conversations import AudioFilesChanged, create_audio_files_from_chunks
 from utils.batch_pipeline.record_projection_rebuild import projected_chunks, wake_v3
+from utils.observability.fallback import record_fallback
+from utils.sync.telemetry import bounded_exception_type
 from utils.other import storage
 from utils.other.playback_identity import PlaybackSourceChanged, resolve_sources
+
+logger = logging.getLogger(__name__)
 
 ATTEMPTS = Counter('omi_playback_index_derive_total', 'Completed source index checks', ['mode', 'caller', 'outcome'])
 LATENCY = Histogram(
@@ -107,11 +112,21 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None):
                 and row.get('recording')
                 and (outcome in {'filled', 'grew'} or (rearm and outcome == 'match'))
             ):
-                wake_v3(uid, cid)
+                try:
+                    wake_v3(uid, cid)
+                except Exception:
+                    record_fallback(
+                        component='audio_merge',
+                        from_mode='v3_wake',
+                        to_mode='stored_index',
+                        reason='enqueue_failed',
+                        outcome='degraded',
+                    )
             break
     except jobs.IndexUnavailable as error:
         outcome = error.outcome
-    except Exception:
+    except Exception as error:
+        logger.warning('event=playback_index operation=refresh exception_type=%s', bounded_exception_type(error))
         outcome = 'error'
     ATTEMPTS.labels(mode, caller, outcome).inc()
     return outcome, result
@@ -153,7 +168,8 @@ def _check_open(uid, cid, mode, caller, missing_pieces):
         return refresh(uid, cid, mode, caller, owner=(row, generation))[0]
     except jobs.IndexUnavailable as error:
         outcome = error.outcome
-    except Exception:
+    except Exception as error:
+        logger.warning('event=playback_index operation=check_open exception_type=%s', bounded_exception_type(error))
         outcome = 'error'
     ATTEMPTS.labels(mode, caller, outcome).inc()
     return outcome

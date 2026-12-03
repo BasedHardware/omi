@@ -192,6 +192,7 @@ worker:
 # git on purpose: batch is 100% and the final-pass allowlist only scopes one account's repair-time policy.
 # Rollback: recordSealRepair.suspend: true.
 recordSealRepair:
+  playbackIndexReadDerive: shadow
   suspend: false
   mode: apply
   rowSeconds: 270

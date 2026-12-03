@@ -148,6 +148,42 @@ def test_partial_error_and_lost_cas_do_not_publish(world, monkeypatch):
     assert not client.rows[ROW]['audio_files']
 
 
+def test_warm_returns_committed_files_after_failed_wake(world, monkeypatch):
+    client, _ = world
+    client.rows[ROW]['recording'] = True
+    index.wake_v3.side_effect = OSError('enqueue unavailable')
+    fallback = Mock()
+    monkeypatch.setattr(index, 'record_fallback', fallback)
+    fills = index.ATTEMPTS.labels('serve', 'completion', 'filled')
+    before = fills._value.get()
+
+    files = index.warm('u', 'c', 'completion')
+
+    assert files and files == client.rows[ROW]['audio_files']
+    assert fills._value.get() == before + 1
+    fallback.assert_called_once_with(
+        component='audio_merge',
+        from_mode='v3_wake',
+        to_mode='stored_index',
+        reason='enqueue_failed',
+        outcome='degraded',
+    )
+
+
+@pytest.mark.parametrize('operation', ['refresh', 'check_open'])
+def test_unexpected_error_logs_only_its_type(world, monkeypatch, caplog, operation):
+    _, listing = world
+    error = RuntimeError('private exception detail')
+    if operation == 'refresh':
+        listing.side_effect = error
+    else:
+        monkeypatch.setattr(jobs, 'index_owner', Mock(side_effect=error))
+    assert index.check_open('u', 'c', 'shadow', 'detail') == 'error'
+    assert [r.message for r in caplog.records if r.name == index.__name__] == [
+        f'event=playback_index operation={operation} exception_type=RuntimeError'
+    ]
+
+
 def test_v3_card_refreshes_claimed_recording_only_and_retries_planner(world):
     client, listing = world
     card = ROW[:-1] + ('card',)

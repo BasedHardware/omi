@@ -965,3 +965,18 @@ async def test_read_derive_keeps_live_warming_without_marker_io(world, monkeypat
     assert world.stored[0]['chunk_timestamps'] == [100]
     write.assert_not_called()
     retire.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_serve_disconnect_after_inline_refresh_drops_close_debt(world, monkeypatch):
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
+    write = MagicMock()
+    monkeypatch.setattr(projection.record_projection_rebuild, 'mark_many', write)
+    cache = projection.PusherAudioProjection('u')
+    cache.refresh('c', [world.add(100)])
+    assert 'c' in cache.close_debt
+
+    await cache.persist_pending()
+
+    assert not cache.close_debt
+    write.assert_not_called()

@@ -71,6 +71,11 @@ def test_playback_index_rollout_metrics_survive_every_reader_profile():
         'omi_playback_index_derive_seconds_count',
         'omi_playback_index_derive_seconds_sum',
     )
-    for profile in ('cloud_run_gmp_backend_sync.yaml', 'cloud_run_gmp_sidecar.yaml', SYNC_PROFILE.name):
+    for profile in (
+        'cloud_run_gmp_backend_sync.yaml',
+        'cloud_run_gmp_sidecar.yaml',
+        'cloud_run_gmp_projection_pump.yaml',
+        SYNC_PROFILE.name,
+    ):
         rules = yaml.safe_load(SYNC_PROFILE.with_name(profile).read_text())['spec']['endpoints'][0]['metricRelabeling']
         assert all(_kept(name, rules) for name in names)

@@ -412,8 +412,6 @@ class PusherAudioProjection:
 
     def _defer_rebuild_legacy(self, conv_id: str) -> bool:
         """Original optional-debt handoff, unchanged with fast closure disabled."""
-        if index_read_mode() == "serve" or not durable_debt_enabled():
-            return True
         if conv_id not in self.marker_retry and len(self.marker_retry) >= MAX_MARKER_RETRIES - MAX_CONVERSATIONS:
             MARKER_WRITES.labels(outcome='marker_retry_overflow').inc()
             logger.error('Projection debt retry inventory full; optional marker handoff refused')
