@@ -431,6 +431,20 @@ void main() {
     return sync;
   }
 
+  test('foreground recovery publishes the daily report from its own bounded census', () async {
+    final sync = await ledger(realCensus: true, reclaimOff: () async => true);
+    await sync.recoverOrphanAudio();
+    final file = File('${dir.path}/orphan_reclaim_dry_run.json');
+    const enabled = bool.fromEnvironment('OMI_ORPHAN_RECLAIM_DRY_RUN', defaultValue: true) &&
+        bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true);
+    expect(await file.exists(), enabled);
+    if (!enabled) return;
+    final bytes = await file.readAsBytes();
+    expect(jsonDecode(utf8.decode(bytes))['census_complete'], true);
+    await sync.recoverOrphanAudio();
+    expect(await file.readAsBytes(), bytes);
+  });
+
   final receiptFrames = List.generate(50, (i) => [i]);
 
   Future<void> captureReceiptAudio(LocalWalSyncImpl sync) async {

@@ -53,9 +53,11 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import ExitStack
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import time
 from typing import Any, Callable, Optional
 from unittest.mock import patch
 
@@ -421,6 +423,9 @@ class ScenarioOps(ProductV3Ops):
         from utils.conversations.process_conversation import retrieve_in_progress_conversation
         from utils.conversations.v3.finish import finish_live_window
 
+        # The route's first step for every account: keep when the End request arrived and the tap instant
+        # the app sent with it (measurement only).
+        await asyncio.to_thread(self._note_end_request, uid)
         tap = len(self.finish_taps) + 1
         current = await asyncio.to_thread(retrieve_in_progress_conversation, uid)
         if current:
@@ -460,6 +465,16 @@ class ScenarioOps(ProductV3Ops):
             'tap': tap,
         }
 
+    @staticmethod
+    def _note_end_request(uid: str, arrived: datetime | None = None) -> None:
+        """What the End route does first for every account: read the tap header the app sent (here the tap
+        is the arrival instant) and keep it beside the arrival. Without ``arrived`` the request arrives now
+        on the lab's clock (``time.time`` is the virtual one; this module's ``datetime`` is not)."""
+        from utils.conversations.v3 import end_requests
+
+        arrived = arrived or datetime.fromtimestamp(time.time(), timezone.utc)
+        end_requests.note(uid, arrived, end_requests.tap(uid, f'{arrived.timestamp():.3f}', arrived))
+
     async def _on_end(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
         """The owner's End as ``POST /v1/conversations`` handles it for a stored cut, in the route's order:
         store the End with its live words, keep the listening recording's attributes with it, wake the
@@ -473,6 +488,7 @@ class ScenarioOps(ProductV3Ops):
         tail = end.live_tail(self.scenario)
 
         def run() -> tuple[Any, Any]:
+            self._note_end_request(uid, at)  # every account, before anything an experiment does
             cut_id = (
                 manual_cuts.record_end(uid, ended_at=at, now=at)
                 if tail is None

@@ -1847,6 +1847,8 @@ def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any])
     if existing.get('user_overview'):
         cleaned['overview'] = existing['user_overview']
     data['structured'] = cleaned
+    # Every account: when a derived row first got a valid title, set once by the write that brings it.
+    data.update(v3_metrics.first_title_stamp(existing, data, datetime.now(timezone.utc)))
     if data.get(NOTES_OUTPUT_HASH):
         document_path = '/'.join(('users', uid, 'conversations', str(data['id'])))
         parsed = parse_payload_strict(Structured, cleaned, document_path=document_path)

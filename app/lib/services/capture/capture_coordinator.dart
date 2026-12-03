@@ -672,8 +672,11 @@ class StaleSystemSurfaceTarget {
 /// `finishCapture`: stop and process the phone conversation before a pendant
 /// it took over from resumes.
 class FinishRequested extends CaptureEvent {
-  const FinishRequested({this.target, this.liveConversationId});
+  const FinishRequested({this.target, this.liveConversationId, this.tappedAt});
   final String? liveConversationId;
+
+  /// When the person asked to finish, for the End request's measurement header. No transition reads it.
+  final DateTime? tappedAt;
 
   /// Set by a Live Activity tap; see [SystemSurfaceTarget].
   final SystemSurfaceTarget? target;
@@ -1102,8 +1105,9 @@ class DeviceStopTelemetryStage extends CaptureStage {
 
 /// `forceProcessingCurrentConversation` plus the in-flight join.
 class ProcessConversationStage extends CaptureStage {
-  const ProcessConversationStage({this.liveConversationId});
+  const ProcessConversationStage({this.liveConversationId, this.tappedAt});
   final String? liveConversationId;
+  final DateTime? tappedAt;
 }
 
 class SocketClosedStage extends CaptureStage {
@@ -1961,7 +1965,7 @@ CaptureTransition _transitionCapture(CaptureCoordinatorState state, CaptureEvent
           : _reducePhoneStop(state, event),
       PhoneDiscardRequested() => _reducePhoneDiscard(state),
       FinishRequested() =>
-        _rejectStaleTarget(state, event.target, env) ?? _reduceFinish(state, event.liveConversationId),
+        _rejectStaleTarget(state, event.target, env) ?? _reduceFinish(state, event.liveConversationId, event.tappedAt),
       PauseCaptureRequested() => _rejectStaleTarget(state, event.target, env) ?? _reducePause(state, env),
       ResumeCaptureRequested() => _rejectStaleTarget(state, event.target, env) ?? _reduceResume(state, env),
       OfflineMuteToggled() => _reduceOfflineMuteToggle(state, env),
@@ -2339,8 +2343,8 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
   );
 }
 
-CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConversationId) {
-  final process = RunStage(ProcessConversationStage(liveConversationId: liveConversationId));
+CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConversationId, DateTime? tappedAt) {
+  final process = RunStage(ProcessConversationStage(liveConversationId: liveConversationId, tappedAt: tappedAt));
   if (!state.phoneOwns) {
     final debt = state.pendantSuspension;
     if (!state.awaitingPhoneResume || debt?.reason != SuspendReason.phone) {

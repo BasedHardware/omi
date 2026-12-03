@@ -9,6 +9,13 @@ class AppLocalizationsPt extends AppLocalizations {
   AppLocalizationsPt([String locale = 'pt']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Compartilhar relatórios de confiabilidade da gravação';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'A cada 12 horas, aproximadamente, envie ao suporte da Omi os horários exatos de gravação dos trechos, o status de envio e confirmação e o estado do dispositivo. Os relatórios são vinculados à sua conta, ficam armazenados por 30 dias e não incluem áudio nem texto das conversas. Abrir esta tela também envia um relatório, no máximo uma vez por minuto.';
+
+  @override
   String get sessionExpiredSignInAgain => 'A sessão expirou — inicie sessão novamente.';
 
   @override
@@ -9188,8 +9195,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sincronização pausada brevemente — será retomada automaticamente';
 
   @override
-  String get syncCardBackendBusy =>
-      'Os servidores da Omi estão sobrecarregados — as suas gravações serão sincronizadas assim que houver capacidade disponível';
+  String get syncCardBackendBusy => 'Envios em pausa por agora';
+
+  @override
+  String get syncCardPausedOnPhone => 'O seu áudio está guardado neste telemóvel.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Não foi possível determinar a versão atual do firmware';
@@ -16645,4 +16654,18 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Coloque o Omi no carregador para atualizar. A leitura da bateria pode estar desatualizada.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Ainda conectando · mantenha-o perto do seu telefone';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Toque para tentar novamente';
+
+  @override
+  String get pairingStopConnecting => 'Parar conexão';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Não estão por perto ($count)';
+  }
 }

@@ -9,6 +9,13 @@ class AppLocalizationsUr extends AppLocalizations {
   AppLocalizationsUr([String locale = 'ur']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'ریکارڈنگ کی قابلِ اعتماد کارکردگی کی رپورٹیں شیئر کریں';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'تقریباً ہر 12 گھنٹے بعد ہر حصے کی ریکارڈنگ کا درست وقت، اپ لوڈ اور تصدیق کی صورتِ حال اور آلے کی حالت Omi سپورٹ کے ساتھ شیئر کریں۔ رپورٹیں آپ کے اکاؤنٹ سے منسلک ہوتی ہیں اور 30 دن تک رکھی جاتی ہیں۔ ان میں آڈیو یا گفتگو کا متن شامل نہیں ہوتا۔ یہ اسکرین کھولنے پر بھی رپورٹ بھیجی جاتی ہے، زیادہ سے زیادہ ایک بار فی منٹ۔';
+
+  @override
   String get sessionExpiredSignInAgain => 'سیشن کی میعاد ختم ہو گئی — دوبارہ سائن ان کریں۔';
 
   @override
@@ -9194,7 +9201,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get syncCardThrottlePaused => 'سنک تھوڑی دیر کے لیے روک دیا گیا ہے — یہ خود بخود دوبارہ شروع ہوگا';
 
   @override
-  String get syncCardBackendBusy => 'Omi کے سرورز مصروف ہیں — گنجائش بحال ہوتے ہی آپ کی ریکارڈنگز سنک ہو جائیں گی';
+  String get syncCardBackendBusy => 'اپلوڈز فی الحال رکے ہوئے ہیں';
+
+  @override
+  String get syncCardPausedOnPhone => 'آپ کی آڈیو اس فون پر محفوظ ہے۔';
 
   @override
   String get unableToDetermineFirmwareVersion => 'موجودہ فرم ویئر ورژن کا تعین نہیں کیا جا سکا';
@@ -16621,4 +16631,18 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'اپڈیٹ کے لیے Omi کو اس کے چارجر پر رکھیں۔ اس کی بیٹری کی ریڈنگ پرانی ہو سکتی ہے۔';
+
+  @override
+  String get pairingDeviceStillConnecting => 'جوڑنے کی کوشش جاری ہے · اسے اپنے فون کے پاس رکھیں';
+
+  @override
+  String get pairingDeviceTapToRetry => 'دوبارہ کوشش کرنے کے لیے ٹیپ کریں';
+
+  @override
+  String get pairingStopConnecting => 'جوڑنا بند کریں';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'قریب میں نہیں ($count)';
+  }
 }

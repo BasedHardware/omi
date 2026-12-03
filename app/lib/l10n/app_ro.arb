@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Distribuie rapoarte despre fiabilitatea înregistrării",
+    "chunkTimelineSharingDescription": "Aproximativ la fiecare 12 ore, trimite echipei de asistență Omi orele exacte de înregistrare a segmentelor, starea încărcării și confirmării și starea dispozitivului. Rapoartele sunt asociate contului tău, se păstrează 30 de zile și nu includ sunet sau text din conversații. Un raport este trimis și când deschizi acest ecran, cel mult o dată pe minut.",
     "@@locale": "ro",
     "sessionExpiredSignInAgain": "Sesiunea a expirat — autentifică-te din nou.",
     "appTitle": "Omi",
@@ -2946,7 +2948,8 @@
     "syncProcessingBackgroundHint": "Acest lucru continuă în fundal — poți părăsi acest ecran.",
     "syncCardRateLimited": "Limita de utilizare echitabilă a fost atinsă — sincronizarea va fi reluată automat",
     "syncCardThrottlePaused": "Sincronizarea este întreruptă pentru scurt timp — va fi reluată automat",
-    "syncCardBackendBusy": "Serverele Omi sunt aglomerate — înregistrările tale se vor sincroniza imediat ce se eliberează capacitate",
+    "syncCardBackendBusy": "Încărcările sunt în pauză deocamdată",
+    "syncCardPausedOnPhone": "Audio-ul tău este salvat pe acest telefon.",
     "unableToDetermineFirmwareVersion": "Nu se poate determina versiunea curentă a firmware-ului",
     "applyCodeToCurrentPlan": "Aplică planului actual",
     "subscriptionCodeResult": "{result, select, applied{Cod aplicat planului actual.} refused{Acest cod nu poate fi aplicat. Verifică codul și planul necesar.} conflict{Codul a fost deja folosit sau planul tău are deja o reducere.} rateLimited{Prea multe încercări. Așteaptă și încearcă mai târziu.} other{Codul nu a putut fi aplicat. Încearcă din nou.}}",
@@ -4991,5 +4994,9 @@
     "onDeviceModelSwitchTitle": "Schimbi modelul vocal?",
     "onDeviceModelSwitchMessage": "Modelul actual va fi șters de pe acest telefon, iar {model} ({size}) va fi descărcat.",
     "onDeviceModelSwitch": "Schimbă",
-    "firmwareBatteryNeedsCharger": "Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit."
+    "firmwareBatteryNeedsCharger": "Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit.",
+    "pairingDeviceStillConnecting": "Încă se conectează · ține-l lângă telefonul tău",
+    "pairingDeviceTapToRetry": "Apasă pentru a încerca din nou",
+    "pairingStopConnecting": "Oprește conectarea",
+    "pairingNotNearbyCount": "Nu sunt în apropiere ({count})"
 }

@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "रिकॉर्डिंग की विश्वसनीयता की रिपोर्ट साझा करें",
+    "chunkTimelineSharingDescription": "लगभग हर 12 घंटे में Omi सहायता टीम के साथ हर हिस्से की रिकॉर्डिंग का सटीक समय, अपलोड और पुष्टि की स्थिति तथा डिवाइस की स्थिति साझा करें। रिपोर्टें आपके खाते से जुड़ी होती हैं और 30 दिनों तक रखी जाती हैं। इनमें ऑडियो या बातचीत का टेक्स्ट शामिल नहीं होता। यह स्क्रीन खोलने पर भी रिपोर्ट भेजी जाती है, अधिकतम एक बार प्रति मिनट।",
     "@@locale": "hi",
     "sessionExpiredSignInAgain": "सत्र की समय-सीमा समाप्त हो गई — फिर से साइन इन करें।",
     "appTitle": "ओमी",
@@ -2946,7 +2948,8 @@
     "syncProcessingBackgroundHint": "यह बैकग्राउंड में जारी रहता है — आप इस स्क्रीन से बाहर जा सकते हैं।",
     "syncCardRateLimited": "उचित उपयोग की सीमा पूरी हो गई — सिंक अपने आप फिर से शुरू हो जाएगा",
     "syncCardThrottlePaused": "सिंक थोड़ी देर के लिए रुका है — यह अपने आप फिर शुरू होगा",
-    "syncCardBackendBusy": "Omi के सर्वर व्यस्त हैं — क्षमता उपलब्ध होते ही आपकी रिकॉर्डिंग सिंक हो जाएंगी",
+    "syncCardBackendBusy": "अपलोड अभी रुके हैं",
+    "syncCardPausedOnPhone": "आपका ऑडियो इस फ़ोन पर सेव है।",
     "unableToDetermineFirmwareVersion": "वर्तमान फ़र्मवेयर संस्करण निर्धारित नहीं किया जा सका",
     "applyCodeToCurrentPlan": "मौजूदा प्लान पर लागू करें",
     "subscriptionCodeResult": "{result, select, applied{कोड आपके मौजूदा प्लान पर लागू हो गया।} refused{यह कोड लागू नहीं हो सकता। कोड और आवश्यक प्लान जाँचें।} conflict{कोड पहले इस्तेमाल हो चुका है या आपके प्लान पर पहले से छूट है।} rateLimited{बहुत अधिक प्रयास। प्रतीक्षा करें और बाद में फिर कोशिश करें।} other{कोड लागू नहीं हुआ। फिर कोशिश करें।}}",
@@ -4991,5 +4994,9 @@
     "onDeviceModelSwitchTitle": "स्पीच मॉडल बदलें?",
     "onDeviceModelSwitchMessage": "मौजूदा मॉडल इस फ़ोन से हटा दिया जाएगा और {model} ({size}) डाउनलोड होगा।",
     "onDeviceModelSwitch": "बदलें",
-    "firmwareBatteryNeedsCharger": "अपडेट के लिए Omi को उसके चार्जर पर रखें। इसकी बैटरी की रीडिंग पुरानी हो सकती है।"
+    "firmwareBatteryNeedsCharger": "अपडेट के लिए Omi को उसके चार्जर पर रखें। इसकी बैटरी की रीडिंग पुरानी हो सकती है।",
+    "pairingDeviceStillConnecting": "अभी भी कनेक्ट हो रहा है · इसे अपने फ़ोन के पास रखें",
+    "pairingDeviceTapToRetry": "फिर से प्रयास करने के लिए टैप करें",
+    "pairingStopConnecting": "कनेक्ट करना रोकें",
+    "pairingNotNearbyCount": "पास में नहीं ({count})"
 }

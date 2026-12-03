@@ -8964,6 +8964,216 @@
         "title": "CheckVerificationResponse",
         "type": "object"
       },
+      "Chunk": {
+        "additionalProperties": false,
+        "properties": {
+          "end_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "estimated": {
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "key": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Key",
+            "type": "string"
+          },
+          "phone_accepted_ms": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 4102444800000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Accepted Ms"
+          },
+          "phone_confirmed_ms": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 4102444800000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Confirmed Ms"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "pattern": "^(bp_(wh_)?[0-9a-f]{64}|(bp_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt"
+          },
+          "sealed_ms": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 4102444800000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sealed Ms"
+          },
+          "start_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "empty_local",
+              "miss",
+              "uploaded",
+              "synced",
+              "corrupted",
+              "outsideRecoveryWindow",
+              "unsupportedAudio",
+              "uploadRejected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "start_ms",
+          "end_ms",
+          "estimated",
+          "state"
+        ],
+        "title": "Chunk",
+        "type": "object"
+      },
+      "ChunkReport": {
+        "additionalProperties": false,
+        "properties": {
+          "build": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/Chunk"
+            },
+            "maxItems": 200,
+            "title": "Chunks",
+            "type": "array"
+          },
+          "firmware": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firmware"
+          },
+          "health": {
+            "$ref": "#/components/schemas/Health"
+          },
+          "observed_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "Observed Ms",
+            "type": "integer"
+          },
+          "omitted": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Omitted",
+            "type": "integer"
+          },
+          "page": {
+            "exclusiveMaximum": 64.0,
+            "minimum": 0.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "pages": {
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Pages",
+            "type": "integer"
+          },
+          "platform": {
+            "enum": [
+              "ios",
+              "android"
+            ],
+            "title": "Platform",
+            "type": "string"
+          },
+          "report_id": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Report Id",
+            "type": "string"
+          },
+          "since_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "Since Ms",
+            "type": "integer"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "window": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Window",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "window",
+          "observed_ms",
+          "since_ms",
+          "platform",
+          "report_id",
+          "page",
+          "pages",
+          "omitted",
+          "health",
+          "chunks"
+        ],
+        "title": "ChunkReport",
+        "type": "object"
+      },
       "ChunkSpan": {
         "description": "One contiguous stretch of stored PCM, in wall-epoch seconds.",
         "properties": {
@@ -20793,6 +21003,117 @@
           "has_profile"
         ],
         "title": "HasSpeechProfileResponse",
+        "type": "object"
+      },
+      "Health": {
+        "additionalProperties": false,
+        "properties": {
+          "battery_max": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Battery Max"
+          },
+          "battery_min": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Battery Min"
+          },
+          "failed_connects": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Connects"
+          },
+          "packets_expected": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packets Expected"
+          },
+          "packets_received": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packets Received"
+          },
+          "pending_audio_ms": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9007199254740992.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Audio Ms"
+          },
+          "reconnects": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconnects"
+          },
+          "weakest_disconnect_rssi": {
+            "anyOf": [
+              {
+                "maximum": -1.0,
+                "minimum": -127.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weakest Disconnect Rssi"
+          }
+        },
+        "title": "Health",
         "type": "object"
       },
       "HeldAudioRecording": {
@@ -70545,6 +70866,91 @@
         "summary": "Set Visibility",
         "tags": [
           "messaging"
+        ]
+      }
+    },
+    "/v1/mobile/chunk-diagnostics": {
+      "post": {
+        "operationId": "upload_chunk_diagnostics_v1_mobile_chunk_diagnostics_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChunkReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Upload Chunk Diagnostics",
+        "tags": [
+          "device-diagnostics"
         ]
       }
     },
