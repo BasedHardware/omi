@@ -9,6 +9,13 @@ class AppLocalizationsTa extends AppLocalizations {
   AppLocalizationsTa([String locale = 'ta']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'பதிவு நம்பகத்தன்மை அறிக்கைகளைப் பகிரவும்';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'சுமார் 12 மணி நேரத்திற்கு ஒருமுறை ஒவ்வொரு பகுதியின் துல்லியமான பதிவு நேரம், பதிவேற்றம் மற்றும் உறுதிப்படுத்தல் நிலை, சாதனத்தின் நிலை ஆகியவற்றை Omi ஆதரவுக் குழுவுடன் பகிரவும். அறிக்கைகள் உங்கள் கணக்குடன் இணைக்கப்பட்டு 30 நாட்கள் சேமிக்கப்படும். அவற்றில் ஒலி அல்லது உரையாடல் உரை இடம்பெறாது. இந்தத் திரையைத் திறக்கும்போதும் அறிக்கை அனுப்பப்படும், நிமிடத்திற்கு அதிகபட்சம் ஒரு முறை.';
+
+  @override
   String get sessionExpiredSignInAgain => 'அமர்வு காலாவதியானது — மீண்டும் உள்நுழையவும்.';
 
   @override
@@ -16738,4 +16745,18 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'புதுப்பிப்பதற்கு Omi ஐ அதன் சார்ஜரில் வைக்கவும். பேட்டரி அளவீடு பழையதாக இருக்கலாம்.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'இன்னும் இணைக்கப்படுகிறது · அதை உங்கள் தொலைபேசிக்கு அருகில் வைக்கவும்';
+
+  @override
+  String get pairingDeviceTapToRetry => 'மீண்டும் முயல தட்டவும்';
+
+  @override
+  String get pairingStopConnecting => 'இணைப்பதை நிறுத்தவும்';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'அருகில் இல்லை ($count)';
+  }
 }

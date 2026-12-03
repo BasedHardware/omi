@@ -9,6 +9,13 @@ class AppLocalizationsCs extends AppLocalizations {
   AppLocalizationsCs([String locale = 'cs']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Sdílet zprávy o spolehlivosti nahrávání';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Přibližně každých 12 hodin odešlete podpoře Omi přesné časy nahrávání jednotlivých úseků, stav nahrání a potvrzení a stav zařízení. Zprávy jsou propojené s vaším účtem, uchovávají se 30 dní a neobsahují zvuk ani text rozhovorů. Zpráva se odešle také při otevření této obrazovky, nejvýše jednou za minutu.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Platnost relace vypršela — přihlaste se znovu.';
 
   @override
@@ -16607,4 +16614,18 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Pro aktualizaci položte Omi na nabíječku. Údaj o baterii může být zastaralý.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Stále se připojuje · držte zařízení u telefonu';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Klepnutím to zkusíte znovu';
+
+  @override
+  String get pairingStopConnecting => 'Zastavit připojování';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Mimo dosah ($count)';
+  }
 }

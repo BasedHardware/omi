@@ -9,6 +9,13 @@ class AppLocalizationsTr extends AppLocalizations {
   AppLocalizationsTr([String locale = 'tr']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Kayıt güvenilirliği raporlarını paylaşın';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Yaklaşık 12 saatte bir bölümlerin kesin kayıt zamanlarını, yükleme ve onay durumunu ve cihazın durumunu Omi destek ekibiyle paylaşın. Raporlar hesabınızla ilişkilendirilir, 30 gün saklanır ve ses ya da konuşma metni içermez. Bu ekranı açtığınızda da dakikada en fazla bir kez rapor gönderilir.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Oturumun süresi doldu — tekrar giriş yapın.';
 
   @override
@@ -16623,4 +16630,18 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Güncellemek için Omi\'yi şarj cihazına takın. Pil göstergesi güncel olmayabilir.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Hâlâ bağlanıyor · telefonunuzun yanına koyun';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tekrar denemek için dokunun';
+
+  @override
+  String get pairingStopConnecting => 'Bağlanmayı durdurun';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Yakında değil ($count)';
+  }
 }

@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Compartir informes de fiabilidad de la grabación",
+    "chunkTimelineSharingDescription": "Cada 12 horas aproximadamente, envía al soporte de Omi las horas exactas de grabación de cada fragmento, el estado de carga y confirmación, y el estado del dispositivo. Los informes se vinculan a tu cuenta, se conservan durante 30 días y no incluyen audio ni texto de las conversaciones. También se envía un informe al abrir esta pantalla, como máximo una vez por minuto.",
     "@@locale": "es",
     "sessionExpiredSignInAgain": "La sesión ha caducado — vuelve a iniciar sesión.",
     "appTitle": "Omi",
@@ -4992,5 +4994,9 @@
     "onDeviceModelSwitchTitle": "¿Cambiar el modelo de voz?",
     "onDeviceModelSwitchMessage": "El modelo actual se eliminará de este teléfono y se descargará {model} ({size}).",
     "onDeviceModelSwitch": "Cambiar",
-    "firmwareBatteryNeedsCharger": "Coloca Omi en su cargador para actualizarlo. Es posible que la lectura de su batería esté desactualizada."
+    "firmwareBatteryNeedsCharger": "Coloca Omi en su cargador para actualizarlo. Es posible que la lectura de su batería esté desactualizada.",
+    "pairingDeviceStillConnecting": "Aún conectándose · mantenlo cerca de tu teléfono",
+    "pairingDeviceTapToRetry": "Toca para intentarlo de nuevo",
+    "pairingStopConnecting": "Detener conexión",
+    "pairingNotNearbyCount": "No están cerca ({count})"
 }

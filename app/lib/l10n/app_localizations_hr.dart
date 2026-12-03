@@ -9,6 +9,13 @@ class AppLocalizationsHr extends AppLocalizations {
   AppLocalizationsHr([String locale = 'hr']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Dijelite izvješća o pouzdanosti snimanja';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Otprilike svakih 12 sati pošaljite podršci za Omi točna vremena snimanja dijelova, status prijenosa i potvrde te stanje uređaja. Izvješća su povezana s vašim računom, čuvaju se 30 dana i ne sadrže zvuk ni tekst razgovora. Izvješće se šalje i pri otvaranju ovog zaslona, najviše jednom u minuti.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesija je istekla — prijavite se ponovno.';
 
   @override
@@ -16648,4 +16655,18 @@ class AppLocalizationsHr extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Za ažuriranje postavite Omi na punjač. Očitanje baterije može biti zastarjelo.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Još se spaja · drži ga uz telefon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Dodirni za ponovni pokušaj';
+
+  @override
+  String get pairingStopConnecting => 'Zaustavi spajanje';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nisu u blizini ($count)';
+  }
 }

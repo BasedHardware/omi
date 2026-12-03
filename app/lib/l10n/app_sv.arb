@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Dela rapporter om inspelningarnas tillförlitlighet",
+    "chunkTimelineSharingDescription": "Dela ungefär var tolfte timme de exakta inspelningstiderna för varje segment, status för uppladdning och bekräftelse samt enhetens hälsa med Omi-supporten. Rapporterna kopplas till ditt konto, sparas i 30 dagar och innehåller varken ljud eller samtalstext. En rapport skickas även när du öppnar den här skärmen, högst en gång per minut.",
     "@@locale": "sv",
     "sessionExpiredSignInAgain": "Sessionen har gått ut — logga in igen.",
     "appTitle": "Omi",
@@ -4992,5 +4994,9 @@
     "onDeviceModelSwitchTitle": "Byta talmodell?",
     "onDeviceModelSwitchMessage": "Den nuvarande modellen tas bort från den här telefonen och {model} ({size}) laddas ner.",
     "onDeviceModelSwitch": "Byt",
-    "firmwareBatteryNeedsCharger": "Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell."
+    "firmwareBatteryNeedsCharger": "Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell.",
+    "pairingDeviceStillConnecting": "Ansluter fortfarande · håll den nära din telefon",
+    "pairingDeviceTapToRetry": "Tryck för att försöka igen",
+    "pairingStopConnecting": "Avbryt anslutningen",
+    "pairingNotNearbyCount": "Inte i närheten ({count})"
 }

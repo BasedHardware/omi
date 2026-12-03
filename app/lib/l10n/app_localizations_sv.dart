@@ -9,6 +9,13 @@ class AppLocalizationsSv extends AppLocalizations {
   AppLocalizationsSv([String locale = 'sv']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Dela rapporter om inspelningarnas tillförlitlighet';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Dela ungefär var tolfte timme de exakta inspelningstiderna för varje segment, status för uppladdning och bekräftelse samt enhetens hälsa med Omi-supporten. Rapporterna kopplas till ditt konto, sparas i 30 dagar och innehåller varken ljud eller samtalstext. En rapport skickas även när du öppnar den här skärmen, högst en gång per minut.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sessionen har gått ut — logga in igen.';
 
   @override
@@ -16618,4 +16625,18 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Ansluter fortfarande · håll den nära din telefon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tryck för att försöka igen';
+
+  @override
+  String get pairingStopConnecting => 'Avbryt anslutningen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Inte i närheten ($count)';
+  }
 }

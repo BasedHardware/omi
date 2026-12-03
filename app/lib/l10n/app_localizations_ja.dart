@@ -9,6 +9,13 @@ class AppLocalizationsJa extends AppLocalizations {
   AppLocalizationsJa([String locale = 'ja']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => '録音の信頼性レポートを共有';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      '約12時間ごとに、各区間の正確な録音時刻、アップロードと確認の状況、デバイスの状態をOmiサポートに送信します。レポートはアカウントに紐づけて30日間保存されます。音声や会話のテキストは含まれません。この画面を開いたときにもレポートが送信されます（1分につき最大1回）。';
+
+  @override
   String get sessionExpiredSignInAgain => 'セッションの有効期限が切れました。もう一度サインインしてください。';
 
   @override
@@ -16353,4 +16360,18 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。';
+
+  @override
+  String get pairingDeviceStillConnecting => '接続中です · スマホの近くに置いてください';
+
+  @override
+  String get pairingDeviceTapToRetry => 'タップして再試行';
+
+  @override
+  String get pairingStopConnecting => '接続を停止';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '近くにない（$count）';
+  }
 }

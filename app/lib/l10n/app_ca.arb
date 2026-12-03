@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Comparteix informes de fiabilitat de la gravació",
+    "chunkTimelineSharingDescription": "Aproximadament cada 12 hores, envia al suport d’Omi les hores exactes de gravació dels fragments, l’estat de la pujada i la confirmació, i l’estat del dispositiu. Els informes es vinculen al teu compte, es conserven durant 30 dies i no inclouen àudio ni text de les converses. En obrir aquesta pantalla també s’envia un informe, com a màxim un cop per minut.",
     "@@locale": "ca",
     "sessionExpiredSignInAgain": "La sessió ha caducat — torna a iniciar la sessió.",
     "appTitle": "Omi",
@@ -4992,5 +4994,9 @@
     "onDeviceModelSwitchTitle": "Vols canviar el model de reconeixement de veu?",
     "onDeviceModelSwitchMessage": "S'eliminarà el model actual d'aquest telèfon i es baixarà {model} ({size}).",
     "onDeviceModelSwitch": "Canvia",
-    "firmwareBatteryNeedsCharger": "Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada."
+    "firmwareBatteryNeedsCharger": "Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada.",
+    "pairingDeviceStillConnecting": "Encara s'està connectant · manteniu-lo al costat del telèfon",
+    "pairingDeviceTapToRetry": "Toqueu per tornar-ho a provar",
+    "pairingStopConnecting": "Aturar la connexió",
+    "pairingNotNearbyCount": "Fora d'abast ({count})"
 }

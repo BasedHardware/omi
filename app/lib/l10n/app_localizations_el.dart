@@ -9,6 +9,13 @@ class AppLocalizationsEl extends AppLocalizations {
   AppLocalizationsEl([String locale = 'el']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Κοινοποίηση αναφορών αξιοπιστίας εγγραφής';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Περίπου κάθε 12 ώρες αποστέλλονται στην υποστήριξη του Omi οι ακριβείς χρόνοι εγγραφής των τμημάτων, η κατάσταση μεταφόρτωσης και επιβεβαίωσης και η κατάσταση της συσκευής. Οι αναφορές συνδέονται με τον λογαριασμό σας, διατηρούνται για 30 ημέρες και δεν περιέχουν ήχο ή κείμενο συνομιλιών. Αναφορά αποστέλλεται και όταν ανοίγετε αυτήν την οθόνη, το πολύ μία φορά το λεπτό.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Η συνεδρία έληξε — συνδεθείτε ξανά.';
 
   @override
@@ -16729,4 +16736,18 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Τοποθετήστε το Omi στον φορτιστή του για να ενημερωθεί. Η ένδειξη μπαταρίας μπορεί να μην είναι ενημερωμένη.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Η σύνδεση συνεχίζεται · κρατήστε το δίπλα στο τηλέφωνό σας';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Πατήστε για να δοκιμάσετε ξανά';
+
+  @override
+  String get pairingStopConnecting => 'Διακοπή σύνδεσης';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Εκτός εμβέλειας ($count)';
+  }
 }

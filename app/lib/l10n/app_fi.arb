@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Jaa tallennuksen luotettavuusraportit",
+    "chunkTimelineSharingDescription": "Jaa noin 12 tunnin välein Omin tuen kanssa osien tarkat tallennusajat, lähetyksen ja vahvistuksen tila sekä laitteen kunto. Raportit yhdistetään tiliisi ja säilytetään 30 päivää. Ne eivät sisällä ääntä tai keskustelutekstiä. Raportti lähetetään myös, kun avaat tämän näkymän, enintään kerran minuutissa.",
     "@@locale": "fi",
     "sessionExpiredSignInAgain": "Istunto on vanhentunut — kirjaudu uudelleen.",
     "appTitle": "Omi",
@@ -4992,5 +4994,9 @@
     "onDeviceModelSwitchTitle": "Vaihdetaanko puhemalli?",
     "onDeviceModelSwitchMessage": "Nykyinen malli poistetaan tästä puhelimesta, ja {model} ({size}) ladataan tilalle.",
     "onDeviceModelSwitch": "Vaihda",
-    "firmwareBatteryNeedsCharger": "Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut."
+    "firmwareBatteryNeedsCharger": "Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut.",
+    "pairingDeviceStillConnecting": "Yhdistetään yhä · pidä laite puhelimen vieressä",
+    "pairingDeviceTapToRetry": "Yritä uudelleen napauttamalla",
+    "pairingStopConnecting": "Lopeta yhdistäminen",
+    "pairingNotNearbyCount": "Ei lähellä ({count})"
 }

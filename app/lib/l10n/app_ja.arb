@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "録音の信頼性レポートを共有",
+    "chunkTimelineSharingDescription": "約12時間ごとに、各区間の正確な録音時刻、アップロードと確認の状況、デバイスの状態をOmiサポートに送信します。レポートはアカウントに紐づけて30日間保存されます。音声や会話のテキストは含まれません。この画面を開いたときにもレポートが送信されます（1分につき最大1回）。",
     "@@locale": "ja",
     "sessionExpiredSignInAgain": "セッションの有効期限が切れました。もう一度サインインしてください。",
     "appTitle": "Omi",
@@ -4992,5 +4994,9 @@
     "onDeviceModelSwitchTitle": "音声モデルを切り替えますか？",
     "onDeviceModelSwitchMessage": "現在のモデルはこのスマートフォンから削除され、{model}（{size}）がダウンロードされます。",
     "onDeviceModelSwitch": "切り替える",
-    "firmwareBatteryNeedsCharger": "更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。"
+    "firmwareBatteryNeedsCharger": "更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。",
+    "pairingDeviceStillConnecting": "接続中です · スマホの近くに置いてください",
+    "pairingDeviceTapToRetry": "タップして再試行",
+    "pairingStopConnecting": "接続を停止",
+    "pairingNotNearbyCount": "近くにない（{count}）"
 }

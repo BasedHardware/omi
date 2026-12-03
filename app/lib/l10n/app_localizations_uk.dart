@@ -9,6 +9,13 @@ class AppLocalizationsUk extends AppLocalizations {
   AppLocalizationsUk([String locale = 'uk']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Надсилати звіти про надійність запису';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Приблизно кожні 12 годин надсилайте службі підтримки Omi точний час запису фрагментів, стан завантаження й підтвердження та стан пристрою. Звіти прив’язані до вашого облікового запису й зберігаються 30 днів. Вони не містять аудіо чи тексту розмов. Звіт також надсилається, коли ви відкриваєте цей екран, щонайбільше раз на хвилину.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Сеанс завершено — увійдіть знову.';
 
   @override
@@ -16645,4 +16652,18 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Покладіть Omi на зарядний пристрій, щоб оновити. Показання батареї можуть бути застарілими.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Триває підключення · тримайте пристрій поруч із телефоном';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Торкніться, щоб спробувати ще раз';
+
+  @override
+  String get pairingStopConnecting => 'Скасувати підключення';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Немає поруч ($count)';
+  }
 }
