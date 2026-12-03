@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Yhdistetään yhä · pidä laite puhelimen vieressä",
     "pairingDeviceTapToRetry": "Yritä uudelleen napauttamalla",
     "pairingStopConnecting": "Lopeta yhdistäminen",
-    "pairingNotNearbyCount": "Ei lähellä ({count})"
+    "pairingNotNearbyCount": "Ei lähellä ({count})",
+    "recapRecordedTitle": "Nauhoitettu",
+    "recapRecordedExplainer": "Tämän yhteenvedon keskusteluissa nauhoitettu puhe.",
+    "recapScreenTimeTitle": "Ruutuaika",
+    "recapScreenTimeExplainer": "Omi for Mac -sovelluksesta. Yli 5 minuutin taukoja ei lasketa.",
+    "recapNoMemories": "Ei uusia muistoja tässä yhteenvedossa.",
+    "recapNoTasks": "Ei uusia tehtäviä tässä yhteenvedossa."
 }

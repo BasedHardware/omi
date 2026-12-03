@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Vẫn đang kết nối · hãy giữ thiết bị cạnh điện thoại của bạn",
     "pairingDeviceTapToRetry": "Nhấn để thử lại",
     "pairingStopConnecting": "Dừng kết nối",
-    "pairingNotNearbyCount": "Không ở gần ({count})"
+    "pairingNotNearbyCount": "Không ở gần ({count})",
+    "recapRecordedTitle": "Đã ghi âm",
+    "recapRecordedExplainer": "Giọng nói được ghi âm trong các cuộc trò chuyện của bản tóm tắt này.",
+    "recapScreenTimeTitle": "Thời gian sử dụng màn hình",
+    "recapScreenTimeExplainer": "Từ Omi cho Mac. Các khoảng nghỉ trên 5 phút không được tính.",
+    "recapNoMemories": "Không có kỷ niệm mới trong bản tóm tắt này.",
+    "recapNoTasks": "Không có nhiệm vụ mới trong bản tóm tắt này."
 }

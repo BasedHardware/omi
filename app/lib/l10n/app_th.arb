@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "ยังเชื่อมต่ออยู่ · วางไว้ข้างโทรศัพท์ของคุณ",
     "pairingDeviceTapToRetry": "แตะเพื่อลองอีกครั้ง",
     "pairingStopConnecting": "หยุดการเชื่อมต่อ",
-    "pairingNotNearbyCount": "ไม่อยู่ใกล้ ({count})"
+    "pairingNotNearbyCount": "ไม่อยู่ใกล้ ({count})",
+    "recapRecordedTitle": "บันทึกแล้ว",
+    "recapRecordedExplainer": "เสียงพูดที่บันทึกไว้ในการสนทนาของสรุปนี้",
+    "recapScreenTimeTitle": "เวลาหน้าจอ",
+    "recapScreenTimeExplainer": "จาก Omi สำหรับ Mac ช่วงพักที่ยาวเกิน 5 นาทีจะไม่นับ",
+    "recapNoMemories": "ไม่มีความทรงจำใหม่ในสรุปนี้",
+    "recapNoTasks": "ไม่มีงานใหม่ในสรุปนี้"
 }

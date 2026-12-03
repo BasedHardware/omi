@@ -772,6 +772,7 @@ class GeneratedDailySummaryDayStats {
   final int? summarizedConversations;
   final int? totalConversations;
   final int? totalDurationMinutes;
+  final List<GeneratedDailySummaryHourMinutes>? watchingByHour;
   final String? watchingCoverage;
   final int? watchingMinutes;
   final String? watchingMinutesBasis;
@@ -787,6 +788,7 @@ class GeneratedDailySummaryDayStats {
     this.summarizedConversations,
     this.totalConversations,
     this.totalDurationMinutes,
+    this.watchingByHour,
     this.watchingCoverage,
     this.watchingMinutes,
     this.watchingMinutesBasis,
@@ -804,6 +806,7 @@ class GeneratedDailySummaryDayStats {
       summarizedConversations: _readFieldValue<int>(_readField(json, const ["summarized_conversations"]), "summarized_conversations", _readInt, requiredField: false, nullable: true),
       totalConversations: _readFieldValue<int>(_readField(json, const ["total_conversations"]), "total_conversations", _readInt, requiredField: false, nullable: true),
       totalDurationMinutes: _readFieldValue<int>(_readField(json, const ["total_duration_minutes"]), "total_duration_minutes", _readInt, requiredField: false, nullable: true),
+      watchingByHour: _readFieldValue<List<GeneratedDailySummaryHourMinutes>>(_readField(json, const ["watching_by_hour"]), "watching_by_hour", (value) => _readObjectList(value, GeneratedDailySummaryHourMinutes.fromJson), requiredField: false, nullable: true),
       watchingCoverage: _readFieldValue<String>(_readField(json, const ["watching_coverage"]), "watching_coverage", _readString, requiredField: false, nullable: true),
       watchingMinutes: _readFieldValue<int>(_readField(json, const ["watching_minutes"]), "watching_minutes", _readInt, requiredField: false, nullable: true),
       watchingMinutesBasis: _readFieldValue<String>(_readField(json, const ["watching_minutes_basis"]), "watching_minutes_basis", _readString, requiredField: false, nullable: true),
@@ -822,6 +825,7 @@ class GeneratedDailySummaryDayStats {
       'summarized_conversations': summarizedConversations,
       'total_conversations': totalConversations,
       'total_duration_minutes': totalDurationMinutes,
+      'watching_by_hour': watchingByHour?.map((value) => value.toJson()).toList(),
       'watching_coverage': watchingCoverage,
       'watching_minutes': watchingMinutes,
       'watching_minutes_basis': watchingMinutesBasis,
@@ -866,8 +870,69 @@ class GeneratedDailySummaryLocationPin {
   }
 }
 
+class GeneratedDailySummaryHourMinutes {
+  final DateTime? hour;
+  final int? minutes;
+
+  const GeneratedDailySummaryHourMinutes({
+    this.hour,
+    this.minutes,
+  });
+
+  factory GeneratedDailySummaryHourMinutes.fromJson(Map<String, dynamic> json) {
+    return GeneratedDailySummaryHourMinutes(
+      hour: _readFieldValue<DateTime>(_readField(json, const ["hour"]), "hour", _readDateTime, requiredField: false, nullable: true),
+      minutes: _readFieldValue<int>(_readField(json, const ["minutes"]), "minutes", _readInt, requiredField: false, nullable: true),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'hour': hour?.toUtc().toIso8601String(),
+      'minutes': minutes,
+    };
+  }
+}
+
+class GeneratedDailySummaryConversationRef {
+  final int? durationSeconds;
+  final String? emoji;
+  final String? id;
+  final DateTime? startedAt;
+  final String? title;
+
+  const GeneratedDailySummaryConversationRef({
+    this.durationSeconds,
+    this.emoji,
+    this.id,
+    this.startedAt,
+    this.title,
+  });
+
+  factory GeneratedDailySummaryConversationRef.fromJson(Map<String, dynamic> json) {
+    return GeneratedDailySummaryConversationRef(
+      durationSeconds: _readFieldValue<int>(_readField(json, const ["duration_seconds"]), "duration_seconds", _readInt, requiredField: false, nullable: true),
+      emoji: _readFieldValue<String>(_readField(json, const ["emoji"]), "emoji", _readString, requiredField: false, nullable: true),
+      id: _readFieldValue<String>(_readField(json, const ["id"]), "id", _readString, requiredField: false, nullable: true),
+      startedAt: _readFieldValue<DateTime>(_readField(json, const ["started_at"]), "started_at", _readDateTime, requiredField: false, nullable: true),
+      title: _readFieldValue<String>(_readField(json, const ["title"]), "title", _readString, requiredField: false, nullable: true),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'duration_seconds': durationSeconds,
+      'emoji': emoji,
+      'id': id,
+      'started_at': startedAt?.toUtc().toIso8601String(),
+      'title': title,
+    };
+  }
+}
+
 class GeneratedDailySummaryResponse {
   final List<GeneratedDailySummaryActionItem>? actionItems;
+  final List<GeneratedDailySummaryConversationRef>? conversationRefs;
   final DateTime? createdAt;
   final String? date;
   final String? dayEmoji;
@@ -881,9 +946,12 @@ class GeneratedDailySummaryResponse {
   final String? overview;
   final GeneratedDailySummaryDayStats? stats;
   final List<GeneratedDailySummaryUnresolvedQuestion>? unresolvedQuestions;
+  final DateTime? windowEnd;
+  final DateTime? windowStart;
 
   const GeneratedDailySummaryResponse({
     this.actionItems,
+    this.conversationRefs,
     this.createdAt,
     this.date,
     this.dayEmoji,
@@ -897,11 +965,14 @@ class GeneratedDailySummaryResponse {
     this.overview,
     this.stats,
     this.unresolvedQuestions,
+    this.windowEnd,
+    this.windowStart,
   });
 
   factory GeneratedDailySummaryResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedDailySummaryResponse(
       actionItems: _readFieldValue<List<GeneratedDailySummaryActionItem>>(_readField(json, const ["action_items"]), "action_items", (value) => _readObjectList(value, GeneratedDailySummaryActionItem.fromJson), requiredField: false, nullable: true),
+      conversationRefs: _readFieldValue<List<GeneratedDailySummaryConversationRef>>(_readField(json, const ["conversation_refs"]), "conversation_refs", (value) => _readObjectList(value, GeneratedDailySummaryConversationRef.fromJson), requiredField: false, nullable: true),
       createdAt: _readFieldValue<DateTime>(_readField(json, const ["created_at"]), "created_at", _readDateTime, requiredField: false, nullable: true),
       date: _readFieldValue<String>(_readField(json, const ["date"]), "date", _readString, requiredField: false, nullable: true),
       dayEmoji: _readFieldValue<String>(_readField(json, const ["day_emoji"]), "day_emoji", _readString, requiredField: false, nullable: true),
@@ -915,12 +986,15 @@ class GeneratedDailySummaryResponse {
       overview: _readFieldValue<String>(_readField(json, const ["overview"]), "overview", _readString, requiredField: false, nullable: true),
       stats: _readFieldValue<GeneratedDailySummaryDayStats>(_readField(json, const ["stats"]), "stats", (value) => _readObject(value, GeneratedDailySummaryDayStats.fromJson), requiredField: false, nullable: true),
       unresolvedQuestions: _readFieldValue<List<GeneratedDailySummaryUnresolvedQuestion>>(_readField(json, const ["unresolved_questions"]), "unresolved_questions", (value) => _readObjectList(value, GeneratedDailySummaryUnresolvedQuestion.fromJson), requiredField: false, nullable: true),
+      windowEnd: _readFieldValue<DateTime>(_readField(json, const ["window_end"]), "window_end", _readDateTime, requiredField: false, nullable: true),
+      windowStart: _readFieldValue<DateTime>(_readField(json, const ["window_start"]), "window_start", _readDateTime, requiredField: false, nullable: true),
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
       'action_items': actionItems?.map((value) => value.toJson()).toList(),
+      'conversation_refs': conversationRefs?.map((value) => value.toJson()).toList(),
       'created_at': createdAt?.toUtc().toIso8601String(),
       'date': date,
       'day_emoji': dayEmoji,
@@ -934,6 +1008,8 @@ class GeneratedDailySummaryResponse {
       'overview': overview,
       'stats': stats?.toJson(),
       'unresolved_questions': unresolvedQuestions?.map((value) => value.toJson()).toList(),
+      'window_end': windowEnd?.toUtc().toIso8601String(),
+      'window_start': windowStart?.toUtc().toIso8601String(),
     };
   }
 }

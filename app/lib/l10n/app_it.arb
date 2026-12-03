@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Connessione in corso · tienilo vicino al telefono",
     "pairingDeviceTapToRetry": "Tocca per riprovare",
     "pairingStopConnecting": "Interrompi connessione",
-    "pairingNotNearbyCount": "Non nelle vicinanze ({count})"
+    "pairingNotNearbyCount": "Non nelle vicinanze ({count})",
+    "recapRecordedTitle": "Registrato",
+    "recapRecordedExplainer": "Voce registrata nelle conversazioni di questo riepilogo.",
+    "recapScreenTimeTitle": "Tempo di utilizzo",
+    "recapScreenTimeExplainer": "Da Omi per Mac. Le pause di oltre 5 minuti non vengono conteggiate.",
+    "recapNoMemories": "Nessun nuovo ricordo in questo riepilogo.",
+    "recapNoTasks": "Nessuna nuova attività in questo riepilogo."
 }
