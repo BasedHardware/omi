@@ -1,0 +1,239 @@
+"""SCA-6364 list bookmark helper: scope, page map, fallbacks and budget isolation (hermetic)."""
+
+import json
+import time
+import zlib
+from datetime import datetime, timezone
+
+import pytest
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds
+from prometheus_client import REGISTRY
+
+from database import conversation_list_bookmarks as list_bookmarks
+from database import conversations as conversations_db
+from utils.other.list_budget import ListReadBudget
+
+UID = 'synthetic-owner'
+
+
+class FakeRedis:
+    def __init__(self, fail=False):
+        self.values = {}
+        self.fail = fail
+        self.calls = 0
+
+    def get(self, key):
+        self.calls += 1
+        if self.fail:
+            raise ConnectionError('redis down')
+        return self.values.get(key)
+
+    def set(self, key, value, ex=None):
+        self.calls += 1
+        if self.fail:
+            raise ConnectionError('redis down')
+        self.values[key] = value
+
+
+class Doc:
+    def __init__(self, doc_id, created_at):
+        self.id = doc_id
+        self._data = {'created_at': created_at}
+
+    def get(self, field):
+        return self._data[field]
+
+
+@pytest.fixture()
+def redis(monkeypatch):
+    fake = FakeRedis()
+    monkeypatch.setattr(list_bookmarks.Plan, '_redis', staticmethod(lambda: fake))
+    return fake
+
+
+def _levers(monkeypatch, *, serve=0, shadow=0):
+    monkeypatch.setenv(
+        'FIRESTORE_READ_LEVERS',
+        json.dumps({'conversation_list_bookmark': serve, 'conversation_list_bookmark_shadow': shadow}),
+    )
+
+
+def _plan(monkeypatch, *, serve=0, shadow=100, route='conversations', **scope):
+    _levers(monkeypatch, serve=serve, shadow=shadow)
+    return list_bookmarks.plan_for(
+        uid=UID, list_route=route, include_discarded=False, first_page_ref=None, scope_fields=scope
+    )
+
+
+def _docs(count, start=0):
+    return [
+        Doc(
+            f'c{start + i:04}',
+            DatetimeWithNanoseconds(2026, 1, 1, 0, 0, 59 - (start + i) % 60, nanosecond=123456789, tzinfo=timezone.utc),
+        )
+        for i in range(count)
+    ]
+
+
+def _sample(name, **labels):
+    return REGISTRY.get_sample_value(name, labels) or 0
+
+
+def test_plan_scope_and_levers(monkeypatch):
+    assert _plan(monkeypatch, shadow=0) is None
+    assert _plan(monkeypatch, route='speaker-browse') is None
+    _levers(monkeypatch, shadow=100)
+    for kwargs in (
+        {'include_discarded': True, 'first_page_ref': None},
+        {'include_discarded': False, 'first_page_ref': object()},
+    ):
+        assert list_bookmarks.plan_for(uid=UID, list_route='conversations', scope_fields={}, **kwargs) is None
+    plan = _plan(monkeypatch, start_date=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    assert plan.route == 'conversations_dated' and plan.shadow and not plan.serve
+    other = _plan(monkeypatch, route='developer-conversations')
+    assert other.key != _plan(monkeypatch).key  # routes never share a page map
+    assert _plan(monkeypatch, folder_id='a').key != _plan(monkeypatch, folder_id='b').key
+
+
+def test_record_then_candidate_keeps_nanoseconds(monkeypatch, redis):
+    plan = _plan(monkeypatch)
+    docs = _docs(30)
+    plan.record(0, docs, 'created_at', has_more=True)
+    fresh = _plan(monkeypatch)
+    stamp, doc_id = fresh.candidate(25)
+    assert doc_id == 'c0024' and stamp == docs[24].get('created_at') and stamp.nanosecond == 123456789
+    assert fresh.candidate(30)[1] == 'c0029'
+    before = _sample('omi_conversation_list_bookmark_shadow_total', route='conversations', outcome='no_candidate')
+    assert _plan(monkeypatch).candidate(31) is None
+    assert (
+        _sample('omi_conversation_list_bookmark_shadow_total', route='conversations', outcome='no_candidate')
+        == before + 1
+    )
+
+
+def test_keeps_last_four_pages_and_replaces_same_start(monkeypatch, redis):
+    for start in (0, 10, 20, 30, 40):
+        _plan(monkeypatch).record(start, _docs(10, start), 'created_at', has_more=True)
+    _plan(monkeypatch).record(20, _docs(5, 20), 'created_at', has_more=True)
+    pages = json.loads(zlib.decompress(next(iter(redis.values.values()))))['pages']
+    assert [page[0] for page in pages] == [10, 30, 40, 20]
+    assert _plan(monkeypatch).candidate(5) is None
+    assert _plan(monkeypatch).candidate(26) is None  # start 20 now holds 5 rows
+    assert _plan(monkeypatch).candidate(25)[1] == 'c0024'
+
+
+def test_first_page_without_more_is_not_recorded(monkeypatch, redis):
+    _plan(monkeypatch).record(0, _docs(5), 'created_at', has_more=False)
+    assert redis.values == {}
+
+
+def test_unorderable_row_keeps_prefix(monkeypatch, redis):
+    docs = _docs(6)
+    docs[3]._data['created_at'] = None
+    _plan(monkeypatch).record(0, docs, 'created_at', has_more=True)
+    assert _plan(monkeypatch).candidate(3)[1] == 'c0002'
+    assert _plan(monkeypatch).candidate(4) is None
+
+
+@pytest.mark.parametrize(
+    'payload, outcome',
+    [
+        (None, 'expired'),
+        (b'not zlib', 'redis_error'),
+        (zlib.compress(b'{"v": 9, "pages": []}'), 'redis_error'),
+        (zlib.compress(b'{"v": 1, "pages": [[0, [["x"]]]]}'), 'no_candidate'),
+        (zlib.compress(b'{"v": 1, "pages": [[0, [["not-a-time", "c1"]]]]}'), 'no_candidate'),
+    ],
+)
+def test_bad_or_missing_maps_fall_back(monkeypatch, redis, payload, outcome):
+    plan = _plan(monkeypatch, serve=100)
+    if payload is not None:
+        redis.values[plan.key] = payload
+    before = _sample('omi_conversation_list_bookmark_serve_total', route='conversations', outcome=outcome)
+    assert plan.candidate(1) is None
+    assert _sample('omi_conversation_list_bookmark_serve_total', route='conversations', outcome=outcome) == before + 1
+
+
+def test_redis_down_is_an_outcome_not_an_error(monkeypatch):
+    fake = FakeRedis(fail=True)
+    monkeypatch.setattr(list_bookmarks.Plan, '_redis', staticmethod(lambda: fake))
+    plan = _plan(monkeypatch)
+    assert plan.candidate(10) is None
+    plan.record(0, _docs(5), 'created_at', has_more=True)  # swallowed
+
+
+def test_worth_skipping_and_count_reads():
+    assert not list_bookmarks.worth_skipping(10, 10)
+    assert list_bookmarks.worth_skipping(10, 9)
+    assert not list_bookmarks.worth_skipping(10, 5)
+    assert not list_bookmarks.worth_skipping(10, 11)
+    assert [list_bookmarks.count_reads(n) for n in (0, 1, 1000, 1001, 2500)] == [1, 1, 1, 2, 3]
+
+
+def test_rpc_timeout_never_exhausts_the_budget():
+    now = [100.0]
+    budget = ListReadBudget(deadline_monotonic=100.2, max_documents=0, clock=lambda: now[0], strict_documents=True)
+    assert list_bookmarks.rpc_timeout(budget) == pytest.approx(0.2)
+    assert not list_bookmarks.shadow_has_time(budget)
+    assert not budget.truncated
+    assert list_bookmarks.rpc_timeout(None) == 1.0
+
+
+def test_same_window():
+    assert list_bookmarks.same_window(['a', 'b'], ['a', 'b'], complete=True)
+    assert not list_bookmarks.same_window(['a', 'b'], ['a'], complete=True)
+    assert list_bookmarks.same_window(['a', 'b'], ['a'], complete=False)
+    assert not list_bookmarks.same_window(['a', 'b'], ['b'], complete=False)
+
+
+class _NoBookmarkQuery:
+    """A fake query whose cursor and transaction seams must stay unused when the levers are off."""
+
+    def __init__(self, docs):
+        self.docs = docs
+        self._limit = None
+        self._offset = 0
+
+    def limit(self, n):
+        q = _NoBookmarkQuery(self.docs)
+        q._limit, q._offset = n, self._offset
+        return q
+
+    def offset(self, n):
+        q = _NoBookmarkQuery(self.docs)
+        q._limit, q._offset = self._limit, n
+        return q
+
+    def stream(self, **kwargs):
+        assert 'transaction' not in kwargs
+        end = None if self._limit is None else self._offset + self._limit
+        return iter(self.docs[self._offset : end])
+
+    def order_by(self, *args, **kwargs):
+        raise AssertionError('levers off must not build a bookmark query')
+
+
+class _Snap:
+    def __init__(self, doc_id):
+        self.id = doc_id
+        self.update_time = None
+
+    def to_dict(self):
+        return {'id': self.id, 'status': 'completed', 'discarded': False}
+
+
+def test_levers_off_keeps_the_offset_query_untouched(monkeypatch, redis):
+    _levers(monkeypatch)
+    page = {}
+    rows = conversations_db._collect_visible_conversation_page(
+        _NoBookmarkQuery([_Snap(f'c{i}') for i in range(10)]),
+        limit=3,
+        offset=4,
+        include_discarded=False,
+        budget=ListReadBudget(deadline_monotonic=time.monotonic() + 10),
+        uid=UID,
+        cursor_page=page,
+        list_route='conversations',
+    )
+    assert [row['id'] for row in rows] == ['c4', 'c5', 'c6']
+    assert redis.calls == 0

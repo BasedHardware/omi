@@ -456,7 +456,7 @@ _STREAM_RETRY_UNSET = object()
 
 
 def budgeted_stream_iter(
-    query: Any, budget: Optional[ListReadBudget], *, retry: Any = _STREAM_RETRY_UNSET
+    query: Any, budget: Optional[ListReadBudget], *, retry: Any = _STREAM_RETRY_UNSET, transaction: Any = None
 ) -> Iterable[Any]:
     """Iterate ``query.stream()`` lazily under the budget, charging per row.
 
@@ -470,18 +470,23 @@ def budgeted_stream_iter(
     budgeted streams, since Firestore's default query retry also retries
     ``DeadlineExceeded`` and would restart the derived timeout. A bounded
     scan may still pass an explicit retry that excludes it.
+
+    ``transaction`` (when given) reads at that transaction's snapshot.
     """
+    in_transaction = {} if transaction is None else {'transaction': transaction}
     if budget is None:
-        yield from query.stream()
+        yield from query.stream(**in_transaction)
         return
     timeout = budget.rpc_timeout()
     query = _strict_query_window(query, budget)
-    stream_kwargs = {'timeout': timeout, 'retry': FIRESTORE_NO_RETRY}
+    stream_kwargs = {'timeout': timeout, 'retry': FIRESTORE_NO_RETRY, **in_transaction}
     if retry is not _STREAM_RETRY_UNSET:
         stream_kwargs['retry'] = retry
     try:
         iterator = query.stream(**stream_kwargs)
     except TypeError:
+        if in_transaction:
+            raise
         try:
             # Test fakes predating the retry seam accept timeout only.
             iterator = query.stream(timeout=timeout)

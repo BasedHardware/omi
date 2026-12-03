@@ -1614,6 +1614,7 @@ def get_conversations(
                 categories=[c.value for c in category_list],
                 folder_id=folder_id,
                 starred=starred,
+                list_route='developer-conversations',
                 **budget_kwargs,
             )
             has_more = len(conversations) > limit

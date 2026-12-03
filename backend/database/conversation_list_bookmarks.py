@@ -1,0 +1,285 @@
+"""Count-verified server bookmarks for offset conversation-list pages (SCA-6364).
+
+An offset page bills every skipped row. After a page is served, the ordered
+``(sort value, doc id)`` of every storage row it scanned is kept in Redis under
+the page's start offset. A later request at offset ``o`` inside that range has a
+*candidate* anchor: the stored row at position ``o - 1``. The candidate is never
+trusted. One ``count()`` of the rows at or before the anchor, read in the same
+read-only transaction as the first window, proves the anchor sits exactly at
+``o``; only then does ``start_after(anchor)`` replace ``offset(o)``. At one
+snapshot both queries yield the same rows, so page content never changes.
+
+``conversation_list_bookmark_shadow`` keeps serving offset pages and measures
+the proof and the first-window parity; ``conversation_list_bookmark`` serves
+proven pages. Both are per-uid Firestore read levers; 0 restores the offset path
+on the next request, and nothing persists past the 15-minute key TTL.
+
+Implicit state: ``clbm:{uid}:{scope}`` holds the last four scanned pages. It is
+keyed by owner and the full query scope, last write wins, and it is never
+authoritative: a stale, crossed or lost entry can only cause an offset fallback.
+"""
+
+# LIFECYCLE: permanent
+
+import json
+import logging
+import math
+import random
+import zlib
+from datetime import datetime, timezone
+from typing import Any, List, Optional, Sequence, Tuple
+
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds
+from prometheus_client import Counter
+
+from config.firestore_read_levers import lever_enabled
+from utils.conversation_page_cursor import query_scope
+
+logger = logging.getLogger(__name__)
+
+SHADOW_LEVER = 'conversation_list_bookmark_shadow'
+SERVE_LEVER = 'conversation_list_bookmark'
+# Offset list routes this applies to; any other caller keeps the plain offset query.
+ROUTES = frozenset({'conversations', 'developer-conversations'})
+
+_KEY_PREFIX = 'clbm'
+_TTL_SECONDS = 900
+_MAX_PAGES = 4
+_FORMAT = 1
+# Share of proven shadow (or served, with shadow on) requests that compare the whole first window.
+_FULL_COMPARE_RATE = 0.05
+# Bookmark RPCs never take more than this, so a slow proof cannot eat the page's deadline.
+_RPC_TIMEOUT_CAP_SECONDS = 1.0
+# Shadow reads only run while the request keeps at least this much of its wall budget.
+_SHADOW_MIN_REMAINING_SECONDS = 2.0
+
+SHADOW = Counter(
+    'omi_conversation_list_bookmark_shadow_total',
+    'Shadow and live-compare outcomes of count-verified list bookmarks',
+    ['route', 'outcome'],
+)
+SERVE = Counter(
+    'omi_conversation_list_bookmark_serve_total',
+    'Which first window an in-scope offset list page used',
+    ['route', 'outcome'],
+)
+READS_SAVED = Counter(
+    'omi_conversation_list_bookmark_reads_saved_total',
+    'Offset skip reads avoided (served) or that would be avoided (shadow_projected), net of count reads',
+    ['route', 'mode'],
+)
+
+
+def _stamp(value: Any) -> Optional[str]:
+    if isinstance(value, DatetimeWithNanoseconds):
+        return value.rfc3339()
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
+    return None
+
+
+def _unstamp(text: str) -> DatetimeWithNanoseconds:
+    return DatetimeWithNanoseconds.from_rfc3339(text)
+
+
+def count_reads(count: int) -> int:
+    """Firestore bills an aggregation one read per 1,000 index entries, minimum one."""
+    return max(1, math.ceil(count / 1000))
+
+
+def worth_skipping(offset: int, count: int) -> bool:
+    """``count < offset``: rows ahead of the anchor left. Skip the gap only while it is under half."""
+    return count < offset and 2 * (offset - count) < offset
+
+
+class Plan:
+    """One request's bookmark decisions for one ``(uid, scope)``."""
+
+    def __init__(self, *, uid: str, scope: str, route: str, shadow: bool, serve: bool):
+        self.uid = uid
+        self.key = f'{_KEY_PREFIX}:{uid}:{scope}'
+        self.route = route
+        self.shadow = shadow
+        self.serve = serve
+        self._pages: Optional[List[list]] = None
+
+    # -- telemetry ------------------------------------------------------------
+
+    def outcome(self, outcome: str) -> None:
+        """Count where this request's proof landed, on the shadow or the serve series."""
+        (SERVE if self.serve else SHADOW).labels(route=self.route, outcome=outcome).inc()
+
+    def compared(self, outcome: str) -> None:
+        SHADOW.labels(route=self.route, outcome=outcome).inc()
+
+    def saved(self, mode: str, reads: int) -> None:
+        if reads > 0:
+            READS_SAVED.labels(route=self.route, mode=mode).inc(reads)
+
+    # -- Redis page map -------------------------------------------------------
+
+    @staticmethod
+    def _redis():
+        from database import redis_db
+
+        return redis_db.request_deadline_redis_client()
+
+    def _load(self) -> Optional[str]:
+        """Read the page map; return a failure outcome or None."""
+        try:
+            raw = self._redis().get(self.key)
+        except Exception:
+            self._pages = []
+            return 'redis_error'
+        if raw is None:
+            self._pages = []
+            return 'expired'
+        try:
+            data = json.loads(zlib.decompress(raw))
+            if not isinstance(data, dict) or data.get('v') != _FORMAT or not isinstance(data.get('pages'), list):
+                raise ValueError('unknown bookmark format')
+            self._pages = [page for page in data['pages'] if _valid_page(page)]
+        except Exception:
+            self._pages = []
+            return 'redis_error'
+        return None
+
+    def candidate(self, offset: int) -> Optional[Tuple[DatetimeWithNanoseconds, str]]:
+        """The stored row an offset query put at position ``offset - 1``, newest page first."""
+        failure = self._load()
+        if failure is not None:
+            self.outcome(failure)
+            return None
+        for start, rows in reversed(self._pages or []):
+            if start < offset <= start + len(rows):
+                stamp, doc_id = rows[offset - start - 1]
+                try:
+                    return _unstamp(stamp), doc_id
+                except (ValueError, TypeError):
+                    break
+        self.outcome('no_candidate')
+        return None
+
+    def record(self, start: int, docs: Sequence[Any], sort_field: str, has_more: bool) -> None:
+        """Keep the rows this page scanned, in order, under its start offset."""
+        if start == 0 and not has_more:
+            return  # A one-page list has no next page to serve.
+        rows = []
+        for doc in docs:
+            try:
+                stamp = _stamp(doc.get(sort_field))
+            except Exception:
+                stamp = None
+            doc_id = getattr(doc, 'id', None)
+            if stamp is None or not isinstance(doc_id, str):
+                break  # A position past an unorderable row cannot be named; keep the prefix.
+            rows.append([stamp, doc_id])
+        if not rows:
+            return
+        try:
+            if self._pages is None:
+                self._load()
+            pages = [page for page in self._pages or [] if page[0] != start]
+            pages.append([start, rows])
+            payload = zlib.compress(json.dumps({'v': _FORMAT, 'pages': pages[-_MAX_PAGES:]}).encode())
+            self._redis().set(self.key, payload, ex=_TTL_SECONDS)
+        except Exception:
+            logger.debug('conversation_list_bookmark: record failed', exc_info=True)
+
+
+def _valid_page(page: Any) -> bool:
+    return (
+        isinstance(page, list)
+        and len(page) == 2
+        and type(page[0]) is int
+        and page[0] >= 0
+        and isinstance(page[1], list)
+        and all(isinstance(row, list) and len(row) == 2 and all(isinstance(v, str) for v in row) for row in page[1])
+    )
+
+
+def plan_for(
+    *,
+    uid: Optional[str],
+    list_route: Optional[str],
+    include_discarded: bool,
+    first_page_ref: Any,
+    scope_fields: dict,
+) -> Optional[Plan]:
+    """A plan when this request is in scope and either lever is on for ``uid``; otherwise None."""
+    if not uid or list_route not in ROUTES or include_discarded or first_page_ref is not None:
+        return None
+    try:
+        shadow = lever_enabled(SHADOW_LEVER, uid)
+        serve = lever_enabled(SERVE_LEVER, uid)
+    except ValueError:
+        return None
+    if not (shadow or serve):
+        return None
+    dated = scope_fields.get('start_date') is not None or scope_fields.get('end_date') is not None
+    scope = query_scope(dict(scope_fields, uid=uid, list_route=list_route, bookmark=_FORMAT))
+    return Plan(uid=uid, scope=scope, route=f'{list_route}_dated' if dated else list_route, shadow=shadow, serve=serve)
+
+
+def rpc_timeout(budget: Any) -> float:
+    """A capped timeout that never touches the budget.
+
+    ``ListReadBudget.rpc_timeout`` marks the budget exhausted near its deadline;
+    a bookmark RPC doing that would change the page's truncation, so this only
+    reads the remaining time. A timed-out proof falls back to the offset path.
+    """
+    if budget is None:
+        return _RPC_TIMEOUT_CAP_SECONDS
+    return max(0.05, min(_RPC_TIMEOUT_CAP_SECONDS, budget.remaining_seconds))
+
+
+def shadow_has_time(budget: Any) -> bool:
+    return budget is None or budget.remaining_seconds >= _SHADOW_MIN_REMAINING_SECONDS
+
+
+def full_compare_sampled() -> bool:
+    return random.random() < _FULL_COMPARE_RATE
+
+
+def begin_snapshot(conversations_ref: Any) -> Any:
+    """A begun read-only transaction: every read through it sees one snapshot.
+
+    The pinned SDK (google-cloud-firestore 2.20.0) takes no ``read_time`` on
+    queries, aggregations or transactions, so the count and the first window
+    share a snapshot by reading inside one read-only transaction instead.
+    ``max_attempts=1``: nothing here may be retried behind the caller's back.
+    """
+    client = getattr(conversations_ref, '_client', None)
+    transaction = client.transaction(read_only=True, max_attempts=1)
+    transaction._begin()
+    return transaction
+
+
+def end_snapshot(transaction: Any) -> None:
+    try:
+        transaction._rollback()
+    except Exception:
+        logger.debug('conversation_list_bookmark: read-only rollback failed', exc_info=True)
+
+
+def count_through(query: Any, transaction: Any, budget: Any) -> int:
+    """Rows of ``query`` (already ended at the anchor) at the transaction's snapshot."""
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+
+    result = query.count().get(transaction=transaction, timeout=rpc_timeout(budget), retry=FIRESTORE_NO_RETRY)
+    return int(result[0][0].value)
+
+
+def ids_through(query: Any, transaction: Any, budget: Any) -> List[str]:
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+
+    return [
+        doc.id for doc in query.stream(transaction=transaction, timeout=rpc_timeout(budget), retry=FIRESTORE_NO_RETRY)
+    ]
+
+
+def same_window(expected: Sequence[str], scanned: Sequence[str], *, complete: bool) -> bool:
+    """``scanned`` is the live first window's ids; ``complete`` when nothing cut it short."""
+    if complete:
+        return list(expected) == list(scanned)
+    return list(expected[: len(scanned)]) == list(scanned)
