@@ -318,6 +318,8 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
             capacity_sampling=True,
             live_ready_leader=pump_leader,
+            # SCA-6363: one pod (the pump leader) takes the 300 s uncapped ready count for dashboards.
+            uncapped_leader=pump_leader,
             # The sampler heartbeat gates per-pod GPU busy-time in the adapter;
             # electing only one pod would hide healthy workers. Bound these
             # fleet queries independently; lever 0 restores the 15s sampler.

@@ -512,3 +512,43 @@ def test_kill_switch_off_restores_the_uncapped_gauge(monkeypatch):
     assert store.calls == [None] * 6
     assert gauge(registry, 'omi_batch_pipeline_admissible_ready_units', 'recent') == 821_000
     assert gauge(registry, 'omi_batch_pipeline_admissible_ready_units_capped', 'recent') == 0
+
+
+class Lease:
+    def __init__(self, held):
+        self.held = held
+
+    def is_current_holder(self):
+        return self.held
+
+
+def test_only_the_lease_holder_takes_the_uncapped_sample(monkeypatch):
+    # Every worker pod samples the capped count; one pod (the pump leader) pays for the uncapped one.
+    monkeypatch.setenv(cap_config.HPA_CAP_ENV, '1968')
+    clock = {'now': 1000.0}
+    monkeypatch.setattr(metrics_module.time, 'monotonic', lambda: clock['now'])
+    pods = []
+    for held in (True, False):
+        registry = CollectorRegistry()
+        lease = Lease(held)
+        metrics = QueueMetrics(
+            registry, worker_release='synthetic', namespace='synthetic', capacity_sampling=True, uncapped_leader=lease
+        )
+        pods.append((registry, metrics, lease, SamplerStore([5, 821_000, 0])))
+    for registry, metrics, _, store in pods:
+        metrics.refresh(store, 100)
+        assert gauge(registry, 'omi_batch_pipeline_admissible_ready_units', 'recent') == 1968
+    (leader_registry, _, leader_lease, leader_store), (follower_registry, follower, _, follower_store) = pods
+    assert leader_store.calls == [None, None, None]
+    assert follower_store.calls == [1968, 1968, 1968]
+    assert gauge(leader_registry, 'omi_batch_pipeline_admissible_ready_units_uncapped', 'recent') == 821_000
+    assert gauge(follower_registry, 'omi_batch_pipeline_admissible_ready_units_uncapped', 'recent') is None
+
+    # A leader that loses the lease stops paying, and its last uncapped sample ages out.
+    leader_lease.held = False
+    clock['now'] += READY_UNCAPPED_SAMPLE_SECONDS
+    leader_store.calls.clear()
+    pods[0][1].refresh(leader_store, 400)
+    assert leader_store.calls == [1968, 1968, 1968]
+    clock['now'] += metrics_module.QUEUE_SAMPLE_FRESH_SECONDS
+    assert gauge(leader_registry, 'omi_batch_pipeline_admissible_ready_units_uncapped', 'recent') is None

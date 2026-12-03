@@ -201,6 +201,7 @@ class QueueMetrics:
         live_ready_leader=None,
         timeliness_leader=None,
         oldest_min_refresh_seconds: float = 0.0,
+        uncapped_leader=None,
     ):
         self.timeliness_leader = timeliness_leader
         self.fresh_guard = FreshGuard(registry)
@@ -213,6 +214,8 @@ class QueueMetrics:
         self.scope = (worker_release, namespace)
         self.oldest_leader = oldest_leader
         self.live_ready_leader = live_ready_leader
+        # Every worker pod samples the capped count; only this lease's holder takes the 300 s uncapped one.
+        self.uncapped_leader = uncapped_leader
         self.oldest_min_refresh_seconds = oldest_min_refresh_seconds
         self._oldest_due = 0.0
         self._held_due = 0.0
@@ -608,9 +611,15 @@ class QueueMetrics:
             observed is not None and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
         )
 
+    def _uncapped_elected(self) -> bool:
+        # A local lease check, no read. Without a lease (tests, injected stores) each process samples.
+        leader = self.uncapped_leader
+        return leader is None or leader.is_current_holder()
+
     def _uncapped_fresh(self) -> bool:
+        # Its own clock only: a pod that lost the lease stops exporting once its last sample ages out.
         observed = self._uncapped_observed
-        return not lever_enabled('batch_metrics_oldest_leader') or (
+        return (
             observed is not None
             and time.monotonic() - observed < READY_UNCAPPED_SAMPLE_SECONDS + QUEUE_SAMPLE_FRESH_SECONDS
         )
@@ -673,10 +682,11 @@ class QueueMetrics:
         capacity = []
         # The HPA sums the three priorities and saturates at maxReplicas; past the chart-rendered cap
         # every count yields maxReplicas (tests/unit/test_batch_ready_count_cap.py), so a count capped
-        # there scales identically (SCA-6363). Every READY_UNCAPPED_SAMPLE_SECONDS one sample is uncapped
-        # for the dashboard series. No cap (unset, or the kill switch off) samples uncapped every time.
+        # there scales identically (SCA-6363). Every READY_UNCAPPED_SAMPLE_SECONDS the uncapped_leader holder
+        # takes one uncapped sample for the dashboard series. No cap (unset, or the kill switch off) samples
+        # uncapped every time, as before.
         cap = batch_ready_count_cap.hpa_cap() if batch_ready_count_cap.enabled() else None
-        uncapped = cap is None or observed >= self._uncapped_due
+        uncapped = cap is None or (observed >= self._uncapped_due and self._uncapped_elected())
         # Older injected stores may expose only the age contract. Their absent
         # capacity clock stays never-observed, so no adapter can fabricate zero.
         sampler = getattr(store, 'ready_for_capacity', None)
