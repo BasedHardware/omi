@@ -1,4 +1,3 @@
 {
-  "kind": "none",
-  "summary": "Raise the Android Gradle heap to keep the hosted R8 compile from exhausting memory."
+  "kind": "none"
 }
