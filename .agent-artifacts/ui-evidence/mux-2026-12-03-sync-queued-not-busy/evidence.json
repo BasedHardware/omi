@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-card-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync card during a server pacing cooldown, light: main (left) says Omi servers are busy, this change (right) says Recordings queued, safe on your phone, with Keep wearing Omi. They'll upload on their own.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-sync-auto-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Same state on the multi-file Offline Sync page, light: main left, this change right.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-sync-card-dark-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Classic Offline Sync card in dark mode: main left, this change right.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-sync-card-max-text.png",
+      "platform": "mobile-ios",
+      "description": "Largest accessibility text: main left, this change right. The title clips to two lines on both; the keep-wearing line shows in full.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-sync-card-de-ja-es.png",
+      "platform": "mobile-ios",
+      "description": "This change in German, Japanese and Spanish.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
