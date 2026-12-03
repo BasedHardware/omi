@@ -415,3 +415,46 @@ def test_unreadable_epoch_blocks_reuse_for_a_short_window_then_retries(_env):
     _env[0] += privacy_global_epoch.UNREADABLE_SECONDS + 0.1
     check(lease, client, live)
     assert live.calls == 2  # Same epoch value again: the entry minted before is still valid.
+
+
+def test_missing_epoch_costs_no_token_read():
+    client, live, lease = Client(), Live(), SocketLease(UID)
+    del client.docs['batch_pipeline_privacy_global/epoch']
+    for _ in range(3):
+        check(lease, client, live)
+    assert client.token_reads() == 0  # Dark epoch: certify stops before the owner token.
+    assert live.calls == 3
+
+
+def test_stalled_pre_freeze_epoch_read_cannot_overwrite_a_newer_frozen_read(monkeypatch):
+    client = Client()
+    real = privacy_global_epoch.read_epoch
+    plane = '["p","(default)"]'
+    nested = []
+
+    def stalled_read(c):
+        value = real(c)  # Reads the old, unfrozen epoch, then stalls.
+        if not nested:
+            nested.append(1)
+            # Meanwhile the operator freezes, and another operation reads the frozen document.
+            client.docs['batch_pipeline_privacy_global/epoch'] = {'value': 'epoch-2', 'frozen': True}
+            assert privacy_global_epoch.current(c, plane) is None
+            assert privacy_global_epoch.REUSE_ALLOWED_UNTIL._value.get() > 0  # The stalled read still counts.
+        return value
+
+    monkeypatch.setattr(privacy_global_epoch, 'read_epoch', stalled_read)
+    assert privacy_global_epoch.current(client, plane) is None  # The stale reply is discarded.
+    assert privacy_global_epoch.current(client, plane) is None  # And the frozen result stays cached.
+    assert privacy_global_epoch.REUSE_ALLOWED_UNTIL._value.get() == 0
+
+
+def test_epoch_reply_that_lands_after_its_window_never_authorizes(_env, monkeypatch):
+    client = Client()
+    real = privacy_global_epoch.read_epoch
+
+    def slow_read(c):
+        _env[0] += privacy_global_epoch.CACHE_SECONDS + 1
+        return real(c)
+
+    monkeypatch.setattr(privacy_global_epoch, 'read_epoch', slow_read)
+    assert privacy_global_epoch.current(client, 'plane') is None

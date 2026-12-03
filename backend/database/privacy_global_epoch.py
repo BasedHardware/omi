@@ -37,12 +37,23 @@ REUSE_ALLOWED_UNTIL = Gauge(
     multiprocess_mode='livemax',
 )
 _lock = threading.Lock()
-# plane -> (value or None, valid_until monotonic)
-_cache: dict[str, tuple[str | None, float]] = {}
+_seq = 0
+# plane -> (value or None, valid_until monotonic, read sequence)
+_cache: dict[str, tuple[str | None, float, int]] = {}
+# Wall-clock bounds the gauge publishes: reads still in flight, and cached allowing values.
+_inflight: dict[int, float] = {}
+_allowed: dict[str, float] = {}
 
 
 def _clock() -> float:
     return time.monotonic()
+
+
+def _publish_locked() -> None:
+    try:
+        REUSE_ALLOWED_UNTIL.set(max([0.0, *_inflight.values(), *_allowed.values()]))
+    except Exception:
+        pass  # Instrumentation cannot change the decision.
 
 
 def _parse(snapshot: Any) -> str | None:
@@ -61,13 +72,23 @@ def read_epoch(client: Any) -> str | None:
 
 
 def current(client: Any, plane: str) -> str | None:
-    """The epoch value reuse may be stamped with, or None (no accept, no mint)."""
-    now = _clock()
+    """The epoch value reuse may be stamped with, or None (no accept, no mint).
+
+    Refreshes are sequence-fenced: a read that started earlier never replaces a result from a
+    read that started later (a stalled pre-freeze read cannot overwrite a frozen one). While a
+    read is in flight, the gauge already covers the validity it could grant, and a reply that
+    lands after its own window never authorizes.
+    """
+    global _seq
     with _lock:
         cached = _cache.get(plane)
-        if cached is not None and now < cached[1]:
+        if cached is not None and _clock() < cached[1]:
             return cached[0]
-    started = _clock()
+        _seq += 1
+        seq = _seq
+        started = _clock()
+        _inflight[seq] = time.time() + CACHE_SECONDS
+        _publish_locked()
     try:
         value = read_epoch(client)
         # The window starts before the read, so a slow reply cannot extend it.
@@ -75,16 +96,27 @@ def current(client: Any, plane: str) -> str | None:
     except Exception:
         value, until = None, _clock() + UNREADABLE_SECONDS
     with _lock:
+        _inflight.pop(seq, None)
+        if value is not None and _clock() >= until:
+            value = None  # Landed after its own window.
+        newer = _cache.get(plane)
+        if newer is not None and newer[2] > seq:
+            _publish_locked()
+            return newer[0] if _clock() < newer[1] else None
         if len(_cache) >= 8:
             _cache.clear()
-        _cache[plane] = (value, until)
-    try:
-        REUSE_ALLOWED_UNTIL.set(time.time() + (until - _clock()) if value is not None else 0)
-    except Exception:
-        pass  # Instrumentation cannot change the decision.
+            _allowed.clear()
+        _cache[plane] = (value, until, seq)
+        if value is not None:
+            _allowed[plane] = time.time() + (until - _clock())
+        else:
+            _allowed.pop(plane, None)
+        _publish_locked()
     return value
 
 
 def reset_for_tests() -> None:
     with _lock:
         _cache.clear()
+        _inflight.clear()
+        _allowed.clear()

@@ -17,6 +17,14 @@ fenced writer: the Firebase console, gcloud, imports, and PITR restores.
 All three are declared on backend-listen and pusher in `backend/deploy/runtime_env/_base.yaml`
 and the chart values. A live edit alone is reverted by the next deploy.
 
+## Before the shadow window
+
+Write `batch_pipeline_privacy_global/epoch` = `{value: <new uuid4 hex>, frozen: false}` first. Without it, every check is `miss_unavailable` and the lease decides nothing.
+
+Start the 24 h shadow clock only after `live_lease_decision_total{outcome="lease_allow"}` is increasing on both services. The gate needs both:
+- zero `lease_allow_live_deny`;
+- `increase(live_lease_decision_total{outcome="lease_allow"}[24h]) > 0` per site that will serve.
+
 ## Restore (PITR or import)
 
 1. Set `LIVE_PRIVACY_LEASE=off` (and `BPP_CERT_MODE=off` once it exists) and deploy.

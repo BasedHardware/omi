@@ -121,7 +121,12 @@ def certify(uid: str, client: Any, plane: str, operation: str) -> tuple[tuple | 
 
     started = _socket.clock()
     try:
+        # Epoch first: a missing, frozen or unreadable epoch can never certify, so it costs no
+        # per-operation token read (it is cached per process).
         epoch = privacy_global_epoch.current(client, plane)
+        if epoch is None:
+            CERTIFY.labels(operation, 'epoch_unavailable').inc()
+            return None, started
         snapshot = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid)).get()
         # token_version is None for a missing, malformed, blocked, purging or memo_blocked doc.
         version = token_version(snapshot)
@@ -131,9 +136,6 @@ def certify(uid: str, client: Any, plane: str, operation: str) -> tuple[tuple | 
         return None, started
     if version is None or type(generation) is not int:
         CERTIFY.labels(operation, 'token_unavailable').inc()
-        return None, started
-    if epoch is None:
-        CERTIFY.labels(operation, 'epoch_unavailable').inc()
         return None, started
     CERTIFY.labels(operation, 'ok').inc()
     return (version, generation, epoch), started
