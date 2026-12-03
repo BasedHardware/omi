@@ -276,8 +276,8 @@ def test_no_created_delivery_while_the_notes_rest_on_live_words_alone():
 
 def test_preexisting_pending_end_record_waits_for_stored_words():
     row = record_row(v3_process_pending=True)
-    assert not policy.processing_due(row, NOW)
-    assert policy.processing_due({**row, policy.END_RECORD: False}, NOW)
+    assert policy.awaiting_end_transcript(row)
+    assert not policy.awaiting_end_transcript({**row, 'transcript_segments': [{'text': 'Stored speech'}]})
 
 
 def test_the_summary_reads_the_records_live_words(monkeypatch):

@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 import importlib
+import zlib
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -102,6 +103,38 @@ def test_end_record_cannot_publish_notes_or_claim_completion_without_stored_spee
         writers.store_summary(uid, cid, token, 1, {'overview': 'Draft notes'}, AT, firestore_client=strict)
     assert not lifecycle.complete(uid, cid)
     assert strict.rows[path] == row
+
+
+@pytest.mark.parametrize('writer', ['on_open', 'completion'])
+def test_stored_speech_repairs_a_stale_end_record(strict, monkeypatch, writer):
+    uid, cid = 'synthetic', 'end'
+    path = ('users', uid, 'conversations', cid)
+    row = {
+        'id': cid,
+        'status': 'processing',
+        'v3_derived': True,
+        'manual_end': True,
+        'v3_unlocked': True,
+        'v3_process_pending': True,
+        'v3_process_retry_after': AT + timedelta(hours=1),
+        policy.END_RECORD: True,
+        'transcript_segments': [{'text': 'Stored speech'}],
+    }
+    blob = zlib.compress(b'[{"text": "Stored speech"}]')
+    strict.rows[path] = {**row, 'transcript_segments': blob, 'transcript_segments_compressed': True}
+    token = leases.acquire(uid, 'summary-' + cid, firestore_client=strict)
+    monkeypatch.setattr(store.conversations, 'db', strict)
+
+    assert summary.summary_eligible(row)
+    assert not writers.begin_processing(uid, row, token, firestore_client=strict)
+    assert writers.begin_processing(uid, row, token, force=True, firestore_client=strict)
+    if writer == 'on_open':
+        writers.store_summary(uid, cid, token, 1, {'overview': 'Notes on stored speech'}, AT, firestore_client=strict)
+    else:
+        assert lifecycle.complete(uid, cid)
+    assert strict.rows[path]['status'] == 'completed'
+    assert strict.rows[path][policy.END_RECORD] is False
+    assert strict.rows[path]['transcript_segments'] == blob
 
 
 def test_two_workers_get_one_lease(strict):

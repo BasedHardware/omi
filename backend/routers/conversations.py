@@ -1169,7 +1169,7 @@ def reprocess_conversation(
         raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
     if app_id and historical_tier.is_historical(conversation):
         raise HTTPException(status_code=400, detail='Historical conversations can only be reprocessed with Omi notes')
-    awaiting_end_transcript = bool(conversation.get(v3_policy.END_RECORD))
+    awaiting_end_transcript = v3_policy.awaiting_end_transcript(conversation)
     if awaiting_end_transcript or transcribing_hold.retry_pending(conversation):
         pending = None if awaiting_end_transcript else transcribing_hold.retry_wire(conversation)
         if pending is None:

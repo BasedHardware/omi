@@ -8,6 +8,7 @@ from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.summary_quality import content_units
 
 # Listen seals a live v3 recording at a pause this long (config/conversations_v3.py rotation_seconds).
 ROTATION_PAUSE_SECONDS = 1.5
@@ -400,6 +401,11 @@ def memory_eligible(row):
     )
 
 
+def awaiting_end_transcript(row):
+    """Check an End record whose transcript has already been decoded."""
+    return bool(row.get(END_RECORD) and not content_units(row.get('transcript_segments')))
+
+
 def processing_due(row, now):
     retry_at = row.get('v3_process_retry_after')
-    return not row.get(END_RECORD) and (not isinstance(retry_at, datetime) or retry_at <= now)
+    return not isinstance(retry_at, datetime) or retry_at <= now
