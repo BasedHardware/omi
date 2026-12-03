@@ -238,6 +238,24 @@ def test_background_check_returns_immediately_and_deduplicates_while_running(wor
     assert submit.call_count == 1
 
 
+@pytest.mark.parametrize('recording', [True, False])
+def test_serve_batch_replay_wakes_only_recordings_without_rewriting(world, recording):
+    from utils.batch_pipeline.record_projection_rebuild import project_sync_playback
+
+    client, _ = world
+    client.rows[ROW]['recording'] = recording
+    index.wake_v3.side_effect = OSError('wake unavailable')
+    assert project_sync_playback('u', 'c', recording=recording) == 'applied'
+    index.wake_v3.reset_mock(side_effect=True)
+
+    assert project_sync_playback('u', 'c', recording=recording) == 'unchanged'
+    assert len(client.transactions) == 1
+    if recording:
+        index.wake_v3.assert_called_once_with('u', 'c')
+    else:
+        index.wake_v3.assert_not_called()
+
+
 def test_batch_holds_and_exhaustion_leave_no_marker_in_serve(world, monkeypatch):
     from utils.batch_pipeline import record_projection_rebuild as batch
 

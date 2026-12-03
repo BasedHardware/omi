@@ -129,7 +129,7 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool) -> str:
     if index_read_mode() == 'serve':
         from utils.audio_index import refresh
 
-        outcome, _ = refresh(uid, cid, 'serve', 'batch')
+        outcome, _ = refresh(uid, cid, 'serve', 'batch', rearm=recording)
         return {
             'filled': 'applied',
             'grew': 'applied',
