@@ -222,10 +222,11 @@ tombstone prevents later sweeps from re-arming that version.
 
 `.github/workflows/mobile_daily_train.yml` (workflow_dispatch; the fixed 14:00
 UTC schedule was removed 2026-10-14 — dispatch is owned by the operator-side
-release gate, a daily agent cron that audits the candidate against the live
-baseline and only dispatches on a green verdict; manual dispatch with
-`dry_run` remains available) starts the Codemagic `mobile-daily-train` workflow
-on `main`, which runs `app/scripts/mobile_daily_train.py --platform both`.
+release gate, a daily agent cron that audits each candidate against its live
+baseline; manual dispatch with `dry_run` remains available) starts one
+Codemagic `mobile-daily-train` workflow on `main`. The gate sends
+`platform=ios`, `platform=android`, or `platform=both` based on which
+platforms clear. A failed shared prerequisite holds the dispatch.
 
 Self-driving release posture (since 2026-10-14, intraday exposure ladder since
 2026-10-17): the train no longer stops at a human queue point. iOS submissions
@@ -289,18 +290,17 @@ stages a candidate):
   observation is stamped at the current fraction, and waits for the window.
   Operator-owned or legacy staged releases remain parked in automatic mode.
 
-Audited-candidate pins: the operator release gate audits a specific
-platform/version/build before dispatching. Those identifiers travel with the
-dispatch as optional `pin_ios` / `pin_android` workflow inputs
-(`TRAIN_PIN_IOS` / `TRAIN_PIN_ANDROID`, `X.Y.Z/build`, or `none` — an audited
-no-candidate verdict) and the train fails closed — no submission, no rollout
-start — when the store no longer matches the audited verdict: a newer build
-that appeared in the audit→dispatch gap is unaudited and refused, and a
-pinned build that vanished fails closed too. The self-driving posture removed
-the old human queue's final interception point; the pin is its replacement.
-An unset pin leaves the iOS dispatch unpinned. The default Android path parks
-when its pin is missing or `none`. The operator gate supplies the Android pin
-from the same successful candidate audit.
+A scoped live dispatch needs one exact `X.Y.Z/build` pin in `pin_ios` or
+`pin_android` for each selected platform. The train checks the pin against
+the current store candidate before any release write on that platform. It
+parks on candidate drift and leaves an iOS approval outside the exact pin for
+the operator to resolve. The other selected platform can continue. The
+dispatcher passes an internal `skip` guard for an excluded platform so that
+an older train's pin validation also parks it. The verdict
+`none` records an audited no-candidate result. An empty `platform` input
+retains the legacy two-platform behavior and optional pin inputs.
+Android's default automatic submission still requires an exact pin in
+legacy dispatch mode.
 
 Gate receipts: see "Intraday exposure ladder" above. Automatic Android
 observation stamps a second-precision receipt into the Play release name so a
@@ -309,10 +309,11 @@ continues to use minute-precision receipts.
 
 ### Ladder liveness
 
-`mobile_rollout_watch.yml` only advances exposure while a `mobile_daily_train`
-run on `main` succeeded within `GATE_RECEIPT_MAX_AGE` (26h). A red or silent
-gate therefore freezes every ladder hop on both platforms, and nothing else
-in the pipeline notices. On 2026-11-14 → 11-16 that happened for real: the
+`mobile_rollout_watch.yml` reads the scope of the latest successful live
+`mobile_daily_train` dispatch on `main` within `GATE_RECEIPT_MAX_AGE` (26h).
+A partial dispatch authorizes hops only for its selected platform. Dry runs
+skip receipt renewal. A red or silent gate freezes every ladder hop once the
+last live receipt expires. On 2026-11-14 → 11-16 that happened for real: the
 external dispatcher was paused, no train ran, every watch run printed
 `LADDER FROZEN`, and Android sat at 10% on 1.0.587 for two days while each
 scheduled run reported success.
