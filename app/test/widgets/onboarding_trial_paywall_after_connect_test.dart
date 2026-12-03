@@ -252,7 +252,8 @@ class _World {
   /// The Omi is connected (true) or gone (false), as when it connects or drops mid-step.
   void omi(bool connected) {
     devices.connectedDevice = connected ? BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40) : null;
-    devices.isConnected = connected;
+    // Through the provider's setter, so listeners (the pairing step) hear it as they do in the app.
+    devices.setIsConnected(connected);
   }
 
   /// Stripe's catalog as the app can load it; null is a catalog that does not load.
