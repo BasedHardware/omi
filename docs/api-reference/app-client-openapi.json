@@ -9064,6 +9064,19 @@
         "title": "Chunk",
         "type": "object"
       },
+      "ChunkDiagnosticsReceipt": {
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accepted"
+        ],
+        "title": "ChunkDiagnosticsReceipt",
+        "type": "object"
+      },
       "ChunkReport": {
         "additionalProperties": false,
         "properties": {
@@ -70924,7 +70937,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChunkDiagnosticsReceipt"
+                }
               }
             },
             "description": "Successful Response"

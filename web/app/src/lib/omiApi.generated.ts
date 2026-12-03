@@ -1425,6 +1425,10 @@ export interface Chunk {
   state: "empty_local" | "miss" | "uploaded" | "synced" | "corrupted" | "outsideRecoveryWindow" | "unsupportedAudio" | "uploadRejected";
 }
 
+export interface ChunkDiagnosticsReceipt {
+  accepted: boolean;
+}
+
 export interface ChunkReport {
   build?: number | null;
   chunks: Array<Chunk>;
@@ -7108,6 +7112,7 @@ export interface OmiApiSchemas {
   "CheckVerificationRequest": CheckVerificationRequest;
   "CheckVerificationResponse": CheckVerificationResponse;
   "Chunk": Chunk;
+  "ChunkDiagnosticsReceipt": ChunkDiagnosticsReceipt;
   "ChunkReport": ChunkReport;
   "ChunkSpan": ChunkSpan;
   "CleanerMemory": CleanerMemory;
@@ -11012,7 +11017,7 @@ export interface OmiApiPaths {
     post: {
       operationId: "upload_chunk_diagnostics_v1_mobile_chunk_diagnostics_post";
       responses: {
-        "201": unknown;
+        "201": ChunkDiagnosticsReceipt;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -19666,7 +19671,7 @@ export async function unlink_v1_messaging_links__link_id__delete(path: { link_id
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function upload_chunk_diagnostics_v1_mobile_chunk_diagnostics_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ChunkReport, init?: OmiApiClientInit): Promise<unknown> {
+export async function upload_chunk_diagnostics_v1_mobile_chunk_diagnostics_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ChunkReport, init?: OmiApiClientInit): Promise<ChunkDiagnosticsReceipt> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/mobile/chunk-diagnostics`;
   const _search = "";
