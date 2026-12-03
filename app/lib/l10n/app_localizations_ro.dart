@@ -16631,4 +16631,8 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Schimbă';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit.';
 }

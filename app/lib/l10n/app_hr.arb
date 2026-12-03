@@ -12491,5 +12491,6 @@
     "onDeviceModelLowMemory": "Ovaj telefon ima manje od 6 GB memorije pa koristi Whisper base umjesto većih modela.",
     "onDeviceModelSwitchTitle": "Promijeniti govorni model?",
     "onDeviceModelSwitchMessage": "Trenutačni model izbrisat će se s ovog telefona, a preuzet će se {model} ({size}).",
-    "onDeviceModelSwitch": "Promijeni"
+    "onDeviceModelSwitch": "Promijeni",
+    "firmwareBatteryNeedsCharger": "Za ažuriranje postavite Omi na punjač. Očitanje baterije može biti zastarjelo."
 }

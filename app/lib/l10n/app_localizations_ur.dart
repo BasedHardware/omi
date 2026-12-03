@@ -16568,4 +16568,8 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'تبدیل کریں';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'اپڈیٹ کے لیے Omi کو اس کے چارجر پر رکھیں۔ اس کی بیٹری کی ریڈنگ پرانی ہو سکتی ہے۔';
 }

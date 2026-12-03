@@ -16537,4 +16537,8 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'बदलें';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'अपडेट के लिए Omi को उसके चार्जर पर रखें। इसकी बैटरी की रीडिंग पुरानी हो सकती है।';
 }

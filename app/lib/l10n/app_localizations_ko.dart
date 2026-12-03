@@ -16310,4 +16310,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => '변경';
+
+  @override
+  String get firmwareBatteryNeedsCharger => '업데이트하려면 Omi를 충전기에 올려 두세요. 배터리 잔량 표시가 최신이 아닐 수 있습니다.';
 }

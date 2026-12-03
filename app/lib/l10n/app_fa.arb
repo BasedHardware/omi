@@ -12491,5 +12491,6 @@
     "onDeviceModelLowMemory": "حافظه این تلفن کمتر از ۶ گیگابایت است، بنابراین به‌جای مدل‌های بزرگ‌تر از Whisper base استفاده می‌کند.",
     "onDeviceModelSwitchTitle": "مدل گفتار عوض شود؟",
     "onDeviceModelSwitchMessage": "مدل فعلی از این تلفن حذف می‌شود و {model} ({size}) دانلود خواهد شد.",
-    "onDeviceModelSwitch": "تعویض"
+    "onDeviceModelSwitch": "تعویض",
+    "firmwareBatteryNeedsCharger": "برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد."
 }
