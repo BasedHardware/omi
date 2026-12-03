@@ -248,8 +248,11 @@ EXPERIMENTS = {
         'process) and resumes under 300. That bounds what the rule adds to the fresh ring; a unit that is '
         'fresh without the rule shares the ring with the promoted ones and can wait behind them. An '
         'unreadable count means no promotion. Vendor-route uploads, automatic releases, repair re-drives '
-        'and uploads held to be combined are never promoted. Off, every such upload is queued as recent, '
-        'as before.'
+        'and uploads held to be combined are never promoted. The upload age is counted from the start of '
+        'its oldest file, so one long file, or a new file sent with older ones, is older than the bar as a '
+        'whole. In such an upload a unit is served fresh when its own audio ended at most 10 minutes before '
+        'admission, not after it, and its capture clock is not flagged untrusted; the other units stay '
+        'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
     ),
     DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
         'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '
