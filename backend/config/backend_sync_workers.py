@@ -4,9 +4,11 @@ import os
 
 from utils.staging_fence import is_staging
 
+STAGING_SYNC_SERVICE = 'backend-sync-staging'
+
 
 def is_staging_sync_service() -> bool:
-    return os.environ.get('K_SERVICE') == 'backend-sync-staging' and is_staging()
+    return os.environ.get('K_SERVICE') == STAGING_SYNC_SERVICE and is_staging()
 
 
 def opted_in() -> bool:

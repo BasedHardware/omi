@@ -78,6 +78,29 @@ def test_staging_sync_entrypoint_fences_both_worker_shapes(monkeypatch, workers)
         run_supervisor.assert_not_called()
 
 
+@pytest.mark.parametrize('marker', [None, 'prod'], ids=['missing', 'invalid'])
+@pytest.mark.parametrize('workers', ['', '2'], ids=['single', 'two'])
+def test_staging_sync_refuses_missing_or_invalid_marker_before_launch(monkeypatch, marker, workers):
+    import backend_server
+
+    env = {**_clean_env(), 'K_SERVICE': 'backend-sync-staging', 'OMI_BACKEND_SYNC_WORKERS': workers}
+    if marker is None:
+        del env['OMI_DEPLOYMENT']
+    else:
+        env['OMI_DEPLOYMENT'] = marker
+    monkeypatch.setattr(os, 'environ', env)
+    exec_single = Mock(side_effect=SystemExit)
+    run_supervisor = Mock()
+    monkeypatch.setattr(backend_server.os, 'execvp', exec_single)
+    monkeypatch.setattr(backend_server, 'run_workers', run_supervisor)
+
+    with pytest.raises(StagingFenceError) as error:
+        backend_server.main()
+    assert error.value.reasons == [('deployment', 'OMI_DEPLOYMENT')]
+    exec_single.assert_not_called()
+    run_supervisor.assert_not_called()
+
+
 def test_non_staging_deployment_is_a_noop():
     env = {'OMI_CUSTOMER_DATA_PROJECT': 'based-hardware', 'REDIS_DB_HOST': 'redis.example.com'}
     assert staging_violations(env) == []
