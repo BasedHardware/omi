@@ -73,6 +73,7 @@ for error in (
     'artifact_identity',
     'malformed_intent',
     'recording_lane_unproven',
+    'scope_history_ambiguous',
     'scope_history_unavailable',
 ):
     POST_WINDOW_DEAD_LETTERS.labels(error)
