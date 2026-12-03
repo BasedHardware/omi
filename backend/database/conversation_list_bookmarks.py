@@ -65,6 +65,32 @@ def _counter(name: str, doc: str, labels: Tuple[str, ...]) -> Counter:
     return getattr(REGISTRY, '_names_to_collectors', {}).get(name) or Counter(name, doc, list(labels))
 
 
+# Every outcome Plan.outcome and Plan.compared record; the label vocabulary is closed.
+OUTCOMES = frozenset(
+    {
+        'match',
+        'shift_behind',
+        'shift_ahead',
+        'shift_behind_far',
+        'divergent',
+        'deadline_only',
+        'deadline_skip',
+        'budget_skip',
+        'no_candidate',
+        'expired',
+        'redis_error',
+        'error',
+        'live_match',
+        'live_divergent',
+        'live_error',
+    }
+)
+
+
+def bounded_outcome(outcome: str) -> str:
+    return outcome if outcome in OUTCOMES else 'other'
+
+
 SHADOW = _counter(
     'omi_conversation_list_bookmark_shadow_total',
     'Shadow and live-compare outcomes of count-verified list bookmarks',
@@ -137,10 +163,10 @@ class Plan:
 
     def outcome(self, outcome: str) -> None:
         """Count where this request's proof landed, on the shadow or the serve series."""
-        (SERVE if self.serve else SHADOW).labels(route=self.route, outcome=outcome).inc()
+        (SERVE if self.serve else SHADOW).labels(route=self.route, outcome=bounded_outcome(outcome)).inc()
 
     def compared(self, outcome: str) -> None:
-        SHADOW.labels(route=self.route, outcome=outcome).inc()
+        SHADOW.labels(route=self.route, outcome=bounded_outcome(outcome)).inc()
 
     def saved(self, mode: str, reads: int) -> None:
         if reads > 0:
