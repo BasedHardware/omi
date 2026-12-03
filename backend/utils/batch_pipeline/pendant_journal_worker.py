@@ -16,7 +16,7 @@ from utils.executors import db_executor, run_blocking, storage_executor
 class AdmissionStore(FirestoreStore):
     """Enroll the journal authority and worker lease in every batch write transaction."""
 
-    def __init__(self, repo, verify_claim):
+    def __init__(self, repo, verify_claim, generation):
         namespace = 'batch_pipeline_' + repo.stage
         from utils.sync.stage import current_stage
 
@@ -24,6 +24,7 @@ class AdmissionStore(FirestoreStore):
             namespace = 'batch_pipeline_test_pendant_journal'
         super().__init__(namespace, firestore_client=repo.client)
         self.verify_claim = verify_claim
+        self.generation = generation
 
     def run(self, body, *, before_attempt=None):
         def fenced(view):
@@ -35,7 +36,7 @@ class AdmissionStore(FirestoreStore):
 
 def units(source, extents, registered_at, max_seconds):
     from utils.batch_pipeline.audio import audio_unit
-    from utils.sync.files import _get_opus_decoder_class
+    from utils.sync.files import get_opus_decoder_class
 
     limit = min(3000, int(max_seconds * 50))
     if limit < 1:
@@ -48,7 +49,7 @@ def units(source, extents, registered_at, max_seconds):
             if pcm:
                 yield audio_unit(registered_at + first / 50, bytes(pcm))
                 pcm.clear()
-            decoder = _get_opus_decoder_class()(16000, 1)
+            decoder = get_opus_decoder_class()(16000, 1)
             first = stop = extent.start
         for packet in verify(source, extent, original):
             frame = decoder.decode(packet, 320)
@@ -92,7 +93,7 @@ async def admit(uid, key, work_id, extents, registered_at, store):
         )
     if not isinstance(response, JSONResponse):
         return False
-    body = json.loads(response.body)
+    body = json.loads(bytes(response.body))
     return response.status_code in (200, 202) and body.get('job_id') == JOB_PREFIX + work_id[:32]
 
 
@@ -118,15 +119,15 @@ async def process(client, stage, snapshot, *, bucket=None, submit=admit):
         tx.update(snapshot.reference, {'available': now + 120})
         return True
 
-    if not await run_blocking(db_executor, repo._tx, reserve):
+    if not await run_blocking(db_executor, repo.transaction, reserve):
         return
     claimed = await run_blocking(db_executor, repo.claim_work, key, snapshot.id, token, 120)
     if not claimed:
         return
-    work = repo._owner(key).collection('pendant_journal_work').document(snapshot.id)
+    work = repo.owner_ref(key).collection('pendant_journal_work').document(snapshot.id)
 
     def verify_claim(tx):
-        now = repo._check(tx, key).read_time.timestamp()
+        now = repo.check_owner(tx, key).read_time.timestamp()
         actual = work.get(transaction=tx).to_dict() or {}
         if actual.get('state') != 'claimed' or actual.get('token') != token or actual.get('until', 0) <= now:
             raise RuntimeError('journal claim changed')
@@ -137,7 +138,7 @@ async def process(client, stage, snapshot, *, bucket=None, submit=admit):
 
     frames = sum(extent.count for extent, _ in extents)
     shadow.ranges('worker', 'verified_original', frames)
-    store = AdmissionStore(repo, verify_claim)
+    store = AdmissionStore(repo, verify_claim, key.generation)
     accepted = await submit(uid, key, snapshot.id, extents, row['registered_at'], store)
     if accepted:
 
@@ -146,7 +147,7 @@ async def process(client, stage, snapshot, *, bucket=None, submit=admit):
             tx.update(work, {'state': 'admitted', 'batch_job': snapshot.id[:32]})
             tx.delete(snapshot.reference)
 
-        await run_blocking(db_executor, repo._tx, complete)
+        await run_blocking(db_executor, repo.transaction, complete)
         shadow.ranges('worker', 'admitted', frames)
 
 

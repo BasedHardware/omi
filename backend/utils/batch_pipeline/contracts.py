@@ -103,6 +103,7 @@ class WorkItem:
     source_reuse_key: str | None = None
     source_alias_of: str | None = None
     source_conversation_ids: tuple[str, ...] = ()
+    journal_generation: int | None = None
 
     @classmethod
     def from_dict(cls, value: dict) -> 'WorkItem':
@@ -116,6 +117,8 @@ class WorkItem:
         value = asdict(self)
         if not include_nulls and self.language_receipt_enabled is None:
             value.pop('language_receipt_enabled')
+        if self.journal_generation is None:
+            value.pop('journal_generation')
         if self.capture_time_trust is None:
             value.pop('capture_time_trust')
         if self.capture_source_conversation_id is None:

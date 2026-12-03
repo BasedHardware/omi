@@ -648,6 +648,17 @@ def _end_checkpoint_metadata(intake_context: dict | None) -> dict:
     }
 
 
+def _intake_store(admission_store):
+    return shadow_from_env(
+        admission_store if admission_store is not None else FirestoreStore(f'batch_pipeline_{current_stage()}')
+    )
+
+
+def _intake_mode(uid, admission_store):
+    # Committed journal content cannot fall back to a legacy claimant.
+    return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -692,12 +703,7 @@ async def accept_upload(
     started = time.monotonic()
     try:
         # A2 seam: the sync upload admission (intakes, jobs, owners, queues, control) is mirrored in shadow mode.
-        store = await run_blocking(
-            db_executor,
-            lambda: shadow_from_env(
-                admission_store if admission_store is not None else FirestoreStore(f'batch_pipeline_{current_stage()}')
-            ),
-        )
+        store = await run_blocking(db_executor, _intake_store, admission_store)
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
         refused = await _repair_prior_upload(
@@ -762,13 +768,7 @@ async def accept_upload(
                     future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                     return start_response(status)
         phase = 'ownership_fence'
-        # A committed journal obligation has no eligible legacy claimant. Use the ordinary
-        # batch-only admission rules for that source, including language/provider routing.
-        mode = (
-            LegacySyncMode.DARK
-            if admission_store is not None
-            else await run_blocking(db_executor, legacy_dark.current_mode, uid)
-        )
+        mode = await run_blocking(db_executor, _intake_mode, uid, admission_store)
         adopt = None
         if previous:
             if mode is LegacySyncMode.ON:
@@ -810,6 +810,7 @@ async def accept_upload(
             requires_compute_admission=True,
             conversation_id=conversation_id,
             privacy_generation=_coalescing_generation(_coalescing_group),
+            journal_generation=getattr(admission_store, 'generation', None),
             capture_source_conversation_id=(intake_context or {}).get('capture_source_conversation_id'),
         )
         phase = 'authorization'

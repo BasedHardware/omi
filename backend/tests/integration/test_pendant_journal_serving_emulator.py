@@ -40,6 +40,10 @@ def serving(monkeypatch, tmp_path):
             'subscription': {'plan': 'unlimited', 'status': 'active', 'current_period_end': int(time.time()) + 86400},
         }
     )
+    from utils.other import local_storage
+
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'demo-batch')
+    monkeypatch.setattr(local_storage, 'create_storage_client', lambda: LocalStorageClient(tmp_path))
     monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '100')
     monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
     monkeypatch.setattr(service, 'get_data_plane_firestore_client', lambda: client)
@@ -112,3 +116,36 @@ async def test_erase_between_archive_read_and_batch_admission(serving):
     with pytest.raises(IntakeDenied):
         await worker.process(client, 'dev', pending, bucket=bucket, submit=interrupted)
     assert not client.collection('batch_pipeline_test_pendant_journal_intakes').document(pending.id).get().exists
+
+
+def test_delete_recordings_closes_batch_reader_and_staged_only_copy(serving, tmp_path):
+    from dataclasses import replace
+    from urllib.parse import urlsplit
+
+    from config.batch_pipeline import Priority
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from database.batch_pipeline_store import FirestoreStore
+    from utils.batch_pipeline.artifact_policy import create_artifact_store
+    from utils.batch_pipeline.contracts import WorkItem
+    from utils.batch_pipeline.retention import batch_artifact_authorize
+
+    uid, source, client, original_bucket = serving
+    gen = service.capability(uid, source)['generation']
+    store = FirestoreStore('batch_pipeline_test_pendant_journal', firestore_client=client)
+    blobs = LocalStorageClient(tmp_path)
+    artifacts = create_artifact_store(store, blobs, 'demo-batch', b'0' * 32)
+    item = WorkItem(
+        'ab' * 32, uid, 0, 'intake:pending', 1, Priority.RECENT, privacy_generation=0, journal_generation=gen
+    )
+    uri = artifacts.stage_audio(item, b'synthetic batch input')
+    address = urlsplit(uri)
+    blob = blobs.bucket('demo-batch').blob(address.path.lstrip('/'))
+    assert blob.download_as_bytes() != b'omi.pendant.erased.v1'
+    erase_owner(uid, client=client, bucket=original_bucket, revoke=True)
+    assert blob.download_as_bytes() == b'omi.pendant.erased.v1'
+    with pytest.raises(BatchPrivacyBlocked):
+        batch_artifact_authorize(store, replace(item, audio_uri=uri))
+    client.collection('users').document(uid).update({'store_recording_permission': True})
+    assert service.capability(uid, source)['generation'] > gen
+    with pytest.raises(BatchPrivacyBlocked):
+        batch_artifact_authorize(store, item)

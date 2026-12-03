@@ -30,13 +30,16 @@ logger = logging.getLogger(__name__)
 MAX_SYNC_FRAME_BYTES = 65536
 
 
-def _get_opus_decoder_class() -> Any:
+def get_opus_decoder_class() -> Any:
     if Decoder is None:
         raise RuntimeError(
             'Opus sync decoding requires opuslib and the native libopus library. '
             'Install the OS-level Opus package before processing .opus sync files.'
         ) from _opus_import_error
     return Decoder
+
+
+_get_opus_decoder_class = get_opus_decoder_class
 
 
 def _opus_raw_frame_writes_enabled() -> bool:
@@ -274,7 +277,7 @@ def _is_pcm_codec(filename: str) -> bool:
     return '_pcm16_' in filename or '_pcm8_' in filename
 
 
-def observed_upload_names(files):
+def observed_upload_names(files: list[UploadFile]) -> list[str]:
     from utils.batch_pipeline import pendant_journal_shadow
 
     names = [file.filename or '' for file in files]

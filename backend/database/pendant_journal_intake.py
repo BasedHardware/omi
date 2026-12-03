@@ -72,6 +72,11 @@ class Intake:
             raise IntakeDenied('journal generation is not open')
         return snapshot
 
+    # Serving adapters share exactly the base contract's transaction retry and owner fence.
+    transaction = _tx
+    owner_ref = _owner
+    check_owner = _check
+
     def _bounds(self, tx, key, offered):
         ref = self._owner(key).collection('epochs').document(identity(key.payload[:-1]))
         epoch = ref.get(transaction=tx).to_dict()

@@ -324,6 +324,9 @@ async def evaluate(
             if not complete or disagree or any(value is None for value in placements):
                 return None
             if positioned and current != 'settle':
+                from utils.batch_pipeline import pendant_journal_shadow
+
+                pendant_journal_shadow.legacy('upload', sum(entry['size'] for entry in entries), 'matched_positions')
                 return None
             await run_blocking(storage_executor, _recheck, data, budget)
             if (position_mode(uid) if positioned else select(uid, content_id)[0]) != current:

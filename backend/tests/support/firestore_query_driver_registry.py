@@ -4548,7 +4548,15 @@ _add(
         'database.pendant_journal_queries.child_rows',
         domains={
             'parent': [ref_document('pendant_journal_dev/owner'), ref_document('pendant_journal_prod/owner')],
-            'name': ['intents', 'pendant_journal_work', 'pages', 'epochs', 'quota', 'pendant_journal_prior_attempts'],
+            'name': [
+                'intents',
+                'pendant_journal_work',
+                'pages',
+                'epochs',
+                'quota',
+                'batch_inputs',
+                'pendant_journal_prior_attempts',
+            ],
         },
     )
 )

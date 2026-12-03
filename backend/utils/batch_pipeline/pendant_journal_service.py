@@ -86,7 +86,13 @@ def capability(uid, source=None, *, client=None):
         from database.pendant_journal_erasure import qualify_bucket
         from utils.other.storage import get_private_cloud_sync_bucket
 
+        from utils.other.local_storage import create_storage_client
+
+        batch_bucket = os.environ.get('BUCKET_BATCH_PIPELINE', '')
+        if not batch_bucket:
+            raise IntakeDenied('batch staging unavailable')
         qualify_bucket(get_private_cloud_sync_bucket())
+        qualify_bucket(create_storage_client().bucket(batch_bucket))
     repo = repository(uid, client)
     owner_key = privacy_owner_key(uid)
 
@@ -119,7 +125,7 @@ def capability(uid, source=None, *, client=None):
             raise IntakeDenied('closed epoch')
         return {**result, 'enabled': True, 'replay': True, 'device': source.device, 'epoch': source.epoch}
 
-    return repo._tx(lookup)
+    return repo.transaction(lookup)
 
 
 def dispatch(uid, body, transport, *, on_work=None):
