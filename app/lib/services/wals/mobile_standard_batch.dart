@@ -165,7 +165,7 @@ class MobileStandardBatch {
     }
   }
 
-  bool get eligible =>
+  bool _eligible(bool? sessionBatchOnly) =>
       !_closed &&
       _ready &&
       _serverAllowed &&
@@ -174,16 +174,18 @@ class MobileStandardBatch {
       ownerUid() == _authorizedUid &&
       _authorizedAt != null &&
       now().difference(_authorizedAt!) < const Duration(minutes: 2) &&
-      // Ordinary Standard batch hands visible audio back to live STT. A
-      // local-preview session never does: the preview is on-device.
-      (_localPreview || !visibility.value.transcriptVisible);
+      // Under one_capture_transport the current connection decides, even with a legacy server grant.
+      (sessionBatchOnly ?? (_localPreview || !visibility.value.transcriptVisible));
 
   /// Called at the actual packet routing boundary, before ordinary safety WAL
   /// and WS delivery. A true return suppresses BOTH for exactly this packet.
+  /// A true [sessionBatchOnly] allows journaling across screen changes. False bypasses the
+  /// journal for live or unconfirmed sessions. Null uses the legacy preview and visibility rule.
   bool route(
     List<int> payload, {
     required BleAudioCodec codec,
     required bool realtimeConsumer,
+    bool? sessionBatchOnly,
     Geolocation? geolocation,
     String? recordingSessionId,
     int? windowRevision,
@@ -191,7 +193,7 @@ class MobileStandardBatch {
     int? packetCounter,
     int? fragmentIndex,
   }) {
-    if (!eligible || realtimeConsumer || !codec.isOpusSupported()) {
+    if (!_eligible(sessionBatchOnly) || realtimeConsumer || !codec.isOpusSupported()) {
       buffer.seal();
       return false;
     }
