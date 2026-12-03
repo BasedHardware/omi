@@ -16,8 +16,12 @@ Future<PlanRecoveryResponse?> requestPlanRecovery({
   bool Function()? canSend,
 }) async {
   try {
+    final url = '${Env.apiBaseUrl}v1/payments/recovery$action';
+    // A link body carries a second account's proof. Apply the same origin
+    // boundary as the main account's Authorization header before building it.
+    if (!shouldAttachOmiCredentials(url)) return null;
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/recovery$action',
+      url: url,
       headers: {},
       method: action.isEmpty ? 'GET' : 'POST',
       body: data == null ? '' : jsonEncode(data),

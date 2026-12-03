@@ -3,6 +3,7 @@
 import os
 import hmac
 import time
+from collections.abc import Mapping
 
 import httpx
 import stripe
@@ -66,15 +67,15 @@ def live_subscription(subscription_id: str):
     snapshot = stripe.Subscription.retrieve(subscription_id, expand=['latest_invoice.charge'])
     metadata = snapshot.get('metadata') or {}
     invoice = snapshot.get('latest_invoice')
-    charge = invoice.get('charge') if hasattr(invoice, 'get') else None
+    charge = invoice.get('charge') if isinstance(invoice, Mapping) else None
     if (
         snapshot.get('status') != 'active'
         or (snapshot.get('current_period_end') or 0) <= int(time.time())
         or metadata.get('app_id')
-        or not hasattr(invoice, 'get')
+        or not isinstance(invoice, Mapping)
         or invoice.get('status') != 'paid'
-        or (invoice.get('amount_paid', 0) > 0 and not hasattr(charge, 'get'))
-        or (hasattr(charge, 'get') and (charge.get('refunded') or charge.get('amount_refunded')))
+        or (invoice.get('amount_paid', 0) > 0 and not isinstance(charge, Mapping))
+        or (isinstance(charge, Mapping) and (charge.get('refunded') or charge.get('amount_refunded')))
     ):
         raise records.RecoveryRefused
     return snapshot
@@ -162,11 +163,7 @@ def recoverable_play(keys: records.RecoveryKeys, uid: str):
         or account_deletion_blocks_user_work(offer['uid'], fresh=True)
     ):
         return None
-    try:
-        state = play_billing._fetch(play_billing.get_publisher(), token)
-        play_billing._check_product(state)
-    except play_billing.PlayBillingError:
-        return None
-    if state.has_access(int(time.time())) and state.state in play_billing.PAID_STATES and state.acknowledged:
-        return {**offer, 'purchase_updated_at': purchase.get('updated_at')}, play_billing.play_subscription(state)
+    subscription = play_billing.read_restorable_paid_purchase(token)
+    if subscription is not None:
+        return {**offer, 'purchase_updated_at': purchase.get('updated_at')}, subscription
     return None

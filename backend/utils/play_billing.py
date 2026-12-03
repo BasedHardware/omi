@@ -617,6 +617,18 @@ def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: O
     return VerifyResult('inactive', None)
 
 
+def read_restorable_paid_purchase(purchase_token: str) -> Subscription | None:
+    """Recheck that Google still recognizes an acknowledged paid purchase."""
+    try:
+        state = _fetch(get_publisher(), purchase_token)
+        _check_product(state)
+    except PlayBillingError:
+        return None
+    if state.has_access(int(time.time())) and state.state in PAID_STATES and state.acknowledged:
+        return play_subscription(state)
+    return None
+
+
 def _resolve_unbound_owner(state: PlayState) -> Optional[str]:
     """uid for a token no client delivered: through the previous token, else the obfuscated account id."""
     linked_owner = None
