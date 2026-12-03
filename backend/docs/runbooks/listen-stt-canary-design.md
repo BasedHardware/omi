@@ -199,7 +199,7 @@ for the readiness intervals with the deployment evidence.
 From `backend/` with the read-only `OMI_PROMETHEUS_TOKEN`, run
 `python3 -m scripts.listen_rollout_receipt INPUT.json > receipt.json` once
 the final observation has had 150 seconds for settlement and another 120
-seconds for ingestion. The JSON input contains:
+seconds for ingestion. The JSON input uses the following fields.
 
 - `run_url`, `control_sha`, `image_source_sha`, `image_digest` and
   `helm_revision` from the approved roll.
@@ -241,7 +241,8 @@ capture ID. The latter is unclassified for the fleet reconnect rate. The
 receipt contains aggregate counts only.
 
 The two-arm reconnect comparison uses reconnected plus ended as its eligible
-population and holds below 95% classifiable per arm. The fleet maximum
+population. The 95% classifiability gate covers all ends per arm and includes
+planned drains without a capture ID among the unknowns. The fleet maximum
 evaluates five-minute windows at 15-second cadence from dispatch through drain,
 includes planned reconnects, and uses the same settlement offset for every
 window. Deduplicate the shared socket-end counters by taking the maximum per

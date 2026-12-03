@@ -153,6 +153,12 @@ def test_receipt_rejects_unsettled_missing_outcomes_and_low_classification_is_vi
         for kind, last in zip(accounting.END_OUTCOMES, (4.0, 90.0, 6.0, 2.0, 8.0, 1.0))
     }
     counts = receipt.outcome_counts(samples, 0, 15)
-    assert receipt.population(counts) == {'bad': 4, 'total': 94, 'coverage': 0.94}
+    assert receipt.population(counts) == {'bad': 4, 'total': 94, 'coverage': 104 / 111}
     del samples['unclassified',]
     assert receipt.outcome_counts(samples, 0, 15) is None
+
+
+def test_planned_ends_without_identity_reduce_arm_coverage():
+    counts = dict.fromkeys(accounting.END_OUTCOMES, 0)
+    counts.update(ended=94, planned_unclassified=6)
+    assert receipt.population(counts) == {'bad': 0, 'total': 94, 'coverage': 0.94}

@@ -205,15 +205,19 @@ def counter_deltas(series, pods, start, end, label_values):
     return counts
 
 
+def classification_coverage(counts):
+    total = sum(counts.values())
+    unknown = counts['unclassified'] + counts['planned_unclassified']
+    return (total - unknown) / total if total else None
+
+
 def population(counts):
     if counts is None:
         return None
-    eligible = counts['reconnected'] + counts['ended']
-    total = eligible + counts['unclassified']
     return {
         'bad': counts['reconnected'],
-        'total': eligible,
-        'coverage': eligible / total if total else None,
+        'total': counts['reconnected'] + counts['ended'],
+        'coverage': classification_coverage(counts),
     }
 
 
@@ -299,8 +303,8 @@ def collect(token, manifest, observed_at):
             continue
         resumed = counts['reconnected'] + counts['planned_reconnected']
         eligible = resumed + counts['ended'] + counts['planned_drain']
-        unknown = counts['unclassified'] + counts['planned_unclassified']
-        if not eligible or eligible / (eligible + unknown) < 0.95:
+        classifiable = classification_coverage(counts)
+        if not eligible or classifiable is None or classifiable < 0.95:
             fleet_gaps += 1
             continue
         maxima.append((1000 * resumed / eligible, t, resumed, eligible))
@@ -369,6 +373,7 @@ def collect(token, manifest, observed_at):
             fresh_arm
             and upgrade_total
             and reconnect
+            and reconnect['total']
             and reconnect['coverage'] is not None
             and reconnect['coverage'] >= 0.95
             and sum(stt.values())
