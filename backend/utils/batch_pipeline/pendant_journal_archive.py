@@ -13,7 +13,7 @@ import struct
 
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
-from utils.batch_pipeline.pendant_journal_wire import MAX_BODY, Extent, Source, manifest, verify
+from utils.batch_pipeline.pendant_journal_wire import MAX_BODY, Extent, Source, manifest, valid_hex_id, verify
 from utils.encryption import decrypt_audio_file, encrypt_audio_chunk
 
 _KEY = re.compile('[0-9a-f]{64}')
@@ -27,7 +27,7 @@ class Intent:
     attempt: str
 
     def __post_init__(self):
-        if not all(isinstance(key, str) and _KEY.fullmatch(key) for key in (self.owner_key, self.attempt)):
+        if not all(valid_hex_id(key) for key in (self.owner_key, self.attempt)):
             raise ValueError('invalid custody write intent')
 
     @property

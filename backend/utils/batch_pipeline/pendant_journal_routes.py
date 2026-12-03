@@ -34,7 +34,6 @@ def routes(dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_ht
             return 503, {'version': 1, 'status': 'retry'}
         return 200, reply
 
-    @http.post('/v1/pendant-journal')
     async def upload(request: Request, uid: str = Depends(authenticate_http)):
         body = bytearray()
         try:
@@ -48,7 +47,6 @@ def routes(dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_ht
         code, payload = await answer(uid, bytes(body))
         return JSONResponse(payload, status_code=code, headers={'Cache-Control': 'no-store'})
 
-    @socket.websocket('/v1/pendant-journal/stream')
     async def stream(websocket: WebSocket, uid: str = Depends(authenticate_socket)):
         if 'omi.pendant.journal.v1' not in websocket.scope.get('subprotocols', []):
             await websocket.close(code=1002)
@@ -72,4 +70,6 @@ def routes(dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_ht
             await websocket.close(code=1001)
         # No End, close or finalization effect on transport loss.
 
+    http.add_api_route('/v1/pendant-journal', upload, methods=['POST'])
+    socket.add_api_websocket_route('/v1/pendant-journal/stream', stream)
     return http, socket

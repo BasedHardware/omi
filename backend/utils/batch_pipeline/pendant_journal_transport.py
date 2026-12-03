@@ -41,7 +41,7 @@ class Request:
     end: int | None
 
 
-def parse(body: bytes) -> Request:
+def parse(body: object) -> Request:
     if not isinstance(body, bytes) or not 0 < len(body) <= MAX_ENVELOPE:
         raise ValueError('journal envelope size')
     try:

@@ -8,10 +8,9 @@ object intent, and validate both again in the release transaction.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
 
 from utils.batch_pipeline.pendant_journal_archive import Original, read_pack
-from utils.batch_pipeline.pendant_journal_wire import Extent, Source, encode, verify
+from utils.batch_pipeline.pendant_journal_wire import Extent, Source, encode, valid_hex_id, verify
 
 
 @dataclass(frozen=True)
@@ -21,7 +20,7 @@ class Cut:
     end: int
 
     def __post_init__(self):
-        if not isinstance(self.domain, str) or not re.fullmatch('[a-f0-9]{64}', self.domain):
+        if not valid_hex_id(self.domain):
             raise ValueError('invalid deletion domain')
         if type(self.first) is not int or type(self.end) is not int or not 0 <= self.first < self.end <= 2**53 - 1:
             raise ValueError('invalid cut')

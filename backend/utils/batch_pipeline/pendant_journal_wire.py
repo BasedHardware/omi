@@ -25,6 +25,11 @@ _HEX32 = re.compile(r'[a-f0-9]{32}\Z')
 _HEX64 = re.compile(r'[a-f0-9]{64}\Z')
 
 
+def valid_hex_id(value: object, *, epoch: bool = False) -> bool:
+    pattern = _HEX32 if epoch else _HEX64
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
 def _uint(value: object, maximum: int) -> int:
     if type(value) is not int or not 0 <= value <= maximum:
         raise ValueError('invalid unsigned journal coordinate')
@@ -37,9 +42,9 @@ class Source:
     epoch: str
 
     def __post_init__(self):
-        if not isinstance(self.device, str) or not _HEX64.fullmatch(self.device):
+        if not valid_hex_id(self.device):
             raise ValueError('invalid device key')
-        if not isinstance(self.epoch, str) or not _HEX32.fullmatch(self.epoch):
+        if not valid_hex_id(self.epoch, epoch=True):
             raise ValueError('invalid epoch')
 
     def prefix(self) -> bytes:
@@ -54,7 +59,7 @@ class Extent:
 
     def __post_init__(self):
         _check_geometry(self.start, self.count)
-        if not isinstance(self.sha256, str) or not _HEX64.fullmatch(self.sha256):
+        if not valid_hex_id(self.sha256):
             raise ValueError('invalid leaf digest')
 
     @property
@@ -73,7 +78,7 @@ def _check_geometry(start: int, count: int):
         raise ValueError('empty, overflowing or cross-page leaf')
 
 
-def encode(source: Source, start: int, packets: tuple[bytes, ...]) -> tuple[Extent, bytes]:
+def encode(source: Source, start: int, packets: tuple[object, ...]) -> tuple[Extent, bytes]:
     """Seal immutable packets. sample counts are in mono 16 kHz units, all integers big-endian."""
     _check_geometry(start, len(packets))
     buf = bytearray(source.prefix() + struct.pack('>QB', start, len(packets)))

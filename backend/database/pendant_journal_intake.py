@@ -144,7 +144,9 @@ class Intake:
                 raise IntakeDenied('reservation missing')
             # Even a losing race still has a real original: retain its intent,
             # exact generation and cleanup obligation until erasure completes.
-            if next_page is not None:
+            if (next_page is None) != (obligation is None):
+                raise IntakeDenied('coverage and processing obligation disagree')
+            if next_page is not None and obligation is not None:
                 frontier = max(e['start'] + e['count'] for e in obligation['extents'])
                 if frontier > epoch['frontier']:
                     tx.update(epoch_ref, {'frontier': frontier})

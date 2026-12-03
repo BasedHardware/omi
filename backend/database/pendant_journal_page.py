@@ -74,7 +74,9 @@ def decisions(key: Key, page: dict | None, offered: tuple[Extent, ...]) -> list[
     return ['stored' if (state := placement(e, prior)) == 'identical' else state for e in offered]
 
 
-def admit(key: Key, page: dict | None, verified: tuple[Extent, ...], pack: str):
+def admit(
+    key: Key, page: dict | None, verified: tuple[Extent, ...], pack: str
+) -> tuple[dict | None, dict | None, list[str]]:
     """Pure transaction body. Caller writes returned page + work atomically or neither."""
     if not re.fullmatch('[a-f0-9]{64}', pack):
         raise ValueError('invalid pack handle')
