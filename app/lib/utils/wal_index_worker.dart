@@ -533,6 +533,18 @@ void _runIndexWorker(_WorkerArgs args) async {
     }
   }
 
+  Future<void> loadPrimaryOrBackup() async {
+    try {
+      await load(path);
+    } on FormatException {
+      if (!await backup.exists()) rethrow;
+      await load(backup.path);
+    } on TypeError {
+      if (!await backup.exists()) rethrow;
+      await load(backup.path);
+    }
+  }
+
   try {
     await lock.acquire();
     try {
@@ -540,7 +552,7 @@ void _runIndexWorker(_WorkerArgs args) async {
       journalOnDisk = await journalFile.exists();
       if (recover) {
         if (await file.exists()) {
-          await load(path);
+          await loadPrimaryOrBackup();
         } else if (await backup.exists()) {
           await load(backup.path);
         } else {
@@ -548,7 +560,12 @@ void _runIndexWorker(_WorkerArgs args) async {
           rebase = !emptyRecovery;
         }
       } else if (seedPath != null) {
-        await load(seedPath);
+        if (seedPath == backup.path && await file.exists()) {
+          // A peer may have restored the primary since the ledger used the backup.
+          await loadPrimaryOrBackup();
+        } else {
+          await load(seedPath);
+        }
       } else if (await file.exists()) {
         // Even a ledger that originally loaded no rows can now have a peer.
         await load(path);
@@ -733,7 +750,7 @@ void _runIndexWorker(_WorkerArgs args) async {
         if (foreign) emptyRecovery = false;
         if (foreign || (rebase && original != null && carry.isNotEmpty && await file.exists())) {
           if (await file.exists()) {
-            await load(path);
+            await loadPrimaryOrBackup();
           } else if (await backup.exists()) {
             await load(backup.path);
           } else {

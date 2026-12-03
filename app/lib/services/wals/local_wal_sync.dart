@@ -258,7 +258,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   String? _conversationStampRecordingId;
   // Weak identity reservations keep an unresolved close from being claimed
   // by the next conversation without retaining removed WALs indefinitely.
-  Expando<Object> _conversationWalReservations = Expando<Object>('conversationWalReservations');
+  var _conversationWalReservations = _ConversationWalReservations();
   // Snapshot the presence of the persisted hold at load, independently of
   // the mutable recovery label used to group and report uploads.
   final _journalRecoveredHolds = Expando<bool>();
@@ -420,7 +420,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _frameSynced = [];
     _activeRecordingSessionId = null;
     _conversationStampRecordingId = null;
-    _conversationWalReservations = Expando<Object>('conversationWalReservations');
+    _conversationWalReservations = _ConversationWalReservations();
     _captureEvidenceRoot = null;
     _captureEvidenceGeneration++;
     _nextSourceFramePosition = 0;
