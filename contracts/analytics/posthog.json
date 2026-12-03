@@ -288,7 +288,10 @@
     "quiz_screen_viewed",
     "quiz_started",
     "MCP Daily Activity",
-    "Battery Reading Hidden"
+    "Battery Reading Hidden",
+    "Pendant Stop Question Shown",
+    "Pendant Stop Question Answered",
+    "Pendant Stop Question Dismissed"
    ],
    "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
   },
@@ -343,6 +346,7 @@
     "Mobile Render Observation",
     "Native Custody Observed",
     "Orphan Audio Reclaim",
+    "Orphan Reclaim Dry Run",
     "Orphan Audio Recovery",
     "Pendant Frames Dropped",
     "Recording Upload Completed",
@@ -2221,6 +2225,11 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Orphan Reclaim Dry Run": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug"
+  },
   "Orphan Audio Recovery": {
    "est_events_per_day": 2050,
    "identified": true,
@@ -3133,6 +3142,23 @@
     "v205aRRH"
    ]
   },
+  "Checkout Opened": {
+   "est_events_per_day": 282,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/subscription-funnel.sql"
+   ]
+  },
+  "Allowance Block Shown": {
+   "est_events_per_day": 300,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/eligible-allowance-blocks.sql"
+   ],
+   "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
+  },
   "Upgrade Succeeded Attributed": {
    "est_events_per_day": 90,
    "identified": true,
@@ -3469,6 +3495,31 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/battery-reading-hidden.sql"
+   ]
+  },
+  "Pendant Stop Question Shown": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-stop-question.sql"
+   ],
+   "note": "Pre-release sizing assumption of 500 eligible presentations per day. Each presentation can yield at most one answer or dismissal."
+  },
+  "Pendant Stop Question Answered": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-stop-question.sql"
+   ]
+  },
+  "Pendant Stop Question Dismissed": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-stop-question.sql"
    ]
   }
  }

@@ -218,6 +218,36 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tapSyncToStart => 'Tap Sync to start';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Pendant not connected. Connect to sync.';
 
   @override
@@ -9140,7 +9170,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncCardThrottlePaused => 'Syncing paused briefly — it will resume automatically';
 
   @override
-  String get syncCardBackendBusy => 'Omi servers are busy — your recordings will sync once capacity returns';
+  String get syncCardBackendBusy => 'Uploads paused for now';
+
+  @override
+  String get syncCardPausedOnPhone => 'Your audio is saved on this phone.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Unable to determine current firmware version';
@@ -13334,7 +13367,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audio files';
 
   @override
-  String get syncDetailsServerJobs => 'Server jobs (done / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uploaded files awaiting results';
 
   @override
   String get syncDetailsCopy => 'Copy details for support';
@@ -15653,6 +15686,24 @@ class AppLocalizationsEn extends AppLocalizations {
       'Some recordings are still on your device. Let them finish syncing to your phone, then start the update.';
 
   @override
+  String get deleteFromServerTitle => 'Delete Everywhere?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'This recording is uploaded but not transcribed yet. Deleting it also permanently erases the copy on Omi\'s servers, so it will never be transcribed. This can\'t be undone.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Already transcribed. Delete its conversation to remove it.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'This recording will still be processed. You can delete the conversation once it appears.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Deleting here removes the phone copy. Conversations for recordings that have already been transcribed will stay.';
+
+  @override
   String get batteryRestartToRefresh => 'Restart Omi to refresh';
 
   @override
@@ -15782,7 +15833,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
 
   @override
-  String get permissionPrimingNotificationsCta => 'Allow notifications';
+  String get permissionPrimingNotificationsCta => 'Allow Notifications';
 
   @override
   String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';
@@ -16535,4 +16586,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Put Omi on its charger to update. Its battery reading may be out of date.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tap to try again';
+
+  @override
+  String get pairingStopConnecting => 'Stop connecting';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Not nearby ($count)';
+  }
 }

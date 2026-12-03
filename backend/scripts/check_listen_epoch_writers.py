@@ -569,6 +569,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A pure builder that refuses unless current status=='completed' (live_projection.py:37) and not deleted or discarded (:31-35).",
     ),
+    'backend/utils/batch_pipeline/owner_cancel.py::_fence': _writer(
+        NOT_LIVE,
+        "Owner cancel of a queued batch upload: writes batch jobs, queues, allowance holds and the intake (owner_cancel.py:210-218). 'status' is the content-ledger doc's (:222). No conversation row is written.",
+    ),
     'backend/utils/batch_pipeline/record_seal_cluster_repair.py::_run': _writer(
         NOT_LIVE,
         "Writes repair cursors and prunes custody receipts. 'deleted' is a progress-dict key (:1158). Discovery filters status=='completed' (:300).",
@@ -688,6 +692,10 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'A transaction body that writes donor redirects with deleted and discarded True (assignment.py:1583-1588, applied :1764-1768). Targets can be in_progress live rows (:475,:1094).',
         'backend/database/conversations.py::assign_sync_conversation',
+    ),
+    'backend/utils/sync/owner_cancel_legacy.py::_fence': _writer(
+        NOT_LIVE,
+        "Owner cancel of a held legacy sync upload: writes cap holds, the hold summary and the sync_content_ledger doc whose 'status' it sets (owner_cancel_legacy.py:120-146). No conversation row is written.",
     ),
     'backend/utils/sync/pipeline.py::_reprocess_conversation_after_update': _writer(
         NOT_LIVE,

@@ -1620,10 +1620,21 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
             'omi_conversations_v3_end_to_summary_by_arm_seconds',
             'omi_conversations_v3_finish_to_visible_by_arm_seconds',
             'omi_conversations_v3_end_to_done_shown_seconds',
+            'omi_conversations_v3_end_request_to_summary_seconds',
+            'omi_conversations_v3_end_request_to_summary_by_arm_seconds',
+            'omi_conversations_v3_end_request_to_title_seconds',
+            'omi_conversations_v3_end_request_to_title_by_arm_seconds',
+            'omi_conversations_v3_end_tap_to_request_seconds',
+            'omi_conversations_v3_end_tap_to_request_by_arm_seconds',
+            'omi_conversations_v3_end_tap_to_summary_seconds',
+            'omi_conversations_v3_end_tap_to_summary_by_arm_seconds',
+            'omi_conversations_v3_end_tap_to_title_seconds',
+            'omi_conversations_v3_end_tap_to_title_by_arm_seconds',
             'omi_conversations_v3_speech_gap_seconds',
             'omi_conversations_v3_group_max_speech_gap_seconds',
         ]
         counters += ['omi_conversations_v3_summary_wait_total', 'omi_conversations_v3_fast_finish_skipped_total']
+        counters += ['omi_conversations_v3_end_request_matches_total', 'omi_conversations_v3_end_request_taps_total']
 
     if profile == 'sync':
         histograms += [

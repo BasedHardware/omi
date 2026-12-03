@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Report internal transport measurements without a user-visible capture change."
+}

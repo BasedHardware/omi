@@ -1848,6 +1848,8 @@ def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any])
     if existing.get('user_overview'):
         cleaned['overview'] = existing['user_overview']
     data['structured'] = cleaned
+    # Every account: when a derived row first got a valid title, set once by the write that brings it.
+    data.update(v3_metrics.first_title_stamp(existing, data, datetime.now(timezone.utc)))
     if data.get(NOTES_OUTPUT_HASH):
         document_path = '/'.join(('users', uid, 'conversations', str(data['id'])))
         parsed = parse_payload_strict(Structured, cleaned, document_path=document_path)
@@ -1926,6 +1928,9 @@ def persist_processing_result_with_lifecycle(
         evidence_refresh = write_data.pop('_notes_evidence_reprocess', False)
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
+        # A result is a pre-pass snapshot; the v3 writers own these fields (stale pending stranded rows at writing).
+        for field in ('tile_state', 'v3_process_pending', 'summary_covers_through'):
+            write_data.pop(field, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
 
