@@ -341,22 +341,35 @@ async def test_two_concurrent_reconciles_publish_one_copy(strict, monkeypatch):
     assert calls == ['synthetic']
 
 
-def test_delete_during_capture_rearms_purge_at_settlement(strict, monkeypatch):
-    row = {'id': 'c', 'v3_derived': True, 'v3_recording_ids': ['r'], 'started_at': AT, 'finished_at': AT}
+@pytest.mark.parametrize('remaining_speech', [False, True])
+def test_delete_during_capture_rearms_purge_at_settlement(strict, monkeypatch, remaining_speech):
+    end = AT + timedelta(seconds=10)
+    row = {'id': 'c', 'v3_derived': True, 'v3_recording_ids': ['r'], 'started_at': AT, 'finished_at': end}
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
     strict.rows[R] = {
         'id': 'r',
         'recording': True,
         'status': 'in_progress',
         'v3_pending': True,
-        'claims': [{'conversation_id': 'c', 'start': AT, 'end': AT}],
+        'claims': [{'conversation_id': 'c', 'start': AT, 'end': end}],
+        'started_at': AT,
+        'has_content': True,
+        'transcript_segments': [{'text': 'deleted words', 'start': 0, 'end': 9}],
     }
     store.release_claims('synthetic', row, firestore_client=strict)
     assert strict.rows[R]['v3_audio_purge_pending'] is False
     strict.rows[R]['status'] = 'completed'
+    if remaining_speech:
+        strict.rows[R]['transcript_segments'].append({'text': 'retained words', 'start': 12, 'end': 15})
     source = {**strict.rows[R], '_v3_revision': 1}
     token = leases.acquire('synthetic', 'builder', firestore_client=strict)
     store.commit_projection('synthetic', token, {'r': source}, {}, [], [], firestore_client=strict)
+    if remaining_speech:
+        assert strict.rows[R]['v3_pending'] is True
+        assert strict.rows[R]['v3_audio_purge_pending'] is False
+        return
+    assert strict.rows[R]['v3_pending'] is False
+    assert strict.rows[R][store.SOURCE_DISPOSITION_FIELD] == 'deleted_speech'
     assert strict.rows[R]['v3_audio_purge_pending'] is True
     erased = []
     monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)

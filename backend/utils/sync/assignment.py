@@ -12,6 +12,7 @@ from utils.sync import processing_hold, bridge_pending
 from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
+from utils.conversations.v3 import metrics as v3_metrics
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
 import time
 
@@ -378,6 +379,7 @@ def assign_in_transaction(
             raise SyncAssignmentConflict('record privacy changed', subtype=Reason.RECORD_PRIVACY_CHANGED)
     replacement = None
     if record_span is not None:
+        first_landing = None
         if not target or not target_id:
             raise SyncAssignmentConflict('record target missing', subtype=Reason.RECORD_TARGET_MISSING)
         current = decode(target)
@@ -388,6 +390,9 @@ def assign_in_transaction(
             if current.get('recording'):
                 # v3: the landing time commits with the appended speech.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
+                first_landing = v3_metrics.stamp_first_landing(
+                    current, result, has_speech=bool(survivors), had_speech=bool(current.get('transcript_segments'))
+                )
         invalidate(result)
         encoded = encode(result)
         estimated = _stored_document_bytes(collection.document(target_id), encoded, target, invalidate)
@@ -401,6 +406,8 @@ def assign_in_transaction(
                 result['_sync_lineage_repeat_only'] = True
         if target_id not in full_ids and estimated <= SYNC_CONVERSATION_BYTE_BUDGET:
             transaction.update(collection.document(target_id), encoded)
+            if first_landing:
+                result['_sync_v3_first_landings'] = [first_landing]
             result['_sync_projected_size_bucket'] = projected_size_bucket(estimated)
             return result, False, survivors
         replacement = _Plan(
@@ -1112,6 +1119,12 @@ def assign_in_transaction(
             if result.get('recording'):
                 # v3: the landing time commits with the speech it describes.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
+                v3_metrics.stamp_first_landing(
+                    current or {},
+                    result,
+                    has_speech=bool(survivors or any(report.kept for _, report in transfers)),
+                    had_speech=bool(live_row and live_row.get('transcript_segments')),
+                )
         donor_updates = {cid: _donor_redirect_patch(raw, canonical) for cid, raw in matched.items() if cid != canonical}
         custody_donors = {
             row['id']: row
@@ -1532,6 +1545,14 @@ def assign_in_transaction(
         for cid, patch in (accepted.custody_updates or {}).items():
             transaction.update(collection.document(cid), patch)
         index.write(accepted.result, set(accepted.matched) | {accepted.canonical})
+    landings = [
+        v3_metrics.source_labels(accepted.result)
+        for accepted in [chosen, *extra_plans]
+        if accepted.payload.get(v3_metrics.FIRST_LANDING_FIELD)
+        and not (accepted.matched.get(accepted.canonical) or {}).get(v3_metrics.FIRST_LANDING_FIELD)
+    ]
+    if landings:
+        result['_sync_v3_first_landings'] = landings
     if extra_plans:
         result['_sync_size_rollover_rows'] = [(p.result, p.created) for p in extra_plans]
         survivors = [s for p in [chosen, *extra_plans] for s in p.survivors]

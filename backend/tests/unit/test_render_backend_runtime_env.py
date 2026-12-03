@@ -906,6 +906,7 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         'OMI_LLM_GATEWAY_SERVICE_TOKEN',
         'SONIOX_API_KEY',
     }
+    pendant_canary = 'CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256'
     service_baseline = {
         'backend': common
         | {
@@ -928,10 +929,10 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'PLAY_ACCOUNT_ID_HMAC_KEY',
         },
         'backend-sync': common
-        | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY'},
+        | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY', pendant_canary},
         'backend-sync-backfill': common,
-        'backend-integration': common | {'POSTHOG_EVENTS_API_KEY'},
-        'backend-projection-pump': common | {'POSTHOG_EVENTS_API_KEY'},
+        'backend-integration': common | {'POSTHOG_EVENTS_API_KEY', pendant_canary},
+        'backend-projection-pump': common | {'POSTHOG_EVENTS_API_KEY', pendant_canary},
     }
     job_baseline = {
         'notifications-job': {

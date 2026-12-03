@@ -909,6 +909,60 @@
       "scope": "explicit-bridge"
     },
     {
+      "expression": "sum by (reason,protection_level) (rate(omi_conversations_v3_sources_acknowledged_unplaced_total{project_id=\"based-hardware\"}[15m]))",
+      "file": "alerts/conversations-v3-custody.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversations_v3_sources_acknowledged_unplaced_total"
+      ],
+      "owner_title": "Conversations v3 source acknowledged without placement",
+      "owner_uid": "omi-v3-acknowledged-unplaced",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "((sum(increase(omi_conversations_v3_sources_placed_total{source=\"omi\",project_id=\"based-hardware\"}[1h])) / clamp_min(sum(increase(omi_conversations_v3_sources_landed_total{source=\"omi\",project_id=\"based-hardware\"}[1h])), 1)) < bool 0.8) * (sum(increase(omi_conversations_v3_sources_landed_total{source=\"omi\",project_id=\"based-hardware\"}[1h])) >= bool 5)",
+      "file": "alerts/conversations-v3-custody.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversations_v3_sources_landed_total",
+        "omi_conversations_v3_sources_placed_total"
+      ],
+      "owner_title": "Pendant recordings are not gaining card claims",
+      "owner_uid": "omi-v3-pendant-placed-share",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_conversations_v3_sources_placed_total{source=\"omi\",project_id=\"based-hardware\"}[1h] offset 1w)) / (sum(increase(omi_conversations_v3_sources_landed_total{source=\"omi\",project_id=\"based-hardware\"}[1h] offset 1w)) > 0)",
+      "file": "alerts/conversations-v3-custody.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversations_v3_sources_landed_total",
+        "omi_conversations_v3_sources_placed_total"
+      ],
+      "owner_title": "Pendant recordings are not gaining card claims",
+      "owner_uid": "omi-v3-pendant-placed-share",
+      "panel": null,
+      "pointer": "/data/1/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum(increase(omi_conversations_v3_pendant_canary_total{event=\"landed\",project_id=\"based-hardware\"}[3h])) >= bool 5) * ((sum(increase(omi_conversations_v3_pendant_canary_total{event=\"card\",project_id=\"based-hardware\"}[3h])) or ((0 * sum(increase(omi_conversations_v3_pendant_canary_total{event=\"landed\",project_id=\"based-hardware\"}[3h]))) unless sum(omi_conversations_v3_pendant_canary_total{event=\"card\",project_id=\"based-hardware\"}))) == bool 0)",
+      "file": "alerts/conversations-v3-custody.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversations_v3_pendant_canary_total"
+      ],
+      "owner_title": "Internal pendant canary lands speech without new cards",
+      "owner_uid": "omi-v3-pendant-canary-no-cards",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(((max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) > 1000) and on() (delta((max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))))[1h:5m]) > 50)) or (max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) >= 10000) or on() vector(0))",
       "file": "alerts/critical-failures.json",
       "issues": [],
@@ -5465,7 +5519,7 @@
   ],
   "counts": {
     "explicit_bridge": 42,
-    "query_consumers": 366
+    "query_consumers": 370
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

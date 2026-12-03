@@ -2,6 +2,9 @@
 
 import hashlib
 import logging
+import os
+import time
+from hashlib import sha256
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -105,11 +108,13 @@ def observe_live_pending_age(rows, now):
 
 
 VISIBLE_LATENCY = Histogram(
-    'omi_conversations_v3_first_speech_to_visible_seconds', 'First speech to visible projection'
+    'omi_conversations_v3_first_speech_to_visible_seconds',
+    'First durable speech landing to first visible projection',
+    buckets=(1, 5, 15, 30, 60, 120, 180, 300, 600, 1800, 3600),
 )
 
 
-def observe_projection_rows(rows, existing, now):
+def observe_projection_rows(rows, existing):
     for row in rows:
         prior = existing.get(row['id']) or {}
         if (
@@ -118,8 +123,124 @@ def observe_projection_rows(rows, existing, now):
             and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
         ):
             safe_metric(lambda: UNCERTAIN_SHOWN.inc())
-        if row['id'] not in existing:
-            safe_metric(lambda: VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds())))
+
+
+FIRST_LANDING_FIELD = 'v3_first_speech_landed_at'
+SOURCE_DISPOSITION_FIELD = 'v3_source_disposition'
+PROTECTION_LEVELS = ('standard', 'enhanced', 'private', 'other')
+SOURCES_ACKNOWLEDGED_UNPLACED = Counter(
+    'omi_conversations_v3_sources_acknowledged_unplaced_total',
+    'Committed pending clears of unplaced content-bearing sources without a disposition',
+    ['reason', 'protection_level'],
+)
+SOURCE_UNREADABLE = Counter(
+    'omi_conversations_v3_source_unreadable_total',
+    'Failed v3 source reads by bounded exception type, protection level and stored codec',
+    ['exception_type', 'protection_level', 'codec'],
+)
+SOURCES_LANDED = Counter(
+    'omi_conversations_v3_sources_landed_total',
+    'Recordings with their first committed speech landing',
+    ['source', 'protection_level'],
+)
+SOURCES_PLACED = Counter(
+    'omi_conversations_v3_sources_placed_total',
+    'Recordings with their first committed card claim',
+    ['source', 'protection_level'],
+)
+SOURCE_ORPHANS = Gauge(
+    'omi_conversations_v3_source_orphans',
+    'Unclaimed, non-pending, non-terminal content-bearing recordings past 30 minutes',
+    ['protection_level'],
+)
+PENDANT_CANARY = Counter(
+    'omi_conversations_v3_pendant_canary_total',
+    'Speech landings and new cards for the configured internal pendant',
+    ['event'],
+)
+for _event in ('landed', 'card'):
+    PENDANT_CANARY.labels(_event)
+for _level in PROTECTION_LEVELS:
+    SOURCES_ACKNOWLEDGED_UNPLACED.labels('no_claim', _level)
+    SOURCES_ACKNOWLEDGED_UNPLACED.labels('unreadable', _level)
+    SOURCES_LANDED.labels('omi', _level)
+    SOURCES_PLACED.labels('omi', _level)
+
+_unreadable_lock = Lock()
+_last_unreadable_log = {}
+
+
+def protection_level(row):
+    level = row.get('data_protection_level') or 'standard'
+    return level if level in PROTECTION_LEVELS else 'other'
+
+
+def source_labels(row):
+    source = getattr(row.get('source'), 'value', row.get('source'))
+    return (source if source in ('omi', 'phone', 'desktop', 'sdcard') else 'other', protection_level(row))
+
+
+def source_has_content(row):
+    # Batch custody stamps has_content for audio before the transcript arrives.
+    return bool(
+        row.get('transcript_segments') or (row.get('has_content') and not policy.awaiting_batch_transcript(row))
+    )
+
+
+def source_terminal(row):
+    return bool(
+        row.get('deleted')
+        or row.get('discarded')
+        or row.get('sync_merged_into')
+        or row.get('data_protection_level') == 'private'
+        or row.get(SOURCE_DISPOSITION_FIELD)
+        or policy.transcription_failed(row)
+    )
+
+
+def source_unreadable(uid, row, exception_type):
+    raw = row.get('transcript_segments')
+    codec = (
+        'pointer' if isinstance(raw, dict) else 'compressed' if row.get('transcript_segments_compressed') else 'inline'
+    )
+    labels = (exception_type, protection_level(row), codec)
+    SOURCE_UNREADABLE.labels(*labels).inc()
+    now = time.monotonic()
+    with _unreadable_lock:
+        if now - _last_unreadable_log.get(labels, float('-inf')) < 60:
+            return
+        _last_unreadable_log[labels] = now
+    logger.warning(
+        'event=v3_source_unreadable uid_hash=%s exception_type=%s protection_level=%s codec=%s',
+        sha256(uid.encode()).hexdigest()[:16],
+        *labels
+    )
+
+
+def canary_event(uid, event):
+    canary = os.getenv('CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256')
+    if canary and sha256(uid.encode()).hexdigest() == canary:
+        PENDANT_CANARY.labels(event).inc()
+
+
+def source_landed(uid, labels):
+    SOURCES_LANDED.labels(*labels).inc()
+    if labels[0] == 'omi':
+        canary_event(uid, 'landed')
+
+
+def stamp_first_landing(before, patch, *, has_speech, had_speech):
+    # Some empty seeds already carry a landing clock. Existing speech and a prior clock
+    # together distinguish older recordings that already landed before this metric shipped.
+    if (
+        has_speech
+        and patch.get(SPEECH_LANDED_FIELD)
+        and not before.get(FIRST_LANDING_FIELD)
+        and not (had_speech and before.get(SPEECH_LANDED_FIELD))
+    ):
+        patch[FIRST_LANDING_FIELD] = patch[SPEECH_LANDED_FIELD]
+        return source_labels({**before, **patch})
+    return None
 
 
 MANUAL_END_HOME = Counter(

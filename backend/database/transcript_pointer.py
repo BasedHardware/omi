@@ -585,6 +585,10 @@ def _require_segment_list(parsed: Any) -> List[Any]:
     return parsed
 
 
+class TranscriptSegmentsDecryptionError(TranscriptSegmentsDecodeError):
+    """An encrypted transcript failed authentication or decryption."""
+
+
 def decode_stored_transcript(
     uid: str, raw_segments: Any, compressed: bool, *, require_decryption: bool = False
 ) -> List[Any]:
@@ -604,10 +608,11 @@ def decode_stored_transcript(
         return raw_segments
     try:
         if isinstance(raw_segments, str):
-            payload = encryption.decrypt(raw_segments, uid)
-            if require_decryption and payload == raw_segments:
-                # A display fallback is not proof of successful decryption.
-                raise TranscriptSegmentsDecodeError('undecodable transcript_segments: decryption failed')
+            payload = (
+                encryption.decrypt(raw_segments, uid, strict=True)
+                if require_decryption
+                else encryption.decrypt(raw_segments, uid)
+            )
             if compressed:
                 parsed = json.loads(zlib.decompress(bytes.fromhex(payload)).decode('utf-8'))
             else:
@@ -617,6 +622,8 @@ def decode_stored_transcript(
             return _require_segment_list(json.loads(zlib.decompress(raw_segments).decode('utf-8')))
     except TranscriptSegmentsDecodeError:
         raise
+    except encryption.DecryptionError as error:
+        raise TranscriptSegmentsDecryptionError('undecodable transcript_segments: decryption failed') from error
     except (ValueError, TypeError, RecursionError, zlib.error) as error:
         raise TranscriptSegmentsDecodeError('undecodable transcript_segments: invalid encoding') from error
     raise TranscriptSegmentsDecodeError(

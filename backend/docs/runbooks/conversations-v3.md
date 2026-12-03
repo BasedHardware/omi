@@ -107,6 +107,32 @@ processing markers let the next delivery resume. Watch
 `omi_conversations_v3_reconciles_total{outcome="budget_yield"}` alongside task wall time and retry rates.
 Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass budget.
 
+## Recording custody
+
+The builder keeps a recording pending while it retries unreadable or unplaced content. After
+three unsuccessful committed passes it writes `v3_source_disposition` and stops automatic
+retries for that recording. A verified empty projection or intentionally deleted speech receives
+an immediate terminal disposition. Deleted speech can still arm the audio purge. Once the read or plan
+is repaired, `mark_pending` reopens the recording and resets the retry count. Verify both a
+source claim and the matching card's `v3_recording_ids` after a test recovery.
+
+Compare `omi_conversations_v3_sources_landed_total` on the writer with
+`omi_conversations_v3_sources_placed_total` on the builder by source and protection level.
+`omi_conversations_v3_source_orphans` is the builder sweep's hourly indexed metadata census of
+content-bearing recordings finished in the last 48 hours and older than 30 minutes. Absent pending
+markers and absent claims count as false and empty. The scan reads pages of 500 with a 60-second deadline.
+It excludes terminal rows and publishes only after the query completes. An unavailable query
+leaves the last observation in place. Deploy the Firestore composite index before enabling
+this view in production. `omi_conversations_v3_first_speech_to_visible_seconds` measures the
+first durable landing to the first visible builder projection, for sources with a landing clock.
+
+Provision `CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256` outside Git for the authorized internal
+pendant account. Cloud Run binds it on `backend-integration`, its derived `backend-projection-pump`,
+and the `backend-sync` builder. GKE syncs the same private value into `prod-omi-backend-listen-private-env`
+for `backend-listen`; declare only its name in `privateSecretEnv.keys`, then add the value to
+`LISTEN_PRIVATE_ENV` before a listen roll. The canary exports only `landed` and `card` event labels.
+Verify both series reach `gmp-cloud-run` before relying on its three-hour alert.
+
 ## Fewer database requests per pass
 
 Three per-account experiments (Omi flag store rules, default off) make the live builder pass read and write

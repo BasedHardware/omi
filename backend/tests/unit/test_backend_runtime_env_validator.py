@@ -2841,6 +2841,22 @@ def test_prod_cloud_run_secret_bindings_exclude_stale_optional_secrets():
         assert stale_secrets.isdisjoint(secret_names), f'{service_name} introduces an unnecessary runtime secret mount'
 
 
+def test_prod_pendant_canary_secret_is_bound_for_landing_and_card_producers():
+    validator = load_validator()
+    prod = validator._load_yaml(ROOT / 'deploy/runtime_env.yaml')['environments']['prod']
+    name = 'CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256'
+
+    listen = prod['gke']['backend-listen']
+    listen_secret = {'name': 'prod-omi-backend-listen-private-env', 'key': name}
+    assert listen['env'][name] == {'secret': listen_secret}
+    listen_values = validator._load_yaml(ROOT.parent / listen['values_file'])
+    assert name in listen_values['privateSecretEnv']['keys']
+
+    for service in ('backend-integration', 'backend-projection-pump', 'backend-sync'):
+        secrets = prod['cloud_run']['services'][service]['secrets']
+        assert secrets[name] == {'secret': name, 'version': 'latest'}
+
+
 def test_memory_job_retirement_passes_for_repo_manifest():
     validator = load_validator()
     assert validator.validate_runtime_env(env='dev') == []

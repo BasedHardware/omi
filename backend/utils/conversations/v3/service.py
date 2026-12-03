@@ -792,7 +792,7 @@ async def _after_projection(
             # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
             # wake's own name, retried while the builder is busy.
             unscheduled |= not await _wake_settlement(uid, now + RACE_RETRY)
-    metrics.observe_projection_rows(rows, existing, now)
+    metrics.observe_projection_rows(rows, existing)
     if not derive and not on_open and live_title_enabled():
         for row in rows:
             if policy.live_title_candidate(row) and not row.get(policy.LIVE_TITLE_STATE):
@@ -2308,6 +2308,58 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
+def _measure_source_orphans(client, now):
+    cutoff = now - timedelta(minutes=30)
+    counts = dict.fromkeys(metrics.PROTECTION_LEVELS, 0)
+    # Scan recent candidates with a projection so absent v3 markers are available to classify in Python.
+    query = (
+        client.collection_group('conversations')
+        .where(filter=FieldFilter('recording', '==', True))
+        .where(filter=FieldFilter('has_content', '==', True))
+        .where(filter=FieldFilter('finished_at', '>=', now - timedelta(hours=48)))
+        .where(filter=FieldFilter('finished_at', '<=', cutoff))
+        .order_by('finished_at')
+        .order_by('__name__')
+        .select(
+            [
+                'finished_at',
+                'v3_pending',
+                'claims',
+                'data_protection_level',
+                'discarded',
+                'deleted',
+                'sync_merged_into',
+                metrics.SOURCE_DISPOSITION_FIELD,
+                SPEECH_LANDED_FIELD,
+                'status',
+                'record_upload_failed',
+                'finalization_status',
+            ]
+        )
+        .limit(500)
+    )
+    cursor = None
+    deadline = time.monotonic() + 60
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('v3 source orphan census deadline')
+        page = query.start_after(cursor) if cursor is not None else query
+        rows = list(page.stream(retry=FIRESTORE_NO_RETRY, timeout=min(10.0, remaining)))
+        for doc in rows:
+            row = doc.to_dict() or {}
+            landed = outline.instant(row.get(SPEECH_LANDED_FIELD))
+            if not (row.get('v3_pending') or row.get('claims') or metrics.source_terminal(row)) and (
+                landed is None or landed <= cutoff
+            ):
+                counts[metrics.protection_level(row)] += 1
+        if len(rows) < 500:
+            break
+        cursor = rows[-1]
+    for level, count in counts.items():
+        metrics.SOURCE_ORPHANS.labels(level).set(count)
+
+
 async def sweep():
     client = await run_blocking(db_executor, store.get_firestore_client)
     now = datetime.now(timezone.utc)
@@ -2441,6 +2493,12 @@ async def sweep():
     from utils.conversations.v3 import memory
 
     await memory.redrive_pending(client, now)
+    # The sweep runs every five minutes. One indexed census per hour is enough for the orphan signal.
+    if now.minute < 5:
+        try:
+            await run_blocking(db_executor, _measure_source_orphans, client, now)
+        except Exception as error:
+            logger.warning('event=v3_source_orphan_census outcome=unavailable exception_type=%s', type(error).__name__)
     return len(users)
 
 

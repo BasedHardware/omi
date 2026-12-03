@@ -39341,5 +39341,277 @@
         "omi-tier-silent"
       ]
     }
+  },
+  {
+    "uid": "omi-v3-acknowledged-unplaced",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Conversations v3 custody",
+    "title": "Conversations v3 source acknowledged without placement",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum by (reason,protection_level) (rate(omi_conversations_v3_sources_acknowledged_unplaced_total{project_id=\"based-hardware\"}[15m]))",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "NoData",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A v3 builder has cleared pending on content-bearing recordings with no card claim or terminal disposition.",
+      "user_impact": "Pendant speech can be delayed or missing from Home.",
+      "scope": "Production v3 recording pipeline.",
+      "verification": "Evaluate the alert query in Grafana Explore against gmp-cloud-run.",
+      "safe_next_action": "Check the unreadable counter and orphan census, then inspect the source custody path. Re-arm affected recordings after the guard is live.",
+      "runbook": "backend/docs/runbooks/conversations-v3.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census"
+    },
+    "labels": {
+      "alert_identity": "omi-v3-acknowledged-unplaced",
+      "component": "conversations-v3",
+      "impact": "product",
+      "severity": "critical",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h"
+    }
+  },
+  {
+    "uid": "omi-v3-pendant-placed-share",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Conversations v3 custody",
+    "title": "Pendant recordings are not gaining card claims",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "((sum(increase(omi_conversations_v3_sources_placed_total{source=\"omi\",project_id=\"based-hardware\"}[1h])) / clamp_min(sum(increase(omi_conversations_v3_sources_landed_total{source=\"omi\",project_id=\"based-hardware\"}[1h])), 1)) < bool 0.8) * (sum(increase(omi_conversations_v3_sources_landed_total{source=\"omi\",project_id=\"based-hardware\"}[1h])) >= bool 5)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_conversations_v3_sources_placed_total{source=\"omi\",project_id=\"based-hardware\"}[1h] offset 1w)) / (sum(increase(omi_conversations_v3_sources_landed_total{source=\"omi\",project_id=\"based-hardware\"}[1h] offset 1w)) > 0)",
+          "instant": true,
+          "refId": "C"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "NoData",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The one-hour pendant placed-to-landed ratio is below 0.8 with at least five landings. Query C compares the same hour last week.",
+      "user_impact": "Pendant speech can be delayed or missing from Home.",
+      "scope": "Production v3 recording pipeline.",
+      "verification": "Evaluate the alert query in Grafana Explore against gmp-cloud-run.",
+      "safe_next_action": "Compare landed and placed counters by protection level, then check the unreadable counter and orphan census.",
+      "runbook": "backend/docs/runbooks/conversations-v3.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census"
+    },
+    "labels": {
+      "alert_identity": "omi-v3-pendant-placed-share",
+      "component": "conversations-v3",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    }
+  },
+  {
+    "uid": "omi-v3-pendant-canary-no-cards",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Conversations v3 custody",
+    "title": "Internal pendant canary lands speech without new cards",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(sum(increase(omi_conversations_v3_pendant_canary_total{event=\"landed\",project_id=\"based-hardware\"}[3h])) >= bool 5) * ((sum(increase(omi_conversations_v3_pendant_canary_total{event=\"card\",project_id=\"based-hardware\"}[3h])) or ((0 * sum(increase(omi_conversations_v3_pendant_canary_total{event=\"landed\",project_id=\"based-hardware\"}[3h]))) unless sum(omi_conversations_v3_pendant_canary_total{event=\"card\",project_id=\"based-hardware\"}))) == bool 0)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "NoData",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The configured internal pendant landed at least five recordings in three hours and created zero new cards.",
+      "user_impact": "Pendant speech can be delayed or missing from Home.",
+      "scope": "Production v3 recording pipeline.",
+      "verification": "Evaluate the alert query in Grafana Explore against gmp-cloud-run.",
+      "safe_next_action": "Check the canary landing and builder counters, then inspect metadata for a recent recording using the incident runbook.",
+      "runbook": "backend/docs/runbooks/conversations-v3.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census"
+    },
+    "labels": {
+      "alert_identity": "omi-v3-pendant-canary-no-cards",
+      "component": "conversations-v3",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    }
   }
 ]

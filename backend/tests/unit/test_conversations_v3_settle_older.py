@@ -369,7 +369,7 @@ def load_pending_page(strict, uid, **kwargs):
     'exc_cls',
     [store.TranscriptBlobAbsent, store.TranscriptShredded, TranscriptSegmentsDecodeError, FileNotFoundError],
 )
-async def test_permanently_unreadable_recording_clears_pending_and_hold(strict, monkeypatch, exc_cls):
+async def test_permanently_unreadable_recording_retries_without_the_old_hold(strict, monkeypatch, exc_cls):
     live_until(strict, ARRIVAL)
     put(strict, synced('f1', T0, 120, ARRIVAL))
 
@@ -389,7 +389,13 @@ async def test_permanently_unreadable_recording_clears_pending_and_hold(strict, 
     with monkeypatch.context() as fault:
         fault.setattr(store.conversations, 'decode_transcript_segments_verified', fail_permanently)
         assert await run(deadline) == 'committed'
+        row = strict.rows[path('f1')]
+        assert row['v3_pending'] is True
+        assert row[policy.SETTLE_UNTIL_FIELD] is None
+        for attempt in range(1, store.SOURCE_RETRY_LIMIT):
+            assert await run(deadline + timedelta(minutes=attempt)) == 'committed'
     row = strict.rows[path('f1')]
+    assert row[store.SOURCE_DISPOSITION_FIELD] == 'unreadable'
     assert row['v3_pending'] is False
     assert row['v3_pending_since'] is None
     assert row[policy.SETTLE_UNTIL_FIELD] is None
@@ -427,10 +433,14 @@ async def test_permanently_unreadable_sibling_does_not_block_remaining_held_sour
     (card,) = cards(strict, 'f2')
     assert card['v3_recording_ids'] == ['f2'] and not planner_open(card)
     assert not cards(strict, 'f1')
-    for rid in ('f1', 'f2'):
-        assert strict.rows[path(rid)]['v3_pending'] is False
-        assert strict.rows[path(rid)]['v3_pending_since'] is None
-        assert strict.rows[path(rid)][policy.SETTLE_UNTIL_FIELD] is None
+    unreadable = strict.rows[path('f1')]
+    assert unreadable['v3_pending'] is True
+    assert unreadable[store.SOURCE_RETRY_FIELD] == 1
+    assert unreadable[policy.SETTLE_UNTIL_FIELD] is None
+    settled = strict.rows[path('f2')]
+    assert settled['v3_pending'] is False
+    assert settled['v3_pending_since'] is None
+    assert settled[policy.SETTLE_UNTIL_FIELD] is None
 
 
 @pytest.mark.asyncio

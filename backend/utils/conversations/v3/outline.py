@@ -316,6 +316,26 @@ def _held_cuts(members, lines, now, silence_gap, continuity):
     return held
 
 
+def _speech_span(origin, segment):
+    start = float(segment.get('start') or 0)
+    end = max(float(segment.get('end') or 0), start)
+    return origin + timedelta(seconds=start), origin + timedelta(seconds=end)
+
+
+def _speech_deleted(start, end, spans):
+    return any(start < utc(span['end']) and end > utc(span['start']) for span in spans)
+
+
+def all_speech_deleted(row):
+    """Use the same suppression as the planner to prove there is no speech left to place."""
+    spans = row.get('deleted_spans')
+    origin = utc(row.get('started_at')) or utc(row.get('recorded_start'))
+    if not spans or origin is None:
+        return False
+    speech = [segment for segment in row.get('transcript_segments') or () if str(segment.get('text') or '').strip()]
+    return bool(speech) and all(_speech_deleted(*_speech_span(origin, segment), spans) for segment in speech)
+
+
 def stretches(
     members,
     now,
@@ -361,8 +381,7 @@ def stretches(
             text = str(segment.get('text') or '').strip()
             if not text:
                 continue
-            start = origin + timedelta(seconds=float(segment.get('start') or 0))
-            end = origin + timedelta(seconds=max(float(segment.get('end') or 0), float(segment.get('start') or 0)))
+            start, end = _speech_span(origin, segment)
             normalized = ' '.join(text.casefold().split())
             # Only duplicate capture is dropped: the same speech recorded by another recording at an
             # overlapping time. A speaker repeating a sentence within one recording is real speech.
@@ -395,7 +414,7 @@ def stretches(
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
             if dedupe_sync_repeats and sync_repeats.covers(segment):
                 covering.append((start, end, text))
-            if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
+            if _speech_deleted(start, end, row.get('deleted_spans') or ()):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}

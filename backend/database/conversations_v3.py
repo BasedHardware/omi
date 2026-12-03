@@ -85,6 +85,7 @@ from config.conversations_v3 import (
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
+    all_speech_deleted,
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
     SIBLING_BY_WINDOW,
@@ -311,6 +312,11 @@ def terminal_recording(row):
     return row.get('deleted') or row.get('discarded') or row.get('sync_merged_into')
 
 
+SOURCE_RETRY_LIMIT = 3
+SOURCE_RETRY_FIELD = 'v3_source_retry_count'
+SOURCE_DISPOSITION_FIELD = metrics.SOURCE_DISPOSITION_FIELD
+
+
 def recording_input(uid, snapshot, *, skip_terminal=False):
     if not snapshot.exists:
         return None
@@ -327,7 +333,8 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
                 row = decode_row(uid, snapshot, data=dict(raw))
             else:
                 row = decode_row(uid, snapshot)
-        except (ValueError, TypeError, FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, Conflict):
+        except (ValueError, TypeError, FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, Conflict) as error:
+            metrics.safe_metric(lambda: metrics.source_unreadable(uid, raw, type(error).__name__))
             row = None
         if row is not None:
             row['_v3_fence'] = source_fence(raw)
@@ -1696,6 +1703,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
             skip_unchanged
             and row.get('v3_pending') is True
             and isinstance(row.get('v3_pending_since'), datetime)
+            and not row.get(SOURCE_DISPOSITION_FIELD)
             and (not manual_end or row.get('v3_manual_end') is True)
         ):
             # Already marked: no write now, but the read still took the row's lock inside a transaction.
@@ -1704,6 +1712,8 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
         # The landing time (SPEECH_LANDED_FIELD) is stamped by the transaction that commits the speech,
         # not here: a reconcile can run between that commit and this re-arm.
         update = {'v3_pending': True, 'v3_pending_since': row.get('v3_pending_since') or datetime.now(timezone.utc)}
+        if row.get(SOURCE_DISPOSITION_FIELD):
+            update.update({SOURCE_RETRY_FIELD: 0, SOURCE_DISPOSITION_FIELD: None})
         if manual_end:
             update['v3_manual_end'] = True
         changed[0] = 'already_pending' if all(row.get(k) == v for k, v in update.items()) else 'armed'
@@ -1787,6 +1797,38 @@ def _unlocked_lease_update(lease, batch_rows, planned, page, key, clear_pending,
     elif indexed or unlocked:
         update['unlocked_ids'] = sorted((indexed - {row['id'] for row in batch_rows}) | unlocked)
     return update
+
+
+def _observe_projection_commit(uid, recordings, sources, rows, existing, written, clearing):
+    for row in rows:
+        if row['id'] not in written or row['id'] in existing or row.get('deleted'):
+            continue
+        if any(
+            metrics.source_labels(sources[rid][0])[0] == 'omi'
+            for rid in row.get('v3_recording_ids') or ()
+            if rid in sources
+        ):
+            metrics.canary_event(uid, 'card')
+    now = datetime.now(timezone.utc)
+    for rid, (before, patch) in sources.items():
+        if rid not in written:
+            continue
+        if not before.get('claims') and patch.get('v3_first_claimed'):
+            metrics.SOURCES_PLACED.labels(*metrics.source_labels(before)).inc()
+        if patch.get('v3_first_visible') and not before.get('v3_first_visible'):
+            landed = instant(before.get(metrics.FIRST_LANDING_FIELD) or before.get(metrics.SPEECH_LANDED_FIELD))
+            if landed is not None:
+                metrics.VISIBLE_LATENCY.observe(max(0, (now - landed).total_seconds()))
+        if (
+            clearing
+            and before.get('v3_pending')
+            and patch.get('v3_pending') is False
+            and metrics.source_has_content(recordings[rid])
+            and not metrics.source_terminal({**before, **patch})
+            and not patch.get('claims', before.get('claims'))
+        ):
+            reason = 'unreadable' if recordings[rid].get('_v3_unreadable') else 'no_claim'
+            metrics.SOURCES_ACKNOWLEDGED_UNPLACED.labels(reason, metrics.protection_level(before)).inc()
 
 
 def commit_projection(
@@ -2189,6 +2231,23 @@ def commit_projection(
         replaced = (
             {r['id'] for r in batch_rows} | set(absorbed) | deleting | (retired | settle.keys() if final else set())
         )
+        visible_sources = {
+            rid
+            for row in batch_rows
+            if key == 'builder'
+            and row['id'] in written
+            and not (row.get('deleted') or row.get('discarded'))
+            and home_visibility_index.visible(row)
+            for rid in row.get('v3_recording_ids') or ()
+        }
+
+        def stamp_placement(rid, patch):
+            before = observed[rid]
+            if key == 'builder' and patch['claims'] and not before.get('v3_first_claimed'):
+                patch['v3_first_claimed'] = True
+            if rid in visible_sources and not before.get('v3_first_visible'):
+                patch['v3_first_visible'] = True
+
         for rid, recording in recordings.items():
             if (
                 recording.get('deleted')
@@ -2225,6 +2284,7 @@ def commit_projection(
                     or recording.get('v3_pending_since')
                     or datetime.now(timezone.utc),
                 }
+                stamp_placement(rid, update)
                 staged['recordings'][rid] = (observed[rid], update)
                 guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
@@ -2269,10 +2329,55 @@ def commit_projection(
                 and recording.get('status') == 'completed',
                 **(backfill_conversion(recording) if recording.get('_v3_derive') else {}),
             }
+            if key == 'builder' and final and clear_pending:
+                before = observed[rid]
+                content = metrics.source_has_content(recording)
+                terminal = metrics.source_terminal({**recording, SOURCE_DISPOSITION_FIELD: None})
+                unreadable = recording.get('_v3_unreadable')
+                # A failed read cannot prove existing claims cover the pending revision. A healthy
+                # source that produced no claim likewise needs an explicit disposition.
+                empty_projection = (
+                    not unreadable
+                    and not recording.get('transcript_segments')
+                    and recording.get('record_projection_revision')
+                )
+                if before.get('v3_pending') and content and not terminal and not (claims or wake_at) and not unreadable:
+                    if update['v3_audio_purge_pending'] and all_speech_deleted(recording):
+                        update[SOURCE_DISPOSITION_FIELD] = 'deleted_speech'
+                    elif empty_projection:
+                        update[SOURCE_DISPOSITION_FIELD] = 'empty_transcript'
+                if update.get(SOURCE_DISPOSITION_FIELD):
+                    update[SOURCE_RETRY_FIELD] = 0
+                elif before.get('v3_pending') and content and not terminal and (unreadable or not (claims or wake_at)):
+                    attempts = min(
+                        SOURCE_RETRY_LIMIT,
+                        (0 if before.get(SOURCE_DISPOSITION_FIELD) else int(before.get(SOURCE_RETRY_FIELD) or 0)) + 1,
+                    )
+                    update.update({SOURCE_RETRY_FIELD: attempts, SOURCE_DISPOSITION_FIELD: None})
+                    if attempts < SOURCE_RETRY_LIMIT:
+                        # The source is still pending, so audio purging cannot run yet. Keep
+                        # the obligation only on the terminal clear below; otherwise a deleted
+                        # source that remains unreadable would lose its purge marker at exhaustion.
+                        update['v3_audio_purge_pending'] = False
+                        # Move behind the current pending page. The pending chain and sweep both see it.
+                        update.update(v3_pending=True, v3_pending_since=now)
+                    else:
+                        # Terminal for automatic retries. mark_pending can explicitly reopen it
+                        # when the read path is repaired. Keep any deletion-triggered purge
+                        # obligation computed above so the purge sweep can erase deleted audio.
+                        update.update(TERMINAL_PENDING_CLEAR)
+                        update[SOURCE_DISPOSITION_FIELD] = 'unreadable' if unreadable else 'unplaced'
+                elif (
+                    not unreadable
+                    and (claims or wake_at or terminal)
+                    and (before.get(SOURCE_RETRY_FIELD) or before.get(SOURCE_DISPOSITION_FIELD))
+                ):
+                    update.update({SOURCE_RETRY_FIELD: 0, SOURCE_DISPOSITION_FIELD: None})
             if recording.get('_v3_rederive_live'):
                 # A live re-derive loads only settled sources (never pending) and changes nothing but their
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
                 update = {'claims': claims}
+            stamp_placement(rid, update)
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
             guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
@@ -2396,6 +2501,12 @@ def commit_projection(
                 )
             )
             raise
+        if key == 'builder':
+            metrics.safe_metric(
+                lambda: _observe_projection_commit(
+                    uid, recordings, staged['recordings'], batch_rows, existing, written, final and clear_pending
+                )
+            )
         moved.update(batch_moved)
         written_rows.update(written)
         skipped_rows.update(skipped)
@@ -2419,6 +2530,8 @@ def commit_projection(
                     'v3_pending',
                     'v3_pending_since',
                     'v3_audio_purge_pending',
+                    'v3_first_claimed',
+                    'v3_first_visible',
                     'backfill_superseded',
                     *COMMIT_STAMPED_FIELDS,
                 }

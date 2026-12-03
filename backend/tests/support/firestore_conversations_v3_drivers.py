@@ -406,6 +406,7 @@ def entries():
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.service.sweep'),
+        DriverEntry('utils.conversations.v3.service._measure_source_orphans', base={'now': FROZEN_NOW}),
         CoveredByEntry(
             'utils.conversations.v3.memory.redrive_pending',
             covered_by=('utils.conversations.v3.service.sweep',),
