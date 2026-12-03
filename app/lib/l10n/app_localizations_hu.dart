@@ -9,6 +9,13 @@ class AppLocalizationsHu extends AppLocalizations {
   AppLocalizationsHu([String locale = 'hu']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Felvételmegbízhatósági jelentések megosztása';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Körülbelül 12 óránként megosztja az Omi ügyfélszolgálatával a szakaszok pontos rögzítési idejét, a feltöltés és a visszaigazolás állapotát, valamint az eszköz állapotát. A fiókjához kapcsolt jelentéseket 30 napig tároljuk. Hangot és beszélgetésszöveget nem tartalmaznak. A képernyő megnyitásakor is küldünk jelentést, percenként legfeljebb egyszer.';
+
+  @override
   String get sessionExpiredSignInAgain => 'A munkamenet lejárt — jelentkezz be újra.';
 
   @override
@@ -217,6 +224,36 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Érintsd meg a Szinkronizálást az indításhoz';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'A medál nincs csatlakoztatva. Csatlakoztasd a szinkronizáláshoz.';
@@ -9187,8 +9224,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncCardThrottlePaused => 'A szinkronizálás rövid időre szünetel — automatikusan folytatódik';
 
   @override
-  String get syncCardBackendBusy =>
-      'Az Omi szerverei leterheltek — a felvételeid szinkronizálódnak, amint felszabadul a kapacitás';
+  String get syncCardBackendBusy => 'A feltöltések egyelőre szünetelnek';
+
+  @override
+  String get syncCardPausedOnPhone => 'A hanganyagod ezen a telefonon van mentve.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'A jelenlegi firmware verziója nem határozható meg';
@@ -13402,7 +13441,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Hangfájlok';
 
   @override
-  String get syncDetailsServerJobs => 'Szerverfeladatok (kész / összes)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Eredményre váró feltöltött fájlok';
 
   @override
   String get syncDetailsCopy => 'Részletek másolása az ügyfélszolgálatnak';
@@ -15728,6 +15767,24 @@ class AppLocalizationsHu extends AppLocalizations {
       'Néhány felvétel még az eszközödön van. Várd meg, amíg a telefonodra szinkronizálásuk befejeződik, majd indítsd el a frissítést.';
 
   @override
+  String get deleteFromServerTitle => 'Törlés mindenhonnan?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Ez a felvétel fel van töltve, de még nincs átírva. A törlés az Omi szerverein lévő példányt is véglegesen eltávolítja, így soha nem lesz átírva. Ez nem vonható vissza.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Már át lett írva. Az eltávolításhoz töröld a beszélgetését.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'A felvétel feldolgozása folytatódik. A beszélgetést törölheted, miután megjelent.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Az itteni törlés eltávolítja a másolatot a telefonról. A már átírt felvételekhez tartozó beszélgetések megmaradnak.';
+
+  @override
   String get batteryRestartToRefresh => 'Indítsa újra az Omit a frissítéshez';
 
   @override
@@ -16622,4 +16679,18 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'A frissítéshez helyezze az Omi eszközt a töltőjére. Az akkumulátor kijelzett értéke elavult lehet.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Még csatlakozik · tartsd a telefonod közelében';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Koppints az újrapróbáláshoz';
+
+  @override
+  String get pairingStopConnecting => 'Csatlakozás leállítása';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nincs a közelben ($count)';
+  }
 }

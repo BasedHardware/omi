@@ -954,6 +954,7 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
@@ -1376,6 +1377,7 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
@@ -1751,6 +1753,7 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
@@ -2108,6 +2111,7 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}

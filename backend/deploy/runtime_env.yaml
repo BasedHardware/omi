@@ -1021,6 +1021,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1436,6 +1437,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1840,6 +1842,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2234,6 +2237,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -3600,6 +3604,10 @@ environments:
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
             value: '100'
+          AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED:
+            value: 'false'
+            category: ops_kill
+          NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
           SYNC_TASKS_PROJECT:
             value: based-hardware
@@ -3656,6 +3664,10 @@ environments:
             value: 'on'
             category: ops_kill
           PUSHER_MAX_ABANDON_RECORD_DRAINS: {value: '4', category: rollout}
+          AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED:
+            value: 'false'
+            category: ops_kill
+          NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
           STT_GPU_FLEET_OFF:
             value: 'true'
             category: ops_kill
@@ -4063,6 +4075,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4705,6 +4718,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5330,6 +5344,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5937,6 +5952,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6423,6 +6439,8 @@ environments:
               value: based-hardware
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
@@ -6491,6 +6509,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6968,6 +6987,8 @@ environments:
               value: based-hardware
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'false', category: rollout}
             OMI_PROCESS_ROLE:
               value: projection_pump
             BATCH_PIPELINE_PROJECTION_PUMP_ENABLED: {value: 'false', category: rollout}
@@ -7026,6 +7047,9 @@ environments:
             PINECONE_API_KEY:
               secret: PINECONE_API_KEY
               version: latest
+            REDIS_DB_PASSWORD:
+              secret: REDIS_DB_PASSWORD
+              version: latest
           env:
             FIRESTORE_READ_LEDGER:
               value: '1'
@@ -7071,6 +7095,10 @@ environments:
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
+            REDIS_DB_HOST:
+              value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
+            REDIS_DB_PORT:
+              value: '13151'
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             CONVERSATIONS_V3:

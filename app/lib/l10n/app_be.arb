@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Абагульваць справаздачы аб надзейнасці запісу",
+    "chunkTimelineSharingDescription": "Прыкладна кожныя 12 гадзін служба падтрымкі Omi атрымлівае дакладны час запісу фрагментаў, стан запампоўкі і пацвярджэння, а таксама стан прылады. Справаздачы прывязаны да вашага ўліковага запісу, захоўваюцца 30 дзён і не ўтрымліваюць аўдыя або тэксту размоў. Пры адкрыцці гэтага экрана таксама адпраўляецца справаздача, не часцей за раз на хвіліну.",
     "@@locale": "be",
     "sessionExpiredSignInAgain": "Сеанс скончыўся — увайдзіце зноў.",
     "@@last_modified": "2024-12-26",
@@ -10306,7 +10308,8 @@
     "syncProcessingBackgroundHint": "Працэс працягваецца ў фонавым рэжыме — вы можаце пакінуць гэты экран.",
     "syncCardRateLimited": "Дасягнуты ліміт сумленнага выкарыстання — сінхранізацыя адновіцца аўтаматычна",
     "syncCardThrottlePaused": "Сінхранізацыя ненадоўга прыпынена — яна адновіцца аўтаматычна",
-    "syncCardBackendBusy": "Серверы Omi загружаныя — вашы запісы сінхранізуюцца, калі з'явіцца магчымасць",
+    "syncCardBackendBusy": "Запампоўка пакуль прыпынена",
+    "syncCardPausedOnPhone": "Ваша аўдыя захоўваецца на гэтым тэлефоне.",
     "unableToDetermineFirmwareVersion": "Не ўдалося вызначыць бягучую версію прашыўкі",
     "applyCodeToCurrentPlan": "Ужыць да бягучага плана",
     "subscriptionCodeResult": "{result, select, applied{Код ужыты да вашага бягучага плана.} refused{Немагчыма ўжыць код. Праверце код і патрэбны план.} conflict{Код ужо выкарыстаны або план ужо мае зніжку.} rateLimited{Зашмат спроб. Пачакайце і паспрабуйце пазней.} other{Не ўдалося ўжыць код. Паспрабуйце яшчэ раз.}}",
@@ -11483,7 +11486,7 @@
     "syncDetailsWaitingOnPhone": "Чакае на гэтым тэлефоне",
     "syncDetailsTranscribing": "Пераўтварэнне ў тэкст",
     "syncDetailsAudioFiles": "Аўдыяфайлы",
-    "syncDetailsServerJobs": "Заданні сервера (гатова / усяго)",
+    "syncDetailsUploadedFilesAwaitingResults": "Адпраўленыя файлы ў чаканні вынікаў",
     "syncDetailsCopy": "Скапіяваць дэталі для падтрымкі",
     "chatAppsChannelPlanRequired": "Даступна ў Omi Pro",
     "chatAppsAtCapacity": "{app} цалкам запоўнены",
@@ -12245,6 +12248,11 @@
     "firmwareNewestSupportedForDevice": "Ваша прылада ўжо працуе на найноўшай падтрыманай версіі прашыўкі",
     "firmwareSyncRecordingsFirstTitle": "Спачатку сінхранізуйце свае запісы",
     "firmwareSyncRecordingsFirstMessage": "Некаторыя запісы ўсё яшчэ на вашай прыладзе. Дайце ім завяршыць сінхранізацыю на тэлефон, а потым пачніце абнаўленне.",
+    "deleteFromServerTitle": "Выдаліць усюды?",
+    "deleteFromServerMessage": "Гэты запіс загружаны, але яшчэ не расшыфраваны. Выдаленне таксама назаўсёды сатрэ копію на серверах Omi, таму ён ніколі не будзе расшыфраваны. Гэта нельга адмяніць.",
+    "deletedRecordingAlreadyTranscribed": "Ужо расшыфравана. Выдаліце размову, каб прыбраць запіс.",
+    "deletedRecordingWillBeProcessed": "Апрацоўка гэтага запісу працягнецца. Вы зможаце выдаліць размову, калі яна з’явіцца.",
+    "deleteRecordingKeepsConversation": "Выдаленне тут прыбірае копію з тэлефона. Размовы для ўжо транскрыбаваных запісаў застаюцца.",
     "batteryRestartToRefresh": "Перазагрузіце Omi, каб абнавіць паказанне",
     "onTheWayAllowanceHeldTitle": "Будуць апрацаваны {date}, калі абновяцца вашыя хвіліны",
     "onTheWayAllowanceHeldUpgrade": "Або апрацуйце іх адразу з абнаўленнем плана",
@@ -12492,5 +12500,9 @@
     "onDeviceModelSwitchTitle": "Пераключыць мадэль распазнавання маўлення?",
     "onDeviceModelSwitchMessage": "Бягучая мадэль будзе выдалена з гэтага тэлефона, а {model} ({size}) будзе спампавана.",
     "onDeviceModelSwitch": "Пераключыць",
-    "firmwareBatteryNeedsCharger": "Пакладзіце Omi на зарадную прыладу для абнаўлення. Паказанне батарэі можа быць неактуальным."
+    "firmwareBatteryNeedsCharger": "Пакладзіце Omi на зарадную прыладу для абнаўлення. Паказанне батарэі можа быць неактуальным.",
+    "pairingDeviceStillConnecting": "Усё яшчэ падключаем · трымаеце побач з тэлефонам",
+    "pairingDeviceTapToRetry": "Націсніце, каб паспрабаваць яшчэ раз",
+    "pairingStopConnecting": "Спыніць падключэнне",
+    "pairingNotNearbyCount": "Не поблизу ({count})"
 }
