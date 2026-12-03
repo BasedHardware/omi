@@ -1,0 +1,18 @@
+SELECT toDate(toTimeZone(timestamp, 'America/New_York')) AS day, mobile_release, @@assignment@@ AS rollout_assignment,
+    toString(props.wal_journal_setting) AS journal_setting, toString(props.mode) AS recording_mode,
+    uniqExact(person_id) AS measured_people, count() AS samples,
+    round(sum(ms) / 3600000, 2) AS observed_hours,
+    round(sumIf(ms, cpu IS NOT NULL) / 3600000, 2) AS cpu_observed_hours,
+    round(3600 * sum(cpu) / nullIf(sumIf(ms, cpu IS NOT NULL), 0), 2) AS cpu_seconds_per_hour,
+    round(quantile(0.9)(greatest(toFloat(props.rss_start_bytes), toFloat(props.rss_end_bytes))) / 1048576, 1) AS sampled_rss_p90_mib,
+    round(sum(toFloat(props.wal_written_bytes)) * 3600000 / nullIf(sum(ms), 0) / 1048576, 2) AS wal_mib_per_hour,
+    round(sum(toFloat(props.batch_body_attempted_bytes)) * 3600000 / nullIf(sum(ms), 0) / 1048576, 2) AS upload_attempt_mib_per_hour
+FROM (
+    SELECT *, toFloat(props.observed_ms) AS ms, toFloat(props.cpu_ms) AS cpu
+    FROM (@@mobile_events@@)
+    WHERE event = 'Mobile Recording Resource Sample'
+        AND concat(platform, '/', toString(props.observation_build)) = mobile_release
+)
+GROUP BY day, mobile_release, rollout_assignment, journal_setting, recording_mode
+ORDER BY day DESC, samples DESC
+LIMIT 10000

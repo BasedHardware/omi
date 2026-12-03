@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from batch_quantile_view import make_view
 from checkpoint_view import checkpoint_view
+from mobile_release import readiness_view, release_query
 from dashboard_latency_views import make_views
 from dashboard_views import causes, periods
 
@@ -32,6 +33,7 @@ def saved_views(series, checkpoints, latency):
         raise ValueError("Checkpoint snapshot differs from the series snapshot")
     daily = make_views(latency, series)
     return {
+        "conversation_readiness_mobile_release": readiness_view(series),
         "conversation_readiness_periods": periods(series),
         "conversation_readiness_miss_reasons": causes(series),
         "conversation_readiness_checkpoints": checkpoint_view(checkpoints, series),
@@ -62,6 +64,8 @@ def tile_definitions(manifest, args):
             )
             continue
         sql = (HERE / "queries" / (tile["sql"] + ".hogql")).read_text().rstrip()
+        if "@@mobile_events@@" in sql:
+            sql = release_query(sql, tile.get("event_window", "timestamp >= now() - INTERVAL 8 DAY"))
         source = {"kind": "HogQLQuery", "query": substitute(sql, {**bindings, **tile.get("parameters", {})})}
         if "filters" in tile:
             source["filters"] = tile["filters"]
@@ -105,6 +109,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("setup")
+    export = sub.add_parser("release-hours", help="Render a private PostHog CSV export for a whole-hour UTC range")
+    export.add_argument("--since", type=int, required=True, help="Inclusive Unix epoch, whole hour")
+    export.add_argument("--until", type=int, required=True, help="Exclusive Unix epoch, whole hour")
     views = sub.add_parser("views")
     for name in ("series", "checkpoints", "latency"):
         views.add_argument(name, type=Path)
@@ -118,6 +125,12 @@ def main():
     layout.add_argument("dashboard_state", type=Path, help="Current dashboard-get JSON")
     args = parser.parse_args()
     manifest = read(HERE / "dashboard.json")
+    if args.command == "release-hours":
+        if args.since % 3600 or args.until % 3600 or args.until <= args.since:
+            parser.error("release-hours requires an increasing whole-hour range")
+        window = f"timestamp >= toDateTime({args.since}) AND timestamp < toDateTime({args.until})"
+        print(release_query((HERE / "queries/release-hour-export.hogql").read_text(), window))
+        return
     if args.command == "setup":
         calls = [("dashboard-create", manifest["dashboard"]), ("sql-variables-create", manifest["variable"])]
     elif args.command == "views":

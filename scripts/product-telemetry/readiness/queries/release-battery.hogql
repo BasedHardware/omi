@@ -1,0 +1,20 @@
+SELECT toDate(toTimeZone(timestamp, 'America/New_York')) AS day, mobile_release, @@assignment@@ AS rollout_assignment,
+    count() AS samples, countIf(usable) AS usable_intervals, uniqExactIf(person_id, usable) AS measured_people,
+    round(sumIf(seconds, usable) / 3600, 2) AS observed_hours,
+    round(3600 * sumIf(previous_level - level, usable) / nullIf(sumIf(seconds, usable), 0), 2) AS battery_points_per_hour
+FROM (
+    SELECT *, toFloat(props.battery_interval_seconds) AS seconds,
+        toFloat(props.previous_battery_level) AS previous_level, toFloat(props.battery_level) AS level,
+        props.battery_interval_validity = 'same_build'
+            AND concat(platform, '/', toString(props.battery_observation_build)) = mobile_release
+            AND lower(toString(props.battery_charging)) IN ('false','0')
+            AND lower(toString(props.previous_battery_charging)) IN ('false','0')
+            AND lower(coalesce(toString(props.charging_observed_in_interval), 'false')) IN ('false','0')
+            AND level >= 0 AND previous_level <= 100 AND previous_level >= level
+            AND seconds > 0 AND seconds <= 3600 AS usable
+    FROM (@@mobile_events@@)
+    WHERE event = 'Phone Battery Sample'
+)
+GROUP BY day, mobile_release, rollout_assignment
+ORDER BY day DESC, samples DESC
+LIMIT 10000

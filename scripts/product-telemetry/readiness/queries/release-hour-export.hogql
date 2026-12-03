@@ -1,0 +1,7 @@
+SELECT uid, toUnixTimestamp(toStartOfHour(timestamp)) AS hour_epoch,
+    if(uniqExact(mobile_release) = 1, min(mobile_release), 'mixed') AS mobile_release,
+    count() OVER () AS expected_rows
+FROM (@@mobile_events@@)
+GROUP BY uid, hour_epoch
+ORDER BY hour_epoch, uid
+LIMIT 100000
