@@ -870,9 +870,13 @@ def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, exp
             allow_token_mint=False,
         )
     except BatchPrivacyBlocked:
-        decision(site, 'cert_allow_full_deny' if evaluation.accepted else 'agree', current)
+        # A serving ('on') owner's fallback walk is not a comparison: only the
+        # shadow and sample cohorts count, as at the transactional sites.
+        if current in COHORTS:
+            decision(site, 'cert_allow_full_deny' if evaluation.accepted else 'agree', current)
         raise
-    decision(site, 'agree', current)
+    if current in COHORTS:
+        decision(site, 'agree', current)
     return Permit(live_sent + PRECALL_MARGIN_SECONDS, 'live')
 
 

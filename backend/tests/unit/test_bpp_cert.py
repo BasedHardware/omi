@@ -791,6 +791,22 @@ def test_timed_out_request_with_a_late_result_stays_counted_until_the_worker_end
     assert results == ['late result'] and cert.inflight('external') == 0
 
 
+def test_a_serving_owner_precall_fallback_is_not_a_comparison(w):
+    """Panel review-20261203t050735-2fe9 F2: an 'on' fallback walk never lands in the shadow cohort."""
+    before = {
+        (cohort, outcome): count(cert.DECISIONS, 'stt_precall', cohort, outcome)
+        for cohort in cert.COHORTS
+        for outcome in cert.OUTCOMES
+    }
+    permit = cert.authorize_precall(w.db, UID, ('source',), 'stt_precall')  # miss: walks live
+    assert permit.source == 'live'
+    w.db.rows[TOMBSTONE] = {}
+    with pytest.raises(privacy.BatchPrivacyBlocked):
+        cert.authorize_precall(w.db, UID, ('source',), 'stt_precall')
+    after = {key: count(cert.DECISIONS, 'stt_precall', *key) for key in before}
+    assert after == before
+
+
 def test_shadow_and_live_permits_hold_nothing(w, monkeypatch):
     w.check()
     monkeypatch.setenv('BPP_CERT_MODE', 'shadow')
