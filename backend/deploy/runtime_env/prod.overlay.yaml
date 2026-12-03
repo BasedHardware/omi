@@ -801,7 +801,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '25'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -1276,7 +1276,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '25'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -1748,7 +1748,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '25'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -2254,7 +2254,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '25'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
