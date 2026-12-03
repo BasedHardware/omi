@@ -193,6 +193,13 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
+    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split(
+        '\n  replay-harness-phase0a-gauntlet:\n', 1
+    )[0]
+    assert "github.event_name != 'pull_request'" in pipeline_lab
+    assert "github.event_name != 'push'" in pipeline_lab
+    merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
+    assert 'pipeline-lab-scenarios' not in merge_gate
     # `!cancelled()` (not `always()`): a run cancelled by cancel-in-progress
     # must leave the gate neutral instead of executing against `cancelled`
     # upstream results and minting a red check with no code cause.

@@ -21,7 +21,7 @@ env:
 jobs:
   resolve:
     name: Request UI approval evaluation
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || github.event.issue.pull_request
+    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(fromJSON('[43514161,9387252]'), github.event.comment.user.id))
     permissions:
       actions: write
       contents: write

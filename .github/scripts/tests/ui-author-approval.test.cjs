@@ -47,6 +47,22 @@ test('API truncation fails closed even with approval', () => {
   assert.equal(decision({...pr,commits:250},ui,[],[approve]).allowed,false);
   assert.equal(decision({...pr,changed_files:3001},ui,[],[approve]).allowed,false);
 });
+test('issue-comment filtering matches the implementation approver IDs', () => {
+  const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
+  const source = readFileSync(join(__dirname,'../ui-author-approval.cjs'),'utf8');
+  const resolveJob = workflow.split('  resolve:\n')[1].split('\n  guard:\n')[0];
+  const declarations = Object.fromEntries([...source.matchAll(/const (NIK_ID|ACTOR_ID) = (\d+);/g)]
+    .map(([,name,id]) => [name,Number(id)]));
+  assert.deepEqual(Object.keys(declarations).sort(),['ACTOR_ID','NIK_ID']);
+  assert.match(source,/const APPROVER_IDS = new Set\(\[NIK_ID, ACTOR_ID\]\)/);
+  assert.match(resolveJob,/github\.event_name == 'issue_comment'/);
+  assert.match(resolveJob,/github\.event\.issue\.pull_request/);
+  assert.match(resolveJob,/github\.event\.comment\.user\.id/);
+  assert.match(workflow,/issue_comment:\n    types: \[created, edited, deleted\]/);
+  const workflowIds = resolveJob.match(/fromJSON\('(\[[0-9,]+\])'\)/);
+  assert.ok(workflowIds,'issue-comment condition must list the allowed approver IDs');
+  assert.deepEqual(JSON.parse(workflowIds[1]).sort((a,b) => a-b),Object.values(declarations).sort((a,b) => a-b));
+});
 const run = require('../ui-author-approval.cjs');
 function fixture() {
   const p = {...pr,number:1,user:actor,state:'open',base:{ref:'main',sha:'c'.repeat(40)}};
