@@ -282,26 +282,30 @@ class UserProvider with ChangeNotifier {
     final owner = SharedPreferencesUtil().uid;
     if (owner.isEmpty) return;
     bool current() => generation == _sessionGeneration && SharedPreferencesUtil().uid == owner;
+    void retry() {
+      if (!current()) return;
+      _journalRetry?.cancel();
+      _journalRetry = Timer(Duration(minutes: _journalDelayMinutes), () {
+        if (!current()) return;
+        if (_privateCloudSyncKnown) {
+          unawaited(_resumePendantJournal(generation));
+        } else {
+          unawaited(_loadPrivateCloudSyncStatus(generation));
+        }
+      });
+      _journalDelayMinutes = (_journalDelayMinutes * 2).clamp(1, 15);
+    }
+
     try {
       bool allowed() => current() && _privateCloudSyncKnown && _privateCloudSyncEnabled;
       final journal = PendantJournal.instance;
       if (!await journal.hasReplayWork(owner) || !current()) return;
       if (allowed()) await journal.recover(owner, allowed);
-      if (!current() || !await journal.hasReplayWork(owner) || !current()) return;
+      if (current() && await journal.hasReplayWork(owner)) retry();
     } catch (error) {
       Logger.debug('Pendant journal retry after ${error.runtimeType}');
+      retry();
     }
-    if (!current()) return;
-    _journalRetry?.cancel();
-    _journalRetry = Timer(Duration(minutes: _journalDelayMinutes), () {
-      if (!current()) return;
-      if (_privateCloudSyncKnown) {
-        unawaited(_resumePendantJournal(generation));
-      } else {
-        unawaited(_loadPrivateCloudSyncStatus(generation));
-      }
-    });
-    _journalDelayMinutes = (_journalDelayMinutes * 2).clamp(1, 15);
   }
 
   Future<void> _loadTranscriptionPreferences(int generation) async {
