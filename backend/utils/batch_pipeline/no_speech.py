@@ -105,8 +105,11 @@ def _raw_refs(storage_client, uid, cid):
     refs = []
     legacy = bucket.list_blobs(prefix=f'raw-live/{uid}/{cid}/', page_size=200, timeout=30, retry=None)
     regional = regional_objects(bucket, uid, cid, timeout=30, limit=MAX_RAW_OBJECTS)
-    for index, (source, blob) in enumerate(
-        chain(((bucket, blob) for blob in legacy), ((source, blob) for source, blob, _ in regional))
+    for index, (source_bucket, blob) in enumerate(
+        chain(
+            ((private_cloud_sync_bucket, blob) for blob in legacy),
+            ((source.name, blob) for source, blob, _ in regional),
+        )
     ):
         if index >= MAX_RAW_OBJECTS:
             raise ValueError('raw object budget exceeded')
@@ -114,7 +117,7 @@ def _raw_refs(storage_client, uid, cid):
         refs.append(
             {
                 'path': blob.name,
-                'bucket': source.name,
+                'bucket': source_bucket,
                 'generation': str(blob.generation),
                 'metadata': metadata,
                 'size': blob.size,
