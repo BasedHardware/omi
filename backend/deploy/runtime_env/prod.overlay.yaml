@@ -2479,11 +2479,21 @@ overlay:
         flags:
           --service-account: backend-jobs-runtime@based-hardware.iam.gserviceaccount.com
         secrets:
+          GOOGLE_MAPS_API_KEY:
+            secret: GOOGLE_MAPS_API_KEY
+            version: latest
+          LANGCHAIN_API_KEY:
+            secret: LANGCHAIN_API_KEY
+            version: latest
           REDIS_DB_PASSWORD:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          # Preserve the production recap job's existing LangSmith configuration.
+          LANGCHAIN_ENDPOINT: {value: 'https://api.smith.langchain.com', category: integrations}
+          LANGCHAIN_PROJECT: {value: 'production', category: integrations}
+          LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
           PINECONE_INDEX_NAME:
             value: memories-backend
           REDIS_DB_HOST:
