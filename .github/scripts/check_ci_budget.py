@@ -320,7 +320,10 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
         if not job.get("expected_runs_class"):
             errors.append(f"{key}: expected runs/day class required")
         workflow = key.split("/", 1)[0]
-        merge_group_only = job.get("if") == "github.event_name == 'merge_group'"
+        merge_group_only = job.get("if") in {
+            "github.event_name == 'merge_group'",
+            "${{ failure() && github.event_name == 'merge_group' }}",
+        }
         if PR_EVENTS.intersection(actual["workflows"].get(workflow, {}).get("triggers", {})) and job.get("expected_runs_per_day", 0) == 0 and not merge_group_only:
             errors.append(f"{key}: PR job needs nonzero expected runs/day")
         if "merge_group" in actual["workflows"].get(workflow, {}).get("triggers", {}):
@@ -399,6 +402,7 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                             previous.get("if") == "${{ !cancelled() }}"
                             and row["if"] == "${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}"
                             and "merge_group" in actual["workflows"][workflow]["triggers"]
+                            and key.endswith("/merge-gate")
                         )
                         # This condition change keeps the existing required-gate
                         # invocation alive after merge-group work jobs are cancelled.

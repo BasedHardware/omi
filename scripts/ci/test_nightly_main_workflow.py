@@ -103,6 +103,14 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    # Failure-only coordinators cancel merge-group runs after one paired work
+    # job fails; they do not run in the pinned nightly workflow.
+    ("backend-hermetic-e2e.yml", "cancel-failed-hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "cancel-failed-hermetic-e2e-merge-group", "timeout-minutes"): "1",
+    ("backend-hermetic-e2e.yml", "cancel-failed-listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "cancel-failed-listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "1",
+    ("backend-hermetic-e2e.yml", "cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "1",
     # Mobile merge-group lanes use their own scope resolution after checkout.
     ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
@@ -118,6 +126,20 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "ios-compile-check-merge-group", "runs-on"): "macos-26",
     ("mobile-app-checks.yml", "ios-compile-check-merge-group", "timeout-minutes"): "50",
+    ("mobile-app-checks.yml", "cancel-failed-generated-files-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-generated-files-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-analyze-and-test-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-journeys-hermetic-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-android-compile-smoke-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-android-unit-tests-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-android-unit-tests-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-android-emulator-checks-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-android-emulator-checks-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-ios-compile-check-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-ios-compile-check-merge-group", "timeout-minutes"): "1",
     # Linux package smoke: the apt runtime-deps step budget is 20m (cold
     # cache on a degraded mirror measured ~40-45 KB/s pool throughput in
     # jobs 120062237675 and 120074210159 — ~14.4 min of pure download), and

@@ -847,26 +847,27 @@ def test_merge_group_fail_fast_is_event_scoped_and_required_gates_fail_closed():
     ):
         for job_id in (*queue_jobs, *shared_jobs):
             job = workflow["jobs"][job_id]
-            cancel_steps = [step for step in job["steps"] if step.get("name") == "Cancel failed merge-group run"]
-            assert len(cancel_steps) == 1
-            assert job["steps"][-1] == cancel_steps[0]
-            assert cancel_steps[0]["if"] == cancel_if
-            assert cancel_steps[0]["env"]["GH_TOKEN"] == "${{ github.token }}"
-            assert cancel_steps[0]["run"] == cancel_run
-        for job_id in queue_jobs:
-            assert workflow["jobs"][job_id]["permissions"] == {
-                "actions": "write",
-                "contents": "read",
-                "issues": "read",
-            }
-        for job_id in shared_jobs:
-            assert "permissions" not in workflow["jobs"][job_id]
+            assert not any(step.get("name") == "Cancel failed merge-group run" for step in job["steps"])
+            assert "permissions" not in job
+
+        for work_id in queue_jobs:
+            cancel_id = f"cancel-failed-{work_id}"
+            cancel_job = workflow["jobs"][cancel_id]
+            assert cancel_job["needs"] == work_id
+            assert cancel_job["if"] == cancel_if
+            assert cancel_job["permissions"] == {"actions": "write"}
+            assert cancel_job["timeout-minutes"] == 1
+            assert cancel_job["steps"] == [
+                {
+                    "name": "Cancel this merge-group run",
+                    "env": {"GH_TOKEN": "${{ github.token }}"},
+                    "run": cancel_run,
+                }
+            ]
+            assert not any("uses" in step for step in cancel_job["steps"])
 
     # Optional pipeline-lab failures are not a queue gate and must not eject groups.
-    assert not any(
-        step.get("name") == "Cancel failed merge-group run"
-        for step in backend["jobs"]["pipeline-lab-scenarios"]["steps"]
-    )
+    assert not any(job_id.startswith("cancel-failed-pipeline-lab") for job_id in backend["jobs"])
 
     mobile_gate = mobile["jobs"]["mobile-release-eligibility"]
     assert mobile_gate["name"] == "Mobile Release Eligibility"
@@ -889,11 +890,18 @@ def test_merge_group_fail_fast_is_event_scoped_and_required_gates_fail_closed():
     )
     assert mobile_gate_result.returncode != 0, mobile_gate_result.stdout + mobile_gate_result.stderr
 
-    # PR checks continue through the original jobs; their shared cancellation
-    # step is inert because its event guard is merge_group-only.
+    # PR checks continue through the original jobs without cancellation code or
+    # an actions:write permission. The isolated cancel jobs are merge_group-only.
     for queue_id, shared_id in mobile_work.items():
         assert mobile["jobs"][queue_id]["if"] == "github.event_name == 'merge_group'"
         assert "github.event_name != 'merge_group'" in mobile["jobs"][shared_id]["if"]
+        cancel_job = mobile["jobs"][f"cancel-failed-{queue_id}"]
+        assert cancel_job["if"] == cancel_if
+    for queue_id, shared_id in backend_work.items():
+        assert backend["jobs"][queue_id]["if"] == "github.event_name == 'merge_group'"
+        assert "github.event_name != 'merge_group'" in backend["jobs"][shared_id]["if"]
+        cancel_job = backend["jobs"][f"cancel-failed-{queue_id}"]
+        assert cancel_job["if"] == cancel_if
 
     backend_gate = backend["jobs"]["merge-gate"]
     assert backend_gate["name"] == "Backend Hermetic Merge Gate"
