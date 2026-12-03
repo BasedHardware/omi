@@ -6,7 +6,7 @@ from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
 
-from models.app import App, UsageHistoryType
+from models.app import App, UsageHistoryType, has_mcp_integration, redact_app_credentials
 from .redis_db import get_generic_cache, set_generic_cache
 from ._client import db, get_firestore_client
 import logging
@@ -95,7 +95,7 @@ def get_public_approved_apps_cached_db() -> List[Dict[str, Any]]:
     """
     cached = get_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
     if cached:
-        return cast(List[Dict[str, Any]], cached)
+        return [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached)]
     reduced = [App.reduce_dict(app) for app in get_public_approved_apps_db()]
     set_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY, reduced, 60 * 10)  # 10 minutes cached
     return reduced
@@ -207,6 +207,12 @@ def search_apps_db(
         if capability:
             apps = [app for app in apps if capability in (app.get('capabilities') or [])]
 
+    if installed_apps and not my_apps:
+        apps = [
+            app
+            for app in apps
+            if app.get('uid') == uid or not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
+        ]
     return apps
 
 
@@ -287,18 +293,21 @@ def complete_mcp_oauth_authorization(
         tokens = integration.get('mcp_oauth_tokens') or {}
         if current.get('uid') != uid or tokens.get('code_verifier') != oauth_tokens.get('code_verifier'):
             return False
-        transaction.update(
-            app_ref,
-            {
-                'status': 'approved',
-                'external_integration': {
-                    **integration,
-                    'mcp_server_url': server_url,
-                    'mcp_oauth_tokens': oauth_tokens,
-                },
-                'chat_tools': chat_tools,
+        updates: Dict[str, Any] = {
+            'external_integration': {
+                **integration,
+                'mcp_server_url': server_url,
+                'mcp_oauth_tokens': oauth_tokens,
             },
-        )
+            'chat_tools': chat_tools,
+        }
+        if current.get('status') == 'pending_mcp_auth':
+            # Released clients use this status to detect that a private connection is ready.
+            # Marketplace approval is tracked separately by the approved flag.
+            updates['status'] = (
+                'under-review' if current.get('private') is False and not current.get('approved') else 'approved'
+            )
+        transaction.update(app_ref, updates)
         return True
 
     return _complete(client.transaction())

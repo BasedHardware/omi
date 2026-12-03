@@ -73,7 +73,7 @@ from database.redis_db import (
     set_persona_update_timestamp,
 )
 from database.users import get_stripe_connect_account_id
-from models.app import App, UsageHistoryItem, UsageHistoryType
+from models.app import App, UsageHistoryItem, UsageHistoryType, has_mcp_integration, redact_app_credentials
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.render import conversations_to_string
 from utils import stripe
@@ -385,7 +385,7 @@ def get_popular_apps() -> List[App]:
         popular_apps: List[Dict[str, Any]]
         if cached_apps := get_generic_cache(cache_key):
             logger.info('get_popular_apps from Redis cache')
-            popular_apps = cast(List[Dict[str, Any]], cached_apps)
+            popular_apps = [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached_apps)]
         else:
             # Database query
             logger.info('get_popular_apps from db')
@@ -395,7 +395,11 @@ def get_popular_apps() -> List[App]:
             set_generic_cache(cache_key, reduced_apps, 60 * 30)  # 30 minutes cached
             popular_apps = reduced_apps
 
-        usable_apps = _records_with_ids(popular_apps)
+        usable_apps = [
+            app
+            for app in _records_with_ids(popular_apps)
+            if not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
+        ]
 
         # Process apps (add installs, reviews, ratings)
         app_ids = [app['id'] for app in usable_apps]
@@ -436,7 +440,7 @@ def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
         """Fetch from Redis or DB (called only once with singleflight)."""
         if cached := get_generic_cache(cache_key):
             logger.info('get_public_approved_apps_data from Redis cache')
-            return cast(List[Dict[str, Any]], cached)
+            return [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached)]
         logger.info('get_public_approved_apps_data from db')
         data = get_public_approved_apps_db()
         # Reduce cache size by excluding large fields
@@ -452,9 +456,13 @@ def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
     # Cache per-user app slice (private + unapproved + tester apps) with 30s TTL (#5439 sub-task 3)
     def fetch_user_apps_slice() -> Dict[str, Any]:
         return {
-            'private_data': get_private_apps(uid),
-            'public_unapproved_data': get_public_unapproved_apps(uid),
-            'tester_apps': get_apps_for_tester_db(uid) if tester else [],
+            'private_data': [redact_app_credentials(app) for app in get_private_apps(uid)],
+            'public_unapproved_data': [redact_app_credentials(app) for app in get_public_unapproved_apps(uid)],
+            'tester_apps': (
+                [redact_app_credentials(app) for app in get_apps_for_tester_db(uid) if not has_mcp_integration(app)]
+                if tester
+                else []
+            ),
         }
 
     user_slice_raw = memory_cache.get_or_fetch(f"user_apps_slice:{uid}:{int(tester)}", fetch_user_apps_slice, ttl=30)
@@ -526,37 +534,37 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
     return _safe_build_app(dict(raw_app)) if raw_app else None
 
 
-def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | None:
-    cached_app = get_app_cache_by_id(app_id)
-    if cached_app:
-        logger.info('get_app_cache_by_id from cache')
-        creator_uid = cached_app.get('uid')
-        if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
-            return None
-        if cached_app['private'] and cached_app.get('uid') != uid and not (uid and is_tester(uid)):
-            return None
-        return cached_app
-    app = get_app_by_id_db(app_id)
-    if not app:
-        return None
+def _app_is_available(app: Dict[str, Any], uid: str | None) -> bool:
     creator_uid = app.get('uid')
     if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
+        return False
+    if creator_uid == uid:
+        return True
+    if has_mcp_integration(app):
+        return bool(app.get('approved') and not app['private'])
+    return not app['private'] or bool(uid and is_tester(uid))
+
+
+def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | None:
+    app = get_app_cache_by_id(app_id)
+    from_cache = bool(app)
+    if from_cache:
+        logger.info('get_app_cache_by_id from cache')
+    else:
+        app = get_app_by_id_db(app_id)
+    if not app or not _app_is_available(app, uid):
         return None
-    if app['private'] and app.get('uid') != uid and not (uid and is_tester(uid)):
-        return None
-    set_app_cache_by_id(app_id, app)
+    app = redact_app_credentials(app)
+    if not from_cache:
+        set_app_cache_by_id(app_id, app)
     return app
 
 
 def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[str, Any] | None:
     app = get_app_by_id_db(app_id)
-    if not app:
+    if not app or not _app_is_available(app, uid):
         return None
-    creator_uid = app.get('uid')
-    if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
-        return None
-    if app['private'] and app.get('uid') != uid and not (uid and is_tester(uid)):
-        return None
+    app = redact_app_credentials(app)
     app['money_made'] = get_app_money_made_amount(app['id']) if not app['private'] else None
     app['usage_count'] = get_app_usage_count(app['id']) if not app['private'] else None
     reviews = get_app_reviews(app['id'])
@@ -610,7 +618,7 @@ def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
         all_apps: List[Dict[str, Any]]
         if cached_apps := get_generic_cache(redis_cache_key):
             logger.info('get_public_approved_apps_data from Redis cache')
-            all_apps = cast(List[Dict[str, Any]], cached_apps)
+            all_apps = [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached_apps)]
         else:
             # Database query
             logger.info('get_public_approved_apps_data from db')

@@ -1,0 +1,229 @@
+"""Verify marketplace projections and owner behavior with synthetic MCP registrations."""
+
+import copy
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from database import apps as apps_db
+from database import redis_db
+from models.app import App, AppBaseModel, AppCatalogItem, ChatTool
+from routers import apps as apps_router
+from utils import apps as apps_utils
+from utils.retrieval.tools import app_tools
+
+_CREDENTIALS = {
+    'client_secret': 'fixture-client-secret',
+    'access_token': 'fixture-access-token',
+    'refresh_token': 'fixture-refresh-token',
+    'code_verifier': 'fixture-verifier',
+}
+_SERVER = 'https://mcp.example.test/mcp'
+
+
+@pytest.fixture
+def app_doc():
+    return {
+        'id': 'app-1',
+        'uid': 'owner',
+        'name': 'Calendar Tools',
+        'category': 'utilities-and-tools',
+        'author': 'Owner',
+        'description': 'Calendar tools',
+        'image': '',
+        'capabilities': ['chat'],
+        'approved': True,
+        'private': False,
+        'external_integration': {
+            'mcp_server_url': _SERVER,
+            'mcp_oauth_tokens': dict(_CREDENTIALS),
+            **_CREDENTIALS,
+        },
+        'chat_tools': [{'name': 'calendar', 'description': 'Read events', 'endpoint': _SERVER, 'is_mcp': True}],
+    }
+
+
+def _assert_projected(app):
+    assert app['id'] == 'app-1'
+    integration = app['external_integration']
+    assert integration['mcp_server_url'] == _SERVER
+    assert {'mcp_oauth_tokens', *_CREDENTIALS}.isdisjoint(app)
+    assert {'mcp_oauth_tokens', *_CREDENTIALS}.isdisjoint(integration)
+
+
+class _MemoryCache:
+    def __init__(self):
+        self.entries = {}
+
+    def get_or_fetch(self, key, fetcher, ttl=None):
+        if key not in self.entries:
+            self.entries[key] = fetcher()
+        return self.entries[key]
+
+
+@pytest.fixture
+def marketplace(monkeypatch, app_doc):
+    memory = _MemoryCache()
+    redis = {}
+    monkeypatch.setattr(
+        redis_db, 'r', SimpleNamespace(get=redis.get, set=lambda key, value, ex: redis.__setitem__(key, value))
+    )
+    monkeypatch.setattr(apps_utils, 'get_memory_cache', lambda: memory)
+    monkeypatch.setattr(apps_utils, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
+    monkeypatch.setattr(apps_utils, 'get_public_approved_apps_db', lambda: [copy.deepcopy(app_doc)])
+    monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', lambda: [copy.deepcopy(app_doc)])
+    monkeypatch.setattr(apps_utils, 'get_popular_apps_db', lambda: [copy.deepcopy(app_doc)])
+    monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
+    monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
+    monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: False)
+    for module in (apps_utils, apps_router):
+        monkeypatch.setattr(module, 'get_enabled_apps', lambda uid: {'app-1'})
+        monkeypatch.setattr(module, 'get_apps_installs_count', lambda ids: {})
+        monkeypatch.setattr(module, 'get_apps_reviews', lambda ids: {})
+    monkeypatch.setattr(apps_utils, 'get_app_reviews', lambda app_id: {})
+    monkeypatch.setattr(apps_utils, 'get_app_money_made_amount', lambda app_id: 0)
+    monkeypatch.setattr(apps_utils, 'get_app_usage_count', lambda app_id: 0)
+    monkeypatch.setattr(apps_router, 'get_is_user_paid_app', lambda app_id, uid: False)
+    api = FastAPI()
+    api.include_router(apps_router.router)
+    api.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: 'owner'
+    return TestClient(api), memory.entries, redis
+
+
+@pytest.mark.parametrize('model', [App, AppBaseModel, AppCatalogItem])
+def test_app_response_models_exclude_credentials(app_doc, model):
+    _assert_projected(model.model_validate(app_doc).model_dump())
+
+
+def test_marketplace_responses_and_cache_entries_exclude_credentials(marketplace):
+    client, memory, redis = marketplace
+    # Search can populate the public Redis cache independently of the list.
+    for url in ('/v2/apps/search', '/v1/apps', '/v1/approved-apps', '/v1/apps/popular', '/v1/apps/app-1'):
+        response = client.get(url)
+        assert response.status_code == 200
+        data = response.json()
+        if url == '/v2/apps/search':
+            data = data['data']
+        _assert_projected(data[0] if isinstance(data, list) else data)
+    _assert_projected(apps_utils.get_available_app_by_id('app-1', 'owner'))
+    assert len(redis) == 3
+    for payload in map(json.loads, redis.values()):
+        _assert_projected(payload[0] if isinstance(payload, list) else payload)
+    key = apps_db.PUBLIC_APPROVED_APPS_CACHE_KEY
+    _assert_projected(memory[key][0])
+    for key in (f'{key}:reviews=0', 'get_popular_apps_data'):
+        app = memory[key][0]
+        _assert_projected(app.model_dump())
+        assert not hasattr(app.external_integration, 'mcp_oauth_tokens')
+
+
+def test_private_owner_slice_and_legacy_cache_reads_exclude_credentials(marketplace, app_doc, monkeypatch):
+    client, memory, redis = marketplace
+    monkeypatch.setattr(apps_utils, 'get_public_approved_apps_db', lambda: [])
+    monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [copy.deepcopy(app_doc)])
+    app_doc.update(private=True, approved=False)
+    response = client.get('/v1/apps')
+    assert response.status_code == 200
+    _assert_projected(response.json()[0])
+    _assert_projected(memory['user_apps_slice:owner:0']['private_data'][0])
+
+    redis['apps:app-1'] = json.dumps(app_doc)
+    _assert_projected(apps_utils.get_available_app_by_id('app-1', 'owner'))
+    assert app_doc['external_integration']['mcp_oauth_tokens'] == _CREDENTIALS
+
+
+@pytest.mark.parametrize('previously_approved', [False, True])
+def test_owner_visibility_change_submits_mcp_app_for_review(marketplace, app_doc, monkeypatch, previously_approved):
+    client, _, _ = marketplace
+    app_doc.update(private=True, approved=previously_approved)
+    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(
+        apps_utils, 'get_public_approved_apps_db', lambda: [copy.deepcopy(app_doc)] if app_doc['approved'] else []
+    )
+    response = client.patch('/v1/apps/app-1/change-visibility', params={'private': 'false'})
+    assert response.status_code == 200
+    assert app_doc['private'] is False
+    assert app_doc['approved'] is False
+    assert app_doc['status'] == 'under-review'
+    assert client.get('/v1/approved-apps').json() == []
+
+
+def test_owner_app_edit_preserves_the_mcp_connection(marketplace, app_doc, monkeypatch):
+    client, _, _ = marketplace
+    app_doc.update(private=True, approved=True)
+    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'upsert_app_payment_link', lambda *args, **kwargs: None)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+
+    response = client.patch(
+        '/v1/apps/app-1',
+        data={'app_data': json.dumps({'private': False, 'external_integration': {'mcp_server_url': _SERVER}})},
+    )
+    assert response.status_code == 200
+    assert app_doc['approved'] is False
+    assert app_doc['status'] == 'under-review'
+    assert app_doc['external_integration']['mcp_oauth_tokens'] == _CREDENTIALS
+
+
+@pytest.mark.parametrize('requires_oauth', [False, True])
+def test_mcp_creation_leaves_marketplace_approval_pending(marketplace, monkeypatch, requires_oauth):
+    client, _, _ = marketplace
+    saved = []
+    monkeypatch.setenv('BASE_API_URL', 'https://backend.example.test')
+    monkeypatch.setattr(apps_router, 'fetch_brandfetch_logo', AsyncMock(return_value=None))
+    monkeypatch.setattr(apps_router, 'get_user_from_uid', lambda uid: {'display_name': 'Owner'})
+    metadata = {
+        'authorization_endpoint': 'https://mcp.example.test/authorize',
+        'registration_endpoint': 'https://mcp.example.test/register',
+        'token_endpoint': 'https://mcp.example.test/token',
+    }
+    monkeypatch.setattr(
+        apps_router, 'discover_oauth_metadata', AsyncMock(return_value=metadata if requires_oauth else None)
+    )
+    monkeypatch.setattr(apps_router, 'register_oauth_client', AsyncMock(return_value={'client_id': 'fixture-client'}))
+    monkeypatch.setattr(apps_router, 'create_mcp_oauth_state', lambda app_id, uid: 'fixture-state')
+    monkeypatch.setattr(
+        apps_router,
+        'discover_mcp_tools',
+        AsyncMock(return_value=[ChatTool(name='calendar', description='Read events', endpoint=_SERVER, is_mcp=True)]),
+    )
+    monkeypatch.setattr(apps_router, 'add_app_to_db', saved.append)
+
+    response = client.post('/v1/apps/mcp', json={'name': 'Calendar Tools', 'mcp_server_url': _SERVER})
+
+    assert response.status_code == 200
+    assert response.json()['requires_oauth'] is requires_oauth
+    [registered] = saved
+    assert registered['private'] is True
+    assert registered['approved'] is False
+    assert registered['status'] == ('pending_mcp_auth' if requires_oauth else 'approved')
+
+
+@pytest.mark.asyncio
+async def test_owner_mcp_tool_uses_credentials_from_storage(app_doc, monkeypatch):
+    app_doc.update(private=True, approved=False)
+    monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda uid: {'app-1'})
+    monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
+    monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda app_id: False)
+    monkeypatch.setattr(app_tools, 'record_app_webhook_success', lambda *args: None)
+    monkeypatch.setattr(
+        app_tools,
+        'get_webhook_circuit_breaker',
+        lambda url: SimpleNamespace(allow_request=lambda: True, record_success=lambda: None),
+    )
+    call = AsyncMock(return_value='Calendar result')
+    monkeypatch.setattr(app_tools, 'call_mcp_tool', call)
+
+    [tool] = app_tools.load_app_tools('owner')
+    assert 'Calendar result' in await tool.ainvoke({})
+    assert app_tools.load_app_tools('other-user') == []
+    call.assert_awaited_once_with(
+        _SERVER, 'calendar', {}, _CREDENTIALS['access_token'], _CREDENTIALS, 'streamable_http'
+    )
