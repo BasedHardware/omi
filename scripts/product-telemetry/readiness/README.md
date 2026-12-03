@@ -22,12 +22,12 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
 
 1. Run `python3 build.py setup`. Use the generated dashboard and SQL variable definitions to create missing entities. Reuse the project variable named **Conversation readiness** if it exists. Note its UUID and the dashboard ID.
 2. Install the views above. The live churn queries require `stripe.stripe.subscription`, the two rollout cohorts, and the subscription metadata UID mapping to PostHog distinct IDs. PostHog supplies release annotations from the target project.
-3. Render the text tiles and saved insights using the cutoff epoch from `series.json`.
+3. Render the text tiles and saved insights using the cutoff saved in `series.json`.
 
    ```sh
    python3 build.py tiles --project "$POSTHOG_PROJECT" --dashboard "$DASHBOARD_ID" \
      --variable "$VARIABLE_UUID" --treatment "$TREATMENT_COHORT_ID" --control "$CONTROL_COHORT_ID" \
-     --cutoff "$CUTOFF_EPOCH" > "$OUT/tiles.jsonl"
+     --series "$OUT/series.json" > "$OUT/tiles.jsonl"
    ```
 
    Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links.

@@ -43,7 +43,7 @@ def saved_views(series, checkpoints, latency):
 
 def tile_definitions(manifest, args):
     bindings = dict(treatment=args.treatment, control=args.control)
-    label = datetime.fromtimestamp(args.cutoff, ZoneInfo("America/New_York"))
+    label = datetime.fromtimestamp(read(args.series)["cutoff"], ZoneInfo("America/New_York"))
     bindings.update(
         cutoff_label=label.strftime("%B %-d, %Y at %-I:%M %p New York time"),
         dashboard_url=f"{args.host.rstrip('/')}/project/{args.project}/dashboard/{args.dashboard}",
@@ -109,8 +109,9 @@ def main():
     for name in ("series", "checkpoints", "latency"):
         views.add_argument(name, type=Path)
     tiles = sub.add_parser("tiles")
-    for name in ("project", "dashboard", "treatment", "control", "cutoff"):
+    for name in ("project", "dashboard", "treatment", "control"):
         tiles.add_argument("--" + name, type=int, required=True)
+    tiles.add_argument("--series", type=Path, required=True, help="Series snapshot supplying the freshness timestamp")
     tiles.add_argument("--host", default="https://us.posthog.com")
     tiles.add_argument("--variable", required=True, help="Project SQL variable UUID")
     layout = sub.add_parser("layout")

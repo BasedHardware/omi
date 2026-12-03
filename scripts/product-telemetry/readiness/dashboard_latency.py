@@ -30,12 +30,7 @@ def periods(finish):
 def latency_samples(counts, conv, record_seconds, outcome, local):
     pieces = report.conversation_pieces(conv, local)
     if pieces:
-        spans = {
-            p.unit_id: (max(p.captured_from, conv.started_at - 2), min(p.captured_until, conv.finished_at + 2))
-            for p in pieces
-        }
-        target = report._merge(spans[p.unit_id] for p in ([p for p in pieces if not p.live_session] or pieces))
-        tolerance = max(3.0, 0.02 * sum(b - a for a, b in target))
+        spans, target, tolerance = report.speech_coverage(conv, pieces)
         elapsed = []
         for attr in ATTRS:
             timed = [(getattr(p, attr), p) for p in pieces if getattr(p, attr) is not None]
@@ -60,7 +55,8 @@ def latency_samples(counts, conv, record_seconds, outcome, local):
                 for name, left, right in zip(STAGES, stamps, stamps[1:]):
                     if left is not None and right is not None and right >= left:
                         cell.setdefault("unit_" + name, []).append(right - left)
-    assert (text_seconds is not None and text_seconds <= 300) == (outcome.bucket == "le_5m")
+    if (text_seconds is not None and text_seconds <= 300) != (outcome.bucket == "le_5m"):
+        raise ValueError("Transcript completion disagrees with five-minute classification")
     for period in periods(conv.finished_at):
         cell = counts[period]
         cell["n"] += 1
@@ -151,14 +147,17 @@ if __name__ == "__main__":
                 dst.update(cell)
             if i % 400 == 0:
                 print("scored", i, len(accounts), flush=True)
+    if expected.keys() != totals.keys():
+        raise ValueError("Observed latency periods differ from the series snapshot")
     result = {}
     for period, cell in sorted(totals.items()):
         r = expected[period]
-        assert (cell["n"], cell["row5"], cell["text5"], cell["both5"]) == (r["n"], r["row"], r["text"], r["both"]), (
-            period
-        )
-        assert r["legacy_conversations"] == len(grouped[period]), period
-        assert abs(sum(cell["time_" + k] for k in [*STAGES, "record_tail"]) - cell["total_seconds"]) < 0.01, period
+        if (cell["n"], cell["row5"], cell["text5"], cell["both5"]) != (r["n"], r["row"], r["text"], r["both"]):
+            raise ValueError(f"Readiness totals disagree for {period}")
+        if r["legacy_conversations"] != len(grouped[period]):
+            raise ValueError(f"Record counts disagree for {period}")
+        if not (abs(sum(cell["time_" + k] for k in [*STAGES, "record_tail"]) - cell["total_seconds"]) < 0.01):
+            raise ValueError(f"Stage durations disagree with elapsed time for {period}")
         timings = {k: distribution(cell.pop(k), cell["n"]) for k in ("text", "both")}
         timings["legacy"] = distribution(grouped[period], len(grouped[period]))
         stages = {

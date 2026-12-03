@@ -69,9 +69,10 @@ if __name__ == "__main__":
     start = int((datetime.fromtimestamp(end_midnight, NY) - timedelta(days=7)).timestamp())
     store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration)
     cohort_dir = args.cohort_dir
-    groups = {
-        uid: g for g in ("treatment", "control") for uid in (cohort_dir / (g + "-ids.txt")).read_text().splitlines()
-    }
+    segments = report.read_segments([f"{name}={cohort_dir / (name + '-ids.txt')}" for name in ("treatment", "control")])
+    if segments["treatment"] & segments["control"]:
+        raise ValueError("Treatment and control memberships overlap")
+    groups = {account: group for group, accounts in segments.items() for account in accounts}
     legacy, by_user = defaultdict(Counter), defaultdict(list)
     first = int(start - report.MAX_CONVERSATION_SECONDS)
     bounds = [(t, min(t + 600, read_at)) for t in range(first, int(read_at), 600)]

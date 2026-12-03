@@ -12,30 +12,23 @@ STAGES = dict(admitted="admitted_at", recognized="ready_at", ordered="committed_
 
 
 def stage_states(conv, local):
-    r = report
-    pieces = r.conversation_pieces(conv, local)
+    pieces = report.conversation_pieces(conv, local)
     if not pieces:
         return {stage: "unknown" for stage in STAGES}
-    spans = {
-        p.unit_id: (max(p.captured_from, conv.started_at - 2), min(p.captured_until, conv.finished_at + 2))
-        for p in pieces
-    }
-    phones = [p for p in pieces if not p.live_session]
-    target = r._merge(spans[p.unit_id] for p in (phones or pieces))
-    tolerance = max(3.0, 0.02 * sum(b - a for a, b in target))
-    deadline = conv.finished_at + r.TARGET_SECONDS
+    spans, target, tolerance = report.speech_coverage(conv, pieces)
+    deadline = conv.finished_at + report.TARGET_SECONDS
     states = {}
     for stage, attr in STAGES.items():
         observed = [
             (getattr(p, attr), p) for p in pieces if getattr(p, attr) is not None and getattr(p, attr) <= deadline
         ]
-        if r.first_cover(observed, spans, target, tolerance)[0] is not None:
+        if report.first_cover(observed, spans, target, tolerance)[0] is not None:
             states[stage] = "yes"
             continue
         missing = [p for p in pieces if getattr(p, attr) is None]
         possible = observed + [(deadline, p) for p in missing]
         states[stage] = (
-            "unknown" if missing and r.first_cover(possible, spans, target, tolerance)[0] is not None else "no"
+            "unknown" if missing and report.first_cover(possible, spans, target, tolerance)[0] is not None else "no"
         )
     return states
 
@@ -97,11 +90,14 @@ if __name__ == "__main__":
                 totals[period].update(cell)
             if i % 400 == 0:
                 print("scored", i, "of", len(accounts), flush=True)
-    for period, c in totals.items():
-        ref = expected[period]
-        assert (c["n"], c["record"], c["transcript"], c["both"]) == (ref["n"], ref["row"], ref["text"], ref["both"])
-        assert c["record_only"] + c["transcript_only"] + c["neither"] + c["both"] == c["n"]
+    for period, ref in expected.items():
+        c = totals[period]
+        if (c["n"], c["record"], c["transcript"], c["both"]) != (ref["n"], ref["row"], ref["text"], ref["both"]):
+            raise ValueError(f"Snapshot totals disagree for {period}")
+        if c["record_only"] + c["transcript_only"] + c["neither"] + c["both"] != c["n"]:
+            raise ValueError(f"Deadline outcomes do not partition {period}")
         for s in STAGES:
-            assert sum(c[s + "_" + v] for v in ("yes", "no", "unknown")) == c["n"]
+            if sum(c[s + "_" + v] for v in ("yes", "no", "unknown")) != c["n"]:
+                raise ValueError(f"Checkpoint states do not partition {period} for {s}")
     args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, periods=totals), indent=2))
     print("reconciled three windows", flush=True)

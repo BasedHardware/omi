@@ -40,7 +40,8 @@ def periods(data):
             continue
         if r["period"] == "hour" and (r["start"] < data["cutoff"] - 48 * 3600 or r["group"] != "all"):
             continue
-        assert 0 <= r["both"] <= min(r["text"], r["row"]) <= r["n"]
+        if not (0 <= r["both"] <= min(r["text"], r["row"]) <= r["n"]):
+            raise ValueError("Readiness counts exceed the eligible population")
         rows.append(
             [
                 r["period"],
@@ -103,7 +104,8 @@ def causes(data):
             )
             n_text += n if in_text else 0
             n_both += n
-        assert n_text + r["text"] == n_both + r["both"] == r["n"]
+        if not (n_text + r["text"] == n_both + r["both"] == r["n"]):
+            raise ValueError("Miss reasons do not reconcile to the eligible population")
     return view_sql(["period_kind", "reason", "legacy_pct", "transcript_pct", "combined_pct"], rows)
 
 
