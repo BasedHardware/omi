@@ -116,3 +116,58 @@ def test_nothing_joins_a_card_whose_late_rewrite_is_spent(spent):
     assert not any(w.get('_absorbed_late') for w in kept)
     fresh = planner.preserve_finished_windows(plan(), *published(), absorb_late=True, now=NOW + timedelta(hours=2))
     assert any(w.get('_absorbed_late') for w in fresh)
+
+
+def test_late_speech_joins_only_across_short_pauses():
+    # Owner-account shape 2026-12-03: a late piece (0..60 s) and a published card (1500..1800 s) share one
+    # stretch because nothing between them was loaded. 24 minutes of pause is not one talk: the piece stays its
+    # own card and the published card keeps its minutes.
+    turns = [(i * 15, i * 15 + 10) for i in range(4)] + [(1500 + i * 30, 1520 + i * 30) for i in range(10)]
+    row = {
+        'id': 'r',
+        'started_at': NOW,
+        'source': 'omi',
+        'recording': True,
+        'transcript_segments': [
+            {'id': f't{i}', 'text': f'turn {i}', 'start': a, 'end': b, 'is_user': True}
+            for i, (a, b) in enumerate(turns)
+        ],
+    }
+    groups = outline.stretches([row], NOW + timedelta(hours=4), silence_gap=timedelta(minutes=30))
+    entry = {'first_line': 1, 'title': 'One talk', 'line': 'You talked.', 'kind': 'conversation', 'emoji': '💬'}
+    windows = planner.windows(groups, [[{**entry, 'people': [], 'sections': []}]])
+    assert len(windows) == 1  # one planned window across the pause
+    card = {
+        'id': 'p',
+        'status': 'completed',
+        'v3_derived': True,
+        'v3_recording_ids': ['r'],
+        'started_at': NOW + timedelta(seconds=1500),
+        'finished_at': NOW + timedelta(seconds=1800),
+        'transcript_segments': [],
+        'structured': {'title': 'Published'},
+    }
+    recordings = {'r': {'claims': [{'conversation_id': 'p', 'start': card['started_at'], 'end': card['finished_at']}]}}
+    kept = planner.preserve_finished_windows(windows, {'p': card}, recordings, absorb_late=True)
+    [published_card], fresh = split(kept)
+    assert not published_card.get('_absorbed_late')
+    assert min(starts(published_card)) == 1500
+    assert [s for w in fresh for s in starts(w)] == [0, 15, 30, 45]
+
+
+def test_absorb_reach_chains_through_short_pauses():
+    owner = {'id': 'p', 'status': 'completed', 'finished_at': NOW}
+
+    def at(start, end):
+        return {'start': NOW + timedelta(seconds=start), 'end': NOW + timedelta(seconds=end)}
+
+    # Pauses of 50 s: the whole late run reaches the card although it began half an hour before it.
+    lines = [at(i * 200, i * 200 + 150) for i in range(10)] + [at(2000, 2100)]
+    assert all(f is owner for f in planner._absorb_unowned([None] * 10 + [owner], None, lines))
+    # A pause past the reach (450 s after 750 s) ends the run there: only the speech after it joins.
+    lines = [at(0, 150), at(200, 350), at(400, 550), at(600, 750)] + [
+        at(1200 + i * 200, 1350 + i * 200) for i in range(4)
+    ]
+    lines.append(at(2000, 2100))
+    filled = planner._absorb_unowned([None] * 8 + [owner], None, lines)
+    assert [f is owner for f in filled] == [False] * 4 + [True] * 5

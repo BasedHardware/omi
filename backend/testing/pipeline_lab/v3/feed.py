@@ -115,6 +115,13 @@ def arrival_instant(row: Mapping[str, Any], *, lag: timedelta = DEFAULT_LAG, mod
         return stamp is not None and (finished is None or stamp - finished <= MAX_STAMP_LAG)
 
     if mode == 'production':
+        revision = row.get('sync_content_revision')
+        if type(revision) is int and revision > 0 and not row.get('sync_live_target'):
+            # A device-sync landing (outline.device_sync_landing) arrives when sync lands it, often long after its
+            # speech: a synced backlog. Its own landing stamp is that moment, so no lag bound applies.
+            landed = parse_time(row.get('v3_speech_landed_at')) or parse_time(row.get('arrival_at'))
+            if landed is not None:
+                return landed, 'sync_landing'
         terminal = parse_time(row.get('terminal_family_at'))
         if plausible(terminal):
             return terminal, 'terminal_family_at'
