@@ -16634,4 +16634,22 @@ class AppLocalizationsVi extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Không ở gần ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Đã ghi âm';
+
+  @override
+  String get recapRecordedExplainer => 'Giọng nói được ghi âm trong các cuộc trò chuyện của bản tóm tắt này.';
+
+  @override
+  String get recapScreenTimeTitle => 'Thời gian sử dụng màn hình';
+
+  @override
+  String get recapScreenTimeExplainer => 'Từ Omi cho Mac. Các khoảng nghỉ trên 5 phút không được tính.';
+
+  @override
+  String get recapNoMemories => 'Không có kỷ niệm mới trong bản tóm tắt này.';
+
+  @override
+  String get recapNoTasks => 'Không có nhiệm vụ mới trong bản tóm tắt này.';
 }

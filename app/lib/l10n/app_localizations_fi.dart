@@ -16635,4 +16635,22 @@ class AppLocalizationsFi extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Ei lähellä ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Nauhoitettu';
+
+  @override
+  String get recapRecordedExplainer => 'Tämän yhteenvedon keskusteluissa nauhoitettu puhe.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ruutuaika';
+
+  @override
+  String get recapScreenTimeExplainer => 'Omi for Mac -sovelluksesta. Yli 5 minuutin taukoja ei lasketa.';
+
+  @override
+  String get recapNoMemories => 'Ei uusia muistoja tässä yhteenvedossa.';
+
+  @override
+  String get recapNoTasks => 'Ei uusia tehtäviä tässä yhteenvedossa.';
 }

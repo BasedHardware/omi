@@ -16527,4 +16527,22 @@ class AppLocalizationsAr extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'ليست في الجوار ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'مدة التسجيل';
+
+  @override
+  String get recapRecordedExplainer => 'الكلام المسجّل في محادثات هذا الملخص.';
+
+  @override
+  String get recapScreenTimeTitle => 'وقت الشاشة';
+
+  @override
+  String get recapScreenTimeExplainer => 'من تطبيق Omi لأجهزة Mac. الاستراحات التي تتجاوز 5 دقائق لا تُحتسب.';
+
+  @override
+  String get recapNoMemories => 'لا توجد ذكريات جديدة في هذا الملخص.';
+
+  @override
+  String get recapNoTasks => 'لا توجد مهام جديدة في هذا الملخص.';
 }

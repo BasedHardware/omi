@@ -12504,5 +12504,11 @@
     "pairingDeviceStillConnecting": "جوڑنے کی کوشش جاری ہے · اسے اپنے فون کے پاس رکھیں",
     "pairingDeviceTapToRetry": "دوبارہ کوشش کرنے کے لیے ٹیپ کریں",
     "pairingStopConnecting": "جوڑنا بند کریں",
-    "pairingNotNearbyCount": "قریب میں نہیں ({count})"
+    "pairingNotNearbyCount": "قریب میں نہیں ({count})",
+    "recapRecordedTitle": "ریکارڈ شدہ",
+    "recapRecordedExplainer": "اس خلاصے کی بات چیتوں میں ریکارڈ کی گئی گفتگو۔",
+    "recapScreenTimeTitle": "اسکرین ٹائم",
+    "recapScreenTimeExplainer": "Mac کے لیے Omi سے۔ 5 منٹ سے زیادہ کے وقفے شمار نہیں ہوتے۔",
+    "recapNoMemories": "اس خلاصے میں کوئی نئی یادیں نہیں۔",
+    "recapNoTasks": "اس خلاصے میں کوئی نیا کام نہیں۔"
 }
