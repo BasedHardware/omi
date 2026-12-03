@@ -396,6 +396,9 @@ env:
     value: "off"
   - name: CALLS_RECAP_MODE
     value: "off"
+  # SCA-6427: no coverage-ledger reads or writes outside a serve cohort; the mode stays shadow.
+  - name: CAPTURE_COVERAGE_MODE_SHADOW_PERCENT
+    value: "0"
   - name: LIFECYCLE_V2_MODE
     value: "shadow"
   - name: LIFECYCLE_V2_MODE_SERVE_PERCENT

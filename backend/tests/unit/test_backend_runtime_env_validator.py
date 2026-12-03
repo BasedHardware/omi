@@ -668,7 +668,8 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
         r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "off"},'
         r'\n        {"name": "NOTES_PACKET_V2_MODE", "value": "off"},'
-        r'\n        {"name": "CALLS_RECAP_MODE", "value": "off"},',
+        r'\n        {"name": "CALLS_RECAP_MODE", "value": "off"},'
+        r'\n        {"name": "CAPTURE_COVERAGE_MODE_SHADOW_PERCENT", "value": "0"},',
         payload,
         flags=re.DOTALL,
     )
