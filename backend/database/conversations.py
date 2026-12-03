@@ -1644,21 +1644,24 @@ def _collect_visible_conversation_page(
     if first_page_ref is not None:
         fill = page_fill().run(first_page_ref.limit(limit), limit)
     else:
-        bookmarks = _list_bookmark_plan(
-            uid,
-            list_route,
-            dict(
-                sort_field=sort_field,
-                include_discarded=include_discarded,
-                indexed_home=indexed_home,
-                presentation=presentation,
-                include_recordings=include_recordings,
-                hide_home=hide_home,
-                capture_only=capture_only,
-                show_held=show_held,
-                **(cursor_filters or {}),
-            ),
-        )
+        if list_route is not None:
+            from database import conversation_list_bookmarks as list_bookmarks
+
+            bookmarks = list_bookmarks.plan_for(
+                uid=uid,
+                list_route=list_route,
+                scope_fields=dict(
+                    sort_field=sort_field,
+                    include_discarded=include_discarded,
+                    indexed_home=indexed_home,
+                    presentation=presentation,
+                    include_recordings=include_recordings,
+                    hide_home=hide_home,
+                    capture_only=capture_only,
+                    show_held=show_held,
+                    **(cursor_filters or {}),
+                ),
+            )
         if budget is not None and offset > 0:
             # Charged in full on every path, bookmark or not, so the fill sees the
             # same remaining allowance and truncates at the same row.
@@ -1670,126 +1673,24 @@ def _collect_visible_conversation_page(
                 # Nothing was read, so there is no position to resume from; a retry
                 # would pay the same charge and stop here again.
                 return finish([], None, storage_rows=0, has_more=False)
-        fill = _fill_offset_page(
-            conversations_ref, page_fill, bookmarks, offset=offset, limit=limit, sort_field=sort_field, budget=budget
-        )
+        if bookmarks is None or offset <= 0:
+            fill = page_fill().run(conversations_ref.limit(limit).offset(offset), limit)
+        else:
+            fill = list_bookmarks.fill_offset_page(
+                conversations_ref,
+                page_fill,
+                bookmarks,
+                offset=offset,
+                limit=limit,
+                sort_field=sort_field,
+                budget=budget,
+            )
     rows = finish(
         fill.rows, fill.last_doc, storage_rows=fill.consumed, has_more=fill.has_more, hidden_rows=fill.skipped
     )
     if bookmarks is not None:
         bookmarks.record(offset, fill.scanned(), sort_field, fill.has_more)
     return rows
-
-
-def _list_bookmark_plan(uid, list_route, scope_fields):
-    if list_route is None:
-        return None
-    from database import conversation_list_bookmarks as list_bookmarks
-
-    try:
-        return list_bookmarks.plan_for(uid=uid, list_route=list_route, scope_fields=scope_fields)
-    except Exception:
-        logger.warning('conversation_list_bookmark: plan failed; offset page', exc_info=True)
-        return None
-
-
-def _fill_offset_page(conversations_ref, page_fill, bookmarks, *, offset, limit, sort_field, budget):
-    """Fill the indexed offset page; with a proven bookmark its first window starts after the anchor.
-
-    Proof (SCA-6364): ``n`` = rows at or before the anchor in ``(sort DESC, __name__ DESC)`` order,
-    counted in the same read-only snapshot as the first window. ``n == offset`` makes
-    ``start_after(anchor)`` and ``offset(offset)`` the same result index, so the same rows.
-    Anything unproven reads the offset query as before.
-    """
-    offset_query = conversations_ref.limit(limit).offset(offset)
-    if bookmarks is None or offset <= 0:
-        return page_fill().run(offset_query, limit)
-    from database import conversation_list_bookmarks as list_bookmarks
-
-    anchor = bookmarks.candidate(offset)
-    if anchor is None:
-        return page_fill().run(offset_query, limit)
-    ordered = conversations_ref.order_by('__name__', direction=firestore.Query.DESCENDING)
-    position = BookmarkDict({sort_field: anchor[0], '__name__': anchor[1]})
-    try:
-        snapshot = list_bookmarks.begin_snapshot(conversations_ref)
-    except Exception:
-        bookmarks.outcome('error')
-        return page_fill().run(offset_query, limit)
-    try:
-        if not bookmarks.serve:
-            fill = page_fill().run(offset_query, limit, transaction=snapshot)
-            _shadow_list_bookmark(
-                bookmarks, fill, ordered, position, snapshot, offset=offset, limit=limit, budget=budget
-            )
-            return fill
-        try:
-            count = list_bookmarks.count_through(ordered.end_at(position), snapshot, budget)
-        except Exception:
-            bookmarks.outcome('error')
-            return page_fill().run(offset_query, limit, transaction=snapshot)
-        if count == offset:
-            outcome, gap, first = 'match', 0, ordered.start_after(position).limit(limit)
-        elif list_bookmarks.worth_skipping(offset, count):
-            gap = offset - count
-            outcome, first = 'shift_behind', ordered.start_after(position).offset(gap).limit(limit)
-        else:
-            bookmarks.outcome('shift_ahead' if count > offset else 'shift_behind_far')
-            return page_fill().run(offset_query, limit, transaction=snapshot)
-        bookmarks.outcome(outcome)
-        fill = page_fill().run(first, limit, transaction=snapshot)
-        bookmarks.saved('served', offset - gap - list_bookmarks.count_reads(count))
-        if bookmarks.shadow and list_bookmarks.full_compare_sampled() and list_bookmarks.shadow_has_time(budget):
-            # Live compare: the offset window at the same snapshot must be the served window.
-            try:
-                expected = list_bookmarks.ids_through(offset_query, snapshot, budget)
-                bookmarks.compared(
-                    'live_match' if _same_first_window(expected, fill, width=limit, budget=budget) else 'live_divergent'
-                )
-            except Exception:
-                bookmarks.compared('live_error')
-        return fill
-    finally:
-        list_bookmarks.end_snapshot(snapshot)
-
-
-def _same_first_window(expected, fill, *, width, budget):
-    from database import conversation_list_bookmarks as list_bookmarks
-
-    scanned = [doc.id for doc in fill.scanned()[:width]]
-    # The page scanned the whole window, or reached the query's end without being cut short.
-    complete = len(scanned) >= width or not (fill.has_more or (budget is not None and budget.truncated))
-    return list_bookmarks.same_window(expected[:width], scanned, complete=complete)
-
-
-def _shadow_list_bookmark(bookmarks, fill, ordered, position, snapshot, *, offset, limit, budget):
-    """Prove the candidate against the offset page just read, at its snapshot. Never alters the page."""
-    from database import conversation_list_bookmarks as list_bookmarks
-
-    try:
-        if not list_bookmarks.shadow_has_time(budget):
-            bookmarks.outcome('deadline_skip')
-            return
-        count = list_bookmarks.count_through(ordered.end_at(position), snapshot, budget)
-        if count > offset:
-            bookmarks.outcome('shift_ahead')
-            return
-        if count < offset:
-            bookmarks.outcome('shift_behind')
-            if list_bookmarks.worth_skipping(offset, count):
-                bookmarks.saved('shadow_projected', count - list_bookmarks.count_reads(count))
-            return
-        width = limit if list_bookmarks.full_compare_sampled() else 1
-        expected = list_bookmarks.ids_through(ordered.start_after(position).limit(width), snapshot, budget)
-        if not _same_first_window(expected, fill, width=width, budget=budget):
-            bookmarks.outcome('divergent')
-            return
-        cut_by_deadline = budget is not None and budget.exhaustion_reason == 'deadline'
-        bookmarks.outcome('deadline_only' if cut_by_deadline and len(fill.scanned()) < width else 'match')
-        bookmarks.saved('shadow_projected', offset - list_bookmarks.count_reads(count))
-    except Exception:
-        logger.debug('conversation_list_bookmark: shadow failed', exc_info=True)
-        bookmarks.outcome('error')
 
 
 def _drop_summary_memo(uid: str) -> None:
