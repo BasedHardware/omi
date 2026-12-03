@@ -218,6 +218,21 @@ def test_selected_job_renders_only_shared_network_and_named_job_outputs(monkeypa
     assert 'notifications_job_env_vars<<' not in output
 
 
+def test_prod_notifications_job_renders_redis_bindings(monkeypatch):
+    monkeypatch.setenv('CLOUD_RUN_VPC_NETWORK', 'omi-prod-vpc')
+    monkeypatch.setenv('CLOUD_RUN_VPC_SUBNET', 'omi-prod-subnet')
+    monkeypatch.setenv('OMI_LLM_GATEWAY_URL', 'http://gateway.example')
+    monkeypatch.setattr('sys.argv', ['render_backend_runtime_env.py', '--env', 'prod', '--job', 'notifications-job'])
+
+    assert _MODULE['main']() == 0
+
+    output = _read_workflow_outputs()
+    env_lines = _job_env_block(output, 'notifications_job').splitlines()
+    assert 'REDIS_DB_PASSWORD=REDIS_DB_PASSWORD:latest' in _job_secret_lines(output, 'notifications_job')
+    assert 'REDIS_DB_HOST=redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com' in env_lines
+    assert 'REDIS_DB_PORT=13151' in env_lines
+
+
 def test_selected_job_rejects_unknown_name_without_emitting_partial_output(monkeypatch):
     monkeypatch.setattr('sys.argv', ['render_backend_runtime_env.py', '--env', 'dev', '--job', 'unknown-job'])
 
@@ -939,6 +954,7 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'OPENAI_API_KEY',
             'ENCRYPTION_SECRET',
             'PINECONE_API_KEY',
+            'REDIS_DB_PASSWORD',
         },
         'x-connector-sync-job': {
             'OMI_LLM_GATEWAY_SERVICE_TOKEN',
