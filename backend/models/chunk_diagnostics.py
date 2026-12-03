@@ -73,6 +73,19 @@ class ChunkReport(StrictReport):
     def valid_page(self):
         if self.page >= self.pages or self.window != self.observed_ms // 43_200_000 or self.since_ms > self.observed_ms:
             raise ValueError('invalid report window')
+        floor = self.observed_ms - 30 * 86_400_000
+        if self.since_ms < floor or any(
+            stamp is not None and not floor <= stamp <= self.observed_ms
+            for chunk in self.chunks
+            for stamp in (
+                chunk.start_ms,
+                chunk.end_ms,
+                chunk.sealed_ms,
+                chunk.phone_accepted_ms,
+                chunk.phone_confirmed_ms,
+            )
+        ):
+            raise ValueError('timestamp outside report retention window')
         return self
 
 

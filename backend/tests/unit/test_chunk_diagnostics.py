@@ -59,6 +59,21 @@ def test_rejects_content_without_echo_or_storage(client, monkeypatch, location, 
     save.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    'field', ['since_ms', 'start_ms', 'end_ms', 'sealed_ms', 'phone_confirmed_ms', 'phone_accepted_ms']
+)
+def test_rejects_out_of_window_times(client, monkeypatch, field):
+    data = page()
+    save = Mock()
+    monkeypatch.setattr(store, 'save_page', save)
+    target = data if field == 'since_ms' else data['chunks'][0]
+    target[field] = (
+        data['observed_ms'] - 31 * 86400000 if field in ('since_ms', 'start_ms') else data['observed_ms'] + 1
+    )
+    assert client.post('/v1/mobile/chunk-diagnostics', json=data).status_code == 422
+    save.assert_not_called()
+
+
 def test_owner_from_auth_and_bounded_body(client, monkeypatch):
     data = page()
     save = Mock()
@@ -86,14 +101,12 @@ def test_named_support_only(client, monkeypatch):
         == 403
     )
     lookup.assert_not_called()
-    assert (
-        client.post(
-            '/v1/admin/chunk-diagnostics/lookup',
-            json=data,
-            headers={'X-Admin-Key': 'test-key', 'X-Admin-User': 'support'},
-        ).status_code
-        == 200
+    response = client.post(
+        '/v1/admin/chunk-diagnostics/lookup', json=data, headers={'X-Admin-Key': 'test-key', 'X-Admin-User': 'support'}
     )
+    assert response.status_code == 200 and response.json() == {'report': None, 'next': None}
+    lookup.assert_called_once()
+    assert lookup.call_args.args[:3] == ('owner', 15, None)
 
 
 def test_owner_scoped_projection_keeps_server_and_phone_clocks_separate(monkeypatch):
@@ -124,7 +137,7 @@ def test_firestore_page_replay_lookup_pagination_and_expiry(monkeypatch):
 
     from google.cloud import firestore
 
-    if not os.environ.get('FIRESTORE_EMULATOR_HOST', '').startswith('127.0.0.1:'):
+    if not os.environ.get('FIRESTORE_EMULATOR_HOST', '').startswith(('127.0.0.1:', 'localhost:', '[::1]:')):
         pytest.skip('requires loopback Firestore emulator')
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     db = firestore.Client(project='demo-chunk-diagnostics')
