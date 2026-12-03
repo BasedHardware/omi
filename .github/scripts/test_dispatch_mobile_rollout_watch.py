@@ -96,7 +96,7 @@ class GateFreshnessTests(unittest.TestCase):
     ]
 
     def run_main(
-        self, receipt_age, *, github_token="t", latest_run=None, title="Mobile daily train", extra_receipts=(), extra_argv=()
+        self, receipt_age, *, github_token="t", latest_run=None, title="Mobile daily train scope=legacy dry-run=false", extra_receipts=(), extra_argv=()
     ):
         """Run main with the success lookup and the freeze diagnostic lookup stubbed."""
 
@@ -176,7 +176,7 @@ class GateFreshnessTests(unittest.TestCase):
         # A frozen ladder is a stalled release pipeline, not a quiet no-op:
         # the scheduled run fails so it cannot sit green and unnoticed.
         self.assertEqual(code, 1)
-        self.assertIn("LADDER FROZEN: no successful mobile_daily_train run in the last 26h", stdout)
+        self.assertIn("LADDER FROZEN: no verified live mobile_daily_train run in the last 26h", stdout)
         self.assertIn(f"last success: {(self.NOW - timedelta(hours=30)).isoformat()}", stdout)
         # The diagnostic names the newest run even when it failed, so "the
         # dispatcher stopped" is distinguishable from "the train is failing".
@@ -220,6 +220,40 @@ class GateFreshnessTests(unittest.TestCase):
         code, _stdout, _stderr, _summary, _github, post = self.run_main(timedelta(minutes=30), title=dry_run)
         self.assertEqual(code, 1)
         post.assert_not_called()
+
+    def test_old_title_does_not_authorize_exposure_without_explicit_live_mode(self):
+        old_title = "Mobile daily train"
+        code, stdout, _stderr, _summary, _github, post = self.run_main(timedelta(minutes=30), title=old_title)
+        self.assertEqual(code, 1)
+        self.assertIn("LADDER FROZEN", stdout)
+        post.assert_not_called()
+
+        live = {
+            "head_branch": "main",
+            "conclusion": "success",
+            "created_at": (self.NOW - timedelta(hours=1)).isoformat(),
+            "display_title": "Mobile daily train scope=ios dry-run=false",
+        }
+        code, _stdout, _stderr, _summary, _github, post = self.run_main(
+            timedelta(minutes=30), title=old_title, extra_receipts=(live,)
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(post.call_args.args[2]["environment"]["variables"]["TRAIN_PLATFORM"], "ios")
+
+    def test_newest_partial_live_receipt_supersedes_a_still_fresh_broader_receipt(self):
+        previous = {
+            "head_branch": "main",
+            "conclusion": "success",
+            "created_at": (self.NOW - timedelta(hours=1)).isoformat(),
+            "display_title": "Mobile daily train scope=both dry-run=false",
+        }
+        code, _stdout, _stderr, _summary, _github, post = self.run_main(
+            timedelta(minutes=30), title="Mobile daily train scope=ios dry-run=false", extra_receipts=(previous,)
+        )
+        self.assertEqual(code, 0)
+        variables = post.call_args.args[2]["environment"]["variables"]
+        self.assertEqual(variables["TRAIN_PLATFORM"], "ios")
+        self.assertEqual(variables["TRAIN_PIN_ANDROID"], "skip")
 
     def test_malformed_scope_cannot_fall_back_to_the_legacy_default(self):
         for title in (None, "Mobile daily train scope=ios", "Mobile daily train scope=unknown dry-run=false"):
@@ -281,7 +315,7 @@ class GateFreshnessTests(unittest.TestCase):
             {"head_branch": "main", "conclusion": "success", "created_at": "2026-10-20T17:00:00"},
         ):
             with self.subTest(run=run), patch.object(dispatcher.subprocess, "run") as github:
-                github.return_value.stdout = json.dumps({"workflow_runs": [run | {"display_title": "Mobile daily train"}]})
+                github.return_value.stdout = json.dumps({"workflow_runs": [run | {"display_title": "Mobile daily train scope=legacy dry-run=false"}]})
                 with self.assertRaises(dispatcher.DispatchError):
                     dispatcher.latest_gate_receipt()
 

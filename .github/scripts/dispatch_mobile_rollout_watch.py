@@ -67,24 +67,24 @@ def _gate_runs(query: list[str]) -> list[dict]:
 
 
 def latest_gate_receipt() -> GateReceipt | None:
-    # The newest dry run cannot refresh the gate. Look past it for a live
-    # receipt, using a bounded result from the workflow's successful main runs.
+    # Only an explicit live receipt can refresh the gate. Look past dry
+    # and pre-scope runs in this bounded list of successful main runs.
     runs = _gate_runs(["-f", "branch=main", "-f", "status=success", "-f", "per_page=20"])
     for run in runs:
         if not isinstance(run, dict) or run.get("head_branch") != "main" or run.get("conclusion") != "success":
             raise DispatchError("GitHub daily gate receipt is not a successful main run")
         title = run.get("display_title")
         if title == LEGACY_RUN_TITLE:
+            # The previous workflow used this exact title for live and dry runs.
+            continue
+        scope = GATE_RUN_TITLE.fullmatch(title) if isinstance(title, str) else None
+        if scope is None:
+            raise DispatchError("GitHub daily gate receipt scope is malformed")
+        platform, dry_run = scope.groups()
+        if dry_run == "true":
+            continue
+        if platform == "legacy":
             platform = "both"
-        else:
-            scope = GATE_RUN_TITLE.fullmatch(title) if isinstance(title, str) else None
-            if scope is None:
-                raise DispatchError("GitHub daily gate receipt scope is malformed")
-            platform, dry_run = scope.groups()
-            if dry_run == "true":
-                continue
-            if platform == "legacy":
-                platform = "both"
         try:
             created_at = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
         except (KeyError, AttributeError, TypeError, ValueError) as error:
@@ -190,14 +190,14 @@ def main(argv: list[str] | None = None) -> int:
         if frozen:
             last = receipt.created_at.isoformat() if receipt is not None else "never"
             reason = (
-                f"LADDER FROZEN: no successful mobile_daily_train run in the last 26h "
+                f"LADDER FROZEN: no verified live mobile_daily_train run in the last 26h "
                 f"(last success: {last}; {latest_gate_run()})"
             )
             override = args.gate_freeze_override.strip()
             if not override:
                 print(reason)
                 print(f"::error::{reason}", file=sys.stderr)
-                _summarize([reason, "", "Release exposure cannot advance until a daily train succeeds. Recovery is documented in .github/agent-docs/mobile-release-process.md (Ladder liveness)."])
+                _summarize([reason, "", "Release exposure cannot advance until a live daily train dispatch succeeds. Recovery is documented in .github/agent-docs/mobile-release-process.md (Ladder liveness)."])
                 # A frozen ladder means the release pipeline is not advancing. Failing
                 # the scheduled run is what makes that visible; a green run that did
                 # nothing is how 1.0.587 sat at 10% for two days unnoticed.

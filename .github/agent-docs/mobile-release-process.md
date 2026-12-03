@@ -295,12 +295,12 @@ A scoped live dispatch needs one exact `X.Y.Z/build` pin in `pin_ios` or
 the current store candidate before any release write on that platform. It
 parks on candidate drift and leaves an iOS approval outside the exact pin for
 the operator to resolve. The other selected platform can continue. The
-dispatcher passes an internal `skip` guard for an excluded platform so that
-an older train's pin validation also parks it. The verdict
-`none` records an audited no-candidate result. An empty `platform` input
-retains the legacy two-platform behavior and optional pin inputs.
-Android's default automatic submission still requires an exact pin in
-legacy dispatch mode.
+dispatcher passes an internal `skip` guard for an excluded platform. An
+older train rejects this pin before reaching store operations and may report
+a failed build. Leave `platform` empty for legacy two-platform dispatch with
+optional pins. Only that mode accepts `none` as an audited no-candidate pin.
+Android's default automatic submission still requires an exact pin in legacy
+dispatch mode.
 
 Gate receipts: see "Intraday exposure ladder" above. Automatic Android
 observation stamps a second-precision receipt into the Play release name so a
@@ -311,9 +311,12 @@ continues to use minute-precision receipts.
 
 `mobile_rollout_watch.yml` reads the scope of the latest successful live
 `mobile_daily_train` dispatch on `main` within `GATE_RECEIPT_MAX_AGE` (26h).
-A partial dispatch authorizes hops only for its selected platform. Dry runs
-skip receipt renewal. A red or silent gate freezes every ladder hop once the
-last live receipt expires. On 2026-11-14 → 11-16 that happened for real: the
+A partial live dispatch supersedes the previous receipt and authorizes hops
+only for its selected platform. Older permissions for the excluded platform
+cannot carry through a newer decision. Dry runs and old titles that omit the
+run mode supply no authorization. At cutover, the watch waits for the first
+successful dispatch with an explicit live title. A red or silent gate freezes
+every ladder hop once the last live receipt expires. On 2026-11-14 → 11-16 that happened for real: the
 external dispatcher was paused, no train ran, every watch run printed
 `LADDER FROZEN`, and Android sat at 10% on 1.0.587 for two days while each
 scheduled run reported success.
@@ -324,7 +327,7 @@ Two properties now keep that from being invisible:
   and emits a `::error::` annotation, so a stalled pipeline is a red run
   instead of a green no-op. The step summary keeps the reason either way.
 - **The freeze says which failure it is.** The message names the last
-  *successful* run and the newest run with its conclusion, so "no dispatcher
+  verified live dispatch and the newest run with its conclusion, so "no dispatcher
   at all" (`latest run: none`), "the train is failing" (`latest run: failure
   at …`) and "the train is fine but stale" are distinguishable without reading
   the workflow list by hand.

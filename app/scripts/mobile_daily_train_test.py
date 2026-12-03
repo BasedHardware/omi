@@ -1884,7 +1884,7 @@ class MainTests(unittest.TestCase):
             with self.subTest(selected=selected), patch.object(train, "run_ios", return_value="ios=submit") as ios, patch.object(
                 train, "run_android", return_value="android=staged"
             ) as android, redirect_stdout(io.StringIO()):
-                with patch.dict(os.environ, {"TRAIN_PLATFORM": selected}, clear=False):
+                with patch.dict(os.environ, {"TRAIN_PLATFORM": selected, "TRAIN_ADVANCE_ROLLOUTS": "false"}):
                     self.assertEqual(train.main(["--platform", "both", "--date", "2026-10-06"]), 0)
                 for platform, runner in (("ios", ios), ("android", android)):
                     if platform == selected:
@@ -1899,7 +1899,7 @@ class MainTests(unittest.TestCase):
             ) as android, redirect_stdout(io.StringIO()) as stdout:
                 runner = ios if failed == "ios" else android
                 runner.side_effect = train.TrainError("audit pin drift")
-                with patch.dict(os.environ, {"TRAIN_PLATFORM": "both"}, clear=False):
+                with patch.dict(os.environ, {"TRAIN_PLATFORM": "both", "TRAIN_ADVANCE_ROLLOUTS": "false"}):
                     self.assertEqual(train.main(["--platform", "both", "--date", "2026-10-06"]), 1)
                 ios.assert_called_once()
                 android.assert_called_once()
