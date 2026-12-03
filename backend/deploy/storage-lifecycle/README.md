@@ -55,19 +55,19 @@ is claimed; out-of-band changes bypass this procedural detection.
 
 `prod-regional.json` is for `omi-audio-derived-uc1`. The manual
 `prod-regional` workflow target uses the prod reviewer and exact-main
-admission gates. It requires `APPLY_STORAGE_LIFECYCLE_PROD_REGIONAL` and a
-bucket-scoped workflow identity authorized for describe, notification list,
-and lifecycle update. Provisioning that access needs separate approval.
+admission gates. Dispatch requires `APPLY_STORAGE_LIFECYCLE_PROD_REGIONAL`.
+Bind a custom role with `storage.buckets.get` (metadata and notification
+listing) and `storage.buckets.update` (lifecycle apply and rollback) on
+`omi-audio-derived-uc1` to the existing GitHub WIF service account
+`omi-ci-schema-prod@based-hardware.iam.gserviceaccount.com`.
 
-Get David's approval before applying. The shared retention floor currently
-prohibits the proposed age-based `syncing/` Delete. Resolve the conflict
-with the staging-custody owner and record the approved resolution in
-`retention_contract.json` before dispatch. The validator blocks apply while the
-floor is violated. Estimate objects already eligible under
+Get David's approval before applying. Estimate objects already eligible under
 each rule and the transition charges before the write, since age rules also
-match existing data. Only `merged/`, `playback/`, and `syncing/` expire.
+match existing data. The policy expires `merged/` after 3 days and `playback/`
+after 30 days. The validator enforces the accepted-staging retention floor
+for `syncing/`.
 The age-30 Coldline transition is for Standard batch chunks over 128 KiB.
 The workflow checks the current seven-day soft-delete policy, writes only
 the lifecycle field with the observed metageneration, and verifies the result.
-Rollback removes these four rules from the bucket only while the live rules
+Rollback removes these three rules from the bucket only while the live rules
 remain within that scope. Rollback cannot undo actions already performed.

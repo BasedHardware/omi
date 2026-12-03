@@ -27,17 +27,6 @@
       },
       {
         "action": {
-          "type": "Delete"
-        },
-        "condition": {
-          "age": 1,
-          "matchesPrefix": [
-            "syncing/"
-          ]
-        }
-      },
-      {
-        "action": {
           "type": "SetStorageClass",
           "storageClass": "COLDLINE"
         },

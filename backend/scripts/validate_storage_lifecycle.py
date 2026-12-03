@@ -76,7 +76,6 @@ REGIONAL_COLDLINE_RULE = {
 }
 REGIONAL_RULES = [
     *LEGACY_DELETE_RULES,
-    {"action": {"type": "Delete"}, "condition": {"age": 1, "matchesPrefix": ["syncing/"]}},
     REGIONAL_COLDLINE_RULE,
 ]
 
