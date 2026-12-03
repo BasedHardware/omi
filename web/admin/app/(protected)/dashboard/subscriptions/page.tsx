@@ -97,7 +97,6 @@ export default function SubscriptionsPage() {
   const { user } = useAuth();
   const { fetchWithAuth, token } = useAuthFetch();
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
-  const [totalCount, setTotalCount] = useState<number>(0);
   const [revenueMetrics, setRevenueMetrics] = useState<RevenueMetrics | null>(null);
   const [subscriptionCounts, setSubscriptionCounts] = useState<SubscriptionCounts | null>(null);
   const [subscriptionTrends, setSubscriptionTrends] = useState<SubscriptionTrendData[]>([]);
@@ -120,7 +119,6 @@ export default function SubscriptionsPage() {
     setMetricsError(false);
     fetchSubscriptions();
     fetchRevenueMetrics();
-    fetchTotalCount();
     fetchSubscriptionCounts();
     fetchSubscriptionTrends();
     fetchMrrTrends();
@@ -167,26 +165,6 @@ export default function SubscriptionsPage() {
     }
   };
 
-  const fetchTotalCount = async () => {
-    try {
-      // Fetch total count separately with status filter
-      const countParams = new URLSearchParams();
-      countParams.append('count_only', 'true');
-      if (statusFilter !== 'all') {
-        countParams.append('status', statusFilter);
-      }
-
-      const countResponse = await fetchWithAuth(`/api/omi/subscriptions?${countParams.toString()}`);
-
-      if (countResponse.ok) {
-        const countData = await countResponse.json();
-        setTotalCount(countData.total_count || 0);
-      }
-    } catch (err) {
-      console.error('Error fetching total count:', err);
-    }
-  };
-
   const handleNextPage = () => {
     if (nextPage) {
       fetchSubscriptions({ starting_after: nextPage });
@@ -204,7 +182,6 @@ export default function SubscriptionsPage() {
     setMetricsError(false);
     fetchSubscriptions();
     fetchRevenueMetrics();
-    fetchTotalCount();
     fetchSubscriptionCounts();
     fetchSubscriptionTrends();
     fetchMrrTrends();

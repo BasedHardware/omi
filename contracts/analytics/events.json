@@ -5954,7 +5954,8 @@
             "charging_low",
             "first_pairing",
             "long_charge",
-            "flat"
+            "flat",
+            "unconfirmed"
           ]
         }
       },

@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "このスマートフォンのメモリは6 GB未満のため、大きなモデルの代わりにWhisper baseを使用します。",
     "onDeviceModelSwitchTitle": "音声モデルを切り替えますか？",
     "onDeviceModelSwitchMessage": "現在のモデルはこのスマートフォンから削除され、{model}（{size}）がダウンロードされます。",
-    "onDeviceModelSwitch": "切り替える"
+    "onDeviceModelSwitch": "切り替える",
+    "firmwareBatteryNeedsCharger": "更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。"
 }

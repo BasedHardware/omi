@@ -21,8 +21,20 @@ def hydrate_recognition(uid, recordings, windows):
 
 
 def project(
-    kind, recordings, recording_ids, *, words, finished, manual_end, own_words=None, uncertain_background_min_words=150
+    kind,
+    recordings,
+    recording_ids,
+    *,
+    words,
+    finished,
+    manual_end,
+    own_words=None,
+    uncertain_background_min_words=150,
+    list_short=False,
 ):
+    """``(kind, hidden, reason)``. ``list_short`` keeps a finished automatic conversation under the word
+    minimum on Home: it was listed while in progress, so hiding it at the end reads as a lost conversation.
+    Its reason still names the minimum, which is what keeps it out of conversation-created delivery."""
     uncertain = kind == 'background' and not any(
         recordings[rid].get('_v3_wearer_recognized')
         or any(s.get('is_user') is True for s in recordings[rid].get('transcript_segments') or [])
@@ -31,10 +43,10 @@ def project(
     if uncertain:
         kind = 'conversation'
         if finished and not manual_end and (words if own_words is None else own_words) < uncertain_background_min_words:
-            return kind, True, 'uncertain_background_below_word_minimum'
+            return kind, not list_short, 'uncertain_background_below_word_minimum'
     if kind in {'media', 'background'}:
         reason = 'media' if kind == 'media' else 'background_wearer_recognized'
         return kind, not manual_end, reason
     if finished and not manual_end and words < MIN_HOME_WORDS:
-        return kind, True, 'below_word_minimum'
+        return kind, not list_short, 'below_word_minimum'
     return kind, False, 'wearer_recognition_uncertain' if uncertain else 'manual_end' if manual_end else 'conversation'
