@@ -191,6 +191,58 @@ void main() {
     });
   }
 
+  for (final failure in ['index', 'payload', 'deleted']) {
+    test('failed $failure cutover keeps the old tail private until recovery or account deletion', () async {
+      final directory = await Directory.systemTemp.createTemp('mic-retired-retry-');
+      final input = _Input();
+      var diskFull = false;
+      final world = await CaptureReplayWorld.boot(
+        tempDir: directory,
+        initialPrefs: {'uid': 'retiring'},
+        microphoneInput: () => input,
+        phonePersistWals: (rows) async {
+          if (diskFull && failure == 'index') throw const FileSystemException('disk full');
+          await WalFileManager.saveWals(rows);
+        },
+      );
+      addTearDown(() async {
+        diskFull = false;
+        await world.dispose();
+        await directory.delete(recursive: true);
+      });
+      await world.controller.startPhoneMic();
+      final recording = world.controller.activeRecordingId;
+      input.frame(0);
+      diskFull = true;
+      if (failure != 'index') world.freeDiskBytes = 0;
+      SharedPreferencesUtil().uid = '';
+      expect(await world.controller.clearUserData(), isFalse);
+      final sync = world.wal.syncs.phone;
+      sync.clearUserData();
+      SharedPreferencesUtil().uid = 'successor';
+      await sync.rehydrateForCurrentUser();
+      expect(sync.testWals, isEmpty);
+      expect(sync.testRetiredWals.single.data, isNotEmpty);
+      expect(await WalFileManager.loadIndexedWals(), isEmpty);
+      if (failure == 'deleted') await sync.purgeAccountWals('retiring');
+      diskFull = false;
+      world.freeDiskBytes = 1 << 40;
+      await world.elapse(const Duration(minutes: 2));
+      final rows = await WalFileManager.loadIndexedWals();
+      if (failure == 'deleted') {
+        expect(rows, isEmpty);
+        expect(sync.testRetiredWals, isEmpty);
+        return;
+      }
+      final saved = rows.single;
+      expect(saved.ownerUid, 'retiring');
+      expect(saved.recordingSessionId, recording);
+      expect(saved.totalFrames, 1);
+      expect(sync.testRetiredWals.single.data, isEmpty);
+      expect(sync.testWals, isEmpty);
+    });
+  }
+
   test('failed Stop leaves only the durable prefix after process death and fences the old input', () async {
     final directory = await Directory.systemTemp.createTemp('mic-prefix-');
     final inputs = <_Input>[];

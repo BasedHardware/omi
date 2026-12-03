@@ -141,15 +141,21 @@ extension _MicrophoneCapture on CaptureController {
   }
 
   Future<void> _finishMicrophoneInput(String reason, {String? owner, String? recording}) async {
+    final retiringOwner = owner ?? _capture.state.active?.accountId;
+    final retiringRecording = recording ?? activeRecordingId;
     try {
       _micStopReason = reason;
       await _sealMicrophoneInput(
-        owner: owner ?? _capture.state.active?.accountId,
-        recording: recording ?? activeRecordingId,
+        owner: retiringOwner,
+        recording: retiringRecording,
         retiring: reason == 'account_changed' || reason == 'start_interrupted',
       );
       if (reason == 'account_changed') _recordingTelemetry.complete(reason: reason);
     } catch (error, stack) {
+      final sync = _wal.getSyncs().phone;
+      if (sync is LocalWalSyncImpl && retiringOwner != null && retiringRecording != null) {
+        sync.parkMicrophoneTailForRetry(owner: retiringOwner, recording: retiringRecording);
+      }
       _recordingTelemetry.captureGap(reason: 'final_audio_custody_unconfirmed', phase: 'stop');
       _recordingTelemetry.complete(reason: 'custody_unconfirmed');
       updateRecordingState(RecordingState.error);

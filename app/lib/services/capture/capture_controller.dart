@@ -3068,7 +3068,7 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<void> clearUserData({bool accountDeleted = false}) async {
+  Future<bool> clearUserData({bool accountDeleted = false}) async {
     _micIntent++;
     _retireConversationClosures(accountChanged: true);
     _sessionStartSeconds = 0;
@@ -3076,8 +3076,9 @@ class CaptureController extends ChangeNotifier
     _segmentArrivals.clear();
     _liveSocketIdentity = null;
     final microphone = _microphone != null || _micStarting || _captureInstance?.state.active?.deviceId == 'phone-mic';
-    final retiring =
-        _captureInstance == null ? null : _dispatchLogged(CaptureIdentityChanged(accountDeleted: accountDeleted));
+    final edge = CaptureIdentityChanged(accountDeleted: accountDeleted);
+    final retiring = microphone && _captureInstance != null ? _dispatchWithResumeFence(edge) : null;
+    if (retiring == null && _captureInstance != null) unawaited(_dispatchLogged(edge));
     _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     if (microphone) {
@@ -3097,11 +3098,8 @@ class CaptureController extends ChangeNotifier
     _excludedSpeakers.clear();
     taggingSegmentIds = [];
     notifyListeners();
-    if (microphone) {
-      await retiring;
-    } else {
-      unawaited(retiring);
-    }
+    // The caller must distinguish indexed custody from an owner-private retry.
+    return retiring == null || !(await retiring).failed;
   }
 
   void _startMetricsTracking() {

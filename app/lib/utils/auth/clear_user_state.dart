@@ -25,6 +25,8 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/services/home_widgets_service.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 
 /// Wipes in-memory user-scoped state from every provider so a subsequent
 /// login (different account) doesn't briefly render the previous user's
@@ -54,6 +56,8 @@ Future<void> clearAllUserState(BuildContext context, {bool accountDeleted = fals
   // No tasks or conversation titles stay on the Home Screen after signing out.
   unawaited(HomeWidgetsService.instance.clear());
   // Keep the retiring generation alive until its accepted microphone tail is sealed.
-  await retiringCapture;
+  final indexed = await retiringCapture;
+  // A failed seal parked its accepted WAL rows under the old owner for the next flush.
   sync.clearUserData();
+  if (!indexed && context.mounted) OmiFeedback.error(context, context.l10n.homeRowCouldNotFinishUntitled);
 }

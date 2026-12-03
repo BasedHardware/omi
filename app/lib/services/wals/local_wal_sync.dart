@@ -250,6 +250,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   String? _deviceId;
   String? _deviceModel;
   String? _recordingOwner;
+  // Only populated on a failed account cutover. These private rows use the ordinary flush.
+  final _pendingRetiredMicrophone = Set<Wal>.identity();
+
   String get _bufferOwner =>
       _deviceId == 'phone-mic' && _recordingOwner != null ? _recordingOwner! : _currentWalOwnerUid();
   Geolocation? _sessionGeolocation;
@@ -1050,7 +1053,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         // Refused audio writes and unavailable index admission can leave WALs
         // in memory without throwing. Keep both those WALs and newly arrived
         // frames for retry, and do not spin during shutdown.
-        if (_wals.any((wal) => wal.storage == WalStorage.mem || wal.data.isNotEmpty)) {
+        if (_pendingRetiredMicrophone.isNotEmpty ||
+            _wals.any((wal) => wal.storage == WalStorage.mem || wal.data.isNotEmpty)) {
           result = WalStopDrainResult.pending;
           break;
         }
@@ -1546,12 +1550,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     Logger.debug("_flushing");
     int flushedCount = 0;
     final durableWals = <Wal>[];
-    final wals = List<Wal>.from(_wals);
+    _pendingRetiredMicrophone.removeWhere((w) => w.data.isEmpty || !_isTrackedWal(w));
+    final wals = [..._wals, ..._pendingRetiredMicrophone.where((w) => !_wals.contains(w))];
     for (var i = 0; i < wals.length; i++) {
       final wal = wals[i];
 
       if (wal.storage == WalStorage.mem) {
-        if (wal.status == WalStatus.miss &&
+        if (!_pendingRetiredMicrophone.contains(wal) &&
+            wal.status == WalStatus.miss &&
             !wal.holdForUser &&
             !wal.onDeviceOnly &&
             wal.totalFrames > 0 &&
@@ -1671,6 +1677,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           }
         }
         wal.data = [];
+        _pendingRetiredMicrophone.remove(wal);
       }
       for (final wal in _liveProofPendingWalIds.isEmpty ? const <Wal>[] : List<Wal>.from(_wals)) {
         if (!_liveProofPendingWalIds.contains(_durableKey(wal))) continue;
@@ -2230,7 +2237,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }
 
   @override
-  Future<int> purgeAccountWals(String uid) => _purgeAccountWals(uid);
+  Future<int> purgeAccountWals(String uid) => _pendingRetiredMicrophone.any((w) => w.ownerUid == uid)
+      ? _enqueueBuffer(() => _purgeAccountWals(uid))
+      : _purgeAccountWals(uid);
   @override
   Future<void> rehydrateForCurrentUser() => _rehydrateForCurrentUser();
 
@@ -2464,6 +2473,21 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Future<void> finalizeCurrentSession() async {
     final generation = _sessionGeneration;
     await _enqueueBuffer(() => _finalizeCurrentSession(generation));
+  }
+
+  /// Detach accepted audio from a retiring generation before it clears its frame list.
+  /// The next flush writes these same WAL objects, even while another account is signed in.
+  void parkMicrophoneTailForRetry({required String owner, required String recording}) {
+    if (_deviceId == 'phone-mic' && _recordingOwner == owner && _activeRecordingSessionId == recording) {
+      _sealCurrentSession(_sessionGeneration, retainUnconfirmed: true, notifyListeners: false);
+    }
+    final pending = _wals
+        .where((w) =>
+            w.device == 'phone-mic' && w.ownerUid == owner && w.recordingSessionId == recording && w.data.isNotEmpty)
+        .toList();
+    _pendingRetiredMicrophone.addAll(pending);
+    _wals.removeWhere(pending.contains);
+    _retiredWals.addAll(pending);
   }
 
   /// A clean manual End requires both the payload and its owner-scoped index.
