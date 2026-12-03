@@ -60,7 +60,7 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
     assert 'timeout-minutes: 5' in job
     assert 'npm run test:listen-pusher-stack:emulator -- --state-dir "$RUNNER_TEMP/listen-pusher-stack"' in job
     assert 'name: Show listen gauntlet process diagnostics on failure' in job
-    assert 'if: failure()' in job
+    assert 'failure()' in job
     assert "find \"$state_dir\" -type f \\( -name '*.log' -o -name '*.jsonl' \\) -print -exec tail -n 160 {} \\;" in job
 
     assert package['scripts']['test:listen-pusher-stack:emulator'] == 'backend/testing/listen_pusher_stack/run.sh'
@@ -156,40 +156,47 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     assert '  scope:\n' in workflow
     scope = workflow.split('  scope:\n', 1)[1].split('\n  hermetic-e2e:\n', 1)[0]
+    scope_action = (_REPO_ROOT / '.github' / 'actions' / 'backend-hermetic-scope' / 'action.yml').read_text(
+        encoding='utf-8'
+    )
     # The PR base is resolved live against the checkout (origin/<base-ref>) rather
     # than the event-payload base.sha, which can be stale for a queued run
     # (FC-stale-event-payload-diff-base, #10785).
     assert 'github.event.pull_request.base.sha' not in scope
-    assert 'PR_BASE_REF: origin/${{ github.base_ref }}' in scope
-    assert 'github.event.merge_group.base_sha' in scope
+    assert 'uses: ./.github/actions/backend-hermetic-scope' in scope
+    assert 'PR_BASE_REF: origin/${{ github.base_ref }}' in scope_action
+    assert 'github.event.merge_group.base_sha' in scope_action
     assert 'timeout-minutes: 10' in scope
-    assert 'fetch-depth: 0' not in scope
-    assert 'git fetch --unshallow --filter=blob:none --no-tags' in scope
-    assert 'filter: blob:none' in scope
-    assert 'git diff --name-only "$base_sha"...HEAD' in scope
-    assert "^(backend/|package\\.json$|package-lock\\.json$|\\.github/workflows/backend-hermetic-e2e\\.yml$)" in scope
+    assert 'fetch-depth: 0' not in scope_action
+    assert 'git fetch --unshallow --filter=blob:none --no-tags' in scope_action
+    assert '--filter=blob:none' in scope_action
+    assert 'git diff --name-only "$base_sha"...HEAD' in scope_action
+    assert (
+        "^(backend/|package\\.json$|package-lock\\.json$|\\.github/workflows/backend-hermetic-e2e\\.yml$)"
+        in scope_action
+    )
 
     # #10945: fail closed on unresolvable scope base or a failed (partial-clone)
     # history fetch. The scope job must FAIL rather than silently emit
     # applies=false, which would skip the hermetic backend gate entirely.
-    run_block = scope.split('      - name: Decide whether hermetic backend coverage applies', 1)[1].split('run: |', 1)[
-        1
-    ]
+    run_block = scope_action.split('    - name: Decide whether hermetic backend coverage applies', 1)[1].split(
+        'run: |', 1
+    )[1]
     assert 'set -euo pipefail' in run_block
     assert 'if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}"; then' in run_block
     assert 'Cannot resolve hermetic backend scope base' in run_block
     assert 'exit 1' in run_block
-    assert 'a failed diff must never yield empty -> applies=false' in run_block
+    assert 'a failed diff must never yield empty -> applies=false' in run_block.lower()
     # applies=false must be reachable only AFTER a successful diff, never as a fallback.
     diff_index = run_block.index('changed_files="$(git diff')
-    applies_false_index = run_block.index('echo "applies=false" >> "$GITHUB_OUTPUT"')
-    assert diff_index < applies_false_index
+    applies_index = run_block.index('echo "applies=$hermetic_applies" >> "$GITHUB_OUTPUT"')
+    assert diff_index < applies_index
     # The two exit-1 guards precede the diff; a failed scope never reaches applies=false.
 
     for job_name in ('hermetic-e2e', 'listen-pusher-stack-gauntlet', 'sync-cloud-tasks-stack-gauntlet'):
         job = workflow.split(f'  {job_name}:\n', 1)[1]
         assert 'needs: scope' in job
-        assert "if: needs.scope.outputs.applies == 'true'" in job
+        assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
@@ -198,7 +205,17 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     # upstream results and minting a red check with no code cause.
     assert 'if: ${{ !cancelled() }}' in gate
     assert 'if: ${{ always() }}' not in gate
-    assert 'needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet]' in gate
+    gate_needs = next(line for line in gate.splitlines() if line.strip().startswith('needs:'))
+    for job_name in (
+        'scope',
+        'hermetic-e2e',
+        'listen-pusher-stack-gauntlet',
+        'sync-cloud-tasks-stack-gauntlet',
+        'hermetic-e2e-merge-group',
+        'listen-pusher-stack-gauntlet-merge-group',
+        'sync-cloud-tasks-stack-gauntlet-merge-group',
+    ):
+        assert job_name in gate_needs
     assert "true) required_result='success'" in gate
     assert "false) required_result='skipped'" in gate
     for result_name in (
@@ -329,8 +346,10 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
     expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
     workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
-    steps = workflow['jobs']['scope']['steps']
-    checkout_step = next(step for step in steps if step.get('name') == 'Checkout code')
+    checkout_steps = workflow['jobs']['scope']['steps']
+    checkout_step = next(step for step in checkout_steps if step.get('name') == 'Checkout code')
+    action = yaml.safe_load((_REPO_ROOT / '.github/actions/backend-hermetic-scope/action.yml').read_text())
+    steps = action['runs']['steps']
     fetch = next(step['run'] for step in steps if step['name'] == 'Fetch hermetic scope base history')
     scope = next(step['run'] for step in steps if step.get('id') == 'scope')
     # Model the checkout's sparse tree: the scope job must resolve the diff with
@@ -350,6 +369,7 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
         'PUSH_BEFORE': base,
         'MERGE_GROUP_BASE_SHA': base,
         'FULL_CI': 'true',
+        'NIGHTLY_MAIN_SHA': '',
         'GITHUB_OUTPUT': str(output),
     }
     subprocess.run(['bash', '-e', '-c', fetch], cwd=checkout, env=environment, check=True, timeout=15)

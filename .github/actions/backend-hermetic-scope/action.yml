@@ -84,6 +84,8 @@ runs:
           exit 1
         fi
 
+        # A failed diff must never yield empty -> applies=false; errexit makes
+        # a failed command substitution fatal before the false value is set.
         changed_files="$(git diff --name-only "$base_sha"...HEAD)"
         printf '%s\n' "$changed_files"
         hermetic_applies=false
