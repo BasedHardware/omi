@@ -99,6 +99,7 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
             key: Key('permission_priming_allow_${widget.permission.name}'),
             label: canAsk ? copy.cta : l10n.openSettings,
             expand: true,
+            maxLines: null,
             isLoading: _asking,
             onPressed: _allow,
           ),
@@ -166,7 +167,8 @@ class _Hero extends StatelessWidget {
     return SizedBox(
       height: 168,
       width: double.infinity,
-      child: Center(child: ExcludeSemantics(child: child)),
+      // Decorative and fixed-size: it keeps its size at every text size, so the larger text goes to the copy.
+      child: Center(child: ExcludeSemantics(child: MediaQuery.withNoTextScaling(child: child))),
     );
   }
 }

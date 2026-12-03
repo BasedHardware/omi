@@ -16,6 +16,7 @@ import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.da
 import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/utils/device.dart';
@@ -80,15 +81,23 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     super.initState();
     // A run that already got past the name resumes where it was; otherwise it starts at the name
     // (when sign-in gave none) or the first permission.
-    final saved = SharedPreferencesUtil().getInt(resumeKey(SharedPreferencesUtil().uid), defaultValue: -1);
-    final first = needsName ? kNamePage : kNotificationsPage;
-    _index = saved >= kNotificationsPage && saved < kNamePage ? saved : first;
     final devices = context.read<DeviceProvider>();
     _deviceConnected = devices.isConnected && devices.connectedDevice != null;
+    final saved = SharedPreferencesUtil().getInt(resumeKey(SharedPreferencesUtil().uid), defaultValue: -1);
+    final first = needsName ? kNamePage : kNotificationsPage;
+    _index = _resolve(saved >= kNotificationsPage && saved < kNamePage ? saved : first);
   }
+
+  /// The first-memory step listens through an Omi (the phone microphone no longer records,
+  /// SCA-4440). Without one it could only ask to pair again, one screen after the reader said Not
+  /// Now or pairing failed, so the flow goes past it.
+  bool get _canTeach => _deviceConnected || DemoActivationCapture.enabled;
+
+  int _resolve(int index) => index == kFirstMemoryPage && !_canTeach ? kFoundOmiPage : index;
 
   void _show(int index) {
     if (!mounted) return;
+    index = _resolve(index);
     setState(() => _index = index);
     SharedPreferencesUtil().saveInt(resumeKey(SharedPreferencesUtil().uid), index);
   }
@@ -236,7 +245,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
       case kFirstMemoryPage:
         _show(kPairingPage);
       case kFoundOmiPage:
-        _show(kFirstMemoryPage);
+        _show(_canTeach ? kFirstMemoryPage : kPairingPage);
       default:
         break;
     }

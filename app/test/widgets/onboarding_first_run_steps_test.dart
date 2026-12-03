@@ -120,6 +120,27 @@ void main() {
       expect(source.requested, isEmpty);
       expect(next, 1);
     });
+
+    testWidgets('the largest text size fits: the picture keeps its size and Allow Notifications shows whole',
+        (tester) async {
+      tester.view.physicalSize = const Size(1206, 2622);
+      tester.view.devicePixelRatio = 3;
+      tester.platformDispatcher.textScaleFactorTestValue = 3.1;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(_app(PermissionPrimingStep(
+        permission: OnboardingPermission.notifications,
+        goNext: () {},
+        source: _Source(OmiPermissionStatus.askable),
+      )));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final cta = tester.widget<Text>(find.descendant(
+        of: find.byKey(const Key('permission_priming_allow_notifications')),
+        matching: find.text('Allow Notifications'),
+      ));
+      expect(cta.maxLines, isNull);
+    });
   });
 
   group('FirstMemoryStep', () {
