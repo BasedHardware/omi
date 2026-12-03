@@ -68,6 +68,7 @@ from utils.onboarding import OnboardingHandler
 from utils.observability.journeys import ClientJourneyAttempt
 from utils.observability.listen_close import CLOSE_FRAME_DRAIN_SECONDS, note_ws_close, record_listen_ws_close
 from utils.observability.listen_loop import ensure_loop_lag_probe
+from utils.observability.listen_rollout import socket_for as rollout_socket_for
 from utils.observability.live_speaker_ordinals import LiveSpeakerOrdinalTracker, record_live_speaker_ordinals
 from utils.observability.routing_cohort import RoutingCohort, current_routing_cohort
 from utils.observability.transcription import (
@@ -187,6 +188,9 @@ class ListenSessionRuntime:
         self.allowance_operation = Operation(request.uid, 'live_open', operation=f'live:{self.session_id}', live=True)
         self.allowance_operation.clock = self._allowance_billable_clock
         self.client_conversation_id = _normalize_client_conversation_id(request.client_conversation_id)
+        self.rollout_socket = rollout_socket_for(request.websocket)
+        if self.rollout_socket is not None:
+            self.rollout_socket.bind_capture(request.uid, self.client_conversation_id)
         self.recording_session_id = self.client_conversation_id or str(uuid.uuid4())
         self.recording_session_ids_by_conversation: Dict[str, str] = {}
         self.client_device_context = request.client_device_context or resolve_client_device_from_headers(
@@ -461,6 +465,11 @@ class ListenSessionRuntime:
             return
         try:
             outcome = self._session_transcript_outcome()
+            rollout = getattr(self, 'rollout_socket', None)
+            if rollout is not None:
+                if rollout.terminal == 'other' and self.state.stt_terminal_failure:
+                    rollout.terminal = 'explicit_stt_terminal'
+                rollout.session_outcome(outcome)
             record_live_session_transcript_outcome(
                 outcome=outcome,
                 demand_cohort=host_cohort(self),
@@ -1224,8 +1233,13 @@ class ListenSessionRuntime:
             # initialization failures and fail-open sessions in the on arm.
             self._capture_cost_routing_arm()
             current_routing_cohort.set(self._routing_cohort)
+            rollout = getattr(self, 'rollout_socket', None)
+            if rollout is not None:
+                rollout.terminal = 'initializing'
             if not await self.receiver.initialize_stt():
                 return
+            if rollout is not None:
+                rollout.terminal = 'other'
             demand_task = self.receiver.ensure_live_demand_routing()
             if demand_task is not None:
                 background.append(demand_task)
