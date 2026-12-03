@@ -401,12 +401,32 @@ class AuthService {
     return pending;
   }
 
-  Future<void> signOut() => runAccountMutation(() async {
-        await _prepareSiriBestEffort();
-        _invalidateRefreshes();
-        _clearCachedIdentityAndAuth();
-        await _tokenGateway.signOut();
+  Future<void> signOut() => runAccountMutation(_signOut);
+
+  /// Includes anonymous/expired sessions, whose settings can still offer sign-out.
+  bool Function() captureSignOutFence() {
+    final uid = _tokenGateway.currentUser?.uid;
+    handleAuthUserChanged(uid);
+    final generation = _sessionGeneration;
+    return () => _tokenGateway.currentUser?.uid == uid && _sessionGeneration == generation;
+  }
+
+  /// Recheck the principal inside the same queue used by every sign-in.
+  Future<bool> signOutIfCurrent(bool Function() current, Future<void> Function() clearLocalState) =>
+      runAccountMutation(() async {
+        if (!current()) return false;
+        await clearLocalState();
+        if (!current()) return false;
+        await _signOut();
+        return true;
       });
+
+  Future<void> _signOut() async {
+    await _prepareSiriBestEffort();
+    _invalidateRefreshes();
+    _clearCachedIdentityAndAuth();
+    await _tokenGateway.signOut();
+  }
 
   /// Credential collision and provider switching preserve their existing
   /// non-Siri cache behavior, while fencing native Siri before Firebase exits.

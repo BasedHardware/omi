@@ -29,6 +29,7 @@ class PendantJournal {
   int? _source;
   Object? _controller;
   int _revision = 0;
+  final _signOutHolds = <String, Object>{};
   Timer? _wake;
   Future<void>? _sending;
   bool Function()? _allowed;
@@ -99,6 +100,7 @@ class PendantJournal {
     required bool Function() eligible,
     required bool Function() stream,
   }) async {
+    if (_signOutHolds.containsKey(owner)) return;
     if (_key != null &&
         identical(controller, _controller) &&
         capability is Map &&
@@ -171,6 +173,7 @@ class PendantJournal {
           firmware != 'Unknown' &&
           capability['firmware'] == firmware &&
           capability['profile'] == 'omi-gatt-mtu100-opus320-v1';
+      if (_signOutHolds.containsKey(owner)) return;
       _source = store.start(key, fragmentFloor: qualified ? 94 : 17);
     } catch (_) {
       Logger.debug('Pendant journal writer unavailable');
@@ -260,6 +263,17 @@ class PendantJournal {
       }
       Logger.debug('Pendant journal transfer pending');
     }
+  }
+
+  /// Seal only after the reader chooses a sign-out action. A denied upload
+  /// leaves the account signed in and a later fresh epoch may resume capture.
+  void Function() holdForSignOut(String owner) {
+    final token = Object();
+    _signOutHolds[owner] = token;
+    if (_key?.owner == owner) _sealWriter();
+    return () {
+      if (identical(_signOutHolds[owner], token)) _signOutHolds.remove(owner);
+    };
   }
 
   Future<int> pendingFrames(String owner) async {

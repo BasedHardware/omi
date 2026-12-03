@@ -4986,5 +4986,9 @@
     "onDeviceModelSwitchTitle": "음성 모델을 바꿀까요?",
     "onDeviceModelSwitchMessage": "현재 모델이 이 휴대전화에서 삭제되고 {model}({size})이(가) 다운로드됩니다.",
     "onDeviceModelSwitch": "변경",
-    "firmwareBatteryNeedsCharger": "업데이트하려면 Omi를 충전기에 올려 두세요. 배터리 잔량 표시가 최신이 아닐 수 있습니다."
+    "firmwareBatteryNeedsCharger": "업데이트하려면 Omi를 충전기에 올려 두세요. 배터리 잔량 표시가 최신이 아닐 수 있습니다.",
+    "signOutJournalPending": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio on this phone for your next sign-in or delete it permanently.",
+    "signOutUploadFirst": "Upload first",
+    "signOutKeepAudio": "Sign out and keep audio",
+    "signOutUploadIncomplete": "Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected."
 }

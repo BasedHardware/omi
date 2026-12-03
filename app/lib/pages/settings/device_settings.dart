@@ -94,7 +94,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   Timer? _micGainDebounce;
   bool _isFindingDevice = false;
 
-  bool _autoSyncOfflineRecordings = SharedPreferencesUtil().autoSyncOfflineRecordings;
   bool _syncAlertsEnabled = SharedPreferencesUtil().syncAlertsEnabled;
   bool _omiButtonActionsEnabled = SharedPreferencesUtil().omiButtonActionsEnabled;
 
@@ -578,18 +577,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           title: l10n.transcriptionLanguage,
           onTap: () => routeToPage(context, const TranscriptionSettingsPage()),
         ),
-        // Omi devices only: opt out of syncing offline recordings automatically on connect.
-        if (paired?.type == DeviceType.omi)
-          OmiSettingsRow.toggle(
-            leading: const FaIcon(FontAwesomeIcons.arrowsRotate),
-            title: l10n.autoSync,
-            subtitle: l10n.autoSyncDescription,
-            value: _autoSyncOfflineRecordings,
-            onChanged: (value) {
-              setState(() => _autoSyncOfflineRecordings = value);
-              SharedPreferencesUtil().autoSyncOfflineRecordings = value;
-            },
-          ),
         // Pendant stall alerts (#15501): the kill switch for the watchdog's
         // out-of-app notification. On by default — silent multi-day loss is
         // the failure it exists for. While stalled, the subtitle says so.

@@ -16535,4 +16535,25 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Put Omi on its charger to update. Its battery reading may be out of date.';
+
+  @override
+  String signOutJournalPending(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutes not uploaded yet.',
+      one: '1 minute not uploaded yet.',
+    );
+    return '$_temp0 You can keep this audio on this phone for your next sign-in or delete it permanently.';
+  }
+
+  @override
+  String get signOutUploadFirst => 'Upload first';
+
+  @override
+  String get signOutKeepAudio => 'Sign out and keep audio';
+
+  @override
+  String get signOutUploadIncomplete =>
+      'Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.';
 }

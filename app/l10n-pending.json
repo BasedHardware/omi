@@ -1,0 +1,30 @@
+{
+  "strings": [
+    {
+      "key": "signOutJournalPending",
+      "en": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio on this phone for your next sign-in or delete it permanently.",
+      "description": "Sign-out dialog for pendant audio belonging to the signed-in account. Duration is rounded up to whole minutes.",
+      "placeholders": {
+        "minutes": {
+          "type": "int",
+          "example": "8"
+        }
+      }
+    },
+    {
+      "key": "signOutUploadFirst",
+      "en": "Upload first",
+      "description": "Sign-out action to upload pending audio before leaving the account."
+    },
+    {
+      "key": "signOutKeepAudio",
+      "en": "Sign out and keep audio",
+      "description": "Sign out now and keep pending audio on this phone, under the same account."
+    },
+    {
+      "key": "signOutUploadIncomplete",
+      "en": "Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.",
+      "description": "Message when the phone did not receive a receipt for every pending range before sign-out."
+    }
+  ]
+}

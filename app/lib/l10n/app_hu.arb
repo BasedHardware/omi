@@ -5082,5 +5082,9 @@
     "onDeviceModelSwitchTitle": "Beszédmodell váltása?",
     "onDeviceModelSwitchMessage": "A jelenlegi modell törlődik erről a telefonról, és letöltődik a(z) {model} ({size}) modell.",
     "onDeviceModelSwitch": "Váltás",
-    "firmwareBatteryNeedsCharger": "A frissítéshez helyezze az Omi eszközt a töltőjére. Az akkumulátor kijelzett értéke elavult lehet."
+    "firmwareBatteryNeedsCharger": "A frissítéshez helyezze az Omi eszközt a töltőjére. Az akkumulátor kijelzett értéke elavult lehet.",
+    "signOutJournalPending": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio on this phone for your next sign-in or delete it permanently.",
+    "signOutUploadFirst": "Upload first",
+    "signOutKeepAudio": "Sign out and keep audio",
+    "signOutUploadIncomplete": "Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected."
 }

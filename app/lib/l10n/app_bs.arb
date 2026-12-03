@@ -12492,5 +12492,9 @@
     "onDeviceModelSwitchTitle": "Promijeniti model za prepoznavanje govora?",
     "onDeviceModelSwitchMessage": "Trenutni model će biti izbrisan s ovog telefona, a {model} ({size}) će se preuzeti.",
     "onDeviceModelSwitch": "Promijeni",
-    "firmwareBatteryNeedsCharger": "Stavi Omi na punjač za ažuriranje. Očitanje baterije može biti zastarijelo."
+    "firmwareBatteryNeedsCharger": "Stavi Omi na punjač za ažuriranje. Očitanje baterije može biti zastarijelo.",
+    "signOutJournalPending": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio on this phone for your next sign-in or delete it permanently.",
+    "signOutUploadFirst": "Upload first",
+    "signOutKeepAudio": "Sign out and keep audio",
+    "signOutUploadIncomplete": "Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected."
 }

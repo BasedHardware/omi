@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-device-sync-settings.png",
+      "platform": "mobile-ios",
+      "description": "Device Settings on a paired pendant after removal of Auto-Sync",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-sign-out-pending.png",
+      "platform": "mobile-ios",
+      "description": "Eight minutes of pending audio with upload, keep, delete and cancel actions",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
