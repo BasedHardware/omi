@@ -88,10 +88,8 @@ def consumer_client(monkeypatch, *, depth=1):
     client.collection.return_value.limit.return_value.count.return_value.get.return_value = [
         [SimpleNamespace(value=depth)]
     ]
-    from utils.other import storage
-
     monkeypatch.setattr(jobs, 'retire_terminal', MagicMock(return_value=False))
-    monkeypatch.setattr(storage, 'has_retained_raw_conversation_objects', MagicMock(return_value=False))
+    monkeypatch.setattr(consumer, 'has_retained_raw_conversation_objects', MagicMock(return_value=False))
     return client
 
 
@@ -111,9 +109,7 @@ def test_consumer_clears_only_observed_marker_and_rotates_failed_work(monkeypatc
     report = consumer.run(budget=SweepBudget(60), firestore_client=client)
     assert client.collection.call_args.args == (jobs.COLLECTION,)
     client.collection.return_value.order_by.assert_called_once_with('requested_at')
-    client.collection.return_value.order_by.return_value.limit.assert_called_once_with(
-        consumer.MAX_PER_PASS
-    )
+    client.collection.return_value.order_by.return_value.limit.assert_called_once_with(consumer.MAX_PER_PASS)
     assert client.write_option.call_args_list[0].kwargs == {'last_update_time': 'observed'}
     if result is True or result is False:
         ref.delete.assert_called_once()
@@ -297,9 +293,7 @@ def test_deadline_rotates_before_discovery_and_never_clears_marker(monkeypatch):
 
 
 @pytest.mark.parametrize('age_days,over_capacity,retired', [(0, False, False), (8, False, True), (0, True, False)])
-def test_confirmed_empty_markers_retire_by_creation_age(
-    monkeypatch, age_days, over_capacity, retired
-):
+def test_confirmed_empty_markers_retire_by_creation_age(monkeypatch, age_days, over_capacity, retired):
     from datetime import datetime, timedelta, timezone
 
     client = consumer_client(monkeypatch)
@@ -309,9 +303,7 @@ def test_confirmed_empty_markers_retire_by_creation_age(
         reference=MagicMock(),
         update_time='observed',
         create_time=timestamp,
-        to_dict=lambda: {
-            'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c', 'requested_at': timestamp
-        },
+        to_dict=lambda: {'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c', 'requested_at': timestamp},
     )
     client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = [doc]
     monkeypatch.setattr(consumer, 'MAX_COLLECTION_MARKERS', 0 if over_capacity else 10000)
@@ -562,7 +554,6 @@ def test_demand_privacy_preflight_refuses_before_encoded_or_raw_discovery(client
     from fastapi import HTTPException
     from database.batch_pipeline_privacy import privacy_owner_key
     from utils.sync import playback_metadata
-    from utils.other import storage
 
     client.rows[ROW]['record_lane_owner'] = 'batch_live_v1'
     if fence == 'account':

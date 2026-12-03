@@ -1321,25 +1321,6 @@ def list_audio_chunks(
     return finish_audio_listing(chunks, raw_chunks, source_identity)
 
 
-def has_retained_raw_conversation_objects(uid: str, conversation_id: str, *, timeout: float) -> bool:
-    """Fail closed on inventory errors and include older object generations."""
-    client = _get_storage_client()
-    bucket_names = {private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip()}
-    for bucket_name in filter(None, bucket_names):
-        bucket = client.bucket(bucket_name)
-        for prefix in ('chunks', 'audio', 'raw-live'):
-            blobs = bucket.list_blobs(
-                prefix=f'{prefix}/{uid}/{conversation_id}/',
-                versions=True,
-                max_results=1,
-                timeout=timeout,
-                retry=None,
-            )
-            if next(iter(blobs), None) is not None:
-                return True
-    return False
-
-
 def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> int:
     """Count raw object versions under this conversation's three storage prefixes."""
     bucket_names = {private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip()}

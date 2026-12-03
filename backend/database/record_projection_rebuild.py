@@ -42,9 +42,7 @@ def retire_terminal(doc, uid, cid, *, client, timeout):
         tx.delete(doc.reference)
         return True
 
-    return run_transactional(
-        client, commit, attempts=1, initial_transaction=client.transaction(max_attempts=1)
-    )
+    return run_transactional(client, commit, attempts=1, initial_transaction=client.transaction(max_attempts=1))
 
 
 def mark_due(uid, cid, *, firestore_client=None):

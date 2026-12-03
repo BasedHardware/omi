@@ -12,12 +12,12 @@ from config.batch_pipeline_projection_rebuild import enabled as durable_debt_ena
 from database import record_projection_rebuild as jobs
 from database._client import get_firestore_client
 from database.firestore_document_probe import FIRESTORE_BILLED_READS
-from utils.batch_pipeline.record_projection_rebuild import rebuild
+from utils.batch_pipeline.record_projection_rebuild import has_retained_raw_conversation_objects, rebuild
 
 logger = logging.getLogger(__name__)
 MAX_PER_PASS = 128
 READS_BEFORE_NEXT_MARKER = 800
-DISPOSITIONS = MetricCounter('omi_projection_rebuild_dispositions', 'Projection marker outcomes', ['outcome'])
+DISPOSITIONS = MetricCounter('omi_projection_rebuild_dispositions', 'Projection marker outcomes', ['disposition'])
 READS = Gauge('omi_projection_rebuild_pass_reads', 'Observed Firestore billed-equivalent reads for the pass')
 MAX_COLLECTION_MARKERS = 10000
 NO_OBJECTS_MAX_AGE_SECONDS = 7 * 86400
@@ -92,8 +92,6 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
             old = isinstance(created, datetime) and (now - created).total_seconds() >= NO_OBJECTS_MAX_AGE_SECONDS
             retire_empty = result == 'no_objects' and old
             if retire_empty:
-                from utils.other.storage import has_retained_raw_conversation_objects
-
                 if has_retained_raw_conversation_objects(uid, cid, timeout=budget.timeout()):
                     counts['deferred'] += 1
                     continue
@@ -132,7 +130,9 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
 
 def marker_matches(doc, data):
     try:
-        return data.get('kind') == jobs.KIND and doc.id == jobs.marker_id(data.get('owner_id'), data.get('conversation_id'))
+        return data.get('kind') == jobs.KIND and doc.id == jobs.marker_id(
+            data.get('owner_id'), data.get('conversation_id')
+        )
     except ValueError:
         return False
 
@@ -172,7 +172,7 @@ def run_job(*, seconds=60, standalone=False):
         report['document_reads'] = billed_reads() - started_reads
         READS.set(report['document_reads'])
         for outcome, count in report.get('dispositions', {}).items():
-            DISPOSITIONS.labels(outcome=outcome).inc(count)
+            DISPOSITIONS.labels(disposition=outcome).inc(count)
 
 
 def _wake_v3(uid: str, cid: str) -> None:

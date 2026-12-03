@@ -344,7 +344,10 @@ recordSealSweeper:
   # Lead can observe one in-cluster plan cycle before the apply train.
   mode: apply
 
+# Temporary queue maintenance. Disable this block when playback is derived on read.
 recordProjectionRebuild:
   enabled: true
+  imageRepository: ""
+  imageDigest: ""
   # Turn on for one historical pass after the consumer is serving.
   sweepEnabled: false

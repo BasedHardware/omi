@@ -53,14 +53,20 @@ def main(mode):
     logger.info('%s', json.dumps(report, sort_keys=True))
     registry = CollectorRegistry()
     if mode == 'consume' and 'gauges' in report:
-        for metric in (projection.BACKLOG, projection.OLDEST, projection.AT_CAPACITY,
-                       projection.PRESSURE_BLOCKED, projection.READS, projection.DISPOSITIONS):
+        for metric in (
+            projection.BACKLOG,
+            projection.OLDEST,
+            projection.AT_CAPACITY,
+            projection.PRESSURE_BLOCKED,
+            projection.READS,
+            projection.DISPOSITIONS,
+        ):
             registry.register(metric)
     elif mode == 'census' and report['outcome'] == 'ok':
         registry.register(projection.EXACT_DEPTH)
     if mode == 'sweep':
         for outcome, count in report.get('dispositions', {}).items():
-            projection.DISPOSITIONS.labels(outcome=outcome).inc(count)
+            projection.DISPOSITIONS.labels(disposition=outcome).inc(count)
         registry.register(projection.DISPOSITIONS)
     start_http_server(9090, registry=registry)
     # Retain the completed observation for a 15-second GMP scrape.

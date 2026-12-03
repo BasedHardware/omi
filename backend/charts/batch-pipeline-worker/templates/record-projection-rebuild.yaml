@@ -1,7 +1,5 @@
-{{- if and .Values.enabled .Values.recordProjectionRebuild.enabled (eq .Values.stage "prod") }}
-{{- if ne .Release.Namespace "prod-omi-backend" }}
-{{- fail "record projection rebuild requires prod-omi-backend" }}
-{{- end }}
+{{- /* Temporary playback repair. Disable recordProjectionRebuild.enabled when the queue retires. */}}
+{{- if and .Values.enabled .Values.recordProjectionRebuild.enabled (eq .Values.stage "prod") (eq .Release.Namespace "prod-omi-backend") }}
 {{- $root := . }}
 {{- $repair := .Values.recordSealRepair }}
 {{- range $mode, $schedule := dict "consume" "* * * * *" "sweep" "*/2 * * * *" "census" "5 * * * *" }}
@@ -25,7 +23,7 @@ spec:
         metadata:
           labels:
             app.kubernetes.io/name: record-projection-rebuild
-            service_name: record-projection-rebuild
+            service_name: record-projection-{{ $mode }}
         spec:
           serviceAccountName: {{ required "existing worker KSA required" $root.Values.serviceAccountName }}
           restartPolicy: Never
@@ -44,12 +42,13 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           containers:
             - name: projection
-              image: "{{ $repair.imageRepository | default $root.Values.image.repository | required "repair image repository required" }}@{{ $repair.imageDigest | default $root.Values.image.digest | required "repair image digest required" }}"
+              image: "{{ $root.Values.recordProjectionRebuild.imageRepository | default $root.Values.image.repository | required "repair image repository required" }}@{{ $root.Values.recordProjectionRebuild.imageDigest | default $root.Values.image.digest | required "repair image digest required" }}"
               command: [python, scripts/record_projection_rebuild_job.py]
               args: [{{ $mode | quote }}]
               ports:
                 - {name: metrics, containerPort: 9090}
               env:
+                - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ $root.Values.firstWeekSummaryGuaranteeEnabled | quote }}}
                 - {name: OMI_ENV_STAGE, value: prod}
                 - {name: OMI_FIRESTORE_DATA_PLANE_PROJECT, value: {{ $root.Values.dataPlaneProject | quote }}}
                 {{- with $root.Values.firestoreDatabaseId }}
@@ -86,6 +85,9 @@ metadata:
 spec:
   selector:
     matchLabels: {app.kubernetes.io/name: record-projection-rebuild}
+  targetLabels:
+    fromPod:
+      - {from: service_name, to: service_name}
   endpoints:
     - {port: metrics, interval: 15s, path: /metrics}
 {{- end }}
