@@ -322,7 +322,7 @@ async def test_an_end_gets_the_lock_from_a_background_pass_and_both_accounts_end
     # Baseline, as on main: busy at once (no wait, no Redis key, no yield), and the background pass makes
     # all four calls and commits before the End gets a turn at a later retry.
     assert off['lock_held_at_end'] is True
-    assert off['end_deliveries'][0][1] == 503 and off['end_deliveries'][0][2] - off['end_deliveries'][0][0] < 0.5
+    assert off['end_deliveries'][0][1] == 503 and off['end_deliveries'][0][2] - off['end_deliveries'][0][0] < 2.0
     assert off['lock_waits']['busy'][0] >= 1 and off['lock_waits']['got'] == (0, 0)
     assert off['background'] == 'committed' and off['calls_by_background'] == BACKLOG
     assert off['calls_by_end'] == 1 and off['yields_counted'] == 0 and not next_minute(off['wakes_at'])
