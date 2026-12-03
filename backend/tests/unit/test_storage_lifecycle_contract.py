@@ -343,7 +343,9 @@ def test_regional_apply_and_rollback_are_scoped_to_the_derived_bucket():
         {"action": {"type": "Delete"}, "condition": {"age": 1, "matchesPrefix": ["syncing/"]}}
     )
     assert validate_desired_document(unsafe)
-    assert "regional lifecycle conflicts with the accepted staging retention floor" in validate_against_live(unsafe, live)
+    assert "regional lifecycle conflicts with the accepted staging retention floor" in validate_against_live(
+        unsafe, live
+    )
     applied_rules = _rules(desired)
     applied_rules[-1]["condition"]["sizeAboveBytes"] = "131072"
     applied = {**live, "lifecycle": {"rule": applied_rules}}

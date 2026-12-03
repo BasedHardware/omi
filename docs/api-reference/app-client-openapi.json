@@ -26561,6 +26561,43 @@
         "title": "PaywallStatusResponse",
         "type": "object"
       },
+      "PendantStopFeedbackRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "days_without_connection": {
+            "maximum": 100000000.0,
+            "minimum": 3.0,
+            "title": "Days Without Connection",
+            "type": "integer"
+          },
+          "details": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Details",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "uncomfortable_to_wear",
+              "forgot_or_no_habit",
+              "charging_is_a_hassle",
+              "not_useful_enough",
+              "device_problem",
+              "other",
+              "note_only"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "details",
+          "days_without_connection"
+        ],
+        "title": "PendantStopFeedbackRequest",
+        "type": "object"
+      },
       "PendingSyncResponse": {
         "properties": {
           "pending_export": {
@@ -36471,6 +36508,52 @@
           "code"
         ],
         "title": "SyncContentInProgressResponse",
+        "type": "object"
+      },
+      "SyncJobCancelResponse": {
+        "description": "Owner deletion of an uploaded recording's server job (``DELETE /v2/sync-local-files/{job_id}``).\n\n``cancelled``: nothing will transcribe; ``erasure`` says whether every server copy is gone yet\n(``pending`` is resumed by calling again). ``already_processed``: a transcript exists; delete those\nconversations instead. ``not_found``: nothing on the server for this owner and handle.",
+        "properties": {
+          "conversation_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conversation Ids",
+            "type": "array"
+          },
+          "erasure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "complete",
+                  "pending"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Erasure"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "cancelled",
+              "already_processed",
+              "not_found"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "outcome"
+        ],
+        "title": "SyncJobCancelResponse",
         "type": "object"
       },
       "SyncJobStartResponse": {
@@ -83157,6 +83240,87 @@
         ]
       }
     },
+    "/v1/users/pendant-stop-feedback": {
+      "post": {
+        "description": "Store the optional note on the authenticated user's existing profile.",
+        "operationId": "submit_pendant_stop_feedback_v1_users_pendant_stop_feedback_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PendantStopFeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Submit Pendant Stop Feedback",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
     "/v1/users/people": {
       "get": {
         "operationId": "get_all_people_v1_users_people_get",
@@ -88536,7 +88700,7 @@
     },
     "/v2/firmware/latest": {
       "get": {
-        "description": "Return the newest eligible update using stable device rollout cohorts.\n\ndevice_id is the hex SHA-256 of the device's normalized DIS serial, never the\nraw serial. Omit it when no serial is available; unidentified clients cannot\nreceive partial rollouts. Blocked releases are never offered. Releases with an\naudience (allow_uid_sha256, channels) also read the caller's token and app channel.",
+        "description": "Return the newest eligible update using stable device rollout cohorts.\n\ndevice_id is the hex SHA-256 of the device's normalized DIS serial, never the\nraw serial. Omit it when no serial is available; partial rollouts then bucket by\nthe caller's verified account, and a caller with neither cannot receive them.\nBlocked releases are never offered. Releases with an audience (allow_uid_sha256,\nchannels) also read the caller's token and app channel.",
         "operationId": "get_latest_version_v2_firmware_latest_get",
         "parameters": [
           {
@@ -90612,6 +90776,91 @@
       }
     },
     "/v2/sync-local-files/{job_id}": {
+      "delete": {
+        "description": "Owner deletes an uploaded recording that has not been transcribed; its server copy is erased.\n\nBatch (``bp_``) uploads and legacy uploads held in cap holds are both covered. Idempotent. Wrong-owner, unknown and legacy handles share the ``not_found``\nanswer. Work that a worker is computing, merging or projecting answers 409\n``sync_job_processing`` (retry later); a committed transcript is never\ndeleted here and answers ``already_processed`` with its conversations.\nRuns under the account destructive-operation gate, so a legal hold refuses it.",
+        "operationId": "cancel_sync_upload_v2_sync_local_files__job_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncJobCancelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Cancel Sync Upload"
+      },
       "get": {
         "description": "Poll for the status of an async sync job.",
         "operationId": "get_sync_job_status_v2_sync_local_files__job_id__get",

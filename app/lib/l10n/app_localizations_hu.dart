@@ -219,6 +219,36 @@ class AppLocalizationsHu extends AppLocalizations {
   String get tapSyncToStart => 'Érintsd meg a Szinkronizálást az indításhoz';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'A medál nincs csatlakoztatva. Csatlakoztasd a szinkronizáláshoz.';
 
   @override
@@ -13402,7 +13432,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Hangfájlok';
 
   @override
-  String get syncDetailsServerJobs => 'Szerverfeladatok (kész / összes)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Eredményre váró feltöltött fájlok';
 
   @override
   String get syncDetailsCopy => 'Részletek másolása az ügyfélszolgálatnak';
@@ -15726,6 +15756,24 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Néhány felvétel még az eszközödön van. Várd meg, amíg a telefonodra szinkronizálásuk befejeződik, majd indítsd el a frissítést.';
+
+  @override
+  String get deleteFromServerTitle => 'Törlés mindenhonnan?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Ez a felvétel fel van töltve, de még nincs átírva. A törlés az Omi szerverein lévő példányt is véglegesen eltávolítja, így soha nem lesz átírva. Ez nem vonható vissza.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Már át lett írva. Az eltávolításhoz töröld a beszélgetését.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'A felvétel feldolgozása folytatódik. A beszélgetést törölheted, miután megjelent.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Az itteni törlés eltávolítja a másolatot a telefonról. A már átírt felvételekhez tartozó beszélgetések megmaradnak.';
 
   @override
   String get batteryRestartToRefresh => 'Indítsa újra az Omit a frissítéshez';

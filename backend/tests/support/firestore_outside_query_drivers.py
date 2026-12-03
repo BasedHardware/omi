@@ -531,6 +531,13 @@ _driver(
 )
 
 
+_driver(
+    'utils.sync.owner_cancel_legacy.find_legacy_content',
+    base={'uid': UID, 'job_id': 'legacy-job'},
+    patchers=(_completed_status_enabled,),
+)
+
+
 def _enrichment_redrive_rows(client, combo, trial):
     cid = 'redrive-conversation'
     key = sha256(f'{UID}\0{cid}'.encode()).hexdigest()

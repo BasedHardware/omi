@@ -285,6 +285,56 @@
     "@tapSyncToStart": {
         "description": "Hint to start sync"
     },
+    "pendantStopQuestionTitle": "Why did you stop wearing your pendant?",
+    "pendantStopReasonUncomfortable": "Uncomfortable to wear",
+    "pendantStopReasonHabit": "I forgot or never got into the habit",
+    "pendantStopReasonCharging": "Charging is a hassle",
+    "pendantStopReasonValue": "Not useful enough",
+    "pendantStopReasonDevice": "A device problem",
+    "pendantStopReasonOther": "Other",
+    "pendantStopOptionalNote": "Add a note (optional)",
+    "pendantStopSendNote": "Send note",
+    "pendantStopQuestionThanks": "Thanks for sharing your feedback",
+    "@pendantStopQuestionTitle": {
+        "description": "Title of a one-time survey for someone who stopped wearing their Omi pendant. A pendant is the wearable device.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonUncomfortable": {
+        "description": "Survey answer. The pendant was physically uncomfortable to wear.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonHabit": {
+        "description": "Survey answer. The person forgot to wear the pendant or never made it a habit.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonCharging": {
+        "description": "Survey answer. The person found charging the pendant inconvenient.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonValue": {
+        "description": "Survey answer. The person did not find the pendant useful enough to keep wearing it.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonDevice": {
+        "description": "Survey answer. There was a problem with the pendant device.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonOther": {
+        "description": "Survey answer. The person stopped wearing the pendant for another reason.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopOptionalNote": {
+        "description": "Placeholder in the optional free-text feedback field after the survey answer.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopSendNote": {
+        "description": "Button that sends the optional written survey feedback.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopQuestionThanks": {
+        "description": "Confirmation text after the person selects an answer to the survey.",
+        "allowEnglishFallback": true
+    },
     "pendantNotConnected": "Pendant not connected. Connect to sync.",
     "@pendantNotConnected": {
         "description": "Warning when pendant is not connected"
@@ -16173,9 +16223,9 @@
     "@syncDetailsAudioFiles": {
         "description": "Sync details row label: number of raw audio files the app holds."
     },
-    "syncDetailsServerJobs": "Server jobs (done / total)",
-    "@syncDetailsServerJobs": {
-        "description": "Sync details row label: server processing jobs, shown as done / total."
+    "syncDetailsUploadedFilesAwaitingResults": "Uploaded files awaiting results",
+    "@syncDetailsUploadedFilesAwaitingResults": {
+        "description": "Copied Sync Details diagnostics label. Counts uploaded audio files in the current phone inventory that still await a server result. Multiple files can share one server job."
     },
     "syncDetailsCopy": "Copy details for support",
     "@syncDetailsCopy": {
@@ -18896,7 +18946,7 @@
     },
     "onTheWayServerWork": "Server-reported work",
     "@deleteWhileProcessingMessage": {
-        "description": "Delete confirmation for a recording already uploaded whose server job has not finished. Deleting removes the phone copy; the server keeps processing, but if that job fails the app has no local file to re-upload from."
+        "description": "Delete confirmation for an uploaded recording whose server job has not finished, shown only while the server's owner-cancel switch is off (otherwise deleteFromServerMessage applies). Deleting removes the phone copy; the server keeps processing for now, and if that job fails the app has no local file to re-upload from."
     },
     "finishNothingToProcess": "Nothing to process yet.",
     "@finishNothingToProcess": {
@@ -19231,6 +19281,26 @@
     "@firmwareSyncRecordingsFirstMessage": {
         "description": "Dialog body explaining that recordings must finish syncing from the pendant to the phone before the firmware update can start."
     },
+    "deleteFromServerTitle": "Delete Everywhere?",
+    "@deleteFromServerTitle": {
+        "description": "Confirmation title when deleting an uploaded recording that the server has not transcribed yet; the server copy is erased too"
+    },
+    "deleteFromServerMessage": "This recording is uploaded but not transcribed yet. Deleting it also permanently erases the copy on Omi's servers, so it will never be transcribed. This can't be undone.",
+    "@deleteFromServerMessage": {
+        "description": "Confirmation body: deleting an uploaded, untranscribed recording also permanently erases it from Omi's servers"
+    },
+    "deletedRecordingAlreadyTranscribed": "Already transcribed. Delete its conversation to remove it.",
+    "@deletedRecordingAlreadyTranscribed": {
+        "description": "Shown after deleting a recording the server had already transcribed; the conversation must be deleted separately"
+    },
+    "deletedRecordingWillBeProcessed": "This recording will still be processed. You can delete the conversation once it appears.",
+    "@deletedRecordingWillBeProcessed": {
+        "description": "Notice after deletion when the server cannot cancel an uploaded recording."
+    },
+    "deleteRecordingKeepsConversation": "Deleting here removes the phone copy. Conversations for recordings that have already been transcribed will stay.",
+    "@deleteRecordingKeepsConversation": {
+        "description": "Delete confirmation when the selection contains a transcribed recording."
+    },
     "batteryRestartToRefresh": "Restart Omi to refresh",
     "@batteryRestartToRefresh": {
         "description": "Short caption under the Battery value (shown as a dash) in Omi device settings when the pendant's near-empty battery reading looks stuck after charging. Tells the user that restarting the Omi pendant refreshes the reading. Omi is the product name; keep it untranslated."
@@ -19425,7 +19495,7 @@
     "@permissionPrimingNotificationsBody": {
         "description": "Body of the first-run notifications permission screen: what notifications Omi sends."
     },
-    "permissionPrimingNotificationsCta": "Allow notifications",
+    "permissionPrimingNotificationsCta": "Allow Notifications",
     "@permissionPrimingNotificationsCta": {
         "description": "Button on the first-run notifications screen that opens the system permission prompt."
     },
