@@ -82,6 +82,29 @@ def barrier_retry_delay(age_seconds: float) -> int:
     return BARRIER_RETRY_MAX_SECONDS
 
 
+# A record_pending row whose admission fails for any other reason (missing tail,
+# retained capture not durable yet, a staging or attest error) re-lists the
+# conversation and re-downloads every pack's custody manifest on each attempt.
+# At a flat 60 s that was ~1.1k manifest reads/s fleet-wide (2026-12-03,
+# SCA-6215). Young rows keep the fast retry; transient errors on young rows
+# are unaffected.
+FAILURE_RETRY_STEPS = ((600, 60), (3600, 300), (86400, 900))
+FAILURE_RETRY_MAX_SECONDS = 3600
+
+
+def record_drain_failure_backoff_enabled() -> bool:
+    """Kill switch: RECORD_DRAIN_FAILURE_BACKOFF=off restores the flat 60 s retry for failed admissions."""
+    return os.getenv('RECORD_DRAIN_FAILURE_BACKOFF', 'on').strip().lower() != 'off'
+
+
+def failure_retry_delay(age_seconds: float) -> int:
+    """Retry delay for a row whose admission failed, by its record_pending age."""
+    for limit, delay in FAILURE_RETRY_STEPS:
+        if age_seconds < limit:
+            return delay
+    return FAILURE_RETRY_MAX_SECONDS
+
+
 def record_drain_idle_without_progress_enabled() -> bool:
     """A full page that admitted nothing keeps the idle wait instead of rescanning at once.
 

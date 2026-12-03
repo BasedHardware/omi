@@ -41,7 +41,9 @@ from config.record_drain import (
     record_drain_privacy_defer_seconds,
     record_drain_idle_without_progress_enabled,
     barrier_retry_delay,
+    failure_retry_delay,
     record_drain_barrier_backoff_enabled,
+    record_drain_failure_backoff_enabled,
 )
 from database.batch_pipeline_policy import load_job_policy
 from database.batch_ramp import ramp_admission_policy
@@ -946,17 +948,24 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                     )
                     expired = True
             delay = 60
+            enqueued = latest.get('enqueued_at')
+            age = (
+                max(0.0, now - enqueued)
+                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
+                else 0.0
+            )
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
             elif barrier_open and record_drain_barrier_backoff_enabled():
                 # The capture is not finalized yet: back off by how long it has waited.
-                enqueued = latest.get('enqueued_at')
-                age = (
-                    max(0.0, now - enqueued)
-                    if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
-                    else 0.0
-                )
                 delay = barrier_retry_delay(age)
+            elif failed and not barrier_open and record_drain_failure_backoff_enabled():
+                # Every failed attempt re-lists the conversation and re-downloads
+                # each pack's custody manifest. A row that keeps failing (for
+                # example a tail that never uploaded) re-read ~1.1k manifests/s
+                # fleet-wide at a flat 60 s (2026-12-03, SCA-6215). Young rows
+                # keep the fast retry; a seal wake still pulls a row forward.
+                delay = failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.
             current = latest.get('available_at', 0)
