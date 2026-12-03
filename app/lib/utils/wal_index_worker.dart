@@ -76,6 +76,10 @@ class _WorkerRows extends MapBase<int, Map<String, dynamic>> {
   void clear() => _values.clear();
 }
 
+// Batch native file I/O on large snapshots while keeping the existing 256 KiB
+// fingerprint boundaries and the small-index allocation unchanged.
+const _largeSnapshotIoBytes = 2 * 1024 * 1024;
+
 /// Validate cold snapshots in bounded chunks before rotating the backup. The
 /// temp is not exposed until its bytes have matched the validated main.
 Future<bool> _matchesSnapshot(File file, _Written expected) async {
@@ -83,16 +87,16 @@ Future<bool> _matchesSnapshot(File file, _Written expected) async {
   final input = await file.open();
   try {
     var hash = 0, count = 0;
-    final buffer = Uint8List(walSnapshotChunkBytes);
+    final buffer = Uint8List(min(expected.length, _largeSnapshotIoBytes));
     while (count < expected.length) {
-      final size = min(walSnapshotChunkBytes, expected.length - count);
+      final size = min(buffer.length, expected.length - count);
       var offset = 0;
       while (offset < size) {
         final n = await input.readInto(buffer, offset, size);
         if (n == 0) return false;
         offset += n;
       }
-      hash = addWalSnapshotChunk(hash, Uint8List.sublistView(buffer, 0, size));
+      hash = walSnapshotFingerprint(Uint8List.sublistView(buffer, 0, size), hash);
       count += size;
     }
     return hash == expected.hash;
@@ -108,12 +112,12 @@ Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
     File tmp, int timestamp, List<int> order, _WorkerRows rows,
     {Uint8List? source, Map<int, (int, int)>? previousSpans}) async {
   final output = await tmp.open(mode: FileMode.write);
-  final buffer = Uint8List(walSnapshotChunkBytes);
+  final buffer = Uint8List(rows.compact ? _largeSnapshotIoBytes : walSnapshotChunkBytes);
   final spans = <int, (int, int)>{};
   var filled = 0, length = 0, hash = 0;
   Future<void> flush() async {
     final chunk = Uint8List.sublistView(buffer, 0, filled);
-    hash = addWalSnapshotChunk(hash, chunk);
+    hash = walSnapshotFingerprint(chunk, hash);
     await output.writeFrom(chunk);
     filled = 0;
   }

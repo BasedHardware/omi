@@ -37,8 +37,7 @@ const walSnapshotChunkBytes = 256 * 1024;
 
 int addWalSnapshotChunk(int previous, Uint8List bytes) => (previous ^ _chunkHash(bytes)) * 0x100000001b3;
 
-int walSnapshotFingerprint(Uint8List bytes) {
-  var hash = 0;
+int walSnapshotFingerprint(Uint8List bytes, [int hash = 0]) {
   for (var at = 0; at < bytes.length; at += walSnapshotChunkBytes) {
     hash = addWalSnapshotChunk(hash, Uint8List.sublistView(bytes, at, min(at + walSnapshotChunkBytes, bytes.length)));
   }
