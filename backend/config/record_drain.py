@@ -5,6 +5,7 @@ from datetime import datetime
 import math
 
 from config.batch_pipeline import Priority, FRESH_CAPTURE_LAG_SECONDS
+from config.refactor_modes import default_on
 
 
 def record_intake_age_priority_enabled() -> bool:
@@ -98,8 +99,6 @@ FAILURE_RETRY_MAX_SECONDS = 3600
 
 def record_drain_failure_backoff_enabled() -> bool:
     """Kill switch: RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no restores the flat 60 s retry for failed admissions."""
-    from config.refactor_modes import default_on
-
     return default_on('RECORD_DRAIN_FAILURE_BACKOFF')
 
 
