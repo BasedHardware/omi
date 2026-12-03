@@ -58,6 +58,7 @@ Bytes = Annotated[int, Field(ge=0, le=2**53 - 1)]
 
 
 class PhoneInterval(StrictReport):
+    interval_id: Digest
     start_ms: Timestamp
     end_ms: Timestamp
     mode: Literal['phone_live', 'phone_batch', 'pendant_live', 'pendant_batch', 'upload']

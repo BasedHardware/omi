@@ -305,9 +305,13 @@ class ChunkDiagnostics with WidgetsBindingObserver {
             var budget = 128 * 1024 - utf8.encode(jsonEncode(body)).length - 64;
             final included = <Map<String, Object>>[];
             for (final row in resourceRows.reversed) {
-              budget -= jsonEncode(row).length + 1;
+              final interval = {
+                ...row,
+                'interval_id': key.convert(utf8.encode("resource/${row['start_ms']}/${row['end_ms']}")).toString(),
+              };
+              budget -= jsonEncode(interval).length + 1;
               if (budget < 0) break;
-              included.add(row);
+              included.add(interval);
             }
             if (included.isNotEmpty) body['phone_intervals'] = included.reversed.toList();
           }

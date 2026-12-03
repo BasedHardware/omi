@@ -175,6 +175,7 @@ def test_phone_intervals_round_trip_and_reject_extra_or_overlapping_fields(clien
     monkeypatch.setattr(store, 'save_page', save)
     data = page()
     observation = dict(
+        interval_id='a' * 64,
         start_ms=data['since_ms'],
         end_ms=data['observed_ms'],
         mode='phone_live',

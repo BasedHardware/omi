@@ -9127,6 +9127,31 @@
             "title": "Pages",
             "type": "integer"
           },
+          "phone_intervals": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PhoneInterval"
+                },
+                "maxItems": 128,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Intervals"
+          },
+          "phone_storage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PhoneStorage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "platform": {
             "enum": [
               "ios",
@@ -27376,6 +27401,153 @@
         "title": "PhoneCallQuota",
         "type": "object"
       },
+      "PhoneInterval": {
+        "additionalProperties": false,
+        "properties": {
+          "app_state": {
+            "enum": [
+              "resumed",
+              "inactive",
+              "hidden",
+              "paused",
+              "detached",
+              "mixed",
+              "unknown"
+            ],
+            "title": "App State",
+            "type": "string"
+          },
+          "batch_body_attempted_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Batch Body Attempted Bytes",
+            "type": "integer"
+          },
+          "ble_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Ble Bytes",
+            "type": "integer"
+          },
+          "cpu_ms": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Ms"
+          },
+          "end_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "interval_id": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Interval Id",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "phone_live",
+              "phone_batch",
+              "pendant_live",
+              "pendant_batch",
+              "upload"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "network": {
+            "enum": [
+              "wifi",
+              "cellular",
+              "offline",
+              "other",
+              "mixed",
+              "unknown"
+            ],
+            "title": "Network",
+            "type": "string"
+          },
+          "rss_end_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Rss End Bytes",
+            "type": "integer"
+          },
+          "rss_start_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Rss Start Bytes",
+            "type": "integer"
+          },
+          "start_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "thermal_elevated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thermal Elevated"
+          },
+          "unplugged_endpoint_drop_pp": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unplugged Endpoint Drop Pp"
+          },
+          "wal_written_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Wal Written Bytes",
+            "type": "integer"
+          },
+          "websocket_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Websocket Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "interval_id",
+          "start_ms",
+          "end_ms",
+          "mode",
+          "network",
+          "app_state",
+          "rss_start_bytes",
+          "rss_end_bytes",
+          "wal_written_bytes",
+          "batch_body_attempted_bytes",
+          "ble_bytes",
+          "websocket_bytes"
+        ],
+        "title": "PhoneInterval",
+        "type": "object"
+      },
       "PhoneMutationResponse": {
         "properties": {
           "success": {
@@ -27442,6 +27614,57 @@
           "numbers"
         ],
         "title": "PhoneNumbersResponse",
+        "type": "object"
+      },
+      "PhoneStorage": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Audio Bytes",
+            "type": "integer"
+          },
+          "cache_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Cache Bytes",
+            "type": "integer"
+          },
+          "database_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Database Bytes",
+            "type": "integer"
+          },
+          "model_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Model Bytes",
+            "type": "integer"
+          },
+          "observed_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "Observed Ms",
+            "type": "integer"
+          },
+          "other_bytes": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Other Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "observed_ms",
+          "audio_bytes",
+          "database_bytes",
+          "model_bytes",
+          "cache_bytes",
+          "other_bytes"
+        ],
+        "title": "PhoneStorage",
         "type": "object"
       },
       "PlanIdentitySubscription": {

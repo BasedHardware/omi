@@ -1434,6 +1434,8 @@ export interface ChunkReport {
   omitted: number;
   page: number;
   pages: number;
+  phone_intervals?: Array<PhoneInterval> | null;
+  phone_storage?: PhoneStorage | null;
   platform: "ios" | "android";
   report_id: string;
   since_ms: number;
@@ -4355,6 +4357,24 @@ export interface PhoneCallQuota {
   reset_at?: number | null;
 }
 
+export interface PhoneInterval {
+  app_state: "resumed" | "inactive" | "hidden" | "paused" | "detached" | "mixed" | "unknown";
+  batch_body_attempted_bytes: number;
+  ble_bytes: number;
+  cpu_ms?: number | null;
+  end_ms: number;
+  interval_id: string;
+  mode: "phone_live" | "phone_batch" | "pendant_live" | "pendant_batch" | "upload";
+  network: "wifi" | "cellular" | "offline" | "other" | "mixed" | "unknown";
+  rss_end_bytes: number;
+  rss_start_bytes: number;
+  start_ms: number;
+  thermal_elevated?: boolean | null;
+  unplugged_endpoint_drop_pp?: number | null;
+  wal_written_bytes: number;
+  websocket_bytes: number;
+}
+
 export interface PhoneMutationResponse {
   success: boolean;
 }
@@ -4369,6 +4389,15 @@ export interface PhoneNumberResponse {
 
 export interface PhoneNumbersResponse {
   numbers: Array<PhoneNumberResponse>;
+}
+
+export interface PhoneStorage {
+  audio_bytes: number;
+  cache_bytes: number;
+  database_bytes: number;
+  model_bytes: number;
+  observed_ms: number;
+  other_bytes: number;
 }
 
 export interface PlanIdentitySubscription {
@@ -7465,9 +7494,11 @@ export interface OmiApiSchemas {
   "PersonConfidenceReason": PersonConfidenceReason;
   "PersonRef": PersonRef;
   "PhoneCallQuota": PhoneCallQuota;
+  "PhoneInterval": PhoneInterval;
   "PhoneMutationResponse": PhoneMutationResponse;
   "PhoneNumberResponse": PhoneNumberResponse;
   "PhoneNumbersResponse": PhoneNumbersResponse;
+  "PhoneStorage": PhoneStorage;
   "PlanIdentitySubscription": PlanIdentitySubscription;
   "PlanIdentityUserSubscriptionResponse": PlanIdentityUserSubscriptionResponse;
   "PlanLimits": PlanLimits;

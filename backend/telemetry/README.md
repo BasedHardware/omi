@@ -225,8 +225,8 @@ snapshot covers the application's documents, application support and cache
 roots. Files outside these roots and the installed binary are outside its scope.
 
 The separate opted-in chunk support report carries intervals on page zero only.
-Screen visits may repeat an interval: group by installation/report context and
-interval endpoints before comparing snapshots. Uploads retain only bounded
+Screen visits may repeat an interval: deduplicate its stable, installation-keyed
+interval_id across reports before comparing snapshots. Uploads retain only bounded
 numeric fields and enumerated modes, network and lifecycle states. The storage
 walk is budgeted to five seconds and 10,000 entries. Missing or incomplete sizes
 are omitted. Deploy the accepting backend schema before piloting a mobile build.
