@@ -1384,6 +1384,16 @@ def _log_abandoned_list_page_failure(future: Future) -> None:
         )
 
 
+def _pending_audio_served(uid: str, request: Optional[Request]) -> bool:
+    """Experiment pending_audio_card: the phone app on a v3 Home, for the list and the read by id alike."""
+    return (
+        request is not None
+        and v3_pending_audio.serves(uid, request.headers.get('X-App-Platform'))
+        and conversations_v3_enabled(uid)
+        and not v3_intake_held_out(uid)
+    )
+
+
 def _within_list_page_deadline(fn, deadline, *, executor):
     if time.monotonic() >= deadline:
         raise ListReadBudgetExhausted('deadline')
@@ -1649,15 +1659,7 @@ def get_conversations(
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
 
-    if (
-        default_home
-        and not offset
-        and cursor is None
-        and request is not None
-        and v3_pending_audio.serves(uid, request.headers.get('X-App-Platform'))
-        and conversations_v3_enabled(uid)
-        and not v3_intake_held_out(uid)
-    ):
+    if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
         # not a storage row, so the page headers (offset advance, cursor, has-more) are computed without it.
         pending_card = v3_pending_audio.card(uid)
@@ -1787,12 +1789,7 @@ def get_conversation_by_id(
     request: Request = None,
 ):
     logger.info(f'get_conversation_by_id {uid} {conversation_id}')
-    if (
-        source is None
-        and conversation_id == v3_pending_audio.card_id(uid)
-        and request is not None
-        and v3_pending_audio.serves(uid, request.headers.get('X-App-Platform'))
-    ):
+    if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: the unstored Home row, read back by the app that listed it.
         pending_card = v3_pending_audio.card(uid)
         if pending_card is None:

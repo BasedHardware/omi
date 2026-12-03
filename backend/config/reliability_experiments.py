@@ -325,12 +325,14 @@ EXPERIMENTS = {
         'The first default Home page of the phone app (GET /v1/conversations, X-App-Platform ios or android) '
         'carries one unstored row, status processing and tile_state transcribing, while the owner has audio '
         'on the server that is not a conversation yet: batch units not merged, captured in the last 2 hours, '
-        'at least 60 s of audio in one stretch and waiting at least 60 s, not held by the allowance. The row '
-        'is left out when a listed conversation covers that time or the open conversation ended less than '
-        '5 minutes before it. GET /v1/conversations/{id} answers the same row for its id (one id per owner) '
-        'instead of 404, so the app keeps it until the audio is merged. One indexed read of the owner\'s '
-        'pending units per such page, and the live-window read only when a stretch qualifies. Nothing is '
-        'stored. Off, nothing is read and Home shows nothing for that audio until its transcript lands.'
+        'at least 60 s of audio in one stretch whose oldest unit has waited at least 60 s and whose last '
+        'unit ended at least 120 s ago, not held by the allowance. The row is left out when one of the '
+        'owner\'s conversations, listed or hidden, covers that time, or an open one\'s last speech is within '
+        '5 minutes of it. GET /v1/conversations/{id} answers the same row for its id (one id per owner) from '
+        'the same decision, so the app keeps it until the list would drop it. One indexed read of the '
+        'owner\'s pending units per such page or read by id, and one bounded read of the owner\'s recent '
+        'conversations only when a stretch qualifies. Nothing is stored. Off, nothing is read and Home shows '
+        'nothing for that audio until its transcript lands.'
     ),
 }
 

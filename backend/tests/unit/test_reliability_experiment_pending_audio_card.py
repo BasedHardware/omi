@@ -170,6 +170,53 @@ def test_a_failed_read_serves_no_card_and_is_counted(monkeypatch):
     ]
 
 
+def test_a_page_whose_read_budget_is_spent_carries_no_card(on, home, monkeypatch):
+    monkeypatch.setattr(
+        routes,
+        'list_read_budget_for_request',
+        lambda *a, **k: SimpleNamespace(truncated=True, remaining_seconds=30.0, observe=lambda outcome: None),
+    )
+    assert listing()[0] == ['listed'] and home == []
+
+
+@pytest.mark.parametrize('state', ['provider_pending', 'provider_running'])
+def test_a_unit_at_the_vendor_is_still_waiting(state):
+    assert pending_audio.newest_stretch([unit(600, 90.0, state=state)], T) is not None
+
+
+def test_a_full_page_of_units_is_followed_to_the_newest_audio(monkeypatch):
+    pages = [
+        [unit(7000 - i, 1.0) for i in range(160)],
+        [unit(6841, 1.0), unit(900, 200.0)],
+    ]
+    floors = []
+
+    def recent_pending(client, namespace, owner, since, limit, *, timeout):
+        floors.append(since)
+        return pages[len(floors) - 1]
+
+    monkeypatch.setattr(pending_audio, 'current_stage', lambda: 'prod')
+    monkeypatch.setattr(
+        pending_audio.batch_pipeline_store,
+        'FirestoreStore',
+        lambda namespace: SimpleNamespace(client=None, namespace=namespace),
+    )
+    monkeypatch.setattr(pending_audio.batch_pipeline_store, 'recent_pending', recent_pending)
+    units = pending_audio._read_units(UID, NOW)
+    assert floors == [T - 7200, T - 6841] and len(units) == 161  # the repeated boundary row counts once
+    assert pending_audio.newest_stretch(units, T) == (T - 900, T - 700)
+
+
+def test_a_slow_conversation_read_serves_no_card(monkeypatch):
+    from concurrent.futures import Future
+
+    monkeypatch.setattr(pending_audio, 'record_fallback', lambda **labels: None)
+    monkeypatch.setattr(pending_audio, 'READ_TIMEOUT_SECONDS', 0.01)
+    monkeypatch.setattr(pending_audio.conversation_list_executor, 'submit', lambda *a, **k: Future())
+    kwargs, _ = readers([unit(900, 200.0)])
+    assert pending_audio.card(UID, now=NOW, read_units=kwargs['read_units']) is None
+
+
 def test_a_failed_conversation_read_serves_no_card(monkeypatch):
     monkeypatch.setattr(pending_audio, 'record_fallback', lambda **labels: None)
 
@@ -322,6 +369,8 @@ def stored(monkeypatch):
         raise HTTPException(status_code=404, detail='Conversation not found')
 
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', missing)
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
+    monkeypatch.setattr(routes, 'v3_intake_held_out', lambda uid: False)
 
 
 def test_on_the_card_is_read_back_by_its_id_until_the_audio_is_merged(on, stored, monkeypatch):
@@ -332,6 +381,18 @@ def test_on_the_card_is_read_back_by_its_id_until_the_audio_is_merged(on, stored
     with pytest.raises(HTTPException) as gone:
         detail(pending_audio.card_id(UID))
     assert gone.value.status_code == 404
+
+
+@pytest.mark.parametrize('legacy', ['not_v3', 'held_out'])
+def test_on_a_legacy_home_reads_the_card_id_as_a_stored_conversation(on, stored, monkeypatch, legacy):
+    monkeypatch.setattr(routes.v3_pending_audio, 'card', lambda uid: dict(CARD))
+    if legacy == 'not_v3':
+        monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: False)
+    else:
+        monkeypatch.setattr(routes, 'v3_intake_held_out', lambda uid: True)
+    with pytest.raises(HTTPException) as missing:
+        detail(pending_audio.card_id(UID))
+    assert missing.value.status_code == 404
 
 
 def test_other_ids_and_other_clients_read_the_stored_conversation(on, stored, monkeypatch):

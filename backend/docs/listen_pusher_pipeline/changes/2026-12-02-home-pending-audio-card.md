@@ -21,8 +21,9 @@ row while the owner has waiting audio (`utils/conversations/v3/pending_audio.py`
 
 - **Source.** The owner's batch units that are not merged yet (`merge_pending`), captured in the last
   2 hours. One field-masked read, at most 160 rows, on the existing owner pending index
-  (`database/batch_pipeline_store.recent_pending`). Both lanes put their units there: a sync upload at
-  admission, a live recording at its seal.
+  (`database/batch_pipeline_store.recent_pending`). The index is earliest first, so a full page is
+  followed from its last capture time, up to 3 reads; past that the card stands on the newest audio
+  read. Both lanes put their units there: a sync upload at admission, a live recording at its seal.
 - **Stretch.** Units less than 5 minutes apart (the builder's conversation gap) are one stretch. The
   newest stretch with at least 60 s of audio, whose oldest unit has waited at least 60 s and whose last
   unit ended at least 120 s ago, is the card. Audio that ended later may still be arriving, and the app
@@ -32,7 +33,8 @@ row while the owner has waiting audio (`utils/conversations/v3/pending_audio.py`
   an open conversation's last speech is within 5 minutes of it: the builder will add that audio to the
   conversation the app already shows. A hidden conversation counts, so audio filed as media or
   background gets no card. This is one bounded read of the owner's conversations that ended since the
-  stretch began (`conversations_v3_live.recent_windows`), made only when a stretch qualifies.
+  stretch began (`conversations_v3_live.recent_windows`, 1.5 s limit), made only when a stretch qualifies.
+  A page whose read budget is already spent carries no card.
 - **Row.** `status: processing`, `tile_state: transcribing`, empty title, the stretch's start and end,
   no transcript. The released app lists a processing row with a spinner and "Transcribing…" and titles
   it with its time. The id is one per owner (`uuid5` of the account), so the row stays the same row
@@ -61,6 +63,7 @@ plus the conversation read when a stretch qualifies. No model call, no write.
 
 ## Rollout and rollback
 
+The contract paragraph is in `backend/docs/listen_pusher_pipeline.mdx` (search `pending_audio_card`).
 Flag-store rule `pending_audio_card`, per account, default off:
 
     python scripts/omi_flags.py --project <project> set pending_audio_card --active --allow <uid> --reason "..."

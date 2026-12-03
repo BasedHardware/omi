@@ -11,14 +11,19 @@ same row while units land and new ones arrive. Nothing is written. Off, nothing 
 
 from __future__ import annotations
 
+import contextvars
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence, cast
 from uuid import NAMESPACE_URL, uuid5
 
 from config import reliability_experiments
 from config.home import home_step_projection_enabled
+from database import batch_pipeline_store, conversations_v3_live
+from utils.batch_pipeline.scheduler import owner_key
+from utils.executors import conversation_list_executor
 from utils.observability.fallback import record_fallback
+from utils.sync.stage import current_stage
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +38,15 @@ MIN_WAIT_SECONDS = 60.0
 # Audio whose last unit ended less than this ago may still be arriving: the app draws its own capture row.
 QUIET_SECONDS = 120.0
 READ_LIMIT = 160
+# The unit read is earliest first. A full page is followed from its last capture time, so a long queue
+# still reaches its newest audio; past this many pages the card stands on the newest audio read.
+READ_PAGES = 3
 READ_TIMEOUT_SECONDS = 1.5
 # Conversations that ended since the stretch began; a stretch is at most WINDOW old, so these are few.
 WINDOW_READ_LIMIT = 100
 # The phone app renders a processing row with this tile; other clients keep their list as it is.
 PLATFORMS = frozenset({'ios', 'android'})
-_WAITING_STATES = frozenset({'ready', 'leased', 'retry', 'result_ready'})
+_WAITING_STATES = frozenset({'ready', 'leased', 'retry', 'result_ready', 'provider_pending', 'provider_running'})
 _BLOCKED_RECOVERY = frozenset({'held', 'failed_held', 'cancelled'})
 
 
@@ -132,29 +140,37 @@ def row(uid: str, stretch: tuple[float, float]) -> dict[str, Any]:
     }
 
 
-def _read_units(uid: str, now: datetime) -> list[dict]:
-    from database import batch_pipeline_store
-    from utils.batch_pipeline.scheduler import owner_key
-    from utils.sync.stage import current_stage
-
+def _read_units(uid: str, now: datetime) -> list[dict[str, Any]]:
     stage = current_stage()
     if stage not in {'prod', 'dev'}:
         return []
     store = batch_pipeline_store.FirestoreStore(f'batch_pipeline_{stage}')
-    return batch_pipeline_store.recent_pending(
-        store.client,
-        store.namespace,
-        owner_key(uid),
-        (now - WINDOW).timestamp(),
-        READ_LIMIT,
-        timeout=READ_TIMEOUT_SECONDS,
-    )
+    owner, since = owner_key(uid), (now - WINDOW).timestamp()
+    units: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for _ in range(READ_PAGES):
+        page = batch_pipeline_store.recent_pending(
+            store.client, store.namespace, owner, since, READ_LIMIT, timeout=READ_TIMEOUT_SECONDS
+        )
+        for unit in page:
+            # The next page starts at the last capture time, so its first rows repeat this page's last.
+            units[(unit.get('capture_at'), unit.get('duration_seconds'), unit.get('enqueued_at'))] = unit
+        last = _number(page[-1].get('capture_at')) if page else None
+        if len(page) < READ_LIMIT or last is None or last <= since:
+            break
+        since = last
+    return list(units.values())
 
 
 def _read_windows(uid: str, now: datetime, since: datetime) -> Sequence[Mapping[str, Any]]:
-    from database import conversations_v3_live
+    def read() -> Sequence[Mapping[str, Any]]:
+        return conversations_v3_live.recent_windows(uid, now=now, max_idle=now - since, max_rows=WINDOW_READ_LIMIT)[0]
 
-    return conversations_v3_live.recent_windows(uid, now=now, max_idle=now - since, max_rows=WINDOW_READ_LIMIT)[0]
+    # The window read has no deadline of its own; the page must not wait on it.
+    future = conversation_list_executor.submit(contextvars.copy_context().run, read)
+    try:
+        return cast(Sequence[Mapping[str, Any]], future.result(timeout=READ_TIMEOUT_SECONDS))
+    finally:
+        future.cancel()
 
 
 def card(
