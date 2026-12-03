@@ -168,6 +168,9 @@ def test_outline_title_read_is_owner_scoped_bounded_and_hides_capture_rows(monke
         ('keep', {}),
         ('capture', {'recording': True}),
         ('hidden', {'home_hidden': True}),
+        # Listed under the word minimum (CONVERSATIONS_V3_HOME_LIST_SHORT): still not outline context.
+        ('short', {'home_hidden': False, 'home_hidden_reason': 'below_word_minimum'}),
+        ('short-background', {'home_hidden': False, 'home_hidden_reason': 'uncertain_background_below_word_minimum'}),
         ('deleted', {'deleted': True}),
         ('locked', {'is_locked': True}),
         ('private', {'data_protection_level': 'private'}),
