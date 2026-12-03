@@ -237,10 +237,18 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
         'CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS': {'value': '7200', 'category': 'config'},
     }
     # The dark pump keeps the dark successor's silence-skip value (SCA-3318).
+    recovery_empty_switches = {
+        'BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED',
+        'BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED',
+    }
+    for name in recovery_empty_switches:
+        assert integration['env'][name] == {'value': 'true', 'category': 'rollout'}
+        assert pump['env'][name] == {'value': 'false', 'category': 'rollout'}
     overridden = (
         set(ACTIVE_OVERRIDES)
         | integration_only_logging
         | no_certificate_site
+        | recovery_empty_switches
         | {
             'BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED',
             'BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED',

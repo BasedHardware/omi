@@ -817,7 +817,7 @@ export type OmiBridgeApi = {
   /** Open a Stripe Checkout URL in a modal in-app window; resolves when the flow
    *  completes ('success'/'cancel' at the backend redirect) or the user closes it
    *  ('closed'). Only displays Stripe's hosted page — completes no payment. */
-  openCheckout: (url: string) => Promise<CheckoutOutcome>
+  openCheckout: (url: string, onShown: () => void) => Promise<CheckoutOutcome>
   /** Open a web URL (e.g. the Stripe customer portal) in the system browser. */
   openExternalUrl: (url: string) => Promise<boolean>
   /** Poll an external-integration developer's setup-completed webhook from the
