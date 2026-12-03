@@ -127,15 +127,22 @@ is available, the parameter is omitted.
 
 `/v2/firmware/latest` hashes the supplied `device_id` again with SHA-256, takes the
 first eight digest bytes as a big-endian integer modulo 100, and admits buckets
-below `rollout_percent`. The hash excludes the release version, so cohorts are
+below `rollout_percent`. A request without `device_id` is bucketed the same way by
+its verified account: the identifier is `account:` followed by the hex SHA-256 of
+the Firebase uid, so accounts and devices are bucketed independently. The update
+check verifies the token only when such a request could fall into a partial
+cohort or a release has a uid allowlist. The hash excludes the release version, so cohorts are
 stable and nested. Selection retains publication order, firmware minimums and
 newer-version checks; an excluded device receives its newest eligible release,
 or the existing 404/no-update response. Missing `rollout_percent` means 100%,
 preserving existing releases. Invalid explicit policies exclude the release.
 
-New releases start at 1% of devices on an app build that sends `device_id`.
-Older app builds and devices without a usable DIS serial receive a new release
-only at 100%, retaining an earlier eligible release during the ramp. David
+New releases start at 1% of devices on an app build that sends `device_id`, and
+1% of signed-in accounts whose pendant reports no usable DIS serial (CV1 3.0.21
+and older). A request with neither a serial nor a valid token receives a new
+release only at 100%, retaining an earlier eligible release during the ramp. A
+pendant bucketed by account moves to its serial's bucket once it runs firmware
+that reports a serial, so its cohort for the next release can differ. David
 expands each cohort after the health checks above; there is no automatic ramp.
 
 ### Tester audiences
