@@ -6,6 +6,7 @@ import threading
 import time
 from enum import Enum
 
+from config import batch_ready_count_cap
 from config.firestore_read_levers import lever_enabled
 from config.policy.kill_switches import kill_switch
 
@@ -170,6 +171,9 @@ def age_seconds(started: float | None, now: float) -> float:
 
 
 QUEUE_SAMPLE_FRESH_SECONDS = 60.0
+# The queue sampler's admissible ready count is capped at the HPA saturation point (SCA-6363); one
+# uncapped count per priority this often keeps the backlog series true for dashboards.
+READY_UNCAPPED_SAMPLE_SECONDS = 300.0
 
 
 class _FreshQueueGauge(Gauge):
@@ -216,6 +220,8 @@ class QueueMetrics:
         self._oldest_lock = threading.Lock()
         self._oldest_observed = None
         self._capacity_observed = None
+        self._uncapped_observed = None
+        self._uncapped_due = 0.0
         self._live_ready_observed = None
         self.held_expired = Counter(
             'omi_batch_held_expired_total',
@@ -417,6 +423,22 @@ class QueueMetrics:
             registry=registry,
             fresh=lambda: self._sample_fresh(self._capacity_observed),
         )
+        self.ready_units_capped = _FreshQueueGauge(
+            'omi_batch_pipeline_admissible_ready_units_capped',
+            '1 when omi_batch_pipeline_admissible_ready_units is held at the HPA saturation cap (the true count is '
+            'at least that value), else 0',
+            ['priority', 'worker_release', 'namespace'],
+            registry=registry,
+            fresh=lambda: self._sample_fresh(self._capacity_observed),
+        )
+        self.ready_units_uncapped = _FreshQueueGauge(
+            'omi_batch_pipeline_admissible_ready_units_uncapped',
+            'Uncapped admissible ready units, sampled by the queue leader at most every 300 s; for dashboards, '
+            'not the HPA',
+            ['priority', 'worker_release', 'namespace'],
+            registry=registry,
+            fresh=lambda: self._uncapped_fresh(),
+        )
         self.live_ready_gauges = tuple(
             _FreshQueueGauge(
                 f'omi_batch_pipeline_live_ready_{suffix}',
@@ -586,6 +608,13 @@ class QueueMetrics:
             observed is not None and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
         )
 
+    def _uncapped_fresh(self) -> bool:
+        observed = self._uncapped_observed
+        return not lever_enabled('batch_metrics_oldest_leader') or (
+            observed is not None
+            and time.monotonic() - observed < READY_UNCAPPED_SAMPLE_SECONDS + QUEUE_SAMPLE_FRESH_SECONDS
+        )
+
     def _forget_queue_sample(self) -> None:
         # Remove only this process's labelled children. A follower never writes
         # a synthetic zero, and cannot change another process's leader sample.
@@ -594,6 +623,8 @@ class QueueMetrics:
             self.ready_age,
             self.retry_age,
             self.ready_units,
+            self.ready_units_capped,
+            self.ready_units_uncapped,
             self.refreshed_at,
             self.capacity_refreshed_at,
             *self.live_ready_gauges,
@@ -606,6 +637,7 @@ class QueueMetrics:
         self._held_due = 0.0
         self._provider_observed = None
         self._oldest_observed = self._capacity_observed = self._live_ready_observed = None
+        self._uncapped_observed, self._uncapped_due = None, 0.0
 
     def _refresh(self, store: Store, now: float) -> None:
         elected = lever_enabled('batch_metrics_oldest_leader')
@@ -639,13 +671,19 @@ class QueueMetrics:
             ready = store.oldest(int(priority), ready_only=True)
             samples.append((priority, pending, ready, store.oldest_retry(int(priority))))
         capacity = []
+        # The HPA sums the three priorities and saturates at maxReplicas; past the chart-rendered cap
+        # every count yields maxReplicas (tests/unit/test_batch_ready_count_cap.py), so a count capped
+        # there scales identically (SCA-6363). Every READY_UNCAPPED_SAMPLE_SECONDS one sample is uncapped
+        # for the dashboard series. No cap (unset, or the kill switch off) samples uncapped every time.
+        cap = batch_ready_count_cap.hpa_cap() if batch_ready_count_cap.enabled() else None
+        uncapped = cap is None or observed >= self._uncapped_due
         # Older injected stores may expose only the age contract. Their absent
         # capacity clock stays never-observed, so no adapter can fabricate zero.
         sampler = getattr(store, 'ready_for_capacity', None)
         if self.capacity_sampling and callable(sampler):
             try:
                 for priority in Priority:
-                    count = sampler(int(priority), now)
+                    count = sampler(int(priority), now) if uncapped else sampler(int(priority), now, cap=cap)
                     if type(count) is not int or count < 0:
                         raise ValueError('nonnegative integer capacity count required')
                     capacity.append((priority, count))
@@ -665,9 +703,16 @@ class QueueMetrics:
         self._oldest_observed = observed
         if capacity:
             for priority, count in capacity:
-                self.ready_units.labels(LABELS[priority], *self.scope).set(count)
+                labels = (LABELS[priority], *self.scope)
+                self.ready_units.labels(*labels).set(count if cap is None else min(count, cap))
+                self.ready_units_capped.labels(*labels).set(int(cap is not None and count >= cap))
+                if uncapped:
+                    self.ready_units_uncapped.labels(*labels).set(count)
             self.capacity_refreshed_at.labels(*self.scope).set(now)
             self._capacity_observed = observed
+            if uncapped:
+                self._uncapped_observed = observed
+                self._uncapped_due = observed + READY_UNCAPPED_SAMPLE_SECONDS
         self._refresh_live_ready(store, now)
         self._refresh_vendor_held(store, now)
 

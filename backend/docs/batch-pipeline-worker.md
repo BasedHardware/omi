@@ -319,6 +319,16 @@ cannot leave a separate eligibility bit true. Held/parked/unevaluated and
 unmarked legacy debt do not request new GPUs; warm workers still drain them
 under the existing funding/privacy checks. No historical backfill is required.
 
+The count is a limited `count()` (SCA-6363): Firestore bills one read per 1,000
+matched entries, so each caller caps it strictly above its own threshold, and the
+worker caps the HPA series at `BATCH_READY_COUNT_HPA_CAP`, which the chart renders
+as 2 x maxReplicas x the ready target (1968 in prod). Every count at or above it
+already drives every HPA on the release to maxReplicas, past any controller
+tolerance below 1. `omi_batch_pipeline_admissible_ready_units_capped{priority}`
+is 1 while a class sits at the cap; the queue leader exports the true backlog as
+`omi_batch_pipeline_admissible_ready_units_uncapped` every 300 s.
+`BATCH_READY_COUNT_CAP_ENABLED=false` restores uncapped counts everywhere.
+
 The three priority counts publish atomically with a separate capacity freshness
 clock. Only the dedicated worker's supervised sampler runs these aggregates;
 serving requests keep their existing gauges without scanning GPU capacity.
