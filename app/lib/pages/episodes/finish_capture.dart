@@ -52,6 +52,10 @@ String? ownedLiveConversationId(ConversationsV3Provider? conversations, CaptureP
 /// failed request processed nothing, and the controller already moved its transcript aside.
 ///
 /// A verified [liveConversationId] allows Process Now before any transcript arrives.
+///
+/// A phone-mic capture (SCA-6403) always sends its Finish, heard or not: the Finish is what stops
+/// the phone and seals its audio, so it may never be skipped as "nothing new". It is sent once; a
+/// Finish that made no request is saved for later, and a failed one reports failed.
 Future<FinishOutcome> finishLiveCapture(
   BuildContext context,
   CaptureProvider provider, {
@@ -77,7 +81,8 @@ Future<FinishOutcome> finishLiveCapture(
           : preview.totalWordsSeen > baseline.words);
   final hadContent = provider.segments.isNotEmpty || provider.photos.isNotEmpty || heardSinceClose;
   final owned = liveConversationId != null;
-  if (hadContent || retry || owned || (v3Feedback && provider.verifiedLiveServerRecordingId != null)) {
+  final phoneMic = provider.liveCaptureSource == 'phone';
+  if (hadContent || retry || owned || phoneMic || (v3Feedback && provider.verifiedLiveServerRecordingId != null)) {
     final previousFinish = provider.lastClientFinish;
     // Process Now can close a recording before Listen announces its successor: a verified recording
     // the server already closed is the previous window's, not the one this tap finishes.
@@ -119,6 +124,20 @@ Future<FinishOutcome> finishLiveCapture(
   // The server closed it on its own just before the tap: open that one.
   if (closeIsLatest) return FinishProcessing(recentClose.id);
   return const FinishNothingNew();
+}
+
+/// A phone-mic End on the conversation page (SCA-6403): the one Finish, sent once, which stops the
+/// phone, seals its audio and processes it. It never throws: a Finish that made no request is saved
+/// for later, and anything else that failed reports failed.
+Future<FinishOutcome> finishPhoneCapture(CaptureProvider provider, {required String liveConversationId}) async {
+  try {
+    final answer = await provider.finishCaptureWithOutcome(liveConversationId: liveConversationId);
+    return FinishOutcome.fromProcess(answer, heardSomething: true);
+  } on FinishMadeNoRequest {
+    return const FinishSavedForLater();
+  } catch (_) {
+    return const FinishFailed(FinishFailure.exception);
+  }
 }
 
 ({String id, DateTime at, int previewWords, int previewSession})? _recentServerClose(CaptureProvider provider) {
