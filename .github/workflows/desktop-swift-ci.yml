@@ -185,7 +185,16 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Hydrating a blob:none checkout asks the server for every blob in one
+        # on-demand pack, and that pack can come back corrupt (run 46986079365
+        # attempt 1 died here with "fatal: protocol error: bad pack header";
+        # Backend Unit Tests shard 8/8 hit the same object in the same minute).
+        # actions/checkout retries its own ref fetch, not this hydration, so the
+        # failure aborts the job before a single step runs. Keep the job alive
+        # and retry the hydration in the next step.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           # Static-check diffing needs full history; blob:none keeps that while
@@ -193,6 +202,30 @@ jobs:
           # a macOS-runner minute per run.
           fetch-depth: 0
           filter: blob:none
+
+      - name: Recover checkout from a corrupt object pack
+        # A corrupt pack is transient (the same commit checked out on the next
+        # attempt), so re-running the fetch and checkout is the recovery. Bounded
+        # at three attempts and verified against HEAD: a tree that is still
+        # incomplete fails the job instead of reaching the checks below.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && [ -z "$(git diff --name-only HEAD --)" ]; then
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::checkout still fails after three attempts: the object pack stayed corrupt"
+          exit 1
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
