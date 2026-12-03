@@ -110,6 +110,9 @@ and not transcribed yet: batch units without a result, captured in the last 2 ho
 in one stretch whose last unit ended 120 s ago, from the moment it is queued. The row is left out
 when one of the account's conversations covers that time or an open one's last speech is within 5 minutes
 of it, and `GET /v1/conversations/{id}` answers it for its id from the same decision.
+The row's `finished_at` is when that audio was queued if that is later than its recorded end: the app
+counts its "Taking longer than usual" deadline from `finished_at`, and audio that arrived late has only
+then begun to wait.
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 
@@ -175,6 +178,33 @@ summary once, measured from the conversation's end: the End a person pressed (`m
 speech (`auto`, so the silence that closed it is included). Rewrites and backfilled rows are not observed.
 It leaves backend-sync with the other builder metrics; `finish_to_visible` above covers only a Finish that
 named a live window, this one covers every way a conversation ends.
+
+`omi_conversations_v3_end_request_to_summary_seconds` and `omi_conversations_v3_end_request_to_title_seconds`
+measure a user-ended conversation from the arrival of its End request at the server, by one rule for every
+account whatever its experiments: `POST /v1/conversations` and a client's finalize by id store the arrival as
+one small document in `users/{uid}/conversation_v3_end_requests` (`at`, `tapped_at` when a tap was accepted,
+`expires_at` seven days later; `utils/conversations/v3/end_requests.py`,
+`database/conversations_v3_end_requests.py`), one write with a 1 s deadline and no retry before the rest of the
+End, and the summary pass that stores the first summary takes, in one one-row range read on `at` with the same
+bound, the earliest request no earlier than 60 s before the last speech, no earlier than the first speech and no
+later than 10 min after the last speech. A failed write or read leaves that conversation unmeasured and changes
+nothing else. `deploy/conversations-v3-end-requests-retention.json` declares the TTL on `expires_at`; an operator
+applies it with `scripts/batch_pipeline_ttl.py --policy`, and until then the documents stay.
+`omi_conversations_v3_end_request_matches_total{result=matched|missing}` is the coverage of the two series.
+The `_by_arm` twins carry an experiment arm as a label only. The row keeps both instants
+(`v3_end_requested_at`, `v3_first_title_at`); each is written once, in a write that happens anyway, and is read
+by nothing but measurement.
+
+The app sends the instant the person asked for the End with every `POST /v1/conversations`, whatever its
+experiments, as `X-Omi-End-Tapped-At` (seconds since the epoch on the phone's clock; hidden from the schema,
+measurement only, and not the End time of `X-Omi-Ended-At`). The route reads it for every account and stores it
+in the request's document when it is no more than 5 s after the arrival and no more than 10 min before it;
+`omi_conversations_v3_end_request_taps_total{result=accepted|absent|malformed|ahead|stale}` counts every End
+request. `omi_conversations_v3_end_tap_to_request_seconds` is the wait from an accepted tap to the arrival;
+`omi_conversations_v3_end_tap_to_summary_seconds` and `omi_conversations_v3_end_tap_to_title_seconds` are
+observed where the End request series are, only when the matched request carried a tap, and the same settle
+write stamps the tap (`v3_end_tapped_at`). An app build from before the header sends none: its requests are
+`absent` and only the End request series cover it.
 
 `omi_batch_pipeline_capture_to_text_seconds{rollout=all|some|none}` observes each batch unit part whose
 transcript was just committed into a conversation, measured from the end of its captured audio, so it spans

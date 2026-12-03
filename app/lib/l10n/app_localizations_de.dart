@@ -9254,8 +9254,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronisierung kurz pausiert — sie wird automatisch fortgesetzt';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omis Server sind ausgelastet — deine Aufnahmen werden synchronisiert, sobald wieder Kapazität verfügbar ist';
+  String get syncCardBackendBusy => 'Uploads vorerst pausiert';
+
+  @override
+  String get syncCardPausedOnPhone => 'Deine Audiodaten sind auf diesem Smartphone gespeichert.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Aktuelle Firmware-Version konnte nicht ermittelt werden';
@@ -16738,4 +16740,18 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Legen Sie Omi zum Aktualisieren auf das Ladegerät. Der Batteriewert ist möglicherweise veraltet.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Verbindung wird noch hergestellt · Gerät neben dem Telefon behalten';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Zum Wiederholen tippen';
+
+  @override
+  String get pairingStopConnecting => 'Verbindungsaufbau stoppen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nicht in der Nähe ($count)';
+  }
 }

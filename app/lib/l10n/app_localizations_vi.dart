@@ -9179,8 +9179,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncCardThrottlePaused => 'Đồng bộ hóa tạm dừng trong giây lát — sẽ tự động tiếp tục';
 
   @override
-  String get syncCardBackendBusy =>
-      'Máy chủ Omi đang quá tải — bản ghi của bạn sẽ được đồng bộ khi dung lượng được khôi phục';
+  String get syncCardBackendBusy => 'Tải lên đang tạm dừng';
+
+  @override
+  String get syncCardPausedOnPhone => 'Âm thanh của bạn được lưu trên điện thoại này.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Không thể xác định phiên bản firmware hiện tại';
@@ -16611,4 +16613,18 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vẫn đang kết nối · hãy giữ thiết bị cạnh điện thoại của bạn';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Nhấn để thử lại';
+
+  @override
+  String get pairingStopConnecting => 'Dừng kết nối';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Không ở gần ($count)';
+  }
 }

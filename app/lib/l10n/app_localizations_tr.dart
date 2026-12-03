@@ -9189,7 +9189,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Senkronizasyon kısa süreliğine duraklatıldı — otomatik olarak devam edecek';
 
   @override
-  String get syncCardBackendBusy => 'Omi sunucuları yoğun — kapasite boşaldığında kayıtlarınız eşitlenecek';
+  String get syncCardBackendBusy => 'Yüklemeler şimdilik duraklatıldı';
+
+  @override
+  String get syncCardPausedOnPhone => 'Sesiniz bu telefonda kayıtlı.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Mevcut donanım yazılımı sürümü belirlenemiyor';
@@ -16620,4 +16623,18 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Güncellemek için Omi\'yi şarj cihazına takın. Pil göstergesi güncel olmayabilir.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Hâlâ bağlanıyor · telefonunuzun yanına koyun';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tekrar denemek için dokunun';
+
+  @override
+  String get pairingStopConnecting => 'Bağlanmayı durdurun';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Yakında değil ($count)';
+  }
 }

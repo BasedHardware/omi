@@ -9034,7 +9034,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncCardThrottlePaused => '同步暂时暂停 — 将自动恢复';
 
   @override
-  String get syncCardBackendBusy => 'Omi 服务器繁忙 — 容量恢复后将自动同步你的录音';
+  String get syncCardBackendBusy => '上传暂时暂停';
+
+  @override
+  String get syncCardPausedOnPhone => '你的音频已保存在此手机上。';
 
   @override
   String get unableToDetermineFirmwareVersion => '无法确定当前固件版本';
@@ -16324,4 +16327,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '请将 Omi 放到充电器上进行更新。其电量读数可能不是最新。';
+
+  @override
+  String get pairingDeviceStillConnecting => '仍在连接 · 请将设备放在手机旁边';
+
+  @override
+  String get pairingDeviceTapToRetry => '点击重试';
+
+  @override
+  String get pairingStopConnecting => '停止连接';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '不在附近（$count）';
+  }
 }

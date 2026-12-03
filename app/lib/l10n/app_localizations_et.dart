@@ -9172,7 +9172,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sünkroonimine on korraks peatatud — see jätkub automaatselt';
 
   @override
-  String get syncCardBackendBusy => 'Omi serverid on hõivatud — sinu salvestised sünkroonitakse, kui maht vabaneb';
+  String get syncCardBackendBusy => 'Üleslaadimine on praegu peatatud';
+
+  @override
+  String get syncCardPausedOnPhone => 'Sinu heli on selles telefonis salvestatud.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Praeguse püsivara versiooni ei õnnestunud tuvastada';
@@ -16599,4 +16602,18 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Pane Omi uuendamiseks laadijale. Aku näit võib olla aegunud.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Endiselt ühendatakse · hoidke see telefoni kõrval';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Uuesti proovimiseks puudutage';
+
+  @override
+  String get pairingStopConnecting => 'Peata ühendamine';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Pole lähedal ($count)';
+  }
 }

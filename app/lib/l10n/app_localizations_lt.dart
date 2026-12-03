@@ -9190,7 +9190,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinchronizavimas trumpam pristabdytas — jis bus tęsiamas automatiškai';
 
   @override
-  String get syncCardBackendBusy => 'Omi serveriai užimti — jūsų įrašai bus sinchronizuoti, kai atsilaisvins pajėgumai';
+  String get syncCardBackendBusy => 'Įkėlimai kol kas pristabdyti';
+
+  @override
+  String get syncCardPausedOnPhone => 'Jūsų garso įrašai išsaugoti šiame telefone.';
 
   @override
   String get unableToDetermineFirmwareVersion =>
@@ -16634,4 +16637,18 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vis jungiamasi · laikykite jį šalia telefono';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Palieskite, kad bandytumėte dar kartą';
+
+  @override
+  String get pairingStopConnecting => 'Stabdyti jungimąsi';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nėra netoliese ($count)';
+  }
 }

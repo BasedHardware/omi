@@ -9227,8 +9227,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncCardThrottlePaused => 'సింక్ కొద్దిసేపు నిలిపివేయబడింది — ఇది స్వయంచాలకంగా తిరిగి ప్రారంభమవుతుంది';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi సర్వర్‌లు బిజీగా ఉన్నాయి — సామర్థ్యం అందుబాటులోకి వచ్చిన వెంటనే మీ రికార్డింగ్‌లు సింక్ అవుతాయి';
+  String get syncCardBackendBusy => 'అప్‌లోడ్‌లు ప్రస్తుతానికి నిలిచిపోయాయి';
+
+  @override
+  String get syncCardPausedOnPhone => 'మీ ఆడియో ఈ ఫోన్‌లో సేవ్ అయి ఉంది.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'ప్రస్తుత ఫర్మ్‌వేర్ సంస్కరణను నిర్ధారించలేకపోయాము';
@@ -16673,4 +16675,18 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'ఇంకా కనెక్ట్ అవుతోంది · దీన్ని మీ ఫోన్ పక్కనే ఉంచండి';
+
+  @override
+  String get pairingDeviceTapToRetry => 'మళ్లీ ప్రయత్నించడానికి ట్యాప్ చేయండి';
+
+  @override
+  String get pairingStopConnecting => 'కనెక్ట్ చేయడం ఆపండి';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'సమీపంలో లేదు ($count)';
+  }
 }

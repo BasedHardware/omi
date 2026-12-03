@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-card-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Classic Offline Sync card, light, 2 recordings on the phone and a paced-upload cooldown: main (left) says Omi servers are busy; this change (right) says Uploads paused for now and Your audio is saved on this phone.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-sync-auto-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Multi-file Offline Sync card, light, same state (two fragments grouped into one recording row): main (left) busy line; this change (right) pause title and the count-free phone line.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-sync-card-dark-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Classic card in dark mode, main (left) vs this change (right).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-sync-card-max-text-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Largest text size: main (left) clips the title with an ellipsis; this change (right) wraps the title and the whole phone line.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-sync-card-states.png",
+      "platform": "mobile-ios",
+      "description": "This change without a confirmed phone copy: recordings held for a manual upload on the classic and multi-file cards, and nothing pending, all show the title alone; after relaunch the cooldown is gone and Sync is offered.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-sync-card-ar.png",
+      "platform": "mobile-ios",
+      "description": "This change in Arabic (RTL): classic and multi-file cards with the phone line, held recordings with no line, and the classic card at the largest text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

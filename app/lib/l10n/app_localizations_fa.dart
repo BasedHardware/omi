@@ -9179,7 +9179,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncCardThrottlePaused => 'همگام‌سازی برای مدت کوتاهی متوقف شده — به‌طور خودکار از سر گرفته می‌شود';
 
   @override
-  String get syncCardBackendBusy => 'سرورهای Omi شلوغ هستند — ضبط‌های شما به‌محض آزاد شدن ظرفیت همگام‌سازی می‌شوند';
+  String get syncCardBackendBusy => 'بارگذاری فعلاً متوقف است';
+
+  @override
+  String get syncCardPausedOnPhone => 'صدای شما در این گوشی ذخیره شده است.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'تعیین نسخه فعلی سفت‌افزار امکان‌پذیر نیست';
@@ -16603,4 +16606,18 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'همچنان در حال اتصال · آن را کنار گوشی خود نگه دارید';
+
+  @override
+  String get pairingDeviceTapToRetry => 'برای تلاش دوباره ضربه بزنید';
+
+  @override
+  String get pairingStopConnecting => 'توقف اتصال';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'نزدیک نیست ($count)';
+  }
 }

@@ -9223,8 +9223,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sincronizarea este întreruptă pentru scurt timp — va fi reluată automat';
 
   @override
-  String get syncCardBackendBusy =>
-      'Serverele Omi sunt aglomerate — înregistrările tale se vor sincroniza imediat ce se eliberează capacitate';
+  String get syncCardBackendBusy => 'Încărcările sunt în pauză deocamdată';
+
+  @override
+  String get syncCardPausedOnPhone => 'Audio-ul tău este salvat pe acest telefon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nu se poate determina versiunea curentă a firmware-ului';
@@ -16683,4 +16685,18 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Încă se conectează · ține-l lângă telefonul tău';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Apasă pentru a încerca din nou';
+
+  @override
+  String get pairingStopConnecting => 'Oprește conectarea';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nu sunt în apropiere ($count)';
+  }
 }

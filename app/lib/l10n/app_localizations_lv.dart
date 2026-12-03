@@ -9203,8 +9203,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizācija īslaicīgi apturēta — tā atsāksies automātiski';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi serveri ir noslogoti — jūsu ieraksti tiks sinhronizēti, tiklīdz atbrīvosies jauda';
+  String get syncCardBackendBusy => 'Augšupielādes pagaidām ir pauzētas';
+
+  @override
+  String get syncCardPausedOnPhone => 'Jūsu audio ir saglabāts šajā tālrunī.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nevar noteikt pašreizējo programmaparatūras versiju';
@@ -16645,4 +16647,18 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Lai atjauninātu, novietojiet Omi uz lādētāja. Akumulatora rādījums var būt novecojis.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vēl savienojas · turiet to blakus tālrunim';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Pieskarieties, lai mēģinātu vēlreiz';
+
+  @override
+  String get pairingStopConnecting => 'Pārtraukt savienošanu';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nav tuvumā ($count)';
+  }
 }

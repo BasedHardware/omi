@@ -9222,8 +9222,10 @@ class AppLocalizationsMk extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронизацијата е накратко паузирана — ќе продолжи автоматски';
 
   @override
-  String get syncCardBackendBusy =>
-      'Серверите на Omi се преоптоварени — вашите снимки ќе се синхронизираат штом ќе се ослободи капацитет';
+  String get syncCardBackendBusy => 'Качувањата засега се паузирани';
+
+  @override
+  String get syncCardPausedOnPhone => 'Вашиот звук е зачуван на овој телефон.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не може да се одреди тековната верзија на фирмверот';
@@ -16679,4 +16681,18 @@ class AppLocalizationsMk extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'За ажурирање, стави го Omi на полначот. Отчитањето на батеријата можеби е застарено.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Сè уште се поврзува · држете го до телефонот';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Допрнете за повторен обид';
+
+  @override
+  String get pairingStopConnecting => 'Запрете го поврзувањето';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Не е во близина ($count)';
+  }
 }

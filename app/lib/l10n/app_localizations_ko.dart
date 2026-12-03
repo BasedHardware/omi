@@ -9047,7 +9047,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncCardThrottlePaused => '동기화가 잠시 일시 중지되었습니다 — 자동으로 다시 시작됩니다';
 
   @override
-  String get syncCardBackendBusy => 'Omi 서버가 혼잡합니다 — 용량이 확보되는 대로 녹음이 동기화됩니다';
+  String get syncCardBackendBusy => '지금은 업로드가 일시중지됨';
+
+  @override
+  String get syncCardPausedOnPhone => '오디오가 이 휴대폰에 저장되어 있습니다.';
 
   @override
   String get unableToDetermineFirmwareVersion => '현재 펌웨어 버전을 확인할 수 없습니다';
@@ -16359,4 +16362,18 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '업데이트하려면 Omi를 충전기에 올려 두세요. 배터리 잔량 표시가 최신이 아닐 수 있습니다.';
+
+  @override
+  String get pairingDeviceStillConnecting => '연결 중입니다 · 휴대폰 가까이에 두세요';
+
+  @override
+  String get pairingDeviceTapToRetry => '탭하여 다시 시도';
+
+  @override
+  String get pairingStopConnecting => '연결 중지';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '근처에 없음($count)';
+  }
 }

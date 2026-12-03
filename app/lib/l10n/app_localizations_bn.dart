@@ -9184,7 +9184,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncCardThrottlePaused => 'সিঙ্ক সাময়িকভাবে থামানো হয়েছে — এটি স্বয়ংক্রিয়ভাবে আবার শুরু হবে';
 
   @override
-  String get syncCardBackendBusy => 'Omi-এর সার্ভার ব্যস্ত — সক্ষমতা ফিরে এলে আপনার রেকর্ডিংগুলি সিঙ্ক হয়ে যাবে';
+  String get syncCardBackendBusy => 'আপলোড আপাতত থামানো হয়েছে';
+
+  @override
+  String get syncCardPausedOnPhone => 'আপনার অডিও এই ফোনে সংরক্ষিত আছে।';
 
   @override
   String get unableToDetermineFirmwareVersion => 'বর্তমান ফার্মওয়্যার সংস্করণ নির্ধারণ করা যায়নি';
@@ -16599,4 +16602,18 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'আপডেট করার জন্য Omi-কে চার্জারে রাখুন। ব্যাটারির রিডিং পুরোনো হতে পারে।';
+
+  @override
+  String get pairingDeviceStillConnecting => 'সংযোগ এখনও চলছে · এটি ফোনের পাশে রাখুন';
+
+  @override
+  String get pairingDeviceTapToRetry => 'আবার চেষ্টা করতে ট্যাপ করুন';
+
+  @override
+  String get pairingStopConnecting => 'সংযোগ বন্ধ করুন';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'কাছাকাছি নেই ($count)';
+  }
 }

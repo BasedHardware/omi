@@ -10306,7 +10306,8 @@
     "syncProcessingBackgroundHint": "این کار در پس‌زمینه ادامه می‌یابد — می‌توانید این صفحه را ترک کنید.",
     "syncCardRateLimited": "محدودیت استفاده منصفانه به پایان رسید — همگام‌سازی به‌طور خودکار از سر گرفته می‌شود",
     "syncCardThrottlePaused": "همگام‌سازی برای مدت کوتاهی متوقف شده — به‌طور خودکار از سر گرفته می‌شود",
-    "syncCardBackendBusy": "سرورهای Omi شلوغ هستند — ضبط‌های شما به‌محض آزاد شدن ظرفیت همگام‌سازی می‌شوند",
+    "syncCardBackendBusy": "بارگذاری فعلاً متوقف است",
+    "syncCardPausedOnPhone": "صدای شما در این گوشی ذخیره شده است.",
     "unableToDetermineFirmwareVersion": "تعیین نسخه فعلی سفت‌افزار امکان‌پذیر نیست",
     "applyCodeToCurrentPlan": "اعمال روی طرح فعلی",
     "subscriptionCodeResult": "{result, select, applied{کد روی طرح فعلی شما اعمال شد.} refused{این کد قابل اعمال نیست. کد و طرح مورد نیاز را بررسی کنید.} conflict{کد قبلاً استفاده شده یا طرح شما از قبل تخفیف دارد.} rateLimited{تلاش‌های بیش از حد. صبر کنید و بعداً دوباره امتحان کنید.} other{کد اعمال نشد. دوباره امتحان کنید.}}",
@@ -12497,5 +12498,9 @@
     "onDeviceModelSwitchTitle": "مدل گفتار عوض شود؟",
     "onDeviceModelSwitchMessage": "مدل فعلی از این تلفن حذف می‌شود و {model} ({size}) دانلود خواهد شد.",
     "onDeviceModelSwitch": "تعویض",
-    "firmwareBatteryNeedsCharger": "برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد."
+    "firmwareBatteryNeedsCharger": "برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد.",
+    "pairingDeviceStillConnecting": "همچنان در حال اتصال · آن را کنار گوشی خود نگه دارید",
+    "pairingDeviceTapToRetry": "برای تلاش دوباره ضربه بزنید",
+    "pairingStopConnecting": "توقف اتصال",
+    "pairingNotNearbyCount": "نزدیک نیست ({count})"
 }

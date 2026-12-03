@@ -10306,7 +10306,8 @@
     "syncProcessingBackgroundHint": "Ovo se nastavlja u pozadini — možete napustiti ovaj ekran.",
     "syncCardRateLimited": "Dostignut je limit poštene upotrebe — sinkronizacija će se automatski nastaviti",
     "syncCardThrottlePaused": "Sinhronizacija je nakratko pauzirana — nastavit će se automatski",
-    "syncCardBackendBusy": "Omi serveri su zauzeti — vaši snimci će se sinhronizovati kada se oslobodi kapacitet",
+    "syncCardBackendBusy": "Otpremanje je zasad pauzirano",
+    "syncCardPausedOnPhone": "Vaš zvuk je sačuvan na ovom telefonu.",
     "unableToDetermineFirmwareVersion": "Nije moguće odrediti trenutnu verziju firmvera",
     "applyCodeToCurrentPlan": "Primijeni na trenutni plan",
     "subscriptionCodeResult": "{result, select, applied{Kod je primijenjen na vaš trenutni plan.} refused{Ovaj kod se ne može primijeniti. Provjerite kod i potreban plan.} conflict{Kod je već iskorišten ili vaš plan već ima popust.} rateLimited{Previše pokušaja. Pričekajte i pokušajte kasnije.} other{Kod nije moguće primijeniti. Pokušajte ponovo.}}",
@@ -12497,5 +12498,9 @@
     "onDeviceModelSwitchTitle": "Promijeniti model za prepoznavanje govora?",
     "onDeviceModelSwitchMessage": "Trenutni model će biti izbrisan s ovog telefona, a {model} ({size}) će se preuzeti.",
     "onDeviceModelSwitch": "Promijeni",
-    "firmwareBatteryNeedsCharger": "Stavi Omi na punjač za ažuriranje. Očitanje baterije može biti zastarijelo."
+    "firmwareBatteryNeedsCharger": "Stavi Omi na punjač za ažuriranje. Očitanje baterije može biti zastarijelo.",
+    "pairingDeviceStillConnecting": "Još se povezuje · držite ga uz telefon",
+    "pairingDeviceTapToRetry": "Dodirnite da pokušate ponovo",
+    "pairingStopConnecting": "Zaustavi povezivanje",
+    "pairingNotNearbyCount": "Nisu u blizini ({count})"
 }

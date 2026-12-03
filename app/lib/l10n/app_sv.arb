@@ -2946,7 +2946,8 @@
     "syncProcessingBackgroundHint": "Detta fortsätter i bakgrunden — du kan lämna den här skärmen.",
     "syncCardRateLimited": "Gränsen för skälig användning har nåtts — synkroniseringen återupptas automatiskt",
     "syncCardThrottlePaused": "Synkroniseringen har pausats kort — den återupptas automatiskt",
-    "syncCardBackendBusy": "Omis servrar är hårt belastade — dina inspelningar synkroniseras så snart kapacitet frigörs",
+    "syncCardBackendBusy": "Uppladdningar pausade tills vidare",
+    "syncCardPausedOnPhone": "Ditt ljud är sparat på den här telefonen.",
     "unableToDetermineFirmwareVersion": "Det gick inte att fastställa aktuell firmwareversion",
     "applyCodeToCurrentPlan": "Tillämpa på nuvarande abonnemang",
     "subscriptionCodeResult": "{result, select, applied{Koden har tillämpats på ditt nuvarande abonnemang.} refused{Koden kan inte tillämpas. Kontrollera koden och det abonnemang som krävs.} conflict{Koden har redan använts, eller ditt abonnemang har redan rabatt.} rateLimited{För många försök. Vänta och försök igen senare.} other{Koden kunde inte tillämpas. Försök igen.}}",
@@ -4991,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Byta talmodell?",
     "onDeviceModelSwitchMessage": "Den nuvarande modellen tas bort från den här telefonen och {model} ({size}) laddas ner.",
     "onDeviceModelSwitch": "Byt",
-    "firmwareBatteryNeedsCharger": "Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell."
+    "firmwareBatteryNeedsCharger": "Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell.",
+    "pairingDeviceStillConnecting": "Ansluter fortfarande · håll den nära din telefon",
+    "pairingDeviceTapToRetry": "Tryck för att försöka igen",
+    "pairingStopConnecting": "Avbryt anslutningen",
+    "pairingNotNearbyCount": "Inte i närheten ({count})"
 }
