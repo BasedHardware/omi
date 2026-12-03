@@ -76,15 +76,15 @@ def test_young_failures_keep_the_fast_retry(drained):
 def test_failure_kill_switch_restores_the_flat_retry(drained):
     run, live = drained
     assert run(100000.0 - 2 * 86400, ValueError('invalid retained audio size'), failure_env='off') == 60
-    assert run(100000.0 - 2 * 86400, RuntimeError('store contention'), failure_env='off') == 60
+    for off in ('off', 'false', '0', 'no'):
+        assert run(100000.0 - 2 * 86400, RuntimeError('store contention'), failure_env=off) == 60
     # The barrier switch is independent of the failure switch.
     assert run(100000.0 - 2 * 86400, ValueError(live.BARRIER_NOT_CLOSED), failure_env='off') == 3600
     assert run(100000.0 - 2 * 86400, ValueError(live.BARRIER_NOT_CLOSED), env='off') == 60
+    assert run(100000.0 - 2 * 86400, RuntimeError('store contention'), env='off') == 3600
 
 
 def test_successful_admission_is_not_deferred_by_the_failure_backoff(drained, monkeypatch):
-    from tests.unit.test_batch_pipeline_scheduler import MemoryStore
-
     run, live = drained
     store = MemoryStore()
     store.rows['jobs', 's'] = {

@@ -74,12 +74,16 @@ def record_drain_barrier_backoff_enabled() -> bool:
     return os.getenv('RECORD_DRAIN_BARRIER_BACKOFF', 'on').strip().lower() != 'off'
 
 
-def barrier_retry_delay(age_seconds: float) -> int:
-    """Retry delay for a barrier-blocked row by its record_pending age."""
-    for limit, delay in BARRIER_RETRY_STEPS:
+def _retry_delay(steps, maximum: int, age_seconds: float) -> int:
+    for limit, delay in steps:
         if age_seconds < limit:
             return delay
-    return BARRIER_RETRY_MAX_SECONDS
+    return maximum
+
+
+def barrier_retry_delay(age_seconds: float) -> int:
+    """Retry delay for a barrier-blocked row by its record_pending age."""
+    return _retry_delay(BARRIER_RETRY_STEPS, BARRIER_RETRY_MAX_SECONDS, age_seconds)
 
 
 # A record_pending row whose admission fails for any other reason (missing tail,
@@ -93,16 +97,15 @@ FAILURE_RETRY_MAX_SECONDS = 3600
 
 
 def record_drain_failure_backoff_enabled() -> bool:
-    """Kill switch: RECORD_DRAIN_FAILURE_BACKOFF=off restores the flat 60 s retry for failed admissions."""
-    return os.getenv('RECORD_DRAIN_FAILURE_BACKOFF', 'on').strip().lower() != 'off'
+    """Kill switch: RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no restores the flat 60 s retry for failed admissions."""
+    from config.refactor_modes import default_on
+
+    return default_on('RECORD_DRAIN_FAILURE_BACKOFF')
 
 
 def failure_retry_delay(age_seconds: float) -> int:
     """Retry delay for a row whose admission failed, by its record_pending age."""
-    for limit, delay in FAILURE_RETRY_STEPS:
-        if age_seconds < limit:
-            return delay
-    return FAILURE_RETRY_MAX_SECONDS
+    return _retry_delay(FAILURE_RETRY_STEPS, FAILURE_RETRY_MAX_SECONDS, age_seconds)
 
 
 def record_drain_idle_without_progress_enabled() -> bool:

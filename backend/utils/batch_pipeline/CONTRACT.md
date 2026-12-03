@@ -528,8 +528,13 @@ admission lease may stamp or expire. At deadline it atomically writes
 This composes with #24863: the same barrier classification retains age-based
 retry backoff; disabling shared settlement preserves that backoff. The barrier
 message is defined once in `config/record_audio.py`; bool, nonfinite or missing
-`enqueued_at` values are young/unknown, and future timestamps have zero age. Other
-refusals and privacy blocks keep their original defer behavior. No new
+`enqueued_at` values are young/unknown, and future timestamps have zero age.
+Other failed admissions (2026-12-03, SCA-6215) back off by the same age:
+60 s under 10 min, 300 s to 1 h, 900 s to 24 h, then 3600 s
+(`config/record_drain.py:FAILURE_RETRY_STEPS`), because each attempt re-lists the
+conversation and re-downloads every pack manifest. Kill switch:
+`RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no` restores the flat 60 s. A due-now
+seal wake still wins. Privacy blocks keep their original defer behavior. No new
 loop, query, conversation/custody mutation or provider call is added to defer.
 
 `database/batch_pipeline_record_dead_letter.py:requeue_record` is the sanctioned
