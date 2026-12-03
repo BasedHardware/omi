@@ -4,21 +4,49 @@
     {
       "file": "001-mobile-ios-free-plans-footer-light.png",
       "platform": "mobile-ios",
-      "description": "Free Plans & Billing sheet, light. Main first screen, branch first screen with the pinned price, Upgrade and Terms/Privacy, main scrolled to Upgrade, branch with Monthly selected.",
+      "description": "Light: main first screen, branch first screen with the pinned footer, code typed with the iOS keyboard up (regular-price note), bad code refused, Checkout that cannot start.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "002-mobile-ios-free-plans-footer-dark.png",
       "platform": "mobile-ios",
-      "description": "Free Plans & Billing sheet, dark. Main first screen, branch first screen with the pinned footer.",
+      "description": "Dark: main first screen, branch first screen, branch scrolled to the end.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "003-mobile-ios-free-plans-footer-largest-text.png",
       "platform": "mobile-ios",
-      "description": "Largest accessibility text. Main scrolled, branch scrolled: the checkout block scrolls with the body, price, Upgrade and Terms in view.",
+      "description": "Largest text: main scrolled, branch checkout block with price, Upgrade and both links, Privacy Policy in Safari, back on the sheet.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-free-plans-german.png",
+      "platform": "mobile-ios",
+      "description": "German: main and branch first screen, main and branch cards (no overflow).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-free-plans-paid-owner.png",
+      "platform": "mobile-ios",
+      "description": "Paid monthly owner: main and branch cards, identical (annual total and Works on Desktop kept).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-free-plans-local-currency.png",
+      "platform": "mobile-ios",
+      "description": "Region JP with local currency on: footer in yen, code typed.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-free-plans-legal-links.png",
+      "platform": "mobile-ios",
+      "description": "Terms of Service and Privacy Policy open in Safari; the app returns to the live sheet.",
       "captured_by": "agent",
       "source": "screencapture"
     }
