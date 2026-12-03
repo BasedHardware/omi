@@ -16,7 +16,7 @@ import datetime as dt
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
-from .changelog import LogRow, parse_time
+from .changelog import LogRow, parse_time, rfc3339
 from .docio import Copier
 from .paths import event_database, event_document_path
 
@@ -89,16 +89,20 @@ def replay_dlq(
                 outcome = 'failed' if detail else 'replayed'
                 result.failed += bool(detail)
                 result.copied += not detail
+                # A failed replay is logged at the replay time, not the original event time: reconcile selects
+                # paths by event_time window (the cutover runs `reconcile --since 2h`), and an acked DLQ event
+                # older than that window would otherwise never be retried.
+                stamp = now()
                 rows.append(
                     LogRow(
                         path=path,
-                        event_time=event_time,
-                        logged_at=now(),
+                        event_time=stamp if detail else event_time,
+                        logged_at=stamp,
                         source_db=copier.source.name,
                         target_db=copier.target.name,
                         outcome=outcome,
                         event_id=event_id,
-                        detail=f'dlq-replay: {detail}' if detail else 'dlq-replay',
+                        detail=(f'dlq-replay: {detail} (event_time {rfc3339(event_time)})' if detail else 'dlq-replay'),
                     )
                 )
                 ack_ids.append(ack_id)

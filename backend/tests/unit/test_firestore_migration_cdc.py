@@ -679,3 +679,21 @@ def test_worker_rewrites_references_by_default_like_import():
     assert worker.rewrite_references_enabled({}) is True
     assert worker.rewrite_references_enabled({'CDC_REWRITE_REFERENCES': '1'}) is True
     assert worker.rewrite_references_enabled({'CDC_REWRITE_REFERENCES': '0'}) is False
+
+
+def test_dlq_failed_replay_is_logged_at_replay_time_so_the_final_reconcile_window_covers_it():
+    from scripts.firestore_migration.cdc import dlq
+
+    store = FakeStore()
+    store.put(SRC, 'users/u1', fields_of(a=v(integer_value=1)))
+    store.fail_writes = [(3, 'invalid')]  # permanent: logged as failed and acked
+    session = PubSubSession([[dlq_message('a1', {'ce-document': 'users/u1', 'ce-time': '2026-12-01T00:00:00Z'})]])
+    replay_time = dt.datetime(2026, 12, 3, 12, 0, tzinfo=dt.timezone.utc)
+    rows: list[LogRow] = []
+    result = dlq.replay_dlq(
+        session, 'projects/p/subscriptions/dlq', Copier(store, SRC, DST), rows.extend, now=lambda: replay_time
+    )
+    assert result.failed == 1 and session.acked == ['a1']
+    [row] = rows
+    assert row.outcome == 'failed' and row.event_time == replay_time  # inside any `reconcile --since` after replay
+    assert '2026-12-01T00:00:00' in row.detail
