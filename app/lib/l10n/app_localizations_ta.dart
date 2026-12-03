@@ -16759,4 +16759,23 @@ class AppLocalizationsTa extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'அருகில் இல்லை ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'பதிவு நேரம்';
+
+  @override
+  String get recapRecordedExplainer => 'இந்தச் சுருக்கத்தின் உரையாடல்களில் பதிவு செய்யப்பட்ட பேச்சு.';
+
+  @override
+  String get recapScreenTimeTitle => 'திரை நேரம்';
+
+  @override
+  String get recapScreenTimeExplainer =>
+      'Mac-க்கான Omi இலிருந்து. 5 நிமிடத்திற்கு மேலான இடைவேளைகள் கணக்கில் எடுக்கப்படாது.';
+
+  @override
+  String get recapNoMemories => 'இந்தச் சுருக்கத்தில் புதிய நினைவுகள் இல்லை.';
+
+  @override
+  String get recapNoTasks => 'இந்தச் சுருக்கத்தில் புதிய பணிகள் இல்லை.';
 }

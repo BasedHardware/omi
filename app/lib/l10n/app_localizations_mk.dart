@@ -16702,4 +16702,22 @@ class AppLocalizationsMk extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Не е во близина ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Снимено';
+
+  @override
+  String get recapRecordedExplainer => 'Говор снимен во разговорите од овој преглед.';
+
+  @override
+  String get recapScreenTimeTitle => 'Време на екранот';
+
+  @override
+  String get recapScreenTimeExplainer => 'Од Omi за Mac. Паузите подолги од 5 минути не се бројат.';
+
+  @override
+  String get recapNoMemories => 'Нема нови спомени во овој преглед.';
+
+  @override
+  String get recapNoTasks => 'Нема нови задачи во овој преглед.';
 }

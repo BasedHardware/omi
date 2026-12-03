@@ -5033,5 +5033,11 @@
     "pairingDeviceStillConnecting": "Connexion en cours · gardez-le à côté de votre téléphone",
     "pairingDeviceTapToRetry": "Touchez pour réessayer",
     "pairingStopConnecting": "Arrêter la connexion",
-    "pairingNotNearbyCount": "Pas à proximité ({count})"
+    "pairingNotNearbyCount": "Pas à proximité ({count})",
+    "recapRecordedTitle": "Enregistré",
+    "recapRecordedExplainer": "Voix enregistrée dans les conversations de ce récapitulatif.",
+    "recapScreenTimeTitle": "Temps d'écran",
+    "recapScreenTimeExplainer": "D'Omi pour Mac. Les pauses de plus de 5 minutes ne sont pas comptées.",
+    "recapNoMemories": "Aucun nouveau souvenir dans ce récapitulatif.",
+    "recapNoTasks": "Aucune nouvelle tâche dans ce récapitulatif."
 }

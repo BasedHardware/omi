@@ -16686,4 +16686,22 @@ class AppLocalizationsRu extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Не поблизости ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Время записи';
+
+  @override
+  String get recapRecordedExplainer => 'Речь, записанная в разговорах этого дайджеста.';
+
+  @override
+  String get recapScreenTimeTitle => 'Экранное время';
+
+  @override
+  String get recapScreenTimeExplainer => 'Из Omi для Mac. Перерывы дольше 5 минут не учитываются.';
+
+  @override
+  String get recapNoMemories => 'В этом дайджесте нет новых воспоминаний.';
+
+  @override
+  String get recapNoTasks => 'В этом дайджесте нет новых задач.';
 }

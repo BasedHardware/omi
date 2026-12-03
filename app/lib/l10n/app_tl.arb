@@ -12504,5 +12504,11 @@
     "pairingDeviceStillConnecting": "Nagkokonekta pa rin · panatilihin itong malapit sa iyong telepono",
     "pairingDeviceTapToRetry": "I-tap para subukan ulit",
     "pairingStopConnecting": "Itigil ang pagkonekta",
-    "pairingNotNearbyCount": "Hindi malapit ({count})"
+    "pairingNotNearbyCount": "Hindi malapit ({count})",
+    "recapRecordedTitle": "Naitala",
+    "recapRecordedExplainer": "Pananalitang naitala sa mga pag-uusap ng buod na ito.",
+    "recapScreenTimeTitle": "Oras sa screen",
+    "recapScreenTimeExplainer": "Mula sa Omi para sa Mac. Hindi binibilang ang mga pahinga na higit 5 minuto.",
+    "recapNoMemories": "Walang bagong alaala sa buod na ito.",
+    "recapNoTasks": "Walang bagong gawain sa buod na ito."
 }
