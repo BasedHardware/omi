@@ -326,9 +326,9 @@ void main() {
       final capture = _FakeCapture()
         ..liveCaptureSource = 'phone'
         ..segments = [_segment()]
-        ..finishError = StateError('custody failed');
+        ..finishError = const MicrophoneCustodyUnconfirmed('failed to persist audio');
       final outcome = await finish(tester, capture);
-      expect(outcome, isA<FinishFailed>());
+      expect((outcome as FinishFailed).reason, FinishFailure.custodyUnconfirmed);
       expect(capture.finishes, 1);
       expect(capture.stops, 0);
       expect(capture.starts, 0);
@@ -358,8 +358,9 @@ void main() {
       expect(await finishPhoneCapture(saved, liveConversationId: 'live-1'), isA<FinishSavedForLater>());
       final failed = _FakeCapture()
         ..liveCaptureSource = 'phone'
-        ..finishError = StateError('custody failed');
-      expect(await finishPhoneCapture(failed, liveConversationId: 'live-1'), isA<FinishFailed>());
+        ..finishError = const MicrophoneCustodyUnconfirmed('failed to persist audio');
+      final outcome = await finishPhoneCapture(failed, liveConversationId: 'live-1');
+      expect((outcome as FinishFailed).reason, FinishFailure.custodyUnconfirmed);
       expect(failed.finishes, 1);
       expect(failed.starts, 0);
     });

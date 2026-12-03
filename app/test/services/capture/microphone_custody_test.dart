@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
@@ -180,7 +181,7 @@ void main() {
     await world.wal.syncs.phone.finishRecording(original, 'owner');
     diskFull = true;
     inputs.first.frame(160);
-    await expectLater(world.controller.stopPhoneMic(), throwsA(anything));
+    await expectLater(world.controller.stopPhoneMic(), throwsA(isA<MicrophoneCustodyUnconfirmed>()));
     expect(inputs.first.stopped, isTrue);
     expect(world.controller.liveCaptureSource, isNull);
     final prefix = await WalFileManager.loadIndexedWals();

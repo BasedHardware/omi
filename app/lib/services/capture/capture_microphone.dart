@@ -141,11 +141,11 @@ extension _MicrophoneCapture on CaptureController {
     try {
       _micStopReason = reason;
       await _sealMicrophoneInput();
-    } catch (_) {
+    } catch (error, stack) {
       _recordingTelemetry.captureGap(reason: 'final_audio_custody_unconfirmed', phase: 'stop');
       _recordingTelemetry.complete(reason: 'custody_unconfirmed');
       updateRecordingState(RecordingState.error);
-      rethrow;
+      Error.throwWithStackTrace(MicrophoneCustodyUnconfirmed(error), stack);
     }
   }
 

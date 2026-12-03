@@ -35,6 +35,13 @@
       "description": "A denied microphone says Allow the microphone to record, with Open Settings; Start stays",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-phone-mic-listening-finish.png",
+      "platform": "mobile-ios",
+      "description": "A phone recording's Listening page (Listening \u00b7 Phone) with Pause and Finish; Finish is the phone's one Stop, a single Finish request (speaker icons are asset images the test engine leaves as their circle background)",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

@@ -2,6 +2,15 @@ class MicrophonePermissionDenied implements Exception {
   const MicrophonePermissionDenied();
 }
 
+/// The input stopped, but its last accepted audio could not be verified on disk.
+class MicrophoneCustodyUnconfirmed implements Exception {
+  const MicrophoneCustodyUnconfirmed(this.cause);
+  final Object cause;
+
+  @override
+  String toString() => 'MicrophoneCustodyUnconfirmed: $cause';
+}
+
 /// Exclusive main-isolate admission before either Flutter recorder opens the
 /// platform microphone, including the proxy that starts dictation in another engine.
 class MicrophoneAccess {

@@ -14,6 +14,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/ui/ui.dart';
@@ -110,6 +111,8 @@ Future<FinishOutcome> finishLiveCapture(
         // A retry re-sends what the page held after a failed Finish.
         outcome = FinishOutcome.fromProcess(answer, heardSomething: hadContent || retry || owned || v3Feedback);
       }
+    } on MicrophoneCustodyUnconfirmed {
+      outcome = const FinishFailed(FinishFailure.custodyUnconfirmed);
     } on FinishMadeNoRequest {
       outcome = const FinishSavedForLater();
     } catch (_) {
@@ -133,6 +136,8 @@ Future<FinishOutcome> finishPhoneCapture(CaptureProvider provider, {required Str
   try {
     final answer = await provider.finishCaptureWithOutcome(liveConversationId: liveConversationId);
     return FinishOutcome.fromProcess(answer, heardSomething: true);
+  } on MicrophoneCustodyUnconfirmed {
+    return const FinishFailed(FinishFailure.custodyUnconfirmed);
   } on FinishMadeNoRequest {
     return const FinishSavedForLater();
   } catch (_) {
@@ -160,6 +165,7 @@ String? finishMessage(BuildContext context, FinishOutcome outcome) {
     FinishNothingNew() => l10n.finishNothingNew,
     FinishDiscarded() => l10n.discardedOnlyRecording,
     FinishNotReceived() => l10n.finishAudioNotReceived,
+    FinishFailed(reason: FinishFailure.custodyUnconfirmed) => l10n.homeRowCouldNotFinishUntitled,
     FinishFailed(reason: FinishFailure.noAnswer) => l10n.finishFailedOffline,
     FinishFailed() => l10n.finishFailed,
     _ => null,
@@ -190,7 +196,8 @@ bool presentFinishOutcome(
       context.read<ConversationProvider?>()?.showsPendingFinishOnHome == true;
   final page = homeShowsProcessing ? null : finishedPageFor(outcome);
   final message = finishMessage(context, outcome);
-  final stays = outcome is FinishFailed || outcome is FinishNotReceived;
+  final custodyUnconfirmed = outcome is FinishFailed && outcome.reason == FinishFailure.custodyUnconfirmed;
+  final stays = (outcome is FinishFailed && !custodyUnconfirmed) || outcome is FinishNotReceived;
   if (outcome is FinishAwaitingResult) {
     unawaited(context.read<ConversationProvider?>()?.resetToDefaultHome());
   }
@@ -203,7 +210,9 @@ bool presentFinishOutcome(
     context.read<HomeProvider?>()?.showNewestOnHome();
   }
   if (message != null) {
-    if (outcome is FinishFailed) {
+    if (custodyUnconfirmed) {
+      OmiFeedback.error(context, message);
+    } else if (outcome is FinishFailed) {
       OmiFeedback.error(context, message, actionLabel: context.l10n.tryAgain, onAction: onRetry);
     } else {
       OmiFeedback.info(context, message);
