@@ -324,9 +324,6 @@ overlay:
           category: rollout
     pusher:
       env:
-        # SCA-2304: preserve the rollback after the pusher latency breaches.
-        AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED: {value: 'false', category: ops_kill}
-        NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
           category: rollout
@@ -366,7 +363,7 @@ overlay:
         PUSHER_ABANDON_EVICTED_TOKENS: {value: 'on', category: ops_kill}
         PUSHER_MAX_ABANDON_RECORD_DRAINS: {value: '4', category: rollout}
         # Fold-back of break-glass kubectl edits on prod-omi-pusher (2026-12-03 receipt failure,
-        # run 47001650092). Pusher compression stays off until requalified
+        # run 47001650092). Pusher compression stays off until requalified (SCA-2304 rollback)
         # (listen_pusher_pipeline/changes/2026-11-15-pusher-codec-latency-budget.md).
         AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED: {value: 'false', category: ops_kill}
         NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
