@@ -37,6 +37,20 @@ pending_bytes = _SampleGauge('omi_record_wal_handoff_pending_bytes', 'Reserved W
 capacity_refusals = Counter(
     'omi_record_wal_handoff_capacity_refusals_total', 'WAL admission stopped by pending quota', ['scope']
 )
+settle_shadow = Counter(
+    'omi_record_wal_settle_shadow_total',
+    'Read-only settle-proof shadow on strict-path uploads: v1 (level) and v2 (level + shape) outcomes',
+    ['v1', 'v2'],
+)
+settle_shadow_skipped = Counter(
+    'omi_record_wal_settle_shadow_skipped_total', 'Settle-proof shadow skipped: another shadow was running'
+)
+settle_shadow_fetch_bytes = Counter(
+    'omi_record_wal_settle_shadow_fetch_bytes_total', 'Record-unit bytes fetched by the settle-proof shadow'
+)
+settle_shadow_seconds = Counter(
+    'omi_record_wal_settle_shadow_seconds_total', 'Wall seconds spent in the settle-proof shadow'
+)
 age = _SampleGauge('omi_record_wal_handoff_oldest_age_seconds', 'Age of oldest unsettled original')
 sampled_at = Gauge('omi_record_wal_handoff_sampled_at_seconds', 'Last successful durable backlog sample')
 sample_errors = Counter('omi_record_wal_handoff_sample_errors_total', 'Unavailable durable backlog samples')

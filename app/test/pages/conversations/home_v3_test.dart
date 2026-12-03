@@ -743,7 +743,7 @@ LocalRecording _saved(String id, DateTime at, int seconds, LocalRecordingState s
     );
 
 /// Every Home row kind and state at once (SCA-5226): the live row, saved recordings in each state,
-/// conversations transcribing, writing, past their deadline, failed and done, a day's locked
+/// conversations transcribing, writing, still transcribing 90 minutes after they ended, failed and done, a day's locked
 /// conversations as one row, and yesterday. The failed conversation and the waiting and failed
 /// recordings are Activity's; Home shows the rest.
 void _galleryRows(_Home home) {
@@ -766,7 +766,7 @@ void _galleryRows(_Home home) {
           length: const Duration(minutes: 35),
           status: ConversationStatus.processing,
           v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.writing)),
-      _conversation('g-overdue', DateTime(2026, 11, 16, 10, 40), 'Budget walkthrough',
+      _conversation('g-long-step', DateTime(2026, 11, 16, 10, 40), 'Budget walkthrough',
           length: const Duration(minutes: 20),
           status: ConversationStatus.processing,
           v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.transcribing)),
@@ -784,7 +784,7 @@ void _galleryRows(_Home home) {
 final _gallerySaved = [
   _saved('s-pending', DateTime(2026, 11, 16, 12, 5), 140, LocalRecordingState.pending),
   _saved('s-processing', DateTime(2026, 11, 16, 11, 30), 95, LocalRecordingState.processing,
-      uploadedAt: DateTime(2026, 11, 16, 12, 25)),
+      uploadedAt: DateTime(2026, 11, 16, 11, 45)),
   _saved('s-failed', DateTime(2026, 11, 16, 10, 20), 62, LocalRecordingState.failed),
 ];
 
@@ -3145,7 +3145,9 @@ void main() {
         await withClock(Clock.fixed(_now), () async {
           final home = await pumpGallery(tester, brightness);
           expect(_rowIds(tester).first, 'live-1', reason: 'the live row leads Today');
-          expect(find.text('Taking longer than usual'), findsOneWidget);
+          expect(find.text('Taking longer than usual'), findsNothing, reason: 'Home never warns about a running step');
+          // s-processing was uploaded 45 minutes before the clock: past the old 30-minute warning.
+          expect(find.text('Uploaded · processing on Omi'), findsOneWidget);
           expect(find.text('2 recordings waiting'), findsOneWidget);
           // Anything that needs the reader is in Activity (SCA-5226).
           expect(find.text('Vendor call'), findsNothing);

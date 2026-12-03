@@ -27930,7 +27930,7 @@ abstract class AppLocalizations {
   /// Button on the first-run notifications screen that opens the system permission prompt.
   ///
   /// In en, this message translates to:
-  /// **'Allow notifications'**
+  /// **'Allow Notifications'**
   String get permissionPrimingNotificationsCta;
 
   /// Example notification text shown in an illustration of a phone notification. Sam is a sample first name.
