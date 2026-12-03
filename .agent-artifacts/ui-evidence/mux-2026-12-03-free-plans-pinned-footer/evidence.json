@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-free-plans-footer-light.png",
+      "platform": "mobile-ios",
+      "description": "Free Plans & Billing sheet, light. Main first screen, branch first screen with the pinned price, Upgrade and Terms/Privacy, main scrolled to Upgrade, branch with Monthly selected.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-free-plans-footer-dark.png",
+      "platform": "mobile-ios",
+      "description": "Free Plans & Billing sheet, dark. Main first screen, branch first screen with the pinned footer.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-free-plans-footer-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "Largest accessibility text. Main scrolled, branch scrolled: the checkout block scrolls with the body, price, Upgrade and Terms in view.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
