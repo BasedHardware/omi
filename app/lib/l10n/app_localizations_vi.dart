@@ -16560,4 +16560,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Chuyển';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.';
 }

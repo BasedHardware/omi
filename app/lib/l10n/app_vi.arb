@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Điện thoại này có dưới 6 GB bộ nhớ nên dùng Whisper base thay cho các mô hình lớn hơn.",
     "onDeviceModelSwitchTitle": "Chuyển mô hình nhận dạng giọng nói?",
     "onDeviceModelSwitchMessage": "Mô hình hiện tại sẽ bị xóa khỏi điện thoại này và {model} ({size}) sẽ được tải xuống.",
-    "onDeviceModelSwitch": "Chuyển"
+    "onDeviceModelSwitch": "Chuyển",
+    "firmwareBatteryNeedsCharger": "Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ."
 }

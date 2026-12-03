@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Selles telefonis on vähem kui 6 GB mälu, seega kasutab see suuremate mudelite asemel Whisper base’i.",
     "onDeviceModelSwitchTitle": "Kas vahetada kõnemudelit?",
     "onDeviceModelSwitchMessage": "Praegune mudel kustutatakse sellest telefonist ja alla laaditakse {model} ({size}).",
-    "onDeviceModelSwitch": "Vaheta"
+    "onDeviceModelSwitch": "Vaheta",
+    "firmwareBatteryNeedsCharger": "Pane Omi uuendamiseks laadijale. Aku näit võib olla aegunud."
 }

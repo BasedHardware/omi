@@ -3,6 +3,7 @@
 from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
+    home_lists_short,
     transcript_size_cap_enabled,
     uncertain_background_min_words,
 )
@@ -822,6 +823,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         manual_end=manual_end or keeps_native_visibility,
         own_words=own_words,
         uncertain_background_min_words=uncertain_background_min_words(),
+        list_short=home_lists_short(),
     )
     row: dict[str, Any] = {
         **(existing or {}),

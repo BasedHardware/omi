@@ -16701,4 +16701,8 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Changer';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Placez Omi sur son chargeur pour le mettre à jour. Le niveau de batterie indiqué peut être obsolète.';
 }

@@ -155,6 +155,8 @@ def main() -> None:
             {
                 "snapshot_at": snapshot_at,
                 "cutoff": cutoff,
+                # The database these rows came from; a stale (default) read after cutover shows here (SCA-6184).
+                "firestore_database": fs.DATABASE,
                 "users": len(merged),
                 "note": "last_active_at_* are overwritten in place; this is a point-in-time snapshot.",
             },

@@ -5081,5 +5081,6 @@
     "onDeviceModelLowMemory": "Ezen a telefonon kevesebb mint 6 GB memória van, ezért a nagyobb modellek helyett a Whisper base modellt használja.",
     "onDeviceModelSwitchTitle": "Beszédmodell váltása?",
     "onDeviceModelSwitchMessage": "A jelenlegi modell törlődik erről a telefonról, és letöltődik a(z) {model} ({size}) modell.",
-    "onDeviceModelSwitch": "Váltás"
+    "onDeviceModelSwitch": "Váltás",
+    "firmwareBatteryNeedsCharger": "A frissítéshez helyezze az Omi eszközt a töltőjére. Az akkumulátor kijelzett értéke elavult lehet."
 }
