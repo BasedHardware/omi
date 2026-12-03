@@ -18,9 +18,10 @@ from omi_logging import configure_logging
 from utils import record_projection_rebuild as projection
 from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
 
+configure_logging('record-projection-rebuild', default_format='json')
+
 
 def main(mode):
-    configure_logging('record-projection-rebuild', default_format='json')
     logger = logging.getLogger('record-projection-rebuild')
     if not batch_pipeline_projection_rebuild.enabled():
         return

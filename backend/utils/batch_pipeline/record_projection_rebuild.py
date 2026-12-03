@@ -92,7 +92,7 @@ def has_retained_raw_conversation_objects(uid: str, conversation_id: str, *, tim
     if regional and regional != primary.name:
         buckets.append(primary.client.bucket(regional))
     for bucket in buckets:
-        for prefix in ('chunks', 'audio', 'raw-live'):
+        for prefix in ('chunks', 'audio', 'raw-live', 'merged', 'playback', 'audio-outbox'):
             blobs = bucket.list_blobs(
                 prefix=f'{prefix}/{uid}/{conversation_id}/',
                 versions=True,
