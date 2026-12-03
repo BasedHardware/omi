@@ -1194,6 +1194,8 @@ class ListenSessionRuntime:
         try:
             await self._run()
         finally:
+            # Also a session that ended before _teardown (prepare's 1013 refusal): the registry is process-wide.
+            unregister_listen_session(self)
             current_listen_policy.reset(policy_token)
             current_demand.reset(demand_token)
             current_routing_cohort.reset(cohort_token)
