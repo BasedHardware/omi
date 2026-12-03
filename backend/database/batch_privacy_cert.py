@@ -437,13 +437,6 @@ def enforce_commit(request, kwargs: dict) -> None:
     kwargs['retry'] = None
 
 
-def forget_transaction(transaction) -> None:
-    tid = transaction_id(transaction)
-    if tid is not None:
-        with _accepted_lock:
-            _accepted.pop(tid, None)
-
-
 # --- nontransactional pre-call checks ---------------------------------------------------------
 @dataclass(frozen=True)
 class Permit:
