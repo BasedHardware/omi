@@ -570,7 +570,7 @@ class WalFileManager {
           // The journal holds index rows too; clearing the index clears it.
           for (final name in [walIndexJournalPath(_walFile!.path), '${walIndexJournalPath(_walFile!.path)}.tmp']) {
             final journal = File(name);
-            if (journal.existsSync()) await journal.delete();
+            if (await journal.exists()) await journal.delete();
           }
         }
         Logger.debug('Cleared all WAL files');
