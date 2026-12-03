@@ -596,6 +596,39 @@ def test_canonical_purge_finish_rejects_stale_generation_and_memo_stays_blocked(
         assert check_generation_eight(w.client.transaction()) == 8
 
 
+@pytest.mark.parametrize('intervening_write', ['none', 'metadata', 'new_purge'])
+def test_purge_finish_uses_opening_revision_or_rechecks_generation(world, monkeypatch, intervening_write):
+    from google.cloud.firestore_v1.document import DocumentReference
+
+    w = world
+    generation, version = w.privacy.begin_privacy_purge(w.client, w.uid, blocked=True)
+    if intervening_write == 'metadata':
+        w.token.update({'memo_note': 'changed'})
+    elif intervening_write == 'new_purge':
+        assert w.privacy.advance_privacy_generation(w.client, w.uid, blocked=True) == generation + 1
+
+    reads = []
+    original_get = DocumentReference.get
+
+    def get(reference, *args, **kwargs):
+        if reference == w.token:
+            reads.append(kwargs.get('transaction'))
+        return original_get(reference, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DocumentReference, 'get', get)
+        w.privacy.finish_privacy_purge(w.client, w.uid, generation, opened_at_version=version)
+
+    if intervening_write == 'none':
+        assert reads == []
+    else:
+        assert len(reads) == 1 and reads[0] is not None
+    final = w.token.get().to_dict()
+    assert final['blocked'] is True
+    assert final['purging'] is (intervening_write == 'new_purge')
+    assert final['generation'] == generation + (intervening_write == 'new_purge')
+
+
 def test_standalone_platform_backfill_installs_fence_before_admin_client(world, monkeypatch):
     import sys
     from scripts import backfill_user_signup_platform as backfill

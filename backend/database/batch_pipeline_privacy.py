@@ -6,6 +6,7 @@ hashed generation survives recursive account wipes and contains no content.
 
 from collections import OrderedDict, deque
 from collections.abc import Iterable
+from datetime import datetime
 import hashlib
 import threading
 import time
@@ -13,6 +14,7 @@ from uuid import uuid4
 from enum import Enum
 from typing import Any
 
+from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud.firestore_v1.base_document import DocumentSnapshot
 
 from config.firestore_read_levers import lever_enabled, lever_percent
@@ -1065,6 +1067,12 @@ def privacy_purge_patch(previous: dict, *, blocked: bool) -> dict:
 
 def advance_privacy_generation(client: Any, uid: str, *, blocked: bool) -> int:
     """Invalidate in-flight references before account/protection cleanup."""
+    generation, _ = begin_privacy_purge(client, uid, blocked=blocked)
+    return generation
+
+
+def begin_privacy_purge(client: Any, uid: str, *, blocked: bool) -> tuple[int, datetime]:
+    """Return the new generation and the committed revision of its authority document."""
     from google.cloud import firestore
 
     reference = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
@@ -1076,14 +1084,25 @@ def advance_privacy_generation(client: Any, uid: str, *, blocked: bool) -> int:
         transaction.set(reference, patch, merge=True)
         return patch['generation']
 
-    return advance(client.transaction())
+    transaction = client.transaction()
+    generation = advance(transaction)
+    return generation, transaction.write_results[0].update_time
 
 
-def finish_privacy_purge(client: Any, uid: str, generation: int) -> None:
+def finish_privacy_purge(client: Any, uid: str, generation: int, *, opened_at_version: datetime | None = None) -> None:
     """Reopen admission only after this exact protection purge converges."""
     from google.cloud import firestore
 
     reference = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
+
+    if opened_at_version is not None:
+        # The write precondition certifies the exact authority that opened the
+        # purge. If any writer moved it, verify the generation transactionally.
+        try:
+            reference.update({'purging': False}, option=client.write_option(last_update_time=opened_at_version))
+            return
+        except (FailedPrecondition, NotFound):
+            pass
 
     @firestore.transactional
     def finish(transaction):
