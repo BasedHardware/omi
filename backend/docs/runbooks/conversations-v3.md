@@ -249,6 +249,12 @@ Finished background with uncertain recognition needs 150 words in the card itsel
 Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` (or `off`) on every service that runs the
 v3 reconcile (`backend` for on-open rebuilds, `backend-sync`, `backend-sync-backfill`) to disable
 the own-word floor. Validated manual finishes remain visible at every setting.
+`CONVERSATIONS_V3_HOME_LIST_SHORT` (default `off`; `on` in prod for `backend`, `backend-sync`,
+`backend-sync-backfill`, `backend-integration` and `backend-projection-pump`) keeps a finished automatic
+conversation under either word minimum listed on Home. The row keeps its reason (`below_word_minimum` or
+`uncertain_background_below_word_minimum`), gets the same notes as when it was hidden and owes no
+conversation-created delivery. Media and recognized background stay hidden. To roll back, set the five
+prod overlay entries to `off`; deleting them leaves the value on the service.
 A mobile capture is audio-only when the user finishes it: the transcript is produced by the
 batch pipeline afterwards. The finalization worker closes such a recording through
 `complete_server_batch_capture`, which stores `v3_manual_end_requested` for a `client_finalize` job.

@@ -3,6 +3,7 @@
 from google.cloud.firestore_v1 import FieldFilter
 from database._client import get_firestore_client
 from database import conversations
+from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 from utils.other.list_budget import budgeted_stream_list
 
 
@@ -26,6 +27,7 @@ def earlier_titles(uid, start, end, budget, *, firestore_client=None):
                 'discarded',
                 'recording',
                 'home_hidden',
+                'home_hidden_reason',
                 'is_locked',
                 'sync_merged_into',
             ]
@@ -37,6 +39,10 @@ def earlier_titles(uid, start, end, budget, *, firestore_client=None):
         if any(
             row.get(k) for k in ('deleted', 'discarded', 'recording', 'home_hidden', 'is_locked', 'sync_merged_into')
         ):
+            continue
+        if row.get('home_hidden_reason') in BELOW_MINIMUM_REASONS:
+            # Listed on Home or not (CONVERSATIONS_V3_HOME_LIST_SHORT), a conversation under the word minimum
+            # is not outline context: the prompt and its cache key stay what they were when it was hidden.
             continue
         if row.get('data_protection_level') == 'private':
             continue
