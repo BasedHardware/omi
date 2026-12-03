@@ -11483,7 +11483,7 @@
     "syncDetailsWaitingOnPhone": "Naghihintay sa phone na ito",
     "syncDetailsTranscribing": "Ginagawang transcript",
     "syncDetailsAudioFiles": "Mga audio file",
-    "syncDetailsServerJobs": "Mga server job (tapos / kabuuan)",
+    "syncDetailsUploadedFilesAwaitingResults": "Mga na-upload na file na naghihintay ng resulta",
     "syncDetailsCopy": "Kopyahin ang mga detalye para sa support",
     "chatAppsChannelPlanRequired": "Available sa Omi Pro",
     "chatAppsAtCapacity": "Puno na ang {app}",

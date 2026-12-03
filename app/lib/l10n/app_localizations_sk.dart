@@ -13378,7 +13378,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Zvukové súbory';
 
   @override
-  String get syncDetailsServerJobs => 'Úlohy servera (hotovo / spolu)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Nahrané súbory čakajúce na výsledky';
 
   @override
   String get syncDetailsCopy => 'Kopírovať podrobnosti pre podporu';

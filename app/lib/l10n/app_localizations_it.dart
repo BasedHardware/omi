@@ -13451,7 +13451,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get syncDetailsAudioFiles => 'File audio';
 
   @override
-  String get syncDetailsServerJobs => 'Job del server (completati / totale)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'File caricati in attesa dei risultati';
 
   @override
   String get syncDetailsCopy => 'Copia i dettagli per l\'assistenza';

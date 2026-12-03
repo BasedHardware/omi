@@ -11483,7 +11483,7 @@
     "syncDetailsWaitingOnPhone": "ממתין בטלפון זה",
     "syncDetailsTranscribing": "מתמלל",
     "syncDetailsAudioFiles": "קובצי אודיו",
-    "syncDetailsServerJobs": "משימות שרת (הושלמו / סך הכול)",
+    "syncDetailsUploadedFilesAwaitingResults": "קבצים שהועלו וממתינים לתוצאות",
     "syncDetailsCopy": "העתקת פרטים לתמיכה",
     "chatAppsChannelPlanRequired": "זמין ב-Omi Pro",
     "chatAppsAtCapacity": "{app} מלא כרגע",

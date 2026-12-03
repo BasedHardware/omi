@@ -13389,7 +13389,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудио датотеке';
 
   @override
-  String get syncDetailsServerJobs => 'Послови на серверу (готово / укупно)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Отпремљене датотеке које чекају резултате';
 
   @override
   String get syncDetailsCopy => 'Копирај детаље за подршку';

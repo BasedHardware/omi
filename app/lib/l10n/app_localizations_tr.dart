@@ -13394,7 +13394,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Ses dosyaları';
 
   @override
-  String get syncDetailsServerJobs => 'Sunucu işleri (biten / toplam)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Yüklenmiş ve sonuç bekleyen dosyalar';
 
   @override
   String get syncDetailsCopy => 'Destek için ayrıntıları kopyala';

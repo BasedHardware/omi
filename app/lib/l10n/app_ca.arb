@@ -4114,7 +4114,7 @@
     "syncDetailsWaitingOnPhone": "Esperant aquest mòbil",
     "syncDetailsTranscribing": "S'està transcrivint",
     "syncDetailsAudioFiles": "Fitxers d'àudio",
-    "syncDetailsServerJobs": "Tasques del servidor (fetes / total)",
+    "syncDetailsUploadedFilesAwaitingResults": "Fitxers pujats pendents de resultats",
     "syncDetailsCopy": "Copia els detalls per a assistència",
     "chatAppsChannelPlanRequired": "Disponible amb Omi Pro",
     "chatAppsAtCapacity": "{app} és ple",

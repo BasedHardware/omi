@@ -13374,7 +13374,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Helifailid';
 
   @override
-  String get syncDetailsServerJobs => 'Serveri tööd (valmis / kokku)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Üleslaaditud failid, mis ootavad tulemusi';
 
   @override
   String get syncDetailsCopy => 'Kopeeri üksikasjad klienditoele';

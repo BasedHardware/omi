@@ -13412,7 +13412,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Fail audio';
 
   @override
-  String get syncDetailsServerJobs => 'Tugas pelayan (selesai / jumlah)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Fail yang dimuat naik dan menunggu hasil';
 
   @override
   String get syncDetailsCopy => 'Salin butiran untuk sokongan';

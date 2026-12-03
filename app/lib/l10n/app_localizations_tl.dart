@@ -13488,7 +13488,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Mga audio file';
 
   @override
-  String get syncDetailsServerJobs => 'Mga server job (tapos / kabuuan)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Mga na-upload na file na naghihintay ng resulta';
 
   @override
   String get syncDetailsCopy => 'Kopyahin ang mga detalye para sa support';

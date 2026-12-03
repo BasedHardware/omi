@@ -4114,7 +4114,7 @@
     "syncDetailsWaitingOnPhone": "في انتظار هذا الهاتف",
     "syncDetailsTranscribing": "جارٍ تحويل الصوت إلى نص",
     "syncDetailsAudioFiles": "ملفات صوتية",
-    "syncDetailsServerJobs": "مهام الخادم (المكتملة / الإجمالي)",
+    "syncDetailsUploadedFilesAwaitingResults": "الملفات المرفوعة التي تنتظر النتائج",
     "syncDetailsCopy": "نسخ التفاصيل للدعم",
     "chatAppsChannelPlanRequired": "متاح في Omi Pro",
     "chatAppsAtCapacity": "{app} وصل إلى الحد الأقصى",

@@ -13366,7 +13366,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Lydfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobs (færdige / i alt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uploadede filer, der afventer resultater';
 
   @override
   String get syncDetailsCopy => 'Kopiér detaljer til support';

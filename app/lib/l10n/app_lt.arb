@@ -4114,7 +4114,7 @@
     "syncDetailsWaitingOnPhone": "Laukia šiame telefone",
     "syncDetailsTranscribing": "Transkribuojama",
     "syncDetailsAudioFiles": "Garso failai",
-    "syncDetailsServerJobs": "Serverio užduotys (atlikta / iš viso)",
+    "syncDetailsUploadedFilesAwaitingResults": "Įkelti failai, kurių rezultatų dar laukiama",
     "syncDetailsCopy": "Kopijuoti informaciją palaikymo komandai",
     "chatAppsChannelPlanRequired": "Prieinama su Omi Pro",
     "chatAppsAtCapacity": "{app} užpildytas",

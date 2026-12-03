@@ -11483,7 +11483,7 @@
     "syncDetailsWaitingOnPhone": "Чакае на гэтым тэлефоне",
     "syncDetailsTranscribing": "Пераўтварэнне ў тэкст",
     "syncDetailsAudioFiles": "Аўдыяфайлы",
-    "syncDetailsServerJobs": "Заданні сервера (гатова / усяго)",
+    "syncDetailsUploadedFilesAwaitingResults": "Адпраўленыя файлы ў чаканні вынікаў",
     "syncDetailsCopy": "Скапіяваць дэталі для падтрымкі",
     "chatAppsChannelPlanRequired": "Даступна ў Omi Pro",
     "chatAppsAtCapacity": "{app} цалкам запоўнены",

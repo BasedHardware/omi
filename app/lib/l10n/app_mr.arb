@@ -11483,7 +11483,7 @@
     "syncDetailsWaitingOnPhone": "या फोनवर प्रतीक्षेत",
     "syncDetailsTranscribing": "लिप्यंतरण करत आहे",
     "syncDetailsAudioFiles": "ऑडिओ फाइल्स",
-    "syncDetailsServerJobs": "सर्व्हर जॉब्स (पूर्ण / एकूण)",
+    "syncDetailsUploadedFilesAwaitingResults": "निकालांच्या प्रतीक्षेत असलेल्या अपलोड केलेल्या फायली",
     "syncDetailsCopy": "सपोर्टसाठी तपशील कॉपी करा",
     "chatAppsChannelPlanRequired": "Omi Pro वर उपलब्ध",
     "chatAppsAtCapacity": "{app} ची क्षमता पूर्ण झाली आहे",

@@ -16223,9 +16223,9 @@
     "@syncDetailsAudioFiles": {
         "description": "Sync details row label: number of raw audio files the app holds."
     },
-    "syncDetailsServerJobs": "Server jobs (done / total)",
-    "@syncDetailsServerJobs": {
-        "description": "Sync details row label: server processing jobs, shown as done / total."
+    "syncDetailsUploadedFilesAwaitingResults": "Uploaded files awaiting results",
+    "@syncDetailsUploadedFilesAwaitingResults": {
+        "description": "Copied Sync Details diagnostics label. Counts uploaded audio files in the current phone inventory that still await a server result. Multiple files can share one server job."
     },
     "syncDetailsCopy": "Copy details for support",
     "@syncDetailsCopy": {

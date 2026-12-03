@@ -4149,7 +4149,7 @@
     "syncDetailsWaitingOnPhone": "Menunggu ponsel ini",
     "syncDetailsTranscribing": "Sedang ditranskripsikan",
     "syncDetailsAudioFiles": "File audio",
-    "syncDetailsServerJobs": "Tugas server (selesai / total)",
+    "syncDetailsUploadedFilesAwaitingResults": "File yang diunggah dan menunggu hasil",
     "syncDetailsCopy": "Salin detail untuk dukungan",
     "chatAppsChannelPlanRequired": "Tersedia di Omi Pro",
     "chatAppsAtCapacity": "{app} sudah penuh",

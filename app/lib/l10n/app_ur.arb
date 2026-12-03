@@ -11483,7 +11483,7 @@
     "syncDetailsWaitingOnPhone": "اس فون پر منتظر",
     "syncDetailsTranscribing": "ٹرانسکرائب ہو رہا ہے",
     "syncDetailsAudioFiles": "آڈیو فائلیں",
-    "syncDetailsServerJobs": "سرور جابز (مکمل / کل)",
+    "syncDetailsUploadedFilesAwaitingResults": "نتائج کے منتظر اپ لوڈ شدہ فائلیں",
     "syncDetailsCopy": "سپورٹ کے لیے تفصیلات کاپی کریں",
     "chatAppsChannelPlanRequired": "Omi Pro پر دستیاب",
     "chatAppsAtCapacity": "{app} کی گنجائش پوری ہو گئی ہے",

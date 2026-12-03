@@ -13379,7 +13379,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncDetailsAudioFiles => 'فایل‌های صوتی';
 
   @override
-  String get syncDetailsServerJobs => 'کارهای سرور (انجام‌شده / کل)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'فایل‌های بارگذاری‌شده در انتظار نتیجه';
 
   @override
   String get syncDetailsCopy => 'کپی جزئیات برای پشتیبانی';

@@ -4149,7 +4149,7 @@
     "syncDetailsWaitingOnPhone": "Czeka na tym telefonie",
     "syncDetailsTranscribing": "Transkrypcja",
     "syncDetailsAudioFiles": "Pliki audio",
-    "syncDetailsServerJobs": "Zadania serwera (gotowe / razem)",
+    "syncDetailsUploadedFilesAwaitingResults": "Przesłane pliki oczekujące na wyniki",
     "syncDetailsCopy": "Skopiuj szczegóły dla pomocy technicznej",
     "chatAppsChannelPlanRequired": "Dostępne w planie Omi Pro",
     "chatAppsAtCapacity": "{app} jest pełny",

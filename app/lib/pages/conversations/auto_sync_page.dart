@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +11,7 @@ import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart' show walAttentionLabel;
 import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
+import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/widgets/device_download_meter.dart';
 import 'package:omi/pages/conversations/widgets/device_storage_card.dart';
 import 'package:omi/pages/conversations/widgets/offline_sync_storage_sheet.dart';
@@ -517,8 +519,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                 style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, fontWeight: FontWeight.w600),
               ),
             ),
-          _DayRow(:final block, :final isFirst, :final isLast) =>
-            _buildBlockListItem(syncProvider, block, i, isFirst: isFirst, isLast: isLast),
+          _DayRow(:final block, :final start, :final isFirst, :final isLast) =>
+            _buildBlockListItem(syncProvider, block, start, isFirst: isFirst, isLast: isLast),
         },
       ),
     );
@@ -527,21 +529,23 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   /// Flattens newest-first recordings into day labels and rows.
   List<_DayItem> _dayItems(List<RecordingBlock> blocks) {
     final dates = OmiDateFormat.of(context);
+    final nowSeconds = clock.now().millisecondsSinceEpoch ~/ 1000;
+    final days = <DateTime?, List<(RecordingBlock, DateTime?)>>{};
+    for (final block in blocks) {
+      final start = recordingDisplayDate(block.startSeconds, nowSeconds: nowSeconds);
+      final day = start == null ? null : DateTime(start.year, start.month, start.day);
+      days.putIfAbsent(day, () => []).add((block, start));
+    }
+    // Untrusted clocks sit together, after the recordings with known dates.
+    final undated = days.remove(null);
+    if (undated != null) days[null] = undated;
     final items = <_DayItem>[];
-    DateTime? currentDay;
-    for (var i = 0; i < blocks.length; i++) {
-      final start = DateTime.fromMillisecondsSinceEpoch(blocks[i].startSeconds * 1000).toLocal();
-      final day = DateTime(start.year, start.month, start.day);
-      final isFirst = day != currentDay;
-      if (isFirst) {
-        currentDay = day;
-        items.add(_DayLabel(dates.dayHeader(start)));
+    for (final MapEntry(key: day, value: rows) in days.entries) {
+      items.add(_DayLabel(day == null ? context.l10n.onTheWayNoDate : dates.dayHeader(day)));
+      for (var i = 0; i < rows.length; i++) {
+        final (block, start) = rows[i];
+        items.add(_DayRow(block, start, isFirst: i == 0, isLast: i == rows.length - 1));
       }
-      final next = i + 1 < blocks.length
-          ? DateTime.fromMillisecondsSinceEpoch(blocks[i + 1].startSeconds * 1000).toLocal()
-          : null;
-      final isLast = next == null || DateTime(next.year, next.month, next.day) != day;
-      items.add(_DayRow(blocks[i], isFirst: isFirst, isLast: isLast));
     }
     return items;
   }
@@ -551,7 +555,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   Widget _buildBlockListItem(
     SyncProvider syncProvider,
     RecordingBlock block,
-    int i, {
+    DateTime? start, {
     required bool isFirst,
     required bool isLast,
   }) {
@@ -596,7 +600,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               child: const Icon(Icons.delete, color: Colors.white),
             ),
             onDismissed: (direction) {},
-            child: block.wals.length > 1 ? _blockRow(block) : _walRow(wal, showDay: false),
+            child: block.wals.length > 1 ? _blockRow(block, start) : _walRow(wal, start, showDay: false),
           ),
           if (!isLast) _rowDivider,
         ],
@@ -604,12 +608,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     );
   }
 
-  Widget _blockRow(RecordingBlock block) {
+  Widget _blockRow(RecordingBlock block, DateTime? start) {
     final state = block.state;
     final (color, label) = _rowLabel(block.representative);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _showBlockFiles(block),
+      onTap: () => _showBlockFiles(block, start),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Column(
@@ -621,7 +625,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      _blockTitle(block, showDay: false),
+                      _recordingTitle(start, block.seconds, showDay: false),
                       style: _rowTitleStyle(synced: state == WalSyncDisplayState.synced),
                     ),
                     const SizedBox(height: 3),
@@ -688,22 +692,26 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   static TextStyle _rowSubtitleStyle(Color color) => TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w400);
 
   /// The list sits under day labels, so its rows drop the day; the files sheet keeps it.
-  String _blockTitle(RecordingBlock block, {bool showDay = true}) {
-    final date = DateTime.fromMillisecondsSinceEpoch(block.startSeconds * 1000).toLocal();
+  String _recordingTitle(DateTime? date, int? seconds, {required bool showDay}) {
     final dates = OmiDateFormat.of(context);
-    final duration = OmiDuration.compact(block.seconds, context.l10n);
-    return showDay
-        ? '${dates.dayHeader(date)} \u00b7 ${dates.time(date)} \u00b7 $duration'
-        : '${dates.time(date)} \u00b7 $duration';
+    return [
+      if (date != null) ...[
+        if (showDay) dates.dayHeader(date),
+        dates.time(date),
+      ] else if (showDay || seconds == null)
+        context.l10n.onTheWayNoDate,
+      if (seconds != null) OmiDuration.compact(seconds, context.l10n),
+    ].join(' · ');
   }
 
   /// The files behind one recording, each with its own row, detail page and actions.
-  void _showBlockFiles(RecordingBlock block) {
+  void _showBlockFiles(RecordingBlock block, DateTime? start) {
     final ids = block.wals.map((w) => '${w.id}#${w.storage.name}').toSet();
     final sync = context.read<SyncProvider>();
+    final nowSeconds = clock.now().millisecondsSinceEpoch ~/ 1000;
     showOmiSheet<void>(
       context: context,
-      title: _blockTitle(block),
+      title: _recordingTitle(start, block.seconds, showDay: true),
       // The page's provider, not a lookup from the sheet's own route.
       builder: (sheetContext) => ListenableBuilder(
         listenable: sync,
@@ -729,7 +737,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     shrinkWrap: true,
                     itemCount: wals.length,
                     separatorBuilder: (_, __) => _rowDivider,
-                    itemBuilder: (_, i) => _walRow(wals[i]),
+                    itemBuilder: (_, i) => _walRow(
+                      wals[i],
+                      recordingDisplayDate(wals[i].timerStart, nowSeconds: nowSeconds),
+                      showDay: true,
+                    ),
                   ),
                 ),
               ],
@@ -768,13 +780,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     return null;
   }
 
-  Widget _walRow(Wal wal, {bool showDay = true}) {
-    final date = DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toLocal();
-    final dates = OmiDateFormat.of(context);
-    final timeStr = dates.time(date);
-    final dateStr = dates.dayHeader(date);
-    final duration = wal.seconds > 0 ? OmiDuration.compact(wal.seconds, context.l10n) : null;
-
+  Widget _walRow(Wal wal, DateTime? start, {required bool showDay}) {
     final state = wal.syncDisplayState;
     final (color, label) = _rowLabel(wal);
     final isSynced = state == WalSyncDisplayState.synced;
@@ -800,7 +806,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${showDay ? '$dateStr \u00b7 ' : ''}$timeStr${duration != null ? ' \u00b7 $duration' : ''}',
+                      _recordingTitle(start, wal.seconds > 0 ? wal.seconds : null, showDay: showDay),
                       style: _rowTitleStyle(synced: isSynced),
                     ),
                     const SizedBox(height: 3),
@@ -1145,8 +1151,9 @@ class _DayLabel extends _DayItem {
 }
 
 class _DayRow extends _DayItem {
-  _DayRow(this.block, {required this.isFirst, required this.isLast});
+  _DayRow(this.block, this.start, {required this.isFirst, required this.isLast});
   final RecordingBlock block;
+  final DateTime? start;
   final bool isFirst;
   final bool isLast;
 }
