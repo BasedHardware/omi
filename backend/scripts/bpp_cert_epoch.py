@@ -8,9 +8,11 @@ certificate, so nothing creates it implicitly. Every write is a compare-and-set
 on the document's update time, so two operators can never both write a seq.
 
 Console edit (runbook: backend/docs/runbooks/bpp-cert-epoch.md):
-  freeze --apply     writes frozen=true at seq+1 with a new value, then waits for
-                     fleet convergence and the drain; it exits nonzero (and the
-                     freeze stays) when either cannot be verified.
+  freeze --apply     refuses while L1 (LIVE_PRIVACY_LEASE) is on anywhere; writes
+                     frozen=true at seq+1 with a new value, then waits for fleet
+                     convergence and the drain; it exits nonzero (and the freeze
+                     stays) when either cannot be verified or external work is
+                     still open at the cap.
   (edit)
   unfreeze --apply   writes frozen=false at seq+2 with a new value.
 
@@ -407,6 +409,31 @@ def verify_modes_off(fleet: Fleet) -> list[str]:
     return on
 
 
+# L1 (the live privacy lease, PR #27158) answers listen and pusher upload checks from
+# cached authority under the same epoch document. #27158 exports no series counting
+# the uploads admitted from its lease that are still running (its
+# privacy_global_epoch_reuse_allowed_until_seconds bounds acceptance, not in-flight
+# work), so this drain cannot cover them. Until it does, a console edit proceeds only
+# while LIVE_PRIVACY_LEASE is off or shadow (the live check decides) on every pod and
+# revision; on, or a value the spec cannot show, refuses. Missing telemetry never counts.
+LIVE_LEASE_SWITCH = 'LIVE_PRIVACY_LEASE'
+LIVE_LEASE_NOT_SERVING = frozenset({'', 'off', 'shadow'})
+
+
+def live_lease_may_serve(fleet: Fleet) -> list[str]:
+    """Processes where L1 may serve uploads from its lease (no in-flight series to drain them)."""
+    found = []
+    places = [(f'{r.service}/{r.revision}', r.env) for r in fleet.revisions()]
+    places += [(f'{p.workload}/{p.name}', p.env) for p in fleet.pods()]
+    for where, env in places:
+        if LIVE_LEASE_SWITCH not in env:
+            continue  # unset is off
+        raw = env[LIVE_LEASE_SWITCH]
+        if raw is None or raw.strip().lower() not in LIVE_LEASE_NOT_SERVING:
+            found.append(f'{where}: {LIVE_LEASE_SWITCH}={raw!r}')
+    return found
+
+
 # --- actions -----------------------------------------------------------------------------------
 ACTIONS = ('status', 'provision', 'freeze', 'unfreeze', 'restore-prepare', 'restore-finish')
 
@@ -461,6 +488,9 @@ def run(
     if action == 'freeze':
         if seq is None or frozen is not False:
             raise SystemExit('freeze needs a provisioned, unfrozen epoch with a seq')
+        lease = live_lease_may_serve(fleet)
+        if lease:
+            raise SystemExit(f'L1 may serve uploads this drain cannot count; set it off or shadow first: {lease}')
         freeze_seq = max(seq, receipts.max_seq()) + 1
         _write(client, snapshot, {'value': new_value(), 'seq': freeze_seq, 'frozen': True, 'reason': reason})
         written_at = clock.now()
@@ -468,6 +498,9 @@ def run(
         try:
             convergence = _wait_converged(fleet, clock, freeze_seq, written_at, options)
             drained = _drain(fleet, clock, convergence['converged_at'], freeze_seq, options)
+            lease = live_lease_may_serve(fleet)
+            if lease:
+                raise DrainBlocked('L1 was turned on during the drain', lease)
         except DrainBlocked as blocked:
             receipt(seq=freeze_seq, frozen=True, stage='blocked', blocked=str(blocked), details=blocked.details)
             raise SystemExit(f'FREEZE KEPT, DO NOT EDIT: {blocked}: {blocked.details}')

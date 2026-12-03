@@ -2404,6 +2404,8 @@ overlay:
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
+        # SCA-3508 (c'): the pump has no certificate site; the binding would only widen the epoch drain.
+        - BPP_CERT_MODE
         env:
           # Keep the pump's existing pins when Integration preserves its serving settings.
           BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}

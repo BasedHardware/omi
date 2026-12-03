@@ -176,6 +176,10 @@ def assert_batch_write_allowed(
                 cert_module.fallback(cert_site, 'redis_down')
             else:
                 cert = (cert_site, cert_mode)
+    elif cert_site is not None and cert_module.mode() != 'off':
+        # A listed site that exports rows or a version (projection_session with
+        # follow-up capture) never evaluates; count it so the readout shows it.
+        cert_module.fallback(cert_site, 'ineligible')
     # A generation-memo hit would hide the live lookups needed for shadow proof.
     negative_shadow = lever_enabled('privacy_negative_lookup_cache', uid) and lever_enabled(
         'privacy_checks_shadow', uid

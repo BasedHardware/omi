@@ -811,7 +811,7 @@ def test_shadow_and_live_permits_hold_nothing(w, monkeypatch):
     w.check()
     monkeypatch.setenv('BPP_CERT_MODE', 'shadow')
     with cert.authorize_precall(w.db, UID, ('source',), 'stt_precall') as permit:
-        assert permit.source == 'live' and cert.inflight('external') == 0
+        assert permit.source == 'shadow' and cert.inflight('external') == 0
 
 
 # --- one Redis behaviour: walk live, never raise ----------------------------------------------
@@ -924,14 +924,17 @@ def test_stale_permit_is_checked_again_and_a_revocation_refuses(w, monkeypatch):
     assert count(cert.FALLBACKS, 'stt_precall', 'precall_stale') == stale + 1
 
 
-def test_precall_shadow_lets_the_live_walk_decide(w, monkeypatch):
+def test_precall_shadow_compares_and_only_observes(w, monkeypatch):
+    """Shadow keeps provider behaviour: the refusal is recorded as would_deny, never raised."""
     w.check()
     w.db.rows[TOMBSTONE] = {}  # unfenced change: certificate still matches
     monkeypatch.setenv('BPP_CERT_MODE', 'shadow')
     unsafe = count(cert.DECISIONS, 'stt_precall', 'shadow', 'cert_allow_full_deny')
-    with pytest.raises(privacy.BatchPrivacyBlocked):
-        cert.authorize_precall(w.db, UID, ('source',), 'stt_precall')
+    would_deny = count(cert.PRECALL_OBSERVED, 'stt_precall', 'precall', 'would_deny')
+    permit = cert.authorize_precall(w.db, UID, ('source',), 'stt_precall')
+    assert permit.source == 'shadow' and not permit.enforce and permit.denied is None
     assert count(cert.DECISIONS, 'stt_precall', 'shadow', 'cert_allow_full_deny') == unsafe + 1
+    assert count(cert.PRECALL_OBSERVED, 'stt_precall', 'precall', 'would_deny') == would_deny + 1
 
 
 def test_transactional_site_is_not_a_precall_site(w):
@@ -960,6 +963,8 @@ def test_cloud_run_scrapes_keep_the_certificate_metrics(config):
         'bpp_cert_hit_total',
         'bpp_cert_mint_total',
         'bpp_cert_global_epoch_fetch_total',
+        'bpp_cert_precall_observed_total',
+        'bpp_cert_precall_dispatch_total',
         'bpp_cert_global_epoch_state',
         'bpp_cert_mode',
     ):

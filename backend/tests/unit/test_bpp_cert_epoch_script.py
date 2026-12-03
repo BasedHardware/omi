@@ -328,3 +328,36 @@ def test_converged_ignores_frozen_and_expired_processes():
     )
     assert len(ops.converged([sample('4', 'false', now + 1)], 5, now)) == 1
     assert 'unfrozen' in ops.converged([sample('6', 'false', now + 50)], 5, now)[0]
+
+
+# --- L1 (LIVE_PRIVACY_LEASE, #27158): no in-flight series, so L1 must not serve ----------------------
+@pytest.mark.parametrize('value', ['on', 'ON', None, 'serve'])
+def test_freeze_refuses_before_writing_while_l1_may_serve(world, value):
+    clock, store, fleet, receipts, run = world
+    fleet.pod_list = [ops.Pod('pusher', 'pusher-abc', {'LIVE_PRIVACY_LEASE': value}, 'sha256:new')]
+    with pytest.raises(SystemExit, match='L1 may serve uploads.*pusher/pusher-abc'):
+        run('freeze')
+    assert store.writes == [] and receipts.entries() == [], 'nothing written, nothing to undo'
+
+
+@pytest.mark.parametrize('value', ['off', 'shadow', ''])
+def test_freeze_proceeds_while_l1_is_off_or_shadow(world, value):
+    clock, store, fleet, receipts, run = world
+    fleet.pod_list = [ops.Pod('backend-listen', 'i0', {'LIVE_PRIVACY_LEASE': value}, 'sha256:new')]  # reports as i0
+    clock.on_sleep.append(lambda _now: fleet.install(5, 'true'))
+    assert run('freeze')['seq'] == 5
+
+
+def test_l1_turned_on_during_the_drain_keeps_the_freeze(world):
+    clock, store, fleet, receipts, run = world
+    fleet.pod_list = [ops.Pod('pusher', 'i0', {'LIVE_PRIVACY_LEASE': 'shadow'}, 'sha256:new')]
+
+    def converge_then_l1_on(now):
+        fleet.install(5, 'true')
+        if now >= T0 + 200:
+            fleet.pod_list = [ops.Pod('pusher', 'i1', {'LIVE_PRIVACY_LEASE': 'on'}, 'sha256:new')]
+
+    clock.on_sleep.append(converge_then_l1_on)
+    with pytest.raises(SystemExit, match='FREEZE KEPT.*L1 was turned on'):
+        run('freeze')
+    assert store.data['frozen'] is True and receipts.entries()[-1]['stage'] == 'blocked'

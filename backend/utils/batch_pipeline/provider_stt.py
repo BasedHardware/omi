@@ -990,8 +990,8 @@ class ProviderSttStage:
             return RecoveryFailure(failure['stage'], failure['reason'])
         if plan.skip_vendor or not plan.inspected[2]:
             return silence_payload(plan.inspected[1])
-        # SCA-3508 (c'): privacy check right before the vendor request; a refusal raises BatchPrivacyBlocked.
-        # The permit stays open (drain count) until the vendor call has returned or failed.
+        # SCA-3508 (c'): privacy check before the vendor call; a refusal raises BatchPrivacyBlocked. Inside the
+        # scope each vendor request rechecks once the permit is 5 s old; the drain count holds until it ends.
         permit = batch_privacy_cert.precall_for_item(self.protocol.store, plan.item)
         from utils.stt.allowance_session import Operation, current
 
@@ -1010,7 +1010,9 @@ class ProviderSttStage:
             raise
         except RecoveryFailure as error:
             return error
-        except Exception:
+        except Exception as error:
+            if error is permit.denied:
+                raise  # authority could not be verified at dispatch: as at the pre-call
             return RecoveryFailure('provider', 'operation_failed')
         finally:
             scope.closed = True
@@ -1027,12 +1029,8 @@ class ProviderSttStage:
             return self._call_sync(plan)
         from utils.executors import db_executor, run_blocking
 
-        # Off the event loop; the vendor request must start within 5 s of the token read.
+        # Off the event loop; each vendor request rechecks once the permit is 5 s old.
         permit = await run_blocking(db_executor, batch_privacy_cert.precall_for_item, self.protocol.store, plan.item)
-        if not permit.fresh():
-            permit = await run_blocking(
-                db_executor, batch_privacy_cert.precall_for_item, self.protocol.store, plan.item, permit
-            )
         from utils.stt.allowance_session import Operation, current
 
         scope = Operation(
@@ -1052,7 +1050,9 @@ class ProviderSttStage:
             raise
         except RecoveryFailure as error:
             return error
-        except Exception:
+        except Exception as error:
+            if error is permit.denied:
+                raise  # authority could not be verified at dispatch: as at the pre-call
             return RecoveryFailure('provider', 'operation_failed')
         finally:
             scope.closed = True

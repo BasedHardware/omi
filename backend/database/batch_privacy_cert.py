@@ -44,7 +44,7 @@ unknown outcome stays counted until its server deadline. Every process exports
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import logging
@@ -779,48 +779,273 @@ def enforce_commit(request, kwargs: dict) -> bytes | None:
 
 
 # --- nontransactional pre-call checks ---------------------------------------------------------
-@dataclass(frozen=True)
-class Permit:
-    """A pre-call authorization. The guarded call must start before ``deadline`` (monotonic).
+# Owners whose pre-call and dispatch checks only observe: env `shadow`, and owners
+# outside the serving uid cohort while `on`. They record what enforcement would
+# have done and never block or change a provider call. Enforcement of these new
+# checks is part of `on` and ramps with the `bpp_shared_owner_cache` cohort.
+ENFORCING_OWNER_MODES = ('on', 'sample')
+OBSERVED_POINTS = ('precall', 'dispatch')
+OBSERVED_OUTCOMES = ('allow', 'would_deny', 'unavailable')
+PRECALL_OBSERVED = Counter(
+    'bpp_cert_precall_observed_total',
+    'Observe-only pre-call and dispatch checks: what enforcement would have done',
+    ['site', 'point', 'outcome'],
+)
+PRECALL_DISPATCH = Counter(
+    'bpp_cert_precall_dispatch_total',
+    'Outbound requests inside a pre-call scope, by whether the permit was fresh or checked again',
+    ['site', 'result'],
+)
+for _site, (_lifetime, _transactional) in SITES.items():
+    if not _transactional:
+        for _point in OBSERVED_POINTS:
+            for _outcome in OBSERVED_OUTCOMES:
+                PRECALL_OBSERVED.labels(_site, _point, _outcome)
+        for _result in ('fresh', 'rechecked', 'refused'):
+            PRECALL_DISPATCH.labels(_site, _result)
 
-    Use it as a context manager around the guarded call and its result handling:
-    a certificate permit holds ``bpp_cert_inflight{kind="external"}`` until then.
+# The permit whose scope is running. Every outbound httpx request (each attempt,
+# library-internal retries included) checks it right before it is sent.
+_DISPATCH: ContextVar['Permit | None'] = ContextVar('bpp_cert_dispatch_permit', default=None)
+_IN_RECHECK: ContextVar[bool] = ContextVar('bpp_cert_in_recheck', default=False)
+# Cleanup that removes vendor copies is never held back by a privacy check.
+DISPATCH_EXEMPT_METHODS = frozenset({'DELETE'})
+
+
+def _dispatched(site: str | None, result: str) -> None:
+    try:
+        PRECALL_DISPATCH.labels(site or 'other', result).inc()
+    except Exception:
+        pass
+
+
+def _observed(site: str, point: str, outcome: str) -> None:
+    try:
+        PRECALL_OBSERVED.labels(site, point, outcome).inc()
+    except Exception:
+        pass
+
+
+class Permit:
+    """A pre-call authorization. A request may be sent only while ``fresh()`` (monotonic).
+
+    Use it as a context manager around the guarded work. Inside the scope every
+    outbound httpx request (each vendor or model attempt, including the client
+    library's own retries) calls ``at_dispatch`` right before it is sent: a
+    permit past its 5 s window checks again first (one token read on a
+    certificate hit). An enforcing permit that is refused never sends, latches
+    the refusal, and raises it when the scope ends, even if a library wrapped or
+    swallowed it. An observing permit (shadow) only records ``would_deny``.
+
+    A certificate permit holds ``bpp_cert_inflight{kind="external"}`` until the
+    scope ends and every tracked worker finished.
     """
 
-    deadline: float
-    source: str  # 'certificate', 'live' or 'off'
-    hold: ExternalHold | None = field(default=None, compare=False, repr=False)
+    def __init__(
+        self,
+        deadline: float,
+        source: str,  # 'certificate', 'live', 'shadow' or 'off'
+        hold: ExternalHold | None = None,
+        *,
+        site: str | None = None,
+        check=None,
+        enforce: bool = True,
+    ):
+        self.deadline = deadline
+        self.source = source
+        self.hold = hold
+        self.site = site
+        self.enforce = enforce
+        self.denied: BaseException | None = None
+        self.rechecks = 0
+        self._check = check  # re-authorizes; None when there is nothing to check (off)
+        self._holds: list[ExternalHold] = [hold] if hold is not None else []
+        self._futures: list = []
+        self._lock = threading.RLock()
+        self._tokens: list = []
+        self._closed = False
 
     def fresh(self) -> bool:
         return time.monotonic() <= self.deadline
 
     def track(self, future) -> None:
-        """Keep the hold until ``future`` (worker running the call) finishes, even past a caller timeout."""
-        if self.hold is not None:
-            self.hold.track(future)
+        """Keep the holds until ``future`` (worker running the call) finishes, even past a caller timeout."""
+        with self._lock:
+            self._futures.append(future)
+            holds = list(self._holds)
+        for hold in holds:
+            hold.track(future)
 
     def close(self) -> None:
-        if self.hold is not None:
-            self.hold.close()
+        with self._lock:
+            self._closed = True
+            holds = list(self._holds)
+        for hold in holds:
+            hold.close()
+
+    def at_dispatch(self) -> None:
+        """Right before one outbound request. Raises (enforcing) when it must not be sent."""
+        if self._check is None or _IN_RECHECK.get():
+            return
+        with self._lock:
+            if self._closed:
+                return
+            if self.denied is not None:
+                _dispatched(self.site, 'refused')
+                raise self.denied
+            if self.fresh():
+                _dispatched(self.site, 'fresh')
+                return
+            fallback(self.site or 'other', 'precall_stale')
+            token = _IN_RECHECK.set(True)
+            try:
+                renewed = self._check()
+            except Exception as error:
+                # Only an enforcing check raises: refused or unverifiable authority sends nothing.
+                self.denied = error
+                _dispatched(self.site, 'refused')
+                raise
+            finally:
+                _IN_RECHECK.reset(token)
+            self.rechecks += 1
+            _dispatched(self.site, 'rechecked')
+            self.deadline, self.source, self.enforce = renewed.deadline, renewed.source, renewed.enforce
+            if renewed.hold is not None:
+                self._holds.append(renewed.hold)
+                for future in self._futures:
+                    if not future.done():
+                        renewed.hold.track(future)
+
+    async def at_dispatch_async(self) -> None:
+        if self._check is None or _IN_RECHECK.get() or self._closed:
+            return
+        if self.denied is None and self.fresh():
+            _dispatched(self.site, 'fresh')
+            return
+        if self.denied is not None:
+            self.at_dispatch()  # raises the latched refusal
+            return
+        from utils.executors import db_executor, run_blocking
+
+        await run_blocking(db_executor, self.at_dispatch)
 
     def __enter__(self) -> 'Permit':
+        if self._check is not None:
+            _install_dispatch_hook()
+            self._tokens.append(_DISPATCH.set(self))
         return self
 
-    def __exit__(self, *_exc) -> None:
+    def __exit__(self, _type, exc, _tb) -> None:
+        if self._tokens:
+            _DISPATCH.reset(self._tokens.pop())
         self.close()
+        denied = self.denied
+        if denied is not None and exc is not denied:
+            # The library wrapped, retried around or swallowed the refusal: surface it.
+            raise denied from exc
 
 
-def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, expected_generation=None) -> Permit:
+def _dispatch_permit(request) -> 'Permit | None':
+    permit = _DISPATCH.get()
+    if permit is None or getattr(request, 'method', '').upper() in DISPATCH_EXEMPT_METHODS:
+        return None
+    return permit
+
+
+_hook_lock = threading.Lock()
+
+
+def _install_dispatch_hook() -> None:
+    """Route every httpx send through the scope's permit. Installed on first use (never in off)."""
+    import httpx
+
+    if getattr(httpx.Client.send, '_omi_bpp_dispatch', False):
+        return
+    with _hook_lock:
+        if getattr(httpx.Client.send, '_omi_bpp_dispatch', False):
+            return
+        sync_send, async_send = httpx.Client.send, httpx.AsyncClient.send
+
+        def send(self, request, *args, **kwargs):
+            permit = _dispatch_permit(request)
+            if permit is not None:
+                permit.at_dispatch()
+            return sync_send(self, request, *args, **kwargs)
+
+        async def asend(self, request, *args, **kwargs):
+            permit = _dispatch_permit(request)
+            if permit is not None:
+                await permit.at_dispatch_async()
+            return await async_send(self, request, *args, **kwargs)
+
+        for wrapper, original in ((send, sync_send), (asend, async_send)):
+            wrapper.__wrapped__ = original  # type: ignore[attr-defined]
+            wrapper._omi_bpp_dispatch = True  # type: ignore[attr-defined]
+        httpx.AsyncClient.send = asend  # type: ignore[method-assign]
+        httpx.Client.send = send  # type: ignore[method-assign]
+
+
+def authorize_precall(
+    client: Any, uid: str, conversation_ids, site: str, *, expected_generation=None, point: str = 'precall'
+) -> Permit:
     """Check privacy right before a provider call (STT vendor request, summary LLM).
 
     ``client`` is a Firestore client or a zero-argument factory for one.
 
     Off: unchanged behaviour (callers keep their existing checks; this returns
-    without reading). Shadow: the live walk decides and the certificate is
-    compared. On: a certificate hit costs one token read; any fallback walks
-    live (nontransactional walks never mint). Raises ``BatchPrivacyBlocked``
-    when the authority refuses. Retries must call this again.
+    without reading). Observing owners (env shadow, or outside the serving
+    cohort while on): the live walk and the certificate are compared, the
+    result is recorded, and nothing raises or changes. Enforcing owners (the
+    serving cohort and its sample while on): a certificate hit costs one token
+    read; any fallback walks live (nontransactional walks never mint); raises
+    ``BatchPrivacyBlocked`` when the authority refuses. The returned permit
+    checks again at every outbound request once it is older than 5 s.
     """
+    current = owner_mode(uid)
+    if current == 'off' or site not in SITES or SITES[site][1]:
+        return Permit(float('inf'), 'off', site=site)
+    ids = tuple(value for value in conversation_ids if value)
+    enforce = current in ENFORCING_OWNER_MODES
+    if not enforce:
+        try:
+            resolved = client() if callable(client) else client
+            permit = _authorize(resolved, uid, ids, site, current, expected_generation)
+        except Exception as error:
+            from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+            _observed(site, point, 'would_deny' if isinstance(error, BatchPrivacyBlocked) else 'unavailable')
+            deadline = time.monotonic() + PRECALL_MARGIN_SECONDS
+        else:
+            _observed(site, point, 'allow')
+            deadline = permit.deadline
+            client = resolved
+        return Permit(
+            deadline,
+            'shadow',
+            site=site,
+            enforce=False,
+            check=lambda: authorize_precall(
+                client, uid, ids, site, expected_generation=expected_generation, point='dispatch'
+            ),
+        )
+    if callable(client):
+        client = client()  # a client factory: built only when the check reads
+    return _authorize(
+        client,
+        uid,
+        ids,
+        site,
+        current,
+        expected_generation,
+        check=lambda: authorize_precall(
+            client, uid, ids, site, expected_generation=expected_generation, point='dispatch'
+        ),
+    )
+
+
+def _authorize(
+    client: Any, uid: str, ids: tuple[str, ...], site: str, current: str, expected_generation, *, check=None
+) -> Permit:
     from database.batch_pipeline_privacy import (
         BatchPrivacyBlocked,
         PRIVACY_COLLECTION,
@@ -829,12 +1054,6 @@ def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, exp
     )
     from database import privacy_check_metrics as metrics
 
-    current = owner_mode(uid)
-    if current == 'off' or site not in SITES or SITES[site][1]:
-        return Permit(float('inf'), 'off')
-    if callable(client):
-        client = client()  # a client factory: built only when the check reads
-    ids = tuple(value for value in conversation_ids if value)
     owner = privacy_owner_key(uid)
     evaluation = Evaluation(site, False, 'redis_down')
     epoch = None
@@ -852,7 +1071,7 @@ def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, exp
         if hold is not None:
             HITS.labels(site, 'on').inc()
             metrics.decision('batch')
-            return Permit(sent + PRECALL_MARGIN_SECONDS, 'certificate', hold)
+            return Permit(sent + PRECALL_MARGIN_SECONDS, 'certificate', hold, site=site, check=check)
         # The epoch changed between the evaluation and the acceptance: walk live.
         evaluation = Evaluation(site, False, 'epoch')
     if not evaluation.accepted:
@@ -877,7 +1096,7 @@ def authorize_precall(client: Any, uid: str, conversation_ids, site: str, *, exp
         raise
     if current in COHORTS:
         decision(site, 'agree', current)
-    return Permit(live_sent + PRECALL_MARGIN_SECONDS, 'live')
+    return Permit(live_sent + PRECALL_MARGIN_SECONDS, 'live', site=site, check=check)
 
 
 def ensure_precall(client: Any, uid: str, conversation_ids, site: str, permit: Permit | None, **kwargs) -> Permit:

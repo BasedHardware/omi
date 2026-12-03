@@ -254,7 +254,7 @@ def enrich_conversation(
         return sync_result('deferred')
     started = time.monotonic()
     try:
-        # The permit's drain count covers the model calls and their content writes.
+        # Each model request rechecks once the permit is 5 s old; the drain count covers the calls and writes.
         with permit:
             processed_conversation = process_conversation(
                 uid=uid,
@@ -269,6 +269,12 @@ def enrich_conversation(
                 # sync_update means a previous enrichment, sync_intake or absence does not.
                 prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
             )
+    except BatchPrivacyBlocked as error:
+        if error is not permit.denied:
+            raise
+        if context is not None:  # refused at a model request: that request was never sent
+            context['defer_reason'] = 'privacy_blocked'
+        return sync_result('deferred')
     except FinalizationOwnedElsewhere as error:
         raise processing_hold.finalization_owner_deferral() from error
     except ConversationAbsorbed as absorbed:
