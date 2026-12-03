@@ -1,8 +1,8 @@
 """Bounded, read-only provider eligibility-to-start sample; emits aggregates only.
 
 Run from ``backend`` with an explicitly selected Firestore project and stage.
-The scan is capped by ``--page-size`` and ``--max-pages``; a final one-row
-lookahead reports whether the cap truncated the pass without printing IDs.
+The start-time query is capped by ``--page-size`` and ``--max-pages``; a final
+one-row lookahead reports truncation without printing document IDs or tokens.
 """
 
 import argparse
@@ -20,8 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database.operator_firestore import operator_firestore_database
 
-DEFAULT_PAGE_SIZE = 100
-DEFAULT_MAX_PAGES = 20
+DEFAULT_PAGE_SIZE = 500
+DEFAULT_MAX_PAGES = 100
 
 
 def _utc_epoch(value: str) -> float:
@@ -43,21 +43,6 @@ def _epoch(value: Any) -> float | None:
     return float(value)
 
 
-def _attempts(data: dict) -> list[dict]:
-    attempts = data.get('provider_attempts')
-    if isinstance(attempts, list):
-        result = [attempt for attempt in attempts if isinstance(attempt, dict)]
-    else:
-        result = []
-    # A legacy or partially migrated row may only have its current intent. Tokens are used
-    # privately for deduplication; neither tokens nor document IDs leave this process.
-    intent = data.get('provider_intent')
-    if isinstance(intent, dict) and intent.get('token'):
-        if all(attempt.get('token') != intent.get('token') for attempt in result):
-            result.append(intent)
-    return result
-
-
 def _fmt_utc(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
 
@@ -71,16 +56,18 @@ def sample(
     page_size: int = DEFAULT_PAGE_SIZE,
     max_pages: int = DEFAULT_MAX_PAGES,
 ) -> dict:
-    collection = client.collection(f'batch_pipeline_{stage}_jobs')
+    collection = client.collection(f'batch_pipeline_{stage}_provider_attempt_evidence')
     query = (
-        collection.where(filter=FieldFilter('stt_route.stt_route', '==', 'provider'))
-        .select(['provider_attempts', 'provider_intent', 'stt_route'])
-        .order_by('__name__')
+        collection.where(filter=FieldFilter('stage', '==', stage))
+        .where(filter=FieldFilter('started_at', '>=', since))
+        .where(filter=FieldFilter('started_at', '<', until))
+        .select(['started_at', 'eligible_at', 'eligibility_source'])
+        .order_by('started_at')
         .limit(page_size)
     )
     cursor = None
     scanned = 0
-    attempts_by_key: dict[tuple[str, str], dict] = {}
+    attempts_by_key: dict[str, dict] = {}
     for _ in range(max_pages):
         page_query = query.start_after(cursor) if cursor is not None else query
         page = list(page_query.stream())
@@ -89,23 +76,22 @@ def sample(
         scanned += len(page)
         for snapshot in page:
             data = snapshot.to_dict() or {}
-            for index, attempt in enumerate(_attempts(data)):
-                started_at = _epoch(attempt.get('started_at'))
-                if started_at is None or not since <= started_at < until:
-                    continue
-                token = attempt.get('token')
-                attempt_key = token if isinstance(token, str) and token else f'index:{index}'
-                attempts_by_key.setdefault((snapshot.id, attempt_key), attempt)
+            started_at = _epoch(data.get('started_at'))
+            if started_at is not None and since <= started_at < until:
+                # The document key is a stable private hash of job+attempt; use it only for dedupe.
+                attempts_by_key.setdefault(snapshot.id, data)
         cursor = page[-1]
         if len(page) < page_size:
             break
 
     truncated = False
+    lookahead_rows = 0
     # If the final allowed page was full, one bounded lookahead distinguishes a complete
     # pass from a truncated one. It reads no document body and emits no identifier.
     if scanned and scanned == page_size * max_pages:
         lookahead = query.start_after(cursor).limit(1).get()
-        truncated = bool(lookahead)
+        lookahead_rows = int(bool(lookahead))
+        truncated = lookahead_rows == 1
 
     waits: list[float] = []
     missing = 0
@@ -133,10 +119,14 @@ def sample(
     return {
         'window_utc': {'since': _fmt_utc(since), 'until': _fmt_utc(until)},
         'stage': stage,
-        'provider_rows_scanned': scanned,
+        'attempt_evidence_rows_scanned': scanned,
+        'result_cap_documents': page_size * max_pages,
+        'document_read_cap_including_lookahead': page_size * max_pages + 1,
+        'lookahead_rows_returned': lookahead_rows,
         'deduplicated_attempt_count': len(attempts_by_key),
         'paired_count': len(waits),
         'missing_count': missing,
+        'coverage': round(len(waits) / len(attempts_by_key), 6) if attempts_by_key else None,
         'p95_wait_seconds': round(p95, 3) if p95 is not None else None,
         'oldest_wait_seconds': round(max(waits), 3) if waits else None,
         'truncated_passes': int(truncated),

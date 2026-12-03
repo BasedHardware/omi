@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "field": "expires_at",
+  "collection_groups": [
+    "batch_pipeline_prod_provider_attempt_evidence",
+    "batch_pipeline_dev_provider_attempt_evidence"
+  ],
+  "attempt_evidence_retention_days": 30
+}
