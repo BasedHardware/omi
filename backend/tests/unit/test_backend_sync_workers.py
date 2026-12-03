@@ -13,7 +13,7 @@ from urllib.request import urlopen
 
 import pytest
 
-from config.backend_sync_workers import opted_in, worker_budget
+from config.backend_sync_workers import opted_in, staging_telemetry_enabled, worker_budget
 from utils.executors import MonitoredThreadPoolExecutor
 
 
@@ -43,6 +43,29 @@ def test_worker_option_requires_service_and_supervisor(monkeypatch):
     for invalid in (0, -1):
         with pytest.raises(ValueError, match='max_workers'):
             MonitoredThreadPoolExecutor('invalid', max_workers=invalid)
+
+
+@pytest.mark.parametrize(
+    ('service', 'deployment', 'workers', 'supervised', 'telemetry'),
+    [
+        ('backend-sync-staging', 'staging', None, False, True),
+        ('backend-sync-staging', 'staging', '2', True, True),
+        ('backend-sync-staging', 'prod', '2', False, False),
+        ('backend-sync-staging', '', '2', False, False),
+        ('backend-sync-backfill-staging', 'staging', '2', False, False),
+        ('backend-sync', 'prod', None, False, True),
+        ('backend-sync', 'prod', '2', True, True),
+    ],
+)
+def test_sync_worker_and_telemetry_service_gate(monkeypatch, service, deployment, workers, supervised, telemetry):
+    monkeypatch.setenv('K_SERVICE', service)
+    monkeypatch.setenv('OMI_DEPLOYMENT', deployment)
+    if workers is None:
+        monkeypatch.delenv('OMI_BACKEND_SYNC_WORKERS', raising=False)
+    else:
+        monkeypatch.setenv('OMI_BACKEND_SYNC_WORKERS', workers)
+    assert opted_in() is supervised
+    assert staging_telemetry_enabled() is telemetry
 
 
 _APP = '''
