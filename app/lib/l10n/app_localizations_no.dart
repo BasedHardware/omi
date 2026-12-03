@@ -16564,4 +16564,42 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Legg Omi på laderen for å oppdatere. Batteriavlesningen kan være utdatert.';
+
+  @override
+  String get omiPairingResetMessage =>
+      'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.';
+
+  @override
+  String get omiPairingStaleMessage => 'Omi was reset and needs to pair with this phone again.';
+
+  @override
+  String get omiPairingCancelledMessage => 'Pairing didn’t finish. Try again and tap Pair when your phone asks.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Omi restarted after the update and needs to pair again. Tap Reconnect, then Pair.';
+
+  @override
+  String get forgetPendantIos =>
+      'Open Settings → Bluetooth, tap Omi, then Forget This Device. Then come back and connect.';
+
+  @override
+  String get forgetPendantAndroid => 'Open Bluetooth settings, forget Omi, then come back and connect.';
+
+  @override
+  String get firmwareReconnectTitle => 'Reconnect Omi';
+
+  @override
+  String get unpairOmiConfirmMessage =>
+      'Omi will forget this phone so another phone can connect. Recordings on Omi are kept.';
+
+  @override
+  String get omiUnpairedMessage => 'Omi is unpaired and ready for another phone.';
+
+  @override
+  String get omiUnpairFailedMessage => 'Couldn’t unpair Omi. Make sure it’s connected, then try again.';
+
+  @override
+  String get forgetOmiOfflineMessage =>
+      'Omi isn’t connected, so it stays paired with this phone. To use it with another phone, reset Omi: double-tap, then hold for 3 seconds.';
 }

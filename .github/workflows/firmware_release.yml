@@ -162,6 +162,12 @@ jobs:
         if: ${{ inputs.publish != 'publish' }}
         run: sudo chown -R "$(id -u):$(id -g)" omi/firmware
 
+      - name: Verify CV1 link permissions
+        if: ${{ inputs.publish != 'publish' }}
+        run: |
+          python3 .github/scripts/check_firmware_ble_permissions.py
+          python3 .github/scripts/check_firmware_ble_permissions.py --effective-config omi/firmware/v2.9.0/build/omi/zephyr/.config
+
       - name: Upload custom MCUboot qualification evidence (never release assets)
         if: ${{ inputs.publish != 'publish' }}
         uses: actions/upload-artifact@v7

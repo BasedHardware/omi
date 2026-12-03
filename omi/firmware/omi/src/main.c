@@ -3,6 +3,8 @@
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/shell/shell.h>
 
+#include "lib/core/ble_open_mode.h"
+#include "lib/core/ble_pairing.h"
 #include "lib/core/button.h"
 #include "lib/core/codec.h"
 #include "lib/core/config.h"
@@ -79,6 +81,25 @@ void set_led_state()
         return;
     }
 
+    if (is_connected && ble_open_mode_enabled()) {
+        set_led_green(false);
+        set_led_blue(blink_toggle);
+        set_led_red(blink_toggle);
+        blink_toggle = !blink_toggle;
+        return;
+    }
+
+    /* Pairing feedback first: blue blinks while the SAFE recovery window is
+     * open, red blinks when a bond clear was not proven. */
+    if (ble_pairing_window_open() || ble_pairing_clear_failed()) {
+        bool window = ble_pairing_window_open();
+        set_led_green(false);
+        set_led_blue(window && blink_toggle);
+        set_led_red(!window && blink_toggle);
+        blink_toggle = !blink_toggle;
+        return;
+    }
+
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
     // If RTC not synced, blink red to warn user to connect phone app
     if (!rtc_is_valid()) {
@@ -145,7 +166,9 @@ int main(void)
     /* Decide from validated RAM first. Only cold/invalid RAM (or an interrupted
      * DFU commit) needs the isolated bootstate read. Never load app settings in SAFE.
      */
-    safe_mode_restore();
+    if (!safe_mode_sample_charger_hold()) {
+        safe_mode_restore();
+    }
     if (safe_mode_boot()) {
         safe_mode_run();
         return 0;

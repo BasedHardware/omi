@@ -1,0 +1,59 @@
+{
+  "strings": [
+    {
+      "key": "omiPairingResetMessage",
+      "en": "Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.",
+      "description": "Shown when the pendant refused pairing because it already belongs to another phone. 'Unpair' refers to the Unpair setting in the Omi app on that other phone."
+    },
+    {
+      "key": "omiPairingStaleMessage",
+      "en": "Omi was reset and needs to pair with this phone again.",
+      "description": "Shown when the pendant forgot this phone's pairing (for example after a reset). The button below says Reconnect."
+    },
+    {
+      "key": "omiPairingCancelledMessage",
+      "en": "Pairing didn’t finish. Try again and tap Pair when your phone asks.",
+      "description": "Shown when the phone's own Bluetooth pairing prompt was cancelled or dismissed."
+    },
+    {
+      "key": "firmwarePostUpgradePairingGuidance",
+      "en": "Omi restarted after the update and needs to pair again. Tap Reconnect, then Pair.",
+      "description": "Firmware update screen body, when the pendant updated to a version that needs a one-time Bluetooth pairing and has not reconnected yet. 'Reconnect' is the button below; 'Pair' is the button in the phone's own pairing prompt."
+    },
+    {
+      "key": "forgetPendantIos",
+      "en": "Open Settings → Bluetooth, tap Omi, then Forget This Device. Then come back and connect.",
+      "description": "iOS fallback when the app cannot repair the pendant pairing itself. 'Forget This Device' is the iOS Settings label."
+    },
+    {
+      "key": "forgetPendantAndroid",
+      "en": "Open Bluetooth settings, forget Omi, then come back and connect.",
+      "description": "Android fallback when the app cannot repair the pendant pairing itself."
+    },
+    {
+      "key": "firmwareReconnectTitle",
+      "en": "Reconnect Omi",
+      "description": "Firmware update screen title, when the pendant updated and must pair with this phone again before the update can be confirmed."
+    },
+    {
+      "key": "unpairOmiConfirmMessage",
+      "en": "Omi will forget this phone so another phone can connect. Recordings on Omi are kept.",
+      "description": "Confirmation dialog body before unpairing an Omi pendant from this phone."
+    },
+    {
+      "key": "omiUnpairedMessage",
+      "en": "Omi is unpaired and ready for another phone.",
+      "description": "Short confirmation after the Omi pendant was unpaired from this phone."
+    },
+    {
+      "key": "omiUnpairFailedMessage",
+      "en": "Couldn’t unpair Omi. Make sure it’s connected, then try again.",
+      "description": "Error shown when the Omi pendant could not be unpaired from this phone; the pendant stays paired."
+    },
+    {
+      "key": "forgetOmiOfflineMessage",
+      "en": "Omi isn’t connected, so it stays paired with this phone. To use it with another phone, reset Omi: double-tap, then hold for 3 seconds.",
+      "description": "Confirm dialog body when forgetting a disconnected Omi pendant that belongs to this phone; the pendant cannot be released without a connection."
+    }
+  ]
+}

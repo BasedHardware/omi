@@ -246,3 +246,11 @@ The sender resolves the index after successful submission, including across
 16-bit wrap. A stalled frame falls back to zero after two seconds. A transient
 notification failure retries the same payload on the original connection up
 to three times at 100-ms intervals.
+
+### CV1 pairing and unpair request (3.0.26)
+
+A CV1 on 3.0.26 has one owner. A pendant with no bond (new, after the reset gesture, after Unpair, or after the 3.0.26 migration clears legacy bonds) admits the first bonding central. While it holds that bond it refuses every other pairing.
+
+To release the pendant from the owner's phone, write the single byte `01` with response to `19b10017-e8f2-537e-4f6c-d104768a1214` in the settings service on the bonded, encrypted connection. About 300 ms after the response, the pendant drops the link and removes the bond, verified the same way as the reset gesture. Stored recordings are kept. Any other link is refused. Without the owner's phone, use the reset gesture: double tap, then hold for 3 seconds.
+
+See the [owner firmware guide](cv1-owner-firmware.md) for the developer GATT service.

@@ -35,6 +35,11 @@ if(CONFIG_OMI_ENABLE_T5838_AAD)
     list(APPEND app_sources src/t5838_aad.c)
 endif()
 
+if(CONFIG_BT_SETTINGS)
+    list(APPEND app_sources src/settings_fallback.c)
+    zephyr_ld_options(-Wl,--wrap=settings_backend_init)
+endif()
+
 if(CONFIG_OMI_SDHC_SPI_CMD12_FIX)
     # Zephyr's SPI SD host driver with the CMD12 reply fix, built instead of the stock one.
     list(APPEND app_sources src/sdfix/sdhc_spi_cmd12_fix.c)
@@ -44,6 +49,8 @@ file(GLOB core_sources
     src/lib/core/codec.c
     src/lib/core/custody.c
     src/lib/core/transport.c
+    src/lib/core/ble_pairing.c
+    src/lib/core/ble_open_mode.c
     src/lib/core/battery_guard.c
     src/lib/core/button.c
     src/lib/core/capture_mute.c

@@ -19,6 +19,8 @@ typedef enum {
     OMI_FEATURE_DEVICE_NAME = (1 << 9),
     OMI_FEATURE_CAPTURE_MUTE = (1 << 10),
     OMI_FEATURE_POWER_CONTROL = (1 << 11),
+    /* User data, control and firmware updates need a bonded, encrypted link. */
+    OMI_FEATURE_ENCRYPTED_LINK = (1 << 12),
 } omi_feature_t;
 
 #endif // FEATURES_H

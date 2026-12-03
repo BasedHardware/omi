@@ -242,6 +242,10 @@ static unsigned settings_reads, identities, registrations;
 static int enable_error, register_error;
 static struct bt_gatt_service *registered;
 bool safe_mode_active(void) { return safe_active; }
+static bool settings_fallback_active(void) { return safe_active; }
+bool safe_mode_entered_by_hold(void) { return true; }
+static int ble_pairing_start_safe(bool hold) { assert(hold); return 0; }
+static int settings_load_subtree(const char *name) { assert(!strcmp(name,"bt") && safe_active); return 0; }
 int settings_load(void) { ++settings_reads; return 0; }
 typedef int bt_addr_le_t;
 static void bt_id_get(bt_addr_le_t *a, size_t *n) { (void)a; *n = 0; }

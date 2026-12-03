@@ -88536,7 +88536,7 @@
     },
     "/v2/firmware/latest": {
       "get": {
-        "description": "Return the newest eligible update using stable device rollout cohorts.\n\ndevice_id is the hex SHA-256 of the device's normalized DIS serial, never the\nraw serial. Omit it when no serial is available; unidentified clients cannot\nreceive partial rollouts. Blocked releases are never offered. Releases with an\naudience (allow_uid_sha256, channels) also read the caller's token and app channel.",
+        "description": "Return the newest eligible update using stable device rollout cohorts.\n\ndevice_id is the hex SHA-256 of the device's normalized DIS serial, never the\nraw serial. Omit it when no serial is available; unidentified clients cannot\nreceive partial rollouts. peripheral_id is the hex SHA-256 of the Bluetooth\nidentifier the app connects to; it only matches unit allowlists and bench\nloader measurements, never a rollout cohort. Blocked releases are never offered.\nReleases with an audience (allow_uid_sha256, channels) also read the caller's\ntoken and app channel.",
         "operationId": "get_latest_version_v2_firmware_latest_get",
         "parameters": [
           {
@@ -88606,6 +88606,22 @@
               ],
               "title": "Bootloader Sha256"
             }
+          },
+          {
+            "in": "query",
+            "name": "peripheral_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Peripheral Id"
+            }
           }
         ],
         "responses": {
@@ -88643,7 +88659,7 @@
     },
     "/v2/firmware/stable": {
       "get": {
-        "description": "Return the latest stable firmware for a device, regardless of current version.\n\nUsed for rolling back to the official stable firmware after flashing custom firmware.",
+        "description": "Return the latest stable firmware for a device, regardless of current version.\n\nUsed for rolling back to the official stable firmware after flashing custom firmware.\ndevice_id (the hex SHA-256 of the DIS serial) is the unit evidence a released\nsecure-link firmware needs here as on the update path.",
         "operationId": "get_stable_version_v2_firmware_stable_get",
         "parameters": [
           {
@@ -88669,6 +88685,22 @@
                 }
               ],
               "title": "Bootloader Sha256"
+            }
+          },
+          {
+            "in": "query",
+            "name": "device_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Device Id"
             }
           }
         ],
@@ -88707,7 +88739,7 @@
     },
     "/v2/firmware/version": {
       "get": {
-        "description": "Return the OTA metadata for a specific published firmware version of a device.\n\nComplements /v2/firmware/stable by making any individual published build addressable, e.g. to pin\nor roll a device back to a known-good earlier version, or for QA/support to flash a named build.\nExplicit requests ignore rollout_percent for support/reverts, but blocked releases return 404.",
+        "description": "Return the OTA metadata for a specific published firmware version of a device.\n\nComplements /v2/firmware/stable by making any individual published build addressable, e.g. to pin\nor roll a device back to a known-good earlier version, or for QA/support to flash a named build.\nExplicit requests ignore rollout_percent for support/reverts, but blocked releases return 404, and\na secure-link release keeps its app floors, loader guard, audience and rollout.",
         "operationId": "get_firmware_version_v2_firmware_version_get",
         "parameters": [
           {
@@ -88742,6 +88774,38 @@
                 }
               ],
               "title": "Bootloader Sha256"
+            }
+          },
+          {
+            "in": "query",
+            "name": "device_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Device Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "peripheral_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Peripheral Id"
             }
           }
         ],

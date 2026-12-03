@@ -407,12 +407,15 @@ static enum mgmt_cb_return dfu_event(uint32_t event,
 }
 static struct mgmt_callback dfu_callback;
 
-bool safe_mode_boot(void)
+static bool entered_by_hold;
+
+bool safe_mode_entered_by_hold(void)
 {
-    dfu_callback.callback = dfu_event;
-    dfu_callback.event_id =
-        MGMT_EVT_OP_IMG_MGMT_DFU_PENDING | MGMT_EVT_OP_IMG_MGMT_DFU_CHUNK | MGMT_EVT_OP_IMG_MGMT_DFU_STOPPED;
-    mgmt_callback_register(&dfu_callback);
+    return active && entered_by_hold;
+}
+
+bool safe_mode_sample_charger_hold(void)
+{
 #ifndef OMI_SAFE_MODE_HOST
     /* Manual entry is a support gesture: hold the button for 10 s at power-on
      * while on the charger. The charger requirement keeps an ordinary long
@@ -428,6 +431,7 @@ bool safe_mode_boot(void)
         while (gpio_pin_get_dt(&button) > 0 && gpio_pin_get_dt(&charger) == 0) {
             if (held >= SAFE_ENTRY_HOLD_MS) {
                 retained.latch_reason = 2;
+                entered_by_hold = true;
                 break;
             }
             k_msleep(SAFE_ENTRY_POLL_MS);
@@ -435,6 +439,16 @@ bool safe_mode_boot(void)
         }
     }
 #endif
+    return entered_by_hold;
+}
+
+bool safe_mode_boot(void)
+{
+    dfu_callback.callback = dfu_event;
+    dfu_callback.event_id =
+        MGMT_EVT_OP_IMG_MGMT_DFU_PENDING | MGMT_EVT_OP_IMG_MGMT_DFU_CHUNK | MGMT_EVT_OP_IMG_MGMT_DFU_STOPPED;
+    mgmt_callback_register(&dfu_callback);
+
 #ifdef CONFIG_OMI_SIM_FORCE_SAFE_MODE
     retained.latch_reason = 3;
 #endif

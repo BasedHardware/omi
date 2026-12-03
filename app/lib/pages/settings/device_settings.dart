@@ -35,8 +35,10 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/services/devices.dart';
+import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
+import 'package:omi/services/devices/pairing_repair.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/ui/ui.dart';
@@ -385,12 +387,12 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
-  Future<void> _forgetDevice(DeviceProvider provider) async {
+  Future<void> _forgetDevice(DeviceProvider provider, {String? message}) async {
     final l10n = context.l10n;
     final confirmed = await showOmiConfirm(
       context,
       title: l10n.forgetDeviceConfirmTitle,
-      message: l10n.forgetDeviceConfirmMessage,
+      message: message ?? l10n.forgetDeviceConfirmMessage,
       confirmLabel: l10n.forgetDevice,
       destructive: true,
     );
@@ -416,32 +418,46 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     _leavePage();
   }
 
-  Future<void> _unpairLimitless(DeviceProvider provider) async {
+  /// Limitless (Unpair and Forget), and Forget on a connected one-owner Omi pendant
+  /// (CV1 3.0.26+): the device forgets this phone so another phone can take it.
+  Future<void> _unpairDevice(DeviceProvider provider, {required bool omiOwner}) async {
     final l10n = context.l10n;
     final confirmed = await showOmiConfirm(
       context,
-      title: l10n.unpairDeviceConfirmTitle,
-      message: l10n.unpairDialogMessage,
-      confirmLabel: l10n.unpair,
+      title: omiOwner ? l10n.forgetDeviceConfirmTitle : l10n.unpairDeviceConfirmTitle,
+      message: omiOwner ? l10n.unpairOmiConfirmMessage : l10n.unpairDialogMessage,
+      confirmLabel: omiOwner ? l10n.forgetDevice : l10n.unpair,
       destructive: true,
     );
     if (!confirmed) return;
 
     final device = provider.connectedDevice;
-    await _clearStoredDevice(device?.id);
+    var phoneForgot = false;
     if (device != null) {
-      provider.markDisconnectIntentional(device.id);
       final connection = await ServiceManager.instance().device.ensureConnection(device.id);
       if (connection != null) {
-        await connection.unpair();
+        try {
+          await connection.unpair();
+        } catch (_) {
+          // The pendant still belongs to this phone: keep it, and say so.
+          if (!omiOwner) rethrow;
+          if (mounted) OmiFeedback.error(context, l10n.omiUnpairFailedMessage);
+          return;
+        }
+        provider.markDisconnectIntentional(device.id);
         await connection.disconnect();
       }
+    }
+    await _clearStoredDevice(device?.id);
+    if (device != null && omiOwner) {
+      await ServiceManager.instance().device.forgetDevice(device.id);
+      phoneForgot = await forgetPendantBond(device.id);
     }
     provider.setIsConnected(false);
     provider.setConnectedDevice(null);
     provider.updateConnectingStatus(false);
     if (!mounted) return;
-    OmiFeedback.info(context, l10n.deviceUnpairedMessage);
+    OmiFeedback.info(context, phoneForgot ? l10n.omiUnpairedMessage : l10n.deviceUnpairedMessage);
     _leavePage();
   }
 
@@ -628,6 +644,10 @@ class _DeviceSettingsState extends State<DeviceSettings> {
 
   Widget _forgetGroup(DeviceProvider provider) {
     final l10n = context.l10n;
+    // A one-owner Omi keeps refusing other phones until it forgets this one, so Forget
+    // releases it too. Offline, only the reset gesture can; the confirm says so.
+    final pendantId = provider.connectedDevice?.id ?? provider.pairedDevice?.id;
+    final omiOwner = pendantId != null && pendantId.isNotEmpty && BleBridge.instance.isBondedLinkPendant(pendantId);
     return OmiSettingsGroup(
       children: [
         // Disconnect keeps the device for later; Forget removes it from the app.
@@ -652,7 +672,11 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           title: l10n.forgetDevice,
           isDestructive: true,
           showChevron: false,
-          onTap: () => _forgetDevice(provider),
+          onTap: () => !omiOwner
+              ? _forgetDevice(provider)
+              : provider.isConnected
+                  ? _unpairDevice(provider, omiOwner: true)
+                  : _forgetDevice(provider, message: l10n.forgetOmiOfflineMessage),
         ),
         // Limitless pendants also need a BLE unpair so another phone can take them.
         if (provider.isConnected && provider.connectedDevice?.type == DeviceType.limitless)
@@ -661,7 +685,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             title: l10n.unpairAndForget,
             isDestructive: true,
             showChevron: false,
-            onTap: () => _unpairLimitless(provider),
+            onTap: () => _unpairDevice(provider, omiOwner: false),
           ),
       ],
     );

@@ -12492,5 +12492,16 @@
     "onDeviceModelSwitchTitle": "స్పీచ్ మోడల్‌ను మార్చాలా?",
     "onDeviceModelSwitchMessage": "ప్రస్తుత మోడల్ ఈ ఫోన్ నుంచి తొలగించబడుతుంది, ఆపై {model} ({size}) డౌన్‌లోడ్ అవుతుంది.",
     "onDeviceModelSwitch": "మార్చు",
-    "firmwareBatteryNeedsCharger": "నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు."
+    "firmwareBatteryNeedsCharger": "నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు.",
+    "omiPairingResetMessage": "Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.",
+    "omiPairingStaleMessage": "Omi was reset and needs to pair with this phone again.",
+    "omiPairingCancelledMessage": "Pairing didn’t finish. Try again and tap Pair when your phone asks.",
+    "firmwarePostUpgradePairingGuidance": "Omi restarted after the update and needs to pair again. Tap Reconnect, then Pair.",
+    "forgetPendantIos": "Open Settings → Bluetooth, tap Omi, then Forget This Device. Then come back and connect.",
+    "forgetPendantAndroid": "Open Bluetooth settings, forget Omi, then come back and connect.",
+    "firmwareReconnectTitle": "Reconnect Omi",
+    "unpairOmiConfirmMessage": "Omi will forget this phone so another phone can connect. Recordings on Omi are kept.",
+    "omiUnpairedMessage": "Omi is unpaired and ready for another phone.",
+    "omiUnpairFailedMessage": "Couldn’t unpair Omi. Make sure it’s connected, then try again.",
+    "forgetOmiOfflineMessage": "Omi isn’t connected, so it stays paired with this phone. To use it with another phone, reset Omi: double-tap, then hold for 3 seconds."
 }

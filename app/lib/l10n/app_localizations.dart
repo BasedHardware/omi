@@ -29108,6 +29108,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Put Omi on its charger to update. Its battery reading may be out of date.'**
   String get firmwareBatteryNeedsCharger;
+
+  /// Shown when the pendant refused pairing because it already belongs to another phone. 'Unpair' refers to the Unpair setting in the Omi app on that other phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.'**
+  String get omiPairingResetMessage;
+
+  /// Shown when the pendant forgot this phone's pairing (for example after a reset). The button below says Reconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi was reset and needs to pair with this phone again.'**
+  String get omiPairingStaleMessage;
+
+  /// Shown when the phone's own Bluetooth pairing prompt was cancelled or dismissed.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing didn’t finish. Try again and tap Pair when your phone asks.'**
+  String get omiPairingCancelledMessage;
+
+  /// Firmware update screen body, when the pendant updated to a version that needs a one-time Bluetooth pairing and has not reconnected yet. 'Reconnect' is the button below; 'Pair' is the button in the phone's own pairing prompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi restarted after the update and needs to pair again. Tap Reconnect, then Pair.'**
+  String get firmwarePostUpgradePairingGuidance;
+
+  /// iOS fallback when the app cannot repair the pendant pairing itself. 'Forget This Device' is the iOS Settings label.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Settings → Bluetooth, tap Omi, then Forget This Device. Then come back and connect.'**
+  String get forgetPendantIos;
+
+  /// Android fallback when the app cannot repair the pendant pairing itself.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Bluetooth settings, forget Omi, then come back and connect.'**
+  String get forgetPendantAndroid;
+
+  /// Firmware update screen title, when the pendant updated and must pair with this phone again before the update can be confirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnect Omi'**
+  String get firmwareReconnectTitle;
+
+  /// Confirmation dialog body before unpairing an Omi pendant from this phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi will forget this phone so another phone can connect. Recordings on Omi are kept.'**
+  String get unpairOmiConfirmMessage;
+
+  /// Short confirmation after the Omi pendant was unpaired from this phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is unpaired and ready for another phone.'**
+  String get omiUnpairedMessage;
+
+  /// Error shown when the Omi pendant could not be unpaired from this phone; the pendant stays paired.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t unpair Omi. Make sure it’s connected, then try again.'**
+  String get omiUnpairFailedMessage;
+
+  /// Confirm dialog body when forgetting a disconnected Omi pendant that belongs to this phone; the pendant cannot be released without a connection.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi isn’t connected, so it stays paired with this phone. To use it with another phone, reset Omi: double-tap, then hold for 3 seconds.'**
+  String get forgetOmiOfflineMessage;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -63,6 +63,14 @@ else
 
     flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
 
+    # Keep patched native sources local to this app's build.
+    link = File.join(__dir__, '.symlinks/plugins/mcumgr_flutter')
+    patched = IO.popen(['python3', File.expand_path('../scripts/prepare_mcumgr_attempt.py', __dir__),
+                        File.realpath(link), 'ios'], &:read).strip
+    raise 'mcumgr_flutter attempt isolation patch failed' unless $?.success?
+    File.unlink(link)
+    File.symlink(patched, link)
+
     pod 'TwilioVoice', '~> 6.13'
     omi_onnxruntime_mirror_pods
   end

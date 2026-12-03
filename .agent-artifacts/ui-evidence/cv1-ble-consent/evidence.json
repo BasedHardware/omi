@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "002-mobile-ios-update-pairing.png",
+      "platform": "mobile-ios",
+      "description": "After a 3.0.26 update that did not re-pair within 3 minutes: Reconnect Omi, one Reconnect button",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-forget-omi.png",
+      "platform": "mobile-ios",
+      "description": "Device settings: one Forget Device row; on a one-owner pendant it also releases the pendant for another phone",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-repair-pairing.png",
+      "platform": "mobile-ios",
+      "description": "Pendant was reset: one Reconnect action",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-forget-this-device.png",
+      "platform": "mobile-ios",
+      "description": "iOS Bluetooth settings fallback",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-android-forget-pendant.png",
+      "platform": "mobile-android",
+      "description": "Android Bluetooth settings fallback",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-android-pairing-guidance.png",
+      "platform": "mobile-android",
+      "description": "Pendant owned by another phone: unpair it there or reset the pendant",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-retry-pairing.png",
+      "platform": "mobile-ios",
+      "description": "Retry a cancelled pairing on iOS",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-android-retry-pairing.png",
+      "platform": "mobile-android",
+      "description": "Retry a declined pairing on Android",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

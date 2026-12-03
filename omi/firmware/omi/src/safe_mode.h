@@ -15,6 +15,9 @@ void safe_mode_sd_bus_init(void);
 int safe_mode_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *arg);
 void safe_mode_settings_ready(int status);
 bool safe_mode_active(void);
+/* SAFE was entered on this boot by the charger hold (physical consent). */
+bool safe_mode_sample_charger_hold(void);
+bool safe_mode_entered_by_hold(void);
 void safe_mode_main_loop_ready(bool advertising);
 void safe_mode_poll(void);
 void safe_mode_run(void);

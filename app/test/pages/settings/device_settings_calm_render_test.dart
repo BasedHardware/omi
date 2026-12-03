@@ -1,3 +1,4 @@
+import 'package:omi/services/bridges/ble_bridge.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -311,6 +312,22 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     return device;
   }
+
+  testWidgets('Forget on a one-owner pendant also releases it', (tester) async {
+    final device = await pumpDevice(tester);
+    BleBridge.instance.markBondedLinkPendant(device.connectedDevice!.id);
+    device.notifyListeners();
+    await tester.pump();
+    final en = lookupAppLocalizations(const Locale('en'));
+    expect(find.text(en.unpairAndForget), findsNothing, reason: 'one Forget row, not two');
+    final row = find.byKey(const Key('forget_device_button'));
+    await tester.scrollUntilVisible(row, 200);
+    await tester.tap(row);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(en.unpairOmiConfirmMessage), findsOneWidget);
+    await writeFrame(tester, '003-mobile-ios-forget-omi');
+  });
 
   testWidgets('Device Settings omits routine disconnects and the stalled upload card', (tester) async {
     await pumpDevice(tester);

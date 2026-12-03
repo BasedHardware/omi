@@ -14,7 +14,7 @@ package com.friend.ios.ble
  */
 internal class DiscoveryFailureRetire<G : Any>(
     private val releaseTrackedLink: (G) -> Boolean,
-    private val cleanupPeripheral: (String) -> Unit,
+    private val cleanupLink: (G, String) -> Unit,
     private val disconnectLink: (G) -> Unit,
     private val closeLink: (G) -> Unit,
     private val onTeardownError: (stage: String, error: Exception) -> Unit = { _, _ -> },
@@ -28,7 +28,7 @@ internal class DiscoveryFailureRetire<G : Any>(
      */
     fun onDiscoveryFailed(gatt: G, address: String, gattHash: Int, status: Int) {
         if (!releaseTrackedLink(gatt)) return
-        cleanupPeripheral(address)
+        cleanupLink(gatt, address)
         try {
             disconnectLink(gatt)
         } catch (e: Exception) {

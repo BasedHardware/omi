@@ -35,6 +35,40 @@ class MainActivity: FlutterActivity() {
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omi/pendant_pairing")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "removeBond") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val address = call.arguments as? String
+                if (address == null || !android.bluetooth.BluetoothAdapter.checkBluetoothAddress(address.uppercase())) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val manager = getSystemService(android.bluetooth.BluetoothManager::class.java)
+                    val peer = manager.adapter.getRemoteDevice(address.uppercase())
+                    when (peer.bondState) {
+                        android.bluetooth.BluetoothDevice.BOND_NONE -> result.success(true)
+                        android.bluetooth.BluetoothDevice.BOND_BONDED -> {
+                            // Android exposes removal on some builds. Verify the state transition.
+                            val requested = peer.javaClass.getMethod("removeBond").invoke(peer) == true
+                            val handler = android.os.Handler(mainLooper)
+                            val deadline = SystemClock.elapsedRealtime() + 5000
+                            fun check() {
+                                val removed = runCatching { peer.bondState == android.bluetooth.BluetoothDevice.BOND_NONE }.getOrDefault(false)
+                                if (removed || !requested || SystemClock.elapsedRealtime() >= deadline) result.success(removed)
+                                else handler.postDelayed({ check() }, 150)
+                            }
+                            check()
+                        }
+                        else -> result.success(false)
+                    }
+                } catch (_: Exception) {
+                    result.success(false)
+                }
+            }
         OmiPostHogSetup.register(this, flutterEngine.dartExecutor.binaryMessenger)
         com.friend.ios.ondevice.OnDeviceBackgroundWorker.attach(this, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omi/device_health_policy").setMethodCallHandler { call, result ->

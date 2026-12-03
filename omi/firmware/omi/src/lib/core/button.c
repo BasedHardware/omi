@@ -13,6 +13,10 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/poweroff.h>
 
+#include "ble_open_mode.h"
+#include "ble_pairing.h"
+#include "ble_perm.h"
+#include "button_gesture.h"
 #include "end_checkpoint.h"
 #include "haptic.h"
 #include "imu.h"
@@ -45,11 +49,11 @@ static struct bt_gatt_attr button_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&button_uuid),
     BT_GATT_CHARACTERISTIC(&button_characteristic_data_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            button_data_read_characteristic,
                            NULL,
                            NULL),
-    BT_GATT_CCC(button_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    BT_GATT_CCC(button_ccc_config_changed_handler, OMI_GATT_PERM_CCC),
 };
 
 static struct bt_gatt_service button_service = BT_GATT_SERVICE(button_service_attr);
@@ -89,13 +93,26 @@ static FSM_STATE_T current_button_state = IDLE;
 
 static int final_button_state[2] = {0, 0};
 
+/* Button events leave only on an encrypted link: the host checks the
+ * permissions of the attribute it is handed, and the declaration passed here
+ * is always readable. */
+static int button_notify(struct bt_conn *conn, const void *data, uint16_t len)
+{
+    ble_dev_button(conn, data, len);
+    if (!ble_link_secure(conn)) {
+        return -EACCES;
+    }
+    return bt_gatt_notify(conn, &button_service.attrs[2], data, len);
+}
+
 static inline void notify_press()
 {
     final_button_state[0] = BUTTON_PRESS;
     LOG_INF("Button pressed");
-    struct bt_conn *conn = get_current_connection();
+    struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
+        button_notify(conn, &final_button_state, sizeof(final_button_state));
+        bt_conn_unref(conn);
     }
 }
 
@@ -103,9 +120,10 @@ static inline void notify_unpress()
 {
     final_button_state[0] = BUTTON_RELEASE;
     LOG_INF("Button released");
-    struct bt_conn *conn = get_current_connection();
+    struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
+        button_notify(conn, &final_button_state, sizeof(final_button_state));
+        bt_conn_unref(conn);
     }
 }
 
@@ -113,9 +131,10 @@ static inline void notify_tap()
 {
     final_button_state[0] = SINGLE_TAP;
     LOG_INF("Button single tap");
-    struct bt_conn *conn = get_current_connection();
+    struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
+        button_notify(conn, &final_button_state, sizeof(final_button_state));
+        bt_conn_unref(conn);
     }
 }
 
@@ -146,12 +165,12 @@ static void send_tap(struct pending_tap *tap, bool ordered)
 {
     uint8_t payload[12] = {DOUBLE_TAP};
     sys_put_le32(tap->marker, payload + 8);
-    int err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+    int err = button_notify(tap->conn, payload, sizeof(payload));
     if (ordered && tap->marker) {
         /* Try the same short retries as audio while the pusher still owns the order. */
         for (int attempt = 0; attempt < 2 && notify_can_retry(err); attempt++) {
             k_sleep(K_MSEC(1));
-            err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+            err = button_notify(tap->conn, payload, sizeof(payload));
         }
     }
     if (err) {
@@ -267,120 +286,54 @@ static inline void notify_long_tap()
 {
     final_button_state[0] = LONG_TAP; // button press
     LOG_INF("Button long tap");
-    struct bt_conn *conn = get_current_connection();
+    struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
+        button_notify(conn, &final_button_state, sizeof(final_button_state));
+        bt_conn_unref(conn);
     }
 }
 
-#define BUTTON_PRESSED 1
-#define BUTTON_RELEASED 0
-
-#define TAP_THRESHOLD 300     // 300 ms for single tap
-#define DOUBLE_TAP_WINDOW 600 // 600 ms maximum for double-tap
-#define LONG_PRESS_TIME 3000  // 3000 ms for long press (power off)
 #define POWEROFF_RELEASE_WAIT_MS 60000
 #define POWEROFF_RELEASE_POLL_MS 50
 
-typedef enum {
-    BUTTON_EVENT_NONE,
-    BUTTON_EVENT_SINGLE_TAP,
-    BUTTON_EVENT_DOUBLE_TAP,
-    BUTTON_EVENT_LONG_PRESS,
-    BUTTON_EVENT_RELEASE
-} ButtonEvent;
-
-static uint32_t current_time = 0;
-static uint32_t btn_press_start_time;
-static uint32_t btn_release_time;
-static uint32_t btn_last_tap_time;
-static bool btn_is_pressed;
-
-static u_int8_t btn_last_event = BUTTON_EVENT_NONE;
+static button_gesture_state_t gesture_state = {.tick_interval_ms = BUTTON_CHECK_INTERVAL};
 
 void check_button_level(struct k_work *work_item)
 {
-    current_time = current_time + 1;
+    button_gesture_result_t r = button_gesture_step(&gesture_state, was_pressed, k_uptime_get());
 
-    u_int8_t btn_state = was_pressed ? BUTTON_PRESSED : BUTTON_RELEASED;
-
-    ButtonEvent event = BUTTON_EVENT_NONE;
-
-    // Debouncing pressed state
-    if (btn_state == BUTTON_PRESSED && !btn_is_pressed) {
-        btn_is_pressed = true;
-        btn_press_start_time = current_time;
-    } else if (btn_state == BUTTON_RELEASED && btn_is_pressed) {
-        btn_is_pressed = false;
-        btn_release_time = current_time;
-
-        // Check for double tap
-        uint32_t press_duration = (btn_release_time - btn_press_start_time) * BUTTON_CHECK_INTERVAL;
-        if (press_duration < TAP_THRESHOLD) {
-            if (btn_last_tap_time > 0 &&
-                (current_time - btn_last_tap_time) * BUTTON_CHECK_INTERVAL < DOUBLE_TAP_WINDOW) {
-                notify_double_tap();
-                event = BUTTON_EVENT_DOUBLE_TAP;
-                btn_last_tap_time = 0; // Reset double-tap / single-tap detection
-            } else {
-                btn_last_tap_time = current_time;
+    if (r.one_shot) {
+        switch (r.event) {
+        case BUTTON_GESTURE_SINGLE_TAP:
+            LOG_INF("single tap detected\n");
+            if (!ble_pairing_single_tap(gesture_state.press_uptime_ms)) {
+                notify_tap();
             }
+            break;
+        case BUTTON_GESTURE_DOUBLE_TAP:
+            LOG_INF("double tap detected\n");
+            /* Notify only (3.0.21 behaviour). 3.0.23's offline local mute toggle
+             * ignored the app's configured action and had no feedback (3.0.24). */
+            notify_double_tap();
+            break;
+        case BUTTON_GESTURE_LONG_PRESS:
+            if (r.clear_bonds) {
+                LOG_INF("double tap then hold: reset pairing\n");
+                ble_pairing_reset();
+            } else {
+                LOG_INF("long press detected\n");
+                turnoff_all();
+            }
+            break;
+        case BUTTON_GESTURE_RELEASE:
+            LOG_PRINTK("release detected\n");
+            notify_unpress();
+            break;
+        default:
+            break;
         }
     }
-
-    // Check for single tap
-    if (btn_state == BUTTON_RELEASED && !btn_is_pressed) {
-        uint32_t press_duration = (btn_release_time - btn_press_start_time) * BUTTON_CHECK_INTERVAL;
-        if (press_duration < TAP_THRESHOLD && btn_last_tap_time > 0 &&
-            (current_time - btn_press_start_time) * BUTTON_CHECK_INTERVAL > TAP_THRESHOLD) {
-            event = BUTTON_EVENT_SINGLE_TAP;
-            btn_last_tap_time = 0;
-        } else if ((current_time - btn_press_start_time) * BUTTON_CHECK_INTERVAL > TAP_THRESHOLD) {
-            event = BUTTON_EVENT_RELEASE;
-        }
-    }
-
-    // Check for long press
-    if (btn_is_pressed && (current_time - btn_press_start_time) * BUTTON_CHECK_INTERVAL >= LONG_PRESS_TIME) {
-        event = BUTTON_EVENT_LONG_PRESS;
-    }
-
-    // Single tap
-    if (event == BUTTON_EVENT_SINGLE_TAP) {
-        LOG_INF("single tap detected\n");
-        btn_last_event = event;
-
-        notify_tap();
-    }
-
-    // Double tap
-    if (event == BUTTON_EVENT_DOUBLE_TAP) {
-        LOG_INF("double tap detected\n");
-        btn_last_event = event;
-        /* Notify only (3.0.21 behaviour). 3.0.23's offline local mute toggle
-         * ignored the app's configured action and had no feedback (3.0.24). */
-    }
-
-    // Long press, one time event
-    if (event == BUTTON_EVENT_LONG_PRESS && btn_last_event != BUTTON_EVENT_LONG_PRESS) {
-        LOG_INF("long press detected\n");
-        btn_last_event = event;
-        turnoff_all();
-    }
-
-    // Releases, one time event
-    if (event == BUTTON_EVENT_RELEASE && btn_last_event != BUTTON_EVENT_RELEASE) {
-        LOG_PRINTK("release detected\n");
-        btn_last_event = event;
-        notify_unpress();
-
-        // Reset
-        current_time = 0;
-        btn_press_start_time = 0;
-        btn_release_time = 0;
-        btn_last_tap_time = 0;
-    }
-    if (event == BUTTON_EVENT_RELEASE) {
+    if (r.event == BUTTON_GESTURE_RELEASE) {
         current_button_state = GRACE;
     }
 
