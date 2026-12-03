@@ -70,6 +70,8 @@ run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_llm_gateway_idempotency_firestore.py
+run_proof "Stripe invoice grace (entitlement and account-deletion races)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_stripe_void_entitlement_emulator.py
 run_proof "record nojob seal (synthetic cleanup ownership)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_record_seal_nojob_emulator.py
 run_proof "age-gate unpark (paging, CAS and durable enqueue debt)" \
