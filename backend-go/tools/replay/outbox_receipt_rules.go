@@ -19,7 +19,13 @@ func approvedSettledOutboxDifference(path string, python, goRun *observation) st
 	key := "sync_reprocess_outbox/" + id
 	pyReceipt, pyOK := python.Derived[key].(map[string]any)
 	goReceipt, goOK := goRun.Derived[key].(map[string]any)
-	if !pyOK || !goOK || !settledOutboxReceipt(pyReceipt) || !settledOutboxReceipt(goReceipt) {
+	if !pyOK || !goOK {
+		return ""
+	}
+	if field == "claim_attempts" && dormantOutboxCounter(pyReceipt) && dormantOutboxCounter(goReceipt) {
+		return "R-20261203-08: Python push and pull ignore claim attempts on dormant, unleased outbox rows"
+	}
+	if !settledOutboxReceipt(pyReceipt) || !settledOutboxReceipt(goReceipt) {
 		return ""
 	}
 	py, pyPresent := pyReceipt[field]
@@ -92,6 +98,17 @@ func clearedSummarySeenBy(python, goRun map[string]any) bool {
 		pyVersionOK && goVersionOK && pyVersion == goVersion &&
 		tokenOK && uuid4Hex.MatchString(token) && python["owner"] == token &&
 		goPresent && goValue == nil
+}
+
+// The rollback reader rejects these rows before reading the attempt counter.
+func dormantOutboxCounter(row map[string]any) bool {
+	owner, hasOwner := row["owner"]
+	if row["dormant"] != true || !hasOwner || owner != nil || !inactiveOutboxLease(row["lease_until"]) {
+		return false
+	}
+	counter, present := row["claim_attempts"]
+	attempts, integer := integerValue(counter)
+	return !present || (integer && attempts >= 0)
 }
 
 func inactiveOutboxLease(value any) bool {

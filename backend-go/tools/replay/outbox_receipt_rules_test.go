@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"maps"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -149,4 +151,79 @@ func TestClearedSummarySeenByBeforeErasureRequiresReceiptRemoval(t *testing.T) {
 			checkSummarySeenByDifference(t, compareObservations(py, goRun), "/before_erasure", allowed)
 		})
 	}
+}
+
+func TestDormantOutboxClaimAttemptsComparison(t *testing.T) {
+	t.Parallel()
+	const key = "sync_reprocess_outbox/arbitrary-row"
+	for _, test := range []struct {
+		name    string
+		change  func(map[string]any, map[string]any)
+		allowed bool
+	}{
+		{"missing in Go", nil, true},
+		{"missing in Python", func(py, goRow map[string]any) {
+			goRow["claim_attempts"] = py["claim_attempts"]
+			delete(py, "claim_attempts")
+		}, true},
+		{"different counts", func(_, goRow map[string]any) { goRow["claim_attempts"] = json.Number("1") }, true},
+		{"live Go row", func(_, goRow map[string]any) { goRow["dormant"] = false }, false},
+		{"live Python row", func(py, _ map[string]any) { py["dormant"] = false }, false},
+		{"leased row", func(_, goRow map[string]any) { goRow["lease_until"] = json.Number("1") }, false},
+		{"owned row", func(py, _ map[string]any) { py["owner"] = "lease-owner" }, false},
+		{"owner absent", func(_, goRow map[string]any) { delete(goRow, "owner") }, false},
+		{"lease absent", func(_, goRow map[string]any) { delete(goRow, "lease_until") }, false},
+		{"malformed counter", func(_, goRow map[string]any) { goRow["claim_attempts"] = "1" }, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			py := map[string]any{"dormant": true, "owner": nil, "lease_until": json.Number("0")}
+			goRow := maps.Clone(py)
+			py["claim_attempts"] = json.Number("868")
+			if test.change != nil {
+				test.change(py, goRow)
+			}
+			python := &observation{Derived: map[string]any{key: py}}
+			goRun := &observation{Derived: map[string]any{key: goRow}}
+			var diffs []difference
+			compareDerivedDocuments(&diffs, python, goRun)
+			applyComparisonRules(diffs, python, goRun, nil, nil)
+			for _, diff := range diffs {
+				if diff.Path == "/derived_documents/"+escapePointer(key)+"/claim_attempts" {
+					if (diff.Reason != "") != test.allowed {
+						t.Fatalf("want explained = %v, got %+v", test.allowed, diff)
+					}
+					return
+				}
+			}
+			t.Fatal("missing claim_attempts difference")
+		})
+	}
+}
+
+func TestCapturedDormantOutboxClaimAttempts(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../backend/tests/fixtures/dormant_outbox_rollback.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var capture struct {
+		Cases json.RawMessage `json:"cases"`
+	}
+	if err = json.Unmarshal(raw, &capture); err != nil {
+		t.Fatal(err)
+	}
+	cases, err := decodeCases(capture.Cases)
+	if err != nil || len(cases) != 1 {
+		t.Fatalf("expected one rollback witness, got %d: %v", len(cases), err)
+	}
+	for _, diff := range compareObservations(cases[0].Python, cases[0].Go) {
+		if strings.HasPrefix(diff.Path, settledOutboxPathPrefix) && strings.HasSuffix(diff.Path, "/claim_attempts") {
+			if diff.Kind != "missing_in_go" || !strings.HasPrefix(diff.Reason, "R-20261203-08:") {
+				t.Fatalf("captured counter was not explained by the dormant rule: %+v", diff)
+			}
+			return
+		}
+	}
+	t.Fatal("missing captured claim_attempts difference")
 }

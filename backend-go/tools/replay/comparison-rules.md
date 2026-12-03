@@ -156,6 +156,12 @@ before requesting panel or Luna review. Publisher checks run for every bundle.
   for suppressing similarly named stored fields. Existing named timestamp
   rules continue to check their own replay windows. A window alone authorizes
   no additional write timestamp.
+- **Dormant outbox claim attempts (R-20261203-08).** Both
+  `sync_reprocess_outbox` rows must be dormant, have an explicit null owner,
+  and have a zero lease. The rule covers only missing or differing
+  nonnegative integer `claim_attempts`. The case 040 rollback test exercises
+  both captured row shapes, each with and without the counter. Python returns
+  STALE on push and no pull claim, with no callback, wake, or row write.
 - **Python bookkeeping replaced by Go.** A recorded disposition must cover
   the class and the document type must pass the same rollback guard.
   `summary_processing_owner` participates in Python summary lease and donor
