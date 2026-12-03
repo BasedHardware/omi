@@ -153,7 +153,7 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/mobile-merge-group-scope
+        uses: ./.github/actions/detect-changes
         with:
           selector: generated
       - name: Inventory all nightly paths
@@ -250,7 +250,7 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/mobile-merge-group-scope
+        uses: ./.github/actions/detect-changes
         with:
           selector: dart
       - name: Inventory all nightly paths
@@ -409,7 +409,7 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/mobile-merge-group-scope
+        uses: ./.github/actions/detect-changes
         with:
           selector: journeys
       - name: Inventory all nightly paths
@@ -498,7 +498,7 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/mobile-merge-group-scope
+        uses: ./.github/actions/detect-changes
         with:
           selector: android
       - name: Inventory all nightly paths
@@ -670,7 +670,7 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/mobile-merge-group-scope
+        uses: ./.github/actions/detect-changes
         with:
           selector: android
       - name: Inventory all nightly paths
@@ -801,7 +801,7 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/mobile-merge-group-scope
+        uses: ./.github/actions/detect-changes
         with:
           selector: android
       - name: Inventory all nightly paths
@@ -938,7 +938,7 @@ jobs:
         id: merge_group_scope
         if: github.event_name == 'merge_group'
         continue-on-error: true
-        uses: ./.github/actions/mobile-merge-group-scope
+        uses: ./.github/actions/detect-changes
         with:
           selector: ios
       - name: Export merge-group iOS diff base

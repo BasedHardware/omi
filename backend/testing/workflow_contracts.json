@@ -878,10 +878,8 @@
       "risk": "high",
       "sources": [
         ".gitignore",
-        ".github/actions/backend-hermetic-scope/**",
         ".github/actions/detect-changes/**",
         ".github/actions/ci-tier/**",
-        ".github/actions/mobile-merge-group-scope/**",
         ".github/workflows/backend-hermetic-e2e.yml",
         ".github/workflows/backend-checks.yml",
         ".github/workflows/mobile-app-checks.yml",

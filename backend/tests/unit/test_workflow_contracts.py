@@ -850,10 +850,9 @@ def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
         assert job["if"] == "github.event_name == 'merge_group'"
         assert "needs" not in job
         checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
-        scope = next(
-            i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/backend-hermetic-scope"
-        )
+        scope = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/detect-changes")
         assert scope == checkout + 1
+        assert job["steps"][scope]["with"]["backend_hermetic"] == "true"
         assert job["steps"][scope].get("continue-on-error") is True
         assert any(
             "steps.merge_group_scope.outputs.applies != 'false'" in str(step.get("if", ""))
@@ -888,8 +887,9 @@ def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
     pipeline_lab = jobs["pipeline-lab-scenarios"]
     assert pipeline_lab["needs"] == "scope"
     assert any(
-        step.get("uses") == "./.github/actions/backend-hermetic-scope"
+        step.get("uses") == "./.github/actions/detect-changes"
         and step.get("if") == "github.event_name == 'merge_group'"
+        and step["with"]["backend_hermetic"] == "true"
         for step in pipeline_lab["steps"]
     )
 

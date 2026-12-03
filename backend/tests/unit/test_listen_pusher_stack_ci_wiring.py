@@ -156,14 +156,12 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     assert '  scope:\n' in workflow
     scope = workflow.split('  scope:\n', 1)[1].split('\n  hermetic-e2e:\n', 1)[0]
-    scope_action = (_REPO_ROOT / '.github' / 'actions' / 'backend-hermetic-scope' / 'action.yml').read_text(
-        encoding='utf-8'
-    )
+    scope_action = (_REPO_ROOT / '.github' / 'actions' / 'detect-changes' / 'action.yml').read_text(encoding='utf-8')
     # The PR base is resolved live against the checkout (origin/<base-ref>) rather
     # than the event-payload base.sha, which can be stale for a queued run
     # (FC-stale-event-payload-diff-base, #10785).
     assert 'github.event.pull_request.base.sha' not in scope
-    assert 'uses: ./.github/actions/backend-hermetic-scope' in scope
+    assert 'uses: ./.github/actions/detect-changes' in scope
     assert 'PR_BASE_REF: origin/${{ github.base_ref }}' in scope_action
     assert 'github.event.merge_group.base_sha' in scope_action
     assert 'timeout-minutes: 10' in scope
@@ -346,6 +344,7 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     )
     assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
     expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
+<<<<<<< HEAD
     workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
     checkout_steps = workflow['jobs']['scope']['steps']
     checkout_step = next(step for step in checkout_steps if step.get('name') == 'Checkout code')
@@ -363,6 +362,12 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     )
     assert (checkout / '.github' / 'workflows' / 'probe.yml').exists()
     assert not (checkout / changed_path).exists()
+=======
+    action = yaml.safe_load((_REPO_ROOT / '.github/actions/detect-changes/action.yml').read_text())
+    steps = action['runs']['steps']
+    fetch = next(step['run'] for step in steps if step['name'] == 'Fetch hermetic scope base history')
+    scope = next(step['run'] for step in steps if step.get('id') == 'backend')
+>>>>>>> bdf6ba77685 (ci: fold merge-group scope into detect-changes)
     output = tmp_path / 'output'
     environment = os.environ | {
         'EVENT_NAME': event,
