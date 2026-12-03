@@ -1,0 +1,3 @@
+{
+  "change": "Loading states are cleaner: connecting a device, syncing, importing, plans, referrals and chat now show one progress indicator instead of two stacked spinners"
+}
