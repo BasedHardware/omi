@@ -9228,8 +9228,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncCardThrottlePaused => 'La sincronització s\'ha pausat breument — es reprendrà automàticament';
 
   @override
-  String get syncCardBackendBusy =>
-      'Els servidors d\'Omi estan saturats — els enregistraments se sincronitzaran quan hi hagi capacitat disponible';
+  String get syncCardBackendBusy => 'Pujades en pausa de moment';
+
+  @override
+  String get syncCardPausedOnPhone => 'El teu àudio està desat en aquest telèfon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'No s\'ha pogut determinar la versió actual del firmware';

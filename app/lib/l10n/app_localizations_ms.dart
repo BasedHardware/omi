@@ -9197,8 +9197,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncCardThrottlePaused => 'Penyegerakan dijeda sebentar — ia akan disambung semula secara automatik';
 
   @override
-  String get syncCardBackendBusy =>
-      'Pelayan Omi sedang sibuk — rakaman anda akan disegerakkan apabila kapasiti tersedia semula';
+  String get syncCardBackendBusy => 'Muat naik dijeda buat masa ini';
+
+  @override
+  String get syncCardPausedOnPhone => 'Audio anda disimpan pada telefon ini.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Tidak dapat menentukan versi perisian tegar semasa';

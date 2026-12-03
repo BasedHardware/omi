@@ -9184,8 +9184,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронизација је накратко паузирана — наставиће се аутоматски';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi сервери су заузети — ваши снимци ће се синхронизовати чим се ослободи капацитет';
+  String get syncCardBackendBusy => 'Отпремање је засад паузирано';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ваш звук је сачуван на овом телефону.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Није могуће одредити тренутну верзију фирмвера';

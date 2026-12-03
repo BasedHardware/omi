@@ -9172,7 +9172,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sünkroonimine on korraks peatatud — see jätkub automaatselt';
 
   @override
-  String get syncCardBackendBusy => 'Omi serverid on hõivatud — sinu salvestised sünkroonitakse, kui maht vabaneb';
+  String get syncCardBackendBusy => 'Üleslaadimine on praegu peatatud';
+
+  @override
+  String get syncCardPausedOnPhone => 'Sinu heli on selles telefonis salvestatud.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Praeguse püsivara versiooni ei õnnestunud tuvastada';

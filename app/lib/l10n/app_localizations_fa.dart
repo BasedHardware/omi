@@ -9179,7 +9179,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncCardThrottlePaused => 'همگام‌سازی برای مدت کوتاهی متوقف شده — به‌طور خودکار از سر گرفته می‌شود';
 
   @override
-  String get syncCardBackendBusy => 'سرورهای Omi شلوغ هستند — ضبط‌های شما به‌محض آزاد شدن ظرفیت همگام‌سازی می‌شوند';
+  String get syncCardBackendBusy => 'بارگذاری فعلاً متوقف است';
+
+  @override
+  String get syncCardPausedOnPhone => 'صدای شما در این گوشی ذخیره شده است.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'تعیین نسخه فعلی سفت‌افزار امکان‌پذیر نیست';

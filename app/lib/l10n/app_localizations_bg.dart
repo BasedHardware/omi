@@ -9212,8 +9212,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронизирането е спряно за кратко — ще се възобнови автоматично';
 
   @override
-  String get syncCardBackendBusy =>
-      'Сървърите на Omi са натоварени — записите ви ще се синхронизират, когато се освободи капацитет';
+  String get syncCardBackendBusy => 'Качването е спряно засега';
+
+  @override
+  String get syncCardPausedOnPhone => 'Аудиото ви е запазено на този телефон.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не може да се определи текущата версия на фърмуера';

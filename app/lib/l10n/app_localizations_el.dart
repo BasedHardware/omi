@@ -9244,8 +9244,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Ο συγχρονισμός διακόπηκε προσωρινά — θα συνεχιστεί αυτόματα';
 
   @override
-  String get syncCardBackendBusy =>
-      'Οι διακομιστές της Omi είναι φορτωμένοι — οι ηχογραφήσεις σας θα συγχρονιστούν μόλις απελευθερωθεί χωρητικότητα';
+  String get syncCardBackendBusy => 'Οι μεταφορτώσεις είναι σε παύση προς το παρόν';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ο ήχος σας είναι αποθηκευμένος σε αυτό το τηλέφωνο.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Δεν είναι δυνατός ο προσδιορισμός της τρέχουσας έκδοσης firmware';

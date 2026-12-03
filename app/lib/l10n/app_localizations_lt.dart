@@ -9190,7 +9190,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinchronizavimas trumpam pristabdytas — jis bus tęsiamas automatiškai';
 
   @override
-  String get syncCardBackendBusy => 'Omi serveriai užimti — jūsų įrašai bus sinchronizuoti, kai atsilaisvins pajėgumai';
+  String get syncCardBackendBusy => 'Įkėlimai kol kas pristabdyti';
+
+  @override
+  String get syncCardPausedOnPhone => 'Jūsų garso įrašai išsaugoti šiame telefone.';
 
   @override
   String get unableToDetermineFirmwareVersion =>

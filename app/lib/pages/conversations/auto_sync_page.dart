@@ -199,8 +199,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       barStep = SyncStep.download;
       action = statusActionPill(l.cancel, Colors.redAccent, () => _confirmCancel(context, p));
     } else if (paused) {
+      // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(p.rateLimitReason, l);
-      titleColor = Colors.orangeAccent;
+      subtitle = syncCooldownHint(p.rateLimitReason, l, pending: p.derivedWals.pendingWork);
     } else if (isActive && step == null) {
       title = l.syncCardSyncingTitle;
       action = statusActionPill(l.cancel, Colors.redAccent, () => _confirmCancel(context, p));
@@ -282,14 +283,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     Text(
                       title,
                       style: TextStyle(color: titleColor, fontSize: 16, fontWeight: FontWeight.w600, height: 1.25),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
                     ),
                     if (subtitle != null) ...[
                       const SizedBox(height: 3),
                       Text(
                         subtitle,
-                        style: TextStyle(color: Colors.grey.shade500, fontSize: 13, fontWeight: FontWeight.w400),
+                        style: TextStyle(color: OmiColors.textTertiary, fontSize: 13, fontWeight: FontWeight.w400),
                       ),
                     ],
                   ],
