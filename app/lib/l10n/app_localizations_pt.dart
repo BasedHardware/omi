@@ -218,6 +218,36 @@ class AppLocalizationsPt extends AppLocalizations {
   String get tapSyncToStart => 'Toque em Sincronizar para começar';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Pendant não conectado. Conecte para sincronizar.';
 
   @override
@@ -15701,6 +15731,24 @@ class AppLocalizationsPt extends AppLocalizations {
       'Algumas gravações ainda estão no seu dispositivo. Deixe-as concluir a sincronização com seu telefone e, em seguida, inicie a atualização.';
 
   @override
+  String get deleteFromServerTitle => 'Excluir em todos os lugares?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Esta gravação foi enviada, mas ainda não foi transcrita. Excluí-la também apaga permanentemente a cópia nos servidores do Omi, então ela nunca será transcrita. Isso não pode ser desfeito.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Já foi transcrita. Exclua a conversa dela para removê-la.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Esta gravação continuará a ser processada. Pode eliminar a conversa quando aparecer.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Ao eliminar aqui, remove a cópia do telefone. As conversas das gravações já transcritas são mantidas.';
+
+  @override
   String get batteryRestartToRefresh => 'Reinicie o Omi para atualizar';
 
   @override
@@ -16593,4 +16641,8 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Trocar';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Coloque o Omi no carregador para atualizar. A leitura da bateria pode estar desatualizada.';
 }

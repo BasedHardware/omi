@@ -626,6 +626,19 @@ class MonthlyUsageShadowOutcome(StrEnum):
     ERROR = 'error'
 
 
+class SyncPlaybackAudioFilesOutcome(StrEnum):
+    """``omi_sync_playback_audio_files_total{outcome}``: one per batch sync upload projecting its chunks."""
+
+    UNKNOWN = 'unknown'
+    APPLIED = 'applied'
+    UNCHANGED = 'unchanged'
+    DEFERRED = 'deferred'
+    HELD = 'held'
+    GONE = 'gone'
+    NO_CHUNKS = 'no_chunks'
+    ERROR = 'error'
+
+
 class ShadowParityOutcome(StrEnum):
     """`omi_jobstore_shadow_parity_total{outcome}` (lane 12, Postgres shadow-write parity)."""
 
@@ -819,7 +832,6 @@ class LocalPreviewOutcome(StrEnum):
     PHONE_CALL = 'phone_call'
     PRIVATE_SYNC_OFF = 'private_sync_off'
     NOT_BATCH_LANE = 'not_batch_lane'
-    LIVE_SESSION = 'live_session'
     POLICY_ERROR = 'policy_error'
 
 

@@ -49,10 +49,14 @@ Time. The default mode compresses what has a setting so the run fits the emulato
 (``testing/batch_push_chain/plans.py`` lists every value): head wait 60 to 10 s, policy hold 180 to 30 s,
 serving pass every 20 to 2 s, newest-commits window 120 to 12 s, the scan pace 300 to 20 s, empty-lane
 back-off 10 to 2 s. ``PUSH_CHAIN_TIMINGS=production`` runs the same tests with production's
-values (about 6 minutes). A paced world's interval travels on the rule's payload, as an operator would
-set it; a production-timing world names none and gets the product's 300 s, except scenario 7, which
-names 120 s (the pace the rule is meant to start at). In both modes the pump runs one flight and one publication at a time, because
-the emulator locks a whole collection for any transaction that queries it (see ``plans.py``).
+values. In both modes the scenario worlds start once the arms' worlds have stopped (the arms are the only
+timed comparison), so a run takes the arms plus the slowest scenario rather than the longer of the two: 129 s
+on a loaded CI runner against 98 s when the seven worlds ran beside the arms; the emulator-proofs job budget
+pays that, not a weaker comparison. A paced world's interval travels on the rule's payload,
+as an operator would set it; a production-timing world names none and gets the product's 300 s, except
+scenario 7, which names 120 s (the pace the rule is meant to start at). In both modes the pump runs one
+flight and one publication at a time, because the emulator locks a whole collection for any transaction
+that queries it (see ``plans.py``).
 
 Other switches: ``PUSH_CHAIN_DIR`` keeps logs, ``results.json`` and ``report.txt`` there;
 ``PUSH_CHAIN_ONLY=arms,unreachable`` runs a subset; ``PUSH_CHAIN_SPAWN=exec`` starts each instance with
@@ -95,8 +99,11 @@ EMULATOR_LOCK_SECONDS = 2.0
 # A scenario that starts only once another one's world has stopped. Every world is a handful of processes
 # on one machine and the arms are compared on their timings, so a scenario added later takes a finished
 # one's place instead of adding to the peak load (a CI runner had none to spare: a harness call of another
-# scenario timed out when scenario 7 first ran beside all the others).
-STARTS_AFTER = {'closing_fails': 'unreachable'}
+# scenario timed out when scenario 7 first ran beside all the others). The arms are the suite's only timed
+# comparison, so every scenario waits for them: beside the seven scenario worlds a class median moved by
+# more than the tolerance between two runs of the same commit (a contended transaction and a wake's
+# busy-claim retries cost seconds each on a loaded runner), which measured the machine, not the rules.
+STARTS_AFTER = {**{name: 'arms' for name in SCENARIOS}, 'closing_fails': 'unreachable'}
 
 
 @pytest.fixture(scope='module')
@@ -406,9 +413,17 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
         before = report.cell(arms['baseline']['rows']['units'], kind, True)
         after = report.cell(arms[arm]['rows']['units'], kind, True)
         stages = [
-            ('committed to written', 'committed_at', 'written_at'),
             ('written to closed', 'written_at', 'closed_at'),
         ]
+        if kind != 'held':
+            # ``held``: the arms put the commit at different instants by design — baseline waits out the
+            # head wait, the cohort skips it — and the cohort's write is then a wake, which may meet a busy
+            # owner claim and retry on the coalescer's schedule (up to SETTLE_SECONDS + the busy delays).
+            # The span from commit to write therefore measures those two instants, not the class's cost.
+            # Its residual slack: the end-to-end median below carries the baseline follower's head wait, so a
+            # cohort regression smaller than that wait stays invisible for this class; the other classes'
+            # commit-to-write stages, which skip the same head, are the tight check for a slow wake.
+            stages.append(('committed to written', 'committed_at', 'written_at'))
         if kind != 'slow' or TIMING is PRODUCTION:
             # Compressed, the order wait of the slow class is the scripted retry (5 s) against a 10 s head
             # wait on a loaded machine, in either arm: it is reported, not compared.
@@ -421,6 +436,7 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
             if now > was + TOLERANCE:
                 problems.append(f'{kind}: {label}, median {now:.2f} s in the {arm} arm, {was:.2f} s in baseline')
     # Where the unit ahead cannot arrive in time, the wait is gone for the cohort and unchanged without the rules.
+    # The cohort's follower still pays the emulator's lock, contended on a loaded runner: allow three of those.
     for kind in ('dead', 'aged', 'held'):
         was = report.median(
             report.cell(arms['baseline']['rows']['units'], kind, True, followers=True), 'ready_at', 'committed_at'
@@ -428,9 +444,17 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
         now = report.median(
             report.cell(arms[arm]['rows']['units'], kind, True, followers=True), 'ready_at', 'committed_at'
         )
-        if was < TIMING.head_wait - 1 or now > max(3.0, TIMING.head_wait / 10):
+        if was < TIMING.head_wait - 1 or now > max(3.0, 3 * EMULATOR_LOCK_SECONDS):
             problems.append(f'{kind}: order wait {was:.2f} s in baseline, {now:.2f} s for the cohort')
     assert not problems, '\n'.join(problems)
+    # The class exists to prove the skip, not only a median: a median can hide one follower that waited and
+    # one that did not. The follower admitted behind its head commits without the head wait. (Later held
+    # followers are not gated: in the production timings their head's remaining hold can be shorter than its
+    # head wait by the time they are ready, and the skip is then correctly declined.)
+    gated = [unit for unit in report.cell(arms[arm]['rows']['units'], 'held', True, followers=True) if unit['gated']]
+    assert gated, 'the arm has no held follower admitted behind its head'
+    kept = [unit['sid'] for unit in gated if 'gone_head_skip' not in (unit.get('flags') or [])]
+    assert not kept, f'{arm}: held followers that kept the head wait: {kept}'
 
 
 def test_with_the_scans_paced_the_writing_instances_read_no_more_per_unit_than_in_baseline(runs):
