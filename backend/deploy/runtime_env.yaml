@@ -4334,7 +4334,7 @@ environments:
               value: 'on'
               category: ops_kill
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
-            ANDROID_BILLING: {value: stripe, category: rollout}
+            ANDROID_BILLING: {value: play, category: rollout}
             PLAY_RTDN_OIDC_AUDIENCE:
               value: https://api.omi.me/v2/internal/play-billing/rtdn
               category: service_discovery
