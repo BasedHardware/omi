@@ -71,8 +71,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   ({int seconds, int bytes})? get freshRingBacklog => null;
   @override
-  ({int processed, int total}) get offlineServerProcessingCounts => (processed: 0, total: 0);
-  @override
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds =>
       (doneSeconds: 0, totalSeconds: 0, tracked: true);
   @override
