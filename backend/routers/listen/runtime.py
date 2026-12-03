@@ -36,9 +36,10 @@ from utils.usage_provenance import live_usage_metadata
 from utils.apps import is_audio_bytes_app_enabled, get_enabled_apps
 from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled, mobile_standard_batch_rollout_enabled
 from config.server_batch import owned as server_batch_owned
-from config import listen_reconnect, reliability_experiments
+from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
-from routers.listen.local_preview import renew_local_preview, renewal_session_mode, restore_non_preview_path
+from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
+from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.observability.fallback import record_fallback
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
 from utils.byok import get_byok_keys
@@ -1037,25 +1038,16 @@ class ListenSessionRuntime:
             restore_non_preview_path(self.receiver)
         if mobile_standard_batch_rollout_enabled():
             await warm_rollout_cohorts(self.request.uid)
-        standard_enabled = mobile_standard_batch_enabled(self.request.uid)
-        if standard_enabled:
-            # A Standard-only client need not have requested preview or warmed its flag.
-            await reliability_experiments.warm(self.request.uid, reliability_experiments.ONE_CAPTURE_TRANSPORT_FLAG_KEY)
-            if renewal_session_mode(self) is False:
-                self.mobile_standard_batch = False
-                # The mode may change before the next inventory refresh is due.
-                self._mobile_batch_checked_at = -float('inf')
-                return
         # Keep live delivery for any enabled integration; inventory errors retain live.
         checked = getattr(self, '_mobile_batch_checked_at', -float('inf'))
         now = time.monotonic()
         if now - checked < 30:
-            if not standard_enabled:
+            if not mobile_standard_batch_enabled(self.request.uid):
                 self.mobile_standard_batch = False
             return
         self._mobile_batch_checked_at = now
         self.mobile_standard_batch = False
-        if standard_enabled and self.private_cloud_sync_enabled:
+        if mobile_standard_batch_enabled(self.request.uid) and self.private_cloud_sync_enabled:
             try:
                 private_enabled = bool(
                     await self.persistence.call(user_db.get_user_private_cloud_sync_enabled, self.request.uid)
@@ -1194,6 +1186,8 @@ class ListenSessionRuntime:
         try:
             await self._run()
         finally:
+            # Also a session that ended before _teardown (prepare's 1013 refusal): the registry is process-wide.
+            unregister_listen_session(self)
             current_listen_policy.reset(policy_token)
             current_demand.reset(demand_token)
             current_routing_cohort.reset(cohort_token)
@@ -1398,6 +1392,10 @@ class ListenSessionRuntime:
             await self._teardown_components()
         finally:
             record_listen_ws_close(self.state, held=held_at_close, teardown_started_at=teardown_started_at)
+            try:
+                record_background_transport_teardown(self, ended_at=teardown_started_at)
+            except Exception as error:
+                logger.warning('Background transport telemetry failed type=%s', type(error).__name__)
             # Receiver finish/drain can settle an exhausted leg or admit a
             # pending paid onset. Count the complete socket after those seams.
             cohort = getattr(self, '_routing_cohort', None)

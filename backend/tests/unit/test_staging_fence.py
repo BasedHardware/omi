@@ -243,6 +243,88 @@ def test_client_allows_staging_db_only_for_staging_in_dev_project(monkeypatch):
     staging_fence.reset_for_tests()
 
 
+def _set_prod_env(monkeypatch, database: str) -> None:
+    _set_env(monkeypatch, {'FIRESTORE_DATABASE_ID': database})
+    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    staging_fence.reset_for_tests()
+
+
+def test_client_allows_listed_prod_db_only_in_prod_project(monkeypatch):
+    _set_prod_env(monkeypatch, 'omi-uc1')
+    assert _client._firestore_database_id('based-hardware') == 'omi-uc1'
+    for project in ('based-hardware-dev', None):
+        with pytest.raises(RuntimeError, match='restricted'):
+            _client._firestore_database_id(project)
+    staging_fence.reset_for_tests()
+
+
+def test_client_refuses_unlisted_prod_db(monkeypatch):
+    _set_prod_env(monkeypatch, 'omi-uc2')
+    with pytest.raises(RuntimeError, match='restricted'):
+        _client._firestore_database_id('based-hardware')
+    staging_fence.reset_for_tests()
+
+
+def test_client_keeps_default_db_when_unset(monkeypatch):
+    for value in ('', '(default)'):
+        _set_prod_env(monkeypatch, value)
+        assert _client._firestore_database_id('based-hardware') is None
+    staging_fence.reset_for_tests()
+
+
+def test_staging_fence_refuses_prod_named_db(monkeypatch):
+    env = _clean_env()
+    env['FIRESTORE_DATABASE_ID'] = 'omi-uc1'
+    _set_env(monkeypatch, env)
+    with pytest.raises(StagingFenceError):
+        _client._firestore_database_id('based-hardware')
+    staging_fence.reset_for_tests()
+
+
+def test_staging_process_cannot_select_prod_named_db_even_past_the_fence(monkeypatch):
+    """The client's own is_staging() guard, independent of the (cached) isolation fence."""
+    env = _clean_env()
+    env['FIRESTORE_DATABASE_ID'] = 'omi-uc1'
+    _set_env(monkeypatch, env)
+    monkeypatch.setattr(staging_fence, 'assert_staging_isolation', lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match='restricted'):
+        _client._firestore_database_id('based-hardware')
+    staging_fence.reset_for_tests()
+
+
+def test_every_prod_client_seam_builds_on_the_listed_db(monkeypatch):
+    """Prod keyless runtime: default, customer, data-plane and pinned seams all select the listed database."""
+    built: list[dict] = []
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            built.append(kwargs)
+
+    _set_prod_env(monkeypatch, 'omi-uc1')
+    for name in (
+        'SERVICE_ACCOUNT_JSON',
+        'GOOGLE_APPLICATION_CREDENTIALS',
+        'FIREBASE_AUTH_CREDENTIALS_PATH',
+        'FIRESTORE_EMULATOR_HOST',
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('OMI_CUSTOMER_DATA_PROJECT', 'based-hardware')
+    monkeypatch.setenv('OMI_FIRESTORE_DATA_PLANE_PROJECT', 'based-hardware')
+    monkeypatch.setattr(_client.firestore, 'Client', _FakeClient)
+    monkeypatch.setattr(_client, '_firestore_client', None)
+
+    _client._build_firestore_client()
+    _client._build_customer_firestore_client()
+    _client._build_data_plane_firestore_client()
+    _client._build_pinned_data_plane_firestore_client('based-hardware')
+
+    assert len(built) == 4
+    for kwargs in built:
+        assert kwargs.get('database') == 'omi-uc1'
+        assert kwargs.get('project') == 'based-hardware'
+    staging_fence.reset_for_tests()
+
+
 def test_client_refuses_staging_db_outside_staging(monkeypatch):
     monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
     monkeypatch.setenv('FIRESTORE_DATABASE_ID', 'staging')

@@ -210,6 +210,7 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         # Dev-only canary (lead2 2afa3e); prod stays "0".
         "PUSHER_STORAGE_PCM_BUDGET_MB": "512",
         "CONVERSATION_TERMINAL_FAMILY_MODE": "on",
+        "BPP_FENCE_PRECONDITION_EXEMPT": "true",
         "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED": "true",
         "SYNC_RECORD_COVERAGE_WAIT_MEMO": "true",
         "SYNC_RECORD_WAIT_MEMO_FIRST": "true",
@@ -245,7 +246,6 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "PLAYBACK_ON_DEMAND_ENABLED": "true",
         "AUDIO_ARCHIVE_LIVE_ENABLED": "true",
         "AUDIO_ARCHIVE_READ_ENABLED": "true",
-        "AUDIO_ARCHIVE_SYNC_ENABLED": "false",
         "AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED": "false",
         "AUDIO_ARCHIVE_PERCENT": "0",
         "AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT": "0",

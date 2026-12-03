@@ -411,6 +411,8 @@ class AnalyticsManager {
       'Calendar Enabled': _preferences.calendarEnabled,
       'Primary Language': _preferences.userPrimaryLanguage,
       'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
+      if (PlatformService.isIOS || PlatformService.isAndroid)
+        'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
     });
   }
 

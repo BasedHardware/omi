@@ -137,9 +137,6 @@ environment_shared:
         AUDIO_ARCHIVE_READ_ENABLED:
           value: 'true'
           category: rollout
-        AUDIO_ARCHIVE_SYNC_ENABLED:
-          value: 'false'
-          category: rollout
         AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
           value: 'false'
           category: rollout
@@ -623,9 +620,6 @@ environment_shared:
         AUDIO_ARCHIVE_READ_ENABLED:
           value: 'true'
           category: rollout
-        AUDIO_ARCHIVE_SYNC_ENABLED:
-          value: 'false'
-          category: rollout
         AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
           value: 'false'
           category: rollout
@@ -1048,9 +1042,6 @@ environment_shared:
           AUDIO_ARCHIVE_READ_ENABLED:
             value: 'true'
             category: rollout
-          AUDIO_ARCHIVE_SYNC_ENABLED:
-            value: 'false'
-            category: rollout
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'false'
             category: rollout
@@ -1452,9 +1443,6 @@ environment_shared:
           AUDIO_ARCHIVE_READ_ENABLED:
             value: 'true'
             category: rollout
-          AUDIO_ARCHIVE_SYNC_ENABLED:
-            value: 'false'
-            category: rollout
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'false'
             category: rollout
@@ -1835,9 +1823,6 @@ environment_shared:
           AUDIO_ARCHIVE_READ_ENABLED:
             value: 'true'
             category: rollout
-          AUDIO_ARCHIVE_SYNC_ENABLED:
-            value: 'false'
-            category: rollout
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'false'
             category: rollout
@@ -2189,9 +2174,6 @@ environment_shared:
             category: rollout
           AUDIO_ARCHIVE_READ_ENABLED:
             value: 'true'
-            category: rollout
-          AUDIO_ARCHIVE_SYNC_ENABLED:
-            value: 'false'
             category: rollout
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'false'
