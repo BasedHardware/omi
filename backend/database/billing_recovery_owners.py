@@ -172,8 +172,8 @@ def finish_email_proof(keys: RecoveryKeys, challenge: str, uid: str, email_diges
     run_transactional(client, apply, transient=True)
 
 
-def find_email_owner(email_digest: str) -> dict | None:
-    client = get_data_plane_firestore_client()
+def find_email_owner(email_digest: str, *, firestore_client=None) -> dict | None:
+    client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     matches = (
         client.collection(OWNER_COLLECTION)
         .where(filter=FieldFilter('verified_email_digest', '==', email_digest))

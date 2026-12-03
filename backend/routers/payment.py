@@ -1756,7 +1756,7 @@ PLAY_CHECKOUT_REFUSED = 'Checkout refused: Google Play already bills this user.'
 
 
 async def _stripe_authority_uid(subscription_id: str | None, fallback_uid: str | None) -> str | None:
-    keys = billing_recovery_owners.configured_keys()
+    keys = await run_blocking(db_executor, billing_recovery_owners.configured_keys)
     if keys is None or not subscription_id:
         return fallback_uid
     owner = await run_blocking(db_executor, billing_recovery_owners.stripe_owner, keys, subscription_id)
@@ -1936,7 +1936,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 logger.error(f"[WEBHOOK ERROR] No uid found in checkout session {session.get('id')}")
                 return {"status": "error", "message": "No user identifier found"}
 
-            keys = billing_recovery_owners.configured_keys()
+            keys = await run_blocking(db_executor, billing_recovery_owners.configured_keys)
             if keys is not None and session.get('id') and session.get('subscription'):
                 if await _stripe_authority_uid(session['subscription'], uid) != uid:
                     # A legacy or current Checkout replay cannot act on the initial owner.
