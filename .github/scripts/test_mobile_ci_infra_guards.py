@@ -173,12 +173,18 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                     "elsewhere keeps post-job saves off the compile-smoke wall); a second "
                     "writer also races the shared key",
                 )
-        writer_condition = str(self.jobs[NDK_CACHE_WRITER].get("if", ""))
+        def selected_events(job_id):
+            condition = str(self.jobs[job_id]["if"])
+            prefix = "!cancelled() && needs.changes.result == 'success' && ("
+            self.assertTrue(condition.startswith(prefix) and condition.endswith(")"), job_id)
+            return condition[len(prefix):-1]
+
+        writer_condition = selected_events(NDK_CACHE_WRITER)
         for job_id in NDK_JOBS:
             if job_id == NDK_CACHE_WRITER:
                 continue
             with self.subTest(reader=job_id):
-                reader_condition = str(self.jobs[job_id].get("if", ""))
+                reader_condition = selected_events(job_id)
                 # The reader's whole condition must appear as a disjunct of the
                 # writer's, so any event or path filter that runs a reader also
                 # runs the writer; otherwise a reader's first run per ref would
