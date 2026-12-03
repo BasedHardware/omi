@@ -193,7 +193,8 @@ async def following(uid: str, row, read, frames, *, current_generation=None):
 
     if not entries:
         if not text_stored(row):
-            metrics.safe_metric(lambda: metrics.SUMMARY_FOLLOWS.labels('nothing_to_follow').inc())
+            outcome = 'redis_error_at_open' if redis is None else 'nothing_to_follow'
+            metrics.safe_metric(lambda: metrics.SUMMARY_FOLLOWS.labels(outcome).inc())
             return None
 
         async def stored_now():
@@ -287,6 +288,9 @@ async def _follow(uid, cid, redis, read, frames, *, seconds=FOLLOW_SECONDS, rech
                 return
             if not await woke(BEAT_SECONDS):
                 yield ': heartbeat\n\n'
+    except Exception:
+        outcome = 'stream_error'
+        raise
     finally:
         metrics.safe_metric(lambda: metrics.SUMMARY_FOLLOWS.labels(outcome).inc())
         metrics.safe_metric(lambda: metrics.SUMMARY_FOLLOW_SECTIONS.observe(sections))

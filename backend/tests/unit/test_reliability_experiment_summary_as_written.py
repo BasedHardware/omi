@@ -556,6 +556,21 @@ async def test_old_generation_cannot_publish_stale_text(on, redis, monkeypatch):
 async def test_transient_database_error_remains_retryable(on, redis):
     with summary_feed.open('u', row(), 'token') as feed:
         feed.stored()
+    errors = metrics.SUMMARY_FOLLOWS.labels('stream_error')
+    before = errors._value.get()
     stream = await summary_feed.following('u', writing(), Reader(RuntimeError('transient')), FRAMES)
     with pytest.raises(RuntimeError, match='transient'):
         await collect(stream)
+    assert errors._value.get() == before + 1
+
+
+@pytest.mark.asyncio
+async def test_feed_open_outage_is_counted_as_a_fallback(monkeypatch):
+    async def offline():
+        raise ConnectionError('synthetic outage')
+
+    monkeypatch.setattr(redis_db, 'get_async_redis_client', offline)
+    errors = metrics.SUMMARY_FOLLOWS.labels('redis_error_at_open')
+    before = errors._value.get()
+    assert await summary_feed.following('u', writing(v3_process_pending=True), Reader(stored_row()), FRAMES) is None
+    assert errors._value.get() == before + 1

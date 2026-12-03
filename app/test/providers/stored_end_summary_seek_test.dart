@@ -111,6 +111,23 @@ void main() {
     });
   });
 
+  test('overlapping Ends keep separate waits and a cached match starts immediately', () {
+    fakeAsync((async) {
+      ReliabilityExperiments.overrideForTesting({'summary_as_written'});
+      final f = Fixture()..storedEnd();
+      expect(f.seek(), isTrue);
+      f.rows.add(row('other', closedBy: otherEnd));
+      expect(f.v3.seekConversationOfStoredEnd(otherEnd, rows: () => f.rows, readRecent: f.readRecent), isTrue);
+      async.flushMicrotasks();
+      expect(f.asked, [('other', true)]);
+      f.rows.add(row('mine', closedBy: endAt));
+      async.elapse(const Duration(milliseconds: 1500));
+      expect(f.asked, [('other', true), ('mine', true)]);
+      expect(f.reads, 0);
+      f.v3.dispose();
+    });
+  });
+
   test('one bounded re-read 1.5 s after the answer finds the conversation and starts its waits', () {
     fakeAsync((async) {
       ReliabilityExperiments.overrideForTesting({'summary_as_written'});

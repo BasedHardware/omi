@@ -373,6 +373,7 @@ An arm env name that ends in `+` (`"OMI_RELIABILITY_EXPERIMENTS+": "name"`) adds
 list instead of replacing it, so one arm can put an experiment on top of whatever every scenario already runs with.
 Output: `DIR/<arm>/` (a `scenario run` layout per arm: `base/` and `head/` in the two-ref form), `DIR/.arms/`
 (each arm's effective overlay, 0600) and `compare.json` (schema 2):
+The `summary_speed.json` comparison preserves each scenario’s prerequisite flags in both arms. The treatment adds the four summary rules to that same configuration.
 
 ```
 {"schema": 2, "baseline": NAME,
@@ -729,5 +730,3 @@ $HEAVY run -- python -m testing.pipeline_lab run --day "$DAY" --ref <branch|sha>
 python -m testing.pipeline_lab serve --port 8765 --allow-login "$TAILNET_LOGIN" &   # stop it by PID when done
 tailscale serve --bg --https=8765 http://127.0.0.1:8765
 ```
-
-The `summary_speed.json` comparison preserves each scenario’s prerequisite flags in both arms. The treatment adds the four summary rules to that same configuration.
