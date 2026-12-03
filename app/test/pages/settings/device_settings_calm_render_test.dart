@@ -6,6 +6,10 @@ import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/pendant_journal/store.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -210,6 +214,28 @@ Wal _stalledUpload() => Wal(
       device: 'pendant',
     );
 
+class _SignOutAuth extends Fake implements AuthService {
+  var uid = 'alpha';
+  var cleared = false;
+  @override
+  String? get localSignOutOwner => uid;
+  @override
+  AuthSessionSnapshot? captureSessionSnapshot({String? expectedUid}) => null;
+  @override
+  bool Function() captureSignOutFence() {
+    final captured = uid;
+    return () => uid == captured;
+  }
+
+  @override
+  Future<bool> signOutIfCurrent(bool Function() current, Future<void> Function() clear) async {
+    if (!current()) return false;
+    await clear();
+    cleared = true;
+    return true;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -341,6 +367,38 @@ void main() {
               signedIn = false;
             }),
         isFalse);
+  });
+
+  testWidgets('an expired owner can delete a partial recording only while the same owner remains', (tester) async {
+    await pumpDevice(tester);
+    final root = tester.element(find.byType(DeviceSettings));
+    final locale = lookupAppLocalizations(const Locale('en'));
+    final store = PendantJournalStore.open(':memory:');
+    addTearDown(store.dispose);
+    for (final owner in ['alpha', 'beta']) {
+      final source = store.start((owner: owner, device: 'ab' * 32, epoch: 'cd' * 16, generation: 1));
+      store.append(source, 9, 0, [0xf8, ...List.filled(20, 0)]);
+      store.closeSource(source);
+    }
+    final auth = _SignOutAuth();
+    final journal = PendantJournal.withStore(store);
+    for (final switchOwners in [true, false]) {
+      auth.uid = 'alpha';
+      final done = confirmAndSignOut(root, authService: auth, pendantJournal: journal);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(locale.signOutPartialAudio), findsOneWidget);
+      expect(find.text(locale.signOutUploadFirst), findsNothing);
+      if (!switchOwners) await writeFrame(tester, '003-mobile-ios-sign-out-partial');
+      if (switchOwners) auth.uid = 'beta';
+      await tester.tap(find.text(locale.delete).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await done;
+      expect(store.pendingFrames('alpha'), switchOwners ? 1 : 0);
+      expect(store.pendingFrames('beta'), 1);
+      expect(auth.cleared, !switchOwners);
+    }
   });
 
   testWidgets('journal settings and pending sign-out actions', (tester) async {

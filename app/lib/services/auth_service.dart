@@ -403,6 +403,8 @@ class AuthService {
 
   Future<void> signOut() => runAccountMutation(_signOut);
 
+  String? get localSignOutOwner => _tokenGateway.currentUser?.uid;
+
   /// Includes anonymous/expired sessions, whose settings can still offer sign-out.
   bool Function() captureSignOutFence() {
     final uid = _tokenGateway.currentUser?.uid;

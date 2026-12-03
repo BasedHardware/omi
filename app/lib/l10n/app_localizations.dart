@@ -29112,7 +29112,7 @@ abstract class AppLocalizations {
   /// Sign-out dialog for pendant audio belonging to the signed-in account. Duration is rounded up to whole minutes.
   ///
   /// In en, this message translates to:
-  /// **'{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio on this phone for your next sign-in or delete it permanently.'**
+  /// **'{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio here for your next sign-in or delete this phone’s copy.'**
   String signOutJournalPending(int minutes);
 
   /// Sign-out action to upload pending audio before leaving the account.
@@ -29138,6 +29138,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sign-out could not finish. Check which account is open, then try signing out again.'**
   String get signOutCouldNotFinish;
+
+  /// Shown when only unconfirmed pieces of pendant audio remain. They cannot be uploaded as a complete frame.
+  ///
+  /// In en, this message translates to:
+  /// **'Part of a recording could not be uploaded. You can keep it here for your next sign-in or delete this phone’s copy.'**
+  String get signOutPartialAudio;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

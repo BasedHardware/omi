@@ -20504,7 +20504,7 @@
     "@firmwareBatteryNeedsCharger": {
         "description": "Firmware update blocked: the pendant's low battery reading is not believable (stuck or unconfirmed), so the app asks the user to charge it instead of quoting the number."
     },
-    "signOutJournalPending": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio on this phone for your next sign-in or delete it permanently.",
+    "signOutJournalPending": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio here for your next sign-in or delete this phone’s copy.",
     "@signOutJournalPending": {
         "description": "Sign-out dialog for pendant audio belonging to the signed-in account. Duration is rounded up to whole minutes.",
         "placeholders": {
@@ -20529,5 +20529,9 @@
     "signOutCouldNotFinish": "Sign-out could not finish. Check which account is open, then try signing out again.",
     "@signOutCouldNotFinish": {
         "description": "Recovery guidance when a sign-out action or its local storage update fails."
+    },
+    "signOutPartialAudio": "Part of a recording could not be uploaded. You can keep it here for your next sign-in or delete this phone’s copy.",
+    "@signOutPartialAudio": {
+        "description": "Shown when only unconfirmed pieces of pendant audio remain. They cannot be uploaded as a complete frame."
     }
 }

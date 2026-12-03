@@ -18,16 +18,28 @@ import 'leaf.dart';
 import 'store.dart';
 import 'transport.dart';
 
+class JournalSignOutHold {
+  final Future<void> settled;
+  final void Function() release;
+  final Future<void> Function(bool Function() allowed) upload;
+  JournalSignOutHold(this.settled, this.release, this.upload);
+}
+
 /// One store for the app. SQLite fences a previous writer across process
 /// restart. Only the authenticated account may enumerate or drain its rows.
 class PendantJournal {
   static final instance = PendantJournal();
+  PendantJournal();
+  PendantJournal.withStore(PendantJournalStore store)
+      : _store = store,
+        _opening = Future.value(store);
   Future<PendantJournalStore>? _opening;
   PendantJournalStore? _store;
   JournalKey? _key;
   int? _source;
   Object? _controller;
   int _revision = 0;
+  final _replays = <Future<void>>{};
   final _signOutHolds = <String, Object>{};
   Timer? _wake;
   Future<void>? _sending;
@@ -266,15 +278,23 @@ class PendantJournal {
     }
   }
 
-  /// Seal only after the reader chooses a sign-out action. A denied upload
-  /// leaves the account signed in and a later fresh epoch may resume capture.
-  void Function() holdForSignOut(String owner) {
+  /// Stop both producers before taking the snapshot the confirmation describes.
+  /// Any server Put already on the wire may finish. Its stale callback cannot
+  /// mark local bytes STORED or remove them from an explicit local deletion.
+  JournalSignOutHold holdForSignOut(String owner) {
     final token = Object();
     _signOutHolds[owner] = token;
-    if (_key?.owner == owner) _sealWriter();
-    return () {
+    _revision++;
+    if (_key?.owner == owner && _controller != null) disconnect(_controller!);
+    final active = [..._replays, if (_sending case final send?) send];
+    return JournalSignOutHold(Future.wait(active).then((_) {}), () {
       if (identical(_signOutHolds[owner], token)) _signOutHolds.remove(owner);
-    };
+    }, (allowed) => _recover(owner, allowed, token));
+  }
+
+  Future<int> drainableFrames(String owner) async {
+    if (_store == null && !await File(await _path()).exists()) return 0;
+    return (await _open()).drainableFrames(owner);
   }
 
   Future<int> pendingFrames(String owner) async {
@@ -289,9 +309,16 @@ class PendantJournal {
 
   /// A returning account can flush its closed sources without a paired device.
   /// Discovery carries no manifest or audio. Old servers answer 404.
-  Future<void> recover(String owner, bool Function() cloudAllowed) async {
+  Future<void> recover(String owner, bool Function() cloudAllowed) {
+    final operation = _recover(owner, cloudAllowed, null);
+    _replays.add(operation);
+    return operation.whenComplete(() => _replays.remove(operation));
+  }
+
+  Future<void> _recover(String owner, bool Function() cloudAllowed, Object? hold) async {
     try {
-      if (!enabled || owner.isEmpty || !cloudAllowed() || !await hasReplayWork(owner)) return;
+      bool permitted() => identical(_signOutHolds[owner], hold) && cloudAllowed();
+      if (!enabled || owner.isEmpty || !permitted() || !await hasReplayWork(owner) || !permitted()) return;
       if (_key?.owner == owner && _allowed?.call() == true) {
         await drain();
         return;
@@ -305,7 +332,7 @@ class PendantJournal {
       bool current() =>
           revision == _revision &&
           auth.isSessionSnapshotCurrent(session) &&
-          cloudAllowed() &&
+          permitted() &&
           !SharedPreferencesUtil().useCustomStt &&
           !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal &&
           Env.apiBaseUrl == base;

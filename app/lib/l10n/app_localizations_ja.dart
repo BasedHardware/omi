@@ -16313,7 +16313,7 @@ class AppLocalizationsJa extends AppLocalizations {
       other: '$minutes minutes not uploaded yet.',
       one: '1 minute not uploaded yet.',
     );
-    return '$_temp0 You can keep this audio on this phone for your next sign-in or delete it permanently.';
+    return '$_temp0 You can keep this audio here for your next sign-in or delete this phone’s copy.';
   }
 
   @override
@@ -16329,4 +16329,8 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get signOutCouldNotFinish =>
       'Sign-out could not finish. Check which account is open, then try signing out again.';
+
+  @override
+  String get signOutPartialAudio =>
+      'Part of a recording could not be uploaded. You can keep it here for your next sign-in or delete this phone’s copy.';
 }

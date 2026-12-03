@@ -2,7 +2,7 @@
   "strings": [
     {
       "key": "signOutJournalPending",
-      "en": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio on this phone for your next sign-in or delete it permanently.",
+      "en": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio here for your next sign-in or delete this phone’s copy.",
       "description": "Sign-out dialog for pendant audio belonging to the signed-in account. Duration is rounded up to whole minutes.",
       "placeholders": {
         "minutes": {
@@ -30,6 +30,11 @@
       "key": "signOutCouldNotFinish",
       "en": "Sign-out could not finish. Check which account is open, then try signing out again.",
       "description": "Recovery guidance when a sign-out action or its local storage update fails."
+    },
+    {
+      "key": "signOutPartialAudio",
+      "en": "Part of a recording could not be uploaded. You can keep it here for your next sign-in or delete this phone’s copy.",
+      "description": "Shown when only unconfirmed pieces of pendant audio remain. They cannot be uploaded as a complete frame."
     }
   ]
 }

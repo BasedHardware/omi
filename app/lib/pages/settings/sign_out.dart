@@ -81,25 +81,24 @@ Future<void> clearPreferencesForSignOut() async {
 
 enum JournalSignOutChoice { upload, delete, keep }
 
-Future<JournalSignOutChoice?> showJournalSignOutPrompt(BuildContext context, int minutes) {
+Future<JournalSignOutChoice?> showJournalSignOutPrompt(BuildContext context, int minutes, {bool allowUpload = true}) {
   final l10n = context.l10n;
   return showDialog<JournalSignOutChoice>(
     context: context,
     builder: (dialog) => OmiAlertDialog(
       title: l10n.signOutQuestion,
-      message: l10n.signOutJournalPending(minutes),
+      message: minutes == 0 ? l10n.signOutPartialAudio : l10n.signOutJournalPending(minutes),
       actions: [
-        OmiDialogAction(
-            label: l10n.signOutUploadFirst,
-            isDefault: true,
-            onPressed: () => Navigator.pop(dialog, JournalSignOutChoice.upload)),
+        if (minutes > 0 && allowUpload)
+          OmiDialogAction(
+              label: l10n.signOutUploadFirst, onPressed: () => Navigator.pop(dialog, JournalSignOutChoice.upload)),
         OmiDialogAction(
             label: l10n.signOutKeepAudio, onPressed: () => Navigator.pop(dialog, JournalSignOutChoice.keep)),
         OmiDialogAction(
             label: l10n.delete,
             isDestructive: true,
             onPressed: () => Navigator.pop(dialog, JournalSignOutChoice.delete)),
-        OmiDialogAction(label: l10n.cancel, onPressed: () => Navigator.pop(dialog)),
+        OmiDialogAction(label: l10n.cancel, isDefault: true, onPressed: () => Navigator.pop(dialog)),
       ],
     ),
   );
@@ -123,58 +122,67 @@ Future<bool> uploadBeforeSignOut({
   return current() && remaining == 0;
 }
 
-Future<void> confirmAndSignOut(BuildContext context) async {
-  final auth = AuthService.instance;
-  final owner = auth.captureSessionSnapshot();
-  final journal = PendantJournal.instance;
+Future<void> confirmAndSignOut(BuildContext context, {AuthService? authService, PendantJournal? pendantJournal}) async {
+  final auth = authService ?? AuthService.instance;
+  final owner = auth.localSignOutOwner;
+  final journal = pendantJournal ?? PendantJournal.instance;
   final current = auth.captureSignOutFence();
   final l10n = context.l10n;
   Future<int?> knownFrames() async {
     if (owner == null) return 0;
     try {
-      return await journal.pendingFrames(owner.ownerUid);
+      return await journal.pendingFrames(owner);
     } catch (_) {
       return null;
     }
   }
 
+  Future<bool> confirmEmpty(int? frames) => showOmiConfirm(context,
+      title: l10n.signOutQuestion,
+      message: l10n.signOutConfirmation,
+      confirmLabel: frames == null ? l10n.signOutKeepAudio : l10n.signOut,
+      destructive: true);
   int? frames;
-  void Function()? releaseHold;
+  JournalSignOutHold? hold;
   try {
     frames = await knownFrames();
     if (!context.mounted || !current()) return;
-    if (frames == null || frames == 0) {
-      final confirmed = await showOmiConfirm(context,
-          title: l10n.signOutQuestion,
-          message: l10n.signOutConfirmation,
-          confirmLabel: frames == null ? l10n.signOutKeepAudio : l10n.signOut,
-          destructive: true);
-      if (!confirmed || !current() || !context.mounted) return;
-      if (owner != null) {
-        releaseHold = journal.holdForSignOut(owner.ownerUid);
-        if (frames != null) frames = await knownFrames();
-      }
-    }
-    if (!context.mounted || !current()) return;
-    if (owner != null && frames != null && frames > 0) {
-      final choice = await showJournalSignOutPrompt(context, (frames + 2999) ~/ 3000);
-      if (choice == null || !current() || !context.mounted) return;
-      releaseHold ??= journal.holdForSignOut(owner.ownerUid);
-      if (choice == JournalSignOutChoice.upload) {
+    final askedEmpty = frames == null || frames == 0;
+    if (askedEmpty && (!await confirmEmpty(frames) || !current() || !context.mounted)) return;
+    if (owner != null) {
+      hold = journal.holdForSignOut(owner);
+      await hold.settled;
+      if (!current() || !context.mounted) return;
+      frames = await knownFrames();
+      if (!current() || !context.mounted) return;
+      if (!askedEmpty &&
+          (frames == null || frames == 0) &&
+          (!await confirmEmpty(frames) || !current() || !context.mounted)) return;
+      while (frames != null && frames > 0) {
+        final sendable = await journal.drainableFrames(owner);
+        if (!context.mounted || !current()) return;
+        final choice = await showJournalSignOutPrompt(context, (sendable + 2999) ~/ 3000,
+            allowUpload: auth.captureSessionSnapshot(expectedUid: owner) != null);
+        if (choice == null || !current() || !context.mounted) return;
+        if (choice == JournalSignOutChoice.delete) {
+          await journal.erase(owner, pendingOnly: true, authorized: current);
+          break;
+        }
+        if (choice == JournalSignOutChoice.keep) break;
         final user = context.read<UserProvider>();
+        final upload = hold.upload;
         final complete = await uploadBeforeSignOut(
             current: current,
-            pending: () => journal.pendingFrames(owner.ownerUid),
-            upload: () => journal.recover(
-                owner.ownerUid, () => current() && user.privateCloudSyncKnown && user.privateCloudSyncEnabled));
+            pending: () => journal.drainableFrames(owner),
+            upload: () => upload(() => current() && user.privateCloudSyncKnown && user.privateCloudSyncEnabled));
         if (!complete) {
           if (context.mounted && current()) {
             await showOmiAlert(context, title: l10n.signOutQuestion, message: l10n.signOutUploadIncomplete);
           }
           return;
         }
-      } else if (choice == JournalSignOutChoice.delete) {
-        await journal.erase(owner.ownerUid, pendingOnly: true, authorized: current);
+        frames = await knownFrames();
+        if (frames == null || !current()) return;
       }
     }
     if (!current()) return;
@@ -191,6 +199,6 @@ Future<void> confirmAndSignOut(BuildContext context) async {
       await showOmiAlert(context, title: l10n.signOutQuestion, message: l10n.signOutCouldNotFinish);
     }
   } finally {
-    releaseHold?.call();
+    hold?.release();
   }
 }
