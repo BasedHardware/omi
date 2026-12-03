@@ -218,6 +218,36 @@ class AppLocalizationsBg extends AppLocalizations {
   String get tapSyncToStart => 'Натиснете Синхронизирай за начало';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'Медальонът не е свързан. Свържете за синхронизация.';
 
   @override
@@ -13398,7 +13428,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудиофайлове';
 
   @override
-  String get syncDetailsServerJobs => 'Задачи на сървъра (готови / общо)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Качени файлове в очакване на резултати';
 
   @override
   String get syncDetailsCopy => 'Копиране на данните за поддръжката';
@@ -15721,6 +15751,24 @@ class AppLocalizationsBg extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Някои записи все още са на устройството. Оставете ги да приключат със синхронизирането към телефона, след което започнете актуализацията.';
+
+  @override
+  String get deleteFromServerTitle => 'Изтриване навсякъде?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Този запис е качен, но все още не е транскрибиран. Изтриването му окончателно премахва и копието на сървърите на Omi, така че никога няма да бъде транскрибиран. Това не може да бъде отменено.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Вече е транскрибиран. Изтрийте разговора му, за да го премахнете.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Обработката на този запис ще продължи. Можете да изтриете разговора, когато се появи.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Изтриването тук премахва копието от телефона. Разговорите за вече транскрибираните записи остават.';
 
   @override
   String get batteryRestartToRefresh => 'Рестартирайте Omi, за да опресните стойността';

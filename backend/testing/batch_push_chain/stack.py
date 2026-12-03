@@ -156,7 +156,11 @@ class World:
             'out': str(self.dir / f'{name}.json'),
             'faults': {
                 **files,
-                **{key: value for key, value in (faults or {}).items() if key in ('wake_settle', 'backoff_base')},
+                **{
+                    key: value
+                    for key, value in (faults or {}).items()
+                    if key in ('wake_settle', 'backoff_base', 'discover_first_close')
+                },
             },
         }
         for key in files:

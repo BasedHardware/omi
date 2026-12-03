@@ -217,6 +217,36 @@ class AppLocalizationsBn extends AppLocalizations {
   String get tapSyncToStart => 'শুরু করতে সিঙ্ক ট্যাপ করুন';
 
   @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+
+  @override
   String get pendantNotConnected => 'পেন্ডেন্ট সংযুক্ত নয়। সিঙ্ক করতে সংযুক্ত করুন।';
 
   @override
@@ -13349,7 +13379,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncDetailsAudioFiles => 'অডিও ফাইল';
 
   @override
-  String get syncDetailsServerJobs => 'সার্ভার জব (সম্পন্ন / মোট)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'ফলাফলের অপেক্ষায় থাকা আপলোড করা ফাইল';
 
   @override
   String get syncDetailsCopy => 'সাপোর্টের জন্য বিবরণ কপি করুন';
@@ -15664,6 +15694,24 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'কিছু রেকর্ডিং এখনও আপনার ডিভাইসে রয়েছে। সেগুলিকে আপনার ফোনে সিঙ্ক শেষ হতে দিন, তারপর আপডেট শুরু করুন।';
+
+  @override
+  String get deleteFromServerTitle => 'সব জায়গা থেকে মুছবেন?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'এই রেকর্ডিংটি আপলোড হয়েছে কিন্তু এখনও ট্রান্সক্রাইব হয়নি। এটি মুছলে Omi-র সার্ভারের কপিটিও স্থায়ীভাবে মুছে যাবে, তাই এটি আর কখনও ট্রান্সক্রাইব হবে না। এটি পূর্বাবস্থায় ফেরানো যাবে না।';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'ইতিমধ্যে ট্রান্সক্রাইব হয়েছে। সরাতে এর কথোপকথনটি মুছুন।';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'এই রেকর্ডিং প্রক্রিয়াকরণ চলবে। কথোপকথনটি দেখা গেলে আপনি সেটি মুছে ফেলতে পারবেন।';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'এখানে মুছলে ফোনের কপি সরবে। ইতিমধ্যে প্রতিলিখিত রেকর্ডিংয়ের কথোপকথন থেকে যাবে।';
 
   @override
   String get batteryRestartToRefresh => 'রিফ্রেশ করতে Omi পুনরায় চালু করুন';
