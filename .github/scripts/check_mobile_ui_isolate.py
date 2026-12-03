@@ -163,7 +163,7 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         "wal-index-sha256",
-        re.compile(r"\bsha256\s*\.\s*convert\s*\("),
+        re.compile(r"\b_?sha256\s*\.\s*(?:convert|bind|startChunkedConversion)\s*\("),
         "avoid per-save SHA-256 over index bytes (#27165); document a bounded input at the call site",
         path_filter=re.compile(r"^app/lib/utils/wal_index_worker\.dart$"),
     ),
