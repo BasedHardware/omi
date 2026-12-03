@@ -461,6 +461,7 @@ def child_env_for(cfg: HarnessConfig) -> dict[str, str]:
         env["OMI_STT_STUB"] = "1"
     if cfg.provider_mode == "offline" and os.environ.get("PENDANT_JOURNAL_ENROLL_PERCENT") == "100":
         env["PENDANT_JOURNAL_ENROLL_PERCENT"] = "100"
+        env["BUCKET_BATCH_PIPELINE"] = "demo-pendant-batch-inputs"
     local_stt.apply_to_backend_env(cfg, env)
     local_voice.apply_to_backend_env(cfg, env)
     return env

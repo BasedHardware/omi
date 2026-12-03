@@ -2664,6 +2664,8 @@ class ListenReceiver(ReplayFilterMixin):
                     with reservation as frame:
                         source_claim = self._pending_source_frame
                         self._pending_source_frame = None
+                        if request.source in ('omi', None):
+                            pendant_journal_shadow.socket(data, source_claim)
                         if len(data) <= 2:
                             if data:
                                 await self.raw_archive.append(
@@ -2743,8 +2745,6 @@ class ListenReceiver(ReplayFilterMixin):
                         telemetry_call(
                             self.host, 'demand_telemetry', 'capture', len(decoded) / (2 * request.sample_rate)
                         )
-                        if request.source in ('omi', None):
-                            pendant_journal_shadow.legacy('socket', len(data))
                         self._capture('capture_client_audio', decoded)
                         if self.capture_timeline is not None:
                             # Ring, STT and pusher share exact capture samples. The

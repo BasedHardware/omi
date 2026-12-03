@@ -775,7 +775,13 @@ async def accept_upload(
                     future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                     return start_response(status)
         phase = 'ownership_fence'
-        mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
+        # A committed journal obligation has no eligible legacy claimant. Use the ordinary
+        # batch-only admission rules for that source, including language/provider routing.
+        mode = (
+            LegacySyncMode.DARK
+            if admission_store is not None
+            else await run_blocking(db_executor, legacy_dark.current_mode, uid)
+        )
         adopt = None
         if previous:
             if mode is LegacySyncMode.ON:

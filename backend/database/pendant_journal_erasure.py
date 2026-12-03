@@ -1,5 +1,7 @@
 """Erase originals under a generation fence. A crash leaves a discoverable erasure request."""
 
+from database.pendant_journal_intake import dispatch_queue, erasure_queue, owners
+from database.legal_holds import journal_erasure_unit
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.pendant_journal_page import Key
 from utils.batch_pipeline.pendant_journal_archive import Intent, erase_versions
@@ -20,33 +22,41 @@ def qualify_bucket(bucket):
         raise RuntimeError('journal bucket does not permit immediate physical erasure')
 
 
-def erase_owner(uid, *, client=None, bucket=None, revoke=False, expected=None):
-    from utils.batch_pipeline.pendant_journal_service import repository
-    from utils.other.storage import get_private_cloud_sync_bucket
+def erase_owner(uid, *, client=None, bucket=None, revoke=False, expected=None, stage=None):
+    from database._client import get_data_plane_firestore_client
+    from database.pendant_journal_intake import Intake
 
-    repo = repository(uid, client)
+    client = get_data_plane_firestore_client() if client is None else client
     owner_key = privacy_owner_key(uid)
-    root = repo.client.collection('pendant_journal_' + repo.stage).document(owner_key)
-    pending = repo.client.collection('pendant_journal_erasures_' + repo.stage).document(owner_key)
+    # Account privacy applies to both namespaces on the routed customer database.
+    # A recovery row is narrower and can never revoke a later enrollment.
+    stages = ('prod', 'dev') if stage is None else (stage,)
+    repos = [Intake(client, name, lambda *_: None) for name in stages]
 
     def begin(tx):
-        snap = root.get(transaction=tx)
-        state = snap.to_dict() or {}
-        generation = state.get('generation')
-        if expected is not None and generation != expected:
-            return None
+        states = [(repo, owners(client, repo.stage).document(owner_key).get(transaction=tx)) for repo in repos]
         if revoke:
-            tx.update(repo.client.collection('users').document(uid), {'store_recording_permission': False})
-        if not state or state.get('state') == 'erased':
-            return None
-        if state.get('state') == 'open':
-            tx.update(root, {'state': 'draining'})
-        tx.set(pending, {'uid': uid, 'generation': generation, 'available': snap.read_time.timestamp() + 60})
-        return generation
+            tx.update(client.collection('users').document(uid), {'store_recording_permission': False})
+        pending = []
+        for repo, snap in states:
+            state = snap.to_dict() or {}
+            generation = state.get('generation')
+            if not state or state.get('state') == 'erased' or (expected is not None and generation != expected):
+                continue
+            if state.get('state') == 'open':
+                tx.update(snap.reference, {'state': 'draining'})
+            marker = erasure_queue(client, repo.stage).document(owner_key)
+            tx.set(marker, {'uid': uid, 'generation': generation, 'available': snap.read_time.timestamp() + 60})
+            pending.append((repo, snap.reference, marker, generation))
+        return pending
 
-    generation = repo._tx(begin)
-    if generation is None:
-        return
+    for repo, root, pending, generation in repos[0]._tx(begin):
+        _erase_generation(uid, owner_key, repo, root, pending, generation, bucket)
+
+
+def _erase_generation(uid, owner_key, repo, root, pending, generation, bucket):
+    from utils.other.storage import get_private_cloud_sync_bucket
+
     key = Key(owner_key, Source('0' * 64, '0' * 32), generation, 0)
     if not repo.fence_owner(key, lambda tx, k: None):
         raise RuntimeError('journal readers draining')
@@ -59,19 +69,22 @@ def erase_owner(uid, *, client=None, bucket=None, revoke=False, expected=None):
 
     def remove(*refs):
         def drop(tx):
+            unit.fence(tx)
             if still_erasing(tx):
                 for ref in refs:
                     tx.delete(ref)
 
-        repo._tx(drop)
+        with journal_erasure_unit(uid, firestore_client=repo.client) as unit:
+            repo._tx(drop)
 
     def erase_object(row):
         if row['bucket'] != bucket.name:
             raise RuntimeError('journal archive bucket mismatch')
         intent = Intent(owner_key, row['object'])
         for _ in range(32):
-            if erase_versions(bucket, intent):
-                return
+            with journal_erasure_unit(uid, firestore_client=repo.client) as unit:
+                if unit.remote(lambda: erase_versions(bucket, intent), target=intent.path):
+                    return
         raise RuntimeError('more journal versions to erase')
 
     for snap in root.collection('intents').stream():
@@ -85,7 +98,7 @@ def erase_owner(uid, *, client=None, bucket=None, revoke=False, expected=None):
             remove(prior.reference)
         erase_object(row)
         remove(ref)
-    queue = repo.client.collection('pendant_journal_dispatch_' + repo.stage)
+    queue = dispatch_queue(repo.client, repo.stage)
     for collection in ('pendant_journal_work', 'pages', 'epochs', 'quota'):
         for snap in root.collection(collection).stream():
             if collection == 'pendant_journal_work':

@@ -594,16 +594,42 @@
     },
     {
       "site": "backend/database/pendant_journal_intake.py",
-      "expression": "'pendant_journal_' + self.stage",
+      "expression": "'pendant_journal_' + stage",
       "collection_pattern": "pendant_journal_*",
       "owner": "Goal: Pipeline / SCA-6380",
-      "unit": "one capture hour at 50 frames/s through Offer, Put, worker claim and original readback on 60 full pages",
-      "reads_per_unit_budget": 2280,
-      "reads_per_day_budget": 228000,
+      "unit": "one capture hour including negotiation, Offer/Put, wake, original readback and durable batch admission",
+      "reads_per_unit_budget": 7026,
+      "reads_per_day_budget": 704040,
       "basis": "measured",
-      "source": "Same complete flow counted once across all journal registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment.",
+      "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7026 reads and 1323 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
       "reviewed": "2026-12-03",
-      "writes_per_unit_budget": 600
+      "writes_per_unit_budget": 1323
+    },
+    {
+      "site": "backend/database/pendant_journal_intake.py",
+      "expression": "'pendant_journal_dispatch_' + stage",
+      "collection_pattern": "pendant_journal_dispatch_*",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour including negotiation, Offer/Put, wake, original readback and durable batch admission",
+      "reads_per_unit_budget": 7026,
+      "reads_per_day_budget": 704040,
+      "basis": "measured",
+      "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7026 reads and 1323 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 1323
+    },
+    {
+      "site": "backend/database/pendant_journal_intake.py",
+      "expression": "'pendant_journal_erasures_' + stage",
+      "collection_pattern": "pendant_journal_erasures_*",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour including negotiation, Offer/Put, wake, original readback and durable batch admission",
+      "reads_per_unit_budget": 7026,
+      "reads_per_day_budget": 704040,
+      "basis": "measured",
+      "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7026 reads and 1323 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 1323
     }
   ],
   "exempt": [

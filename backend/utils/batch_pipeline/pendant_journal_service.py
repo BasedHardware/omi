@@ -10,6 +10,7 @@ import os
 import time
 
 
+from database.pendant_journal_intake import owners
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key, read_batch_owner_snapshot
 from database.pendant_journal_intake import Intake, IntakeDenied
@@ -65,7 +66,7 @@ def authority(client, tx, uid, generation):
     return gen
 
 
-def repository(uid, client=None):
+def repository(uid, client=None, *, on_work=None):
     client = get_data_plane_firestore_client() if client is None else client
 
     def authorize(tx, key):
@@ -75,7 +76,7 @@ def repository(uid, client=None):
         ):
             raise IntakeDenied('owner or generation mismatch')
 
-    return Intake(client, stage_name(), authorize, processing_owner=uid)
+    return Intake(client, stage_name(), authorize, processing_owner=uid, on_work=on_work)
 
 
 def capability(uid, source=None, *, client=None):
@@ -91,7 +92,7 @@ def capability(uid, source=None, *, client=None):
 
     def lookup(tx):
         privacy = authority(repo.client, tx, uid, None)
-        root = repo.client.collection('pendant_journal_' + repo.stage).document(owner_key)
+        root = owners(repo.client, repo.stage).document(owner_key)
         snapshot = root.get(transaction=tx)
         owner = snapshot.to_dict() or {}
         generation = max(privacy << 24, owner.get('generation', 0))
@@ -121,14 +122,15 @@ def capability(uid, source=None, *, client=None):
     return repo._tx(lookup)
 
 
-def dispatch(uid, body, transport):
+def dispatch(uid, body, transport, *, on_work=None):
     from utils.other.storage import get_private_cloud_sync_bucket
     from utils.batch_pipeline.pendant_journal_transport import handle
 
     return handle(
-        repository(uid),
+        repository(uid, on_work=on_work),
         get_private_cloud_sync_bucket(),
         uid,
         body,
+        opus320=True,
         observe=lambda proof, count: shadow.ranges(transport, proof, count),
     )

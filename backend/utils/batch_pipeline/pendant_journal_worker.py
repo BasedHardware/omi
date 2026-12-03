@@ -1,6 +1,7 @@
 """Bridge exact, verified journal extents to the regular batch transcription ledger."""
 
 import asyncio
+from database.pendant_journal_intake import dispatch_queue, erasure_queue
 from database.batch_pipeline_store import FirestoreStore
 from pathlib import Path
 from secrets import token_hex
@@ -64,6 +65,8 @@ def units(source, extents, registered_at, max_seconds):
 
 
 async def admit(uid, key, work_id, extents, registered_at, store):
+    from dataclasses import replace
+    from config.policy.batch import resolve_batch_policy
     from utils.batch_pipeline.intake import accept_upload, JOB_PREFIX
     from starlette.responses import JSONResponse
     import json
@@ -79,6 +82,7 @@ async def admit(uid, key, work_id, extents, registered_at, store):
             content_id=work_id,
             paths=[str(path)],
             admission_store=store,
+            policy=replace(resolve_batch_policy(uid), batch_enabled=True),
             lane='backfill',
             recording_age_seconds=max(0, time.time() - registered_at),
             source='omi',
@@ -158,8 +162,8 @@ async def sweep(*, client=None, bucket=None, submit=admit):
     stage = stage_name()
     from database.pendant_journal_erasure import erase_owner
 
-    queue = client.collection('pendant_journal_dispatch_' + stage)
-    erasures = client.collection('pendant_journal_erasures_' + stage)
+    queue = dispatch_queue(client, stage)
+    erasures = erasure_queue(client, stage)
     due = await run_blocking(
         db_executor,
         lambda: list(
@@ -170,7 +174,13 @@ async def sweep(*, client=None, bucket=None, submit=admit):
         row = item.to_dict()
         try:
             await run_blocking(
-                storage_executor, erase_owner, row['uid'], client=client, bucket=bucket, expected=row['generation']
+                storage_executor,
+                erase_owner,
+                row['uid'],
+                client=client,
+                bucket=bucket,
+                expected=row['generation'],
+                stage=stage,
             )
         except Exception:
             import logging

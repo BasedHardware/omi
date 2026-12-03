@@ -20,6 +20,18 @@ from utils.batch_pipeline.pendant_journal_archive import Original
 from utils.batch_pipeline.pendant_journal_wire import Extent, manifest
 
 
+def owners(client, stage):
+    return client.collection('pendant_journal_' + stage)
+
+
+def dispatch_queue(client, stage):
+    return client.collection('pendant_journal_dispatch_' + stage)
+
+
+def erasure_queue(client, stage):
+    return client.collection('pendant_journal_erasures_' + stage)
+
+
 class Intake:
     """Operate within one explicit stage on the caller's current customer data plane.
 
@@ -29,19 +41,20 @@ class Intake:
     discard the only locator for an in-flight original.
     """
 
-    def __init__(self, client, stage: str, authorize: Callable, *, processing_owner: str | None = None):
+    def __init__(self, client, stage: str, authorize: Callable, *, processing_owner: str | None = None, on_work=None):
         if stage not in ('prod', 'dev'):
             raise IntakeDenied('unknown data stage')
         self.client = client
         self.stage = stage
         self.authorize = authorize
         self.processing_owner = processing_owner
+        self.on_work = on_work
 
     def _tx(self, fn):
         return run_transactional(self.client, firestore.transactional(fn), transient=True)
 
     def _owner(self, key):
-        return self.client.collection('pendant_journal_' + self.stage).document(key.owner_key)
+        return owners(self.client, self.stage).document(key.owner_key)
 
     def _refs(self, key, offered):
         owner = self._owner(key)
@@ -105,7 +118,7 @@ class Intake:
             if row.get('state') == 'stored':
                 if row.get('original') != evidence:
                     raise IntakeDenied('original generation changed')
-                return decisions(key, previous, offered)
+                return decisions(key, previous, offered), None
             if row.get('state') != 'pending':
                 raise IntakeDenied('attempt retired')
             next_page, obligation, states = admit(key, previous, offered, intent.id)
@@ -125,7 +138,7 @@ class Intake:
                 tx.set(page, next_page)
                 tx.create(owner.collection('pendant_journal_work').document(obligation['id']), obligation)
                 if self.processing_owner is not None:
-                    queue = self.client.collection('pendant_journal_dispatch_' + self.stage).document(obligation['id'])
+                    queue = dispatch_queue(self.client, self.stage).document(obligation['id'])
                     tx.create(
                         queue,
                         {
@@ -137,9 +150,12 @@ class Intake:
                     )
             tx.update(intent, {'state': 'stored', 'original': evidence, 'unreferenced': next_page is None})
             tx.set(budget, {'active': active})
-            return states
+            return states, obligation['id'] if obligation is not None else None
 
-        return self._tx(commit)
+        states, work = self._tx(commit)
+        if work and self.on_work is not None:
+            self.on_work(work)
+        return states
 
     def end(self, key: Key, exclusive: int):
         if type(exclusive) is not int or not 0 <= exclusive <= 2**53 - 1:
