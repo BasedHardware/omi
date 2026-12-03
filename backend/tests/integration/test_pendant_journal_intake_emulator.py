@@ -243,3 +243,14 @@ def test_single_pack_firestore_operation_cost(world, monkeypatch, check_privacy)
     ops.clear()
     assert new().offer(key, (a,)) == ['stored']
     assert dict(ops) == {'reads': 3 + auth_reads, 'writes': 0}
+
+
+def test_loopback_qualification_rehearsal():
+    from scripts.qualify_pendant_journal import run
+
+    assert run() == {
+        'layer': 'loopback_firestore_and_local_files',
+        'gap_before_repair': ['stored', 'missing', 'stored'],
+        'sibling_reconstructed': True,
+        'release_emitted': False,
+    }

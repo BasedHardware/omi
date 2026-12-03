@@ -53,3 +53,16 @@ def test_shared_original_pack_cannot_act_as_isolated_slice(tmp_path):
     whole = store_pack(bucket, UID, Intent(OWNER, A), S, ((LEAF, RAW),))
     with pytest.raises(ValueError):
         verify_backing(bucket, UID, S, LEAF, tuple(Backing(c, e, whole) for c, e, _ in parts))
+
+
+@pytest.mark.parametrize(
+    'host,project',
+    [('localhost.example.org:8080', 'demo-ok'), ('127.0.0.1:8090', 'real-project'), ('127.0.0.1:99999', 'demo-ok')],
+)
+def test_local_qualification_rejects_external_destinations_before_clients(monkeypatch, host, project):
+    from scripts.qualify_pendant_journal import run
+
+    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', host)
+    monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', project)
+    with pytest.raises(ValueError):
+        run()
