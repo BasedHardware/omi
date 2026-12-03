@@ -1568,8 +1568,8 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                     batch_timeliness_leader=100,
                 )
             if name in {'cloud_run/backend', 'cloud_run/backend-integration', 'cloud_run/backend-projection-pump'}:
-                # SCA-6364: list bookmarks measured in shadow on the list-serving API roles; serve off.
-                wanted.update(conversation_list_bookmark=0, conversation_list_bookmark_shadow=100)
+                # SCA-6364: count-verified list bookmarks serve on the list-serving API roles; shadow off.
+                wanted.update(conversation_list_bookmark=100, conversation_list_bookmark_shadow=0)
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing

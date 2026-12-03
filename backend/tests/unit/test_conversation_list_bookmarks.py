@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 import pytest
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
+from google.api_core.exceptions import ServiceUnavailable
 from prometheus_client import REGISTRY
 
 from database import conversation_list_bookmarks as list_bookmarks
@@ -343,3 +344,130 @@ def test_rows_already_handed_over_keep_the_error(monkeypatch):
         list_bookmarks.fill_offset_page(
             _Ref(), Published, plan, offset=10, limit=5, sort_field='created_at', budget=None
         )
+
+
+class _Row:
+    def __init__(self, doc_id, hidden=False):
+        self.id = doc_id
+        self.update_time = None
+        self._data = {'id': doc_id, 'hidden': hidden}
+
+    def to_dict(self):
+        return dict(self._data)
+
+    def get(self, field):
+        return DatetimeWithNanoseconds(2026, 1, 1, tzinfo=timezone.utc)
+
+
+class _ServedQuery:
+    """The conversations query: the served bookmark window streams ``bookmark`` and fails after it."""
+
+    def __init__(self, log, *, bookmark, offset_rows, count, kind='ref'):
+        self.log, self.bookmark, self.offset_rows, self.count_value, self.kind = log, bookmark, offset_rows, count, kind
+        self._client = _SHARED_CLIENT[0]
+
+    def _as(self, kind):
+        return _ServedQuery(
+            self.log, bookmark=self.bookmark, offset_rows=self.offset_rows, count=self.count_value, kind=kind
+        )
+
+    def limit(self, n):
+        return self
+
+    def offset(self, n):
+        return self._as('offset')
+
+    def order_by(self, *args, **kwargs):
+        return self._as('ordered')
+
+    def end_at(self, position):
+        return self._as('proof')
+
+    def start_after(self, position):
+        return self._as('bookmark' if self.kind == 'ordered' else 'refill')
+
+    def count(self):
+        return self
+
+    def get(self, **kwargs):
+        return [[type('Aggregate', (), {'value': self.count_value})()]]
+
+    def stream(self, **kwargs):
+        self.log.append((self.kind, kwargs.get('transaction') is not None))
+        if self.kind != 'bookmark':
+            return iter(self.offset_rows)
+
+        def failing():
+            yield from self.bookmark
+            raise ServiceUnavailable('UNAVAILABLE mid-stream')
+
+        return failing()
+
+
+_SHARED_CLIENT = [None]
+
+
+def _served_fill(monkeypatch, *, bookmark, offset_rows):
+    """Serve 100 with a proven anchor (count == offset), a real ``_PageFill``, and a recording on_prepared."""
+    plan = _plan(monkeypatch, serve=100, shadow=0)
+    monkeypatch.setattr(
+        plan, 'candidate', lambda offset: (DatetimeWithNanoseconds(2026, 1, 1, tzinfo=timezone.utc), 'c09')
+    )
+    _SHARED_CLIENT[0] = _Client()
+    log, published = [], []
+    ref = _ServedQuery(log, bookmark=bookmark, offset_rows=offset_rows, count=10)
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 30)
+
+    def page_fill():
+        return conversations_db._PageFill(
+            ref,
+            limit=5,
+            budget=budget,
+            visible=lambda row: not row.get('hidden'),
+            consume=lambda row, doc, storage_rows, hidden_rows: published.append(doc.id),
+            scan=list_bookmarks.scan_row('created_at'),
+        )
+
+    def run():
+        return list_bookmarks.fill_offset_page(
+            ref, page_fill, plan, offset=10, limit=5, sort_field='created_at', budget=budget
+        )
+
+    return run, log, published
+
+
+def test_served_stream_error_after_a_published_row_fails_like_the_offset_path(monkeypatch):
+    """Panel F2 trigger: the served window hands rows to on_prepared, then Firestore fails mid-stream.
+
+    The route may already return those rows at its deadline, so a re-read would publish them twice.
+    The error stands, as the same error on the offset query does, and nothing is read again.
+    """
+    run, log, published = _served_fill(
+        monkeypatch, bookmark=[_Row('c10'), _Row('c11')], offset_rows=[_Row(f'c{i}') for i in range(10, 15)]
+    )
+    with pytest.raises(ServiceUnavailable):
+        run()
+    assert published == ['c10', 'c11']
+    assert log == [('bookmark', True)]
+    assert [name for name, _ in _SHARED_CLIENT[0]._firestore_api.calls] == ['begin', 'rollback']
+
+
+def test_served_stream_error_before_any_published_row_reads_the_offset_page_once(monkeypatch):
+    """Only hidden rows were scanned when the served window failed: the full offset page is read instead."""
+    before = _sample(
+        'omi_conversation_list_bookmark_reads_spent_total', route='conversations', mode='served', kind='fallback'
+    )
+    run, log, published = _served_fill(
+        monkeypatch,
+        bookmark=[_Row('c10', hidden=True), _Row('c11', hidden=True)],
+        offset_rows=[_Row(f'c{i}') for i in range(10, 15)],
+    )
+    fill = run()
+    assert [row['id'] for row in fill.rows] == ['c10', 'c11', 'c12', 'c13', 'c14']
+    assert published == ['c10', 'c11', 'c12', 'c13', 'c14']
+    assert fill.has_more and fill.consumed == 5
+    assert log == [('bookmark', True), ('offset', False)]
+    after = _sample(
+        'omi_conversation_list_bookmark_reads_spent_total', route='conversations', mode='served', kind='fallback'
+    )
+    assert after - before == 2

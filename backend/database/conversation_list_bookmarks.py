@@ -383,7 +383,9 @@ def fill_offset_page(conversations_ref, page_fill, bookmarks, *, offset, limit, 
         return fill
     except Exception:
         if fill.consume is not None and fill.rows:
-            raise  # Rows already reached the caller (on_prepared); like the offset path, the error stands.
+            # Rows already reached on_prepared, and the route returns them at its deadline. A re-read
+            # would publish them twice, so the error stands, exactly as it does on the offset query.
+            raise
         logger.warning('conversation_list_bookmark: snapshot read failed; offset page', exc_info=True)
         bookmarks.outcome('error')
         # The failed snapshot read is wasted; the offset page below is read again in full.
