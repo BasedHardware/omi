@@ -109,7 +109,7 @@ def align_frozen_scope_seed(cases):
             raise ValueError('case 037 seed already has speaker scope provenance')
         # Both fresh serving controls retain the first revision as a legacy
         # segment, then append the new, unscoped tail at revision two.
-        first['speaker_id_scope'] = f'legacy-conversation:{capture}:{speaker_id}'
+        first['speaker_id_scope'] = ':'.join(('legacy-conversation', capture, str(speaker_id)))
 
 
 def run_child(backend, side, phase, binary):
