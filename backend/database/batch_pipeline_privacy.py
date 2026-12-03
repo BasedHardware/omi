@@ -94,8 +94,10 @@ def matches_live_privacy_version(client: Any, uid: str, generation: int, version
     if not lever_enabled('bpp_generation_memo', uid) or lever_percent('privacy_checks_shadow') != 0 or ttl_disabled():
         return False
     try:
-        reference = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
-        snapshot = metrics.read_snapshot('batch', reference, timeout=2, retry=None)
+        with metrics.census_check(None):
+            metrics.called('batch')
+            reference = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
+            snapshot = metrics.read_snapshot('batch', reference, timeout=2, retry=None)
         actual = (snapshot.to_dict() or {}).get('generation', 0)
         return token_version(snapshot) == version and type(actual) is int and actual == generation
     except Exception:
@@ -689,6 +691,7 @@ def _owner_decision(
             return live_read(reference)
 
         try:
+            metrics.census_walk(len(new_ids), partial=True)
             _verify_conversation_ids(
                 client, transaction, uid, new_ids, user_sync_enabled, snapshots, read, verified_out=verified_out
             )
@@ -721,17 +724,18 @@ def read_live_batch_write_authority(
     client, transaction, uid, *, privacy_snapshot, conversation_ids, expected_generation, read_budget, walk_out
 ) -> int:
     """Complete a fresh authority walk using the token already read in this transaction."""
-    return _assert_batch_write_allowed_live(
-        client,
-        transaction,
-        uid,
-        privacy_snapshot=privacy_snapshot,
-        conversation_ids=conversation_ids,
-        expected_generation=expected_generation,
-        read_budget=read_budget,
-        walk_out=walk_out,
-        snapshots={},
-    )
+    with metrics.census_check(transaction):
+        return _assert_batch_write_allowed_live(
+            client,
+            transaction,
+            uid,
+            privacy_snapshot=privacy_snapshot,
+            conversation_ids=conversation_ids,
+            expected_generation=expected_generation,
+            read_budget=read_budget,
+            walk_out=walk_out,
+            snapshots={},
+        )
 
 
 def _assert_batch_write_allowed_live(
@@ -755,10 +759,48 @@ def _assert_batch_write_allowed_live(
     are denied even if their deletion marker has disappeared.
     """
     key = privacy_owner_key(uid)
+    # Census (SCA-3508): non-token documents this walk actually read.
+    walk_docs = [0]
 
-    def live_read(reference):
+    def live_read(reference, *, token=False):
+        if not token:
+            walk_docs[0] += 1
         return metrics.read_snapshot('batch', reference, transaction=transaction, read_budget=read_budget)
 
+    try:
+        return _live_walk(
+            client,
+            transaction,
+            uid,
+            key,
+            live_read,
+            conversation_ids=conversation_ids,
+            expected_generation=expected_generation,
+            snapshots=snapshots,
+            privacy_snapshot=privacy_snapshot,
+            walk_out=walk_out,
+            verified_out=verified_out,
+            live_version_out=live_version_out,
+        )
+    finally:
+        metrics.census_walk(walk_docs[0])
+
+
+def _live_walk(
+    client,
+    transaction,
+    uid,
+    key,
+    live_read,
+    *,
+    conversation_ids,
+    expected_generation,
+    snapshots,
+    privacy_snapshot,
+    walk_out,
+    verified_out,
+    live_version_out,
+) -> int:
     # Full-row exports and nontransactional preflights always read live. The
     # disabled path retains its exact original read order/counts. Do not poll
     # the older TTL cache's Firestore kill doc or involve Redis in this path.
@@ -767,7 +809,7 @@ def _assert_batch_write_allowed_live(
     started = negative_cache.LOOKUPS.clock() if negative_on else None
     if negative_on and privacy_snapshot is None:
         # This per-decision read must enroll the token in the transaction conflict set.
-        privacy_snapshot = live_read(client.collection(PRIVACY_COLLECTION).document(key))
+        privacy_snapshot = live_read(client.collection(PRIVACY_COLLECTION).document(key), token=True)
     version = token_version(privacy_snapshot) if negative_on else None
 
     def read(reference, collection=None):
@@ -795,7 +837,7 @@ def _assert_batch_write_allowed_live(
     if data_protection_denies(data):
         raise BatchPrivacyBlocked('data_protection_changed')
     if privacy_snapshot is None:
-        privacy_snapshot = read(client.collection(PRIVACY_COLLECTION).document(key))
+        privacy_snapshot = live_read(client.collection(PRIVACY_COLLECTION).document(key), token=True)
     observe_authority_read(privacy_snapshot)
     privacy = privacy_snapshot.to_dict() or {}
     generation = int(privacy.get('generation', 0))
