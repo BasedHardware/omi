@@ -280,10 +280,11 @@ def admit(
                     tx.put('jobs', item.segment_id, marked)
             created_units += int(bool(created) and not item.shadow)
             if created and sync_gpu and ring_unit:
-                rule = 'unit_end' if promoted or by_end else 'lane_start'
+                rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'
                 # The class the ring serves (Scheduler.enqueue_in_transaction): an earlier service_priority
                 # (tail promotion or experiment fresh_class_for_new_audio) wins over the item's own class.
-                served_ring = item_ring if park_allowance else unit_ring
+                # A unit on the allowance-park path is counted in the class of its upload, never by its own end.
+                served_ring = ring if park_allowance else unit_ring
                 override = served_ring.get('service_priority')
                 assigned = Priority(min(int(item.priority), int(override)) if override is not None else item.priority)
                 priority_assignments[rule, assigned.name.lower()] += 1

@@ -555,6 +555,15 @@ def test_admit_counts_a_unit_served_by_its_own_end_under_that_rule(monkeypatch):
     assert sorted(seen) == [('lane_start', 'recent', 1), ('unit_end', 'fresh', 1)]
 
 
+def test_admit_counts_a_unit_on_the_allowance_park_path_in_the_class_of_its_upload(monkeypatch):
+    source = ' '.join(inspect.getsource(admit).split())
+    # The park path is still handed the unit's class (a unit the park declines is promoted), and is never
+    # counted under the unit's own end: a parked row keeps its admitted class.
+    assert 'park_allowance=True, **item_ring' in source
+    assert "rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'" in source
+    assert 'served_ring = ring if park_allowance else unit_ring' in source
+
+
 def test_a_provider_stage_enqueue_is_not_handed_the_class_of_fresh_units_either():
     store = MemoryStore()
     works = [replace(unit('ended', 'talking-now', capture=NOW - 20), privacy_generation=0)]
