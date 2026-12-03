@@ -18,6 +18,13 @@ allprojects {
 
 allprojects {
     repositories {
+        maven {
+            name = "KotlinDependencyMirror"
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+            content {
+                includeGroupByRegex("org\\.jetbrains\\.kotlin(\\..*)?")
+            }
+        }
         google()
         mavenCentral()
     }

@@ -8,20 +8,38 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class KotlinPluginMirrorTests(unittest.TestCase):
-    def test_plugin_management_mirrors_only_kotlin_groups_before_central(self) -> None:
-        settings = (ROOT / "app/android/settings.gradle").read_text(encoding="utf-8")
-        plugin_management = settings.split("pluginManagement {", 1)[1].split("\nplugins {", 1)[0]
-
-        self.assertIn('name = "KotlinPluginMirror"', plugin_management)
+    def assert_filtered_mirror_before_central(self, repository_block: str, name: str) -> None:
+        self.assertIn(f'name = "{name}"', repository_block)
         self.assertIn(
             'url = uri("https://maven-central.storage-download.googleapis.com/maven2/")',
-            plugin_management,
+            repository_block,
         )
         self.assertIn(
             'includeGroupByRegex("org\\\\.jetbrains\\\\.kotlin(\\\\..*)?")',
-            plugin_management,
+            repository_block,
         )
-        self.assertLess(plugin_management.index("KotlinPluginMirror"), plugin_management.index("mavenCentral()"))
+        self.assertLess(repository_block.index(name), repository_block.index("mavenCentral()"))
+
+    def test_app_plugin_management_mirrors_only_kotlin_groups_before_central(self) -> None:
+        settings = (ROOT / "app/android/settings.gradle").read_text(encoding="utf-8")
+        plugin_management = settings.split("pluginManagement {", 1)[1].split("\nplugins {", 1)[0]
+        self.assert_filtered_mirror_before_central(plugin_management, "KotlinPluginMirror")
+
+    def test_app_project_dependencies_mirror_only_kotlin_groups_before_central(self) -> None:
+        build = (ROOT / "app/android/build.gradle").read_text(encoding="utf-8")
+        repositories = build.split("allprojects {", 1)[1].split("subprojects {", 1)[0]
+        self.assert_filtered_mirror_before_central(repositories, "KotlinDependencyMirror")
+
+    def test_probe_plugin_and_project_repositories_mirror_kotlin_groups(self) -> None:
+        settings = (ROOT / "app/integration_test/android_fgs_probe/settings.gradle").read_text(encoding="utf-8")
+        plugin_management = settings.split("pluginManagement {", 1)[1].split(
+            "\ndependencyResolutionManagement {", 1
+        )[0]
+        dependency_resolution = settings.split("dependencyResolutionManagement {", 1)[1].split(
+            "\nrootProject.name", 1
+        )[0]
+        self.assert_filtered_mirror_before_central(plugin_management, "KotlinPluginMirror")
+        self.assert_filtered_mirror_before_central(dependency_resolution, "KotlinDependencyMirror")
 
 
 if __name__ == "__main__":

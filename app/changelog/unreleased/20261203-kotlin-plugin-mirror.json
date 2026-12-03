@@ -1,4 +1,3 @@
 {
-  "kind": "none",
-  "summary": "Resolve Android Kotlin Gradle plugins through a filtered Maven Central mirror for CI reliability."
+  "kind": "none"
 }
