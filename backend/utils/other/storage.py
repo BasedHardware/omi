@@ -1393,7 +1393,7 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
                 real_gcs=_uses_real_gcs_bucket(bucket),
                 tolerate_object_races=False,
             )
-        from database.raw_live_routes import delete_conversation_routes
+        from database.raw_live_route_writes import delete_conversation_routes
 
         delete_conversation_routes(uid, conversation_id)
         invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)

@@ -4928,7 +4928,7 @@ for _entry in (
         },
     ),
     DriverEntry(
-        'database.raw_live_routes.delete_conversation_routes',
+        'database.raw_live_route_writes.delete_conversation_routes',
         base={'uid': UID, 'cid': 'conv-1'},
     ),
 ):

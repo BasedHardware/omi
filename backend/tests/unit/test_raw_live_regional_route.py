@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from google.api_core.exceptions import NotFound
 
-from database import raw_live_routes
+from database import raw_live_route_writes, raw_live_routes
 from tests.unit.test_audio_custody_frames import frame
 from tests.unit.test_audio_durable_outbox import Blob, Bucket, remote
 from utils.other import audio_frame_table, audio_outbox, raw_audio_read, storage
@@ -56,8 +56,8 @@ def test_regional_custody_retry_and_inventory_without_bucket_listing(remote, mon
         assert (owner, conversation) == (uid, cid)
         return (row['receipt'] for row in rows.values() if 'receipt' in row)
 
-    monkeypatch.setattr(raw_live_routes, 'reserve', reserve)
-    monkeypatch.setattr(raw_live_routes, 'publish', publish)
+    monkeypatch.setattr(raw_live_route_writes, 'reserve', reserve)
+    monkeypatch.setattr(raw_live_route_writes, 'publish', publish)
     monkeypatch.setattr(raw_live_routes, 'committed_receipts', inventory)
 
     def lookup(owner, path, *, timeout):
@@ -141,28 +141,28 @@ def test_route_transactions_keep_the_first_destination_and_respect_conversation_
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
     client = StrictFirestore()
-    monkeypatch.setattr(raw_live_routes, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(raw_live_route_writes, 'get_firestore_client', lambda: client)
     uid, cid, path = 'owner', 'conversation', 'raw-live/owner/conversation/pack.bin'
-    selected = raw_live_routes.reserve(uid, cid, path, lambda: 'regional')
+    selected = raw_live_route_writes.reserve(uid, cid, path, lambda: 'regional')
     assert selected['bucket'] == 'regional'
-    assert raw_live_routes.reserve(uid, cid, path, lambda: 'private') == selected
+    assert raw_live_route_writes.reserve(uid, cid, path, lambda: 'private') == selected
 
     with pytest.raises(ValueError, match='protection changed'):
-        raw_live_routes.reserve(uid, cid, path + '.enc', lambda: 'private')
+        raw_live_route_writes.reserve(uid, cid, path + '.enc', lambda: 'private')
 
     receipt = {'bucket': 'regional', 'path': path, 'generation': '17'}
-    raw_live_routes.publish(uid, cid, receipt)
-    raw_live_routes.publish(uid, cid, receipt)
-    assert raw_live_routes.reserve(uid, cid, path, lambda: 'private')['receipt'] == receipt
+    raw_live_route_writes.publish(uid, cid, receipt)
+    raw_live_route_writes.publish(uid, cid, receipt)
+    assert raw_live_route_writes.reserve(uid, cid, path, lambda: 'private')['receipt'] == receipt
 
     with pytest.raises(ValueError, match='receipt changed'):
-        raw_live_routes.publish(uid, cid, {**receipt, 'generation': '18'})
+        raw_live_route_writes.publish(uid, cid, {**receipt, 'generation': '18'})
 
     client.document(f'users/{uid}/deleted_conversations/{cid}').create({})
     with pytest.raises(ValueError, match='conversation deletion'):
-        raw_live_routes.reserve(uid, cid, path, lambda: 'private')
+        raw_live_route_writes.reserve(uid, cid, path, lambda: 'private')
     with pytest.raises(ValueError, match='reservation is unavailable'):
-        raw_live_routes.publish(uid, cid, receipt)
+        raw_live_route_writes.publish(uid, cid, receipt)
 
 
 def test_conversation_erasure_sweeps_unreceipted_regional_pack_and_manifest(monkeypatch):
@@ -188,6 +188,6 @@ def test_conversation_erasure_sweeps_unreceipted_regional_pack_and_manifest(monk
         )
         cleanup.append((uid, cid))
 
-    monkeypatch.setattr(raw_live_routes, 'delete_conversation_routes', remove_routes)
+    monkeypatch.setattr(raw_live_route_writes, 'delete_conversation_routes', remove_routes)
     storage.delete_conversation_audio_files('owner', 'conversation')
     assert cleanup == [('owner', 'conversation')]
