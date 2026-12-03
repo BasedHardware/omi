@@ -21,4 +21,4 @@ The service UUID is `19b1d000-e8f2-537e-4f6c-d104768a1214`. The characteristics 
 | 19b1d003 | Subscribe to live audio while enabled. |
 | 19b1d004 | Subscribe to button events while enabled. |
 
-The setting survives reboot. The ownership reset also disables it. Open mode exports live data only. Stored recordings, device control and SMP keep their normal encrypted permissions. Adding a device still needs a bonded link or a triple tap, and ownership changes still need the reset gesture.
+The setting survives reboot. The ownership reset also disables it. Open mode exports live data only. Stored recordings, device control and SMP keep their normal encrypted permissions. Changing the owner still needs Unpair from the owner's phone or the reset gesture.

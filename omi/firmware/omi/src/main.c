@@ -89,8 +89,8 @@ void set_led_state()
         return;
     }
 
-    /* Pairing feedback first: blue blinks while a pairing window is open, red
-     * blinks when the bond table is full or a bond clear was not proven. */
+    /* Pairing feedback first: blue blinks while the SAFE recovery window is
+     * open, red blinks when a bond clear was not proven. */
     if (ble_pairing_window_open() || ble_pairing_clear_failed()) {
         bool window = ble_pairing_window_open();
         set_led_green(false);

@@ -16550,12 +16550,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onDeviceModelSwitch => 'Vaheta';
 
   @override
-  String get addDeviceRequestFailed =>
-      'Couldn’t get Omi ready. Make sure it’s connected. Omi remembers up to 4 phones and computers.';
-
-  @override
   String get omiPairingResetMessage =>
-      'Omi is paired with another phone. Add this phone from that one, or reset Omi: double-tap, then hold for 3 seconds.';
+      'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.';
 
   @override
   String get omiPairingStaleMessage => 'Omi was reset and needs to pair with this phone again.';
@@ -16565,7 +16561,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get firmwarePostUpgradePairingGuidance =>
-      'Omi updated. Reconnect to finish, and tap Pair when your phone asks.';
+      'Omi restarted after the update and needs to pair again. Tap Reconnect, then Pair.';
 
   @override
   String get forgetPendantIos =>
@@ -16575,9 +16571,15 @@ class AppLocalizationsEt extends AppLocalizations {
   String get forgetPendantAndroid => 'Open Bluetooth settings, forget Omi, then come back and connect.';
 
   @override
-  String get addPhoneOrComputer => 'Add a phone or computer';
+  String get firmwareReconnectTitle => 'Reconnect Omi';
 
   @override
-  String get addPhoneOrComputerReady =>
-      'Omi is ready for 2 minutes. Open the Omi app on the other phone or computer and connect.';
+  String get unpairOmiConfirmMessage =>
+      'Omi will forget this phone so another phone can connect. Recordings on Omi are kept.';
+
+  @override
+  String get omiUnpairedMessage => 'Omi is unpaired and ready for another phone.';
+
+  @override
+  String get omiUnpairFailedMessage => 'Couldn’t unpair Omi. Make sure it’s connected, then try again.';
 }

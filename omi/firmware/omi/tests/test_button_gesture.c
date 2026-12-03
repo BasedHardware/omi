@@ -27,8 +27,6 @@ typedef struct {
     bool saw_power_off;
     int single_taps;
     int double_taps;
-    int triple_taps;
-    int add_device;
 } harness_t;
 
 static void harness_init(harness_t *h)
@@ -53,12 +51,6 @@ static void run_ticks(harness_t *h, bool pressed, int ticks)
         }
         if (r.event == BUTTON_GESTURE_DOUBLE_TAP) {
             h->double_taps++;
-        }
-        if (r.event == BUTTON_GESTURE_TRIPLE_TAP) {
-            h->triple_taps++;
-        }
-        if (r.add_device) {
-            h->add_device++;
         }
     }
 }
@@ -199,7 +191,7 @@ static void test_interrupted_hold_consumes_arm(void)
     check(h.saw_power_off, "a hold after an interrupted hold powers off");
 }
 
-static void test_triple_tap_adds_device(void)
+static void test_three_taps_are_double_then_single(void)
 {
     harness_t h;
     harness_init(&h);
@@ -209,61 +201,9 @@ static void test_triple_tap_adds_device(void)
     tap(&h);
     run_ms(&h, false, 1000);
 
-    check(h.double_taps == 1, "triple tap still reports the double tap first");
-    check(h.triple_taps == 1, "triple tap detected");
-    check(h.add_device == 1, "triple tap requests the add-device window once");
-    check(h.single_taps == 0, "the third tap is not also a single tap");
-    check(!h.state.unpair_armed, "triple tap leaves no reset arm");
-
-    run_ms(&h, true, 3600);
-    run_ms(&h, false, 200);
-    check(!h.saw_clear_bonds, "a hold after a triple tap does not clear bonds");
-    check(h.saw_power_off, "a hold after a triple tap powers off");
-}
-
-static void test_late_third_tap_is_single(void)
-{
-    harness_t h;
-    harness_init(&h);
-
-    tap(&h);
-    tap(&h);
-    run_ms(&h, false, BUTTON_GESTURE_TRIPLE_TAP_WINDOW_MS + 200);
-    tap(&h);
-    run_ms(&h, false, 1000);
-
-    check(h.triple_taps == 0, "a third tap after the window is not a triple tap");
-    check(h.add_device == 0, "a late third tap does not add a device");
-    check(h.single_taps == 1, "a late third tap is a single tap");
-}
-
-static void test_double_tap_hold_is_not_triple(void)
-{
-    harness_t h;
-    harness_init(&h);
-
-    tap(&h);
-    tap(&h);
-    run_ms(&h, true, 3600);
-    run_ms(&h, false, 200);
-
-    check(h.triple_taps == 0, "the reset hold is not a triple tap");
-    check(h.add_device == 0, "the reset hold does not add a device");
-    check(h.saw_clear_bonds, "the reset hold still clears bonds");
-}
-
-static void test_four_taps_add_one_device(void)
-{
-    harness_t h;
-    harness_init(&h);
-
-    tap(&h);
-    tap(&h);
-    tap(&h);
-    tap(&h);
-    run_ms(&h, false, 1000);
-
-    check(h.add_device == 1, "four quick taps add one device, not two");
+    check(h.double_taps == 1, "three quick taps report one double tap");
+    check(h.single_taps == 1, "then one single tap");
+    check(!h.saw_clear_bonds, "and clear nothing");
 }
 
 static void test_long_press_fires_once(void)
@@ -293,10 +233,7 @@ int main(void)
     test_press_just_past_window_powers_off();
     test_interrupted_hold_consumes_arm();
     test_long_press_fires_once();
-    test_triple_tap_adds_device();
-    test_late_third_tap_is_single();
-    test_double_tap_hold_is_not_triple();
-    test_four_taps_add_one_device();
+    test_three_taps_are_double_then_single();
 
     if (failures) {
         printf("\n%d check(s) failed\n", failures);

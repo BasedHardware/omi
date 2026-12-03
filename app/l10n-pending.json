@@ -1,24 +1,9 @@
 {
   "strings": [
     {
-      "key": "addPhoneOrComputer",
-      "en": "Add a phone or computer",
-      "description": "Device settings row. Lets another phone or computer connect to this Omi pendant (not another device to this app)."
-    },
-    {
-      "key": "addPhoneOrComputerReady",
-      "en": "Omi is ready for 2 minutes. Open the Omi app on the other phone or computer and connect.",
-      "description": "Short confirmation toast after tapping 'Add a phone or computer' in device settings."
-    },
-    {
-      "key": "addDeviceRequestFailed",
-      "en": "Couldn’t get Omi ready. Make sure it’s connected. Omi remembers up to 4 phones and computers.",
-      "description": "Error toast when the pendant could not be made ready for another phone or computer."
-    },
-    {
       "key": "omiPairingResetMessage",
-      "en": "Omi is paired with another phone. Add this phone from that one, or reset Omi: double-tap, then hold for 3 seconds.",
-      "description": "Shown when the pendant refused pairing because it already belongs to another phone. 'Add this phone from that one' refers to the 'Add a phone or computer' setting on the other phone."
+      "en": "Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.",
+      "description": "Shown when the pendant refused pairing because it already belongs to another phone. 'Unpair' refers to the Unpair setting in the Omi app on that other phone."
     },
     {
       "key": "omiPairingStaleMessage",
@@ -32,8 +17,8 @@
     },
     {
       "key": "firmwarePostUpgradePairingGuidance",
-      "en": "Omi updated. Reconnect to finish, and tap Pair when your phone asks.",
-      "description": "Firmware update screen, when the pendant updated to a version that needs a one-time Bluetooth pairing and has not reconnected yet. Button below says Reconnect."
+      "en": "Omi restarted after the update and needs to pair again. Tap Reconnect, then Pair.",
+      "description": "Firmware update screen body, when the pendant updated to a version that needs a one-time Bluetooth pairing and has not reconnected yet. 'Reconnect' is the button below; 'Pair' is the button in the phone's own pairing prompt."
     },
     {
       "key": "forgetPendantIos",
@@ -44,6 +29,26 @@
       "key": "forgetPendantAndroid",
       "en": "Open Bluetooth settings, forget Omi, then come back and connect.",
       "description": "Android fallback when the app cannot repair the pendant pairing itself."
+    },
+    {
+      "key": "firmwareReconnectTitle",
+      "en": "Reconnect Omi",
+      "description": "Firmware update screen title, when the pendant updated and must pair with this phone again before the update can be confirmed."
+    },
+    {
+      "key": "unpairOmiConfirmMessage",
+      "en": "Omi will forget this phone so another phone can connect. Recordings on Omi are kept.",
+      "description": "Confirmation dialog body before unpairing an Omi pendant from this phone."
+    },
+    {
+      "key": "omiUnpairedMessage",
+      "en": "Omi is unpaired and ready for another phone.",
+      "description": "Short confirmation after the Omi pendant was unpaired from this phone."
+    },
+    {
+      "key": "omiUnpairFailedMessage",
+      "en": "Couldn’t unpair Omi. Make sure it’s connected, then try again.",
+      "description": "Error shown when the Omi pendant could not be unpaired from this phone; the pendant stays paired."
     }
   ]
 }

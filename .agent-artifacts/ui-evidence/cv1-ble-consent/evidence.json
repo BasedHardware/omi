@@ -4,14 +4,14 @@
     {
       "file": "002-mobile-ios-update-pairing.png",
       "platform": "mobile-ios",
-      "description": "After a 3.0.26 update that did not reconnect: one Reconnect button (the phone asks to pair once)",
+      "description": "After a 3.0.26 update that did not re-pair within 3 minutes: Reconnect Omi, one Reconnect button",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "003-mobile-ios-add-phone-or-computer.png",
+      "file": "003-mobile-ios-unpair-omi.png",
       "platform": "mobile-ios",
-      "description": "Device settings: Add a phone or computer (no pendant tap; a short confirmation toast follows)",
+      "description": "Device settings: Unpair and Forget Device releases the one-owner pendant for another phone",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -39,7 +39,7 @@
     {
       "file": "008-mobile-android-pairing-guidance.png",
       "platform": "mobile-android",
-      "description": "Retry a refused enrollment on Android",
+      "description": "Pendant owned by another phone: unpair it there or reset the pendant",
       "captured_by": "agent",
       "source": "visual-audit"
     },

@@ -36,9 +36,9 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
-import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
+import 'package:omi/services/devices/pairing_repair.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/ui/ui.dart';
@@ -128,20 +128,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   }
 
   // Device features: LED dimming and mic gain.
-
-  /// Lets another phone or computer pair with this pendant. The bonded link is the
-  /// owner's authorization, so the pendant needs no tap; it drops this phone's link
-  /// for up to two minutes while the other device pairs, then this phone reconnects.
-  Future<void> _addPhoneOrComputer(String id) async {
-    final connection = ServiceManager.instance().device.connectionFor(id);
-    if (connection is! OmiDeviceConnection) return;
-    try {
-      await connection.requestAnotherDevice();
-      if (mounted) OmiFeedback.confirm(context, context.l10n.addPhoneOrComputerReady);
-    } catch (_) {
-      if (mounted) OmiFeedback.error(context, context.l10n.addDeviceRequestFailed);
-    }
-  }
 
   Future<void> _loadDeviceFeatures() async {
     final deviceProvider = context.read<DeviceProvider>();
@@ -432,32 +418,46 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     _leavePage();
   }
 
-  Future<void> _unpairLimitless(DeviceProvider provider) async {
+  /// Limitless, and an Omi pendant with one owner (CV1 3.0.26+): the device forgets
+  /// this phone so another phone can take it.
+  Future<void> _unpairDevice(DeviceProvider provider, {required bool omiOwner}) async {
     final l10n = context.l10n;
     final confirmed = await showOmiConfirm(
       context,
       title: l10n.unpairDeviceConfirmTitle,
-      message: l10n.unpairDialogMessage,
+      message: omiOwner ? l10n.unpairOmiConfirmMessage : l10n.unpairDialogMessage,
       confirmLabel: l10n.unpair,
       destructive: true,
     );
     if (!confirmed) return;
 
     final device = provider.connectedDevice;
-    await _clearStoredDevice(device?.id);
+    var phoneForgot = false;
     if (device != null) {
-      provider.markDisconnectIntentional(device.id);
       final connection = await ServiceManager.instance().device.ensureConnection(device.id);
       if (connection != null) {
-        await connection.unpair();
+        try {
+          await connection.unpair();
+        } catch (_) {
+          // The pendant still belongs to this phone: keep it, and say so.
+          if (!omiOwner) rethrow;
+          if (mounted) OmiFeedback.error(context, l10n.omiUnpairFailedMessage);
+          return;
+        }
+        provider.markDisconnectIntentional(device.id);
         await connection.disconnect();
       }
+    }
+    await _clearStoredDevice(device?.id);
+    if (device != null && omiOwner) {
+      await ServiceManager.instance().device.forgetDevice(device.id);
+      phoneForgot = await forgetPendantBond(device.id);
     }
     provider.setIsConnected(false);
     provider.setConnectedDevice(null);
     provider.updateConnectingStatus(false);
     if (!mounted) return;
-    OmiFeedback.info(context, l10n.deviceUnpairedMessage);
+    OmiFeedback.info(context, phoneForgot ? l10n.omiUnpairedMessage : l10n.deviceUnpairedMessage);
     _leavePage();
   }
 
@@ -540,12 +540,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     return OmiSettingsGroup(
       header: l10n.device,
       children: [
-        if (connected != null && BleBridge.instance.isBondedLinkPendant(connected.id))
-          OmiSettingsRow(
-            leading: const Icon(Icons.bluetooth_searching),
-            title: l10n.addPhoneOrComputer,
-            onTap: () => _addPhoneOrComputer(connected.id),
-          ),
         // The interactive tutorial teaches CV1 button behaviour. DevKit, Glass and Neo share
         // DeviceType.omi, so gate on the GATT model as well.
         if (connected?.type == DeviceType.omi &&
@@ -650,6 +644,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
 
   Widget _forgetGroup(DeviceProvider provider) {
     final l10n = context.l10n;
+    final connectedId = provider.connectedDevice?.id;
+    final omiOwner = connectedId != null && BleBridge.instance.isBondedLinkPendant(connectedId);
     return OmiSettingsGroup(
       children: [
         // Disconnect keeps the device for later; Forget removes it from the app.
@@ -676,14 +672,15 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           showChevron: false,
           onTap: () => _forgetDevice(provider),
         ),
-        // Limitless pendants also need a BLE unpair so another phone can take them.
-        if (provider.isConnected && provider.connectedDevice?.type == DeviceType.limitless)
+        // Limitless and one-owner Omi pendants also need a BLE unpair so another phone can take them.
+        if (provider.isConnected && (provider.connectedDevice?.type == DeviceType.limitless || omiOwner))
           OmiSettingsRow(
+            key: const Key('unpair_device_button'),
             leading: const FaIcon(FontAwesomeIcons.ban),
             title: l10n.unpairAndForget,
             isDestructive: true,
             showChevron: false,
-            onTap: () => _unpairLimitless(provider),
+            onTap: () => _unpairDevice(provider, omiOwner: omiOwner),
           ),
       ],
     );

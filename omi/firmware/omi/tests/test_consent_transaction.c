@@ -13,6 +13,22 @@
 #define LOG_INF(...)
 static int marker, keys, dev, cut, step;
 static bool ready;
+static pairing_window_t window;
+struct k_spinlock {
+    int unused;
+};
+typedef int k_spinlock_key_t;
+static struct k_spinlock lock;
+static k_spinlock_key_t k_spin_lock(struct k_spinlock *l)
+{
+    (void) l;
+    return 0;
+}
+static void k_spin_unlock(struct k_spinlock *l, k_spinlock_key_t key)
+{
+    (void) l;
+    (void) key;
+}
 static jmp_buf boot;
 static void interrupt_after_write(void)
 {
@@ -56,7 +72,7 @@ int main(void)
 {
     for (cut = 1; cut <= 4; cut++) {
         marker = step = 0;
-        keys = 4;
+        keys = 1;
         dev = 1;
         ready = false;
         if (!setjmp(boot)) {
@@ -72,6 +88,7 @@ int main(void)
     cut = -1;
     keys = 2;
     assert(ble_pairing_start() == 0 && marker == BOND_CLEAR_DONE && !keys && ready);
+    assert(window.unpaired_admits);
     assert(open_consent_valid(true, true, 10, 14, 1));
     assert(!open_consent_valid(false, true, 10, 14, 1));
     assert(!open_consent_valid(true, false, 10, 14, 1));

@@ -29103,16 +29103,10 @@ abstract class AppLocalizations {
   /// **'Switch'**
   String get onDeviceModelSwitch;
 
-  /// Error toast when the pendant could not be made ready for another phone or computer.
+  /// Shown when the pendant refused pairing because it already belongs to another phone. 'Unpair' refers to the Unpair setting in the Omi app on that other phone.
   ///
   /// In en, this message translates to:
-  /// **'Couldn’t get Omi ready. Make sure it’s connected. Omi remembers up to 4 phones and computers.'**
-  String get addDeviceRequestFailed;
-
-  /// Shown when the pendant refused pairing because it already belongs to another phone. 'Add this phone from that one' refers to the 'Add a phone or computer' setting on the other phone.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi is paired with another phone. Add this phone from that one, or reset Omi: double-tap, then hold for 3 seconds.'**
+  /// **'Omi is paired with another phone. Unpair it in the Omi app on that phone, or reset Omi: double-tap, then hold for 3 seconds.'**
   String get omiPairingResetMessage;
 
   /// Shown when the pendant forgot this phone's pairing (for example after a reset). The button below says Reconnect.
@@ -29127,10 +29121,10 @@ abstract class AppLocalizations {
   /// **'Pairing didn’t finish. Try again and tap Pair when your phone asks.'**
   String get omiPairingCancelledMessage;
 
-  /// Firmware update screen, when the pendant updated to a version that needs a one-time Bluetooth pairing and has not reconnected yet. Button below says Reconnect.
+  /// Firmware update screen body, when the pendant updated to a version that needs a one-time Bluetooth pairing and has not reconnected yet. 'Reconnect' is the button below; 'Pair' is the button in the phone's own pairing prompt.
   ///
   /// In en, this message translates to:
-  /// **'Omi updated. Reconnect to finish, and tap Pair when your phone asks.'**
+  /// **'Omi restarted after the update and needs to pair again. Tap Reconnect, then Pair.'**
   String get firmwarePostUpgradePairingGuidance;
 
   /// iOS fallback when the app cannot repair the pendant pairing itself. 'Forget This Device' is the iOS Settings label.
@@ -29145,17 +29139,29 @@ abstract class AppLocalizations {
   /// **'Open Bluetooth settings, forget Omi, then come back and connect.'**
   String get forgetPendantAndroid;
 
-  /// Device settings row. Lets another phone or computer connect to this Omi pendant (not another device to this app).
+  /// Firmware update screen title, when the pendant updated and must pair with this phone again before the update can be confirmed.
   ///
   /// In en, this message translates to:
-  /// **'Add a phone or computer'**
-  String get addPhoneOrComputer;
+  /// **'Reconnect Omi'**
+  String get firmwareReconnectTitle;
 
-  /// Short confirmation toast after tapping 'Add a phone or computer' in device settings.
+  /// Confirmation dialog body before unpairing an Omi pendant from this phone.
   ///
   /// In en, this message translates to:
-  /// **'Omi is ready for 2 minutes. Open the Omi app on the other phone or computer and connect.'**
-  String get addPhoneOrComputerReady;
+  /// **'Omi will forget this phone so another phone can connect. Recordings on Omi are kept.'**
+  String get unpairOmiConfirmMessage;
+
+  /// Short confirmation after the Omi pendant was unpaired from this phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is unpaired and ready for another phone.'**
+  String get omiUnpairedMessage;
+
+  /// Error shown when the Omi pendant could not be unpaired from this phone; the pendant stays paired.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t unpair Omi. Make sure it’s connected, then try again.'**
+  String get omiUnpairFailedMessage;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

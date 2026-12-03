@@ -12,14 +12,11 @@
 #define BUTTON_GESTURE_DOUBLE_TAP_WINDOW_MS 600 // 600 ms maximum for double-tap
 #define BUTTON_GESTURE_LONG_PRESS_MS 3000       // 3000 ms for long press (power off)
 #define BUTTON_GESTURE_UNPAIR_ARM_WINDOW_MS 5000
-/* A third tap released within this time of the double tap is a triple tap. */
-#define BUTTON_GESTURE_TRIPLE_TAP_WINDOW_MS 600
 
 typedef enum {
     BUTTON_GESTURE_NONE = 0,
     BUTTON_GESTURE_SINGLE_TAP,
     BUTTON_GESTURE_DOUBLE_TAP,
-    BUTTON_GESTURE_TRIPLE_TAP,
     BUTTON_GESTURE_LONG_PRESS,
     BUTTON_GESTURE_RELEASE,
 } button_gesture_event_t;
@@ -37,10 +34,6 @@ typedef struct {
     int64_t unpair_arm_uptime_ms;
     /* The current press started inside the arm window: a long press clears. */
     bool unpair_press;
-    /* A completed double tap may become a triple tap (add device). Measured
-     * on uptime, because the tick counter resets on the release event. */
-    bool triple_armed;
-    int64_t triple_arm_uptime_ms;
     button_gesture_event_t last_event;
 } button_gesture_state_t;
 
@@ -52,8 +45,6 @@ typedef struct {
     bool clear_bonds;
     /* One-shot long press: power off. */
     bool power_off;
-    /* One-shot triple tap: open the add-device pairing window. */
-    bool add_device;
 } button_gesture_result_t;
 
 static inline void button_gesture_init(button_gesture_state_t *s, uint32_t tick_interval_ms)
@@ -76,7 +67,7 @@ static inline void button_gesture_init(button_gesture_state_t *s, uint32_t tick_
  */
 static inline button_gesture_result_t button_gesture_step(button_gesture_state_t *s, bool pressed, int64_t uptime_ms)
 {
-    button_gesture_result_t result = {BUTTON_GESTURE_NONE, false, false, false, false};
+    button_gesture_result_t result = {BUTTON_GESTURE_NONE, false, false, false};
     const uint32_t interval = s->tick_interval_ms;
 
     s->current_time = s->current_time + 1;
@@ -97,14 +88,9 @@ static inline button_gesture_result_t button_gesture_step(button_gesture_state_t
         s->is_pressed = false;
         s->release_time = s->current_time;
 
-        // Check for triple tap, then double tap
+        // Check for double tap
         uint32_t press_duration = (s->release_time - s->press_start_time) * interval;
-        if (press_duration < BUTTON_GESTURE_TAP_THRESHOLD_MS && s->triple_armed &&
-            (uptime_ms - s->triple_arm_uptime_ms) <= BUTTON_GESTURE_TRIPLE_TAP_WINDOW_MS) {
-            event = BUTTON_GESTURE_TRIPLE_TAP;
-            s->triple_armed = false;
-            s->last_tap_time = 0; // The third tap is not also a single tap
-        } else if (press_duration < BUTTON_GESTURE_TAP_THRESHOLD_MS) {
+        if (press_duration < BUTTON_GESTURE_TAP_THRESHOLD_MS) {
             if (s->last_tap_time > 0 &&
                 (s->current_time - s->last_tap_time) * interval < BUTTON_GESTURE_DOUBLE_TAP_WINDOW_MS) {
                 event = BUTTON_GESTURE_DOUBLE_TAP;
@@ -117,9 +103,6 @@ static inline button_gesture_result_t button_gesture_step(button_gesture_state_t
 
     if (s->unpair_armed && (uptime_ms - s->unpair_arm_uptime_ms) > BUTTON_GESTURE_UNPAIR_ARM_WINDOW_MS) {
         s->unpair_armed = false;
-    }
-    if (s->triple_armed && (uptime_ms - s->triple_arm_uptime_ms) > BUTTON_GESTURE_TRIPLE_TAP_WINDOW_MS) {
-        s->triple_armed = false;
     }
 
     // Check for single tap
@@ -144,7 +127,6 @@ static inline button_gesture_result_t button_gesture_step(button_gesture_state_t
     if (event == BUTTON_GESTURE_SINGLE_TAP) {
         s->last_event = event;
         s->unpair_armed = false;
-        s->triple_armed = false;
         result.one_shot = true;
     }
 
@@ -153,24 +135,13 @@ static inline button_gesture_result_t button_gesture_step(button_gesture_state_t
         s->unpair_armed = true;
         s->unpair_arm_uptime_ms = uptime_ms;
         s->unpair_press = false;
-        s->triple_armed = true;
-        s->triple_arm_uptime_ms = uptime_ms;
         result.one_shot = true;
-    }
-
-    /* The third press already consumed the reset arm when it started. */
-    if (event == BUTTON_GESTURE_TRIPLE_TAP) {
-        s->last_event = event;
-        s->unpair_armed = false;
-        result.one_shot = true;
-        result.add_device = true;
     }
 
     // Long press, one time event
     if (event == BUTTON_GESTURE_LONG_PRESS && s->last_event != BUTTON_GESTURE_LONG_PRESS) {
         s->last_event = event;
         result.one_shot = true;
-        s->triple_armed = false;
         if (s->unpair_press) {
             result.clear_bonds = true;
         } else {

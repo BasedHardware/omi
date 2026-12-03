@@ -269,6 +269,8 @@ void main() {
       state.updateFailure = FirmwareUpdateFailure.noReconnect;
     });
     await tester.pump();
+    expect(find.text(en.firmwareReconnectTitle), findsOneWidget);
+    expect(find.text(en.firmwareUpdateUnconfirmedTitle), findsNothing);
     expect(find.text(en.firmwarePostUpgradePairingGuidance), findsOneWidget);
     expect(find.text(en.reconnect), findsOneWidget);
     await capture(tester, '002-mobile-ios-update-pairing.png');

@@ -316,10 +316,6 @@ void check_button_level(struct k_work *work_item)
              * ignored the app's configured action and had no feedback (3.0.24). */
             notify_double_tap();
             break;
-        case BUTTON_GESTURE_TRIPLE_TAP:
-            LOG_INF("triple tap detected: add device\n");
-            ble_pairing_add_device();
-            break;
         case BUTTON_GESTURE_LONG_PRESS:
             if (r.clear_bonds) {
                 LOG_INF("double tap then hold: reset pairing\n");

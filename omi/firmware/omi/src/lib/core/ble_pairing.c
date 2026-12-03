@@ -14,12 +14,9 @@
 
 LOG_MODULE_REGISTER(ble_pairing, CONFIG_LOG_DEFAULT_LEVEL);
 
-#define FULL_SIGNAL_MS 3000
-
 static pairing_window_t window;
 static struct k_spinlock lock;
 static bool clear_failed;
-static int64_t full_signal_until;
 
 /* ------------------------------------------------------------------------- */
 /* Bond counting                                                             */
@@ -215,37 +212,6 @@ static bool run_bond_clear(uint8_t pending)
 /* ------------------------------------------------------------------------- */
 /* Pairing window                                                            */
 
-static bool open_window(pairing_window_kind_t kind, uint32_t duration_ms)
-{
-    k_spinlock_key_t key = k_spin_lock(&lock);
-    bool opened = pairing_window_open(&window, k_uptime_get(), kind, duration_ms);
-    k_spin_unlock(&lock, key);
-    if (opened) {
-        LOG_INF("Pairing window (%d) open for %u s", (int) kind, duration_ms / 1000U);
-    } else {
-        LOG_WRN("Pairing window not opened");
-    }
-    return opened;
-}
-
-static bool window_displaces(struct bt_conn *conn)
-{
-    bool bonded = peer_has_bond(conn);
-    k_spinlock_key_t key = k_spin_lock(&lock);
-    bool displace = pairing_window_displaces(&window, k_uptime_get(), bonded);
-    k_spin_unlock(&lock, key);
-    return displace;
-}
-
-static void displace_bonded(struct bt_conn *conn, void *data)
-{
-    ARG_UNUSED(data);
-    if (window_displaces(conn)) {
-        LOG_INF("Add-device window: dropping a bonded link to free the slot");
-        (void) bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-    }
-}
-
 bool ble_pairing_window_open(void)
 {
     k_spinlock_key_t key = k_spin_lock(&lock);
@@ -257,7 +223,7 @@ bool ble_pairing_window_open(void)
 bool ble_pairing_clear_failed(void)
 {
     k_spinlock_key_t key = k_spin_lock(&lock);
-    bool failed = clear_failed || k_uptime_get() < full_signal_until;
+    bool failed = clear_failed;
     k_spin_unlock(&lock, key);
     return failed;
 }
@@ -290,36 +256,21 @@ static void reset_work_handler(struct k_work *work)
      * without a further step. */
     (void) run_bond_clear(BOND_RESET_PENDING);
 }
-static K_WORK_DEFINE(reset_work, reset_work_handler);
+static K_WORK_DELAYABLE_DEFINE(reset_work, reset_work_handler);
 
 void ble_pairing_reset(void)
 {
-    k_work_submit(&reset_work);
+    (void) k_work_reschedule(&reset_work, K_NO_WAIT);
 }
 
-/* The window displaces bonded links, including the requester's, so it opens
- * after the write that asked for it has been answered. */
-static void add_work_handler(struct k_work *work)
+/* The owner's app releases the pendant: the same verified clear as the reset
+ * gesture. It drops the requester's link, so it runs after the write that
+ * asked for it has been answered. */
+int ble_pairing_request_unpair(struct bt_conn *conn)
 {
-    ARG_UNUSED(work);
-    ble_pairing_add_device();
-}
-static K_WORK_DELAYABLE_DEFINE(add_work, add_work_handler);
-
-int ble_pairing_request_add(struct bt_conn *conn)
-{
-    /* The bonded, encrypted link is the owner's authorization: no tap. */
     if (!ble_link_secure(conn))
         return -EACCES;
-    if (bonds_in_host() >= CONFIG_BT_MAX_PAIRED)
-        return -ENOSPC;
-    k_spinlock_key_t key = k_spin_lock(&lock);
-    bool ready = window.enrollment_ready;
-    k_spin_unlock(&lock, key);
-    if (!ready)
-        return -EAGAIN;
-    ble_open_mode_cancel_request();
-    (void) k_work_schedule(&add_work, K_MSEC(300));
+    (void) k_work_schedule(&reset_work, K_MSEC(300));
     return 0;
 }
 
@@ -328,30 +279,15 @@ bool ble_pairing_single_tap(int64_t press_ms)
     return ble_open_mode_confirm(press_ms);
 }
 
-void ble_pairing_add_device(void)
-{
-    if (bonds_in_host() >= CONFIG_BT_MAX_PAIRED) {
-        LOG_WRN("Add device: the bond table is full; reset to remove devices");
-        k_spinlock_key_t key = k_spin_lock(&lock);
-        full_signal_until = k_uptime_get() + FULL_SIGNAL_MS;
-        k_spin_unlock(&lock, key);
-        return;
-    }
-    if (open_window(PAIRING_WINDOW_ADD_DEVICE, PAIRING_WINDOW_NORMAL_MS)) {
-        bt_conn_foreach(BT_CONN_TYPE_LE, displace_bonded, NULL);
-    }
-}
-
 /* ------------------------------------------------------------------------- */
 /* Host callbacks                                                            */
 
 static enum bt_security_err pairing_accept(struct bt_conn *conn, const struct bt_conn_pairing_feat *const feat)
 {
-    bool bonded = peer_has_bond(conn);
+    ARG_UNUSED(conn);
     uint32_t stored = bonds_in_host();
     k_spinlock_key_t key = k_spin_lock(&lock);
-    pairing_admit_t admit =
-        pairing_window_admits(&window, k_uptime_get(), feat->auth_req, stored, CONFIG_BT_MAX_PAIRED, bonded);
+    pairing_admit_t admit = pairing_window_admits(&window, k_uptime_get(), feat->auth_req, stored);
     k_spin_unlock(&lock, key);
     if (admit != PAIRING_ADMIT) {
         LOG_INF("Pairing refused (%d)", (int) admit);
@@ -377,7 +313,7 @@ static void pairing_complete(struct bt_conn *conn, bool bonded)
     k_spinlock_key_t key = k_spin_lock(&lock);
     pairing_window_bonded(&window);
     k_spin_unlock(&lock, key);
-    LOG_INF("New bond made; pairing window closed");
+    LOG_INF("Owner bond made");
 }
 
 static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
@@ -396,8 +332,8 @@ static void policy_connected(struct bt_conn *conn, uint8_t err)
     k_spinlock_key_t key = k_spin_lock(&lock);
     bool ready = window.enrollment_ready;
     k_spin_unlock(&lock, key);
-    if (!err && (!ready || window_displaces(conn))) {
-        LOG_INF("Add-device window: dropping a bonded central to free the slot");
+    if (!err && !ready) {
+        LOG_INF("Bond clear pending: dropping the link");
         (void) bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
     }
 }
@@ -430,6 +366,9 @@ int ble_pairing_start(void)
         LOG_ERR("Pairing policy registration failed (err %d)", err);
         return err;
     }
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    window.unpaired_admits = true;
+    k_spin_unlock(&lock, key);
     /* Firmware before this policy did not keep bonds, except 3.0.18, so a
      * stored key may belong to a phone that forgot it long ago. The first
      * boot clears every bond once; a reset that did not finish is retried. */
@@ -454,9 +393,15 @@ int ble_pairing_start_safe(bool entered_by_hold)
         LOG_ERR("Pairing policy registration failed (err %d)", err);
         return err;
     }
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    window.unpaired_admits = false;
+    k_spin_unlock(&lock, key);
     set_ready(true, false);
     if (entered_by_hold) {
-        open_window(PAIRING_WINDOW_RECOVERY, PAIRING_WINDOW_RECOVERY_MS);
+        key = k_spin_lock(&lock);
+        bool opened = pairing_window_open(&window, k_uptime_get(), PAIRING_WINDOW_RECOVERY_MS);
+        k_spin_unlock(&lock, key);
+        LOG_INF("Recovery pairing window %s", opened ? "open" : "not opened");
     }
     return 0;
 }

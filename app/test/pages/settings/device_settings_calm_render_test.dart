@@ -313,17 +313,17 @@ void main() {
     return device;
   }
 
-  testWidgets('bonded pendant offers Add a phone or computer', (tester) async {
+  testWidgets('one-owner pendant offers Unpair', (tester) async {
     final device = await pumpDevice(tester);
     BleBridge.instance.markBondedLinkPendant(device.connectedDevice!.id);
     device.notifyListeners();
     await tester.pump();
-    final row = find.text(lookupAppLocalizations(const Locale('en')).addPhoneOrComputer);
+    final row = find.text(lookupAppLocalizations(const Locale('en')).unpairAndForget);
     await tester.scrollUntilVisible(row, 200);
     await Scrollable.ensureVisible(tester.element(row), alignment: 0.45);
     await tester.pump();
     expect(row, findsOneWidget);
-    await writeFrame(tester, '003-mobile-ios-add-phone-or-computer');
+    await writeFrame(tester, '003-mobile-ios-unpair-omi');
   });
 
   testWidgets('Device Settings omits routine disconnects and the stalled upload card', (tester) async {

@@ -362,6 +362,8 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
     final bonded = Version(3, 0, 26);
     final needsPairing =
         isOmiCv1Device(widget.device) && before != null && before < bonded && target != null && target >= bonded;
+    // Pairing again after this update is a normal step, not a failure.
+    final repair = needsPairing && failure == FirmwareUpdateFailure.noReconnect;
     final message = switch (failure) {
       FirmwareUpdateFailure.download => context.l10n.firmwareDownloadFailedMessage,
       FirmwareUpdateFailure.install => context.l10n.firmwareUpdateFailedMessage,
@@ -388,9 +390,11 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
                       shape: BoxShape.circle),
                   child: Center(
                       child: FaIcon(
-                          failure == FirmwareUpdateFailure.noReconnect
-                              ? FontAwesomeIcons.circleQuestion
-                              : FontAwesomeIcons.xmark,
+                          repair
+                              ? FontAwesomeIcons.arrowRotateLeft
+                              : failure == FirmwareUpdateFailure.noReconnect
+                                  ? FontAwesomeIcons.circleQuestion
+                                  : FontAwesomeIcons.xmark,
                           color:
                               failure == FirmwareUpdateFailure.noReconnect ? OmiColors.textSecondary : OmiColors.danger,
                           size: 32)),
@@ -399,9 +403,11 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
                 Semantics(
                     header: true,
                     child: Text(
-                        failure == FirmwareUpdateFailure.noReconnect
-                            ? context.l10n.firmwareUpdateUnconfirmedTitle
-                            : context.l10n.firmwareUpdateFailedTitle,
+                        repair
+                            ? context.l10n.firmwareReconnectTitle
+                            : failure == FirmwareUpdateFailure.noReconnect
+                                ? context.l10n.firmwareUpdateUnconfirmedTitle
+                                : context.l10n.firmwareUpdateFailedTitle,
                         style: OmiType.title3)),
                 const SizedBox(height: OmiSpacing.xs),
                 Text(
@@ -420,12 +426,10 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
         ],
         OmiButton(
           key: const Key('firmware_update_try_again'),
-          label: needsPairing && failure == FirmwareUpdateFailure.noReconnect
-              ? context.l10n.reconnect
-              : context.l10n.tryAgain,
+          label: repair ? context.l10n.reconnect : context.l10n.tryAgain,
           leading: const FaIcon(FontAwesomeIcons.arrowRotateLeft),
           expand: true,
-          onPressed: needsPairing && failure == FirmwareUpdateFailure.noReconnect
+          onPressed: repair
               ? () => reconnectToVerify(widget.device!)
               : batteryWarning != null
                   ? null

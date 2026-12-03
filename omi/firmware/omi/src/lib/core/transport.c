@@ -318,22 +318,19 @@ static ssize_t settings_power_control_read_handler(struct bt_conn *conn,
 static struct bt_uuid_128 settings_device_name_characteristic_uuid =
     BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x19B10014, 0xE8F2, 0x537E, 0x4F6C, 0xD104768A1214));
 
-static struct bt_uuid_128 add_device_uuid =
+static struct bt_uuid_128 unpair_uuid =
     BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x19B10017, 0xE8F2, 0x537E, 0x4F6C, 0xD104768A1214));
 
-static ssize_t request_add_device(struct bt_conn *conn,
-                                  const struct bt_gatt_attr *attr,
-                                  const void *buf,
-                                  uint16_t len,
-                                  uint16_t offset,
-                                  uint8_t flags)
+static ssize_t request_unpair(struct bt_conn *conn,
+                              const struct bt_gatt_attr *attr,
+                              const void *buf,
+                              uint16_t len,
+                              uint16_t offset,
+                              uint8_t flags)
 {
     if (offset || len != 1 || *(const uint8_t *) buf != 1)
         return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
-    int err = ble_pairing_request_add(conn);
-    if (err == -ENOSPC)
-        return BT_GATT_ERR(BT_ATT_ERR_INSUFFICIENT_RESOURCES);
-    return err ? BT_GATT_ERR(BT_ATT_ERR_AUTHORIZATION) : len;
+    return ble_pairing_request_unpair(conn) ? BT_GATT_ERR(BT_ATT_ERR_AUTHORIZATION) : len;
 }
 
 static struct bt_gatt_attr settings_service_attr[] = {
@@ -377,12 +374,7 @@ static struct bt_gatt_attr settings_service_attr[] = {
                            settings_device_name_read_handler,
                            settings_device_name_write_handler,
                            NULL),
-    BT_GATT_CHARACTERISTIC(&add_device_uuid.uuid,
-                           BT_GATT_CHRC_WRITE,
-                           OMI_GATT_PERM_WRITE,
-                           NULL,
-                           request_add_device,
-                           NULL),
+    BT_GATT_CHARACTERISTIC(&unpair_uuid.uuid, BT_GATT_CHRC_WRITE, OMI_GATT_PERM_WRITE, NULL, request_unpair, NULL),
 };
 
 static struct bt_gatt_service settings_service = BT_GATT_SERVICE(settings_service_attr);

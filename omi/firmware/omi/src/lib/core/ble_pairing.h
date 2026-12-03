@@ -7,15 +7,15 @@
 struct bt_conn;
 
 /*
- * Physical consent, not vendor lock.
+ * One owner, not vendor lock.
  *
- * A central can create a bond only inside a pairing window opened by a
- * physical action on the pendant (pairing_window.h). Protected attributes and
- * MCUmgr SMP require an encrypted link, so an encrypted link is a bond the
- * owner allowed. Ordinary reconnects use the stock Zephyr bond store.
+ * An unpaired pendant bonds with the first phone; after that no other central
+ * can pair until the owner removes the bond (pairing_window.h). Protected
+ * attributes and MCUmgr SMP require an encrypted link, so an encrypted link is
+ * the owner's bond. Ordinary reconnects use the stock Zephyr bond store.
  *
- * Removing bonds (the reset gesture, and the one-time migration that clears
- * bonds left by older firmware) is verified: the stored records are counted
+ * Removing the bond (Unpair from the owner's app, the reset gesture, and the
+ * one-time migration that clears bonds left by older firmware) is verified: the stored records are counted
  * again after the deletion. Until a removal is proven, a durable marker makes
  * every boot repeat the clear before advertising starts, so a key that
  * survived a failed deletion is never usable. Charger-hold recovery uses
@@ -32,17 +32,18 @@ int ble_pairing_start(void);
  * boot (physical consent). */
 int ble_pairing_start_safe(bool entered_by_hold);
 
-int ble_pairing_request_add(struct bt_conn *conn);
+/* Unpair from the owner's bonded, encrypted link: the verified clear of the
+ * reset gesture, after the write is answered. -EACCES on any other link. */
+int ble_pairing_request_unpair(struct bt_conn *conn);
 
 /* Button gestures. */
 bool ble_pairing_single_tap(int64_t press_ms); /* true when the tap confirmed developer open mode */
-void ble_pairing_add_device(void);             /* triple tap */
 void ble_pairing_reset(void);                  /* double tap, then hold: verified clear of every bond */
 
 /* The link may carry protected data: encrypted (Security Level 2 or above). */
 bool ble_link_secure(struct bt_conn *conn);
 
-/* For the LED: a window is open, or a bond clear could not be proven. */
+/* For the LED: the SAFE recovery window is open, or a bond clear could not be proven. */
 bool ble_pairing_window_open(void);
 bool ble_pairing_clear_failed(void);
 

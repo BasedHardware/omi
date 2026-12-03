@@ -254,7 +254,6 @@ bool ble_pairing_single_tap(int64_t press_ms)
     ARG_UNUSED(press_ms);
     return false;
 }
-void ble_pairing_add_device(void) {}
 void ble_pairing_reset(void) {}
 bool transport_audio_streaming(struct bt_conn *conn)
 {

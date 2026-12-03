@@ -1435,12 +1435,14 @@ class OmiDeviceConnection extends DeviceConnection {
     return features == null ? null : (features & OmiFeatures.encryptedLink) != 0;
   }
 
-  Future<void> requestAnotherDevice() async {
+  /// Releases a one-owner pendant (CV1 3.0.26+): it forgets this phone after
+  /// answering the write, so another phone can pair. Older firmware has no
+  /// unpair characteristic and keeps no owner, so there is nothing to release.
+  @override
+  Future<void> unpair() async {
     const request = '19b10017-e8f2-537e-4f6c-d104768a1214';
     final link = transport;
-    if (link is NativeBleTransport && !link.hasCharacteristic(settingsServiceUuid, request)) {
-      throw StateError('Add device is unavailable on this connection');
-    }
+    if (link is NativeBleTransport && !link.hasCharacteristic(settingsServiceUuid, request)) return;
     await link.writeCharacteristic(settingsServiceUuid, request, [1]);
   }
 
