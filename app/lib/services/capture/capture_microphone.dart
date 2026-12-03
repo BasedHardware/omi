@@ -3,14 +3,14 @@
 part of 'capture_controller.dart';
 
 extension _MicrophoneCapture on CaptureController {
-  static const killSwitchFlag = 'mobile-phone-mic-disabled';
-
   Future<void> _refreshMicrophoneGate() async {
-    final answer = await AnalyticsManager().resolvedBooleanFeatureFlag(killSwitchFlag, refresh: true);
-    if (answer == null || _captureControllerDisposed || answer == _preferences.getBool(killSwitchFlag)) {
+    final answer = await PhoneMicrophoneGate.refresh();
+    if (answer == null ||
+        _captureControllerDisposed ||
+        answer == _preferences.getBool(PhoneMicrophoneGate.killSwitchFlag)) {
       return;
     }
-    await _preferences.saveBool(killSwitchFlag, answer);
+    await _preferences.saveBool(PhoneMicrophoneGate.killSwitchFlag, answer);
     if (_captureControllerDisposed) return;
     if (answer && _capture.readModel.phoneOwnsCapture) _queueMicrophoneStop('operator_disabled');
     _publishCaptureChange();

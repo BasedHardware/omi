@@ -26,6 +26,7 @@ import 'dart:io';
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/services/experiments/phone_microphone_gate.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -481,8 +482,7 @@ class CaptureController extends ChangeNotifier
       _micFlagRead = now;
       unawaited(_refreshMicrophoneGate());
     }
-    return !AnalyticsManager().isBooleanFeatureEnabledCached(_MicrophoneCapture.killSwitchFlag) &&
-        !_preferences.getBool(_MicrophoneCapture.killSwitchFlag);
+    return !PhoneMicrophoneGate.cachedDisabled && !_preferences.getBool(PhoneMicrophoneGate.killSwitchFlag);
   }
 
   bool get canStartPhoneMic =>
