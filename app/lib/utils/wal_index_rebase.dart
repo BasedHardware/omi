@@ -1,3 +1,5 @@
+// Reconciles pending recording edits with a durable index owned by another
+// writer. Conflicting fields and ambiguous identities fail before admission.
 import 'dart:io';
 
 import 'package:collection/collection.dart';

@@ -14,6 +14,7 @@ class WalIndexInventory {
   final _removed = <int>{};
   final _indexedTokens = <int>{};
   var _nextToken = 0;
+  ({String version, bool rebased})? legacySnapshot;
   bool seedsExistingIndex = false;
   String? seedPath;
 

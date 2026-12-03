@@ -2295,7 +2295,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   Future<WalIndexWorker>? _indexWorker;
   bool _rebuildIndexWorker = false;
-  ({String version, bool rebased})? _legacyIndex;
   // Read once per process so one launch never mixes the two writers.
   late final Future<bool> _deltaIndexAllowed = (_deltaIndexAllowedOverride ?? WalDeltaIndexGate.deltaWriterAllowed)();
   @visibleForTesting

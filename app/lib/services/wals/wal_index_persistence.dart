@@ -50,7 +50,8 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
       if (persist != null) {
         await persist(wals);
       } else {
-        _legacyIndex = await WalFileManager.saveLedgerSnapshot(wals, delta, _indexInventory.seedRow, _legacyIndex);
+        _indexInventory.legacySnapshot = await WalFileManager.saveLedgerSnapshot(
+            wals, delta, _indexInventory.seedRow, _indexInventory.legacySnapshot);
       }
     } else {
       WalIndexWorker? worker;

@@ -15,6 +15,7 @@ import 'wal_index_row.dart';
 import 'wal_index_rebase.dart';
 import 'wal_index_lock.dart';
 import 'wal_index_save_meter.dart';
+import 'wal_index_snapshot_rows.dart';
 
 typedef WorkerIndexCommit = ({CustodyIndex? custody, RetirementBindings main, RetirementBindings? backup});
 
@@ -89,6 +90,8 @@ class _WorkerRows extends MapBase<int, Map<String, dynamic>> {
   void operator []=(int key, Map<String, dynamic> value) {
     _values[key] = compact ? utf8.encode(jsonEncode(value)) : value;
   }
+
+  void putPacked(int key, Uint8List encoded) => _values[key] = encoded;
 
   Uint8List bytes(int key) {
     final value = _values[key]!;
@@ -468,12 +471,18 @@ void _runIndexWorker(_WorkerArgs args) async {
     final source = File(sourcePath);
     // Journal first, snapshot second, as every reader. The loader assigned row tokens from this same pair.
     final seedJournal = readWalJournalSync(journalFile.path);
-    // The raw bytes are dropped before the text is decoded: only their count is needed afterwards.
-    final (text, byteLength, hash) = await (() async {
-      final bytes = await source.readAsBytes();
-      return (utf8.decode(bytes), bytes.length, _indexHash(bytes));
-    })();
-    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    final bytes = await source.readAsBytes();
+    final byteLength = bytes.length, hash = _indexHash(bytes);
+    final decoded =
+        decodeWalWorkerSnapshot(bytes, sliceRows: byteLength > WalIndexWorker.defaultJournalMaxBytes, pack: (row) {
+      try {
+        return utf8.encode(jsonEncode(Wal.fromJson(row).toJson()));
+      } catch (_) {
+        // A journal record may have replaced a semantically unreadable row.
+        // The effective row still goes through the ordinary decoder below.
+        return row;
+      }
+    });
     final image = overlayWalJournal(decoded, byteLength, seedJournal);
     await resetState();
     // With a journal on either side, the loader's tokens are only right for the exact state it read.
@@ -487,9 +496,14 @@ void _runIndexWorker(_WorkerArgs args) async {
     decoded.remove('wals');
     rows.compact = byteLength > WalIndexWorker.defaultJournalMaxBytes;
     for (var i = 0; i < image.entries.length; i++) {
-      final entry = image.entries[i] as Map<String, dynamic>;
+      final raw = image.entries[i];
       image.entries[i] = null;
-      rows[tokens == null ? i : tokens[i]] = Wal.fromJson(entry).toJson();
+      final token = tokens == null ? i : tokens[i];
+      if (raw is Uint8List) {
+        rows.putPacked(token, raw);
+      } else {
+        rows[token] = Wal.fromJson(raw as Map<String, dynamic>).toJson();
+      }
     }
     final scan = image.journal;
     journalOnDisk = journalOnDisk || scan != null;
