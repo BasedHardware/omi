@@ -170,6 +170,13 @@ def test_worth_skipping_and_count_reads():
     assert [list_bookmarks.count_reads(n) for n in (0, 1, 1000, 1001, 2500)] == [1, 1, 1, 2, 3]
 
 
+def test_spent_budget_sends_no_bookmark_rpc():
+    budget = ListReadBudget(deadline_monotonic=100.0, clock=lambda: 100.01)
+    with pytest.raises(TimeoutError):
+        list_bookmarks.rpc_timeout(budget)
+    assert not budget.truncated
+
+
 def test_rpc_timeout_never_exhausts_the_budget():
     now = [100.0]
     budget = ListReadBudget(deadline_monotonic=100.2, max_documents=0, clock=lambda: now[0], strict_documents=True)
@@ -282,6 +289,7 @@ class _FailingInSnapshot:
     """A page fill whose snapshot read fails before any row reaches the caller."""
 
     runs = []
+    consume = None
 
     def __init__(self):
         self.consumed = 0
@@ -290,6 +298,7 @@ class _FailingInSnapshot:
     def run(self, query, batch_limit, *, transaction=None):
         _FailingInSnapshot.runs.append((query, transaction))
         if transaction is not None:
+            self.consumed = 7  # hidden and unpublished rows were scanned before the error
             raise RuntimeError('UNAVAILABLE')
         self.rows = ['offset-row']
         return self
@@ -324,8 +333,10 @@ def test_rows_already_handed_over_keep_the_error(monkeypatch):
     )
 
     class Published(_FailingInSnapshot):
+        consume = staticmethod(lambda *args: None)
+
         def run(self, query, batch_limit, *, transaction=None):
-            self.consumed = 1
+            self.consumed, self.rows = 3, ['handed-over']
             raise RuntimeError('UNAVAILABLE mid-page')
 
     with pytest.raises(RuntimeError):

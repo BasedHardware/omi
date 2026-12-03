@@ -243,11 +243,15 @@ def rpc_timeout(budget: Any) -> float:
 
     ``ListReadBudget.rpc_timeout`` marks the budget exhausted near its deadline;
     a bookmark RPC doing that would change the page's truncation, so this only
-    reads the remaining time. A timed-out proof falls back to the offset path.
+    reads the remaining time. A timed-out proof falls back to the offset path,
+    and a budget with no time left raises before any RPC is sent.
     """
     if budget is None:
         return _RPC_TIMEOUT_CAP_SECONDS
-    return max(0.05, min(_RPC_TIMEOUT_CAP_SECONDS, budget.remaining_seconds))
+    remaining = budget.remaining_seconds
+    if remaining <= 0:
+        raise TimeoutError('list read budget has no time left for a bookmark RPC')
+    return min(_RPC_TIMEOUT_CAP_SECONDS, remaining)
 
 
 def shadow_has_time(budget: Any) -> bool:
@@ -342,8 +346,8 @@ def fill_offset_page(conversations_ref, page_fill, bookmarks, *, offset, limit, 
         _fill_in_snapshot(fill, bookmarks, snapshot, offset_query, ordered, position, offset, limit, budget)
         return fill
     except Exception:
-        if fill.consumed or fill.rows:
-            raise  # Rows already reached the caller; like the offset path, the error stands.
+        if fill.consume is not None and fill.rows:
+            raise  # Rows already reached the caller (on_prepared); like the offset path, the error stands.
         logger.warning('conversation_list_bookmark: snapshot read failed; offset page', exc_info=True)
         bookmarks.outcome('error')
     finally:
