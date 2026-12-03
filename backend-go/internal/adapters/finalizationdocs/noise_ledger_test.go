@@ -244,8 +244,8 @@ func TestFoldedRichSummaryObservesHomeBeforeFanout(t *testing.T) {
 	}
 	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
 	claim := finalization.Claim{Intent: intent, Epoch: 1}
-	if _, _, err := store.BeginSync(t.Context(), guard, claim); err != nil {
-		t.Fatal(err)
+	if _, _, beginErr := store.BeginSync(t.Context(), guard, claim); beginErr != nil {
+		t.Fatal(beginErr)
 	}
 	ref, err := conversationRef(req.Ref)
 	if err != nil {
@@ -267,8 +267,8 @@ func TestFoldedRichSummaryObservesHomeBeforeFanout(t *testing.T) {
 	if err != nil || first.Data()["stage"] != "done" {
 		t.Fatalf("Home accounting did not precede fanout: %v", err)
 	}
-	if state, err := store.CompleteFanout(t.Context(), guard, claim, false, fanout.SummaryLedgerObserved); err != nil || state != finalization.TerminalComplete {
-		t.Fatalf("fanout: %v %v", state, err)
+	if state, finishErr := store.CompleteFanout(t.Context(), guard, claim, false, fanout.SummaryLedgerObserved); finishErr != nil || state != finalization.TerminalComplete {
+		t.Fatalf("fanout: %v %v", state, finishErr)
 	}
 	after, err := doc.Get(t.Context())
 	if err != nil || !after.UpdateTime.Equal(first.UpdateTime) {
