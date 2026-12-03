@@ -502,6 +502,7 @@ _add(
 )
 _add(DriverEntry('database.play_subscriptions.purchase_keys_for_uid', base={'uid': UID}))
 _add(DriverEntry('database.billing_recovery_owners.find_email_owner', base={'email_digest': 'synthetic-email-digest'}))
+_add(DriverEntry('database.billing_recovery_owners.purge_account_records', base={'uid': UID}))
 # The pager's separate operations database uses a built-in next_at index.
 _add(DriverEntry('paging.store.due_deliveries', base={'now': T0}))
 # Sealed owner groups use an existing single-field uid index on obligations.

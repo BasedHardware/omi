@@ -2628,8 +2628,8 @@ def test_off_wipe_never_enters_cell_step(monkeypatch):
     monkeypatch.setattr(account_deletion, 'purge_owner_planes', purge)
     assert account_deletion.background_wipe_user_data('uid1') is True
     purge.assert_not_called()
-    # Lake purge, Play billing records and Firestore each heartbeat; the unconfigured cell is skipped.
-    assert events[events.index('derived') + 1 : events.index('firestore')] == ['heartbeat'] * 3
+    # Lake, Play billing records, recovery records and Firestore each heartbeat; the cell is skipped.
+    assert events[events.index('derived') + 1 : events.index('firestore')] == ['heartbeat'] * 4
 
 
 @pytest.mark.parametrize('routing_mode', ['off', 'new_owners'])

@@ -302,7 +302,10 @@ def transfer(
     @firestore.transactional
     def apply(transaction):
         current = _data(owner_ref, transaction)
-        source = _data(source_ref, transaction, fields=['subscription', play_subscriptions.USER_POINTER_FIELD])
+        source_fields = ['subscription', play_subscriptions.USER_POINTER_FIELD]
+        if not play_purchase:
+            source_fields.append('stripe_renewal_state')
+        source = _data(source_ref, transaction, fields=source_fields)
         dest_snapshot = dest_ref.get(
             field_paths=['subscription', play_subscriptions.USER_POINTER_FIELD, play_subscriptions.PENDING_FIELD],
             transaction=transaction,
@@ -382,8 +385,14 @@ def transfer(
                     'provider': 'stripe',
                 },
             )
-            transaction.update(source_ref, {'subscription': basic, 'billing_transfer_out': True})
-            transaction.update(dest_ref, {'subscription': paid, 'billing_transfer_in': purchase})
+            source_patch = {'subscription': basic, 'billing_transfer_out': True}
+            destination_patch = {'subscription': paid, 'billing_transfer_in': purchase}
+            renewal_state = source.get('stripe_renewal_state') or {}
+            if renewal_state.get('subscription_id') == purchase:
+                source_patch['stripe_renewal_state'] = {}
+                destination_patch['stripe_renewal_state'] = renewal_state
+            transaction.update(source_ref, source_patch)
+            transaction.update(dest_ref, destination_patch)
 
     with writing('subscription_cache', source_uid), writing('subscription_cache', destination_uid):
         invalidate_subscription(source_uid)

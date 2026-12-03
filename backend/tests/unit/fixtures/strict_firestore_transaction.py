@@ -135,6 +135,7 @@ class StrictFirestoreDocument:
                 ['subscription'],
                 ['subscription', 'play_current_purchase'],
                 ['subscription', 'play_current_purchase', 'play_pending_purchase'],
+                ['subscription', 'play_current_purchase', 'stripe_renewal_state'],
                 ['wipe_status'],
                 ['uid'],
                 ['v3_recording_ids'],

@@ -140,6 +140,28 @@ def test_transfer_moves_only_billing_and_replayed_owner_events_cannot_regrant_so
         records.transfer(KEYS, owner, DEST, DIGEST, PAID, BASIC)
 
 
+def test_stripe_transfer_moves_the_matching_renewal_fence(owner, store):
+    enroll(owner)
+    fence = {'subscription_id': PURCHASE, 'cancel_at_period_end': True, 'revision': 'confirmed-revision'}
+    store.rows[('users', UID)]['stripe_renewal_state'] = fence
+
+    records.transfer(KEYS, owner, DEST, DIGEST, PAID, BASIC)
+
+    assert store.rows[('users', UID)]['stripe_renewal_state'] == {}
+    assert store.rows[('users', DEST)]['stripe_renewal_state'] == fence
+
+
+def test_stripe_transfer_keeps_a_fence_for_another_subscription_on_source(owner, store):
+    enroll(owner)
+    unrelated_fence = {'subscription_id': 'sub_other', 'cancel_at_period_end': True, 'revision': 'other'}
+    store.rows[('users', UID)]['stripe_renewal_state'] = unrelated_fence
+
+    records.transfer(KEYS, owner, DEST, DIGEST, PAID, BASIC)
+
+    assert store.rows[('users', UID)]['stripe_renewal_state'] == unrelated_fence
+    assert 'stripe_renewal_state' not in store.rows[('users', DEST)]
+
+
 def test_second_destination_loses_the_same_owner_revision(owner, store):
     enroll(owner)
     other = 'another-destination'
