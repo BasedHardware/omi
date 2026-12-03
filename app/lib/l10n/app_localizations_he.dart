@@ -9,6 +9,13 @@ class AppLocalizationsHe extends AppLocalizations {
   AppLocalizationsHe([String locale = 'he']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'שיתוף דוחות על אמינות ההקלטה';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'בערך כל 12 שעות יישלחו לתמיכה של Omi זמני ההקלטה המדויקים של המקטעים, מצב ההעלאה והאישור ומצב המכשיר. הדוחות מקושרים לחשבון שלך ונשמרים למשך 30 יום, ללא שמע או טקסט של שיחות. דוח נשלח גם בפתיחת המסך הזה, לכל היותר פעם בדקה.';
+
+  @override
   String get sessionExpiredSignInAgain => 'ההפעלה פגה — יש להתחבר שוב.';
 
   @override
@@ -215,6 +222,36 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'הקש סינכרון להתחלה';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'התליון לא מחובר. התחבר כדי לסנכרן.';
@@ -9080,7 +9117,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncCardThrottlePaused => 'הסנכרון הושהה לזמן קצר — הוא יתחדש אוטומטית';
 
   @override
-  String get syncCardBackendBusy => 'השרתים של Omi עמוסים — ההקלטות שלך יסונכרנו ברגע שתתפנה תפוסה';
+  String get syncCardBackendBusy => 'ההעלאות מושהות כרגע';
+
+  @override
+  String get syncCardPausedOnPhone => 'האודיו שלך שמור בטלפון הזה.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'לא ניתן לקבוע את גרסת הקושחה הנוכחית';
@@ -13255,7 +13295,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncDetailsAudioFiles => 'קובצי אודיו';
 
   @override
-  String get syncDetailsServerJobs => 'משימות שרת (הושלמו / סך הכול)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'קבצים שהועלו וממתינים לתוצאות';
 
   @override
   String get syncDetailsCopy => 'העתקת פרטים לתמיכה';
@@ -15557,6 +15597,22 @@ class AppLocalizationsHe extends AppLocalizations {
       'חלק מההקלטות עדיין נמצאות במכשיר שלך. תן להן להשלים את הסינכרון לטלפון, ואז התחל את העדכון.';
 
   @override
+  String get deleteFromServerTitle => 'למחוק מכל מקום?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'ההקלטה הזו הועלתה אך עדיין לא תומללה. מחיקתה מוחקת לצמיתות גם את העותק בשרתים של Omi, כך שלעולם לא תתומלל. לא ניתן לבטל פעולה זו.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'כבר תומללה. מחקו את השיחה שלה כדי להסיר אותה.';
+
+  @override
+  String get deletedRecordingWillBeProcessed => 'עיבוד ההקלטה יימשך. אפשר למחוק את השיחה כשתופיע.';
+
+  @override
+  String get deleteRecordingKeepsConversation => 'המחיקה כאן מסירה את העותק מהטלפון. שיחות מהקלטות שכבר תומללו נשארות.';
+
+  @override
   String get batteryRestartToRefresh => 'הפעל מחדש את Omi כדי לרענן';
 
   @override
@@ -16429,4 +16485,21 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'החלפה';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'כדי לעדכן, מקם את Omi על המטען שלו. ייתכן שקריאת הסוללה אינה עדכנית.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'עדיין מתחבר · השאר אותו ליד הטלפון שלך';
+
+  @override
+  String get pairingDeviceTapToRetry => 'הקש כדי לנסות שוב';
+
+  @override
+  String get pairingStopConnecting => 'עצור חיבור';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'לא בסביבה ($count)';
+  }
 }

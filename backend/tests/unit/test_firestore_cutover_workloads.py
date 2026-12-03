@@ -1,0 +1,294 @@
+"""SCA-6184: every workload that reads or writes prod Firestore moves to the listed database by config alone.
+
+Each workload's env is read from the config that deploys it (runtime_env.yaml for Cloud Run, the GKE chart
+values, the batch-pipeline-worker chart render, the messaging job spec), the cutover setting from the PR's
+table is applied, and every client seam is built. A client on the production project must land on the listed
+database; any other client is a dev-local client and must stay on its own default database. Nothing may raise.
+Without the cutover setting every client stays on ``(default)``.
+"""
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from database import _client
+from database import google_credentials
+from utils import staging_fence
+
+BACKEND = Path(__file__).resolve().parents[2]
+PROD = 'based-hardware'
+TARGET = 'omi-uc1'
+PROD_SWITCH = 'FIRESTORE_DATABASE_ID'
+DEV_SWITCH = _client.DATA_PLANE_DATABASE_ENV
+
+# Every input the client seams read. Anything else in a workload's env does not affect which client is built.
+_SEAM_ENV = (
+    'FIRESTORE_DATABASE_ID',
+    DEV_SWITCH,
+    'OMI_CUSTOMER_DATA_PROJECT',
+    'OMI_FIRESTORE_DATA_PLANE_PROJECT',
+    'LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT',
+    'GOOGLE_CLOUD_PROJECT',
+    'GCLOUD_PROJECT',
+    'SERVICE_ACCOUNT_JSON',
+    'GOOGLE_APPLICATION_CREDENTIALS',
+    'FIREBASE_AUTH_CREDENTIALS_PATH',
+    'FIRESTORE_EMULATOR_HOST',
+    'OMI_DEPLOYMENT',
+    'K_SERVICE',
+    'APP_NAME',
+)
+
+
+def _values(env) -> dict[str, str]:
+    """Literal env values; secret references are recorded by name with a placeholder."""
+    out: dict[str, str] = {}
+    if isinstance(env, dict):
+        for name, entry in env.items():
+            out[name] = str(entry.get('value', '') if isinstance(entry, dict) else entry)
+    else:
+        for entry in env or []:
+            out[entry['name']] = str(entry['value']) if 'value' in entry else '<secret>'
+    return out
+
+
+def _runtime_env_workloads(environment: str) -> dict[str, dict[str, str]]:
+    spec = yaml.safe_load((BACKEND / 'deploy' / 'runtime_env.yaml').read_text())['environments'][environment]
+    found: dict[str, dict[str, str]] = {}
+    cloud_run = spec['cloud_run']
+    for kind in ('services', 'jobs'):
+        for name, workload in cloud_run[kind].items():
+            env = _values(workload.get('env'))
+            env.update({secret: '<secret>' for secret in workload.get('secrets') or {}})
+            env.setdefault('K_SERVICE', name)
+            found[f'cloud_run/{name}'] = env
+    desktop = _values(spec['desktop_backend'].get('env'))
+    desktop.update({secret: '<secret>' for secret in spec['desktop_backend'].get('secrets') or {}})
+    desktop['K_SERVICE'] = 'desktop-backend'
+    found['cloud_run/desktop-backend'] = desktop
+    return found
+
+
+def _gke_chart_workloads(environment: str) -> dict[str, dict[str, str]]:
+    found = {}
+    for chart, values in (
+        ('backend-listen', 'omi_backend_listen'),
+        ('pusher', 'omi_pusher'),
+        ('llm-gateway', 'omi_llm_gateway'),
+    ):
+        path = BACKEND / 'charts' / chart / f'{environment}_{values}_values.yaml'
+        found[f'gke/{chart}'] = _values(yaml.safe_load(path.read_text())['env'])
+    return found
+
+
+def _batch_worker_workloads(environment: str, setting: str | None) -> dict[str, dict[str, str]]:
+    helm = shutil.which('helm')
+    if helm is None:
+        pytest.skip('Helm unavailable; render check runs on the packaging host')
+    chart = BACKEND / 'charts' / 'batch-pipeline-worker'
+    arguments = [
+        helm,
+        'template',
+        f'{environment}-omi-batch-pipeline-worker',
+        str(chart),
+        '--namespace',
+        f'{environment}-omi-backend',
+        '-f',
+        str(chart / f'{environment}_omi_batch-pipeline-worker_values.yaml'),
+        '--set-string',
+        'image.digest=sha256:' + 'a' * 64,
+    ]
+    if setting:
+        arguments += ['--set-string', f'{setting}={TARGET}']
+    result = subprocess.run(arguments, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    found = {}
+    for doc in yaml.safe_load_all(result.stdout):
+        if not doc or doc.get('kind') not in ('Deployment', 'CronJob'):
+            continue
+        spec = doc['spec']
+        pod = (spec.get('jobTemplate') or {}).get('spec', spec)['template']['spec']
+        for container in pod['containers']:
+            env = _values(container.get('env'))
+            if 'OMI_FIRESTORE_DATA_PLANE_PROJECT' in env:
+                found[f'gke/{doc["metadata"]["name"]}/{container["name"]}'] = env
+    assert found
+    return found
+
+
+def _messaging_job() -> dict[str, dict[str, str]]:
+    job = json.loads((BACKEND / 'deploy' / 'messaging' / 'maintenance-job.json').read_text())
+    container = job['template']['template']['containers'][0]
+    env = {entry['name']: entry.get('value', '<secret>') for entry in container['env']}
+    return {'cloud_run/messaging-maintenance-job': env}
+
+
+def _workloads(environment: str, switched: bool) -> dict[str, dict[str, str]]:
+    """Each workload's env, with the cutover setting from the PR's table applied when ``switched``."""
+    switch = PROD_SWITCH if environment == 'prod' else DEV_SWITCH
+    found = {**_runtime_env_workloads(environment), **_gke_chart_workloads(environment)}
+    if environment == 'prod':
+        found.update(_messaging_job())
+    for env in found.values():
+        if switched:
+            env[switch] = TARGET
+    chart_setting = 'firestoreDatabaseId' if environment == 'prod' else 'firestoreDataPlaneDatabaseId'
+    found.update(_batch_worker_workloads(environment, chart_setting if switched else None))
+    return found
+
+
+class _FakeClient:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+
+def _build_every_seam(monkeypatch, env: dict[str, str]) -> list[dict]:
+    """Build the default, customer, data-plane and pinned clients the way the workload's process would."""
+    for name in _SEAM_ENV:
+        monkeypatch.delenv(name, raising=False)
+    for name in _SEAM_ENV:
+        if name not in env:
+            continue
+        value = env[name]
+        if name == 'SERVICE_ACCOUNT_JSON':
+            # A mounted key names its own project; the production key names the production project.
+            value = json.dumps({'project_id': PROD})
+        monkeypatch.setenv(name, value)
+    staging_fence.reset_for_tests()
+    monkeypatch.setattr(_client.firestore, 'Client', _FakeClient)
+    monkeypatch.setattr(_client, '_firestore_client', None)
+    monkeypatch.setattr(google_credentials, '_write_credentials_file', lambda raw: None)
+    from google.oauth2 import service_account
+
+    monkeypatch.setattr(service_account.Credentials, 'from_service_account_info', lambda info: object())
+
+    clients = [_client._build_firestore_client(), _client._build_customer_firestore_client()]
+    clients.append(_client._build_data_plane_firestore_client())
+    for name in ('OMI_FIRESTORE_DATA_PLANE_PROJECT', 'LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT'):
+        if env.get(name):
+            clients.append(_client._build_pinned_data_plane_firestore_client(env[name]))
+    staging_fence.reset_for_tests()
+    return [client.kwargs for client in clients]
+
+
+def _on_prod_project(kwargs: dict, env: dict[str, str]) -> bool:
+    """Whether the client talks to the production project; a bare client resolves GOOGLE_CLOUD_PROJECT."""
+    project = kwargs.get('project') or env.get('GOOGLE_CLOUD_PROJECT') or env.get('GCLOUD_PROJECT')
+    return project == PROD
+
+
+@pytest.mark.parametrize('environment', ['prod', 'dev'])
+def test_every_workload_builds_its_prod_clients_on_the_listed_db_when_switched(monkeypatch, environment):
+    workloads = _workloads(environment, switched=True)
+    for name, env in workloads.items():
+        built = _build_every_seam(monkeypatch, env)
+        prod_clients = [kwargs for kwargs in built if _on_prod_project(kwargs, env)]
+        assert prod_clients, f'{name} builds no client on the production project'
+        for kwargs in built:
+            if _on_prod_project(kwargs, env):
+                assert kwargs.get('project') == PROD, f'{name}: a bare client on prod cannot select a database'
+                assert kwargs.get('database') == TARGET, (name, kwargs)
+            else:
+                # Dev-local state (compute project) keeps its own default database.
+                assert environment == 'dev', (name, kwargs)
+                assert 'database' not in kwargs, (name, kwargs)
+
+
+@pytest.mark.parametrize('environment', ['prod', 'dev'])
+def test_every_workload_stays_on_the_default_db_until_switched(monkeypatch, environment):
+    for name, env in _workloads(environment, switched=False).items():
+        for kwargs in _build_every_seam(monkeypatch, env):
+            assert 'database' not in kwargs, (name, kwargs)
+
+
+def test_data_plane_switch_retargets_only_prod_project_clients(monkeypatch):
+    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
+    monkeypatch.setenv(DEV_SWITCH, TARGET)
+    staging_fence.reset_for_tests()
+    assert _client._firestore_database_id(PROD) == TARGET
+    assert _client._firestore_database_id('based-hardware-dev') is None
+    assert _client._firestore_database_id(None) is None
+    staging_fence.reset_for_tests()
+
+
+@pytest.mark.parametrize(
+    'data_plane,database,message',
+    [
+        ('omi-uc2', None, 'restricted'),
+        ('staging', None, 'restricted'),
+        (TARGET, 'staging', 'different databases'),
+    ],
+)
+def test_data_plane_switch_refuses_unlisted_or_conflicting_databases(monkeypatch, data_plane, database, message):
+    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    monkeypatch.setenv(DEV_SWITCH, data_plane)
+    if database:
+        monkeypatch.setenv('FIRESTORE_DATABASE_ID', database)
+    else:
+        monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
+    staging_fence.reset_for_tests()
+    for project in (PROD, 'based-hardware-dev'):
+        with pytest.raises(RuntimeError, match=message):
+            _client._firestore_database_id(project)
+    staging_fence.reset_for_tests()
+
+
+def test_data_plane_switch_agrees_with_the_prod_switch(monkeypatch):
+    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    monkeypatch.setenv(DEV_SWITCH, TARGET)
+    monkeypatch.setenv('FIRESTORE_DATABASE_ID', TARGET)
+    staging_fence.reset_for_tests()
+    assert _client._firestore_database_id(PROD) == TARGET
+    # Dev must not set FIRESTORE_DATABASE_ID: even an agreeing value still retargets dev-local clients, which refuse it.
+    with pytest.raises(RuntimeError, match='restricted'):
+        _client._firestore_database_id('based-hardware-dev')
+    staging_fence.reset_for_tests()
+
+
+def test_staging_fence_refuses_the_data_plane_switch():
+    env = {'OMI_DEPLOYMENT': 'staging', DEV_SWITCH: TARGET}
+    assert ('database', DEV_SWITCH) in staging_fence.staging_violations(env)
+    for unset in ({'OMI_DEPLOYMENT': 'staging'}, {'OMI_DEPLOYMENT': 'staging', DEV_SWITCH: '(default)'}):
+        assert ('database', DEV_SWITCH) not in staging_fence.staging_violations(unset)
+
+
+def test_workerd_admits_the_same_named_databases_as_the_python_clients():
+    """workerd keeps its own copy of the allowlist; a database added to one runtime must reach the other."""
+    source = (BACKEND.parent / 'backend-go' / 'cmd' / 'workerd' / 'config.go').read_text()
+    project = re.search(r'const prodFirestoreProject = "([^"]+)"', source)
+    names = re.search(r'var prodNamedDatabases = map\[string\]bool\{([^}]*)\}', source)
+    assert project and names, 'workerd allowlist moved; update this check'
+    assert project.group(1) == staging_fence.PROD_FIRESTORE_PROJECT
+    assert set(re.findall(r'"([^"]+)":\s*true', names.group(1))) == set(staging_fence.PROD_NAMED_DATABASES)
+
+
+def test_batch_worker_chart_refuses_the_prod_switch_in_dev():
+    helm = shutil.which('helm')
+    if helm is None:
+        pytest.skip('Helm unavailable; render check runs on the packaging host')
+    chart = BACKEND / 'charts' / 'batch-pipeline-worker'
+    result = subprocess.run(
+        [
+            helm,
+            'template',
+            'dev-omi-batch-pipeline-worker',
+            str(chart),
+            '--namespace',
+            'dev-omi-backend',
+            '-f',
+            str(chart / 'dev_omi_batch-pipeline-worker_values.yaml'),
+            '--set-string',
+            'image.digest=sha256:' + 'a' * 64,
+            '--set-string',
+            f'firestoreDatabaseId={TARGET}',
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0 and 'firestoreDataPlaneDatabaseId' in result.stderr

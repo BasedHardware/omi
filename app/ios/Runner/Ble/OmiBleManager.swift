@@ -47,6 +47,8 @@ final class OmiBleManager: NSObject {
     // A registered messenger or persisted pairing does not own a live uplink.
     private var dartConnectionTargets: Set<String> = []
     private var headlessRetiringLinks: Set<String> = []
+    private var adoptionHold = OmiHeadlessAdoptionHold()
+    private var adoptionHoldTask: UIBackgroundTaskIdentifier = .invalid
 
     /// Connected/connecting peripherals keyed by UUID string.
     private var peripherals: [String: CBPeripheral] = [:]
@@ -521,6 +523,7 @@ final class OmiBleManager: NSObject {
 
     func connectPeripheral(uuid: String) {
         dartConnectionTargets.insert(uuid)
+        endAdoptionHold(adopted: uuid)
         // A reset owns this peripheral until a native disconnect and fresh discovery.
         manuallyDisconnected.remove(uuid)
         reconnectIntent.resume(uuid)
@@ -1800,6 +1803,29 @@ extension OmiBleManager: CBCentralManagerDelegate {
         centralManager?.cancelPeripheralConnection(peripheral)
     }
 
+    /// Keeps a headless relaunch running until Dart manages the pendant; see OmiHeadlessAdoptionHold.
+    private func holdUntilDartAdopts(_ uuid: String) {
+        guard adoptionHold.wait(uuid) else { return }
+        logBle(uuid: uuid, event: "headless_hold", detail: "started")
+        adoptionHoldTask = UIApplication.shared.beginBackgroundTask(withName: "omi.ble.adopt") { [weak self] in
+            self?.endAdoptionHold(adopted: nil)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + OmiHeadlessAdoptionHold.limit) { [weak self] in
+            self?.endAdoptionHold(adopted: nil)
+        }
+    }
+
+    private func endAdoptionHold(adopted uuid: String?) {
+        let ended = uuid.map { adoptionHold.adopted($0) ? [$0] : [] } ?? adoptionHold.expire()
+        guard !ended.isEmpty else { return }
+        for pendant in ended {
+            logBle(uuid: pendant, event: "headless_hold", detail: uuid == nil ? "expired" : "adopted")
+        }
+        let task = adoptionHoldTask
+        adoptionHoldTask = .invalid
+        if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         let state = getBluetoothState()
         if state == "on" || state == "off" { appendLifecycleEvent("bluetooth_\(state)") }
@@ -1872,6 +1898,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
                 // Limitless flash drain starts headlessly only on a fresh link.
                 guard canConnect(uuid), peripheral.state != .connected || dartConnectionTargets.contains(uuid) else {
                     cancelConnectionWithoutCapture(peripheral, uuid: uuid)
+                    if !dartConnectionTargets.contains(uuid) { holdUntilDartAdopts(uuid) }
                     continue
                 }
                 // State-restored peripherals have already connected in a prior

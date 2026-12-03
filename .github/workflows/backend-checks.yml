@@ -46,6 +46,7 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
 
       - name: Detect changed paths
         id: changes
