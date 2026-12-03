@@ -127,6 +127,7 @@ part 'capture_continuity_watch.dart';
 part 'capture_phone_discard.dart';
 part 'capture_voice_questions.dart';
 part 'capture_conversation_custody.dart';
+part 'capture_one_transport.dart';
 
 enum _VoiceCommandTrigger { toggle, legacyLongPress }
 
@@ -247,6 +248,11 @@ class CaptureController extends ChangeNotifier
   EndCheckpoint? _pendingEnd;
   int _endCaptureGeneration = 0;
 
+  /// Reliability experiment one_capture_transport (capture_one_transport.dart).
+  final _socketMode = _SocketMode();
+  @visibleForTesting
+  bool get withholdsSocketAudioForTesting => _withholdsSocketAudio;
+
   /// End-of-recording clock for pendant audio the batch lane journals. Fed by
   /// the lane's VAD; reports through [captureEndReporter] when one is installed.
   final CaptureEndDetector _captureEnd = CaptureEndDetector();
@@ -315,6 +321,8 @@ class CaptureController extends ChangeNotifier
   /// is active with the app in front. Without the experiment this equals [localPreviewAdmitted].
   bool get liveWordsShown => localPreviewAdmitted || _liveWordsInFront;
   bool _liveWordsInFront = false;
+  @override
+  bool get allowsLiveWordsOverlay => _socket?.state != SocketServiceState.connected || _journalBatchOnly != false;
 
   /// The codec of the pendant packets on the device audio tap.
   BleAudioCodec get pendantTapCodec => _localPreview.pendantCodec;
@@ -1886,7 +1894,9 @@ class CaptureController extends ChangeNotifier
       _socket = socket;
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
-      _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
+      _socketMode.reset();
+      _localPreview.socketPublished(
+          declared: socket.localPreview, awaitMode: _oneCaptureTransport, send: _sendRoutedPendant);
       _beginWedgeSession(socket);
       if (_sessionStartSeconds == 0) {
         liveHeldAudio.reset();
@@ -2299,6 +2309,7 @@ class CaptureController extends ChangeNotifier
         if (blePayload != null && _mobileStandardBatch != null) {
           final batched = _mobileStandardBatch!.route(
             blePayload,
+            sessionBatchOnly: _journalBatchOnly,
             codec: codec,
             realtimeConsumer: OnDeviceTranscriptionController.instance.shouldKeepAudioLocal ||
                 // Command audio is already copied into _commandBytes above; a
@@ -2362,11 +2373,12 @@ class CaptureController extends ChangeNotifier
         // Send WS. A local-preview socket may hold the frame until its verdict.
         if (_socket?.state == SocketServiceState.connected &&
             !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
+          if (_keepsOffSocket(walAccepted)) return; // one_capture_transport: the safety copy is its transport.
           _localPreview.routePendant(
             HeldPendantFrame(blePayload ?? source?.getSocketPayload(snapshot) ?? snapshot, positionedFrame, walAccepted,
                 _now(), packetIndex),
-            socketDeclared: _socket?.localPreview == true,
-            send: _sendPendantToSocket,
+            socketDeclared: _socket?.localPreview == true || _awaitsSocketMode,
+            send: _sendRoutedPendant,
           );
         }
       },
@@ -2401,14 +2413,14 @@ class CaptureController extends ChangeNotifier
     final refusal = _localPreviewRefusal(codec, customStt: _socket?.customSttMode == true);
     if (refusal == null) return;
     _localPreview.preview?.clientRefused(refusal.wireName, midSession: true);
-    _localPreview.refuseForSocket(send: _sendPendantToSocket);
+    _localPreview.refuseForSocket(send: _sendRoutedPendant);
     _mobileStandardBatch?.dropLocalPreview();
   }
 
   void _checkLocalPreviewEngine() => _localPreview.refuseUnavailableEngine(
       sendControl: (reason) =>
           _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
-      send: _sendPendantToSocket,
+      send: _sendRoutedPendant,
       dropLocalPreview: () => _mobileStandardBatch?.dropLocalPreview());
 
   /// The pendant sender while a transcription socket is still connected.
@@ -2513,7 +2525,7 @@ class CaptureController extends ChangeNotifier
     if (end.isReached) return;
     if (_mobileBatchOwnsSocketAudio && _mobileStandardBatch != null) {
       _closeEndInBatch(end);
-    } else if (_localPreview.holdsFrames) {
+    } else if (_localPreview.holdsFrames || _withholdsSocketAudio) {
       if (identical(_pendingEnd, end)) _pendingEnd = null;
       _completeEndBoundary(end, EndLane.pending);
     } else {
@@ -3366,6 +3378,7 @@ class CaptureController extends ChangeNotifier
     final closedGeneration = ++_socketEventGeneration;
     _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
+    _socketMode.reset();
     _localPreview.revoke();
     _socketCloseQueued = true;
     _transcriptServiceReady = false;
@@ -3958,19 +3971,22 @@ class CaptureController extends ChangeNotifier
 
     if (event is MessageServiceStatusEvent) {
       if (event.status == 'ready' || event.status == 'mobile_batch_admission') {
+        final allowedOverlay = allowsLiveWordsOverlay;
+        _learnSocketMode(event); // Before the held frames are settled below.
         // Local preview counts only on a socket that asked for it and with a
         // preview model installed; absent/false is today's cloud transcript.
         final localPreview = _localPreview.verdict(
-          granted: event.localPreview,
+          granted: event.localPreview && _journalBatchOnly != false,
           socketDeclared: _socket?.localPreview == true,
           // A refusal streams the held frames, in order, before any new one.
-          send: _sendPendantToSocket,
+          send: _sendRoutedPendant,
         );
         _mobileStandardBatchAllowed = event.mobileStandardBatch;
         _mobileStandardBatch?.authorize(event.mobileStandardBatch, localPreview: localPreview);
         if (event.status == 'mobile_batch_admission') {
           // Absent means the server wants no silence end from this phone.
           _captureEnd.silenceSeconds = event.endSilenceSeconds;
+          if (allowedOverlay != allowsLiveWordsOverlay) notifyListeners();
           return;
         }
       }
