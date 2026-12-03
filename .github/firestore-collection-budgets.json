@@ -427,6 +427,18 @@
       "reviewed": "2026-11-14"
     },
     {
+      "site": "backend/database/batch_pipeline_projection_outbox.py",
+      "expression": "f'{namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Batch pipeline projection",
+      "unit": "one elected due-page query",
+      "reads_per_unit_budget": 201,
+      "reads_per_day_budget": 6946560,
+      "basis": "planning-bound",
+      "source": "The elected scanner in utils/batch_pipeline/projection_outbox.py reads one page per five-second poll. Each page returns at most 200 documents. Allow one additional index read unit per page. Two namespaces at 17280 full pages per day each give 6946560 read units. A recent page uses an existing poll. Compare measured due-query reads during catch-up and leader changes. Delivery transactions and lease traffic are separate from this query.",
+      "reviewed": "2026-12-03"
+    },
+    {
       "site": "backend/database/outbox_provider_stt.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",

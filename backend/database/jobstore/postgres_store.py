@@ -767,19 +767,26 @@ class PostgresStore:
         scope.pop('snapshots', None)  # Firestore-only hint output; this backend has none.
         return self._projection_page(include_outbox=True, **scope)
 
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:
-        # The partial index has the same numeric-type predicate as the query.
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]:
+        # An absent lower bound keeps the original full oldest-first index scan.
+        lower = "" if due_after is None else "AND (doc->>'projection_outbox_due_at')::float8 > %s"
+        params = [self.namespace, now]
+        if due_after is not None:
+            params.append(due_after)
+        params.append(max(1, min(limit, 200)))
         with self._read_conn() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT key, doc->'log_sequence', (doc->>'projection_outbox_due_at')::float8 AS due_at
                 FROM results
                 WHERE namespace = %s AND doc->>'projection_outbox_kind' = 'project_conversation_v1'
                   AND jsonb_typeof(doc->'projection_outbox_due_at') = 'number'
-                  AND (doc->>'projection_outbox_due_at')::float8 <= %s
+                  AND (doc->>'projection_outbox_due_at')::float8 <= %s {lower}
                 ORDER BY due_at, key COLLATE "C" LIMIT %s
                 """,
-                (self.namespace, now, max(1, min(limit, 200))),
+                params,
             ).fetchall()
         return [
             due
