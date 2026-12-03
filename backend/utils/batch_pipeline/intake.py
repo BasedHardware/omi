@@ -687,6 +687,7 @@ async def accept_upload(
     release: str | None = None,
     tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
+    admission_store: FirestoreStore | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
 
@@ -705,7 +706,10 @@ async def accept_upload(
     try:
         # A2 seam: the sync upload admission (intakes, jobs, owners, queues, control) is mirrored in shadow mode.
         store = await run_blocking(
-            db_executor, lambda: shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
+            db_executor,
+            lambda: shadow_from_env(
+                admission_store if admission_store is not None else FirestoreStore(f'batch_pipeline_{current_stage()}')
+            ),
         )
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)

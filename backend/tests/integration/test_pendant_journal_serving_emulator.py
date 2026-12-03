@@ -1,0 +1,114 @@
+"""Serving compositions against real loopback transactions and generation-pinned encrypted files."""
+
+import base64
+import json
+import os
+import time
+from dataclasses import asdict
+from uuid import uuid4
+
+import pytest
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import firestore
+
+from database.pendant_journal_erasure import erase_owner
+from database.pendant_journal_page import IntakeDenied
+from utils.batch_pipeline import pendant_journal_service as service
+from utils.batch_pipeline import pendant_journal_worker as worker
+from utils.batch_pipeline.pendant_journal_wire import Source, encode, manifest
+from utils.other.local_storage import LocalStorageClient
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith('127.0.0.1:'), reason='requires loopback Firestore'
+)
+
+
+@pytest.fixture
+def serving(monkeypatch, tmp_path):
+    from utils.other import storage
+
+    project = os.environ['GOOGLE_CLOUD_PROJECT']
+    assert project.startswith('demo-')
+    client = firestore.Client(project=project, credentials=AnonymousCredentials())
+    bucket = LocalStorageClient(tmp_path).bucket('demo-raw')
+    uid = 'fixture-' + uuid4().hex
+    client.collection('users').document(uid).set(
+        {
+            'private_cloud_sync_enabled': True,
+            'data_protection_level': 'enhanced',
+            'store_recording_permission': True,
+            'subscription': {'plan': 'unlimited', 'status': 'active', 'current_period_end': int(time.time()) + 86400},
+        }
+    )
+    monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '100')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setattr(service, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: bucket)
+    yield uid, Source('ab' * 32, uuid4().hex), client, bucket
+    client.close()
+
+
+def message(source, gen, start=0):
+    extent, raw = encode(source, start, (b'\xf8\xff\xfe',) * 50)
+    return {
+        'version': 1,
+        'operation': 'put',
+        'epoch': source.epoch,
+        'device': source.device,
+        'generation': gen,
+        'leaves': [{**asdict(extent), 'body': base64.b64encode(raw).decode()}],
+        'manifest': manifest(source, (extent,)),
+    }
+
+
+@pytest.mark.asyncio
+async def test_registered_replay_worker_and_generation_erase(serving, monkeypatch):
+    uid, source, client, bucket = serving
+    receipt = service.capability(uid, source)
+    assert receipt == service.capability(uid, source)
+    assert receipt['release'] is False
+    data = json.dumps(message(source, receipt['generation'])).encode()
+    answer = service.dispatch(uid, data, 'socket')
+    assert answer['leaves'][0]['state'] == 'stored'
+    monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '0')
+    with pytest.raises(IntakeDenied):
+        service.capability(uid, source)
+    assert service.capability(uid)['replay']
+    assert service.dispatch(uid, data, 'upload') == answer
+    queue = client.collection('pendant_journal_dispatch_dev')
+    [pending] = [entry for entry in queue.stream() if entry.get('uid') == uid]
+
+    async def admit(principal, key, work, extents, registered_at, store):
+        assert principal == uid and len(list(worker.units(source, extents, registered_at, 60))) == 1
+        store.run(lambda view: view.put('intakes', work, {'owner_id': uid}))
+        return True
+
+    await worker.process(client, 'dev', pending, bucket=bucket, submit=admit)
+    assert not pending.reference.get().exists
+    assert client.collection('batch_pipeline_test_pendant_journal_intakes').document(pending.id).get().exists
+    erase_owner(uid, client=client, bucket=bucket, revoke=True)
+    assert all(blob.download_as_bytes() == b'omi.pendant.erased.v1' for blob in bucket.list_blobs())
+    with pytest.raises(IntakeDenied):
+        service.dispatch(uid, data, 'upload')
+    client.collection('users').document(uid).update({'store_recording_permission': True})
+    monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '100')
+    assert service.capability(uid, source)['generation'] > receipt['generation']
+    erase_owner(uid, client=client, bucket=bucket, expected=receipt['generation'])
+    assert service.capability(uid)['replay']
+
+
+@pytest.mark.asyncio
+async def test_erase_between_archive_read_and_batch_admission(serving):
+    uid, source, client, bucket = serving
+    gen = service.capability(uid, source)['generation']
+    service.dispatch(uid, json.dumps(message(source, gen)).encode(), 'upload')
+    [pending] = [d for d in client.collection('pendant_journal_dispatch_dev').stream() if d.get('uid') == uid]
+
+    async def interrupted(principal, key, work, extents, registered_at, store):
+        erase_owner(uid, client=client, bucket=bucket, revoke=True)
+        store.run(lambda tx: tx.put('intakes', work, {'owner_id': uid}))
+        pytest.fail('stale generation was allowed to commit')
+
+    with pytest.raises(IntakeDenied):
+        await worker.process(client, 'dev', pending, bucket=bucket, submit=interrupted)
+    assert not client.collection('batch_pipeline_test_pendant_journal_intakes').document(pending.id).get().exists

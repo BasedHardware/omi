@@ -18,12 +18,14 @@ from database.pendant_journal_page import PageConflict
 from utils.batch_pipeline.pendant_journal_transport import MAX_ENVELOPE, ProtocolInvalid
 
 
-def routes(dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_http, authenticate_socket):
+def routes(
+    dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_http, authenticate_socket, socket_dispatch=None
+):
     http, socket = APIRouter(), APIRouter()
 
-    async def answer(uid, body):
+    async def answer(uid, body, send):
         try:
-            reply = await dispatch(uid, body)
+            reply = await send(uid, body)
         except IntakeDenied:
             return 409, {'version': 1, 'status': 'held'}
         except PageConflict:
@@ -44,7 +46,7 @@ def routes(dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_ht
                     body.extend(chunk)
         except TimeoutError:
             return JSONResponse({'version': 1, 'status': 'retry'}, status_code=408)
-        code, payload = await answer(uid, bytes(body))
+        code, payload = await answer(uid, bytes(body), dispatch)
         return JSONResponse(payload, status_code=code, headers={'Cache-Control': 'no-store'})
 
     async def stream(websocket: WebSocket, uid: str = Depends(authenticate_socket)):
@@ -62,7 +64,7 @@ def routes(dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_ht
                 if not isinstance(body, bytes) or len(body) > MAX_ENVELOPE:
                     await websocket.close(code=1009)
                     return
-                _, payload = await answer(uid, body)
+                _, payload = await answer(uid, body, socket_dispatch or dispatch)
                 await websocket.send_json(payload)
         except WebSocketDisconnect:
             return

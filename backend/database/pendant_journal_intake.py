@@ -29,12 +29,13 @@ class Intake:
     discard the only locator for an in-flight original.
     """
 
-    def __init__(self, client, stage: str, authorize: Callable):
+    def __init__(self, client, stage: str, authorize: Callable, *, processing_owner: str | None = None):
         if stage not in ('prod', 'dev'):
             raise IntakeDenied('unknown data stage')
         self.client = client
         self.stage = stage
         self.authorize = authorize
+        self.processing_owner = processing_owner
 
     def _tx(self, fn):
         return run_transactional(self.client, firestore.transactional(fn), transient=True)
@@ -123,6 +124,17 @@ class Intake:
                     tx.update(epoch_ref, {'frontier': frontier})
                 tx.set(page, next_page)
                 tx.create(owner.collection('pendant_journal_work').document(obligation['id']), obligation)
+                if self.processing_owner is not None:
+                    queue = self.client.collection('pendant_journal_dispatch_' + self.stage).document(obligation['id'])
+                    tx.create(
+                        queue,
+                        {
+                            'uid': self.processing_owner,
+                            'key': key.payload,
+                            'available': 0,
+                            'registered_at': epoch['registered_at'],
+                        },
+                    )
             tx.update(intent, {'state': 'stored', 'original': evidence, 'unreferenced': next_page is None})
             tx.set(budget, {'active': active})
             return states

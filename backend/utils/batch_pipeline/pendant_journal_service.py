@@ -1,0 +1,134 @@
+"""Authenticated production composition of range intake on the current customer plane.
+
+An epoch is allocated only by an explicit v1 registration. An existing epoch
+can replay after enrollment stops. Every storage/worker transaction verifies
+the current paid period and private-recording consent on the live user row.
+"""
+
+import hashlib
+import os
+import time
+
+
+from database._client import get_data_plane_firestore_client
+from database.batch_pipeline_privacy import privacy_owner_key, read_batch_owner_snapshot
+from database.pendant_journal_intake import Intake, IntakeDenied
+from database.pendant_journal_page import Key, identity
+from models.users import Subscription, SubscriptionStatus
+from utils.batch_pipeline import pendant_journal_shadow as shadow
+from utils.sync.stage import current_stage
+
+
+def stage_name():
+    stage = current_stage()
+    if stage in ('offline', 'local') and os.environ.get('FIRESTORE_EMULATOR_HOST', '').split(':')[0] in (
+        '127.0.0.1',
+        'localhost',
+    ):
+        return 'dev'
+    if stage not in ('dev', 'prod'):
+        raise IntakeDenied('unknown serving stage')
+    return stage
+
+
+def elected(uid):
+    raw = os.getenv('PENDANT_JOURNAL_ENROLL_PERCENT', '0')
+    if raw not in {'1', '5', '10', '100'}:
+        return False
+    bucket = int.from_bytes(hashlib.sha256(('pendant-journal/v1:' + uid).encode()).digest()[:4], 'big') % 100
+    return bucket < int(raw)
+
+
+def authority(client, tx, uid, generation):
+    from utils.subscription import is_paid_plan
+
+    rows = {}
+    gen = read_batch_owner_snapshot(
+        client, tx, uid, conversation_ids=(), expected_generation=generation, snapshots=rows, read_budget=None
+    )
+    user = rows['user']
+    sub = user.get('subscription')
+    if (
+        user.get('private_cloud_sync_enabled') is not True
+        or user.get('store_recording_permission') is not True
+        or user.get('data_protection_level') not in ('standard', 'enhanced')
+        or not isinstance(sub, dict)
+    ):
+        raise IntakeDenied('private funded archive unavailable')
+    plan = Subscription.model_validate(sub)
+    if (
+        plan.status != SubscriptionStatus.active
+        or not is_paid_plan(plan.plan)
+        or (plan.current_period_end or 0) <= time.time()
+    ):
+        raise IntakeDenied('paid period unavailable')
+    return gen
+
+
+def repository(uid, client=None):
+    client = get_data_plane_firestore_client() if client is None else client
+
+    def authorize(tx, key):
+        if (
+            privacy_owner_key(uid) != key.owner_key
+            or authority(client, tx, uid, key.generation >> 24) != key.generation >> 24
+        ):
+            raise IntakeDenied('owner or generation mismatch')
+
+    return Intake(client, stage_name(), authorize, processing_owner=uid)
+
+
+def capability(uid, source=None, *, client=None):
+    if source is not None and not elected(uid):
+        raise IntakeDenied('new enrollment disabled')
+    if source is not None:
+        from database.pendant_journal_erasure import qualify_bucket
+        from utils.other.storage import get_private_cloud_sync_bucket
+
+        qualify_bucket(get_private_cloud_sync_bucket())
+    repo = repository(uid, client)
+    owner_key = privacy_owner_key(uid)
+
+    def lookup(tx):
+        privacy = authority(repo.client, tx, uid, None)
+        root = repo.client.collection('pendant_journal_' + repo.stage).document(owner_key)
+        snapshot = root.get(transaction=tx)
+        owner = snapshot.to_dict() or {}
+        generation = max(privacy << 24, owner.get('generation', 0))
+        if generation >= 2**53 or generation >> 24 != privacy:
+            raise IntakeDenied('invalid owner generation')
+        if owner and owner.get('state') not in ('open', 'erased'):
+            raise IntakeDenied('owner closed')
+        if owner.get('state') == 'open' and owner.get('generation') != generation:
+            raise IntakeDenied('previous generation requires purge')
+        result = {'owner': uid, 'version': 1, 'generation': generation, 'cloud_audio': True, 'release': False}
+        if source is None:
+            return {**result, 'replay': owner.get('state') == 'open', 'enabled': elected(uid)}
+        key = Key(owner_key, source, generation, 0)
+        epoch = root.collection('epochs').document(identity(key.payload[:-1]))
+        row = epoch.get(transaction=tx).to_dict()
+        if row is None:
+            now = snapshot.read_time.timestamp()
+            recent = [t for t in owner.get('registrations', []) if t > now - 60]
+            if len(recent) >= 8:
+                raise IntakeDenied('registration capacity')
+            tx.set(root, {'generation': generation, 'state': 'open', 'registrations': [*recent, now]}, merge=True)
+            tx.create(epoch, {'key': key.payload[:-1], 'frontier': 0, 'registered_at': now})
+        elif row.get('key') != key.payload[:-1] or row.get('exclusive') is not None:
+            raise IntakeDenied('closed epoch')
+        return {**result, 'enabled': True, 'replay': True, 'device': source.device, 'epoch': source.epoch}
+
+    return repo._tx(lookup)
+
+
+def dispatch(uid, body, transport):
+    from utils.other.storage import get_private_cloud_sync_bucket
+    from utils.batch_pipeline.pendant_journal_transport import handle
+
+    return handle(
+        repository(uid),
+        get_private_cloud_sync_bucket(),
+        uid,
+        body,
+        observe=lambda proof, count: shadow.ranges(transport, proof, count),
+    )

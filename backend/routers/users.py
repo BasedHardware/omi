@@ -642,7 +642,9 @@ def get_store_recording_permission(uid: str = Depends(auth.get_current_user_uid)
 
 @router.delete('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
 def delete_permission_and_recordings(uid: str = Depends(auth.get_current_user_uid)):
-    set_user_store_recording_permission(uid, False)
+    from database.pendant_journal_erasure import erase_owner
+
+    erase_owner(uid, revoke=True)
     delete_all_conversation_recordings(uid)
     return {'status': 'ok'}
 

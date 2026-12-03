@@ -28,6 +28,7 @@ from config.cloud_live_stt import resolve_cloud_live_stt_mode, suppresses_provid
 from config.translation import resolve_ondemand_config
 from routers.listen.contracts import ConversationCaptureOrigin
 from routers.listen.batch_preview import capture_batch_preview
+from utils.batch_pipeline import pendant_journal_shadow
 from routers.listen.local_preview import (
     admit_local_preview,
     batch_only_live_path,
@@ -2742,6 +2743,8 @@ class ListenReceiver(ReplayFilterMixin):
                         telemetry_call(
                             self.host, 'demand_telemetry', 'capture', len(decoded) / (2 * request.sample_rate)
                         )
+                        if request.source in ('omi', None):
+                            pendant_journal_shadow.legacy('socket', len(data))
                         self._capture('capture_client_audio', decoded)
                         if self.capture_timeline is not None:
                             # Ring, STT and pusher share exact capture samples. The

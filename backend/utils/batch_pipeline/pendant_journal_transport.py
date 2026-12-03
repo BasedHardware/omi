@@ -89,7 +89,7 @@ def parse(body: object) -> Request:
     return Request(op, src, generation, tuple(extents), tuple(packets), None)
 
 
-def handle(intake, bucket, uid, body):
+def handle(intake, bucket, uid, body, *, observe=None):
     from database.batch_pipeline_privacy import privacy_owner_key
 
     try:
@@ -105,10 +105,14 @@ def handle(intake, bucket, uid, body):
     else:
         leaves = tuple(zip(req.extents, req.packets, strict=True))
         body_size = len(pack(req.source, leaves))
+        if observe:
+            observe('received', sum(e.count for e in req.extents))
         states, intent = intake.prepare(key, req.extents, body_size, bucket)
         if intent is not None:
             original = store_pack(bucket, uid, intent, req.source, leaves)
             states = intake.stored(key, req.extents, original)
+        if observe:
+            observe('would_store', sum(e.count for e, state in zip(req.extents, states) if state == 'stored'))
     return {
         **binding,
         'manifest': manifest(req.source, req.extents),
