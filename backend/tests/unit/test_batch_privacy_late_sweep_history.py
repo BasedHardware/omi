@@ -16,10 +16,18 @@ class _Client:
     def collection(self, name):
         return _Ref(name)
 
+    def document(self, path):
+        return _Ref(path)
+
 
 class _Ref:
+    current = None
+
     def __init__(self, path):
         self.path = path
+
+    def get(self, **_kwargs):
+        return _Ref.current
 
     def document(self, name):
         return _Ref(f'{self.path}/{name}')
@@ -154,18 +162,187 @@ def test_proof_stage_drains_past_the_destructive_cap(monkeypatch):
     monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: True)
     monkeypatch.setattr(late_sweeps, 'observe_post_window_pending', lambda *_args: None)
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), proof_limit=50)
-    # The capped execution pass, then nine proofs; the proof-listed execute row is left to execution.
+    # The execution pass, then nine proofs; the proof-listed execute row is left to execution.
     assert counts == {'superseded': 13}
     assert ran == ready + proofs[:9]
 
 
 def test_proof_stage_stops_at_its_budget(monkeypatch):
     proofs = [_Intent({'due_at': COMMIT}) for _ in range(5)]
-    clock = iter([0.0, 0.0, 1.0, 2.5, 99.0, 99.0])
-    monkeypatch.setattr(late_sweeps.time, 'monotonic', lambda: next(clock))
+    clock = iter([0.0, 0.0, 1.0, 2.5])
+    monkeypatch.setattr(late_sweeps, '_clock', lambda: next(clock))
     monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [] if kwargs.get('execution') else proofs)
     monkeypatch.setattr(late_sweeps, '_run', lambda *_args: 'superseded')
     monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: False)
     monkeypatch.setattr(late_sweeps, 'observe_post_window_pending', lambda *_args: None)
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), budget_seconds=2)
     assert counts == {'superseded': 2}
+
+
+@pytest.fixture(autouse=True)
+def _no_census(monkeypatch):
+    monkeypatch.setattr(late_sweeps, '_publish_backlog', lambda *_args: None)
+    monkeypatch.setattr(late_sweeps, 'observe_post_window_pending', lambda *_args: None)
+
+
+def test_whole_minute_accept_supersedes_and_deletes_the_intent(monkeypatch):
+    # F6: an intent past the version window, a later write in its commit minute
+    # and no batch lane at that minute settles as superseded in a reconcile tick.
+    old = datetime.now(timezone.utc) - timedelta(days=2)
+    intent = _Intent(
+        {'uid': 'uid', 'reason': 'recording_policy', 'conversation_id': 'c1', 'changed_at': old, 'due_at': old},
+        create_time=old,
+    )
+    _Ref.current = _snap({'private_cloud_sync_enabled': True}, update_time=datetime.now(timezone.utc))
+    minute = _snap(
+        {'private_cloud_sync_enabled': True},
+        update_time=old + timedelta(seconds=1),
+        create_time=old - timedelta(days=1),
+    )
+    reads = _history(monkeypatch, minute, _snap({'data_protection_level': 'standard'}))
+    monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [] if kwargs.get('execution') else [intent])
+    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: False)
+    counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
+    assert counts == {'superseded': 1}
+    assert intent.updates == ['deleted']
+    assert reads and all(read[2].second == 0 and read[2].microsecond == 0 for read in reads)
+
+
+def test_ambiguous_history_parks_the_intent_recoverably():
+    intent = _Intent({'due_at': COMMIT})
+    error = late_sweeps.PermanentSweepError('scope_history_ambiguous')
+    assert late_sweeps._intent_failure(intent, COMMIT, error, 'due_at') == 'proof_unresolved'
+    (changes,) = intent.updates
+    assert changes['proof_unresolved_cause'] == 'scope_history_ambiguous'
+    assert changes['proof_unresolved_at'] == COMMIT
+    assert 'dead_letter_error' not in changes and 'dead_lettered_at' not in changes
+
+
+def test_unavailable_history_retries_then_parks():
+    error = late_sweeps.PermanentSweepError('scope_history_unavailable')
+    assert late_sweeps._intent_failure(_Intent({'due_at': COMMIT}), COMMIT, error, 'due_at') == 'retry'
+    last = _Intent({'due_at': COMMIT, 'permanent_attempts': late_sweeps.DEFAULT_PERMANENT_ATTEMPTS - 1})
+    assert late_sweeps._intent_failure(last, COMMIT, error, 'due_at') == 'proof_unresolved'
+    assert 'dead_letter_error' not in last.updates[0]
+
+
+def test_other_permanent_errors_still_dead_letter():
+    last = _Intent({'due_at': COMMIT, 'permanent_attempts': late_sweeps.DEFAULT_PERMANENT_ATTEMPTS - 1})
+    error = late_sweeps.PermanentSweepError('malformed_intent')
+    assert late_sweeps._intent_failure(last, COMMIT, error, 'due_at') == 'dead_lettered'
+
+
+class _Live(_Intent):
+    """An execution intent whose reference re-reads its current snapshot."""
+
+    def __init__(self, data):
+        super().__init__(data)
+        self.exists = True
+        self.reference = SimpleNamespace(update=self._update, delete=self._delete, get=lambda: self)
+
+
+def test_execution_continues_an_intent_within_its_budget(monkeypatch):
+    intent = _Live({'reason': 'account_deleted', 'execute_at': COMMIT})
+    outcomes = iter(['progress', 'progress', 'completed'])
+    monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [intent] if kwargs.get('execution') else [])
+    monkeypatch.setattr(late_sweeps, '_run', lambda *_args: next(outcomes))
+    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: True)
+    counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
+    assert counts == {'progress': 2, 'completed': 1}
+
+
+def test_execution_stops_continuing_at_its_budget(monkeypatch):
+    intent = _Live({'reason': 'account_deleted', 'execute_at': COMMIT})
+    clock = iter([0.0, 0.0, 1.0, 30.0, 30.0, 30.0])
+    monkeypatch.setattr(late_sweeps, '_clock', lambda: next(clock))
+    monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [intent] if kwargs.get('execution') else [])
+    monkeypatch.setattr(late_sweeps, '_run', lambda *_args: 'progress')
+    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: True)
+    counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), execute_budget_seconds=5)
+    assert counts == {'progress': 2}
+
+
+def test_execution_can_be_restricted_to_account_deletions(monkeypatch):
+    rows = [_Intent({'reason': reason, 'execute_at': COMMIT}) for reason in ('recording_policy', 'account_deleted')]
+    ran, limits = [], []
+
+    def due_jobs(*, now, limit, execution=False, firestore_client=None):
+        limits.append((execution, limit))
+        return rows if execution else []
+
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
+    monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
+    monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now: ran.append(event) or 'completed')
+    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: True)
+    late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
+    assert ran == [rows[1]]
+    assert (True, late_sweeps.RESTRICTED_EXECUTE_SCAN) in limits
+
+
+class _Query:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def where(self, *, filter):
+        field, op, value = filter.field_path, filter.op_string, filter.value
+        test = {
+            '<=': lambda row: field in row.data and row.data[field] <= value,
+            '>=': lambda row: field in row.data and row.data[field] >= value,
+            '==': lambda row: row.data.get(field) == value,
+        }[op]
+        return _Query([row for row in self.rows if test(row)])
+
+    def order_by(self, field):
+        return _Query(sorted(self.rows, key=lambda row: row.data[field]))
+
+    def limit(self, n):
+        return _Query(self.rows[:n])
+
+    def stream(self, **_kwargs):
+        return iter(self.rows)
+
+    def count(self):
+        return SimpleNamespace(get=lambda **_kwargs: [[SimpleNamespace(value=len(self.rows))]])
+
+
+def test_backlog_census_is_exact_and_ages_the_oldest_rows():
+    now = COMMIT + timedelta(hours=30)
+    rows = [_Intent({'due_at': now - timedelta(minutes=minutes)}) for minutes in (1, 7)]
+    rows += [_Intent({'due_at': now + timedelta(minutes=1)})]  # not yet due
+    rows += [
+        _Intent({'reason': 'account_deleted', 'execute_at': now - timedelta(minutes=3), 'changed_at': COMMIT}),
+        _Intent({'reason': 'account_deleted', 'dead_lettered_at': now, 'changed_at': COMMIT - timedelta(days=9)}),
+        _Intent({'proof_unresolved_at': now, 'proof_unresolved_cause': 'scope_history_ambiguous'}),
+    ]
+    client = SimpleNamespace(collection=lambda _name: _Query(rows))
+    census = late_sweeps.late_sweep_backlog(now=now, firestore_client=client)
+    assert census == {
+        'proof_due': 2,
+        'proof_oldest_due_age_seconds': 420.0,
+        'execution_due': 1,
+        'execution_oldest_due_age_seconds': 180.0,
+        'unresolved_proofs': 1,
+        # The dead-lettered deletion is not pending; dead-letter stock alerts on it.
+        'account_deleted_oldest_age_seconds': 30 * 3600.0,
+    }
+
+
+@pytest.mark.parametrize(
+    'decision,data,expected',
+    [
+        ('retry', {}, 'due_at'),
+        ('retry', {'scope_verified': True}, 'execute_at'),
+        ('erase', {}, 'execute_at'),
+    ],
+)
+def test_unresolved_proofs_can_be_re_driven(decision, data, expected):
+    row = _Intent({**data, 'proof_unresolved_at': COMMIT, 'proof_unresolved_cause': 'scope_history_ambiguous'})
+    client = SimpleNamespace(collection=lambda _name: _Query([row]))
+    kwargs = {'cause': 'scope_history_ambiguous', 'decision': decision, 'firestore_client': client}
+    assert late_sweeps.resolve_unresolved_proofs(**kwargs) == 1
+    assert row.updates == []  # dry run by default
+    assert late_sweeps.resolve_unresolved_proofs(**kwargs, dry_run=False) == 1
+    (changes,) = row.updates
+    assert expected in changes
+    if decision == 'erase':
+        assert changes['scope_verified'] is True and changes['scope_proof'] == 'operator'
