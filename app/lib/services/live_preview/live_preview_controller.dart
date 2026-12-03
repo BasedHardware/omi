@@ -560,9 +560,14 @@ class LivePreviewController extends ChangeNotifier {
   /// The packet is copied; capture's own bytes are never touched.
   void onPendantPacket(List<int> packet, BleAudioCodec codec) {
     if (!_feeding || packet.length <= 3) return;
+    onCaptureFrame(packet.sublist(3), codec);
+  }
+
+  void onCaptureFrame(List<int> payload, BleAudioCodec codec) {
+    if (!_feeding || payload.isEmpty) return;
     final isOpus = codec.isOpusSupported();
     if (!isOpus && codec != BleAudioCodec.pcm16) return;
-    _enqueue(_PreviewAudio(Uint8List.fromList(packet.sublist(3)), opus: isOpus, receivedAt: _now()));
+    _enqueue(_PreviewAudio(Uint8List.fromList(payload), opus: isOpus, receivedAt: _now()));
   }
 
   /// Phone-mic tap: PCM16 16 kHz mono.

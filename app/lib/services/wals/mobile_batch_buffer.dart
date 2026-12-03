@@ -212,6 +212,8 @@ class MobileBatchBuffer {
     BatchLiveContext? liveContext,
     int? Function()? observeLiveOrdinal,
     bool microphone = false,
+    int? micSampleStart,
+    String? micEpoch,
     bool preserveAccountChangeFrames = false,
   }) {
     final enforceBudget = !preserveAccountChangeFrames || _pendingRescans == 0;
@@ -230,6 +232,9 @@ class MobileBatchBuffer {
           (_wal!.ownerUid != uid ||
               _wal!.codec != codec ||
               (_wal!.deviceModel == 'Phone Microphone') != microphone ||
+              _wal!.micEpoch != micEpoch ||
+              (micSampleStart != null &&
+                  micSampleStart != (_wal!.micSampleStart ?? -1) + _chunkFrames * codec.getFrameSize()) ||
               _wal!.recordingSessionId != recordingSessionId ||
               _liveContext != liveContext)) {
         seal();
@@ -254,6 +259,8 @@ class MobileBatchBuffer {
           status: WalStatus.miss,
           filePath: name,
           device: '$origin$token',
+          micSampleStart: micSampleStart,
+          micEpoch: micEpoch,
           deviceModel: microphone ? 'Phone Microphone' : 'Omi',
           ownerUid: uid,
           geolocation: geolocation,

@@ -119,6 +119,12 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
 
 final _syncTimestampTokenPattern = RegExp(r'_([0-9]+(?:\.[0-9]+)?)\.bin$');
 
+// The sync endpoint assigns one source per multipart request, including recovered id-less files.
+bool _isPhoneMicrophoneUpload(Wal wal) {
+  final name = _walUploadFileName(wal).toLowerCase();
+  return name.contains('phonemic') || name.contains('omibatchphone');
+}
+
 bool isMobileStandardBatchWal(Wal wal) => _walUploadFileName(wal).startsWith('audio_omimobilebatch');
 
 double _syncWalAudioStart(Wal wal) {
@@ -300,6 +306,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   if (isEndFile(ordered.first)) return [ordered.first];
   final conversationId = ordered.first.conversationId;
   final recordingSessionId = ordered.first.recordingSessionId;
+  final phone = _isPhoneMicrophoneUpload(ordered.first);
   final locationKey = _walLocationBatchKey(ordered.first);
   final hold = holdLabel?.call(ordered.first);
   final recovered = ordered.first.recoveredMobileBatchHold;
@@ -307,6 +314,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
       .where(
         (wal) =>
             !isEndFile(wal) &&
+            _isPhoneMicrophoneUpload(wal) == phone &&
             wal.conversationId == conversationId &&
             wal.recordingSessionId == recordingSessionId &&
             (walClockPriorityOff ||

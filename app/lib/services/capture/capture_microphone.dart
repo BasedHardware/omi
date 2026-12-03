@@ -51,6 +51,7 @@ extension _MicrophoneCapture on CaptureController {
     _bindSafetyWalRecordingSession();
     _rollCaptureSession('phone-mic');
     await _abandonTranscriptionSocket(reason: 'microphone start');
+    _localPreview.pendantCodec = BleAudioCodec.opus;
     _micUsedBatch = false;
     _sessionRecordingDevice = null;
     _sessionTransportInterrupted = false;

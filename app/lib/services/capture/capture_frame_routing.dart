@@ -11,6 +11,7 @@ extension _CaptureFrameRouting on CaptureController {
     int? fragmentIndex,
     bool microphone = false,
   }) {
+    if (journalEligible) _captureFrameListeners.emit(payload, null);
     _checkLocalPreviewGate(codec);
 
     // Batch routing happens before either ordinary WAL or WS ownership.
@@ -36,6 +37,8 @@ extension _CaptureFrameRouting on CaptureController {
         packetCounter: packetIndex,
         fragmentIndex: fragmentIndex,
         microphone: microphone,
+        micSampleStart: microphone ? frames.single.micSampleStart : null,
+        micEpoch: microphone ? frames.single.micEpoch : null,
       );
       // No wall timer: the silence end is checked as packets arrive.
       if (batched) {

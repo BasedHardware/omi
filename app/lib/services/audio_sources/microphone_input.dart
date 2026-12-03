@@ -25,6 +25,7 @@ class MicrophoneInput {
   Object? _lease;
   StreamSubscription<AudioInterruptionEvent>? _interruptions;
   bool _opened = false;
+  bool _accepting = true;
 
   Future<void> start(void Function(WalFrame) consume, void Function() interrupted, {required bool Function() admits}) =>
       _opening = _start(consume, interrupted, admits);
@@ -32,7 +33,7 @@ class MicrophoneInput {
   Future<void> _start(void Function(WalFrame) consume, void Function() interrupted, bool Function() admits) async {
     _consume = consume;
     _subscription = _bytes.stream.listen((chunk) {
-      if (_error != null || !admits()) return;
+      if (!_accepting || _error != null || !admits()) return;
       try {
         _frames!.add(chunk, consume);
       } catch (error) {
@@ -80,7 +81,17 @@ class MicrophoneInput {
     await _tap.startRecorder(codec: Codec.pcm16, sampleRate: 16000, numChannels: 1, toStream: _bytes.sink);
   }
 
-  Future<void> stop() => _closing ??= _stop();
+  Future<void> stop() {
+    if (!_accepting) return _closing ?? Future.value();
+    // Freeze the accepted prefix synchronously, before releasing this input identity.
+    _accepting = false;
+    try {
+      if (_error == null) _frames?.finish(_consume);
+    } catch (error) {
+      _error = error;
+    }
+    return _closing = _stop();
+  }
 
   Future<void> _stop() async {
     try {
@@ -94,7 +105,6 @@ class MicrophoneInput {
       try {
         await _bytes.close();
         if (_error case final error?) throw error;
-        _frames?.finish(_consume);
       } finally {
         try {
           await _interruptions?.cancel();

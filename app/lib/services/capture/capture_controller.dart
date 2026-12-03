@@ -367,7 +367,7 @@ class CaptureController extends ChangeNotifier
 
   void installLivePreview(LivePreviewController preview) {
     if (_captureControllerDisposed) return preview.dispose();
-    lifetime.own(_localPreview.install(preview, _deviceAudioListeners));
+    lifetime.own(_localPreview.install(preview, _captureFrameListeners));
     lifetime.listenTo(preview, _checkLocalPreviewEngine);
   }
 
@@ -430,6 +430,9 @@ class CaptureController extends ChangeNotifier
   void Function(List<int> packet)? deviceAudioTap;
 
   // Extra tap listeners (the live preview); the slots above stay onboarding's.
+  final _captureFrameListeners = AudioTapListeners();
+  void addCaptureFrameListener(void Function(List<int>) listener) => _captureFrameListeners.add(listener);
+  void removeCaptureFrameListener(void Function(List<int>) listener) => _captureFrameListeners.remove(listener);
   final _deviceAudioListeners = AudioTapListeners();
   void addDeviceAudioListener(void Function(List<int> packet) listener) => _deviceAudioListeners.add(listener);
   void removeDeviceAudioListener(void Function(List<int> packet) listener) => _deviceAudioListeners.remove(listener);
@@ -2372,6 +2375,8 @@ class CaptureController extends ChangeNotifier
         // buffering can share these owned bytes without another full copy.
         final blePayload = source is BleDeviceSource && frames.length == 1 ? frames.single.payload : null;
 
+        // Preserve preview for legacy device adapters that only expose their raw packet.
+        if (blePayload == null && snapshot.length > 3) _captureFrameListeners.emit(snapshot.sublist(3), null);
         bool voiceCommandSupported = _recordingDevice != null
             ? (_recordingDevice?.type == DeviceType.omi || _recordingDevice?.type == DeviceType.openglass)
             : false;
@@ -2409,7 +2414,7 @@ class CaptureController extends ChangeNotifier
 
   LocalPreviewClientRefusal? _localPreviewRefusal(BleAudioCodec codec, {required bool customStt}) =>
       localPreviewClientRefusal(
-        omiPendant: _recordingDevice?.type == DeviceType.omi,
+        omiPendant: _microphone != null || _recordingDevice?.type == DeviceType.omi,
         opusCodec: codec.isOpusSupported(),
         autoSyncOfflineRecordings: _preferences.autoSyncOfflineRecordings,
         batchModeEnabled: _preferences.batchModeEnabled,
@@ -3143,11 +3148,11 @@ class CaptureController extends ChangeNotifier
     _stopLimitlessCustomLiveWatch();
     _clearIngressByteObserver();
     _uplinkSilence.cancel();
-    _captureControllerDisposed = true;
     if (_microphone != null) {
       unawaited(_drainMicrophone().catchError(
           (Object error, StackTrace stack) => _reportDetachedCaptureError('microphone disposal', error, stack)));
     }
+    _captureControllerDisposed = true;
     _retireConversationClosures(accountChanged: false);
     _reconnectGraceTimer?.cancel();
     _reconnectGraceTimer = null;

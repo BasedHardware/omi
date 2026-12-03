@@ -202,6 +202,8 @@ class MobileStandardBatch {
     int? packetCounter,
     int? fragmentIndex,
     bool microphone = false,
+    int? micSampleStart,
+    String? micEpoch,
   }) {
     if (!_eligible(sessionBatchOnly) || realtimeConsumer || !codec.isOpusSupported()) {
       buffer.seal();
@@ -222,6 +224,8 @@ class MobileStandardBatch {
         geolocation: geolocation,
         recordingSessionId: recordingSessionId,
         microphone: microphone,
+        micSampleStart: micSampleStart,
+        micEpoch: micEpoch,
         liveContext: context,
         observeLiveOrdinal:
             context == null ? null : () => custody.observeBatchFrame(context, packetCounter!, fragmentIndex!));
