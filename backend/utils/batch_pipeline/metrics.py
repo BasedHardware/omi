@@ -589,7 +589,7 @@ class QueueMetrics:
 
     def _worker_sample_visible(self) -> bool:
         leader = self.worker_sampler_leader
-        return leader is None or not lever_enabled('batch_metrics_oldest_leader') or leader.is_current_holder()
+        return leader is None or not lever_enabled('batch_metrics_oldest_leader') or leader.allows_advisory_work()
 
     def _sample_fresh(self, observed: float | None) -> bool:
         return not lever_enabled('batch_metrics_oldest_leader') or (
@@ -627,8 +627,8 @@ class QueueMetrics:
             if elected and worker_leader is not None:
                 # Renew even between queue samples. Expired holders stop
                 # exporting fleet gauges at scrape time, even if stalled.
-                was_owner = worker_leader.is_current_holder()
-                worker_owner = worker_leader.acquire() and worker_leader.is_current_holder()
+                was_owner = worker_leader.allows_advisory_work()
+                worker_owner = worker_leader.acquire() and worker_leader.allows_advisory_work()
                 if self._oldest_due and (not was_owner or not worker_owner):
                     self._forget_queue_sample()
                     self.record_pending.reset()
@@ -706,10 +706,11 @@ class QueueMetrics:
         primary = getattr(store, 'primary', store)
         if not self.capacity_sampling or not isinstance(primary, FirestoreStore):
             return
-        leader = self.live_ready_leader
         if self.worker_sampler_leader is not None and lever_enabled('batch_metrics_oldest_leader'):
-            leader = self.worker_sampler_leader
-        if leader is None or not leader.is_current_holder():
+            can_sample = self.worker_sampler_leader.allows_advisory_work()
+        else:
+            can_sample = self.live_ready_leader is not None and self.live_ready_leader.is_current_holder()
+        if not can_sample:
             self._live_ready_observed = None
             return
         try:

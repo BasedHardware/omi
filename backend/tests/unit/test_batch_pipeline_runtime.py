@@ -332,6 +332,53 @@ def test_queue_sampler_stays_fresh_while_pump_is_inside_a_long_batch(monkeypatch
     asyncio.run(check())
 
 
+def test_worker_sampler_renews_lease_during_a_slow_refresh(monkeypatch):
+    from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+
+    async def check():
+        clock = [100.0]
+        renewed = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        stop = asyncio.Event()
+        follower_results = []
+        store = MemoryStore()
+        holder, follower = (
+            runtime.LeaderLease(store, runtime.WORKER_QUEUE_METRICS, ttl_seconds=0.3, clock=lambda: clock[0])
+            for _ in range(2)
+        )
+        acquire = holder.acquire
+
+        def signal_renewal():
+            result = acquire()
+            loop.call_soon_threadsafe(renewed.set)
+            return result
+
+        class Pump:
+            async def sample_metrics(self):
+                assert acquire()
+                clock[0] = 100.2
+                await renewed.wait()  # The fleet query is still in flight when renewal completes.
+                clock[0] = 100.31
+                follower_results.append(follower.acquire())
+                stop.set()
+
+            async def run(self, signal):
+                await signal.wait()
+
+        monkeypatch.setattr(holder, 'acquire', signal_renewal)
+        await asyncio.wait_for(
+            runtime.supervise(Pump(), runtime.RuntimeState(), stop, worker_sampler_lease=holder), timeout=5
+        )
+        assert follower_results == [False]
+        clock[0] = 100.51
+        assert follower.acquire()
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize('message', ['CUDA illegal memory access', 'CUDA out of memory', 'CUBLAS_STATUS_ALLOC_FAILED'])
 def test_fatal_cuda_requests_restart_after_quiescence(message):
     calls = []

@@ -84,6 +84,7 @@ class LeaderLease:
         self.clock = clock
         self.token: str | None = None
         self._expires_at: float | None = None
+        self._failed_open = False
         self._lock = threading.Lock()
 
     def acquire(self) -> bool:
@@ -143,6 +144,7 @@ class LeaderLease:
             if strict:
                 self.token = None
                 self._expires_at = None
+            self._failed_open = not strict
             return not strict
         LEASE_EVENTS.labels(role=self.role, outcome='leader' if token is not None else 'follower').inc()
         if token != current:
@@ -153,6 +155,7 @@ class LeaderLease:
             )
         self.token = token
         self._expires_at = expiry[0] if token is not None else None
+        self._failed_open = False
         return token is not None
 
     def is_current_holder(self) -> bool:
@@ -160,6 +163,10 @@ class LeaderLease:
         if self.role not in STRICT_ROLES and not leader_lease_enabled():
             return True
         return self.token is not None and self._expires_at is not None and self.clock() < self._expires_at
+
+    def allows_advisory_work(self) -> bool:
+        """Keep advisory results visible while a lease-store error is unresolved."""
+        return self._failed_open or self.is_current_holder()
 
     def guard(self) -> LeaseGuard:
         """Immutable token for a strict scan, never the mutable next acquisition."""

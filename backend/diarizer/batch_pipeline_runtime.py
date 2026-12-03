@@ -36,6 +36,8 @@ from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTO
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
 from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, mps_daemon
 from config.batch_pipeline_providers import provider_config
+from config.batch_pipeline_leader import leader_lease_enabled
+from config.firestore_read_levers import lever_enabled
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_store import FirestoreStore
 from database import batch_privacy_write_audit, batch_privacy_write_cache
@@ -244,26 +246,54 @@ def health_server(
 METRICS_SAMPLE_SECONDS = 15
 
 
-async def supervise(pump: Any, state: RuntimeState, stop_event: asyncio.Event, sample_queue: bool = True) -> None:
+async def supervise(
+    pump: Any,
+    state: RuntimeState,
+    stop_event: asyncio.Event,
+    sample_queue: bool = True,
+    *,
+    worker_sampler_lease: LeaderLease | None = None,
+) -> None:
+    sampling = False
+
     async def tick():
         while True:
             state.ticked_at = time.monotonic()
             await asyncio.sleep(5)
 
     async def sample():
+        nonlocal sampling
         # Independent of run_once: a replica inside a multi-minute GPU batch
         # still refreshes its queue gauges, so the HPA never goes blind when
         # every replica is busy. Failures retain the last sample and freshness.
         while True:
+            sampling = True
             try:
                 await pump.sample_metrics()
             except Exception as error:
                 logger.warning('event=batch_queue_metrics outcome=retry exception_type=%s', type(error).__name__)
+            finally:
+                sampling = False
             await asyncio.sleep(METRICS_SAMPLE_SECONDS)
+
+    async def renew_sampler_lease(lease: LeaderLease):
+        while True:
+            await asyncio.sleep(lease.ttl_seconds / 3)
+            # The sampler acquires its lease before reading. Renew it while the
+            # blocking reads are in flight, even when one refresh exceeds the TTL.
+            if (
+                sampling
+                and lever_enabled('batch_metrics_oldest_leader')
+                and leader_lease_enabled()
+                and lease.is_current_holder()
+            ):
+                await run_blocking(db_executor, lease.acquire)
 
     tasks = [asyncio.create_task(tick())]
     if sample_queue and callable(getattr(pump, 'sample_metrics', None)):
         tasks.append(asyncio.create_task(sample()))
+        if worker_sampler_lease is not None:
+            tasks.append(asyncio.create_task(renew_sampler_lease(worker_sampler_lease)))
     state.ready = True
     try:
         await pump.run(stop_event)
@@ -312,13 +342,14 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             return shadow_from_env().shadow_recover(segment)
 
         pump_leader = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30)
+        worker_sampler_lease = LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=30)
         metrics = QueueMetrics(
             registry,
             worker_release=os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped'),
             namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
             capacity_sampling=True,
             live_ready_leader=pump_leader,
-            worker_sampler_leader=LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=30),
+            worker_sampler_leader=worker_sampler_lease,
             # Keep queue freshness inside the adapter's 60s window. Lease
             # checks and the per-pod heartbeat still run every 15s.
             oldest_min_refresh_seconds=3 * METRICS_SAMPLE_SECONDS,
@@ -345,7 +376,13 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         )
         # One child per pod publishes the local heartbeat and contends for the
         # fleet sampler. The pod supervisor restarts the pod if that child exits.
-        await supervise(pump, state, stop_event, sample_queue=os.getenv(PROCESS_INDEX_ENV, '0') == '0')
+        await supervise(
+            pump,
+            state,
+            stop_event,
+            sample_queue=os.getenv(PROCESS_INDEX_ENV, '0') == '0',
+            worker_sampler_lease=worker_sampler_lease,
+        )
     finally:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.remove_signal_handler(sig)

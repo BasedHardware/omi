@@ -682,7 +682,8 @@ def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(
     store = FirestoreStore(
         'batch_pipeline_test_worker_metrics', firestore_client=SimpleNamespace(_emulator_host=emulator_host)
     )
-    monkeypatch.setattr(store, 'run', MemoryStore().run)
+    lease_store = MemoryStore()
+    monkeypatch.setattr(store, 'run', Mock(wraps=lease_store.run))
     for name, value in (('oldest', None), ('oldest_retry', None), ('ready_for_capacity', 7)):
         monkeypatch.setattr(store, name, Mock(return_value=value))
     for name in ('nojob', 'record_pending', 'provider_stage'):
@@ -747,6 +748,25 @@ def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(
     assert lifecycle_metrics_queries.provider_stage.call_count == 2
     assert lifecycle_metrics_queries.nojob.call_count == lifecycle_metrics_queries.record_pending.call_count == 2
     assert module.sample_live_ready.call_count == 2
+
+    clock[0] = 230.0  # Both cached tokens have expired and only lease transactions fail.
+    store.run.side_effect = RuntimeError('lease transaction unavailable')
+    for sampler, registry in zip(samplers, registries):
+        sampler.refresh(store, clock[0])
+        assert (
+            registry.get_sample_value('omi_batch_pipeline_admissible_ready_units', {**scope, 'priority': 'deep'}) == 7
+        )
+        assert registry.get_sample_value('omi_record_seal_nojob_observed_at_seconds') == 230
+        assert registry.get_sample_value('omi_batch_record_pending_observed_at_seconds') == 230
+    assert store.oldest.call_count == 24
+    assert module.sample_live_ready.call_count == 4
+
+    clock[0] = 245.0
+    store.run.side_effect = None
+    for sampler in samplers:
+        sampler.refresh(store, clock[0])
+    assert_holder(0, 230)
+    assert store.oldest.call_count == 24
 
 
 def test_lever_zero_restores_queries_on_every_instance_and_old_freshness(monkeypatch):
