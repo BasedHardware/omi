@@ -49,6 +49,11 @@
       "key": "omiUnpairFailedMessage",
       "en": "Couldn’t unpair Omi. Make sure it’s connected, then try again.",
       "description": "Error shown when the Omi pendant could not be unpaired from this phone; the pendant stays paired."
+    },
+    {
+      "key": "forgetOmiOfflineMessage",
+      "en": "Omi isn’t connected, so it stays paired with this phone. To use it with another phone, reset Omi: double-tap, then hold for 3 seconds.",
+      "description": "Confirm dialog body when forgetting a disconnected Omi pendant that belongs to this phone; the pendant cannot be released without a connection."
     }
   ]
 }

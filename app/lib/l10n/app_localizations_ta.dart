@@ -16717,4 +16717,8 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get omiUnpairFailedMessage => 'Couldn’t unpair Omi. Make sure it’s connected, then try again.';
+
+  @override
+  String get forgetOmiOfflineMessage =>
+      'Omi isn’t connected, so it stays paired with this phone. To use it with another phone, reset Omi: double-tap, then hold for 3 seconds.';
 }

@@ -9,9 +9,9 @@
       "source": "visual-audit"
     },
     {
-      "file": "003-mobile-ios-unpair-omi.png",
+      "file": "003-mobile-ios-forget-omi.png",
       "platform": "mobile-ios",
-      "description": "Device settings: Unpair and Forget Device releases the one-owner pendant for another phone",
+      "description": "Device settings: one Forget Device row; on a one-owner pendant it also releases the pendant for another phone",
       "captured_by": "agent",
       "source": "visual-audit"
     },

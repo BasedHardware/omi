@@ -387,12 +387,12 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
-  Future<void> _forgetDevice(DeviceProvider provider) async {
+  Future<void> _forgetDevice(DeviceProvider provider, {String? message}) async {
     final l10n = context.l10n;
     final confirmed = await showOmiConfirm(
       context,
       title: l10n.forgetDeviceConfirmTitle,
-      message: l10n.forgetDeviceConfirmMessage,
+      message: message ?? l10n.forgetDeviceConfirmMessage,
       confirmLabel: l10n.forgetDevice,
       destructive: true,
     );
@@ -418,15 +418,15 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     _leavePage();
   }
 
-  /// Limitless, and an Omi pendant with one owner (CV1 3.0.26+): the device forgets
-  /// this phone so another phone can take it.
+  /// Limitless (Unpair and Forget), and Forget on a connected one-owner Omi pendant
+  /// (CV1 3.0.26+): the device forgets this phone so another phone can take it.
   Future<void> _unpairDevice(DeviceProvider provider, {required bool omiOwner}) async {
     final l10n = context.l10n;
     final confirmed = await showOmiConfirm(
       context,
-      title: l10n.unpairDeviceConfirmTitle,
+      title: omiOwner ? l10n.forgetDeviceConfirmTitle : l10n.unpairDeviceConfirmTitle,
       message: omiOwner ? l10n.unpairOmiConfirmMessage : l10n.unpairDialogMessage,
-      confirmLabel: l10n.unpair,
+      confirmLabel: omiOwner ? l10n.forgetDevice : l10n.unpair,
       destructive: true,
     );
     if (!confirmed) return;
@@ -644,8 +644,10 @@ class _DeviceSettingsState extends State<DeviceSettings> {
 
   Widget _forgetGroup(DeviceProvider provider) {
     final l10n = context.l10n;
-    final connectedId = provider.connectedDevice?.id;
-    final omiOwner = connectedId != null && BleBridge.instance.isBondedLinkPendant(connectedId);
+    // A one-owner Omi keeps refusing other phones until it forgets this one, so Forget
+    // releases it too. Offline, only the reset gesture can; the confirm says so.
+    final pendantId = provider.connectedDevice?.id ?? provider.pairedDevice?.id;
+    final omiOwner = pendantId != null && pendantId.isNotEmpty && BleBridge.instance.isBondedLinkPendant(pendantId);
     return OmiSettingsGroup(
       children: [
         // Disconnect keeps the device for later; Forget removes it from the app.
@@ -670,17 +672,20 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           title: l10n.forgetDevice,
           isDestructive: true,
           showChevron: false,
-          onTap: () => _forgetDevice(provider),
+          onTap: () => !omiOwner
+              ? _forgetDevice(provider)
+              : provider.isConnected
+                  ? _unpairDevice(provider, omiOwner: true)
+                  : _forgetDevice(provider, message: l10n.forgetOmiOfflineMessage),
         ),
-        // Limitless and one-owner Omi pendants also need a BLE unpair so another phone can take them.
-        if (provider.isConnected && (provider.connectedDevice?.type == DeviceType.limitless || omiOwner))
+        // Limitless pendants also need a BLE unpair so another phone can take them.
+        if (provider.isConnected && provider.connectedDevice?.type == DeviceType.limitless)
           OmiSettingsRow(
-            key: const Key('unpair_device_button'),
             leading: const FaIcon(FontAwesomeIcons.ban),
             title: l10n.unpairAndForget,
             isDestructive: true,
             showChevron: false,
-            onTap: () => _unpairDevice(provider, omiOwner: omiOwner),
+            onTap: () => _unpairDevice(provider, omiOwner: false),
           ),
       ],
     );

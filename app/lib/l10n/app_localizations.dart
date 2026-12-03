@@ -29162,6 +29162,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn’t unpair Omi. Make sure it’s connected, then try again.'**
   String get omiUnpairFailedMessage;
+
+  /// Confirm dialog body when forgetting a disconnected Omi pendant that belongs to this phone; the pendant cannot be released without a connection.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi isn’t connected, so it stays paired with this phone. To use it with another phone, reset Omi: double-tap, then hold for 3 seconds.'**
+  String get forgetOmiOfflineMessage;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

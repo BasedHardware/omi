@@ -4995,5 +4995,6 @@
     "firmwareReconnectTitle": "Reconnect Omi",
     "unpairOmiConfirmMessage": "Omi will forget this phone so another phone can connect. Recordings on Omi are kept.",
     "omiUnpairedMessage": "Omi is unpaired and ready for another phone.",
-    "omiUnpairFailedMessage": "Couldn’t unpair Omi. Make sure it’s connected, then try again."
+    "omiUnpairFailedMessage": "Couldn’t unpair Omi. Make sure it’s connected, then try again.",
+    "forgetOmiOfflineMessage": "Omi isn’t connected, so it stays paired with this phone. To use it with another phone, reset Omi: double-tap, then hold for 3 seconds."
 }
