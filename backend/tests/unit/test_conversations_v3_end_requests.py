@@ -5,8 +5,13 @@ the derived conversation row (``v3_end_requested_at``, ``v3_first_title_at``) pl
 are produced by one rule for accounts with and without ``end_open_conversation``. Nothing here may
 change an End, a builder pass or a write: the stamps ride writes that happen anyway and a Redis fault
 only leaves a conversation unmeasured.
+
+The tap instant the app sends with every End request (``X-Omi-End-Tapped-At``) is read for every account
+too, kept beside the arrival, stamped by the same settle write (``v3_end_tapped_at``) and timed by the End
+tap series. A request without the header, or with an unusable one, is handled exactly as before.
 """
 
+import inspect
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -19,6 +24,7 @@ from prometheus_client import REGISTRY
 from config import reliability_experiments
 from database import conversations as conversations_db
 from database import conversations_v3 as store, conversations_v3_leases as leases
+from database import conversations_v3_collisions as collisions
 from database import conversations_v3_processing as writers
 from routers import conversations
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
@@ -35,6 +41,11 @@ ARMS = ['', 'end_open_conversation']
 
 def after(seconds):
     return AT + timedelta(seconds=seconds)
+
+
+def header(seconds):
+    """The tap header as the app writes it, for the instant ``seconds`` after the last speech."""
+    return f'{after(seconds).timestamp():.3f}'
 
 
 class _Pipeline:
@@ -96,6 +107,9 @@ class FakeRedis:
             datetime.fromtimestamp(s, timezone.utc) for s in self.sets.get(end_requests._key(uid), {}).values()
         )
 
+    def members(self, uid=UID):
+        return sorted(self.sets.get(end_requests._key(uid), {}))
+
 
 @pytest.fixture
 def log(monkeypatch):
@@ -141,6 +155,15 @@ class Series:
             'summary_sum': sample('omi_conversations_v3_end_request_to_summary_seconds_sum'),
             'title': sample('omi_conversations_v3_end_request_to_title_seconds_count'),
             'title_sum': sample('omi_conversations_v3_end_request_to_title_seconds_sum'),
+            **{
+                f'tap_{name}{suffix}': sample(f'omi_conversations_v3_end_tap_to_{name}_seconds{kind}')
+                for name in ('request', 'summary', 'title')
+                for suffix, kind in (('', '_count'), ('_sum', '_sum'))
+            },
+            **{
+                f'tap_{result}': sample('omi_conversations_v3_end_request_taps_total', result=result)
+                for result in metrics.END_TAP_RESULTS
+            },
         }
 
     def moved(self):
@@ -173,7 +196,7 @@ def test_match_is_the_earliest_request_within_the_window_around_the_last_speech(
     for seconds in arrivals:
         end_requests.note(UID, after(seconds))
     found = end_requests.match(UID, AT, after(3600))
-    assert found == (None if expected is None else after(expected))
+    assert found == (None if expected is None else end_requests.EndRequest(after(expected), None))
     # Another account's requests are never this account's.
     assert end_requests.match('someone else', AT, after(3600)) is None
 
@@ -181,15 +204,15 @@ def test_match_is_the_earliest_request_within_the_window_around_the_last_speech(
 def test_match_leaves_out_the_end_of_the_conversation_before_a_short_one(log):
     end_requests.note(UID, after(-25))  # the End of the conversation before
     end_requests.note(UID, after(3))  # this conversation's own End
-    assert end_requests.match(UID, AT, after(60), started_at=after(-20)) == after(3)
+    assert end_requests.match(UID, AT, after(60), started_at=after(-20)).at == after(3)
     # Without the first-speech bound the earlier End is inside the window: that is what the bound is for.
-    assert end_requests.match(UID, AT, after(60)) == after(-25)
+    assert end_requests.match(UID, AT, after(60)).at == after(-25)
 
 
 def test_match_never_takes_a_request_from_after_now(log):
     end_requests.note(UID, after(30))
     assert end_requests.match(UID, AT, after(10)) is None
-    assert end_requests.match(UID, AT, after(30)) == after(30)
+    assert end_requests.match(UID, AT, after(30)).at == after(30)
 
 
 @pytest.mark.parametrize('finished', [None, 'yesterday', 0])
@@ -202,7 +225,7 @@ def test_match_without_a_usable_last_speech_reads_nothing(log, finished):
 
 def test_a_naive_last_speech_is_read_as_utc(log):
     end_requests.note(UID, after(4))
-    assert end_requests.match(UID, AT.replace(tzinfo=None), after(60)) == after(4)
+    assert end_requests.match(UID, AT.replace(tzinfo=None), after(60)).at == after(4)
 
 
 def test_note_keeps_a_bounded_recent_list_that_expires(log):
@@ -263,6 +286,8 @@ def test_the_end_route_notes_the_request_with_the_experiment_off_and_on(monkeypa
     # The same note for both accounts; only the flagged one also stores the experiment's own cut.
     assert log.instants() == [after(2)]
     assert end_route.called is bool(experiments)
+    # An app build from before the tap header: the kept member is the arrival alone, as it always was.
+    assert log.members() == [f'{after(2).timestamp():.3f}']
 
 
 def test_the_end_route_is_unchanged_by_a_redis_fault(monkeypatch, log, end_route):
@@ -281,18 +306,19 @@ async def test_the_arrival_is_taken_before_the_end_checkpoint_wait(monkeypatch):
         seen['waited'] = datetime.now(timezone.utc)
         return {'conversation_id': 'r'}
 
-    def ended(request, uid, ended_at, response, checkpoint, arrived_at):
-        seen.update(arrived=arrived_at, checkpoint=checkpoint)
+    def ended(request, uid, ended_at, response, checkpoint, arrived_at, tapped_at):
+        seen.update(arrived=arrived_at, checkpoint=checkpoint, tapped=tapped_at)
         return 'answer'
 
     monkeypatch.setattr(conversations.end_checkpoint, 'identifier', lambda end_id: end_id)
     monkeypatch.setattr(conversations.end_checkpoint, 'wait', wait)
     monkeypatch.setattr(conversations, 'process_in_progress_conversation', ended)
     before = datetime.now(timezone.utc)
-    assert (
-        await conversations.end_conversation_with_checkpoint(None, UID, None, 'end-1', 'live', None, None) == 'answer'
-    )
+    answer = await conversations.end_conversation_with_checkpoint(None, UID, None, 'end-1', 'live', None, None, '12.5')
+    assert answer == 'answer'
     assert before <= seen['arrived'] <= seen['waited'] and seen['checkpoint'] == {'conversation_id': 'r'}
+    # The tap header goes on as sent; the wait neither reads nor moves it.
+    assert seen['tapped'] == '12.5'
 
 
 def test_finalize_by_id_notes_a_client_request_and_not_the_end_routes_inner_call(monkeypatch, log):
@@ -306,6 +332,153 @@ def test_finalize_by_id_notes_a_client_request_and_not_the_end_routes_inner_call
     with pytest.raises(HTTPException):
         conversations.finalize_conversation('c', None, SimpleNamespace(headers={}), UID)
     assert len(log.instants()) == 1
+
+
+# --- the tap instant the app sends with every End request --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'value,expected',
+    [
+        (None, 'absent'),  # an app build from before the header
+        (12.5, 'absent'),  # not a header value at all (the route called without one)
+        ('', 'malformed'),
+        ('soon', 'malformed'),
+        ('nan', 'malformed'),
+        ('inf', 'malformed'),
+        ('1e400', 'malformed'),
+        (header(0), 'accepted'),
+        (header(-2), 'accepted'),
+        (header(5), 'accepted'),  # the phone's clock slightly ahead of the server's
+        (header(5.002), 'ahead'),
+        (header(3600), 'ahead'),
+        (header(-600), 'accepted'),
+        (header(-600.002), 'stale'),
+        (header(-86400), 'stale'),
+        ('0', 'stale'),
+    ],
+)
+def test_a_tap_is_accepted_only_when_plausible_against_the_arrival(value, expected):
+    tapped, result = end_requests.read_tap(value, AT)
+    assert result == expected and result in metrics.END_TAP_RESULTS
+    assert (tapped is not None) == (expected == 'accepted')
+    if tapped is not None:
+        assert tapped == datetime.fromtimestamp(float(value), timezone.utc)
+
+
+def test_the_bounds_follow_the_waits_between_the_tap_and_the_request():
+    # Ahead is clock skew only; behind covers the app's bounded waits many times over and no more than the
+    # tap-to-request series can show.
+    assert end_requests.TAP_MAX_AHEAD == manual_cuts.ENDED_AT_MAX_AHEAD == timedelta(seconds=5)
+    assert end_requests.TAP_MAX_BEHIND == manual_cuts.ENDED_AT_MAX_BEHIND == timedelta(minutes=10)
+    assert metrics.TAP_TO_REQUEST_SECONDS_BUCKETS[-1] == end_requests.TAP_MAX_BEHIND.total_seconds()
+
+
+@pytest.mark.parametrize('experiments', ARMS)
+def test_tap_counts_every_request_and_times_an_accepted_tap_for_both_kinds_of_account(monkeypatch, series, experiments):
+    monkeypatch.setenv(reliability_experiments.ENV, experiments)
+    assert end_requests.tap(UID, header(3), after(5)) == after(3)
+    assert series.moved() == {'tap_accepted': 1, 'tap_request': 1, 'tap_request_sum': 2.0}
+    # A tap the phone's clock puts after the arrival is zero seconds, never negative.
+    assert end_requests.tap(UID, header(7), after(5)) == after(7)
+    assert series.moved() == {'tap_accepted': 2, 'tap_request': 2, 'tap_request_sum': 2.0}
+    # Anything else is counted and timed nowhere.
+    for value, result in ((None, 'absent'), ('soon', 'malformed'), (header(60), 'ahead'), (header(-900), 'stale')):
+        assert end_requests.tap(UID, value, after(5)) is None
+        assert series.moved()[f'tap_{result}'] == 1
+    assert series.moved()['tap_request'] == 2
+
+
+def test_tap_never_raises(monkeypatch, series):
+    monkeypatch.setattr(end_requests, 'read_tap', Mock(side_effect=RuntimeError('boom')))
+    assert end_requests.tap(UID, header(3), after(5)) is None
+    monkeypatch.undo()
+    monkeypatch.setattr(metrics, 'observe_end_tap', Mock(side_effect=RuntimeError('boom')))
+    assert end_requests.tap(UID, header(3), after(5)) == after(3)
+    assert series.moved() == {}
+
+
+def test_note_keeps_the_tap_beside_the_arrival_and_match_returns_both(log):
+    end_requests.note(UID, after(5), after(3))
+    assert log.instants() == [after(5)], 'the score is still the arrival'
+    assert end_requests.match(UID, AT, after(60)) == end_requests.EndRequest(after(5), after(3))
+    # One round trip per note, with or without a tap.
+    assert log.round_trips == 2
+
+
+def test_the_earliest_request_brings_its_own_tap(log):
+    end_requests.note(UID, after(20), after(19))  # the same End sent again
+    end_requests.note(UID, after(5), after(3))
+    end_requests.note(UID, after(40))
+    assert end_requests.match(UID, AT, after(60)) == end_requests.EndRequest(after(5), after(3))
+
+
+@pytest.mark.parametrize('member', ['{at}', '{at}:', '{at}:soon', '{at}:nan', '{at}:1e400'])
+def test_a_kept_request_without_a_readable_tap_is_matched_by_its_arrival(log, member):
+    # A member written before the tap existed, or one whose tap part cannot be read.
+    at = after(5).timestamp()
+    log.sets[end_requests._key(UID)] = {member.format(at=f'{at:.3f}'): at}
+    assert end_requests.match(UID, AT, after(60)) == end_requests.EndRequest(after(5), None)
+
+
+def test_the_route_reads_the_tap_header_for_every_account_and_hides_it_from_the_schema():
+    for route in (conversations.end_conversation_with_checkpoint,):
+        tapped = inspect.signature(route).parameters['tapped_at'].default
+        assert tapped.alias == end_requests.TAPPED_AT_HEADER == 'X-Omi-End-Tapped-At'
+        assert tapped.default is None and tapped.include_in_schema is False
+    # The End time header of end_open_conversation keeps its own name and its own reader.
+    assert manual_cuts.ENDED_AT_HEADER == 'X-Omi-Ended-At' != end_requests.TAPPED_AT_HEADER
+
+
+@pytest.mark.parametrize('experiments', ARMS)
+def test_the_end_route_keeps_the_tap_with_the_experiment_off_and_on(monkeypatch, log, series, end_route, experiments):
+    monkeypatch.setenv(reliability_experiments.ENV, experiments)
+    with pytest.raises(HTTPException) as missing:
+        conversations.process_in_progress_conversation(None, UID, None, None, None, after(5), header(3))
+    assert missing.value.status_code == 404
+    # The same note and the same samples for both accounts.
+    assert end_requests.match(UID, AT, after(60)) == end_requests.EndRequest(after(5), after(3))
+    assert series.moved() == {'tap_accepted': 1, 'tap_request': 1, 'tap_request_sum': 2.0}
+    # The experiment's own End is stored exactly as without the tap: at the arrival, never at the tap.
+    assert end_route.called is bool(experiments)
+    if experiments:
+        assert abs(end_route.call_args.args[1] - datetime.now(timezone.utc)) < timedelta(seconds=30)
+        assert end_route.call_args.args[1] != after(3)
+
+
+@pytest.mark.parametrize('experiments', ARMS)
+@pytest.mark.parametrize(
+    'value,result', [(None, 'absent'), ('soon', 'malformed'), (header(3600), 'ahead'), (header(-3600), 'stale')]
+)
+def test_an_unusable_tap_changes_nothing_but_its_count(monkeypatch, log, series, end_route, experiments, value, result):
+    monkeypatch.setenv(reliability_experiments.ENV, experiments)
+    with pytest.raises(HTTPException) as missing:
+        conversations.process_in_progress_conversation(None, UID, None, None, None, after(5), value)
+    assert missing.value.status_code == 404
+    assert log.members() == [f'{after(5).timestamp():.3f}'], 'kept as a request without a tap'
+    assert end_route.called is bool(experiments)
+    assert series.moved() == {f'tap_{result}': 1}
+
+
+def test_the_end_route_with_a_tap_is_unchanged_by_a_redis_fault(monkeypatch, log, series, end_route):
+    monkeypatch.setenv(reliability_experiments.ENV, 'end_open_conversation')
+    log.down = True
+    with pytest.raises(HTTPException) as missing:
+        conversations.process_in_progress_conversation(None, UID, None, None, None, after(5), header(3))
+    assert missing.value.status_code == 404 and end_route.called and log.instants() == []
+    # The wait from the tap to the arrival needs no Redis.
+    assert series.moved() == {'tap_accepted': 1, 'tap_request': 1, 'tap_request_sum': 2.0}
+
+
+def test_finalize_by_id_carries_no_tap_and_is_not_counted_as_a_request_without_one(monkeypatch, log, series):
+    def gone(uid, cid, **kwargs):
+        raise HTTPException(status_code=404, detail='gone')
+
+    monkeypatch.setattr(conversations, '_get_valid_conversation_by_id', gone)
+    with pytest.raises(HTTPException):
+        conversations.finalize_conversation('c', None, SimpleNamespace(headers={}), UID)
+    assert len(log.members()) == 1 and ':' not in log.members()[0]
+    assert series.moved() == {}
 
 
 # --- the title stamp ---------------------------------------------------------------------------------------
@@ -508,9 +681,12 @@ def test_both_kinds_of_account_get_the_same_row_stamp_and_the_same_samples(
     assert row[metrics.END_REQUESTED_FIELD] == after(5)
     assert row['v3_notes_written'] is True and row['tile_state'] == 'done'
     assert summary_pass.settles[-1]['end_requested_at'] == after(5)
+    # An app build that sends no tap: no tap stamp, no tap sample, the request counted as carrying none.
+    assert metrics.END_TAPPED_FIELD not in row and 'end_tapped_at' not in summary_pass.settles[-1]
     # One sample each, the same for both accounts: from the request (55 s ago) to the summary stored just
     # now, and to the title that summary brought.
     moved = series.moved()
+    assert moved.pop('tap_absent') == 1
     assert set(moved) == {'matched', 'summary', 'summary_sum', 'title', 'title_sum'}
     assert (moved['matched'], moved['summary'], moved['title']) == (1, 1, 1)
     assert 55 <= moved['summary_sum'] < 85 and moved['title_sum'] == moved['summary_sum']
@@ -581,6 +757,152 @@ def test_a_skipped_settle_carries_no_stamp(strict):
         UID, 'c', token, None, None, skipped=True, end_requested_at=after(5), firestore_client=strict
     )
     assert metrics.END_REQUESTED_FIELD not in strict.rows[CID]
+
+
+# --- the tap stamp and the End tap series, one rule for both kinds of account ------------------------------
+
+
+@pytest.mark.parametrize('experiments', ARMS)
+def test_both_kinds_of_account_get_the_same_tap_stamp_and_the_same_tap_samples(
+    monkeypatch, log, series, summary_pass, end_route, experiments
+):
+    monkeypatch.setenv(reliability_experiments.ENV, experiments)
+    # The person pressed End 3 s after the last speech; the request arrived 2 s later.
+    with pytest.raises(HTTPException):
+        conversations.process_in_progress_conversation(None, UID, None, None, None, after(5), header(3))
+    extra = {planner.CUT_FIELD: after(3)} if experiments else {}
+    row = summary_pass.run(derived(manual_end=True, **extra))
+    assert row[metrics.END_REQUESTED_FIELD] == after(5) and row[metrics.END_TAPPED_FIELD] == after(3)
+    assert row['v3_notes_written'] is True and row['tile_state'] == 'done'
+    assert summary_pass.settles[-1]['end_requested_at'] == after(5)
+    assert summary_pass.settles[-1]['end_tapped_at'] == after(3)
+    moved = series.moved()
+    assert set(moved) == {
+        *('matched', 'summary', 'summary_sum', 'title', 'title_sum'),
+        *('tap_accepted', 'tap_request', 'tap_request_sum'),
+        *('tap_summary', 'tap_summary_sum', 'tap_title', 'tap_title_sum'),
+    }
+    assert (moved['matched'], moved['summary'], moved['title']) == (1, 1, 1)
+    assert (moved['tap_accepted'], moved['tap_request'], moved['tap_summary'], moved['tap_title']) == (1, 1, 1, 1)
+    # The arrival-based samples are what they are without a tap; the tap-based ones start 2 s earlier.
+    assert 55 <= moved['summary_sum'] < 85 and moved['title_sum'] == moved['summary_sum']
+    assert moved['tap_request_sum'] == 2.0
+    assert moved['tap_summary_sum'] == pytest.approx(moved['summary_sum'] + 2.0)
+    assert moved['tap_title_sum'] == moved['tap_summary_sum']
+
+
+def test_a_title_from_before_the_tap_counts_as_zero_and_a_later_one_as_its_delay(log, series, summary_pass):
+    end_requests.note(UID, after(5), after(3))
+    summary_pass.run(
+        derived(manual_end=True, structured={'title': 'Named live'}, **{metrics.FIRST_TITLE_FIELD: after(-90)})
+    )
+    moved = series.moved()
+    assert moved['tap_title'] == 1 and 'tap_title_sum' not in moved, 'zero seconds'
+    summary_pass.run(
+        derived(manual_end=True, structured={'title': 'From outline'}, **{metrics.FIRST_TITLE_FIELD: after(12)})
+    )
+    assert series.moved()['tap_title_sum'] == 9.0 and series.moved()['title_sum'] == 7.0
+
+
+def test_the_tap_stamp_is_written_once_and_a_retried_pass_observes_nothing_again(log, series, summary_pass):
+    end_requests.note(UID, after(5), after(3))
+    first = summary_pass.run(derived(manual_end=True))
+    assert first[metrics.END_TAPPED_FIELD] == after(3) and series.moved()['tap_summary'] == 1
+    # A later pass over the same conversation, with an earlier request and tap noted since, changes neither.
+    end_requests.note(UID, after(-10), after(-12))
+    trips = log.round_trips
+    again = summary_pass.run({**first, 'id': 'c'})
+    assert (again[metrics.END_REQUESTED_FIELD], again[metrics.END_TAPPED_FIELD]) == (after(5), after(3))
+    assert not {'end_requested_at', 'end_tapped_at'} & set(summary_pass.settles[-1])
+    assert log.round_trips == trips, 'a stamped row costs no Redis read'
+    assert series.moved()['tap_summary'] == 1 and series.moved()['summary'] == 1
+
+
+def test_a_pass_that_failed_after_its_summary_stamps_the_tap_on_the_retry_without_a_sample(log, series, summary_pass):
+    end_requests.note(UID, after(5), after(3))
+    row = summary_pass.run(derived(manual_end=True, **{metrics.FIRST_SUMMARY_STORED_FIELD: True}))
+    assert (row[metrics.END_REQUESTED_FIELD], row[metrics.END_TAPPED_FIELD]) == (after(5), after(3))
+    assert series.moved() == {}
+
+
+def test_a_row_stamped_without_a_tap_never_gets_one_later(log, series, summary_pass):
+    # Stamped by a request that carried no tap (an older app build); a request with a tap noted afterwards
+    # is not this row's.
+    end_requests.note(UID, after(5), after(3))
+    row = summary_pass.run(derived(manual_end=True, **{metrics.END_REQUESTED_FIELD: after(8)}))
+    assert row[metrics.END_REQUESTED_FIELD] == after(8) and metrics.END_TAPPED_FIELD not in row
+    assert set(series.moved()) == {'matched', 'summary', 'summary_sum', 'title', 'title_sum'}
+
+
+def test_the_settle_writes_the_tap_only_together_with_the_request_and_never_rewrites_either(strict):
+    def settle(row, **kwargs):
+        strict.rows[CID] = {'id': 'c', 'status': 'completed', 'tile_state': 'writing', 'v3_process_pending': True}
+        strict.rows[CID].update(row)
+        token = leases.acquire(UID, 'summary-c', firestore_client=strict)
+        writers.settle_processing(UID, 'c', token, None, AT, notes=True, firestore_client=strict, **kwargs)
+        leases.release(UID, 'summary-c', token, firestore_client=strict)
+        assert strict.rows[CID]['v3_process_pending'] is False
+        return {
+            name: strict.rows[CID][name]
+            for name in (metrics.END_REQUESTED_FIELD, metrics.END_TAPPED_FIELD)
+            if name in strict.rows[CID]
+        }
+
+    both = {metrics.END_REQUESTED_FIELD: after(5), metrics.END_TAPPED_FIELD: after(3)}
+    assert settle({}, end_requested_at=after(5), end_tapped_at=after(3)) == both
+    assert settle({}, end_requested_at=after(5)) == {metrics.END_REQUESTED_FIELD: after(5)}
+    assert settle({}, end_tapped_at=after(3)) == {}, 'a tap alone is nobody\'s'
+    assert settle(both, end_requested_at=after(99), end_tapped_at=after(98)) == both
+    stamped = {metrics.END_REQUESTED_FIELD: after(5)}
+    assert settle(stamped, end_requested_at=after(99), end_tapped_at=after(98)) == stamped
+
+
+def test_a_skipped_settle_carries_no_tap_stamp(strict):
+    strict.rows[CID] = {'id': 'c', 'status': 'completed', 'tile_state': 'writing', 'v3_process_pending': True}
+    token = leases.acquire(UID, 'summary-c', firestore_client=strict)
+    writers.settle_processing(
+        UID,
+        'c',
+        token,
+        None,
+        None,
+        skipped=True,
+        end_requested_at=after(5),
+        end_tapped_at=after(3),
+        firestore_client=strict,
+    )
+    assert not {metrics.END_REQUESTED_FIELD, metrics.END_TAPPED_FIELD} & set(strict.rows[CID])
+
+
+def test_both_stamps_belong_to_the_summary_pass_settle_write():
+    for name in (metrics.END_REQUESTED_FIELD, metrics.END_TAPPED_FIELD):
+        assert collisions.writer_of(collisions.CONVERSATION, [name]) == 'processing'
+
+
+@pytest.mark.parametrize('experiments', ARMS)
+def test_the_tap_by_arm_twins_carry_the_arm_as_a_label_only(monkeypatch, series, experiments):
+    monkeypatch.setenv(reliability_experiments.ENV, 'fast_end_feedback' if experiments else '')
+    arm = 'on' if experiments else 'off'
+
+    def twin(name):
+        family = f'omi_conversations_v3_end_tap_to_{name}_by_arm_seconds_count'
+        return sample(family, end='manual', experiment='fast_end_feedback', arm=arm)
+
+    before = twin('request'), twin('summary'), twin('title')
+    metrics.observe_end_tap(UID, 'accepted', after(5), after(3))
+    metrics.observe_end_request(UID, after(5), after(40), after(-90), after(3))
+    assert (twin('request'), twin('summary'), twin('title')) == tuple(count + 1 for count in before)
+    # The plain series take the same samples whatever the arm.
+    assert series.moved() == {
+        **{'matched': 1, 'summary': 1, 'summary_sum': 35.0, 'title': 1},
+        **{'tap_accepted': 1, 'tap_request': 1, 'tap_request_sum': 2.0},
+        **{'tap_summary': 1, 'tap_summary_sum': 37.0, 'tap_title': 1},
+    }
+    # A request found without a tap is timed from its arrival only; a missing request is timed nowhere.
+    metrics.observe_end_request(UID, after(5), after(40), after(-90))
+    metrics.observe_end_request(UID, None, after(40), after(-90), after(3))
+    moved = series.moved()
+    assert (moved['summary'], moved['missing'], moved['tap_summary'], moved['tap_title']) == (2, 1, 1, 1)
 
 
 @pytest.mark.parametrize(

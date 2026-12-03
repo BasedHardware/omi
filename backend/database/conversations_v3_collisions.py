@@ -217,8 +217,9 @@ WRITERS: dict[str, tuple[Family, ...]] = {
                     'suggested_summarization_apps',
                     'folder_id',
                     'processing_admitted_at',
-                    # Rides the summary pass's settle write.
+                    # Ride the summary pass's settle write.
                     'v3_end_requested_at',
+                    'v3_end_tapped_at',
                 }
             ),
             ('v3_process_', 'v3_created_', 'v3_backfill_', 'finalization_'),

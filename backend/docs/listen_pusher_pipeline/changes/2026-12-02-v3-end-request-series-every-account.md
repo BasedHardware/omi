@@ -17,7 +17,15 @@ Measurement only. No account behaves differently, and no experiment is read or a
 - **Series** (contract: [Conversations v3](../../listen_pusher_pipeline.mdx)):
   `omi_conversations_v3_end_request_to_summary_seconds`, `omi_conversations_v3_end_request_to_title_seconds`,
   their `_by_arm` twins, and `omi_conversations_v3_end_request_matches_total{result=matched|missing}`.
-  They are added to the backend-sync and sync scrape rules (at most 152 series per instance).
+  They are added to the backend-sync and sync scrape rules.
+- **The tap instant, for every account.** The app sends the instant the person asked for the End with every
+  `POST /v1/conversations`, with every experiment off or on, in a header of its own, `X-Omi-End-Tapped-At`
+  (seconds since the epoch on the phone's clock). The route reads it for every account, keeps it beside the
+  arrival in the same Redis member, and the same settle write stamps it as `v3_end_tapped_at`. Series:
+  `omi_conversations_v3_end_tap_to_request_seconds`, `omi_conversations_v3_end_tap_to_summary_seconds`,
+  `omi_conversations_v3_end_tap_to_title_seconds`, their `_by_arm` twins, and
+  `omi_conversations_v3_end_request_taps_total{result=accepted|absent|malformed|ahead|stale}`. With the End
+  request series that is at most 382 series per instance on the same scrape rules.
 
 ## Why
 
@@ -32,6 +40,31 @@ user-ended conversation that was not so:
 
 The arrival of the End request exists for every account and every app build, so it is the one start both
 groups share. The existing series are unchanged, definitions included.
+
+## The tap instant
+
+The request leaves the phone some time after the tap, and how long depends on the app's experiments: without
+`end_open_conversation` the request waits until the phone's file queue is drained, with it at most 2 s, and
+`end_checkpoint` first waits up to 1.5 s for the pendant's closing packet. So the wait between tap and request
+is itself something the experiments change, and a series that starts at the arrival cannot show it.
+
+- The app takes the instant when the End is asked for, before any of those waits, and sends it whatever its
+  experiments. It reads the value nowhere. `X-Omi-Ended-At`, the End time that `end_open_conversation` and
+  `end_checkpoint` send and the server cuts at, is sent exactly as before; the tap has its own header because
+  the presence of that End time switches app behaviour.
+- The server accepts a tap only when it is plausible against the arrival of its own request: no more than
+  5 s after the arrival (clock skew; the allowance the End time already has) and no more than 10 min before
+  it (the waits above are seconds; ten minutes covers a slow file queue and is the oldest End time the server
+  accepts). Anything else is dropped and counted (`malformed`, `ahead`, `stale`); the request is then kept as
+  one without a tap. `omi_conversations_v3_end_tap_to_request_seconds` is observed in the route for an
+  accepted tap; a tap slightly after the arrival counts as zero.
+- The two other tap series are observed where the End request series are, by the same pass, for the same
+  rows, only when the matched request carried a tap. The End request series are observed exactly as before.
+- An app build from before the header sends none. Its requests are counted `absent`, its rows get no tap
+  stamp, and only the End request series cover it; the tap reaches store users with the next app release.
+
+No product code reads the header, the kept value or the stamp. A missing, malformed or implausible header
+changes nothing but its count.
 
 ## How the request is found
 
@@ -51,14 +84,19 @@ before this change has no title stamp and is left out of the title series.
 
 - A conversation whose first summary is written when the user opens it (not by a summary pass) is not
   observed, as with `omi_conversations_v3_end_to_summary_seconds`.
-- The phone's tap time. The request leaves the phone after the tap (it may wait for the last audio file), so
-  the series start slightly later than the tap, equally for every account.
+- The tap of an app build from before the header, and of a client that ends through finalize by id (the
+  desktop app): no tap is sent, so only the End request series cover them.
+- The pendant's double-tap is timed from the moment the phone handled the button event, not from the press
+  on the pendant.
+- A request sent again by the app's own retry carries the same tap: the earliest arrival is the one matched,
+  and the tap-to-request series takes one sample per request.
 - Titles set by a user edit or a merge are not title stamps.
 
 ## Cost and rollback
 
-One Redis round trip per End request and one per first summary of a user-ended conversation (about 425 a
-day across all accounts), each bounded at 0.25 s and best effort: a Redis fault leaves a conversation
+One Redis round trip per End request and one per first summary of a user-ended conversation (a small share
+of all conversations), each bounded at 0.25 s and best effort: a Redis fault leaves a conversation
 unmeasured and changes nothing else. No Firestore read or write is added; both stamps ride writes that
-happen anyway. Rollback: revert the commit. The two row fields and the Redis keys are read by nothing and
-can stay.
+happen anyway. The tap adds no Redis round trip and no Firestore read or write: it rides the same Redis
+member and the same settle write. Rollback: revert the commit. The row fields and the Redis keys are read by
+nothing and can stay; a reverted server ignores the header.

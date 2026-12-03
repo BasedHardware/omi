@@ -233,9 +233,12 @@ async def test_pending_end_passes_tail_repair_receipt_without_waiting(route, mon
     monkeypatch.setattr(mod, 'process_in_progress_conversation', finalize)
     out = response()
     assert (
-        await mod.end_conversation_with_checkpoint(None, 'u', '0', str(uuid4()), 'pending', 'estimate', out)
+        await mod.end_conversation_with_checkpoint(None, 'u', '0', str(uuid4()), 'pending', 'estimate', out, '7.5')
         == 'finished'
     )
-    # The last argument is when the request arrived (every account, measurement only).
-    finalize.assert_called_once_with(None, 'u', '0', out, mod.end_checkpoint.receipt('missing', None, None, 0), ANY)
+    # The last two arguments are when the request arrived and the tap header as sent (every account,
+    # measurement only).
+    finalize.assert_called_once_with(
+        None, 'u', '0', out, mod.end_checkpoint.receipt('missing', None, None, 0), ANY, '7.5'
+    )
     assert isinstance(finalize.call_args.args[5], datetime)

@@ -428,7 +428,7 @@ def observe_summary_wait(until, result):
 
 # End request series. One definition for every account: the start is the arrival of the End request at the
 # server (utils/conversations/v3/end_requests.py), which every app build produces, never an instant only some
-# experiment stores. An experiment arm is a label of the by-arm twins and changes nothing else. Both row stamps
+# experiment stores. An experiment arm is a label of the by-arm twins and changes nothing else. The row stamps
 # below are written for every account and read by nothing but these series and offline comparisons.
 END_REQUESTED_FIELD = 'v3_end_requested_at'
 FIRST_TITLE_FIELD = 'v3_first_title_at'
@@ -460,12 +460,63 @@ END_REQUEST_MATCHES = Counter(
     'First stored summaries of user-ended conversations, by whether their End request was found',
     ['result'],
 )
+# End tap series. The app sends the instant the person pressed End with every End request, whatever its
+# experiments (header ``end_requests.TAPPED_AT_HEADER``), so the wait between the tap and the request, which
+# differs by experiment on the phone, is measured for every account by one rule. An app build from before the
+# header sends none: its requests are counted ``absent`` and only the End request series above cover it.
+END_TAPPED_FIELD = 'v3_end_tapped_at'
+END_TAP_RESULTS = ('accepted', 'absent', 'malformed', 'ahead', 'stale')
+# Up to the oldest tap that is accepted (end_requests.TAP_MAX_BEHIND).
+TAP_TO_REQUEST_SECONDS_BUCKETS = (0.25, 0.5, 1, 2, 3, 5, 10, 30, 60, 120, 300, 600)
+END_TAP_TO_REQUEST = Histogram(
+    'omi_conversations_v3_end_tap_to_request_seconds',
+    'End tap on the phone to the arrival of its End request at the server',
+    buckets=TAP_TO_REQUEST_SECONDS_BUCKETS,
+)
+END_TAP_TO_REQUEST_BY_ARM = Histogram(
+    'omi_conversations_v3_end_tap_to_request_by_arm_seconds',
+    'End tap on the phone to the arrival of its End request at the server, by experiment arm',
+    ['end', 'experiment', 'arm'],
+    buckets=TAP_TO_REQUEST_SECONDS_BUCKETS,
+)
+END_TAP_TO_SUMMARY = Histogram(
+    'omi_conversations_v3_end_tap_to_summary_seconds',
+    'End tap on the phone to the first stored summary of a user-ended conversation',
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_TAP_TO_SUMMARY_BY_ARM = Histogram(
+    'omi_conversations_v3_end_tap_to_summary_by_arm_seconds',
+    'End tap on the phone to the first stored summary of a user-ended conversation, by experiment arm',
+    ['end', 'experiment', 'arm'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_TAP_TO_TITLE = Histogram(
+    'omi_conversations_v3_end_tap_to_title_seconds',
+    'End tap on the phone to the first valid title of a user-ended conversation, zero when it was already titled',
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_TAP_TO_TITLE_BY_ARM = Histogram(
+    'omi_conversations_v3_end_tap_to_title_by_arm_seconds',
+    'End tap on the phone to the first valid title of a user-ended conversation, by experiment arm',
+    ['end', 'experiment', 'arm'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_REQUEST_TAPS = Counter(
+    'omi_conversations_v3_end_request_taps_total',
+    'End requests by what they carried as the tap instant',
+    ['result'],
+)
 for outcome in END_REQUEST_RESULTS:
     END_REQUEST_MATCHES.labels(outcome)
+for outcome in END_TAP_RESULTS:
+    END_REQUEST_TAPS.labels(outcome)
 for experiment in TRACKED_EXPERIMENTS:
     for arm_name in EXPERIMENT_ARMS:
         END_REQUEST_TO_SUMMARY_BY_ARM.labels('manual', experiment, arm_name)
         END_REQUEST_TO_TITLE_BY_ARM.labels('manual', experiment, arm_name)
+        END_TAP_TO_REQUEST_BY_ARM.labels('manual', experiment, arm_name)
+        END_TAP_TO_SUMMARY_BY_ARM.labels('manual', experiment, arm_name)
+        END_TAP_TO_TITLE_BY_ARM.labels('manual', experiment, arm_name)
 
 
 def _stored_title(row):
@@ -493,12 +544,25 @@ def first_title_stamp(prior, write, now):
     return {FIRST_TITLE_FIELD: now}
 
 
-def observe_end_request(uid, requested_at, stored_at, title_at):
+def observe_end_tap(uid, result, arrived_at, tapped_at):
+    """One call per End request: what it carried as the tap instant, and the wait from an accepted tap to
+    the arrival. A tap the phone's clock puts slightly after the arrival counts as zero seconds."""
+    END_REQUEST_TAPS.labels(result if result in END_TAP_RESULTS else 'malformed').inc()
+    if tapped_at is None:
+        return
+    seconds = max(0.0, (arrived_at - tapped_at).total_seconds())
+    END_TAP_TO_REQUEST.observe(seconds)
+    _observe_by_experiment(END_TAP_TO_REQUEST_BY_ARM, 'manual', seconds, uid)
+
+
+def observe_end_request(uid, requested_at, stored_at, title_at, tapped_at=None):
     """One call per first stored summary of a user-ended conversation.
 
     ``requested_at`` is the End request that ended it (None when none was found: counted, not timed),
     ``stored_at`` when the summary was stored, ``title_at`` when the row first had a valid title (None
     when that is not known). A title that was there before the request counts as zero seconds.
+    ``tapped_at`` is the tap instant that request carried (None when it carried none): the End tap series
+    take the same two samples from it, and the End request series are observed exactly as without it.
     """
     requested_at = policy.capture_clock(requested_at) if isinstance(requested_at, datetime) else None
     END_REQUEST_MATCHES.labels('matched' if requested_at else 'missing').inc()
@@ -513,6 +577,16 @@ def observe_end_request(uid, requested_at, stored_at, title_at):
         seconds = max(0.0, (title_at - requested_at).total_seconds())
         END_REQUEST_TO_TITLE.observe(seconds)
         _observe_by_experiment(END_REQUEST_TO_TITLE_BY_ARM, 'manual', seconds, uid)
+    tapped_at = policy.capture_clock(tapped_at) if isinstance(tapped_at, datetime) else None
+    if tapped_at is None:
+        return
+    seconds = max(0.0, (stored_at - tapped_at).total_seconds())
+    END_TAP_TO_SUMMARY.observe(seconds)
+    _observe_by_experiment(END_TAP_TO_SUMMARY_BY_ARM, 'manual', seconds, uid)
+    if title_at is not None:
+        seconds = max(0.0, (title_at - tapped_at).total_seconds())
+        END_TAP_TO_TITLE.observe(seconds)
+        _observe_by_experiment(END_TAP_TO_TITLE_BY_ARM, 'manual', seconds, uid)
 
 
 # The max gives each settled group one sample. At the candidate thresholds, use the last

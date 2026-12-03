@@ -733,6 +733,7 @@ async def end_conversation_with_checkpoint(
     lane: Optional[str] = Header(None, alias='X-Omi-End-Lane', include_in_schema=False),
     barrier: Optional[str] = Header(None, alias='X-Omi-End-Barrier', include_in_schema=False),
     response: Response = None,  # type: ignore[assignment]
+    tapped_at: Optional[str] = Header(None, alias=v3_end_requests.TAPPED_AT_HEADER, include_in_schema=False),
 ):
     arrived_at = datetime.now(timezone.utc)  # before any wait below: the End request series start here
     checkpoint = None
@@ -748,7 +749,7 @@ async def end_conversation_with_checkpoint(
     elif checkpoint_id and lane == 'pending':
         checkpoint = end_checkpoint.receipt('missing', None, None, 0)
     return await run_in_threadpool(
-        process_in_progress_conversation, request, uid, ended_at, response, checkpoint, arrived_at
+        process_in_progress_conversation, request, uid, ended_at, response, checkpoint, arrived_at, tapped_at
     )
 
 
@@ -759,10 +760,12 @@ def process_in_progress_conversation(
     response: Response = None,  # type: ignore[assignment]
     checkpoint: Optional[dict] = None,
     arrived_at: Optional[datetime] = None,
+    tapped_at: Optional[str] = None,
 ):
-    # Every account, no experiment: when this End request arrived, kept for a few hours for the End request
-    # series (utils/conversations/v3/end_requests.py). Best effort; nothing below reads it.
-    v3_end_requests.note(uid, arrived_at)
+    # Every account, no experiment: when this End request arrived and the tap instant the app sent with it,
+    # kept for a few hours for the End series (utils/conversations/v3/end_requests.py). Best effort; nothing
+    # below reads either.
+    v3_end_requests.note(uid, arrived_at, v3_end_requests.tap(uid, tapped_at, arrived_at))
     # Experiment end_open_conversation: End also cuts the owner's v3 conversation, at the End time the app
     # sent in this header (else now), and wakes the builder at once, so it closes whatever the listening
     # session's recording below is doing. Off: the header is ignored and nothing is written.
