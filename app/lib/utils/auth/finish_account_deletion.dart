@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/auth/clear_deleted_account_session.dart';
@@ -19,6 +20,9 @@ Future<void> clearFinishedDeletion(BuildContext context) async {
     purgeAccountAudio: () async {
       final phone = ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
       await phone.purgeAccountWals(uid);
+      if (uid.isNotEmpty)
+        await PendantJournal.instance
+            .erase(uid, pendingOnly: false, authorized: () => SharedPreferencesUtil().uid == uid);
     },
     clearUserState: () => clearAllUserState(context),
     clearWal: WalFileManager.clearAll,

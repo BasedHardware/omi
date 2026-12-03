@@ -47,6 +47,18 @@ abstract class Env {
     _disarmDebugJourneyCredentialTrust();
   }
 
+  /// The custody journal can send bearer credentials only to this build's
+  /// fixed authority. A local development phone must use its own Auth emulator.
+  static bool journalAuthority(String? base) {
+    if (base == null || hasApiBaseUrlOverride) return false;
+    final uri = Uri.tryParse(base);
+    if (uri == null || uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment || uri.path != '/') return false;
+    if (kLocalDevProfileBuild && F.env != Environment.prod) {
+      return base == _apiBaseUrlFromDefine && uri.host == firebaseAuthEmulatorHost && _isLocalDevelopmentApi(base);
+    }
+    return base == profile.defaultApiBaseUrl && uri.scheme == 'https';
+  }
+
   static bool get hasApiBaseUrlOverride => _apiBaseUrlOverride != null;
 
   static void clearApiBaseUrlOverride() {

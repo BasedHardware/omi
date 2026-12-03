@@ -97,6 +97,8 @@ dependencies:
   path_provider: 2.1.5
   flutter_foreground_task: 10.0.0
   upgrader: 11.4.0
+  sqlite3: ^2.9.4
+  sqlite3_flutter_libs: ^0.5.40
   crypto: ^3.0.3
   flutter_markdown: ^0.7.7
   markdown: ^7.3.0

@@ -119,6 +119,13 @@ import 'package:omi/backend/schema/message_event.dart'
         SegmentsDeletedEvent,
         SttCapLiveHeldEvent;
 
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/wals/wal_ring_position.dart' show ringDeviceKey;
+import 'package:omi/providers/user_provider.dart';
+import 'package:provider/provider.dart' show ReadContext;
+
+part 'capture_socket_event_listener.dart';
+part 'capture_pendant_journal.dart';
 part 'capture_speaker_events.dart';
 part 'capture_transcript_snapshot.dart';
 part 'capture_uplink_policy.dart';
@@ -129,49 +136,6 @@ part 'capture_voice_questions.dart';
 part 'capture_conversation_custody.dart';
 
 enum _VoiceCommandTrigger { toggle, legacyLongPress }
-
-class _CaptureSocketEventListener implements ITransctiptSegmentSocketServiceListener, ListenCustodyReceiptListener {
-  const _CaptureSocketEventListener({required this.controller, required this.socket, required this.generation});
-
-  final CaptureController controller;
-  final TranscriptSegmentSocketService socket;
-  final int generation;
-
-  bool get _isCurrent => controller._isCurrentSocketListener(socket, generation);
-
-  @override
-  void onMessageEventReceived(MessageEvent event) {
-    if (_isCurrent) controller.onMessageEventReceived(event);
-  }
-
-  @override
-  void onSegmentReceived(List<TranscriptSegment> segments) {
-    if (_isCurrent) controller.onSegmentReceived(segments);
-  }
-
-  @override
-  void onError(Object err) {
-    if (_isCurrent) controller.onError(err);
-  }
-
-  @override
-  void onConnected() => controller._onSocketConnected(socket, generation);
-
-  @override
-  void onClosed([int? closeCode]) => controller._onSocketClosed(socket, generation, closeCode);
-
-  @override
-  void onCustodyReceipt(
-    TranscriptSegmentSocketService socket,
-    MessageEvent event, {
-    required String owner,
-    String? recordingSessionId,
-  }) {
-    if (_isCurrent) {
-      controller.onCustodyReceipt(socket, event, owner: owner, recordingSessionId: recordingSessionId);
-    }
-  }
-}
 
 class CaptureController extends ChangeNotifier
     with MessageNotifierMixin, CaptureSpeakerAssignment
@@ -2292,6 +2256,9 @@ class CaptureController extends ChangeNotifier
           _commandBytes.add(payload);
         }
 
+        if (blePayload != null &&
+            codec == BleAudioCodec.opusFS320 &&
+            _journalPacket(packetIndex, snapshot[2], blePayload)) return;
         _checkLocalPreviewGate(codec);
 
         // Batch routing happens before either ordinary WAL or WS ownership.
@@ -3117,6 +3084,7 @@ class CaptureController extends ChangeNotifier
     _stopLimitlessCustomLiveWatch();
     _clearIngressByteObserver();
     _uplinkSilence.cancel();
+    PendantJournal.instance.disconnect(this);
     _captureControllerDisposed = true;
     _retireConversationClosures(accountChanged: false);
     _reconnectGraceTimer?.cancel();
