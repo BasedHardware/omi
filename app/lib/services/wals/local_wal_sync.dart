@@ -262,6 +262,27 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   // Snapshot the presence of the persisted hold at load, independently of
   // the mutable recovery label used to group and report uploads.
   final _journalRecoveredHolds = Expando<bool>();
+  final _reopenedWals = Expando<bool>();
+
+  String? _uploadProvenance(List<Wal> wals) {
+    final sources = wals.map((wal) {
+      if (wal.storage == WalStorage.sdcard ||
+          wal.storage == WalStorage.flashPage ||
+          wal.originalStorage == WalStorage.sdcard ||
+          wal.originalStorage == WalStorage.flashPage) {
+        return 'device_storage';
+      }
+      if (isMobileStandardBatchWal(wal)) return 'batch_journal';
+      if (wal.deviceType == DeviceType.omi || _isPendantWal(wal)) return 'safety_wal';
+      return null;
+    }).toSet();
+    if (sources.length != 1 || sources.single == null) return null;
+    final source = sources.single!;
+    final reopened = wals.where((wal) => _reopenedWals[wal] == true || wal.recoveredMobileBatchHold).length;
+    if (source == 'device_storage' || reopened == wals.length) return '${source}:recovery';
+    if (reopened == 0) return '${source}:fresh';
+    return '${source}:mixed';
+  }
 
   WalJournalRecovery _journalRecoveryForUpload(List<Wal> wals) {
     final recovered = _journalRecoveredHolds[wals.first] == true;
@@ -338,6 +359,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     final admitted = <Wal>[];
     final foreign = <Wal>[];
     for (final wal in loaded) {
+      _reopenedWals[wal] = true;
       if (wal.mobileBatchHold != null) _journalRecoveredHolds[wal] = true;
       wal.recoveredMobileBatchHold = MobileBatchUploadHold.indexedLabel(wal) != 'none';
       if (_walAdmittedAtLoad(wal)) {
@@ -3318,6 +3340,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           sealedAtMs: pairedSeal ? oldest.sealedAtMs : null,
           recovered: oldest.recoveredMobileBatchHold,
           journalRecovery: journalRecovery,
+          provenance: _uploadProvenance(batchWals),
         );
         clearEndTagForUncommittedPrefix(batchWals.first, _wals);
         final result = await _uploadGate.upload(
@@ -3677,6 +3700,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         sealedAtMs: mobileBatch ? walToSync.sealedAtMs : null,
         recovered: walToSync.recoveredMobileBatchHold,
         journalRecovery: mobileBatch ? _journalRecoveryForUpload([walToSync]) : null,
+        provenance: _uploadProvenance([walToSync]),
       );
       clearEndTagForUncommittedPrefix(walToSync, _wals);
       final result = await _uploadGate.upload(

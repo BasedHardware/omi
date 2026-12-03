@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:clock/clock.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart' show walAttentionLabel;
@@ -40,11 +42,11 @@ Widget _buildFaIcon(FaIconData icon, {double size = 18, Color color = const Colo
 }
 
 class WalListItem extends StatelessWidget {
-  final DateTime date;
-  final int walIdx;
   final Wal wal;
+  final DateTime? recordingStart;
+  final bool showNoDate;
 
-  const WalListItem({super.key, required this.wal, required this.date, required this.walIdx});
+  const WalListItem({super.key, required this.wal, required this.recordingStart, this.showNoDate = true});
 
   Future<void> _deleteWithNotice(BuildContext context, SyncProvider syncProvider) async {
     final feedbackContext = Scaffold.maybeOf(context)?.context ?? context;
@@ -151,9 +153,15 @@ class WalListItem extends StatelessWidget {
         final hasError = syncProvider.failedWal?.id == wal.id;
         final displayState = wal.syncDisplayState;
         final (statusColor, statusLabel) = _rowStatus(context, hasError);
-        final timeStr = OmiDateFormat.of(context).time(DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000));
+        final start = recordingStart;
+        final time = start == null ? null : OmiDateFormat.of(context).time(start);
         final duration = OmiDuration.compact(wal.seconds, context.l10n);
         final source = _sourceLabel(context);
+        final title = [
+          if (time != null) time else if (showNoDate) context.l10n.onTheWayNoDate,
+          duration,
+          if (source != null) source,
+        ].join(' · ');
         final showBar = displayState == WalSyncDisplayState.syncing &&
             wal.status != WalStatus.synced &&
             wal.syncStartedAt != null &&
@@ -203,7 +211,7 @@ class WalListItem extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                source != null ? '$timeStr · $duration · $source' : '$timeStr · $duration',
+                                title,
                                 style:
                                     TextStyle(color: OmiColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w500),
                                 maxLines: 1,
@@ -731,6 +739,7 @@ class _SyncPageState extends State<SyncPage> {
       addSection(context.l10n.limitless, FontAwesomeIcons.bolt, Colors.teal, limitlessWals);
     }
 
+    final nowSeconds = clock.now().millisecondsSinceEpoch ~/ 1000;
     return SliverList.builder(
       itemCount: items.length,
       itemBuilder: (context, index) {
@@ -756,8 +765,7 @@ class _SyncPageState extends State<SyncPage> {
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
           child: WalListItem(
             wal: item.wal!,
-            walIdx: index,
-            date: DateTime.fromMillisecondsSinceEpoch(item.wal!.timerStart * 1000),
+            recordingStart: recordingDisplayDate(item.wal!.timerStart, nowSeconds: nowSeconds),
           ),
         );
       },
@@ -854,12 +862,12 @@ class _SyncPageState extends State<SyncPage> {
 /// per data change instead of on every Consumer rebuild. Previously this
 /// also mutated the input via `.sort()`; that was a hidden side-effect on
 /// the provider's filtered list and is now removed.
-Map<DateTime, List<Wal>> _groupWalsByDate(List<Wal> sortedWals) {
-  final groupedWals = <DateTime, List<Wal>>{};
+Map<DateTime?, List<WalItem>> _groupWalsByDate(List<Wal> sortedWals, int nowSeconds) {
+  final groupedWals = <DateTime?, List<WalItem>>{};
   for (final wal in sortedWals) {
-    final createdAt = DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toLocal();
-    final date = DateTime(createdAt.year, createdAt.month, createdAt.day, createdAt.hour);
-    groupedWals.putIfAbsent(date, () => <Wal>[]).add(wal);
+    final start = recordingDisplayDate(wal.timerStart, nowSeconds: nowSeconds);
+    final hour = start == null ? null : DateTime(start.year, start.month, start.day, start.hour);
+    groupedWals.putIfAbsent(hour, () => <WalItem>[]).add(WalItem(wal, start));
   }
   return groupedWals;
 }
@@ -896,14 +904,13 @@ class _OptimizedWalsListWidgetState extends State<OptimizedWalsListWidget> {
     // Defensive copy before sorting so we never mutate the provider's
     // filtered list — sort is descending by timerStart (newest first).
     final sorted = List<Wal>.from(widget.wals)..sort((a, b) => b.timerStart.compareTo(a.timerStart));
-    final groupedWals = _groupWalsByDate(sorted);
+    final groupedWals = _groupWalsByDate(sorted, clock.now().millisecondsSinceEpoch ~/ 1000);
+    final undated = groupedWals.remove(null);
     final items = <ListItem>[];
     for (final entry in groupedWals.entries) {
-      items.add(DateHeaderItem(entry.key));
-      for (int i = 0; i < entry.value.length; i++) {
-        items.add(WalItem(entry.value[i], i, entry.key));
-      }
+      items.addAll([DateHeaderItem(entry.key), ...entry.value]);
     }
+    if (undated != null) items.addAll([DateHeaderItem(null), ...undated]);
     _cache = items;
     _cacheStamp = stamp;
     return items;
@@ -919,17 +926,19 @@ class _OptimizedWalsListWidgetState extends State<OptimizedWalsListWidget> {
         final item = flattenedItems[index];
 
         if (item is DateHeaderItem) {
+          final date = item.date;
+          final dates = OmiDateFormat.of(context);
           return Padding(
             padding: EdgeInsets.fromLTRB(20, index == 0 ? 0 : 24, 20, 8),
             child: Text(
-              '${OmiDateFormat.of(context).dayHeader(item.date)} · ${OmiDateFormat.of(context).time(item.date)}',
+              date == null ? context.l10n.onTheWayNoDate : '${dates.dayHeader(date)} · ${dates.time(date)}',
               style: TextStyle(color: Colors.grey.shade500, fontSize: 13, fontWeight: FontWeight.w500),
             ),
           );
         } else if (item is WalItem) {
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-            child: WalListItem(wal: item.wal, walIdx: item.index, date: item.date),
+            child: WalListItem(wal: item.wal, recordingStart: item.start, showNoDate: false),
           );
         }
         return const SizedBox.shrink();
@@ -941,15 +950,14 @@ class _OptimizedWalsListWidgetState extends State<OptimizedWalsListWidget> {
 abstract class ListItem {}
 
 class DateHeaderItem extends ListItem {
-  final DateTime date;
+  final DateTime? date;
   DateHeaderItem(this.date);
 }
 
 class WalItem extends ListItem {
   final Wal wal;
-  final int index;
-  final DateTime date;
-  WalItem(this.wal, this.index, this.date);
+  final DateTime? start;
+  WalItem(this.wal, this.start);
 }
 
 class _PendingListItem {
