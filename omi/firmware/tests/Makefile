@@ -9,6 +9,11 @@ test:
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) test_end_checkpoint.c -o $(BUILD_DIR)/test_end_checkpoint
 	$(BUILD_DIR)/test_end_checkpoint
+	$(CC) $(CFLAGS) -fsanitize=undefined -fno-sanitize-recover=all test_state_machines.c \
+		../omi/src/lib/core/link_tx_fsm.c ../omi/src/lib/core/sd_power_fsm.c \
+		../omi/src/lib/core/mic_aad_fsm.c ../omi/src/lib/core/button_fsm.c \
+		../omi/src/lib/core/watchdog_supervisor.c -o $(BUILD_DIR)/test_state_machines
+	$(BUILD_DIR)/test_state_machines
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_safe_mode.c -o $(BUILD_DIR)/test_safe_mode
 	$(BUILD_DIR)/test_safe_mode
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_watchdog.c -o $(BUILD_DIR)/test_watchdog

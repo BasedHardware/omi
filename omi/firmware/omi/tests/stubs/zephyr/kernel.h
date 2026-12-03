@@ -175,6 +175,10 @@ static inline int k_thread_name_set(struct k_thread *thread, const char *name)
     ARG_UNUSED(name);
     return 0;
 }
+static inline void k_thread_abort(k_tid_t thread)
+{
+    ARG_UNUSED(thread);
+}
 
 struct k_spinlock {
     int dummy;

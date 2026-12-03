@@ -27,6 +27,10 @@ static inline atomic_val_t atomic_inc(atomic_t *target)
 {
     return (*target)++;
 }
+static inline atomic_val_t atomic_dec(atomic_t *target)
+{
+    return (*target)--;
+}
 static inline atomic_val_t atomic_add(atomic_t *target, atomic_val_t value)
 {
     atomic_val_t prev = *target;

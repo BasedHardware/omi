@@ -134,6 +134,18 @@ int transport_bulk_tx_acquire(k_timeout_t timeout)
     return 0;
 }
 void transport_bulk_tx_release(void) {}
+int transport_bulk_tx_acquire_gen(k_timeout_t timeout, uint32_t *out_gen)
+{
+    (void) timeout;
+    if (out_gen) {
+        *out_gen = 1U;
+    }
+    return 0;
+}
+void transport_bulk_tx_release_gen(uint32_t token_gen)
+{
+    (void) token_gen;
+}
 
 static sd_ring_info_t z_sd;
 static bool z_sd_ready;

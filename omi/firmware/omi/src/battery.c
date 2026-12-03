@@ -270,7 +270,11 @@ int battery_get_millivolt(uint16_t *battery_millivolt)
         k_mutex_unlock(&battery_mut);
         return err;
     }
-    LOG_INF("ADC mV at pin (after conversion): %d, charging: %s", adc_raw_val, is_charging ? "true" : "false");
+    LOG_INF("ADC mV at pin (after conversion): %d, charging: %s", adc_raw_val, charging ? "true" : "false");
+
+    if (adc_raw_val < 0) {
+        adc_raw_val = 0;
+    }
 
     // Diagnostics retain honest battery ADC millivolts before charging correction.
     const uint16_t adc_battery_millivolts = (uint16_t) (adc_raw_val * ((float) (R1 + R2) / R2));
@@ -278,7 +282,7 @@ int battery_get_millivolt(uint16_t *battery_millivolt)
     // Sub 16mV when charging to correct voltage skew
     // based on practical measurements adjusted on the omi device
     if (charging) {
-        adc_raw_val -= 16;
+        adc_raw_val = (adc_raw_val > 16) ? (adc_raw_val - 16) : 0;
     }
 
     // Calculate battery voltage using the voltage divider formula

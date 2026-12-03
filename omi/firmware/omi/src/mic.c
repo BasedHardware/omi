@@ -15,6 +15,7 @@
 #include "diagnostics.h"
 #include "lib/core/config.h"
 #include "lib/core/end_checkpoint.h"
+#include "lib/core/mic_aad_fsm.h"
 #include "lib/core/settings.h"
 
 #ifdef CONFIG_OMI_ENABLE_T5838_AAD
@@ -91,11 +92,12 @@ uint32_t mic_capture_frame(void)
 static const struct device *dmic_dev;
 static volatile mix_handler callback_func = NULL;
 static volatile bool mic_running = false;
+static struct omi_mic_aad_fsm mic_aad_fsm;
+static struct k_spinlock mic_aad_lock;
 
-/* Cooperative pause: mic_pause() asks the mic thread to stop cleanly between
- * reads and waits for it, so a dmic_read is never cut short (which would make
- * both this module and the nrfx PDM driver log a spurious error). */
+/* Cooperative pause and event-driven resume (eliminates 10 Hz AAD-sleep poll). */
 static K_SEM_DEFINE(mic_stopped_sem, 0, 1);
+static K_SEM_DEFINE(mic_resume_sem, 0, 1);
 static atomic_t mic_stop_req = ATOMIC_INIT(0);
 
 #define MAX_FRAMES CODEC_PACKAGE_SAMPLES
@@ -121,7 +123,6 @@ static K_SEM_DEFINE(aad_sem, 0, 1);
 #define AAD_PDM_SETTLE_MS 20
 
 static atomic_t aad_wake_pending = ATOMIC_INIT(0); /* WAKE edge seen by ISR */
-static atomic_t aad_woke = ATOMIC_INIT(0);         /* tell mic ctx it just woke */
 static atomic_t aad_in_sleep = ATOMIC_INIT(0);     /* mic is in hardware AAD sleep */
 static atomic_t aad_req_sleep = ATOMIC_INIT(0);    /* silence timer asked to sleep */
 static int64_t aad_last_voice_ms;
@@ -183,7 +184,7 @@ static void mic_thread_function(void *p1, void *p2, void *p3)
 
     while (true) {
         if (!mic_running) {
-            k_sleep(K_MSEC(100));
+            (void) k_sem_take(&mic_resume_sem, K_FOREVER);
             continue;
         }
 
@@ -294,7 +295,19 @@ int mic_start()
         return ret;
     }
 
+    {
+        k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
+#ifdef CONFIG_OMI_ENABLE_T5838_AAD
+        omi_mic_aad_fsm_init(&mic_aad_fsm, CONFIG_OMI_VAD_HOLD_MS, 60000U, k_uptime_get());
+#else
+        omi_mic_aad_fsm_init(&mic_aad_fsm, 10000U, 60000U, k_uptime_get());
+#endif
+        (void) omi_mic_aad_on_started(&mic_aad_fsm, k_uptime_get());
+        k_spin_unlock(&mic_aad_lock, key);
+    }
+
     mic_running = true;
+    k_sem_give(&mic_resume_sem);
     k_thread_start(mic_thread_id);
 
 #ifdef CONFIG_OMI_ENABLE_T5838_AAD
@@ -334,17 +347,28 @@ void mic_pause()
     }
 }
 
+static bool mic_resume_with_retry(void)
+{
+    if (mic_running) {
+        return true;
+    }
+    for (int attempt = 0; attempt < 3; attempt++) {
+        int ret = dmic_trigger(dmic_dev, DMIC_TRIGGER_START);
+        if (ret == 0) {
+            mic_running = true;
+            k_sem_give(&mic_resume_sem);
+            return true;
+        }
+        LOG_ERR("START trigger failed (attempt %d/3): %d", attempt + 1, ret);
+        k_msleep(20);
+    }
+    return false;
+}
+
 void mic_resume()
 {
     LOG_INF("Resuming microphone");
-    if (!mic_running) {
-        int ret = dmic_trigger(dmic_dev, DMIC_TRIGGER_START);
-        if (ret < 0) {
-            LOG_ERR("START trigger failed: %d", ret);
-            return;
-        }
-        mic_running = true;
-    }
+    (void) mic_resume_with_retry();
 }
 
 bool mic_is_running()
@@ -355,7 +379,10 @@ bool mic_is_running()
 bool mic_in_aad_sleep(void)
 {
 #ifdef CONFIG_OMI_ENABLE_T5838_AAD
-    return atomic_get(&aad_in_sleep) != 0;
+    k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
+    bool sleeping = omi_mic_aad_is_sleeping(&mic_aad_fsm);
+    k_spin_unlock(&mic_aad_lock, key);
+    return sleeping;
 #else
     return false;
 #endif
@@ -391,6 +418,15 @@ static void aad_wake_isr(const struct device *dev, struct gpio_callback *cb, uin
 /* Drop the mic into T5838 hardware AAD sleep (aad thread context). */
 static void enter_hw_aad(void)
 {
+    {
+        k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
+        bool ok = omi_mic_aad_begin_sleep(&mic_aad_fsm, storage_transfer_active(), k_uptime_get());
+        k_spin_unlock(&mic_aad_lock, key);
+        if (!ok) {
+            return;
+        }
+    }
+
     aad_wake_irq(false); /* mask WAKE during config bit-bang */
     mic_pause();         /* stop PDM peripheral */
     k_msleep(AAD_PDM_SETTLE_MS);
@@ -398,23 +434,33 @@ static void enter_hw_aad(void)
     t5838_aad_enter();                  /* program AAD mode-A + clock into sleep */
     k_msleep(CONFIG_OMI_AAD_SETTLE_MS); /* settle noise floor; swallow entry transient */
 
-    /* BLE keeps advertising during sleep so a phone can connect at any time.
-     * Connection parameters are left as negotiated -- forcing slow interval +
-     * slave latency here was causing dropped BLE connections. */
-    /* Keep the SD powered while a phone is connected so it can sync recordings at
-     * any time; only cut SD power when offline + idle. */
-    if (!is_connected) {
-        sd_request_power(false);
-    }
+    /* Flush any partial packed offline record in pusher BEFORE asking SD to
+     * power off, otherwise pusher's 1 s idle flush wakes ~150 ms later and
+     * immediately powers SD right back on for the entire AAD sleep. */
+    transport_flush_storage_pack();
 
+    bool wake_high = (gpio_pin_get_dt(&aad_wake) != 0);
+    {
+        k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
+        bool ok = omi_mic_aad_finish_sleep(&mic_aad_fsm, wake_high);
+        k_spin_unlock(&mic_aad_lock, key);
+        if (!ok) {
+            /* Shutdown began during AAD entry: do not arm WAKE or touch SD. */
+            return;
+        }
+    }
     atomic_set(&aad_in_sleep, 1);
+
+    /* Coordinate SD idle power-off through sd_power_fsm (eliminates TOCTOU
+     * against BLE connect/disconnect). */
+    sd_notify_mic_sleep(true);
 
     atomic_clear(&aad_wake_pending);
     aad_wake_irq(true); /* arm: only real acoustic activity wakes now */
 
     /* If WAKE is already HIGH at arm time (sound during entry) the edge would be
-     * missed -> wake immediately instead of freezing. */
-    if (gpio_pin_get_dt(&aad_wake)) {
+     * missed -> wake immediately (with exponential hold backoff in mic_aad_fsm). */
+    if (wake_high || gpio_pin_get_dt(&aad_wake)) {
         atomic_set(&aad_wake_pending, 1);
         k_sem_give(&aad_sem);
     }
@@ -424,13 +470,42 @@ static void enter_hw_aad(void)
 /* Bring the mic back online (aad thread context). */
 static void exit_hw_aad(void)
 {
+    {
+        k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
+        bool ok = omi_mic_aad_begin_wake(&mic_aad_fsm);
+        k_spin_unlock(&mic_aad_lock, key);
+        if (!ok) {
+            return;
+        }
+    }
+
     aad_wake_irq(false);
     t5838_aad_release_clk(); /* hand CLK back to the PDM peripheral */
     atomic_set(&aad_in_sleep, 0);
-    atomic_set(&aad_woke, 1); /* reset silence timer in mic ctx */
-    sd_request_power(true);   /* power on + remount SD before audio starts flowing */
-    mic_resume();             /* dmic START reclaims CLK via pinctrl */
-    LOG_INF("AAD: WAKE -> mic resumed");
+    sd_notify_mic_sleep(false);
+
+    /* Keep retrying PDM restart with bounded sleeps until it succeeds or
+     * shutdown transitions mic_aad_fsm out of WAKING, so a transient DMIC
+     * start failure can never permanently kill capture. */
+    for (;;) {
+        bool started = mic_resume_with_retry();
+        bool still_waking;
+        {
+            k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
+            (void) omi_mic_aad_finish_wake(&mic_aad_fsm, started, k_uptime_get());
+            still_waking = (mic_aad_fsm.state == OMI_MIC_WAKING);
+            k_spin_unlock(&mic_aad_lock, key);
+        }
+        if (started) {
+            LOG_INF("AAD: WAKE -> mic resumed");
+            return;
+        }
+        if (!still_waking) {
+            return;
+        }
+        LOG_ERR("AAD: WAKE failed to restart PDM; retrying in 500 ms");
+        k_msleep(500);
+    }
 }
 
 static void aad_thread_fn(void *p1, void *p2, void *p3)
@@ -445,12 +520,12 @@ static void aad_thread_fn(void *p1, void *p2, void *p3)
          * stays asleep and adds no idle CPU wakeups. */
         k_sem_take(&aad_sem, K_FOREVER);
 
-        if (atomic_cas(&aad_req_sleep, 1, 0) && !atomic_get(&aad_in_sleep)) {
+        if (atomic_cas(&aad_req_sleep, 1, 0) && !mic_in_aad_sleep()) {
             enter_hw_aad();
         }
 
         if (atomic_cas(&aad_wake_pending, 1, 0)) {
-            if (atomic_get(&aad_in_sleep)) {
+            if (mic_in_aad_sleep()) {
                 exit_hw_aad();
             }
         }
@@ -476,18 +551,19 @@ static void aad_track_silence(const int16_t *buf, size_t n)
     samples = 0;
     int64_t now = k_uptime_get();
 
-    if (atomic_cas(&aad_woke, 1, 0)) {
-        aad_last_voice_ms = now;
+    /* omi_mic_aad_finish_wake() already re-bases last_voice_ms on wake; do NOT
+     * treat a wake itself as detected voice, or exponential storm backoff is
+     * erased on the very first quiet audio window after wake. */
+    bool voice = (average >= CONFIG_OMI_VAD_ABS_THRESHOLD);
+    bool should_sleep;
+    {
+        k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
+        should_sleep = omi_mic_aad_on_audio_window(&mic_aad_fsm, voice, storage_transfer_active(), now);
+        aad_last_voice_ms = mic_aad_fsm.last_voice_ms;
+        k_spin_unlock(&mic_aad_lock, key);
     }
-    if (average >= CONFIG_OMI_VAD_ABS_THRESHOLD) {
-        aad_last_voice_ms = now;
-    }
-    /* Sleep after a long silence whether online or offline. When connected, the
-     * BLE link stays up (only the mic + PDM sleep); sound resumes streaming.
-     * BUT never sleep while a BLE sync transfer is running: the AAD entry +
-     * conn-param low-power would stall the sync. Defer sleep until it finishes. */
-    if (!atomic_get(&aad_in_sleep) && !storage_transfer_active() &&
-        (now - aad_last_voice_ms) >= CONFIG_OMI_VAD_HOLD_MS) {
+
+    if (should_sleep) {
         atomic_set(&aad_req_sleep, 1);
         k_sem_give(&aad_sem);
     }
@@ -540,30 +616,42 @@ static int aad_hw_start(void)
 
 void mic_off()
 {
-    if (mic_running) {
-        mic_running = false;
-        k_thread_abort(mic_thread_id);
-
-        int ret = dmic_trigger(dmic_dev, DMIC_TRIGGER_STOP);
-        if (ret < 0) {
-            LOG_ERR("STOP trigger failed: %d", ret);
-        }
-
-        LOG_INF("Microphone stopped");
+    {
+        k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
+        (void) omi_mic_aad_begin_stop(&mic_aad_fsm);
+        k_spin_unlock(&mic_aad_lock, key);
     }
 
 #ifdef CONFIG_OMI_ENABLE_T5838_AAD
-    /* Stop the AAD worker first so it can't run a sleep/wake transition (re-driving
-     * pins or the rail) after we cut power. Mask WAKE, then drop PDM_EN so the
-     * T5838 + TXS0104 level-shifter lose power (otherwise the shifter's pull-ups
-     * keep leaking ~1 mA through system-off). mic_off is the power-down path. */
+    /* Stop the AAD worker FIRST so it cannot race into exit_hw_aad()/mic_resume()
+     * while we are shutting down the mic thread and power rail. */
     aad_wake_irq(false);
     if (aad_thread_started) {
         k_thread_abort(&aad_thread_data);
         aad_thread_started = false;
     }
+    atomic_set(&aad_in_sleep, 0);
+#endif
+
+    if (mic_running) {
+        mic_pause();
+    }
+    k_thread_abort(mic_thread_id);
+    if (dmic_dev) {
+        (void) dmic_trigger(dmic_dev, DMIC_TRIGGER_STOP);
+    }
+
+#ifdef CONFIG_OMI_ENABLE_T5838_AAD
+    /* t5838_aad_power(false) disconnects THSEL/PDMCLK before cutting 1.8 V rail. */
     t5838_aad_power(false);
 #endif
+
+    {
+        k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
+        omi_mic_aad_finish_stop(&mic_aad_fsm);
+        k_spin_unlock(&mic_aad_lock, key);
+    }
+    LOG_INF("Microphone stopped");
 }
 
 void mic_on()

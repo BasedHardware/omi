@@ -56,46 +56,55 @@ static inline void clk_set(int val)
     gpio_pin_set(clk_port, PDMCLK_PIN, val);
 }
 
-static void clock_bitbang(uint16_t cycles, uint16_t period_us)
+static void clock_bitbang_locked(uint16_t cycles, uint16_t period_us)
 {
+    /* Protect individual FAKE2C pulses from ISR preemption stretches without
+     * holding interrupts off for the whole ~10 ms register transaction. */
+    unsigned int key = irq_lock();
     for (uint16_t i = 0; i < cycles; i++) {
         clk_set(1);
         k_busy_wait(period_us / 2);
         clk_set(0);
         k_busy_wait(period_us / 2);
     }
+    irq_unlock(key);
 }
 
 static void reg_write(uint8_t reg, uint8_t data)
 {
     uint8_t wr_buf[] = {FAKE2C_DEVICE_ADDRESS << 1, reg, data};
 
+    k_sched_lock();
+
     /* Start with THSEL low, pre-clock the device. */
     gpio_pin_set_dt(&thsel, 0);
-    clock_bitbang(FAKE2C_PRE_WRITE_CYCLES, FAKE2C_CLK_PERIOD_US);
+    clock_bitbang_locked(FAKE2C_PRE_WRITE_CYCLES, FAKE2C_CLK_PERIOD_US);
 
     /* Start condition. */
     gpio_pin_set_dt(&thsel, 1);
-    clock_bitbang(FAKE2C_START_PILOT_CLKS, FAKE2C_CLK_PERIOD_US);
+    clock_bitbang_locked(FAKE2C_START_PILOT_CLKS, FAKE2C_CLK_PERIOD_US);
     gpio_pin_set_dt(&thsel, 0);
-    clock_bitbang(FAKE2C_SPACE, FAKE2C_CLK_PERIOD_US);
+    clock_bitbang_locked(FAKE2C_SPACE, FAKE2C_CLK_PERIOD_US);
 
     /* Data bits, MSB first. THSEL high for the bit, then a low space. */
     for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 8; j++) {
             uint8_t cyc = (wr_buf[i] & BIT(7 - j)) ? FAKE2C_ONE : FAKE2C_ZERO;
             gpio_pin_set_dt(&thsel, 1);
-            clock_bitbang(cyc, FAKE2C_CLK_PERIOD_US);
+            clock_bitbang_locked(cyc, FAKE2C_CLK_PERIOD_US);
             gpio_pin_set_dt(&thsel, 0);
-            clock_bitbang(FAKE2C_SPACE, FAKE2C_CLK_PERIOD_US);
+            clock_bitbang_locked(FAKE2C_SPACE, FAKE2C_CLK_PERIOD_US);
         }
     }
 
     /* Stop condition + apply clocks. */
     gpio_pin_set_dt(&thsel, 1);
-    clock_bitbang(FAKE2C_STOP, FAKE2C_CLK_PERIOD_US);
+    clock_bitbang_locked(FAKE2C_STOP, FAKE2C_CLK_PERIOD_US);
     gpio_pin_set_dt(&thsel, 0);
-    clock_bitbang(FAKE2C_POST_WRITE_CYCLES, FAKE2C_CLK_PERIOD_US);
+    clock_bitbang_locked(FAKE2C_POST_WRITE_CYCLES, FAKE2C_CLK_PERIOD_US);
+
+    k_sched_unlock();
+    k_yield();
 }
 
 static void aad_unlock_sequence(void)
@@ -146,6 +155,12 @@ int t5838_aad_init(void)
 
 void t5838_aad_power(bool on)
 {
+    if (!on) {
+        /* Release parked-high lines before cutting 1.8 V VCCA so 3 V GPIOs do
+         * not back-power the unpowered TXS0104 shifter during System OFF. */
+        gpio_pin_configure_dt(&thsel, GPIO_DISCONNECTED);
+        gpio_pin_configure(clk_port, PDMCLK_PIN, GPIO_DISCONNECTED);
+    }
     gpio_pin_set_dt(&pdm_en, on ? 1 : 0);
 }
 
@@ -173,7 +188,9 @@ int t5838_aad_enter(void)
     reg_write(T5838_REG_AAD_MODE, T5838_AAD_SELECT_A);
 
     /* Clock >2 ms so the mic latches config and enters AAD sleep. */
-    clock_bitbang(ENTER_SLEEP_CLOCKING_US / ENTER_SLEEP_CLK_PERIOD_US, ENTER_SLEEP_CLK_PERIOD_US);
+    k_sched_lock();
+    clock_bitbang_locked(ENTER_SLEEP_CLOCKING_US / ENTER_SLEEP_CLK_PERIOD_US, ENTER_SLEEP_CLK_PERIOD_US);
+    k_sched_unlock();
 
     /* Park lines HIGH (not low) during AAD sleep. Held low, CLK+THSEL fight the
      * TXS0104's internal 10k pull-ups on both rails (~0.5 mA each). High matches
