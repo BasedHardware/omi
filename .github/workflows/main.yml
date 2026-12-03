@@ -22,7 +22,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       issues: read
-    timeout-minutes: 10
     steps:
       - name: Sync issues
         uses: paritytech/github-issue-sync@34a24348bf2f2a73924e322f43d6132e0c276b5f
