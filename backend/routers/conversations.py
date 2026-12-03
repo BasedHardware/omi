@@ -216,6 +216,7 @@ from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_sum
 from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
+from utils.conversations.v3 import pending_audio as v3_pending_audio
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
 from utils.conversations import list_page_headers
@@ -1648,6 +1649,20 @@ def get_conversations(
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
 
+    if (
+        default_home
+        and not offset
+        and cursor is None
+        and request is not None
+        and v3_pending_audio.serves(uid, request.headers.get('X-App-Platform'))
+        and conversations_v3_enabled(uid)
+        and not v3_intake_held_out(uid)
+    ):
+        # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
+        # not a storage row, so the page headers (offset advance, cursor, has-more) are computed without it.
+        pending_card = v3_pending_audio.card(uid, conversations)
+        if pending_card is not None:
+            conversations = [pending_card, *conversations]
     if response is not None:
         if requested_mode in {'auto', 'legacy', 'indexed'}:
             response.headers[list_page_headers.HOME_MODE_HEADER] = read_mode
@@ -1772,6 +1787,17 @@ def get_conversation_by_id(
     request: Request = None,
 ):
     logger.info(f'get_conversation_by_id {uid} {conversation_id}')
+    if (
+        source is None
+        and conversation_id == v3_pending_audio.card_id(uid)
+        and request is not None
+        and v3_pending_audio.serves(uid, request.headers.get('X-App-Platform'))
+    ):
+        # Experiment pending_audio_card: the unstored Home row, read back by the app that listed it.
+        pending_card = v3_pending_audio.card(uid)
+        if pending_card is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        return pending_card
     conversation = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
     if source is not None:
         if source != 'omi':

@@ -51,6 +51,7 @@ OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
+PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -319,6 +320,17 @@ EXPERIMENTS = {
         'One difference in outcome: a pass that planned an unchanged conversation whose tombstone already '
         'exists commits its other rows instead of parking the owner on target_deleted. Off, every planned '
         'conversation is looked up.'
+    ),
+    PENDING_AUDIO_CARD_FLAG_KEY: (
+        'The first default Home page of the phone app (GET /v1/conversations, X-App-Platform ios or android) '
+        'carries one unstored row, status processing and tile_state transcribing, while the owner has audio '
+        'on the server that is not a conversation yet: batch units not merged, captured in the last 2 hours, '
+        'at least 60 s of audio in one stretch and waiting at least 60 s, not held by the allowance. The row '
+        'is left out when a listed conversation covers that time or the open conversation ended less than '
+        '5 minutes before it. GET /v1/conversations/{id} answers the same row for its id (one id per owner) '
+        'instead of 404, so the app keeps it until the audio is merged. One indexed read of the owner\'s '
+        'pending units per such page, and the live-window read only when a stretch qualifies. Nothing is '
+        'stored. Off, nothing is read and Home shows nothing for that audio until its transcript lands.'
     ),
 }
 
