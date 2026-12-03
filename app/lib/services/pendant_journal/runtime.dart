@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -36,6 +35,7 @@ class PendantJournal {
   bool Function()? _stream;
   int _httpUntil = 0;
   int _expires = 0;
+  int _retryAfter = 0;
   final _clock = Stopwatch()..start();
 
   static const enabled = bool.fromEnvironment('OMI_PENDANT_JOURNAL', defaultValue: true);
@@ -140,6 +140,7 @@ class PendantJournal {
     final base = Env.apiBaseUrl;
     if (session == null || base != Env.profile.defaultApiBaseUrl || Uri.parse(base!).scheme != 'https') return;
     final key = (owner: owner, device: device, epoch: capability['epoch'] as String, generation: gen);
+    _retryAfter = 0;
     _controller = controller;
     final revision = ++_revision;
     _expires = _clock.elapsedMilliseconds + 600000;
@@ -237,7 +238,8 @@ class PendantJournal {
     final key = _key;
     final store = _store;
     final current = _allowed;
-    if (store == null || key == null || current == null || !current()) return;
+    if (store == null || key == null || current == null || !current() || _clock.elapsedMilliseconds < _retryAfter)
+      return;
     final endpoint = Uri.parse(Env.apiBaseUrl!).resolve('v1/pendant-journal');
     final adapter = JournalTransport(endpoint, AuthService.instance.getIdToken, current);
     final preferSocket = _stream?.call() == true && _clock.elapsedMilliseconds >= _httpUntil;
@@ -259,6 +261,7 @@ class PendantJournal {
         _httpUntil = _clock.elapsedMilliseconds + 60000;
         await _pump();
       } else {
+        _retryAfter = _clock.elapsedMilliseconds + 60000;
         _sealWriter();
       }
       Logger.debug('Pendant journal transfer pending');
@@ -281,11 +284,16 @@ class PendantJournal {
     return (await _open()).pendingFrames(owner);
   }
 
+  Future<bool> hasReplayWork(String owner) async {
+    if (!enabled || owner.isEmpty || (_store == null && !await File(await _path()).exists())) return false;
+    return (await _open()).hasReplayWork(owner);
+  }
+
   /// A returning account can flush its closed sources without a paired device.
   /// Discovery carries no manifest or audio. Old servers answer 404.
   Future<void> recover(String owner, bool Function() cloudAllowed) async {
     try {
-      if (!enabled || owner.isEmpty || !cloudAllowed() || await pendingFrames(owner) == 0) return;
+      if (!enabled || owner.isEmpty || !cloudAllowed() || !await hasReplayWork(owner)) return;
       if (_key?.owner == owner && _allowed?.call() == true) {
         await drain();
         return;
@@ -319,6 +327,13 @@ class PendantJournal {
       final store = await _open();
       final adapter = JournalTransport(endpoint, auth.getIdToken, current);
       while (current()) {
+        final end = store.nextEnd(owner, cap['generation']);
+        if (end != null) {
+          final response = await adapter.call(end, false);
+          if (!current()) return;
+          store.endStored(owner, end, response);
+          continue;
+        }
         final leaves = store.nextPage(owner, cap['generation'], live: false);
         if (leaves.isEmpty ||
             !await sendJournalPage(store, leaves, send: adapter.call, authorized: current, socket: false)) break;

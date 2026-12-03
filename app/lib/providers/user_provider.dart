@@ -98,6 +98,15 @@ class UserProvider with ChangeNotifier {
   bool _isUpdatingSingleLanguageMode = false;
   bool _isUpdatingVocabulary = false;
   int _sessionGeneration = 0;
+  Timer? _journalRetry;
+  int _journalDelayMinutes = 1;
+
+  @override
+  void dispose() {
+    _sessionGeneration++;
+    _journalRetry?.cancel();
+    super.dispose();
+  }
 
   // Transcription preferences getters
   bool get singleLanguageMode => _singleLanguageMode;
@@ -120,6 +129,8 @@ class UserProvider with ChangeNotifier {
   String get targetLevel => _targetLevel;
 
   void clearUserData() {
+    _journalRetry?.cancel();
+    _journalDelayMinutes = 1;
     _sessionGeneration++;
     _dataProtectionLevel = 'standard';
     _isLoading = false;
@@ -255,16 +266,39 @@ class UserProvider with ChangeNotifier {
       // (and lose recordings the user meant to keep) on a transient error.
       if (enabled != null) {
         _privateCloudSyncEnabled = enabled;
-        if (enabled) {
-          unawaited(PendantJournal.instance.recover(
-              SharedPreferencesUtil().uid, () => generation == _sessionGeneration && _privateCloudSyncEnabled));
-        }
         _privateCloudSyncKnown = true;
       }
     } catch (e) {
       if (generation != _sessionGeneration) return;
       Logger.error('Failed to load private cloud sync status: $e');
       // Keep the cached value on error, don't reset.
+    }
+    if (generation == _sessionGeneration) unawaited(_resumePendantJournal(generation));
+  }
+
+  Future<void> _resumePendantJournal(int generation) async {
+    _journalRetry?.cancel();
+    if (_privateCloudSyncKnown && !_privateCloudSyncEnabled) return;
+    try {
+      final owner = SharedPreferencesUtil().uid;
+      bool current() => generation == _sessionGeneration && SharedPreferencesUtil().uid == owner;
+      bool allowed() => current() && _privateCloudSyncKnown && _privateCloudSyncEnabled;
+      final journal = PendantJournal.instance;
+      if (!await journal.hasReplayWork(owner) || !current()) return;
+      if (allowed()) await journal.recover(owner, allowed);
+      if (!current() || !await journal.hasReplayWork(owner) || !current()) return;
+      _journalRetry?.cancel();
+      _journalRetry = Timer(Duration(minutes: _journalDelayMinutes), () {
+        if (!current()) return;
+        if (_privateCloudSyncKnown) {
+          unawaited(_resumePendantJournal(generation));
+        } else {
+          unawaited(_loadPrivateCloudSyncStatus(generation));
+        }
+      });
+      _journalDelayMinutes = (_journalDelayMinutes * 2).clamp(1, 15);
+    } catch (_) {
+      Logger.debug('Pendant journal unavailable for account recovery');
     }
   }
 
