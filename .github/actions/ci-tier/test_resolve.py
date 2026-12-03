@@ -80,6 +80,7 @@ class CITierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             env = dict(
                 os.environ,
+                EVENT_NAME="pull_request",
                 CHANGES_RESULT="success",
                 FULL_CI="false",
                 HAS_GENERATED="false",
@@ -138,6 +139,7 @@ class CITierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             env = dict(
                 os.environ,
+                EVENT_NAME="pull_request",
                 CHANGES_RESULT="success",
                 FULL_CI="true",
                 HAS_GENERATED="false",

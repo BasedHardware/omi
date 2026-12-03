@@ -359,7 +359,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
 
         workflow = yaml.safe_load((ROOT / ".github/workflows/mobile-app-checks.yml").read_text())
         script = workflow["jobs"]["mobile-release-eligibility"]["steps"][0]["run"]
-        environment = dict(os.environ, CHANGES_RESULT="success", FULL_CI="true", EMULATOR_EXPECTED="true")
+        environment = dict(os.environ, EVENT_NAME="pull_request", CHANGES_RESULT="success", FULL_CI="true", EMULATOR_EXPECTED="true")
         for name in (
             "GENERATED_FILES_RESULT",
             "ANALYZE_AND_TEST_RESULT",
