@@ -9,6 +9,13 @@ class AppLocalizationsBg extends AppLocalizations {
   AppLocalizationsBg([String locale = 'bg']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Споделяне на отчети за надеждността на записа';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Приблизително на всеки 12 часа изпращайте на поддръжката на Omi точните времена на запис на фрагментите, статуса на качване и потвърждение и състоянието на устройството. Отчетите са свързани с профила ви, пазят се 30 дни и не съдържат звук или текст на разговори. При отваряне на този екран също се изпраща отчет, най-много веднъж в минута.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Сесията изтече — влезте отново.';
 
   @override
@@ -9212,8 +9219,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронизирането е спряно за кратко — ще се възобнови автоматично';
 
   @override
-  String get syncCardBackendBusy =>
-      'Сървърите на Omi са натоварени — записите ви ще се синхронизират, когато се освободи капацитет';
+  String get syncCardBackendBusy => 'Качването е спряно засега';
+
+  @override
+  String get syncCardPausedOnPhone => 'Аудиото ви е запазено на този телефон.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не може да се определи текущата версия на фърмуера';
@@ -13428,7 +13437,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудиофайлове';
 
   @override
-  String get syncDetailsServerJobs => 'Задачи на сървъра (готови / общо)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Качени файлове в очакване на резултати';
 
   @override
   String get syncDetailsCopy => 'Копиране на данните за поддръжката';
@@ -16667,4 +16676,18 @@ class AppLocalizationsBg extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Поставете Omi на зарядното устройство за актуализация. Показанието на батерията може да е остаряло.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Все още се свързва · дръжте го до телефона ви';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Докоснете, за да опитате отново';
+
+  @override
+  String get pairingStopConnecting => 'Спрете свързването';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Извън обхват ($count)';
+  }
 }

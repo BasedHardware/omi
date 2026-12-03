@@ -9,6 +9,13 @@ class AppLocalizationsSl extends AppLocalizations {
   AppLocalizationsSl([String locale = 'sl']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Deli poročila o zanesljivosti snemanja';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Približno vsakih 12 ur pošljite podpori Omi natančne čase snemanja odsekov, stanje nalaganja in potrditve ter stanje naprave. Poročila so povezana z vašim računom, hranijo se 30 dni in ne vsebujejo zvoka ali besedila pogovorov. Poročilo se pošlje tudi ob odprtju tega zaslona, največ enkrat na minuto.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Seja je potekla — znova se prijavite.';
 
   @override
@@ -9201,8 +9208,10 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizacija je za kratek čas ustavljena — samodejno se bo nadaljevala';
 
   @override
-  String get syncCardBackendBusy =>
-      'Strežniki Omi so obremenjeni — vaši posnetki se bodo sinhronizirali, ko se sprosti zmogljivost';
+  String get syncCardBackendBusy => 'Nalaganje je za zdaj zaustavljeno';
+
+  @override
+  String get syncCardPausedOnPhone => 'Vaš zvok je shranjen v tem telefonu.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Trenutne različice vdelane programske opreme ni mogoče določiti';
@@ -13409,7 +13418,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Zvočne datoteke';
 
   @override
-  String get syncDetailsServerJobs => 'Opravila strežnika (končana / skupaj)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Naložene datoteke, ki čakajo na rezultate';
 
   @override
   String get syncDetailsCopy => 'Kopiraj podrobnosti za podporo';
@@ -16636,4 +16645,18 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Za posodobitev postavite Omi na polnilnik. Podatek o bateriji je morda zastarel.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Povezovanje še poteka · držite napravo poleg telefona';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tapnite za ponovni poskus';
+
+  @override
+  String get pairingStopConnecting => 'Ustavite povezovanje';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ni v bližini ($count)';
+  }
 }

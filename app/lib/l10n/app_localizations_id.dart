@@ -9,6 +9,13 @@ class AppLocalizationsId extends AppLocalizations {
   AppLocalizationsId([String locale = 'id']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Bagikan laporan keandalan perekaman';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Sekitar setiap 12 jam, bagikan waktu perekaman yang tepat untuk tiap segmen, status unggahan dan konfirmasi, serta kondisi perangkat kepada dukungan Omi. Laporan dikaitkan dengan akun Anda dan disimpan selama 30 hari, tanpa audio atau teks percakapan. Membuka layar ini juga mengirim laporan, paling sering sekali per menit.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesi berakhir — masuk lagi.';
 
   @override
@@ -9180,8 +9187,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinkronisasi dijeda sebentar — akan dilanjutkan secara otomatis';
 
   @override
-  String get syncCardBackendBusy =>
-      'Server Omi sedang sibuk — rekamanmu akan disinkronkan setelah kapasitas tersedia kembali';
+  String get syncCardBackendBusy => 'Unggahan dijeda untuk sementara';
+
+  @override
+  String get syncCardPausedOnPhone => 'Audio Anda tersimpan di ponsel ini.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Tidak dapat menentukan versi firmware saat ini';
@@ -13391,7 +13400,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncDetailsAudioFiles => 'File audio';
 
   @override
-  String get syncDetailsServerJobs => 'Tugas server (selesai / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'File yang diunggah dan menunggu hasil';
 
   @override
   String get syncDetailsCopy => 'Salin detail untuk dukungan';
@@ -16627,4 +16636,18 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Masih menghubungkan · jaga agar tetap di dekat ponsel Anda';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Ketuk untuk mencoba lagi';
+
+  @override
+  String get pairingStopConnecting => 'Hentikan penghubungan';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Tidak di dekat ($count)';
+  }
 }

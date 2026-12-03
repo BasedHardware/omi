@@ -9,6 +9,13 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => '分享录音可靠性报告';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      '约每 12 小时向 Omi 支持团队发送各片段的准确录音时间、上传和确认状态以及设备运行状况。报告与你的账号关联，保留 30 天，不含音频或对话文本。打开此页面时也会发送报告，每分钟最多一次。';
+
+  @override
   String get sessionExpiredSignInAgain => '会话已过期，请重新登录。';
 
   @override
@@ -9034,7 +9041,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncCardThrottlePaused => '同步暂时暂停 — 将自动恢复';
 
   @override
-  String get syncCardBackendBusy => 'Omi 服务器繁忙 — 容量恢复后将自动同步你的录音';
+  String get syncCardBackendBusy => '上传暂时暂停';
+
+  @override
+  String get syncCardPausedOnPhone => '你的音频已保存在此手机上。';
 
   @override
   String get unableToDetermineFirmwareVersion => '无法确定当前固件版本';
@@ -13174,7 +13184,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncDetailsAudioFiles => '音频文件';
 
   @override
-  String get syncDetailsServerJobs => '服务器任务 (已完成 / 总数)';
+  String get syncDetailsUploadedFilesAwaitingResults => '已上传且等待结果的文件';
 
   @override
   String get syncDetailsCopy => '复制详情以供支持团队使用';
@@ -16324,4 +16334,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '请将 Omi 放到充电器上进行更新。其电量读数可能不是最新。';
+
+  @override
+  String get pairingDeviceStillConnecting => '仍在连接 · 请将设备放在手机旁边';
+
+  @override
+  String get pairingDeviceTapToRetry => '点击重试';
+
+  @override
+  String get pairingStopConnecting => '停止连接';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '不在附近（$count）';
+  }
 }

@@ -9,6 +9,13 @@ class AppLocalizationsEs extends AppLocalizations {
   AppLocalizationsEs([String locale = 'es']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Compartir informes de fiabilidad de la grabación';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Cada 12 horas aproximadamente, envía al soporte de Omi las horas exactas de grabación de cada fragmento, el estado de carga y confirmación, y el estado del dispositivo. Los informes se vinculan a tu cuenta, se conservan durante 30 días y no incluyen audio ni texto de las conversaciones. También se envía un informe al abrir esta pantalla, como máximo una vez por minuto.';
+
+  @override
   String get sessionExpiredSignInAgain => 'La sesión ha caducado — vuelve a iniciar sesión.';
 
   @override
@@ -9206,8 +9213,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get syncCardThrottlePaused => 'La sincronización se ha pausado brevemente — se reanudará automáticamente';
 
   @override
-  String get syncCardBackendBusy =>
-      'Los servidores de Omi están saturados — tus grabaciones se sincronizarán cuando haya capacidad disponible';
+  String get syncCardBackendBusy => 'Subidas en pausa por ahora';
+
+  @override
+  String get syncCardPausedOnPhone => 'Tu audio está guardado en este teléfono.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'No se puede determinar la versión actual del firmware';
@@ -13422,7 +13431,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Archivos de audio';
 
   @override
-  String get syncDetailsServerJobs => 'Tareas del servidor (hechas / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Archivos subidos pendientes de resultados';
 
   @override
   String get syncDetailsCopy => 'Copiar detalles para soporte';
@@ -16659,4 +16668,18 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Coloca Omi en su cargador para actualizarlo. Es posible que la lectura de su batería esté desactualizada.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Aún conectándose · mantenlo cerca de tu teléfono';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Toca para intentarlo de nuevo';
+
+  @override
+  String get pairingStopConnecting => 'Detener conexión';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'No están cerca ($count)';
+  }
 }

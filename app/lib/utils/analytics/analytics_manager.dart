@@ -527,11 +527,12 @@ class AnalyticsManager {
     });
   }
 
-  void optOutTracking() {
+  Future<void> optOutTracking() async {
     _consentRevision++;
     _trackingEnabled = false;
+    final revokeTiming = _preferences.saveInt('chunk_diagnostics_revoked_at', DateTime.now().millisecondsSinceEpoch);
     _trackingConsent.value = false;
-    unawaited(_persistTrackingPreference(false));
+    final persistConsent = _persistTrackingPreference(false);
     _identityEpoch++;
     unawaited(_preferences.saveInt('device_health_identity_epoch', _identityEpoch));
     unawaited(DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true));
@@ -548,6 +549,7 @@ class AnalyticsManager {
       } catch (_) {}
       unawaited(_clearPersonPropertyCache());
     });
+    await Future.wait([revokeTiming, persistConsent]);
   }
 
   void identify({String? authMethod, DateTime? userCreatedAt, String userRole = 'member'}) {
@@ -1696,6 +1698,51 @@ class AnalyticsManager {
           ),
         ),
       );
+
+  void checkoutOpened(
+          {required String plan,
+          required String billingInterval,
+          required String source,
+          required CheckoutOpenedProvider provider}) =>
+      const TypedEvents().emit(
+        CheckoutOpened(
+          provider: provider,
+          plan: _closedEnum(
+            CheckoutOpenedPlan.values,
+            _planWire(plan),
+            CheckoutOpenedPlan.unknown,
+            (value) => value.wireName,
+          ),
+          billingInterval: _closedEnum(
+            CheckoutOpenedBillingInterval.values,
+            _intervalWire(billingInterval),
+            CheckoutOpenedBillingInterval.unknown,
+            (value) => value.wireName,
+          ),
+          source: _closedEnum(
+            CheckoutOpenedSource.values,
+            source,
+            CheckoutOpenedSource.unknown,
+            (value) => value.wireName,
+          ),
+        ),
+      );
+
+  void allowanceBlockShown({
+    required AllowanceBlockShownSource source,
+    required String currentPlan,
+    required AllowanceBlockShownReason reason,
+  }) =>
+      const TypedEvents().emit(AllowanceBlockShown(
+        source: source,
+        currentPlan: _closedEnum(
+          AllowanceBlockShownCurrentPlan.values,
+          _planWire(currentPlan),
+          AllowanceBlockShownCurrentPlan.unknown,
+          (value) => value.wireName,
+        ),
+        reason: reason,
+      ));
 
   void upgradeSucceeded({required String previousPlan, required String newPlan, required String billingInterval}) {
     const TypedEvents().emit(

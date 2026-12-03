@@ -218,3 +218,113 @@ def test_latest_endpoint_reads_app_channel_and_skips_token_without_allowlist():
     assert beta.json()['version'] == '3.0.23'
     assert store.json()['version'] == '3.0.22'
     verifier.assert_not_called()
+
+
+# Pendants without a DIS serial (CV1 3.0.21 and older) send no device_id; partial
+# rollouts bucket them by the verified account instead.
+
+ACCOUNTS = [hashlib.sha256(f'account-{n}'.encode()).hexdigest() for n in range(1000)]
+
+
+def account_cohort(percent, device_id=None):
+    kv = {'rollout_percent': str(percent)}
+    return {a for a in ACCOUNTS if fw._release_is_eligible(kv, device_id, audience=fw.ReleaseAudience(uid_sha256=a))}
+
+
+def test_account_cohorts_without_device_id_are_stable_and_nested():
+    cohorts = [account_cohort(p) for p in (1, 10, 50, 99)]
+    assert 0 < len(cohorts[0]) < len(cohorts[1]) < len(cohorts[2]) < len(cohorts[3]) < len(ACCOUNTS)
+    assert cohorts[0] <= cohorts[1] <= cohorts[2] <= cohorts[3]
+    assert cohorts[1] == account_cohort(10)
+    assert account_cohort(0) == set()
+    assert account_cohort(100) == set(ACCOUNTS)
+
+
+@pytest.mark.parametrize('blank', [None, '', '   '])
+def test_blank_device_id_falls_back_to_account_bucket(blank):
+    assert account_cohort(10, blank) == account_cohort(10)
+
+
+def test_account_bucket_hashes_a_prefixed_identifier():
+    account = ACCOUNTS[0]
+    expected = int.from_bytes(hashlib.sha256(f'account:{account}'.encode()).digest()[:8], 'big') % 100
+    audience_ = fw.ReleaseAudience(uid_sha256=account)
+    assert fw._release_is_eligible({'rollout_percent': str(expected + 1)}, None, audience=audience_)
+    assert expected == 0 or not fw._release_is_eligible({'rollout_percent': str(expected)}, None, audience=audience_)
+
+
+@pytest.mark.parametrize('percent', ['1', '50', '99'])
+def test_no_device_id_and_no_uid_stays_out_of_partial_rollout(percent):
+    assert not fw._release_is_eligible({'rollout_percent': percent}, None, audience=fw.ReleaseAudience())
+    assert not fw._release_is_eligible({'rollout_percent': percent}, None, audience=fw.ReleaseAudience(channel='beta'))
+
+
+def test_device_id_bucket_ignores_the_account():
+    devices = [f'bench-device-{n}' for n in range(1000)]
+    kv = {'rollout_percent': '10'}
+    by_device = {d for d in devices if fw._release_is_eligible(kv, d)}
+    for account in ACCOUNTS[:20]:
+        with_account = {
+            d for d in devices if fw._release_is_eligible(kv, d, audience=fw.ReleaseAudience(uid_sha256=account))
+        }
+        assert with_account == by_device
+
+
+def _latest_get(releases, headers, verified_uid=None, device_id=None, firmware='3.0.21'):
+    app = FastAPI()
+    app.include_router(fw.router)
+    params = {
+        'device_model': 'Omi CV 1',
+        'firmware_revision': firmware,
+        'hardware_revision': '1',
+        'manufacturer_name': 'Omi',
+    }
+    if device_id is not None:
+        params['device_id'] = device_id
+    verifier = MagicMock(return_value=verified_uid)
+    with patch.object(fw, 'get_omi_github_releases', AsyncMock(return_value=releases)), patch.object(
+        fw, '_verified_uid', verifier
+    ):
+        with TestClient(app) as client:
+            response = client.get('/v2/firmware/latest', params=params, headers=headers)
+    return response, verifier
+
+
+def _uid_in_cohort(percent, inside=True):
+    kv = {'rollout_percent': str(percent)}
+    for n in range(1000):
+        uid = f'uid-{n}'
+        audience_ = fw.ReleaseAudience(uid_sha256=hashlib.sha256(uid.encode()).hexdigest())
+        if fw._release_is_eligible(kv, None, audience=audience_) == inside:
+            return uid
+    raise AssertionError('no uid found')
+
+
+def test_latest_endpoint_buckets_serial_less_pendant_by_account():
+    releases = [release('3.0.25', 'rollout_percent:10'), release('3.0.22', published='2026-11-02T00:00:00Z')]
+    member, verifier = _latest_get(releases, {'Authorization': 'Bearer t'}, verified_uid=_uid_in_cohort(10))
+    assert member.json()['version'] == '3.0.25'
+    verifier.assert_called_once_with('Bearer t')
+
+    outsider, _ = _latest_get(releases, {'Authorization': 'Bearer t'}, verified_uid=_uid_in_cohort(10, inside=False))
+    assert outsider.json()['version'] == '3.0.22'
+
+    anonymous, _ = _latest_get(releases, {}, verified_uid=None)
+    assert anonymous.json()['version'] == '3.0.22'
+
+
+def test_latest_endpoint_skips_token_when_not_needed():
+    partial = [release('3.0.25', 'rollout_percent:10'), release('3.0.22', published='2026-11-02T00:00:00Z')]
+    # A device_id buckets the pendant; the account is not read.
+    _, verifier = _latest_get(partial, {'Authorization': 'Bearer t'}, verified_uid='u', device_id='a' * 64)
+    verifier.assert_not_called()
+
+    # 0% and 100% releases need no bucket.
+    for percent in ('0', '100'):
+        _, verifier = _latest_get([release('3.0.25', f'rollout_percent:{percent}')], {'Authorization': 'Bearer t'}, 'u')
+        verifier.assert_not_called()
+
+    # A partial rollout of another device's firmware needs no bucket for this one.
+    dk2 = dict(release('3.0.25', 'rollout_percent:10'), tag_name='Omi_DK2_v3.0.25')
+    _, verifier = _latest_get([dk2, release('3.0.22')], {'Authorization': 'Bearer t'}, verified_uid='u')
+    verifier.assert_not_called()
