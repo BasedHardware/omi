@@ -248,7 +248,7 @@ class CaptureController extends ChangeNotifier
   EndCheckpoint? _pendingEnd;
   int _endCaptureGeneration = 0;
 
-  /// Reliability experiment one_capture_transport (capture_one_transport.dart).
+  /// Reliability experiment one_capture_transport_v2 (capture_one_transport.dart).
   final _socketMode = _SocketMode();
   @visibleForTesting
   bool get withholdsSocketAudioForTesting => _withholdsSocketAudio;
@@ -2373,7 +2373,7 @@ class CaptureController extends ChangeNotifier
         // Send WS. A local-preview socket may hold the frame until its verdict.
         if (_socket?.state == SocketServiceState.connected &&
             !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
-          if (_keepsOffSocket(walAccepted)) return; // one_capture_transport: the safety copy is its transport.
+          if (_keepsOffSocket(walAccepted)) return; // one_capture_transport_v2: the safety copy is its transport.
           _localPreview.routePendant(
             HeldPendantFrame(blePayload ?? source?.getSocketPayload(snapshot) ?? snapshot, positionedFrame, walAccepted,
                 _now(), packetIndex),

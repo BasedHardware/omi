@@ -303,7 +303,7 @@ class LocalPreviewAdmission {
   /// resolved against this socket's verdict; a socket that did not ask is a
   /// refusal, so they are [send] to it now, before any newer frame.
   ///
-  /// [awaitMode] (reliability experiment one_capture_transport): a socket that did not ask is held the
+  /// [awaitMode] (reliability experiment one_capture_transport_v2): a socket that did not ask is held the
   /// same way until the server's first answer, because that answer also says whether the socket's audio
   /// is recognised live. It stays refused for the preview and reports no verdict.
   void socketPublished({

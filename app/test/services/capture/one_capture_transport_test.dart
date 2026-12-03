@@ -1,4 +1,4 @@
-// Reliability experiment one_capture_transport: pendant audio is not sent on a listening connection
+// Reliability experiment one_capture_transport_v2: pendant audio is not sent on a listening connection
 // the server only keeps for batch. Each case runs the production CaptureController, phone-file
 // journal and safety copy over a scripted pendant and socket.
 import 'dart:io';
@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/message_event.dart';
@@ -37,7 +38,7 @@ class _Vad implements MobileBatchVad {
   Future<void> close() async {}
 }
 
-const _experiment = 'one_capture_transport';
+const _experiment = 'one_capture_transport_v2';
 // The experiment acts only together with this one (End must be able to close a conversation fed by files).
 const _endExperiment = 'end_open_conversation';
 
@@ -67,9 +68,12 @@ void main() {
       );
 
   /// [withPreview] false is a phone that never asks for the on-phone preview (Android today).
-  Future<void> boot({bool withPreview = true}) async {
+  /// [autoSync] false is a phone whose owner turned Auto-Sync off: it uploads nothing by itself.
+  Future<void> boot({bool withPreview = true, bool autoSync = true}) async {
     world = await CaptureReplayWorld.boot(
-        tempDir: directory, pendantCodec: BleAudioCodec.opus, initialPrefs: {'uid': 'owner'});
+        tempDir: directory,
+        pendantCodec: BleAudioCodec.opus,
+        initialPrefs: {'uid': 'owner', if (!autoSync) 'autoSyncOfflineRecordings': false});
     world.deviceConnection = ScriptedDeviceConnection();
     world.controller.installMobileStandardBatch(lane);
     if (withPreview) world.controller.installLivePreview(preview());
@@ -218,6 +222,51 @@ void main() {
     expect(inSafetyCopy(), [1, 2]);
   });
 
+  // A phone with Auto-Sync off uploads nothing by itself, so the upload cannot be its one transport:
+  // the connection is, exactly as with the experiment off.
+  group('Auto-Sync off', () {
+    test('every packet is sent on a batch-only connection, from the first one', () async {
+      await boot(withPreview: false, autoSync: false);
+      await packet(1);
+      expect(onSocket(), [1], reason: 'not held: sent from the first packet, as today');
+      await server(_status('ready', batchOnly: true));
+      expect(world.controller.withholdsSocketAudioForTesting, isFalse);
+      await packet(2);
+      expect(onSocket(), [1, 2]);
+      expect(inSafetyCopy(), [1, 2]);
+    });
+
+    test('a granted preview changes nothing: no phone file, every packet sent', () async {
+      await boot(autoSync: false);
+      expect(world.localPreviewRequests.last, false, reason: 'the phone does not ask with Auto-Sync off');
+      await server(_status('ready', grant: true, preview: true, batchOnly: true));
+      expect(world.controller.allowsLiveWordsOverlay, isTrue);
+      await packet(1);
+      await packet(2);
+      expect(onSocket(), [1, 2]);
+      expect(inSafetyCopy(), [1, 2]);
+      buffer.seal();
+      await buffer.pending;
+      expect(published, isEmpty);
+    });
+
+    test('turned off and on during a connection: sending follows the setting from the next packet', () async {
+      await boot(withPreview: false);
+      await server(_status('ready', batchOnly: true));
+      await packet(1);
+      expect(onSocket(), isEmpty);
+      SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+      expect(world.controller.withholdsSocketAudioForTesting, isFalse);
+      await packet(2);
+      await packet(3);
+      expect(onSocket(), [2, 3]);
+      SharedPreferencesUtil().autoSyncOfflineRecordings = true;
+      await packet(4);
+      expect(onSocket(), [2, 3]);
+      expect(inSafetyCopy(), [1, 2, 3, 4]);
+    });
+  });
+
   test('a phone that never asks for the preview is held until the first answer, then sends nothing', () async {
     await boot(withPreview: false);
     expect(world.localPreviewRequests.last, false);
@@ -356,8 +405,9 @@ void main() {
     }
 
     /// 140 s of pendant audio on one connection, [midWindow] after the first 70 s, then the close.
-    Future<List<Wal>> copiesAfterClose({required bool batchOnly, Future<void> Function()? midWindow}) async {
-      await boot(withPreview: false);
+    Future<List<Wal>> copiesAfterClose(
+        {required bool batchOnly, bool autoSync = true, Future<void> Function()? midWindow}) async {
+      await boot(withPreview: false, autoSync: autoSync);
       await server(_status('ready', batchOnly: batchOnly));
       final origin = world.clock.now();
       await pendantSeconds(70);
@@ -369,6 +419,19 @@ void main() {
     test('are not tagged with the server recording row, so they upload as ordinary files', () async {
       final copies = await copiesAfterClose(batchOnly: true);
       expect(world.socket!.sentBinary, isEmpty);
+      expect(copies.where((wal) => wal.conversationId != null), isEmpty);
+    });
+
+    test('Auto-Sync off on a batch-only connection: sent and tagged as today', () async {
+      final copies = await copiesAfterClose(batchOnly: true, autoSync: false);
+      expect(world.socket!.sentBinary, isNotEmpty);
+      expect(copies.where((wal) => wal.conversationId == 'row-1'), isNotEmpty);
+    });
+
+    test('Auto-Sync turned off mid-window: the window had audio the row never got, so no copy is tagged', () async {
+      final copies = await copiesAfterClose(
+          batchOnly: true, midWindow: () async => SharedPreferencesUtil().autoSyncOfflineRecordings = false);
+      expect(world.socket!.sentBinary, isNotEmpty, reason: 'the second half was sent');
       expect(copies.where((wal) => wal.conversationId != null), isEmpty);
     });
 

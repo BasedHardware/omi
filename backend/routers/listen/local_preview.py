@@ -87,7 +87,7 @@ def local_preview_reason(host) -> str:
     except Exception as error:
         logger.warning('Local preview batch policy failed type=%s', type(error).__name__)
         return 'policy_error'
-    # Reliability experiment one_capture_transport: the grant sends this session's audio to batch as
+    # Reliability experiment one_capture_transport_v2: the grant sends this session's audio to batch as
     # phone files, so it goes only to a session the server also transcribes in batch. A session it
     # recognises live keeps its provider stream and gets no grant. Off: the session mode is not read.
     if reliability_experiments.enabled(ONE_TRANSPORT_EXPERIMENT, request.uid) and (
@@ -98,7 +98,7 @@ def local_preview_reason(host) -> str:
 
 
 async def learn_transport_rule(host) -> None:
-    """Before admission, for a session that asks: learn the account's one_capture_transport rule off the loop.
+    """Before admission, for a session that asks: learn the account's one_capture_transport_v2 rule off the loop.
 
     The admission below reads it on the event loop, where a process that has not seen the account
     would read it as off and grant by default.
@@ -111,7 +111,7 @@ async def learn_transport_rule(host) -> None:
 def renewal_session_mode(host) -> bool | None:
     """``server_batch_only`` for a ``mobile_batch_admission`` renewal.
 
-    Reliability experiment one_capture_transport: the renewal says whether this socket's audio is only
+    Reliability experiment one_capture_transport_v2: the renewal says whether this socket's audio is only
     kept for batch (true) or recognised live (false), so the phone keeps pendant audio off a batch-only
     socket and resumes at once if that changes. Off: None, and the field is absent from the payload.
     """

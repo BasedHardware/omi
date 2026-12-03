@@ -1,4 +1,4 @@
-"""Experiment ``one_capture_transport``: one transport per listen session.
+"""Experiment ``one_capture_transport_v2``: one transport per listen session.
 
 Off (the default) the phone-file grant ignores how the session is transcribed: a session the server
 recognises live is granted like any other, and the renewal carries no session mode. On, only a session
@@ -22,7 +22,7 @@ from routers.listen.receiver import ListenReceiver
 from routers.listen.runtime import ListenSessionRuntime
 from utils.metrics import OMI_LISTEN_LOCAL_PREVIEW_SESSIONS_TOTAL
 
-EXPERIMENT = 'one_capture_transport'
+EXPERIMENT = 'one_capture_transport_v2'
 RENEWAL = '{"type":"client_state","mobile_batch_capability_v1":true}'
 
 

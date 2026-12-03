@@ -96,7 +96,7 @@ class MessageServiceStatusEvent extends MessageEvent {
 
   /// Whether the server only keeps this socket's audio for batch (true) or recognises it live (false).
   /// On `ready`, absent means live. On `mobile_batch_admission` it is present only from a server running
-  /// reliability experiment one_capture_transport; null there means "not said", never "live".
+  /// reliability experiment one_capture_transport_v2; null there means "not said", never "live".
   final bool? serverBatchOnly;
 
   /// Seconds without speech after which this phone may declare a silence end

@@ -772,6 +772,10 @@ class SharedPreferencesUtil {
 
   set autoSyncOfflineRecordings(bool value) => saveBool('autoSyncOfflineRecordings', value);
 
+  /// This phone uploads the audio it holds without being asked: Auto-Sync is on and transcription is
+  /// Omi's. The upload queue's own switch; anything that leaves audio to an upload must read it too.
+  bool get uploadsHeldAudioUnasked => !useCustomStt && autoSyncOfflineRecordings;
+
   // Whether the sync health watchdog may raise stall alerts (#15501).
   // Defaults to true (kill switch): silent multi-day loss is the failure it exists for.
   bool get syncAlertsEnabled => getBool('syncAlertsEnabled', defaultValue: true);

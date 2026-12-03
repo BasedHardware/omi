@@ -326,7 +326,7 @@ void main() {
     });
 
     test('a socket held only for its mode reports nothing and leaves no counts to the next socket', () {
-      // Reliability experiment one_capture_transport: a socket that did not ask is held until its first answer.
+      // Reliability experiment one_capture_transport_v2: a socket that did not ask is held until its first answer.
       admission.socketPublished(declared: false, awaitMode: true, send: send);
       route(1);
       route(2);
