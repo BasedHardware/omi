@@ -1,5 +1,6 @@
 """Atomic batch protocol ownership, durable projection binding and queue admission."""
 
+from database import batch_privacy_cert
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields
 
@@ -381,7 +382,10 @@ def admit(
             '_allowance_parked': parked,
         }
 
-    outcome = store.run(commit)
+    # SCA-3508 (c'): admission checks at the intake certificate lifetime (300 s),
+    # even when an admission runs inside a post-intake scope.
+    with batch_privacy_cert.intake_scope():
+        outcome = store.run(commit)
     created_units = int(outcome.pop('_created_units', 0) or 0)
     if created_units:
         upload_metrics.CREATED.labels(upload_metrics.bounded_class((intake or {}).get('upload_entitlement'))).inc(
@@ -435,4 +439,5 @@ def cache_completed(store: Store, uid: str, content_id: str, job_id: str, intake
         )
         return True
 
-    return store.run(commit)
+    with batch_privacy_cert.intake_scope():
+        return store.run(commit)
