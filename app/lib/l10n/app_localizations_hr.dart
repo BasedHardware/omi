@@ -9,6 +9,13 @@ class AppLocalizationsHr extends AppLocalizations {
   AppLocalizationsHr([String locale = 'hr']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Dijelite izvješća o pouzdanosti snimanja';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Otprilike svakih 12 sati pošaljite podršci za Omi točna vremena snimanja dijelova, status prijenosa i potvrde te stanje uređaja. Izvješća su povezana s vašim računom, čuvaju se 30 dana i ne sadrže zvuk ni tekst razgovora. Izvješće se šalje i pri otvaranju ovog zaslona, najviše jednom u minuti.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesija je istekla — prijavite se ponovno.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Dodirnite Sinkroniziraj za početak';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Privjesak nije spojen. Spoji se za sinkronizaciju.';
@@ -9178,8 +9215,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinkronizacija je nakratko pauzirana — nastavit će se automatski';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi poslužitelji su zauzeti — vaše snimke će se sinkronizirati čim se oslobodi kapacitet';
+  String get syncCardBackendBusy => 'Prijenos je zasad pauziran';
+
+  @override
+  String get syncCardPausedOnPhone => 'Vaš zvuk spremljen je na ovom telefonu.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nije moguće utvrditi trenutnu verziju firmvera';
@@ -13383,7 +13422,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audio datoteke';
 
   @override
-  String get syncDetailsServerJobs => 'Poslovi na poslužitelju (gotovo / ukupno)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Prenesene datoteke koje čekaju rezultate';
 
   @override
   String get syncDetailsCopy => 'Kopiraj detalje za podršku';
@@ -15337,6 +15376,27 @@ class AppLocalizationsHr extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString besplatnih minuta',
+      one: '$limitString besplatne minute',
+    );
+    return 'Iskorišteno $usedString od $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Obnavlja se $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Iskoristili ste $minutes minuta za ovaj mjesec';
   }
@@ -15682,6 +15742,25 @@ class AppLocalizationsHr extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Neke snimke još su na tvojem uređaju. Pričekaj da se sinkroniziraju na tvoj telefon, a zatim pokreni ažuriranje.';
+
+  @override
+  String get deleteFromServerTitle => 'Izbrisati posvuda?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Ova je snimka prenesena, ali još nije transkribirana. Brisanjem se trajno briše i kopija na Omi poslužiteljima, pa nikada neće biti transkribirana. Ovo se ne može poništiti.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed =>
+      'Već je transkribirana. Izbrišite njezin razgovor da biste je uklonili.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Obrada ove snimke će se nastaviti. Razgovor možeš izbrisati kad se pojavi.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Brisanjem ovdje uklanjaš kopiju s telefona. Razgovori za već transkribirane snimke ostaju.';
 
   @override
   String get batteryRestartToRefresh => 'Ponovno pokrenite Omi za osvježavanje';
@@ -16572,4 +16651,22 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Promijeni';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Za ažuriranje postavite Omi na punjač. Očitanje baterije može biti zastarjelo.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Još se spaja · drži ga uz telefon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Dodirni za ponovni pokušaj';
+
+  @override
+  String get pairingStopConnecting => 'Zaustavi spajanje';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nisu u blizini ($count)';
+  }
 }

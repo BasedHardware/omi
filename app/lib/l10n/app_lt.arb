@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Bendrinti įrašymo patikimumo ataskaitas",
+    "chunkTimelineSharingDescription": "Maždaug kas 12 valandų siųskite „Omi“ pagalbos komandai tikslų segmentų įrašymo laiką, įkėlimo ir patvirtinimo būseną bei įrenginio būklę. Su jūsų paskyra susietos ataskaitos saugomos 30 dienų. Jose nėra garso ar pokalbių teksto. Ataskaita siunčiama ir atidarius šį ekraną, ne dažniau kaip kartą per minutę.",
     "@@locale": "lt",
     "sessionExpiredSignInAgain": "Seanso laikas baigėsi — prisijunkite dar kartą.",
     "@captureRecordingError": {
@@ -2946,7 +2948,8 @@
     "syncProcessingBackgroundHint": "Tai tęsiasi fone — galite išeiti iš šio ekrano.",
     "syncCardRateLimited": "Pasiekta sąžiningo naudojimo riba — sinchronizavimas bus tęsiamas automatiškai",
     "syncCardThrottlePaused": "Sinchronizavimas trumpam pristabdytas — jis bus tęsiamas automatiškai",
-    "syncCardBackendBusy": "Omi serveriai užimti — jūsų įrašai bus sinchronizuoti, kai atsilaisvins pajėgumai",
+    "syncCardBackendBusy": "Įkėlimai kol kas pristabdyti",
+    "syncCardPausedOnPhone": "Jūsų garso įrašai išsaugoti šiame telefone.",
     "unableToDetermineFirmwareVersion": "Nepavyko nustatyti dabartinės programinės aparatinės įrangos versijos",
     "applyCodeToCurrentPlan": "Taikyti dabartiniam planui",
     "subscriptionCodeResult": "{result, select, applied{Kodas pritaikytas dabartiniam planui.} refused{Šio kodo pritaikyti negalima. Patikrinkite kodą ir reikiamą planą.} conflict{Kodas jau panaudotas arba jūsų planui jau taikoma nuolaida.} rateLimited{Per daug bandymų. Palaukite ir bandykite vėliau.} other{Kodo pritaikyti nepavyko. Bandykite dar kartą.}}",
@@ -4114,7 +4117,7 @@
     "syncDetailsWaitingOnPhone": "Laukia šiame telefone",
     "syncDetailsTranscribing": "Transkribuojama",
     "syncDetailsAudioFiles": "Garso failai",
-    "syncDetailsServerJobs": "Serverio užduotys (atlikta / iš viso)",
+    "syncDetailsUploadedFilesAwaitingResults": "Įkelti failai, kurių rezultatų dar laukiama",
     "syncDetailsCopy": "Kopijuoti informaciją palaikymo komandai",
     "chatAppsChannelPlanRequired": "Prieinama su Omi Pro",
     "chatAppsAtCapacity": "{app} užpildytas",
@@ -4635,6 +4638,8 @@
     "monthlySwitchDoneBody": "Šiandien sumokėta {price}. Atnaujinama kas mėnesį.",
     "processingDeleteScopeChanged": "Apdorojimo sąrašas pasikeitė. Peržiūrėkite jį ir bandykite dar kartą.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "Panaudota {used} iš {limit, plural, one{{limit} nemokamos minutės} other{{limit} nemokamų minučių}}",
+    "freeMinutesResets": "Atsinaujina {date}",
     "freeCapTitle": "Išnaudojote šio mėnesio {minutes} min.",
     "freeCapBody": "Omi vis dar įrašinėja. Pasirinkite, kaip tęsti transkribavimą.",
     "omiProPlanName": "Omi Pro",
@@ -4737,6 +4742,11 @@
     "firmwareNewestSupportedForDevice": "Jūsų įrenginyje jau yra naujausia palaikoma aparatinės programinės įrangos versija",
     "firmwareSyncRecordingsFirstTitle": "Pirmiausia sinchronizuokite savo įrašus",
     "firmwareSyncRecordingsFirstMessage": "Kai kurie įrašai dar yra jūsų įrenginyje. Leiskite jiems užbaigti sinchronizavimą į telefoną, tada pradėkite atnaujinimą.",
+    "deleteFromServerTitle": "Ištrinti visur?",
+    "deleteFromServerMessage": "Šis įrašas įkeltas, bet dar nepaverstas tekstu. Jį ištrynus visam laikui ištrinama ir kopija Omi serveriuose, todėl jis niekada nebus paverstas tekstu. To negalima atšaukti.",
+    "deletedRecordingAlreadyTranscribed": "Jau paverstas tekstu. Norėdami pašalinti, ištrinkite jo pokalbį.",
+    "deletedRecordingWillBeProcessed": "Šis įrašas ir toliau bus apdorojamas. Galėsi ištrinti pokalbį, kai jis pasirodys.",
+    "deleteRecordingKeepsConversation": "Ištrynus čia, kopija pašalinama iš telefono. Jau transkribuotų įrašų pokalbiai išlieka.",
     "batteryRestartToRefresh": "Paleiskite Omi iš naujo, kad atnaujintumėte",
     "onTheWayAllowanceHeldTitle": "Bus apdorojama {date}, kai atsinaujins jūsų minutės",
     "onTheWayAllowanceHeldUpgrade": "Arba apdorokite juos nedelsiant atnaujinę planą",
@@ -4983,5 +4993,10 @@
     "onDeviceModelLowMemory": "Šiame telefone yra mažiau nei 6 GB atminties, todėl vietoj didesnių modelių naudojamas Whisper base.",
     "onDeviceModelSwitchTitle": "Perjungti kalbos modelį?",
     "onDeviceModelSwitchMessage": "Dabartinis modelis bus ištrintas iš šio telefono, o {model} ({size}) bus atsisiųstas.",
-    "onDeviceModelSwitch": "Perjungti"
+    "onDeviceModelSwitch": "Perjungti",
+    "firmwareBatteryNeedsCharger": "Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs.",
+    "pairingDeviceStillConnecting": "Vis jungiamasi · laikykite jį šalia telefono",
+    "pairingDeviceTapToRetry": "Palieskite, kad bandytumėte dar kartą",
+    "pairingStopConnecting": "Stabdyti jungimąsi",
+    "pairingNotNearbyCount": "Nėra netoliese ({count})"
 }

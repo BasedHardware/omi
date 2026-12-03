@@ -39,6 +39,7 @@ from database import batch_pipeline_projection_outbox as outbox
 from database.firestore_read_origin import read_origin
 from database._client import get_data_plane_firestore_client
 from database import record_recovery_gate
+from database import batch_privacy_cert
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
@@ -283,7 +284,7 @@ class FirestoreTransaction:
             uid,
             conversation_ids=ids,
             expected_generation=expected_generation,
-            shared_owner_cache=True,
+            cert_site=batch_privacy_cert.store_site(),
             **({'read_budget': self.read_budget} if self.read_budget is not None else {}),
         )
 
@@ -736,6 +737,37 @@ def pending_page(client: Any, namespace: str, owner_key: str, limit: int, *, tra
     )
     docs = query.order_by('capture_at').order_by('segment_id').limit(limit).stream(transaction=transaction)
     return [doc.to_dict() for doc in docs]
+
+
+RECENT_PENDING_FIELDS = (
+    'capture_at',
+    'duration_seconds',
+    'enqueued_at',
+    'state',
+    'compute_decision',
+    'recovery_state',
+)
+
+
+def recent_pending(
+    client: Any, namespace: str, owner_key: str, since: float, limit: int, *, timeout: float | None = None
+) -> list[dict]:
+    """The owner's units not merged yet whose audio was captured at or after ``since``, earliest first.
+
+    Scheduling fields only, no content. Served by the owner pending index (``pending_nonterminal``): the
+    range sits on its first ordered field, so no new index is needed.
+    """
+    query = (
+        client.collection(f'{namespace}_jobs')
+        .where('owner_key', '==', owner_key)
+        .where('merge_pending', '==', True)
+        .where('capture_at', '>=', since)
+        .order_by('capture_at')
+        .order_by('segment_id')
+        .select(RECENT_PENDING_FIELDS)
+        .limit(max(1, min(limit, 160)))
+    )
+    return [doc.to_dict() for doc in query.stream(timeout=timeout, retry=None)]
 
 
 def first_ready_pending(client: Any, namespace: str, owner_key: str, *, transaction: Any = None) -> dict | None:

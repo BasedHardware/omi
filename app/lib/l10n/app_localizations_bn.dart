@@ -9,6 +9,13 @@ class AppLocalizationsBn extends AppLocalizations {
   AppLocalizationsBn([String locale = 'bn']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'রেকর্ডিংয়ের নির্ভরযোগ্যতার রিপোর্ট শেয়ার করুন';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'প্রায় ১২ ঘণ্টা পরপর Omi সাপোর্টকে প্রতিটি অংশ রেকর্ডের সঠিক সময়, আপলোড ও নিশ্চিতকরণের অবস্থা এবং ডিভাইসের অবস্থা জানান। রিপোর্ট আপনার অ্যাকাউন্টের সঙ্গে যুক্ত থাকে এবং ৩০ দিন রাখা হয়। এতে অডিও বা কথোপকথনের লেখা থাকে না। এই স্ক্রিন খুললেও রিপোর্ট পাঠানো হয়, প্রতি মিনিটে সর্বোচ্চ একবার।';
+
+  @override
   String get sessionExpiredSignInAgain => 'সেশনের মেয়াদ শেষ হয়েছে — আবার সাইন ইন করুন।';
 
   @override
@@ -215,6 +222,36 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'শুরু করতে সিঙ্ক ট্যাপ করুন';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'পেন্ডেন্ট সংযুক্ত নয়। সিঙ্ক করতে সংযুক্ত করুন।';
@@ -9154,7 +9191,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncCardThrottlePaused => 'সিঙ্ক সাময়িকভাবে থামানো হয়েছে — এটি স্বয়ংক্রিয়ভাবে আবার শুরু হবে';
 
   @override
-  String get syncCardBackendBusy => 'Omi-এর সার্ভার ব্যস্ত — সক্ষমতা ফিরে এলে আপনার রেকর্ডিংগুলি সিঙ্ক হয়ে যাবে';
+  String get syncCardBackendBusy => 'আপলোড আপাতত থামানো হয়েছে';
+
+  @override
+  String get syncCardPausedOnPhone => 'আপনার অডিও এই ফোনে সংরক্ষিত আছে।';
 
   @override
   String get unableToDetermineFirmwareVersion => 'বর্তমান ফার্মওয়্যার সংস্করণ নির্ধারণ করা যায়নি';
@@ -13349,7 +13389,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncDetailsAudioFiles => 'অডিও ফাইল';
 
   @override
-  String get syncDetailsServerJobs => 'সার্ভার জব (সম্পন্ন / মোট)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'ফলাফলের অপেক্ষায় থাকা আপলোড করা ফাইল';
 
   @override
   String get syncDetailsCopy => 'সাপোর্টের জন্য বিবরণ কপি করুন';
@@ -15297,6 +15337,27 @@ class AppLocalizationsBn extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString ফ্রি মিনিট',
+      one: '$limitString ফ্রি মিনিট',
+    );
+    return '$usedString/$_temp0 ব্যবহৃত';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return '$date রিসেট হবে';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'এই মাসের $minutes মিনিট ব্যবহার হয়ে গেছে';
   }
@@ -15643,6 +15704,24 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'কিছু রেকর্ডিং এখনও আপনার ডিভাইসে রয়েছে। সেগুলিকে আপনার ফোনে সিঙ্ক শেষ হতে দিন, তারপর আপডেট শুরু করুন।';
+
+  @override
+  String get deleteFromServerTitle => 'সব জায়গা থেকে মুছবেন?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'এই রেকর্ডিংটি আপলোড হয়েছে কিন্তু এখনও ট্রান্সক্রাইব হয়নি। এটি মুছলে Omi-র সার্ভারের কপিটিও স্থায়ীভাবে মুছে যাবে, তাই এটি আর কখনও ট্রান্সক্রাইব হবে না। এটি পূর্বাবস্থায় ফেরানো যাবে না।';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'ইতিমধ্যে ট্রান্সক্রাইব হয়েছে। সরাতে এর কথোপকথনটি মুছুন।';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'এই রেকর্ডিং প্রক্রিয়াকরণ চলবে। কথোপকথনটি দেখা গেলে আপনি সেটি মুছে ফেলতে পারবেন।';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'এখানে মুছলে ফোনের কপি সরবে। ইতিমধ্যে প্রতিলিখিত রেকর্ডিংয়ের কথোপকথন থেকে যাবে।';
 
   @override
   String get batteryRestartToRefresh => 'রিফ্রেশ করতে Omi পুনরায় চালু করুন';
@@ -16527,4 +16606,21 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'বদলান';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'আপডেট করার জন্য Omi-কে চার্জারে রাখুন। ব্যাটারির রিডিং পুরোনো হতে পারে।';
+
+  @override
+  String get pairingDeviceStillConnecting => 'সংযোগ এখনও চলছে · এটি ফোনের পাশে রাখুন';
+
+  @override
+  String get pairingDeviceTapToRetry => 'আবার চেষ্টা করতে ট্যাপ করুন';
+
+  @override
+  String get pairingStopConnecting => 'সংযোগ বন্ধ করুন';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'কাছাকাছি নেই ($count)';
+  }
 }

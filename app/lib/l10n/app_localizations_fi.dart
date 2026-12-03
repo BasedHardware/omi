@@ -9,6 +9,13 @@ class AppLocalizationsFi extends AppLocalizations {
   AppLocalizationsFi([String locale = 'fi']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Jaa tallennuksen luotettavuusraportit';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Jaa noin 12 tunnin välein Omin tuen kanssa osien tarkat tallennusajat, lähetyksen ja vahvistuksen tila sekä laitteen kunto. Raportit yhdistetään tiliisi ja säilytetään 30 päivää. Ne eivät sisällä ääntä tai keskustelutekstiä. Raportti lähetetään myös, kun avaat tämän näkymän, enintään kerran minuutissa.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Istunto on vanhentunut — kirjaudu uudelleen.';
 
   @override
@@ -215,6 +222,36 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Aloita napauttamalla Synkronoi';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Riipus ei ole yhdistetty. Yhdistä synkronoidaksesi.';
@@ -9149,8 +9186,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkronointi on keskeytetty hetkeksi — se jatkuu automaattisesti';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omin palvelimet ovat ruuhkautuneet — tallenteesi synkronoidaan, kun kapasiteettia vapautuu';
+  String get syncCardBackendBusy => 'Lähetys Omiin on toistaiseksi keskeytetty';
+
+  @override
+  String get syncCardPausedOnPhone => 'Äänesi on tallennettu tähän puhelimeen.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nykyistä laiteohjelmistoversiota ei voida määrittää';
@@ -13355,7 +13394,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Äänitiedostot';
 
   @override
-  String get syncDetailsServerJobs => 'Palvelintyöt (valmis / yhteensä)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Lähetetyt tiedostot, joiden tuloksia odotetaan';
 
   @override
   String get syncDetailsCopy => 'Kopioi tiedot tukea varten';
@@ -15307,6 +15346,27 @@ class AppLocalizationsFi extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString ilmaista minuuttia',
+      one: '$limitString ilmainen minuutti',
+    );
+    return '$usedString/$_temp0 käytetty';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Nollautuu $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Olet käyttänyt tämän kuun $minutes minuuttia';
   }
@@ -15653,6 +15713,24 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Osaa nauhoituksista on vielä laitteella. Anna niiden synkronoitua puhelimeen loppuun ja käynnistä sitten päivitys.';
+
+  @override
+  String get deleteFromServerTitle => 'Poistetaanko kaikkialta?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Tämä tallenne on ladattu, mutta sitä ei ole vielä litteroitu. Poistaminen poistaa pysyvästi myös kopion Omin palvelimilta, joten sitä ei koskaan litteroida. Tätä ei voi kumota.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Jo litteroitu. Poista sen keskustelu poistaaksesi sen.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Tallenteen käsittely jatkuu. Voit poistaa keskustelun, kun se tulee näkyviin.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Poistaminen tässä poistaa kopion puhelimesta. Jo litteroitujen tallenteiden keskustelut säilyvät.';
 
   @override
   String get batteryRestartToRefresh => 'Käynnistä Omi uudelleen päivittämiseksi';
@@ -16540,4 +16618,21 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Vaihda';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Yhdistetään yhä · pidä laite puhelimen vieressä';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Yritä uudelleen napauttamalla';
+
+  @override
+  String get pairingStopConnecting => 'Lopeta yhdistäminen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ei lähellä ($count)';
+  }
 }

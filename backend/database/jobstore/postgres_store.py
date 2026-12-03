@@ -56,6 +56,7 @@ from database.batch_pipeline_store import (
 )
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from config import batch_pipeline_packing as batch_packing
+from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
@@ -367,7 +368,8 @@ class PostgresStore:
             "capture_at <= %s",
             "doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed')",
         ]
-        params = [self.namespace, state, now - 14400, now]
+        capture_start_floor = protected_share.lower_bound(now) - protected_share.MAX_DURATION_SECONDS
+        params = [self.namespace, state, capture_start_floor, now]
         if owner_key is not None:
             predicates.extend(["owner_key = %s", "priority = %s"])
             params.extend([owner_key, priority])

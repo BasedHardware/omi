@@ -165,8 +165,18 @@ env:
     value: "true"
   - name: SYNC_RECORD_DECODE_FAILURE_MEMO
     value: "true"
+  - name: LIVE_PRIVACY_LEASE
+    value: "shadow"
+  - name: LIVE_PRIVACY_LEASE_SERVE_PERCENT
+    value: "0"
+  - name: LIVE_PRIVACY_LEASE_TOMBSTONES
+    value: "false"
+  - name: DELETION_MARKER_FOUND_CACHE
+    value: "false"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
+  - name: BPP_FENCE_PRECONDITION_EXEMPT
+    value: "true"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
     value: "true"
   - name: HOME_TRANSCRIPTION_DEADLINE_SECONDS
@@ -217,8 +227,6 @@ env:
     value: "true"
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
-  - name: AUDIO_ARCHIVE_SYNC_ENABLED
-    value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
     value: "false"
   - name: AUDIO_ARCHIVE_PERCENT

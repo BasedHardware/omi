@@ -11,6 +11,7 @@ in all three, so each account has its twins in the other arms.
 
 from concurrent.futures import ThreadPoolExecutor
 import time
+from urllib.error import URLError
 
 from testing.batch_push_chain import collect as rows
 from testing.batch_push_chain.common import RULES
@@ -277,38 +278,75 @@ def run_newest_fails(stack: Stack, timing: Timing) -> dict:
     return finish(world, plan, timing, progress=seen, started=started)
 
 
+# Rounds of duplicate wakes while rows flow. A round names every owner on every instance, so a few
+# rounds already make each wake of the window a duplicate many times over (early and late rounds carry
+# the rest of the count the test needs). More than that only adds contention: every accepted wake starts
+# a walk, and the walks compete with the pump's commits for the emulator's collection locks (a contended
+# transaction costs 2 s there). The old loop posted one round every 0.25 s in compressed time, which
+# starved the pump on a loaded runner and could outlast the scenario's budget.
+DURING_WAKE_ROUNDS = 4
+# How long one wake call may take to be acknowledged. The harness client allows 5 s by default
+# (``stack.post_wake``, and the worker stand-in's own sender in ``worker.py``); the product's sender
+# gives up at ``COMMIT_WAKE_TIMEOUT_SECONDS`` (3 s) and counts ``send_failed``. On a loaded runner the
+# route can need more than the harness's 5 s to answer, so the driver allows a couple of serving passes
+# on top. A call that still times out is a hint the product would have dropped: counted as lost, never
+# a scenario failure. An ack slower than the product's 3 s is a production ``send_failed`` the harness
+# does not reproduce, so the two budgets are not the same number.
+WAKE_ACK_SECONDS = 5.0
+
+
 def run_duplicates(stack: Stack, timing: Timing) -> dict:
     """Scenario 6: wakes before any row exists, many times over while rows flow, and after all is written.
 
     Every call names every account of the world, admitted or not; the worker's own wakes go to every
-    instance twice."""
+    instance twice. A few rounds while rows flow already make every wake of the window a duplicate many
+    times over, and posting more only takes the emulator's collection locks from the pump's commits. A
+    call the runner is too busy to acknowledge is a hint the harness's sender would have dropped (the
+    product's own sender would count it ``send_failed``): it is counted as lost, and the rows still have
+    to arrive. Every phase still counts its attempts, so a route that never answers fails the test
+    instead of passing as if its wakes had made the duplicates."""
     cells = [('clean', True, 3), ('clean', True, 3), ('dead', True, 2), ('clean', False, 2)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
     world = boot(stack, 'duplicates', timing, plan, wake='everywhere_twice')
     owners = [owner['id'] for owner in plan['owners']]
     ports = [item.port for item in world.instances]
-    posted = {'early': [0, 0], 'during': [0, 0], 'late': [0, 0]}
+    posted = {phase: {'calls': 0, 'acked': 0, 'accepted': 0, 'lost': 0} for phase in ('early', 'during', 'late')}
+    ack_seconds = WAKE_ACK_SECONDS + 2 * timing.pass_period
 
     def post(phase: str) -> None:
         for port in ports:
-            posted[phase][0] += 1
-            posted[phase][1] += post_wake(port, owners)
+            posted[phase]['calls'] += 1
+            try:
+                accepted = post_wake(port, owners, timeout=ack_seconds)
+            except (TimeoutError, URLError) as error:
+                if isinstance(error, URLError) and not isinstance(error.reason, TimeoutError):
+                    raise
+                # A hint the runner was too busy to acknowledge is one the product would have dropped
+                # too, and the scans still have to deliver its rows. Only acknowledged calls enter the
+                # admission comparison; the test bounds what may be lost.
+                posted[phase]['lost'] += 1
+                continue
+            posted[phase]['acked'] += 1
+            posted[phase]['accepted'] += accepted
 
     post('early')  # ahead of every row: the walk finds nothing to write
     started = world.go()
     client = rows.client_for(world.project)
     deadline = time.monotonic() + scenario_budget(timing)
     seen: dict = {}
+    rounds = 0
     try:
         while True:
-            post('during')
+            if rounds < DURING_WAKE_ROUNDS:
+                post('during')
+                rounds += 1
             seen = rows.progress(client)
             if seen['closed'] >= planned(plan):
                 break
             if time.monotonic() >= deadline:
                 seen['timed_out'] = True
                 break
-            time.sleep(0.25 if timing.tick else 2.0)
+            time.sleep(timing.pass_period)
     finally:
         client.close()
     wait_for(lambda: all(item.state()['wakes_in_memory'] == 0 for item in world.instances), 60, 'wakes to run')
@@ -322,7 +360,7 @@ def run_duplicates(stack: Stack, timing: Timing) -> dict:
         timing,
         progress=seen,
         started=started,
-        wakes_posted={phase: {'calls': calls, 'accepted': accepted} for phase, (calls, accepted) in posted.items()},
+        wakes_posted=posted,
         admitted_accounts=len(cohort_owners(plan)),
         text_before_late_wakes=before['text'],
     )
@@ -458,13 +496,27 @@ def run_closing_fails(stack: Stack, timing: Timing) -> dict:
     read, as before. The pace is carried by the rule's payload."""
     cells = [('clean', True, 2), ('clean', True, 2), ('clean', False, 2), ('clean', False, 2)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
+    discovery_unit = plan['units'][0]['sid']
     pace = timing.stock_interval if timing.tick else STARTING_PACE_SECONDS
     backoff = COMPRESSED_BACKOFF_SECONDS if timing.tick else BACKOFF_SECONDS
-    fault = {'fail_first_close': True, **({'backoff_base': backoff} if timing.tick else {})}
+    fault = {
+        'fail_first_close': True,
+        'discover_first_close': discovery_unit,
+        **({'backoff_base': backoff} if timing.tick else {}),
+    }
     world = boot(stack, 'closingfails', timing, plan, faults=(fault,), pace_seconds=pace)
     started = world.go()
     seen = wait_units(world, plan, scenario_budget(timing), every=poll_every(timing))
-    return finish(world, plan, timing, progress=seen, started=started, pace_seconds=pace, backoff_seconds=backoff)
+    return finish(
+        world,
+        plan,
+        timing,
+        progress=seen,
+        started=started,
+        pace_seconds=pace,
+        backoff_seconds=backoff,
+        discovery_unit=discovery_unit,
+    )
 
 
 SCENARIOS = {

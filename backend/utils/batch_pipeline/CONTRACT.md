@@ -202,7 +202,7 @@ maintenance (`utils/batch_pipeline/serving.py:start_serving_from_env.run`).
 | `batch:quarantined` | `Q:quarantine_job`; provider `V:ProviderSttStore.settle`, `V:ProviderSttStore.terminal` | `R:RecoveryStore.prepare/start/settle`; dormant GPU expiry `R:expire_held_in_transaction` via `H:HeldDeadLetter.tick` | `held_deadline_at` for enabled GPU path; provider entry paths remain unstamped | T | T | `BATCH_HELD_DEAD_LETTER_ENABLED` | False stops new stamps/automatic GPU maintenance; manual requeue survives |
 | `batch:dead` | `R:expire_held_in_transaction` for `dead_letter_reason=held_expired`; historical dead reasons predate this expiry writer | `R:RecoveryStore.requeue_quarantined` → `J:Scheduler.requeue_quarantined_in_transaction`; legacy `J:Scheduler.redrive_dead` | `held_deadline_at`, retained after expiry | `omi_batch_held_expired_units` (stock, not dwell) | `omi-batch-held-expired-volume` (agent) | `BATCH_HELD_DEAD_LETTER_ENABLED` for new held expiry/nightly GPU requeue | `merge_pending=true` keeps pre-4a re-drive possible; unrelated dead reasons excluded. Record reason `record_barrier_aged` retains `merge_pending=false`; private OIDC requeue-record, separate record inflow/stock alert. |
 | `batch:dead/input_expiring` | `R:expire_input_in_transaction` via existing held sweep; GPU-quarantined, assignment-held, allowance-held, or exhausted-allowance retry staging input | Manual `RecoveryStore.requeue_quarantined` (GPU), target-restorable `ProjectionReleaseStore.release(operator=True)` (assignment), entitlement-checked `RecoveryStore.release_allowance_input` (allowance), or existing exact-bundle client re-upload (GPU uploads) | `audio_staged_at + 59d`, else legacy `enqueued_at + 59d`; repair stamps the current object | `omi_batch_held_oldest_age_seconds{leg="staged_input"}` before terminal | `omi-batch-staged-input-age` warning above 51d | `BATCH_INPUT_EXPIRING_ENABLED` default on, plus existing held-sweep kill | Retained audio/results/paid history. No polling/nightly resurrection; no lifecycle change. [Runbook](../../docs/runbooks/held-staging-inputs.md). |
-| `batch:privacy_blocked` | `database/batch_pipeline_recovery.py:quarantine_fenced.revoke`; `database/jobstore/postgres_store.py:PostgresStore.quarantine_fenced` privacy fence | Terminal; privacy owner only | none | none | none | No held switch bypasses privacy | Retain fence; no held requeue |
+| `batch:privacy_blocked` | `database/batch_pipeline_recovery.py:quarantine_fenced.revoke`; `database/jobstore/postgres_store.py:PostgresStore.quarantine_fenced` privacy fence; owner cancel `utils/batch_pipeline/owner_cancel.py:_fence` (detached units only, stamped `owner_cancelled_at`, erased by `owner_cancel_erase.FirestoreEraser`) | Terminal; privacy owner only | none | none | none | No held switch bypasses privacy | Retain fence; no held requeue |
 | `batch:partial_retired` | `database/record_partial.py:update_run` | Terminal placeholder; replacement units own work | none | none | none | `RECORD_AUDIO_PARTIAL_ENABLED` | Retain partial inventory lineage |
 | `batch:committed` | `M:OrderedMerge.commit_next` | Job terminal; P/S still owe projection | none | none | none | No held-specific switch | Job commit is not conversation/finalization completion |
 
@@ -528,8 +528,17 @@ admission lease may stamp or expire. At deadline it atomically writes
 This composes with #24863: the same barrier classification retains age-based
 retry backoff; disabling shared settlement preserves that backoff. The barrier
 message is defined once in `config/record_audio.py`; bool, nonfinite or missing
-`enqueued_at` values are young/unknown, and future timestamps have zero age. Other
-refusals and privacy blocks keep their original defer behavior. No new
+`enqueued_at` values are young/unknown, and future timestamps have zero age.
+Not-ready and deterministic refusals (2026-12-03, SCA-6215; exact `ValueError`
+texts in `config/record_drain.py:FAILURE_BACKOFF_REASONS`, such as a tail or finish
+not durable yet, or a budget/size/checksum refusal) back off by the same age:
+60 s under 10 min, 300 s to 1 h, then at most 900 s, because each attempt re-lists
+the conversation and re-downloads every pack manifest. Transient store, staging,
+attest and partial failures, and any other text, keep the flat 60 s. A due-now
+seal wake still wins; a late tail without one waits at most 15 min. Kill switch:
+`RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no` restores 60 s for new defers;
+`available_at` values already written stay at most 15 min out and are not
+rewritten. Privacy blocks keep their original defer behavior. No new
 loop, query, conversation/custody mutation or provider call is added to defer.
 
 `database/batch_pipeline_record_dead_letter.py:requeue_record` is the sanctioned

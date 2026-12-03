@@ -610,6 +610,41 @@ class PlayBillingConfig {
       );
 }
 
+/// The server's word that Home may warn this free owner about used minutes, with the seconds
+/// transcription admission counts and the month they belong to. Absent means no warning.
+class FreeMinutesWarningSnapshot {
+  const FreeMinutesWarningSnapshot({
+    required this.usedSeconds,
+    required this.limitSeconds,
+    required this.periodEnd,
+    required this.asOf,
+  });
+
+  final int usedSeconds;
+  final int limitSeconds;
+
+  /// End of the usage month (Unix seconds, start of the next UTC month), from the same read as the usage.
+  final int periodEnd;
+
+  /// The server's clock at that read (Unix seconds).
+  final int asOf;
+
+  factory FreeMinutesWarningSnapshot.fromGenerated(wire.GeneratedFreeMinutesWarning generated) =>
+      FreeMinutesWarningSnapshot(
+        usedSeconds: generated.usedSeconds,
+        limitSeconds: generated.limitSeconds,
+        periodEnd: generated.periodEnd,
+        asOf: generated.asOf,
+      );
+
+  wire.GeneratedFreeMinutesWarning toGenerated() => wire.GeneratedFreeMinutesWarning(
+        usedSeconds: usedSeconds,
+        limitSeconds: limitSeconds,
+        periodEnd: periodEnd,
+        asOf: asOf,
+      );
+}
+
 class UserSubscriptionResponse {
   final Subscription subscription;
   final int transcriptionSecondsUsed;
@@ -644,6 +679,9 @@ class UserSubscriptionResponse {
   /// Server switch: this user may redeem a prepaid code with no card. False when omitted.
   final bool prepaidCodeRedeem;
 
+  /// Present only while the server lets Home warn this free owner about used minutes.
+  final FreeMinutesWarningSnapshot? freeMinutesWarning;
+
   UserSubscriptionResponse({
     required this.subscription,
     required this.transcriptionSecondsUsed,
@@ -668,6 +706,7 @@ class UserSubscriptionResponse {
     this.playBilling,
     this.prepaidCodeRedeem = false,
     this.cloudHeldAudio,
+    this.freeMinutesWarning,
   });
 
   /// The same response with [trialEligible] replaced (Play decides trial eligibility per Google account).
@@ -695,6 +734,7 @@ class UserSubscriptionResponse {
         playBilling: playBilling,
         prepaidCodeRedeem: prepaidCodeRedeem,
         cloudHeldAudio: cloudHeldAudio,
+        freeMinutesWarning: freeMinutesWarning,
       );
 
   /// The same response with [cloudHeldAudio] replaced (null clears it).
@@ -722,6 +762,7 @@ class UserSubscriptionResponse {
         playBilling: playBilling,
         prepaidCodeRedeem: prepaidCodeRedeem,
         cloudHeldAudio: value,
+        freeMinutesWarning: freeMinutesWarning,
       );
 
   factory UserSubscriptionResponse.fromJson(Map<String, dynamic> json) =>
@@ -755,6 +796,9 @@ class UserSubscriptionResponse {
       paymentIssue: generated.paymentIssue == null ? null : PaymentIssue.fromGenerated(generated.paymentIssue!),
       playBilling: generated.playBilling == null ? null : PlayBillingConfig.fromGenerated(generated.playBilling!),
       prepaidCodeRedeem: generated.prepaidCodeRedeem == true,
+      freeMinutesWarning: generated.freeMinutesWarning == null
+          ? null
+          : FreeMinutesWarningSnapshot.fromGenerated(generated.freeMinutesWarning!),
     );
   }
 
@@ -780,6 +824,7 @@ class UserSubscriptionResponse {
       paymentIssue: paymentIssue?.toGenerated(),
       playBilling: playBilling?.toGenerated(),
       prepaidCodeRedeem: prepaidCodeRedeem ? true : null,
+      freeMinutesWarning: freeMinutesWarning?.toGenerated(),
       heldAudio: heldAudio == null
           ? null
           : wire.GeneratedHeldAudioSummary(

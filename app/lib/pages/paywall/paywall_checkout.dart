@@ -5,7 +5,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/backend/http/api/payment.dart' show paymentRefusalMessage, useGooglePlayCode;
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/services/billing/play_billing.dart';
-import 'package:omi/utils/analytics/registry/events.g.dart' show UpgradeBillingProviderStage;
+import 'package:omi/utils/analytics/registry/events.g.dart' show CheckoutOpenedProvider, UpgradeBillingProviderStage;
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
@@ -24,6 +24,11 @@ enum PaywallCheckoutOutcome { purchased, cancelled, failed, pending, alreadyPaid
 /// webview the `PlansSheet` uses for a free user, with the same analytics. Variants only change
 /// what the reader sees before tapping; nothing about how money moves.
 abstract final class PaywallCheckout {
+  /// Sources that make one offer and no more. A checkout the reader left, or one that failed, closes
+  /// the plans back to where they opened, with nothing offered on top. A card is corrected inside
+  /// Stripe's page, which stays open until the reader leaves it.
+  static const singleOfferSources = {'free_minutes_warning'};
+
   static Future<PaywallCheckoutOutcome> start(
     BuildContext context, {
     required String priceId,
@@ -115,7 +120,17 @@ abstract final class PaywallCheckout {
         report(l10n.couldNotProcessSubscription, error: true);
         return PaywallCheckoutOutcome.failed;
       }
-      final completed = await routeToPage(context, PaymentWebViewPage(checkoutUrl: url));
+      final completed = await routeToPage(
+          context,
+          PaymentWebViewPage(
+            checkoutUrl: url,
+            onPresented: () => PlatformManager.instance.analytics.checkoutOpened(
+              plan: plan,
+              billingInterval: interval,
+              source: source,
+              provider: CheckoutOpenedProvider.stripe,
+            ),
+          ));
       if (completed != true) {
         PlatformManager.instance.analytics.upgradeCancelled();
         return PaywallCheckoutOutcome.cancelled;
@@ -165,6 +180,12 @@ Future<PaywallCheckoutOutcome> _startPlay(
     offer: offer,
     withTrial: withTrial,
     obfuscatedAccountId: config.obfuscatedAccountId,
+    onLaunched: () => analytics.checkoutOpened(
+      plan: plan,
+      billingInterval: interval,
+      source: source,
+      provider: CheckoutOpenedProvider.play,
+    ),
   );
   switch (result.outcome) {
     case PlayPurchaseOutcome.purchased:

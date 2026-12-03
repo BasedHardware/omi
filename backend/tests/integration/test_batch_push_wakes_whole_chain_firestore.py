@@ -49,10 +49,14 @@ Time. The default mode compresses what has a setting so the run fits the emulato
 (``testing/batch_push_chain/plans.py`` lists every value): head wait 60 to 10 s, policy hold 180 to 30 s,
 serving pass every 20 to 2 s, newest-commits window 120 to 12 s, the scan pace 300 to 20 s, empty-lane
 back-off 10 to 2 s. ``PUSH_CHAIN_TIMINGS=production`` runs the same tests with production's
-values (about 6 minutes). A paced world's interval travels on the rule's payload, as an operator would
-set it; a production-timing world names none and gets the product's 300 s, except scenario 7, which
-names 120 s (the pace the rule is meant to start at). In both modes the pump runs one flight and one publication at a time, because
-the emulator locks a whole collection for any transaction that queries it (see ``plans.py``).
+values. In both modes the scenario worlds start once the arms' worlds have stopped (the arms are the only
+timed comparison), so a run takes the arms plus the slowest scenario rather than the longer of the two: 129 s
+on a loaded CI runner against 98 s when the seven worlds ran beside the arms; the emulator-proofs job budget
+pays that, not a weaker comparison. A paced world's interval travels on the rule's payload,
+as an operator would set it; a production-timing world names none and gets the product's 300 s, except
+scenario 7, which names 120 s (the pace the rule is meant to start at). In both modes the pump runs one
+flight and one publication at a time, because the emulator locks a whole collection for any transaction
+that queries it (see ``plans.py``).
 
 Other switches: ``PUSH_CHAIN_DIR`` keeps logs, ``results.json`` and ``report.txt`` there;
 ``PUSH_CHAIN_ONLY=arms,unreachable`` runs a subset; ``PUSH_CHAIN_SPAWN=exec`` starts each instance with
@@ -63,6 +67,7 @@ Run: FIRESTORE_EMULATOR_HOST=127.0.0.1:<port> \\
      pytest -q -s tests/integration/test_batch_push_wakes_whole_chain_firestore.py
 """
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -95,8 +100,11 @@ EMULATOR_LOCK_SECONDS = 2.0
 # A scenario that starts only once another one's world has stopped. Every world is a handful of processes
 # on one machine and the arms are compared on their timings, so a scenario added later takes a finished
 # one's place instead of adding to the peak load (a CI runner had none to spare: a harness call of another
-# scenario timed out when scenario 7 first ran beside all the others).
-STARTS_AFTER = {'closing_fails': 'unreachable'}
+# scenario timed out when scenario 7 first ran beside all the others). The arms are the suite's only timed
+# comparison, so every scenario waits for them: beside the seven scenario worlds a class median moved by
+# more than the tolerance between two runs of the same commit (a contended transaction and a wake's
+# busy-claim retries cost seconds each on a loaded runner), which measured the machine, not the rules.
+STARTS_AFTER = {**{name: 'arms' for name in SCENARIOS}, 'closing_fails': 'unreachable'}
 
 
 @pytest.fixture(scope='module')
@@ -406,9 +414,17 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
         before = report.cell(arms['baseline']['rows']['units'], kind, True)
         after = report.cell(arms[arm]['rows']['units'], kind, True)
         stages = [
-            ('committed to written', 'committed_at', 'written_at'),
             ('written to closed', 'written_at', 'closed_at'),
         ]
+        if kind != 'held':
+            # ``held``: the arms put the commit at different instants by design — baseline waits out the
+            # head wait, the cohort skips it — and the cohort's write is then a wake, which may meet a busy
+            # owner claim and retry on the coalescer's schedule (up to SETTLE_SECONDS + the busy delays).
+            # The span from commit to write therefore measures those two instants, not the class's cost.
+            # Its residual slack: the end-to-end median below carries the baseline follower's head wait, so a
+            # cohort regression smaller than that wait stays invisible for this class; the other classes'
+            # commit-to-write stages, which skip the same head, are the tight check for a slow wake.
+            stages.append(('committed to written', 'committed_at', 'written_at'))
         if kind != 'slow' or TIMING is PRODUCTION:
             # Compressed, the order wait of the slow class is the scripted retry (5 s) against a 10 s head
             # wait on a loaded machine, in either arm: it is reported, not compared.
@@ -421,6 +437,7 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
             if now > was + TOLERANCE:
                 problems.append(f'{kind}: {label}, median {now:.2f} s in the {arm} arm, {was:.2f} s in baseline')
     # Where the unit ahead cannot arrive in time, the wait is gone for the cohort and unchanged without the rules.
+    # The cohort's follower still pays the emulator's lock, contended on a loaded runner: allow three of those.
     for kind in ('dead', 'aged', 'held'):
         was = report.median(
             report.cell(arms['baseline']['rows']['units'], kind, True, followers=True), 'ready_at', 'committed_at'
@@ -428,9 +445,17 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
         now = report.median(
             report.cell(arms[arm]['rows']['units'], kind, True, followers=True), 'ready_at', 'committed_at'
         )
-        if was < TIMING.head_wait - 1 or now > max(3.0, TIMING.head_wait / 10):
+        if was < TIMING.head_wait - 1 or now > max(3.0, 3 * EMULATOR_LOCK_SECONDS):
             problems.append(f'{kind}: order wait {was:.2f} s in baseline, {now:.2f} s for the cohort')
     assert not problems, '\n'.join(problems)
+    # The class exists to prove the skip, not only a median: a median can hide one follower that waited and
+    # one that did not. The follower admitted behind its head commits without the head wait. (Later held
+    # followers are not gated: in the production timings their head's remaining hold can be shorter than its
+    # head wait by the time they are ready, and the skip is then correctly declined.)
+    gated = [unit for unit in report.cell(arms[arm]['rows']['units'], 'held', True, followers=True) if unit['gated']]
+    assert gated, 'the arm has no held follower admitted behind its head'
+    kept = [unit['sid'] for unit in gated if 'gone_head_skip' not in (unit.get('flags') or [])]
+    assert not kept, f'{arm}: held followers that kept the head wait: {kept}'
 
 
 def test_with_the_scans_paced_the_writing_instances_read_no_more_per_unit_than_in_baseline(runs):
@@ -563,8 +588,14 @@ def test_6_duplicate_early_and_late_wakes_write_each_row_once(runs):
     assert_delivered(result)
     posted, admitted = result['wakes_posted'], result['admitted_accounts']
     for phase, counts in posted.items():
-        # Every call named every account; only the cohort's are accepted.
-        assert counts['calls'] > 0 and counts['accepted'] == counts['calls'] * admitted, (phase, counts)
+        # Every attempt named every account; only the cohort's are accepted. A call the route did not
+        # acknowledge is a hint the product's sender would have dropped too, so it is counted as lost
+        # rather than failing the run; every attempt is still counted, and a phase the route never
+        # answered fails here instead of passing as if its wakes had made the duplicates.
+        assert counts['calls'] > 0, (phase, counts)
+        assert counts['acked'] + counts['lost'] == counts['calls'], (phase, counts)
+        assert counts['acked'] > 0, (phase, counts)
+        assert counts['accepted'] == counts['acked'] * admitted, (phase, counts)
     units = len(result['rows']['units'])
     assert wake_outcomes(result, 'accepted') >= 3 * units, 'too few wakes to call them duplicates'
     assert wake_outcomes(result, 'walk_empty') > 0, 'no wake found its row already written'
@@ -575,21 +606,37 @@ def test_6_duplicate_early_and_late_wakes_write_each_row_once(runs):
 def test_7_the_closing_step_fails_once_for_every_upload_while_the_scans_are_paced(runs):
     """Each upload's first closing attempt fails (an injected fault in the closing step, after the text
     is written). One writing instance, so only its own next attempt can close the upload.
+    Discovery can see a persisted receipt before a walk hands over its hint. Drop one unit's
+    hints to exercise that ordering and use the actual first-close source for every unit.
 
-    Bound, accounts rule commit_wake admits: closed within the first retry delay stretched by its whole
+    Bound, admitted accounts whose first close is owed or targeted: close within the first retry delay stretched by its whole
     jitter, plus three contended transactions on the emulator, two serving passes of a loaded machine and
     three seconds. That is below the scan pace in both timing modes: no paced read is involved, which the
     attempt counts by source below state exactly.
 
-    Bound, the other accounts: closed by the follow-up discovery read, as before the retry existed: within
-    the scan's first backoff step for a failed row plus one pace interval, two passes and five seconds."""
+    All other attempts close through discovery. Allow one paced read for the first attempt if it
+    was discovered, and bound recovery from the injected failure by the scan backoff plus one pace."""
     result = got(runs, 'closing_fails')
     assert_delivered(result)
     units = result['rows']['units']
     on, off = [unit for unit in units if unit['cohort']], [unit for unit in units if not unit['cohort']]
     assert len(on) == len(off) == 4
     assert len(result['instances']) == 1
-    assert result['instances'][0]['state']['closings_failed'] == len(units), 'the fault did not bite every upload'
+    state = result['instances'][0]['state']
+    first_failures, closed_by = state['first_close_failures'], state['closed_by']
+    unit_ids = {unit['sid'] for unit in units}
+    assert set(first_failures) == set(closed_by) == unit_ids, 'every upload must fail once and then close'
+    first_sources = Counter(attempt['source'] for attempt in first_failures.values())
+    walk_sources = {'owed', 'targeted'}
+    assert set(first_sources) <= walk_sources | {'discovered'}
+    forced_unit = result['discovery_unit']
+    assert forced_unit in {unit['sid'] for unit in on}
+    assert first_failures[forced_unit]['source'] == 'discovered'
+    assert closed_by[forced_unit] == 'discovered'
+    retried = {unit['sid'] for unit in on if first_failures[unit['sid']]['source'] in walk_sources}
+    rule_off = {unit['sid'] for unit in off if first_failures[unit['sid']]['source'] in walk_sources}
+    assert retried and rule_off, 'both walk-initiated cases must exercise the retry rule'
+    assert closed_by == {sid: 'retried' if sid in retried else 'discovered' for sid in unit_ids}
     retries = lambda outcome: instance_counter(
         result, 'omi_batch_pipeline_projection_closing_retry_total', outcome=outcome
     )
@@ -597,28 +644,36 @@ def test_7_the_closing_step_fails_once_for_every_upload_while_the_scans_are_pace
         result, 'omi_batch_pipeline_projection_followup_outcomes_by_source_total', outcome=outcome, source=source
     )
     closed = lambda source: instance_counter(result, 'omi_batch_pipeline_text_to_closed_seconds_count', source=source)
-    # Every first attempt was one a walk asked for, and failed.
-    assert attempts('retry', 'owed') + attempts('retry', 'targeted') >= len(units)
-    # The cohort's uploads got a retry, which closed them; a failure of any other account set none
-    # (``scheduled`` counts admitted owners only, ``rule_off`` the rest).
-    assert retries('scheduled') >= len(on) and retries('fired') >= len(on)
-    assert retries('rule_off') >= len(off)
-    assert attempts('completed', 'retried') == closed('retried') == len(on)
+    for source, count in first_sources.items():
+        assert attempts('retry', source) >= count, (source, first_sources)
+    assert retries('scheduled') >= len(retried) and retries('fired') >= len(retried)
+    assert retries('rule_off') >= len(rule_off)
+    assert attempts('completed', 'retried') == closed('retried') == len(retried)
     assert not retries('exhausted') and not retries('dropped_full') and not retries('owner_unknown')
-    # The others: left to the paced discovery read, which closed them.
-    assert attempts('completed', 'discovered') == closed('discovered') == len(off)
+    assert attempts('completed', 'discovered') == closed('discovered') == len(unit_ids - retried)
     assert closed('owed') == closed('targeted') == 0
     assert instance_counter(result, 'omi_batch_pipeline_projection_followup_outcomes_total', outcome='discovery_paced')
     pace, backoff = result['pace_seconds'], result['backoff_seconds']
     quick = RETRY_DELAYS[0] * (1 + RETRY_JITTER) + 3 * EMULATOR_LOCK_SECONDS + 2 * PASS + 3
     assert quick < pace
-    waited_on, waited_off = spans(on, 'written_at', 'closed_at'), spans(off, 'written_at', 'closed_at')
-    assert max(waited_on) <= quick, f'a retried upload closed after {max(waited_on):.1f} s'
-    assert max(waited_off) <= backoff + pace + 2 * PASS + 5, f'an upload closed after {max(waited_off):.1f} s'
-    # Every row the sweep wrote itself was found by the read the pace leaves alone. (How many it writes
-    # varies: no wake is sent for the other accounts, and an owner the sweep handed to the drain is the
-    # drain's from then on.)
+    for unit in units:
+        sid = unit['sid']
+        failed = first_failures[sid]
+        if sid in retried:
+            assert unit['closed_at'] - unit['written_at'] <= quick, sid
+        elif failed['source'] == 'discovered':
+            assert failed['at'] - unit['written_at'] <= pace + 2 * PASS + 5, sid
+            assert unit['closed_at'] - failed['at'] <= backoff + pace + 2 * PASS + 5, sid
+        else:
+            assert unit['closed_at'] - unit['written_at'] <= backoff + pace + 2 * PASS + 5, sid
+    # Every row the sweep wrote itself is counted with the read that found it. Which read found one varies
+    # between runs, and must: a new process reads the stock (the main cursor and the finish page) on its
+    # first pass whatever the pace, and again every pace interval, while the newest-commits read runs on
+    # every pass. A row a stock pass offers is counted ``main`` or ``finish`` (unit test
+    # ``test_the_sweep_names_the_read_that_found_each_row_it_writes``), so this world may carry those writes
+    # as well as ``newest`` ones; that no upload waited for one is the bounds and close sources above. How
+    # many rows the sweep writes at all also varies: no wake is sent for the other accounts, and an owner the
+    # sweep handed to the drain is the drain's from then on.
     writes = lambda **labels: instance_counter(result, 'omi_batch_pipeline_sweep_writes_total', **labels)
     by_sweep = sum(count for path, count in report.paths(result).items() if path.startswith('sweep/'))
-    assert writes(read='newest') == by_sweep
-    assert writes(read='main') == writes(read='finish') == 0
+    assert writes(read='newest') + writes(read='main') + writes(read='finish') == by_sweep

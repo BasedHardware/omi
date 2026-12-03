@@ -310,7 +310,7 @@ def _certify_scope(client, event, uid, reason, source, changed_at, now):
     return 'scope_verified'
 
 
-def _receipt_failure(client, event, authority, uid, reason, now, artifact, error):
+def _receipt_failure(client, event, authority, uid, reason, now, artifact, error, changed_at=None):
     data = event.to_dict()
     direct = 'artifact_id' in data
     attempts = _attempts(data.get('permanent_attempts'))
@@ -318,7 +318,9 @@ def _receipt_failure(client, event, authority, uid, reason, now, artifact, error
     retry = {
         'uid': uid,
         'reason': reason,
-        'changed_at': data['changed_at'],
+        # Keep the policy Commit's full precision: a retry's own create time
+        # is when the retry was written, not when the change committed.
+        'changed_at': data['changed_at'] if changed_at is None else changed_at,
         'conversation_id': data.get('conversation_id', ''),
         'scope_verified': data.get('scope_verified', False),
         'artifact_id': artifact.id,
@@ -376,6 +378,14 @@ def _run(client, event, now):
         or ('artifact_id' in data and (not _document_id(artifact_id) or index == len(NAMESPACES)))
     ):
         raise PermanentSweepError('malformed_intent')
+    if artifact_id is None and isinstance(event.create_time, datetime):
+        # This intent is written in the policy Commit itself, so its create
+        # time is that Commit at full server precision. changed_at carries a
+        # request-time transform, which can be stamped on a coarser grain (the
+        # Firestore emulator floors it to the millisecond); an artifact
+        # registered microseconds earlier would then look newer than the
+        # change and escape erasure. Receipt retries carry this exact bound.
+        changed_at = event.create_time
     if reason != 'account_deleted' and data.get('scope_verified') is not True:
         if artifact_id and reason == 'recording_policy' and not source:
             # A legacy receipt retry's create time identifies the retry, not the policy Commit.
@@ -421,9 +431,8 @@ def _run(client, event, now):
                 _advance(client, event.reference, authority, event, uid, reason, {'execute_at': pending + PAGE_RETRY})
                 return 'waiting_for_upload'
             if reason == 'recording_policy' and not source and receipt.get('record_lane_owner') != 'batch_live_v1':
-                return _receipt_failure(
-                    client, event, authority, uid, reason, now, snapshot, PermanentSweepError('recording_lane_unproven')
-                )
+                error = PermanentSweepError('recording_lane_unproven')
+                return _receipt_failure(client, event, authority, uid, reason, now, snapshot, error, changed_at)
             uri = None
             storage = None
             if not _already_cleaned(receipt, key):
@@ -431,7 +440,7 @@ def _run(client, event, now):
                 try:
                     uri = _pin(uid, receipt, storage)
                 except PermanentSweepError as error:
-                    return _receipt_failure(client, event, authority, uid, reason, now, snapshot, error)
+                    return _receipt_failure(client, event, authority, uid, reason, now, snapshot, error, changed_at)
             segment_id = receipt.get('segment_id')
             retire_audio = None
             if reason == 'recording_policy' and receipt.get('kind') == 'audio' and _document_id(segment_id):

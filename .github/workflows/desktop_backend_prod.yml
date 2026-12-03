@@ -368,6 +368,7 @@ jobs:
             --remove-secrets=PINECONE_API_KEY,PINECONE_HOST,/secrets/firebase/service-account.json
           env_vars: |
             STT_CAP_DISPATCH_ENFORCEMENT=false
+            DELETION_MARKER_FOUND_CACHE=false
             STT_CAP_DISPATCH_COHORT=
             STT_CAP_DISPATCH_LANES=live
             DEMAND_PROCESSING_ENABLED=false

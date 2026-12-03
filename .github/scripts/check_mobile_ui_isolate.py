@@ -162,6 +162,12 @@ RULES: tuple[Rule, ...] = (
         accept=lambda text, match: _in_ui_scope(text, match.start(), "list"),
     ),
     Rule(
+        "wal-index-sha256",
+        re.compile(r"\b_?sha256\s*\.\s*(?:convert|bind|startChunkedConversion)\s*\("),
+        "avoid per-save SHA-256 over index bytes (#27165); document a bounded input at the call site",
+        path_filter=re.compile(r"^app/lib/utils/wal_index_worker\.dart$"),
+    ),
+    Rule(
         "sync-file-io",
         re.compile(rf"\.(?:{SYNC_IO_METHODS})\s*\("),
         "the async File/Directory API (await file.readAsString(), dir.list(), FileStat.stat)",
