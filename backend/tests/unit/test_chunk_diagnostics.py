@@ -132,7 +132,19 @@ def test_firestore_page_replay_lookup_pagination_and_expiry(monkeypatch):
     uid = uuid4().hex
     payload = page()
     now = datetime.now(timezone.utc)
+    handle = f'bp_{uuid4()}'
+    payload['chunks'][0]['receipt'] = handle
+    intake = store.FirestoreTransaction.intake_reference(db, 'batch_pipeline_dev', handle)
+    intake.set({'owner_id': uid, 'content_id': 'fixture-content', 'accepted_at': 100})
+    ledger = store.sync_content_reference(db, uid, 'fixture-content')
+    ledger.set({'status': 'pending'})
     store.save_page(uid, payload)
+    pending_row = store.read_page(uid, payload['window'], None, now)['report']['chunks'][0]
+    assert pending_row['server'] == {'accepted_ms': 100000}
+    ledger.set({'status': 'completed', 'completed_at': 120.125, 'result': 'private fixture'})
+    completed_row = store.read_page(uid, payload['window'], None, now)['report']['chunks'][0]
+    assert completed_row['server'] == {'accepted_ms': 100000, 'processed_ms': 120125, 'content_processed': True}
+    assert 'phone_confirmed_ms' not in completed_row and 'receipt' not in completed_row
     store.save_page(uid, payload)
     second = {**payload, 'observed_ms': payload['observed_ms'] - 1, 'chunks': []}
     store.save_page(uid, second)

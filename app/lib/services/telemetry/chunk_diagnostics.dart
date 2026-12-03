@@ -13,6 +13,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/env/environment_profile.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/experiments/chunk_diagnostics_gate.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -174,8 +175,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
       final device = _prefs.btDevice;
       if (device.id.isEmpty) return;
       _nextAttempt = now.add(const Duration(minutes: 10));
-      final admitted = await AnalyticsManager()
-          .refreshBooleanFeatureFlag('mobile-private-chunk-diagnostics', requireSuccessfulReload: true);
+      final admitted = await ChunkDiagnosticsGate.refresh();
       if (!current()) return;
       if (!admitted) {
         _nextAttempt = now.add(_period);
