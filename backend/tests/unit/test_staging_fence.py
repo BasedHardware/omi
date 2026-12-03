@@ -1,6 +1,8 @@
 """Negative cases for the staging isolation fence: one per contract (i) bullet, plus the clean case."""
 
 import hashlib
+import os
+from unittest.mock import Mock
 
 import pytest
 
@@ -44,6 +46,36 @@ def test_clean_staging_env_passes():
     env = _clean_env()
     assert staging_violations(env) == []
     assert_staging_isolation(env)
+
+
+@pytest.mark.parametrize('workers', ['', '2'])
+def test_staging_sync_entrypoint_fences_both_worker_shapes(monkeypatch, workers):
+    import backend_server
+
+    env = {**_clean_env(), 'K_SERVICE': 'backend-sync-staging', 'OMI_BACKEND_SYNC_WORKERS': workers}
+    monkeypatch.setattr(os, 'environ', env)
+    monkeypatch.setattr(staging_fence, '_checked', False)
+    exec_single = Mock(side_effect=SystemExit)
+    run_supervisor = Mock()
+    monkeypatch.setattr(backend_server.os, 'execvp', exec_single)
+    monkeypatch.setattr(backend_server, 'run_workers', run_supervisor)
+
+    monkeypatch.setitem(env, 'FIRESTORE_DATABASE_ID', '(default)')
+    with pytest.raises(StagingFenceError):
+        backend_server.main()
+    exec_single.assert_not_called()
+    run_supervisor.assert_not_called()
+
+    monkeypatch.setitem(env, 'FIRESTORE_DATABASE_ID', 'staging')
+    if workers == '2':
+        backend_server.main()
+        run_supervisor.assert_called_once_with('main:app', 8080)
+        exec_single.assert_not_called()
+    else:
+        with pytest.raises(SystemExit):
+            backend_server.main()
+        exec_single.assert_called_once()
+        run_supervisor.assert_not_called()
 
 
 def test_non_staging_deployment_is_a_noop():
