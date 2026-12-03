@@ -347,6 +347,7 @@
     "Native Custody Observed",
     "Orphan Audio Reclaim",
     "Orphan Reclaim Dry Run",
+    "WAL Index Mix",
     "Orphan Audio Recovery",
     "Pendant Frames Dropped",
     "Recording Upload Completed",
@@ -2226,6 +2227,11 @@
    "purpose": "debug"
   },
   "Orphan Reclaim Dry Run": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug"
+  },
+  "WAL Index Mix": {
    "est_events_per_day": 2050,
    "identified": true,
    "purpose": "debug"
