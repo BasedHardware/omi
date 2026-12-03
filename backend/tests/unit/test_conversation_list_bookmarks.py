@@ -11,6 +11,7 @@ from prometheus_client import REGISTRY
 
 from database import conversation_list_bookmarks as list_bookmarks
 from database import conversations as conversations_db
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.other.list_budget import ListReadBudget
 
 UID = 'synthetic-owner'
@@ -73,6 +74,11 @@ def _docs(count, start=0):
     ]
 
 
+def _rows(docs):
+    scan = list_bookmarks.scan_row('created_at')
+    return [scan(doc) for doc in docs]
+
+
 def _sample(name, **labels):
     return REGISTRY.get_sample_value(name, labels) or 0
 
@@ -92,7 +98,7 @@ def test_plan_scope_and_levers(monkeypatch):
 def test_record_then_candidate_keeps_nanoseconds(monkeypatch, redis):
     plan = _plan(monkeypatch)
     docs = _docs(30)
-    plan.record(0, docs, 'created_at', has_more=True)
+    plan.record(0, _rows(docs), has_more=True)
     fresh = _plan(monkeypatch)
     stamp, doc_id = fresh.candidate(25)
     assert doc_id == 'c0024' and stamp == docs[24].get('created_at') and stamp.nanosecond == 123456789
@@ -107,8 +113,8 @@ def test_record_then_candidate_keeps_nanoseconds(monkeypatch, redis):
 
 def test_keeps_last_four_pages_and_replaces_same_start(monkeypatch, redis):
     for start in (0, 10, 20, 30, 40):
-        _plan(monkeypatch).record(start, _docs(10, start), 'created_at', has_more=True)
-    _plan(monkeypatch).record(20, _docs(5, 20), 'created_at', has_more=True)
+        _plan(monkeypatch).record(start, _rows(_docs(10, start)), has_more=True)
+    _plan(monkeypatch).record(20, _rows(_docs(5, 20)), has_more=True)
     pages = json.loads(zlib.decompress(next(iter(redis.values.values()))))['pages']
     assert [page[0] for page in pages] == [10, 30, 40, 20]
     assert _plan(monkeypatch).candidate(5) is None
@@ -117,14 +123,14 @@ def test_keeps_last_four_pages_and_replaces_same_start(monkeypatch, redis):
 
 
 def test_first_page_without_more_is_not_recorded(monkeypatch, redis):
-    _plan(monkeypatch).record(0, _docs(5), 'created_at', has_more=False)
+    _plan(monkeypatch).record(0, _rows(_docs(5)), has_more=False)
     assert redis.values == {}
 
 
 def test_unorderable_row_keeps_prefix(monkeypatch, redis):
     docs = _docs(6)
     docs[3]._data['created_at'] = None
-    _plan(monkeypatch).record(0, docs, 'created_at', has_more=True)
+    _plan(monkeypatch).record(0, _rows(docs), has_more=True)
     assert _plan(monkeypatch).candidate(3)[1] == 'c0002'
     assert _plan(monkeypatch).candidate(4) is None
 
@@ -153,7 +159,7 @@ def test_redis_down_is_an_outcome_not_an_error(monkeypatch):
     monkeypatch.setattr(list_bookmarks.Plan, '_redis', staticmethod(lambda: fake))
     plan = _plan(monkeypatch)
     assert plan.candidate(10) is None
-    plan.record(0, _docs(5), 'created_at', has_more=True)  # swallowed
+    plan.record(0, _rows(_docs(5)), has_more=True)  # swallowed
 
 
 def test_worth_skipping_and_count_reads():
@@ -231,3 +237,98 @@ def test_levers_off_keeps_the_offset_query_untouched(monkeypatch, redis):
     )
     assert [row['id'] for row in rows] == ['c4', 'c5', 'c6']
     assert redis.calls == 0
+
+
+class _Api:
+    def __init__(self):
+        self.calls = []
+
+    def begin_transaction(self, **kwargs):
+        self.calls.append(('begin', kwargs))
+        return type('R', (), {'transaction': b'tx-1'})()
+
+    def rollback(self, **kwargs):
+        self.calls.append(('rollback', kwargs))
+
+
+class _Client:
+    _database_string = 'projects/p/databases/(default)'
+    _rpc_metadata = ()
+
+    def __init__(self):
+        self._firestore_api = _Api()
+
+    def transaction(self, **kwargs):
+        from google.cloud.firestore_v1.transaction import Transaction
+
+        return Transaction(self, **kwargs)
+
+
+class _Ref:
+    def __init__(self):
+        self._client = _Client()
+
+    def limit(self, n):
+        return self
+
+    def offset(self, n):
+        return ('offset-query', n)
+
+    def order_by(self, *args, **kwargs):
+        return self
+
+
+class _FailingInSnapshot:
+    """A page fill whose snapshot read fails before any row reaches the caller."""
+
+    runs = []
+
+    def __init__(self):
+        self.consumed = 0
+        self.rows = []
+
+    def run(self, query, batch_limit, *, transaction=None):
+        _FailingInSnapshot.runs.append((query, transaction))
+        if transaction is not None:
+            raise RuntimeError('UNAVAILABLE')
+        self.rows = ['offset-row']
+        return self
+
+
+def test_snapshot_rpcs_are_bounded_and_a_failed_snapshot_read_falls_back_outside_it(monkeypatch):
+    plan = _plan(monkeypatch)
+    monkeypatch.setattr(
+        plan, 'candidate', lambda offset: (DatetimeWithNanoseconds(2026, 1, 1, tzinfo=timezone.utc), 'c1')
+    )
+    ref = _Ref()
+    _FailingInSnapshot.runs = []
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 30)
+    fill = list_bookmarks.fill_offset_page(
+        ref, _FailingInSnapshot, plan, offset=10, limit=5, sort_field='created_at', budget=budget
+    )
+    assert fill.rows == ['offset-row']
+    assert [transaction is None for _, transaction in _FailingInSnapshot.runs] == [False, True]
+    assert _FailingInSnapshot.runs[-1][0] == ('offset-query', 10)
+    calls = ref._client._firestore_api.calls
+    assert [name for name, _ in calls] == ['begin', 'rollback']
+    for _, kwargs in calls:
+        assert kwargs['retry'] is FIRESTORE_NO_RETRY
+        assert 0 < kwargs['timeout'] <= 1.0
+    assert not budget.truncated
+
+
+def test_rows_already_handed_over_keep_the_error(monkeypatch):
+    plan = _plan(monkeypatch)
+    monkeypatch.setattr(
+        plan, 'candidate', lambda offset: (DatetimeWithNanoseconds(2026, 1, 1, tzinfo=timezone.utc), 'c1')
+    )
+
+    class Published(_FailingInSnapshot):
+        def run(self, query, batch_limit, *, transaction=None):
+            self.consumed = 1
+            raise RuntimeError('UNAVAILABLE mid-page')
+
+    with pytest.raises(RuntimeError):
+        list_bookmarks.fill_offset_page(
+            _Ref(), Published, plan, offset=10, limit=5, sort_field='created_at', budget=None
+        )

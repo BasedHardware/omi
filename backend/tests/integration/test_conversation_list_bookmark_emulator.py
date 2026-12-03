@@ -186,12 +186,12 @@ def test_count_through_end_at_is_inclusive_position_with_ties(env):
     for position in (1, 2, 3, 4, 5, 10, 29, 30):
         anchor = env.col.document(order[position - 1]).get()
         bookmark = {'created_at': anchor.get('created_at'), '__name__': anchor.id}
-        snapshot = list_bookmarks.begin_snapshot(env.query())
+        snapshot = list_bookmarks.begin_snapshot(env.query(), None)
         try:
             assert list_bookmarks.count_through(ordered.end_at(bookmark), snapshot, None) == position
             after = list_bookmarks.ids_through(ordered.start_after(bookmark).limit(3), snapshot, None)
         finally:
-            list_bookmarks.end_snapshot(snapshot)
+            list_bookmarks.end_snapshot(snapshot, None)
         assert after == order[position : position + 3]
         assert after == [doc.id for doc in env.query().offset(position).limit(3).stream()]
 
@@ -202,14 +202,14 @@ def test_read_only_snapshot_pins_count_and_window(env):
     ordered = env.query().order_by('__name__', direction=firestore.Query.DESCENDING)
     anchor = env.col.document('c00004').get()
     bookmark = {'created_at': anchor.get('created_at'), '__name__': anchor.id}
-    snapshot = list_bookmarks.begin_snapshot(env.query())
+    snapshot = list_bookmarks.begin_snapshot(env.query(), None)
     try:
         before = list_bookmarks.count_through(ordered.end_at(bookmark), snapshot, None)
         env.col.document('zz-new').set({'created_at': BASE + timedelta(hours=1), 'discarded': False})
         window = list_bookmarks.ids_through(env.query().limit(2), snapshot, None)
         after = list_bookmarks.count_through(ordered.end_at(bookmark), snapshot, None)
     finally:
-        list_bookmarks.end_snapshot(snapshot)
+        list_bookmarks.end_snapshot(snapshot, None)
     assert (before, after) == (5, 5)
     assert window == ['c00000', 'c00001']
     assert [doc.id for doc in env.query().limit(2).stream()] == ['zz-new', 'c00000']
@@ -219,13 +219,13 @@ def test_count_over_projection_query(env):
     env.seed(_linear(12))
     ordered = env.query().select(['created_at']).order_by('__name__', direction=firestore.Query.DESCENDING)
     anchor = env.col.document('c00006').get()
-    snapshot = list_bookmarks.begin_snapshot(env.query())
+    snapshot = list_bookmarks.begin_snapshot(env.query(), None)
     try:
         count = list_bookmarks.count_through(
             ordered.end_at({'created_at': anchor.get('created_at'), '__name__': anchor.id}), snapshot, None
         )
     finally:
-        list_bookmarks.end_snapshot(snapshot)
+        list_bookmarks.end_snapshot(snapshot, None)
     assert count == 7
 
 

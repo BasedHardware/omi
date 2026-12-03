@@ -27,13 +27,15 @@ import math
 import random
 import zlib
 from datetime import datetime, timezone
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud import firestore
-from prometheus_client import Counter
+from prometheus_client import REGISTRY, Counter
 
 from config.firestore_read_levers import lever_enabled
+from database.firestore_retry import FIRESTORE_NO_RETRY
+from database.redis_connection import create_bounded_redis_client
 from utils.conversation_page_cursor import BookmarkDict, query_scope
 
 logger = logging.getLogger(__name__)
@@ -53,21 +55,30 @@ _FULL_COMPARE_RATE = 0.05
 _RPC_TIMEOUT_CAP_SECONDS = 1.0
 # Shadow reads only run while the request keeps at least this much of its wall budget.
 _SHADOW_MIN_REMAINING_SECONDS = 2.0
+# Page-map GET/SET wait at most this long; a stalled Redis falls back to the offset page.
+_REDIS_TIMEOUT_SECONDS = 0.5
+_redis_client: Any = None
 
-SHADOW = Counter(
+
+def _counter(name: str, doc: str, labels: Tuple[str, ...]) -> Counter:
+    # A module loaded twice (tests that reload database.conversations) reuses its series.
+    return getattr(REGISTRY, '_names_to_collectors', {}).get(name) or Counter(name, doc, list(labels))
+
+
+SHADOW = _counter(
     'omi_conversation_list_bookmark_shadow_total',
     'Shadow and live-compare outcomes of count-verified list bookmarks',
-    ['route', 'outcome'],
+    ('route', 'outcome'),
 )
-SERVE = Counter(
+SERVE = _counter(
     'omi_conversation_list_bookmark_serve_total',
     'Which first window an in-scope offset list page used',
-    ['route', 'outcome'],
+    ('route', 'outcome'),
 )
-READS_SAVED = Counter(
+READS_SAVED = _counter(
     'omi_conversation_list_bookmark_reads_saved_total',
     'Offset skip reads avoided (served) or that would be avoided (shadow_projected), net of count reads',
-    ['route', 'mode'],
+    ('route', 'mode'),
 )
 
 
@@ -81,6 +92,19 @@ def _stamp(value: Any) -> Optional[str]:
 
 def _unstamp(text: str) -> DatetimeWithNanoseconds:
     return DatetimeWithNanoseconds.from_rfc3339(text)
+
+
+def scan_row(sort_field: str) -> Callable[[Any], Tuple[Optional[str], str]]:
+    """What the page fill keeps per scanned row: its sort stamp (None when unorderable) and doc id."""
+
+    def row(doc: Any) -> Tuple[Optional[str], str]:
+        try:
+            stamp = _stamp(doc.get(sort_field))
+        except Exception:
+            stamp = None
+        return stamp, doc.id
+
+    return row
 
 
 def count_reads(count: int) -> int:
@@ -97,7 +121,6 @@ class Plan:
     """One request's bookmark decisions for one ``(uid, scope)``."""
 
     def __init__(self, *, uid: str, scope: str, route: str, shadow: bool, serve: bool):
-        self.uid = uid
         self.key = f'{_KEY_PREFIX}:{uid}:{scope}'
         self.route = route
         self.shadow = shadow
@@ -121,9 +144,12 @@ class Plan:
 
     @staticmethod
     def _redis():
-        from database import redis_db
-
-        return redis_db.request_deadline_redis_client()
+        # Its own bounded client: list routes set no request-deadline context, and an
+        # abandoned list future must never hang on a stalled Redis socket.
+        global _redis_client
+        if _redis_client is None:
+            _redis_client = create_bounded_redis_client(_REDIS_TIMEOUT_SECONDS)
+        return _redis_client
 
     def _load(self) -> Optional[str]:
         """Read the page map; return a failure outcome or None."""
@@ -157,21 +183,16 @@ class Plan:
                 try:
                     return _unstamp(stamp), doc_id
                 except (ValueError, TypeError):
-                    break
+                    continue  # An older page may still hold this offset.
         self.outcome('no_candidate')
         return None
 
-    def record(self, start: int, docs: Sequence[Any], sort_field: str, has_more: bool) -> None:
-        """Keep the rows this page scanned, in order, under its start offset."""
+    def record(self, start: int, scanned: Sequence[Tuple[Optional[str], Any]], has_more: bool) -> None:
+        """Keep the rows this page scanned (:func:`scan_row`), in order, under its start offset."""
         if start == 0 and not has_more:
             return  # A one-page list has no next page to serve.
         rows = []
-        for doc in docs:
-            try:
-                stamp = _stamp(doc.get(sort_field))
-            except Exception:
-                stamp = None
-            doc_id = getattr(doc, 'id', None)
+        for stamp, doc_id in scanned:
             if stamp is None or not isinstance(doc_id, str):
                 break  # A position past an unorderable row cannot be named; keep the prefix.
             rows.append([stamp, doc_id])
@@ -237,38 +258,51 @@ def full_compare_sampled() -> bool:
     return random.random() < _FULL_COMPARE_RATE
 
 
-def begin_snapshot(conversations_ref: Any) -> Any:
+def begin_snapshot(conversations_ref: Any, budget: Any) -> Any:
     """A begun read-only transaction: every read through it sees one snapshot.
 
     The pinned SDK (google-cloud-firestore 2.20.0) takes no ``read_time`` on
     queries, aggregations or transactions, so the count and the first window
     share a snapshot by reading inside one read-only transaction instead.
-    ``max_attempts=1``: nothing here may be retried behind the caller's back.
+    ``Transaction._begin`` takes no timeout or retry (the SDK default retries
+    for up to 60 s), so the RPC is issued here under the capped timeout, once.
     """
     # A query without a client raises here, and the caller reads the offset page instead.
-    transaction = conversations_ref._client.transaction(read_only=True, max_attempts=1)
-    transaction._begin()
+    client = conversations_ref._client
+    transaction = client.transaction(read_only=True, max_attempts=1)
+    response = client._firestore_api.begin_transaction(
+        request={'database': client._database_string, 'options': transaction._options_protobuf(None)},
+        metadata=client._rpc_metadata,
+        retry=FIRESTORE_NO_RETRY,
+        timeout=rpc_timeout(budget),
+    )
+    transaction._id = response.transaction
     return transaction
 
 
-def end_snapshot(transaction: Any) -> None:
+def end_snapshot(transaction: Any, budget: Any) -> None:
+    """Release the read-only transaction once, under the capped timeout; failure only logs."""
+    client = transaction._client
     try:
-        transaction._rollback()
+        client._firestore_api.rollback(
+            request={'database': client._database_string, 'transaction': transaction._id},
+            metadata=client._rpc_metadata,
+            retry=FIRESTORE_NO_RETRY,
+            timeout=rpc_timeout(budget),
+        )
     except Exception:
         logger.debug('conversation_list_bookmark: read-only rollback failed', exc_info=True)
+    finally:
+        transaction._clean_up()
 
 
 def count_through(query: Any, transaction: Any, budget: Any) -> int:
     """Rows of ``query`` (already ended at the anchor) at the transaction's snapshot."""
-    from database.firestore_retry import FIRESTORE_NO_RETRY
-
     result = query.count().get(transaction=transaction, timeout=rpc_timeout(budget), retry=FIRESTORE_NO_RETRY)
     return int(result[0][0].value)
 
 
 def ids_through(query: Any, transaction: Any, budget: Any) -> List[str]:
-    from database.firestore_retry import FIRESTORE_NO_RETRY
-
     return [
         doc.id for doc in query.stream(transaction=transaction, timeout=rpc_timeout(budget), retry=FIRESTORE_NO_RETRY)
     ]
@@ -289,58 +323,64 @@ def fill_offset_page(conversations_ref, page_fill, bookmarks, *, offset, limit, 
     Proof (SCA-6364): ``n`` = rows at or before the anchor in ``(sort DESC, __name__ DESC)`` order,
     counted in the same read-only snapshot as the first window. ``n == offset`` makes
     ``start_after(anchor)`` and ``offset(offset)`` the same result index, so the same rows.
-    Anything unproven reads the offset query as before.
+    Anything unproven, and any error before a row reached the caller, reads the offset query
+    outside the snapshot exactly as before.
     """
     offset_query = conversations_ref.limit(limit).offset(offset)
-    if bookmarks is None or offset <= 0:
-        return page_fill().run(offset_query, limit)
     anchor = bookmarks.candidate(offset)
     if anchor is None:
         return page_fill().run(offset_query, limit)
     ordered = conversations_ref.order_by('__name__', direction=firestore.Query.DESCENDING)
     position = BookmarkDict({sort_field: anchor[0], '__name__': anchor[1]})
     try:
-        snapshot = begin_snapshot(conversations_ref)
+        snapshot = begin_snapshot(conversations_ref, budget)
     except Exception:
         bookmarks.outcome('error')
         return page_fill().run(offset_query, limit)
+    fill = page_fill()
     try:
-        if not bookmarks.serve:
-            fill = page_fill().run(offset_query, limit, transaction=snapshot)
-            _shadow(bookmarks, fill, ordered, position, snapshot, offset=offset, limit=limit, budget=budget)
-            return fill
-        try:
-            count = count_through(ordered.end_at(position), snapshot, budget)
-        except Exception:
-            bookmarks.outcome('error')
-            return page_fill().run(offset_query, limit, transaction=snapshot)
-        if count == offset:
-            outcome, gap, first = 'match', 0, ordered.start_after(position).limit(limit)
-        elif worth_skipping(offset, count):
-            gap = offset - count
-            outcome, first = 'shift_behind', ordered.start_after(position).offset(gap).limit(limit)
-        else:
-            bookmarks.outcome('shift_ahead' if count > offset else 'shift_behind_far')
-            return page_fill().run(offset_query, limit, transaction=snapshot)
-        bookmarks.outcome(outcome)
-        fill = page_fill().run(first, limit, transaction=snapshot)
-        bookmarks.saved('served', offset - gap - count_reads(count))
-        if bookmarks.shadow and full_compare_sampled() and shadow_has_time(budget):
-            # Live compare: the offset window at the same snapshot must be the served window.
-            try:
-                expected = ids_through(offset_query, snapshot, budget)
-                bookmarks.compared(
-                    'live_match' if _same_first_window(expected, fill, width=limit, budget=budget) else 'live_divergent'
-                )
-            except Exception:
-                bookmarks.compared('live_error')
+        _fill_in_snapshot(fill, bookmarks, snapshot, offset_query, ordered, position, offset, limit, budget)
         return fill
+    except Exception:
+        if fill.consumed or fill.rows:
+            raise  # Rows already reached the caller; like the offset path, the error stands.
+        logger.warning('conversation_list_bookmark: snapshot read failed; offset page', exc_info=True)
+        bookmarks.outcome('error')
     finally:
-        end_snapshot(snapshot)
+        end_snapshot(snapshot, budget)
+    return page_fill().run(offset_query, limit)
+
+
+def _fill_in_snapshot(fill, bookmarks, snapshot, offset_query, ordered, position, offset, limit, budget):
+    if not bookmarks.serve:
+        fill.run(offset_query, limit, transaction=snapshot)
+        _shadow(bookmarks, fill, ordered, position, snapshot, offset=offset, limit=limit, budget=budget)
+        return
+    count = count_through(ordered.end_at(position), snapshot, budget)
+    if count == offset:
+        outcome, gap, first = 'match', 0, ordered.start_after(position).limit(limit)
+    elif worth_skipping(offset, count):
+        gap = offset - count
+        outcome, first = 'shift_behind', ordered.start_after(position).offset(gap).limit(limit)
+    else:
+        bookmarks.outcome('shift_ahead' if count > offset else 'shift_behind_far')
+        fill.run(offset_query, limit, transaction=snapshot)
+        return
+    bookmarks.outcome(outcome)
+    fill.run(first, limit, transaction=snapshot)
+    bookmarks.saved('served', offset - gap - count_reads(count))
+    if bookmarks.shadow and full_compare_sampled() and shadow_has_time(budget):
+        # Live compare: the offset window at the same snapshot must be the served window.
+        try:
+            expected = ids_through(offset_query, snapshot, budget)
+            same = _same_first_window(expected, fill, width=limit, budget=budget)
+            bookmarks.compared('live_match' if same else 'live_divergent')
+        except Exception:
+            bookmarks.compared('live_error')
 
 
 def _same_first_window(expected, fill, *, width, budget):
-    scanned = [doc.id for doc in fill.scanned()[:width]]
+    scanned = [doc_id for _, doc_id in fill.scanned()[:width]]
     # The page scanned the whole window, or reached the query's end without being cut short.
     complete = len(scanned) >= width or not (fill.has_more or (budget is not None and budget.truncated))
     return same_window(expected[:width], scanned, complete=complete)

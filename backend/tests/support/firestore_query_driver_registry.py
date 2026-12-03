@@ -164,10 +164,11 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
-    'database.conversation_list_bookmarks.fill_offset_page': '2f38bbf90a3a21582d71890d38b5839b9d75a1fdda1ac8a185eb5d48f734045e',
+    'database.conversation_list_bookmarks._fill_in_snapshot': '64c91ae6c24abe7a983a0e42e5878a6f2c8327b53e904a0ce02f57457a6936f5',
+    'database.conversation_list_bookmarks.fill_offset_page': 'e621978d9e24c8eaebd0416d34849f6315c8ad1173748d496223a50158f308eb',
     'database.conversation_list_bookmarks._shadow': '533ab50a1db373715c723148452d640f70c5476ebcacb383afc00b737f63ced9',
-    'database.conversation_list_bookmarks.count_through': '90087870d40750dbbc03685a9c87fa81bb0fed7e5f6e774c45e572cc5ee70ad7',
-    'database.conversation_list_bookmarks.ids_through': '861edb35830ac4c4cbc5c4166233a53d6a2e8b3b67edd77f46311344aea778ea',
+    'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
+    'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
     'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
@@ -189,7 +190,7 @@ BODY_DIGEST = {
     'database.batch_census_export._scope': '239ed05dc6fef88f4ed8a88b870867f37623329cb96d8b1131278a52a3652dc8',
     'database.batch_pipeline_allowance_migration.candidates': '04c9beae56ec6091544a2ec69a8ba170032dbe3670697b704db2f88d513bc5cb',
     'database.conversation_batch_purge_jobs.RunProgress.pending_segments': '86b3d882fe3c575b3a540bb00d1845c941c5256d99848c4dc89917eb707ff3cc',
-    'database.conversations._PageFill._run_lean': '5ad7d66329eaba01090a31b6d98ef35ec22ece5d8b7b9e2f6992ee57b507c318',
+    'database.conversations._PageFill._run_lean': '772433aaab54cf200cccd36c08e18e260c385283e5c93ebee74b0775df961459',
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
@@ -1443,7 +1444,7 @@ _BOOKMARK_PROOF_REASON = (
     'index as the offset and cursor pages. It runs only with a bookmark lever on, offset > 0 and a list_route, all '
     'held neutral by the list drivers; emulator coverage: tests/integration/test_conversation_list_bookmark_emulator.py'
 )
-for _bookmark_fn in ('fill_offset_page', '_shadow', 'count_through', 'ids_through'):
+for _bookmark_fn in ('fill_offset_page', '_fill_in_snapshot', '_shadow', 'count_through', 'ids_through'):
     _add(
         CoveredByEntry(
             f'database.conversation_list_bookmarks.{_bookmark_fn}',

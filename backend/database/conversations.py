@@ -57,6 +57,7 @@ from models.transcript_segment import TranscriptSegment, legacy_conversation_seg
 from utils import encryption
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
 from config.firestore_read_levers import lever_enabled
+from database import conversation_list_bookmarks as list_bookmarks
 from config.recording_speakers import stamp_scope_index, with_creation_scope_index
 from config.record_audio import record_identity
 from utils.sync.stage import current_stage
@@ -1197,7 +1198,7 @@ class _PageFill:
     would charge every full page one more read to save that rare request.
     """
 
-    def __init__(self, conversations_ref, *, limit, budget, visible, scout=None, consume=None):
+    def __init__(self, conversations_ref, *, limit, budget, visible, scout=None, consume=None, scan=None):
         self.conversations_ref = conversations_ref
         self.limit = limit
         self.budget = budget
@@ -1211,7 +1212,8 @@ class _PageFill:
         self.rows: List[Dict[str, Any]] = []
         self.last_doc = None
         self.consumed = 0
-        # Every consumed storage snapshot, in order; ``scanned()`` trims rewound rows.
+        # ``scan(doc)`` of every consumed row, in order, when a list bookmark records them.
+        self._scan = scan
         self._trail: List[Any] = []
         self.skipped = 0
         self.has_more = False
@@ -1219,8 +1221,14 @@ class _PageFill:
         self.cap = _HIDDEN_ROW_PAGE_SKIP_CAP if budget is not None else _UNBUDGETED_HIDDEN_ROW_SKIP_CAP
 
     def scanned(self) -> List[Any]:
-        """The storage rows this page consumed, in query order (list bookmarks record them)."""
+        """``scan`` of the storage rows this page consumed, in query order; rewound rows are trimmed."""
         return self._trail[: self.consumed]
+
+    def _advance(self, doc) -> None:
+        self.consumed += 1
+        self.last_doc = doc
+        if self._scan is not None:
+            self._trail.append(self._scan(doc))
 
     def run(self, query, batch_limit, *, transaction=None):
         """``transaction`` reads only the first window (a read-only snapshot); refills read live."""
@@ -1251,9 +1259,7 @@ class _PageFill:
                     except ListReadBudgetExhausted:
                         self._unconsumed_row_pending = True
                         raise
-                self.consumed += 1
-                self._trail.append(doc)
-                self.last_doc = doc
+                self._advance(doc)
                 if not visible:
                     self.skipped += 1
                     if self.scout is not None and conversation is not None and self.scout.hidden(conversation):
@@ -1314,9 +1320,7 @@ class _PageFill:
                     if self.consume is not None:
                         self.budget.check()
                     if hidden:
-                        self.consumed += 1
-                        self._trail.append(doc)
-                        self.last_doc = doc
+                        self._advance(doc)
                         self.skipped += 1
                         if self.skipped >= self.cap:
                             stop = True
@@ -1325,9 +1329,7 @@ class _PageFill:
                     if rewind is None:
                         rewind = (self.consumed, self.last_doc)
                     pending.append((doc, self.consumed, self.last_doc))
-                    self.consumed += 1
-                    self._trail.append(doc)
-                    self.last_doc = doc
+                    self._advance(doc)
                     if len(self.rows) + len(pending) >= self.limit:
                         stop = True
                         break
@@ -1636,17 +1638,16 @@ def _collect_visible_conversation_page(
         return finish(conversations, last_doc, storage_rows=len(conversations), has_more=has_more)
 
     def page_fill():
+        scan = list_bookmarks.scan_row(sort_field) if bookmarks is not None else None
         return _PageFill(
-            conversations_ref, limit=limit, budget=budget, visible=visible, scout=scout, consume=consume_row
+            conversations_ref, limit=limit, budget=budget, visible=visible, scout=scout, consume=consume_row, scan=scan
         )
 
     bookmarks = None
     if first_page_ref is not None:
-        fill = page_fill().run(first_page_ref.limit(limit), limit)
+        first_query = first_page_ref.limit(limit)
     else:
         if list_route is not None:
-            from database import conversation_list_bookmarks as list_bookmarks
-
             bookmarks = list_bookmarks.plan_for(
                 uid=uid,
                 list_route=list_route,
@@ -1673,23 +1674,18 @@ def _collect_visible_conversation_page(
                 # Nothing was read, so there is no position to resume from; a retry
                 # would pay the same charge and stop here again.
                 return finish([], None, storage_rows=0, has_more=False)
-        if bookmarks is None or offset <= 0:
-            fill = page_fill().run(conversations_ref.limit(limit).offset(offset), limit)
-        else:
-            fill = list_bookmarks.fill_offset_page(
-                conversations_ref,
-                page_fill,
-                bookmarks,
-                offset=offset,
-                limit=limit,
-                sort_field=sort_field,
-                budget=budget,
-            )
+        first_query = conversations_ref.limit(limit).offset(offset)
+    if bookmarks is None or offset <= 0:
+        fill = page_fill().run(first_query, limit)
+    else:
+        fill = list_bookmarks.fill_offset_page(
+            conversations_ref, page_fill, bookmarks, offset=offset, limit=limit, sort_field=sort_field, budget=budget
+        )
     rows = finish(
         fill.rows, fill.last_doc, storage_rows=fill.consumed, has_more=fill.has_more, hidden_rows=fill.skipped
     )
     if bookmarks is not None:
-        bookmarks.record(offset, fill.scanned(), sort_field, fill.has_more)
+        bookmarks.record(offset, fill.scanned(), fill.has_more)
     return rows
 
 
