@@ -180,7 +180,13 @@ async def test_pl487_kill_switch_stops_stamps_and_expiry_but_not_requeue(h, monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('error', [ValueError('another refusal'), RuntimeError(BARRIER_NOT_CLOSED)])
-async def test_pl487_other_failures_keep_their_own_retry_and_never_expire(h, monkeypatch, error):
+@pytest.mark.parametrize('failure_backoff,delay', [('on', 3600), ('off', 60)])
+async def test_pl487_other_failures_keep_their_own_retry_and_never_expire(
+    h, monkeypatch, error, failure_backoff, delay
+):
+    # The row is three days old: other failures back off by age (SCA-6215), or
+    # keep the flat 60 s with RECORD_DRAIN_FAILURE_BACKOFF off. Neither expires.
+    monkeypatch.setenv('RECORD_DRAIN_FAILURE_BACKOFF', failure_backoff)
     before = write(h, record_dead_letter_deadline_at=T0 - 1)
 
     async def refuse(*_args, **_kwargs):
@@ -188,7 +194,7 @@ async def test_pl487_other_failures_keep_their_own_retry_and_never_expire(h, mon
 
     monkeypatch.setattr(live, 'admit_recording', refuse)
     await live.drain_recordings(h.store)
-    assert read(h) == {**before, **retry_fields(T0, 60)}
+    assert read(h) == {**before, **retry_fields(T0, delay)}
 
 
 @pytest.mark.asyncio
