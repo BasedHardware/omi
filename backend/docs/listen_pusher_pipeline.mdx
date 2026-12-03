@@ -6,6 +6,8 @@ description: "Sequence diagrams and finalization policy for the /v4/listen WebSo
 
 # Listen + Pusher Pipeline — Sequence Diagrams
 
+The [pendant journal serving contract](./listen_pusher_pipeline/changes/2026-12-03-pendant-journal-serving.md) documents optional epoch registration, STORED, worker recovery and owner erasure.
+
 `BATCH_FINAL_PASS_ENABLED` defaults on; production binds it explicitly on Cloud
 Run backend/sync/sync-backfill/integration and via the shared ConfigMap on GKE
 backend-listen/Pusher and installed sync workers. Direct and queued final passes

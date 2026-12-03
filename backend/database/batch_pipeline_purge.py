@@ -289,6 +289,10 @@ def purge_batch_owner(
         delete_uri = delete_batch_object
     # Sweep before deleting reservations: crash orphans have no receipt URI.
     # Failure leaves metadata and quota reachable and the purge incomplete.
+    if default_storage_cleanup and conversation_id is None:
+        from database.pendant_journal_erasure import erase_owner
+
+        erase_owner(uid, client=client)
     if default_storage_cleanup:
         purge_record_wal_owner(uid, conversation_id)
     deleted = 0
