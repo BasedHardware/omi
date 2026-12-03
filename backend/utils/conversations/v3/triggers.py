@@ -313,7 +313,7 @@ def changed(uid, cid, *, manual_end=False, batch_landed_at=None, wake_key=None):
     if store.mark_pending(uid, cid, manual_end=manual_end):
         if batch_landed_at is not None and _wake_held_finish(uid, cid, batch_landed_at):
             return
-        enqueue_pending(uid, manual_end_id=cid if manual_end else None, wake_key=wake_key)
+        enqueue_pending(uid, manual_end_id=cid if manual_end else None, **({'wake_key': wake_key} if wake_key else {}))
 
 
 def enqueue_pending(uid, *, manual_end_id=None, wake_key=None):

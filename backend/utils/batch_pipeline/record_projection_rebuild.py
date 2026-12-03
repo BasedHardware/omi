@@ -12,6 +12,7 @@ from database._client import get_firestore_client
 from utils.other import storage, raw_audio_read
 from utils.other.relay_archive_recovery import validated_uncovered_packs
 from utils.other.relay_recovery_metrics import SAMPLES
+from utils.observability.reasons import ReasonFamily, SyncPlaybackAudioFilesOutcome, reason_label
 
 logger = logging.getLogger(__name__)
 SYNC_PLAYBACK_AUDIO_FILES = Counter(
@@ -189,4 +190,6 @@ def persist_sync_playback(uid: str, cid: str, row: dict) -> None:
             jobs.mark_due(uid, cid)
         except Exception:
             pass
-    SYNC_PLAYBACK_AUDIO_FILES.labels(outcome=outcome).inc()
+    SYNC_PLAYBACK_AUDIO_FILES.labels(
+        outcome=reason_label(ReasonFamily.SYNC_PLAYBACK_AUDIO_FILES, outcome, SyncPlaybackAudioFilesOutcome)
+    ).inc()
