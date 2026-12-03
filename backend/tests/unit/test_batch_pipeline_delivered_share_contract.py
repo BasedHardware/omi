@@ -28,7 +28,19 @@ def test_split_and_combined_exports_carry_the_rule_identically():
 
 def test_rule_thresholds_match_the_sampler_constants():
     rule = _rules(MONITORING / 'alerts/batch-delivered-share.json')[RULE_UID]
-    expr = rule['data'][0]['model']['expr']
+    query = rule['data'][0]
+    model = query['model']
+    assert query['datasourceUid'] == 'beuxmaq8oxhq8e'
+    assert model['datasource'] == {'type': 'stackdriver', 'uid': query['datasourceUid']}
+    assert query['queryType'] == model['queryType'] == 'promQL'
+    promql = model['promQLQuery']
+    assert promql['projectName'] == 'based-hardware'
+    expr = promql['expr']
+    assert expr.count('job="omi-cloud-run-application-metrics"') == 3
+    # A complete outage must produce a breach value of 1, even when the delivered share is zero.
+    assert '< bool' in expr
+    threshold = next(query['model'] for query in rule['data'] if query['refId'] == rule['condition'])
+    assert threshold['conditions'][0]['evaluator'] == {'params': [0], 'type': 'gt'}
     assert f'{module.BASELINE_FACTOR:g} *' in expr
     assert f'>= {module.MIN_VOLUME}' in expr
     assert 'omi_batch_pipeline_delivered_share_ratio' in expr
