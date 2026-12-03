@@ -15,6 +15,9 @@ class WalIndexInventory {
   var _nextToken = 0;
   bool seedsExistingIndex = false;
   String? seedPath;
+
+  /// A row of the load this owner took its tokens from.
+  Wal? seedRow;
   final _seeded = HashSet<Wal>.identity();
 
   void primeLoaded(Iterable<Wal> loaded) {
@@ -26,6 +29,7 @@ class WalIndexInventory {
       if (token == null) continue;
       seedsExistingIndex = true;
       seedPath = wal.loadedIndexSource;
+      seedRow ??= wal;
       _tokens[wal] = token;
       _indexedTokens.add(token);
       _seeded.add(wal);
@@ -72,6 +76,9 @@ class WalIndexInventory {
   }
 
   WalTrackedList track(Iterable<Wal> source) => WalTrackedList._(this, source);
+
+  /// The token this owner sends the index worker for [wal]; null for a row it never tracked.
+  int? tokenOf(Wal wal) => _tokens[wal];
 
   /// Exceptional recovery only: disk order may have compacted since tokens
   /// were assigned. Rebuild with our namespace, including every custody bucket,

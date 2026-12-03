@@ -265,11 +265,13 @@ class WalFileManager {
   }
 
   // Capture only sendable inputs in the isolate closure.
-  static Future<({T value, List<Wal>? repair, RetirementBindings? bindings})> _readIndexFile<T>(
+  static Future<({T value, List<Wal>? repair, RetirementBindings? bindings, String stamp})> _readIndexFile<T>(
       String path, T Function(List<Wal>) project,
       {required bool includeBindings}) {
     indexReadsForTesting++;
     return offUiIsolate(() {
+      // Journal first, snapshot second: see readWalJournalSync.
+      final journal = readWalJournalSync(walIndexJournalPath(path));
       // omi-perf-allow: sync-file-io -- runs inside wal_index_decode with a zero threshold.
       final bytes = File(path).readAsBytesSync();
       final envelope = jsonDecode(utf8.decode(bytes));
@@ -278,7 +280,7 @@ class WalFileManager {
       }
       // A journal that names this snapshot holds the commits made since it was written. They are part of
       // the index whatever the experiment says now: a build with the journal off must fold it in, not skip it.
-      final image = overlayWalJournal(envelope, bytes.length, walIndexJournalPath(path));
+      final image = overlayWalJournal(envelope, bytes.length, journal);
       final result = _decodeIndex(image.entries, image.tokens, path);
       // Bindings describe what this snapshot file itself holds; receipt retirement wants two such files.
       final entries = envelope['wals'] as List;
@@ -287,7 +289,12 @@ class WalFileManager {
           ? LiveWalReceipt.retirementBindings(entries
               .map((entry) => LiveWalReceipt.retirementCandidate(entry, readable: snapshotRowsRead ? true : null)))
           : null;
-      return (value: project(result.wals), repair: result.invalid ? result.wals : null, bindings: bindings);
+      return (
+        value: project(result.wals),
+        repair: result.invalid ? result.wals : null,
+        bindings: bindings,
+        stamp: walIndexImageStamp(image)
+      );
     }, size: 1, threshold: 0, debugName: 'wal_index_decode');
   }
 
@@ -300,6 +307,12 @@ class WalFileManager {
       final result = await _readIndexFile(file.path, project, includeBindings: includeBindings);
       final bindings = result.bindings;
       if (bindings != null && revision == _indexRevision) _retirementBindings[file.path] = bindings;
+      final value = result.value;
+      if (value is List<Wal>) {
+        for (final wal in value) {
+          _loadStamps[wal] = result.stamp;
+        }
+      }
       final loaded = result.repair;
       if (loaded != null) {
         await _quarantineIndex(file, 'invalid_entry');
@@ -319,9 +332,14 @@ class WalFileManager {
     }
   }
 
+  // Per loaded row: what the read that gave it its token saw (see walIndexImageStamp).
+  static final _loadStamps = Expando<String>('walIndexLoadStamp');
+
+  /// [seedRow] is any row of the load the caller's tokens come from; the worker checks it seeds from that state.
   static Future<WalIndexWorker> createIndexWorker({
     bool seedFromDisk = false,
     String? seedPath,
+    Wal? seedRow,
     @visibleForTesting SendPort? beforeWriteForTesting,
   }) =>
       _saveLock.withResource(() async {
@@ -332,6 +350,7 @@ class WalFileManager {
             publishProjections: _publishIndexProjections,
             seedFromDisk: seedFromDisk,
             seedPath: seedPath,
+            seedStamp: seedRow == null ? null : _loadStamps[seedRow],
             journalMaxRecords: journalMaxRecordsForTesting ?? WalIndexWorker.defaultJournalMaxRecords,
             journalMaxBytes: journalMaxBytesForTesting ?? WalIndexWorker.defaultJournalMaxBytes,
             faultForTesting: indexWorkerFaultForTesting,

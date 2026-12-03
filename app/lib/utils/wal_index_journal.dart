@@ -166,21 +166,39 @@ class WalIndexImage {
   int get appliedRecords => journalApplies ? journal!.records.length : 0;
 }
 
-/// [envelope] is the decoded snapshot (a map with a `wals` list) read from a file of [byteLength] bytes.
+/// Names what a reader saw: the snapshot, and how much of a journal applied to it. The loader hands it to the
+/// index worker, which seeds itself from the same files later: if another writer changed them in between, the
+/// two would give rows different tokens, so the worker refuses the seed and is rebuilt from memory instead.
+String walIndexImageStamp(WalIndexImage image) =>
+    '${image.snapshotId}|${image.journalApplies ? image.journal!.validLength : '-'}';
+
+/// Reads the journal beside an index. Null when there is none.
+///
+/// Read the journal BEFORE the snapshot. A writer replaces the snapshot first and the journal second, so a reader
+/// that goes the other way round can meet a checkpoint in between, hold the old snapshot with the new journal,
+/// and take the journal for one that names another snapshot: the commits of the old journal would be missing.
+/// Journal first, the pair is always whole: old journal with old snapshot, old journal with a new snapshot that
+/// already holds its commits (the journal is then ignored), or new with new.
 /// Runs synchronously: call it inside an isolate that may block.
-WalIndexImage overlayWalJournal(Map<String, dynamic> envelope, int byteLength, String journalPath) {
-  final entries = envelope['wals'] as List;
-  final snapshotId = walSnapshotId(envelope, byteLength);
+WalJournalScan? readWalJournalSync(String journalPath) {
   final file = File(journalPath);
-  // omi-perf-allow: sync-file-io -- callers are the index worker and the index decode isolate.
-  if (!file.existsSync()) return WalIndexImage(entries, null, snapshotId, null, false);
-  final WalJournalScan scan;
   try {
     // omi-perf-allow: sync-file-io -- callers are the index worker and the index decode isolate.
-    scan = scanWalJournal(file.readAsBytesSync());
+    if (!file.existsSync()) return null;
+    // omi-perf-allow: sync-file-io -- callers are the index worker and the index decode isolate.
+    return scanWalJournal(file.readAsBytesSync());
   } on FileSystemException {
-    return WalIndexImage(entries, null, snapshotId, WalJournalScan(null, null, const [], 0, 0), false);
+    // Present but unreadable: a journal that cannot be used.
+    return WalJournalScan(null, null, const [], 0, 0);
   }
+}
+
+/// [envelope] is the decoded snapshot (a map with a `wals` list) read from a file of [byteLength] bytes, and
+/// [scan] the journal read before it with [readWalJournalSync].
+WalIndexImage overlayWalJournal(Map<String, dynamic> envelope, int byteLength, WalJournalScan? scan) {
+  final entries = envelope['wals'] as List;
+  final snapshotId = walSnapshotId(envelope, byteLength);
+  if (scan == null) return WalIndexImage(entries, null, snapshotId, null, false);
   final tokens = scan.tokens;
   var applies = scan.snapshotId == snapshotId;
   if (applies && tokens != null) {

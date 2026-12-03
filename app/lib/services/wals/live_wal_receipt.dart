@@ -194,6 +194,26 @@ class LiveWalReceipt {
 
   static Future<Set<String>> _indexedBasenames(File primary, File backup) async {
     final names = <String>{};
+    // A row committed since the last snapshot exists only in the index journal. Every name a journal record
+    // carries counts as indexed, whichever snapshot the journal belongs to: this set only withholds deletion.
+    // The journal is read before the snapshots: a checkpoint in between moves its rows into the new snapshot,
+    // which is read after, so no name can fall between the two reads.
+    final journal = File(walIndexJournalPath(primary.path));
+    final journalType = await FileSystemEntity.type(journal.path, followLinks: false);
+    if (journalType != FileSystemEntityType.notFound) {
+      if (journalType != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index journal path');
+      final bytes = await journal.readAsBytes();
+      names.addAll(await offUiIsolate(() {
+        final basenames = <String>[];
+        for (final record in scanWalJournal(bytes).records) {
+          for (final row in record.changed.values) {
+            final filePath = row is Map ? row['file_path'] : null;
+            if (filePath is String) basenames.add(path.basename(filePath).toLowerCase());
+          }
+        }
+        return basenames;
+      }, size: bytes.length, threshold: 0, debugName: 'live_wal_purge_journal'));
+    }
     final indexes = [primary, backup];
     // Index repair can discard a malformed row while retaining its file
     // reference in the quarantine copy. Missing canonical files alone do
@@ -219,24 +239,6 @@ class LiveWalReceipt {
         }
         return basenames;
       }, size: content.length, threshold: 0, debugName: 'live_wal_purge_index'));
-    }
-    // A row committed since the last snapshot exists only in the index journal. Every name a journal record
-    // carries counts as indexed, whichever snapshot the journal belongs to: this set only withholds deletion.
-    final journal = File(walIndexJournalPath(primary.path));
-    final journalType = await FileSystemEntity.type(journal.path, followLinks: false);
-    if (journalType != FileSystemEntityType.notFound) {
-      if (journalType != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index journal path');
-      final bytes = await journal.readAsBytes();
-      names.addAll(await offUiIsolate(() {
-        final basenames = <String>[];
-        for (final record in scanWalJournal(bytes).records) {
-          for (final row in record.changed.values) {
-            final filePath = row is Map ? row['file_path'] : null;
-            if (filePath is String) basenames.add(path.basename(filePath).toLowerCase());
-          }
-        }
-        return basenames;
-      }, size: bytes.length, threshold: 0, debugName: 'live_wal_purge_journal'));
     }
     return names;
   }

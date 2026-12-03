@@ -309,6 +309,8 @@ void main() {
       model[7] = _row(7, status: WalStatus.miss);
       model.remove(0);
       await worker.apply({7: model[7]!}, [0], journal: true);
+      // The start-up checkpoint follows that reply; an empty save waits for it, so the files are at rest.
+      await worker.apply({}, [], journal: true);
       expect(await load(), model.map((token, row) => MapEntry(token, jsonDecode(_canonical(row)))));
     });
 
@@ -350,6 +352,41 @@ void main() {
       final custody = await WalFileManager.loadCustodyIndex();
       expect(custody.index.rows, hasLength(6));
       expect(WalFileManager.indexReadsForTesting, reads, reason: 'the worker published it; the index is not re-read');
+    });
+
+    test('a reader that meets a checkpoint or a rollback between its two reads still gets every row', () async {
+      final model = {for (var i = 0; i < 6; i++) i: _row(i)};
+      await main().writeAsString(_snapshot(model.values));
+      final worker = await start(maxRecords: 3);
+      model[6] = _row(6);
+      await worker.apply({6: model[6]!}, [], journal: true);
+      model[2] = _row(2, retry: 4);
+      await worker.apply({2: model[2]!}, [], journal: true);
+
+      List<String> read(WalJournalScan? journalReadFirst) {
+        final bytes = main().readAsBytesSync();
+        final image =
+            overlayWalJournal(jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>, bytes.length, journalReadFirst);
+        return [for (final entry in image.entries) _canonical(entry)];
+      }
+
+      // The reader takes the journal, then a checkpoint replaces snapshot and journal, then it takes the snapshot.
+      var early = readWalJournalSync(journal().path);
+      expect(early!.records, hasLength(2));
+      model[7] = _row(7);
+      await worker.apply({7: model[7]!}, [], journal: true); // third record: the checkpoint follows
+      await worker.apply({}, [], journal: true);
+      expect(writes.map((w) => w['kind']), contains('checkpoint'));
+      expect(read(early), rowsOf(model), reason: 'the old journal is ignored; the new snapshot holds its rows');
+
+      // The same with the rollback save in between.
+      model[8] = _row(8);
+      await worker.apply({8: model[8]!}, [], journal: true);
+      early = readWalJournalSync(journal().path);
+      model[9] = _row(9);
+      await worker.apply({9: model[9]!}, [], journal: false);
+      expect(journal().existsSync(), isFalse);
+      expect(read(early), rowsOf(model));
     });
 
     test('another writer that touched the journal makes the next save write everything', () async {

@@ -56,7 +56,8 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
         final snapshot = rebuild ? _indexInventory.recoverySnapshot() : null;
         worker = await (_indexWorker ??= WalFileManager.createIndexWorker(
             seedFromDisk: !rebuild && _indexInventory.seedsExistingIndex,
-            seedPath: rebuild ? null : _indexInventory.seedPath));
+            seedPath: rebuild ? null : _indexInventory.seedPath,
+            seedRow: rebuild ? null : _indexInventory.seedRow));
         // A replacement can survive a failed disk write with its rows cached.
         // Keep sending removals on retry even when rebuilding a full snapshot.
         // Read at every save: the journal can be switched on or off between any two of them.
@@ -76,4 +77,13 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
   static Future<void> _saveFullSnapshot(List<Wal> wals) async {
     if (!await WalFileManager.saveWals(wals)) throw const FileSystemException('wal index save failed');
   }
+}
+
+/// What integration tests compare with the files on disk: the ledger's own token for a row and the rows its
+/// inventory counts as uploaded.
+extension WalIndexLedgerInspection on LocalWalSyncImpl {
+  @visibleForTesting
+  int? indexTokenForTesting(Wal wal) => _indexInventory.tokenOf(wal);
+  @visibleForTesting
+  Set<Wal> get indexUploadedForTesting => Set.identity()..addAll(_indexInventory.uploaded);
 }

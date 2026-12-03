@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/custody_index.dart';
@@ -22,6 +23,7 @@ typedef WalIndexWrite = ({String kind, int micros, int bytes, int rows, int tota
 typedef _WorkerArgs = ({
   String path,
   String? seedPath,
+  String? seedStamp,
   SendPort events,
   SendPort? beforeWrite,
   bool publish,
@@ -103,6 +105,7 @@ class WalIndexWorker {
     bool seedFromDisk = false,
     bool publishProjections = false,
     String? seedPath,
+    String? seedStamp,
     Future<void> Function(Future<WorkerIndexCommit?> Function())? serialize,
     SendPort? beforeWriteForTesting,
     int journalMaxRecords = defaultJournalMaxRecords,
@@ -116,6 +119,7 @@ class WalIndexWorker {
         (
           path: path,
           seedPath: seedPath ?? (seedFromDisk ? path : null),
+          seedStamp: seedStamp,
           events: worker._events.sendPort,
           beforeWrite: beforeWriteForTesting,
           publish: publishProjections,
@@ -141,9 +145,15 @@ class WalIndexWorker {
     }
   }
 
+  /// Test-only: called once when a worker isolate ends, so a test that stands for a killed process can stop
+  /// every later write before the next line of the app runs.
+  @visibleForTesting
+  static void Function(WalIndexWorker worker)? deathHookForTesting;
+
   void _fail(FileSystemException error) {
     if (_failure != null) return;
     _failure = error;
+    deathHookForTesting?.call(this);
     if (!_ready.isCompleted) _ready.completeError(error);
     for (final reply in _pending.values) {
       reply.completeError(error);
@@ -192,8 +202,17 @@ class WalIndexWorker {
 }
 
 void _runIndexWorker(_WorkerArgs args) async {
-  final (:path, :seedPath, :events, :beforeWrite, :publish, :journalMaxRecords, :journalMaxBytes, fault: faultSpec) =
-      args;
+  final (
+    :path,
+    :seedPath,
+    :seedStamp,
+    :events,
+    :beforeWrite,
+    :publish,
+    :journalMaxRecords,
+    :journalMaxBytes,
+    fault: faultSpec
+  ) = args;
   final projected = <int, _Projection>{};
   RetirementBindings? previousMain;
   final requests = ReceivePort();
@@ -269,20 +288,33 @@ void _runIndexWorker(_WorkerArgs args) async {
     } on FileSystemException catch (_) {}
   }
 
+  // A worker that starts without a seed (an empty index, a rebuilt worker) must still know a journal is there,
+  // or a whole-file save would leave it behind.
+  try {
+    journalOnDisk = await journalFile.exists();
+  } on FileSystemException catch (_) {
+    journalOnDisk = true;
+  }
   if (seedPath != null) {
     try {
       final source = File(seedPath);
+      // Journal first, snapshot second, as every reader. The loader assigned row tokens from this same pair.
+      final seedJournal = readWalJournalSync(journalFile.path);
       final bytes = await source.readAsBytes();
       final decoded = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-      // The loader assigned row tokens from this same snapshot and journal.
-      final image = overlayWalJournal(decoded, bytes.length, journalFile.path);
+      final image = overlayWalJournal(decoded, bytes.length, seedJournal);
+      // With a journal on either side, the loader's tokens are only right for the exact state it read.
+      final stamp = walIndexImageStamp(image);
+      if (seedStamp != null && stamp != seedStamp && !(stamp.endsWith('|-') && seedStamp.endsWith('|-'))) {
+        throw const FileSystemException('index changed between its load and the worker seed');
+      }
       final tokens = image.tokens;
       for (var i = 0; i < image.entries.length; i++) {
         rows[tokens == null ? i : tokens[i]] =
             Wal.fromJson(Map<String, dynamic>.from(image.entries[i] as Map)).toJson();
       }
       final scan = image.journal;
-      journalOnDisk = scan != null;
+      journalOnDisk = journalOnDisk || scan != null;
       if (seedPath == path) {
         snapshotId = image.snapshotId;
         snapshotBytes = bytes.length;
@@ -450,6 +482,7 @@ void _runIndexWorker(_WorkerArgs args) async {
       projected.remove(token);
     }
     try {
+      fault('request');
       if (beforeWrite != null) {
         final resume = ReceivePort();
         beforeWrite.send(resume.sendPort);
@@ -492,6 +525,7 @@ void _runIndexWorker(_WorkerArgs args) async {
                 throw const FileSystemException('injected', '', OSError('No space left on device', 28));
               }
               await attached.writeFrom(frame);
+              fault('append_written');
               await attached.flush();
             } catch (_) {
               // Cut a partial record: a later record after a torn one would never be replayed.
