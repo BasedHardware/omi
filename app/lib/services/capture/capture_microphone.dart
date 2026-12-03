@@ -156,14 +156,17 @@ extension _MicrophoneCapture on CaptureController {
       await _drainMicrophone();
     } finally {
       try {
-        if (_micUsedBatch) await _mobileStandardBatch?.finishRecording();
+        if (_micUsedBatch) {
+          final batch = _mobileStandardBatch;
+          if (batch == null) throw StateError('Missing capture journal');
+          await batch.finishRecording();
+        }
       } finally {
         final sync = _wal.getSyncs().phone;
-        if (sync is LocalWalSyncImpl && recording != null && owner != null) {
-          await sync.finishRecording(recording, owner);
-        } else {
-          await sync.finalizeCurrentSession();
+        if (sync is! LocalWalSyncImpl || recording == null || owner == null) {
+          throw StateError('Cannot verify recording custody');
         }
+        await sync.finishRecording(recording, owner);
       }
     }
     updateRecordingState(RecordingState.stop);

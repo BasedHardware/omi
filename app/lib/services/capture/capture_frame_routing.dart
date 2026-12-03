@@ -76,7 +76,7 @@ extension _CaptureFrameRouting on CaptureController {
     var walAccepted = false;
     if (_isWalSupported) {
       final phone = _wal.getSyncs().phone;
-      walAccepted = frames.isNotEmpty && (microphone || phone is LocalWalSyncImpl);
+      walAccepted = frames.isNotEmpty && phone is LocalWalSyncImpl;
       for (final frame in frames) {
         final positioned = phone.onFrameCaptured(frame, captureRoot: _captureEvidenceRoot);
         if (frames.length == 1) positionedFrame = positioned;
