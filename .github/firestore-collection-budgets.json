@@ -654,10 +654,6 @@
       "site": "backend/testing/batch_push_chain/worker.py",
       "expression": "f'{NAMESPACE}_jobs'",
       "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
-    },
-    {
-      "collection": "batch_pipeline_privacy_global",
-      "reason": "One operator-written configuration document (epoch) for SCA-3508 privacy reuse. Each backend-listen or pusher process reads it at most once per 60 s while it serves live operations, plus one retry per 5 s while it is unreadable. It carries no queue, lease, retry or progress state and is never polled per unit of work."
     }
   ]
 }
