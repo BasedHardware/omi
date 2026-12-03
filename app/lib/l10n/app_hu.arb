@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Felvételmegbízhatósági jelentések megosztása",
+    "chunkTimelineSharingDescription": "Körülbelül 12 óránként megosztja az Omi ügyfélszolgálatával a szakaszok pontos rögzítési idejét, a feltöltés és a visszaigazolás állapotát, valamint az eszköz állapotát. A fiókjához kapcsolt jelentéseket 30 napig tároljuk. Hangot és beszélgetésszöveget nem tartalmaznak.",
     "@@locale": "hu",
     "sessionExpiredSignInAgain": "A munkamenet lejárt — jelentkezz be újra.",
     "appTitle": "Omi",

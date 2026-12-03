@@ -9,6 +9,13 @@ class AppLocalizationsFi extends AppLocalizations {
   AppLocalizationsFi([String locale = 'fi']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Jaa tallennuksen luotettavuusraportit';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Jaa noin 12 tunnin välein Omin tuen kanssa osien tarkat tallennusajat, lähetyksen ja vahvistuksen tila sekä laitteen kunto. Raportit yhdistetään tiliisi ja säilytetään 30 päivää. Ne eivät sisällä ääntä tai keskustelutekstiä.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Istunto on vanhentunut — kirjaudu uudelleen.';
 
   @override

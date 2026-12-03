@@ -9,6 +9,13 @@ class AppLocalizationsTr extends AppLocalizations {
   AppLocalizationsTr([String locale = 'tr']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Kayıt güvenilirliği raporlarını paylaş';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Yaklaşık 12 saatte bir bölümlerin kesin kayıt zamanlarını, yükleme ve onay durumunu ve cihazın durumunu Omi destek ekibiyle paylaş. Raporlar hesabınla ilişkilendirilir, 30 gün saklanır ve ses ya da konuşma metni içermez.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Oturumun süresi doldu — tekrar giriş yapın.';
 
   @override

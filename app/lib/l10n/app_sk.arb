@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Zdieľať správy o spoľahlivosti nahrávania",
+    "chunkTimelineSharingDescription": "Približne každých 12 hodín odošlite podpore Omi presné časy nahrávania úsekov, stav nahratia a potvrdenia a stav zariadenia. Správy sú prepojené s vaším účtom, uchovávajú sa 30 dní a neobsahujú zvuk ani text rozhovorov.",
     "@@locale": "sk",
     "sessionExpiredSignInAgain": "Platnosť relácie vypršala — prihláste sa znova.",
     "appTitle": "Omi",

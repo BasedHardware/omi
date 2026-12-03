@@ -9,6 +9,13 @@ class AppLocalizationsBg extends AppLocalizations {
   AppLocalizationsBg([String locale = 'bg']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Споделяне на отчети за надеждността на записа';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Приблизително на всеки 12 часа изпращайте на поддръжката на Omi точните времена на запис на фрагментите, статуса на качване и потвърждение и състоянието на устройството. Отчетите са свързани с профила ви, пазят се 30 дни и не съдържат звук или текст на разговори.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Сесията изтече — влезте отново.';
 
   @override

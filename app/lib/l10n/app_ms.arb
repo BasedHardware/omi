@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Kongsi laporan kebolehpercayaan rakaman",
+    "chunkTimelineSharingDescription": "Kira-kira setiap 12 jam, kongsi waktu rakaman tepat bagi setiap segmen, status muat naik dan pengesahan serta keadaan peranti dengan sokongan Omi. Laporan dipautkan kepada akaun anda dan disimpan selama 30 hari, tanpa audio atau teks perbualan.",
     "@@locale": "ms",
     "sessionExpiredSignInAgain": "Sesi tamat tempoh — log masuk semula.",
     "appTitle": "Omi",

@@ -9,6 +9,13 @@ class AppLocalizationsEt extends AppLocalizations {
   AppLocalizationsEt([String locale = 'et']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Jaga salvestamise töökindluse aruandeid';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Jaga umbes iga 12 tunni järel Omi toega lõikude täpseid salvestusaegu, üleslaadimise ja kinnitamise olekut ning seadme seisundit. Aruanded seotakse sinu kontoga, neid säilitatakse 30 päeva ning need ei sisalda heli ega vestluste teksti.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Seanss aegus — logige uuesti sisse.';
 
   @override

@@ -217,6 +217,7 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # server-owned and rate-limited separately by worker scheduling.
     "memory_imports:batch": (60, 3600),
     # Memory mutations — lightweight Firestore writes
+    "diagnostics:chunk-upload": (96, 3600),
     "memories:modify": (120, 3600),
     # Memory review queue — lightweight read/resolve workflow over review artifacts
     "memories:review": (120, 3600),

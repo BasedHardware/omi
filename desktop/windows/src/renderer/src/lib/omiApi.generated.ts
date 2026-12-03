@@ -1413,6 +1413,34 @@ export interface CheckVerificationResponse {
   verified: boolean;
 }
 
+export interface Chunk {
+  end_ms: number;
+  estimated: boolean;
+  key: string;
+  phone_accepted_ms?: number | null;
+  phone_confirmed_ms?: number | null;
+  receipt?: string | null;
+  sealed_ms?: number | null;
+  start_ms: number;
+  state: "empty_local" | "miss" | "uploaded" | "synced" | "corrupted" | "outsideRecoveryWindow" | "unsupportedAudio" | "uploadRejected";
+}
+
+export interface ChunkReport {
+  build?: number | null;
+  chunks: Array<Chunk>;
+  firmware?: string | null;
+  health: Health;
+  observed_ms: number;
+  omitted: number;
+  page: number;
+  pages: number;
+  platform: "ios" | "android";
+  report_id: string;
+  since_ms: number;
+  version: 1;
+  window: number;
+}
+
 export interface ChunkSpan {
   end: number;
   start: number;
@@ -3278,6 +3306,17 @@ export interface HarnessEdit {
 
 export interface HasSpeechProfileResponse {
   has_profile: boolean;
+}
+
+export interface Health {
+  battery_max?: number | null;
+  battery_min?: number | null;
+  failed_connects?: number | null;
+  packets_expected?: number | null;
+  packets_received?: number | null;
+  pending_audio_ms?: number | null;
+  reconnects?: number | null;
+  weakest_disconnect_rssi?: number | null;
 }
 
 export interface HeldAudioRecording {
@@ -7055,6 +7094,8 @@ export interface OmiApiSchemas {
   "ChatUsageQuota": ChatUsageQuota;
   "CheckVerificationRequest": CheckVerificationRequest;
   "CheckVerificationResponse": CheckVerificationResponse;
+  "Chunk": Chunk;
+  "ChunkReport": ChunkReport;
   "ChunkSpan": ChunkSpan;
   "CleanerMemory": CleanerMemory;
   "ClickUpListsResponse": ClickUpListsResponse;
@@ -7281,6 +7322,7 @@ export interface OmiApiSchemas {
   "HTTPValidationError": HTTPValidationError;
   "HarnessEdit": HarnessEdit;
   "HasSpeechProfileResponse": HasSpeechProfileResponse;
+  "Health": Health;
   "HeldAudioRecording": HeldAudioRecording;
   "HeldAudioSummary": HeldAudioSummary;
   "HiddenNoiseCountsResponse": HiddenNoiseCountsResponse;
@@ -10947,6 +10989,16 @@ export interface OmiApiPaths {
         "200": ChannelLinkReceipt;
         "401": void;
         "404": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/mobile/chunk-diagnostics": {
+    post: {
+      operationId: "upload_chunk_diagnostics_v1_mobile_chunk_diagnostics_post";
+      responses: {
+        "201": unknown;
+        "401": void;
         "422": HTTPValidationError;
       };
     };
@@ -19580,6 +19632,27 @@ export async function unlink_v1_messaging_links__link_id__delete(path: { link_id
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function upload_chunk_diagnostics_v1_mobile_chunk_diagnostics_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ChunkReport, init?: OmiApiClientInit): Promise<unknown> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mobile/chunk-diagnostics`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function upload_device_diagnostics_v1_mobile_device_diagnostics_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: DiagnosticsUpload, init?: OmiApiClientInit): Promise<DiagnosticsReceipt> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/mobile/device-diagnostics`;
@@ -24613,4 +24686,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 560 client methods generated.
+// Total: 561 client methods generated.

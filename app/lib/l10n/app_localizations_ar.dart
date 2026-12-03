@@ -9,6 +9,13 @@ class AppLocalizationsAr extends AppLocalizations {
   AppLocalizationsAr([String locale = 'ar']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'مشاركة تقارير موثوقية التسجيل';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'كل 12 ساعة تقريبًا، شارك مع دعم Omi أوقات تسجيل المقاطع الدقيقة وحالة الرفع والتأكيد وحالة الجهاز. تُحفظ التقارير لمدة 30 يومًا وتُربط بحسابك ولا تشمل الصوت أو نص المحادثات.';
+
+  @override
   String get sessionExpiredSignInAgain => 'انتهت صلاحية الجلسة — سجّل الدخول مرة أخرى.';
 
   @override

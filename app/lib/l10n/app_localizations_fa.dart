@@ -9,6 +9,13 @@ class AppLocalizationsFa extends AppLocalizations {
   AppLocalizationsFa([String locale = 'fa']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'اشتراک‌گذاری گزارش‌های قابلیت اطمینان ضبط';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'تقریباً هر ۱۲ ساعت، زمان دقیق ضبط هر بخش، وضعیت بارگذاری و تأیید و وضعیت دستگاه را با پشتیبانی Omi به اشتراک بگذارید. گزارش‌ها به حساب شما مرتبط می‌شوند و ۳۰ روز نگهداری می‌شوند. صدا یا متن مکالمه در آن‌ها نیست.';
+
+  @override
   String get sessionExpiredSignInAgain => 'جلسه منقضی شد — دوباره وارد شوید.';
 
   @override

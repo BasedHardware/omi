@@ -9,6 +9,13 @@ class AppLocalizationsHe extends AppLocalizations {
   AppLocalizationsHe([String locale = 'he']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'שיתוף דוחות על אמינות ההקלטה';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'בערך כל 12 שעות יישלחו לתמיכה של Omi זמני ההקלטה המדויקים של המקטעים, מצב ההעלאה והאישור ומצב המכשיר. הדוחות מקושרים לחשבון שלך ונשמרים למשך 30 יום, ללא שמע או טקסט של שיחות.';
+
+  @override
   String get sessionExpiredSignInAgain => 'ההפעלה פגה — יש להתחבר שוב.';
 
   @override

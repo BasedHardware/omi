@@ -1,0 +1,303 @@
+// Sends bounded technical metadata from retained phone recordings.
+// Exact chunk timing is a separate, account-specific choice on the Diagnostics screen.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/widgets.dart';
+import 'package:http/http.dart' as http;
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/env/env.dart';
+import 'package:omi/env/environment_profile.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
+
+const _period = Duration(hours: 12);
+final _receipt = RegExp(r'^(bp_wh_[0-9a-f]{64}|(bp_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$');
+
+/// Never serialize the WAL itself: it also owns audio, locations and conversation material.
+Map<String, Object>? chunkDiagnosticRow(Wal wal,
+    {required String uid, required Hmac key, required int consentMs, required int sinceMs, required int observedMs}) {
+  if (wal.ownerUid != uid ||
+      wal.storage != WalStorage.disk ||
+      wal.playbackCopy ||
+      wal.holdForUser ||
+      wal.onDeviceOnly ||
+      wal.capturedOnDeviceOnly == true ||
+      wal.status == WalStatus.inProgress) {
+    return null;
+  }
+  final interval = syncUploadAudioBounds([wal]);
+  if (!interval.start.isFinite || !interval.end.isFinite || interval.end < interval.start) return null;
+  final start = (interval.start * 1000).round();
+  final end = (interval.end * 1000).round();
+  if (start < consentMs || start > observedMs || end >= 4102444800000) return null;
+  final empty = wal.status == WalStatus.synced && wal.uploadRejectionReason == WalUploadRejection.emptyClip;
+  final confirmed = wal.status == WalStatus.synced && !empty ? wal.syncedAt * 1000 : 0;
+  final accepted = wal.uploadedAt * 1000;
+  if (wal.status == WalStatus.synced && max(end, max(confirmed, accepted)) < sinceMs) return null;
+  final handle = wal.jobId ?? wal.lastDiagnosticReceipt;
+  return {
+    'key': key.convert(utf8.encode(wal.custodyPath)).toString(),
+    'start_ms': start,
+    'end_ms': end,
+    'estimated': wal.clockRun != null,
+    'state': empty ? 'empty_local' : wal.status.name,
+    if (wal.sealedAtMs case final stamp? when stamp > 0 && stamp < 4102444800000) 'sealed_ms': stamp,
+    if (accepted > 0 && accepted < 4102444800000) 'phone_accepted_ms': accepted,
+    if (confirmed > 0 && confirmed < 4102444800000) 'phone_confirmed_ms': confirmed,
+    if (handle != null && _receipt.hasMatch(handle)) 'receipt': handle,
+  };
+}
+
+class _PendingReport {
+  final String owner;
+  final int consent;
+  final int observed;
+  final List<String> pages;
+  int next = 0;
+
+  _PendingReport(this.owner, this.consent, this.observed, this.pages);
+}
+
+class ChunkDiagnostics with WidgetsBindingObserver {
+  static final instance = ChunkDiagnostics();
+  final _prefs = SharedPreferencesUtil();
+  LocalWalSyncImpl? _phone;
+  Timer? _timer;
+  http.Client? _client;
+  bool _busy = false;
+  _PendingReport? _pending;
+  int _revision = 0;
+  DateTime? _nextAttempt;
+
+  String _prefix(String uid) => 'chunk_diagnostics_${sha256.convert(utf8.encode(uid))}';
+  int enabledSince(String uid) {
+    final since = _prefs.getInt('${_prefix(uid)}_since');
+    return since > _prefs.getInt('chunk_diagnostics_revoked_at') ? since : 0;
+  }
+
+  Future<bool> setEnabled(String uid, bool value) async {
+    if (AuthService.instance.captureSessionSnapshot(expectedUid: uid) == null) return false;
+    _cancel();
+    final base = _prefix(uid);
+    if (value) {
+      if (enabledSince(uid) > 0) return true;
+      if (!AnalyticsManager.trackingEnabled) return false;
+      final random = Random.secure();
+      if (!await _prefs.saveString('${base}_salt', base64Encode(List.generate(32, (_) => random.nextInt(256))))) {
+        return false;
+      }
+    }
+    return _prefs.saveInt('${base}_since', value ? DateTime.now().millisecondsSinceEpoch : 0);
+  }
+
+  void start(LocalWalSyncImpl phone) {
+    stop();
+    if (!Platform.isIOS && !Platform.isAndroid) return;
+    _phone = phone;
+    WidgetsBinding.instance.addObserver(this);
+    AnalyticsManager.trackingConsent.addListener(_cancel);
+    AnalyticsManager.settledIdentity.addListener(_cancel);
+    _timer = Timer.periodic(const Duration(minutes: 10), (_) => unawaited(sendIfDue()));
+    unawaited(sendIfDue());
+  }
+
+  void _cancel() {
+    _revision++;
+    _pending = null;
+    _client?.close();
+    _nextAttempt = null;
+  }
+
+  void stop() {
+    if (_timer == null) return;
+    _timer?.cancel();
+    _timer = null;
+    WidgetsBinding.instance.removeObserver(this);
+    AnalyticsManager.trackingConsent.removeListener(_cancel);
+    AnalyticsManager.settledIdentity.removeListener(_cancel);
+    _phone = null;
+    _cancel();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(sendIfDue());
+  }
+
+  Future<void> sendIfDue() async {
+    final phone = _phone;
+    if (_busy || phone == null || !phone.fleetInventoryReady || !AnalyticsManager.trackingEnabled) return;
+    _busy = true;
+    try {
+      final auth = AuthService.instance;
+      final session = auth.captureSessionSnapshot();
+      final base = Env.apiBaseUrl;
+      if (session == null ||
+          base == null ||
+          ![AppEnvironmentProfile.production, AppEnvironmentProfile.mobileBeta]
+              .any((p) => Uri.parse(base).resolve('/') == Uri.parse(p.defaultApiBaseUrl)) ||
+          Env.hasApiBaseUrlOverride) {
+        return;
+      }
+      final uid = session.ownerUid;
+      final enabled = enabledSince(uid);
+      final prefix = _prefix(uid);
+      final last = _prefs.getInt('${prefix}_last');
+      final now = DateTime.now().toUtc();
+      final observed = now.millisecondsSinceEpoch;
+      if (enabled <= 0 ||
+          now.isBefore(_nextAttempt ?? DateTime(1970)) ||
+          observed - max(last, enabled) < _period.inMilliseconds) {
+        return;
+      }
+      final generation = phone.sessionGeneration;
+      final revision = _revision;
+      bool current() =>
+          revision == _revision &&
+          identical(_phone, phone) &&
+          phone.sessionGeneration == generation &&
+          phone.fleetInventoryReady &&
+          AnalyticsManager.trackingEnabled &&
+          AnalyticsManager.settledIdentity.value == uid &&
+          auth.isSessionSnapshotCurrent(session) &&
+          enabledSince(uid) == enabled;
+      if (!current()) return;
+      final device = _prefs.btDevice;
+      if (device.id.isEmpty) return;
+      _nextAttempt = now.add(const Duration(minutes: 10));
+      final admitted = await AnalyticsManager()
+          .refreshBooleanFeatureFlag('mobile-private-chunk-diagnostics', requireSuccessfulReload: true);
+      if (!current()) return;
+      if (!admitted) {
+        _nextAttempt = now.add(_period);
+        return;
+      }
+      final token = await auth.getIdToken();
+      if (!current() || token == null || token.isEmpty) return;
+      var pending = _pending;
+      if (pending == null ||
+          pending.owner != uid ||
+          pending.consent != enabled ||
+          observed - pending.observed >= const Duration(days: 1).inMilliseconds) {
+        final salt = _prefs.getString('${prefix}_salt');
+        if (salt.isEmpty) return;
+        final key = Hmac(sha256, base64Decode(salt));
+        final rows = await phone.getAllWals();
+        final since = max(enabled, max(last, observed - const Duration(days: 30).inMilliseconds));
+        final chunks = <Map<String, Object>>[];
+        var omitted = 0;
+        for (var i = 0; i < rows.length; i++) {
+          if (i % 100 == 0) {
+            await Future<void>.delayed(Duration.zero);
+            if (!current()) return;
+          }
+          final row = chunkDiagnosticRow(rows[i],
+              uid: uid,
+              key: key,
+              consentMs: max(enabled, observed - const Duration(days: 30).inMilliseconds),
+              sinceMs: since,
+              observedMs: observed);
+          if (row == null) continue;
+          if (chunks.length == 200 * 64) {
+            omitted++;
+          } else {
+            chunks.add(row);
+          }
+        }
+        final health = await _health(device.id, since, observed);
+        if (omitted == 0) {
+          health['pending_audio_ms'] = chunks
+              .where((c) => c['state'] == 'miss')
+              .fold<int>(0, (total, c) => total + (c['end_ms'] as int) - (c['start_ms'] as int));
+        }
+        final pages = max(1, (chunks.length + 199) ~/ 200);
+        final firmware = device.firmwareRevision;
+        final bodies = <String>[];
+        for (var page = 0; page < pages; page++) {
+          bodies.add(jsonEncode({
+            'version': 1,
+            'window': observed ~/ _period.inMilliseconds,
+            'observed_ms': observed,
+            'since_ms': since,
+            'report_id': key.convert(utf8.encode('report/$observed')).toString(),
+            'page': page,
+            'pages': pages,
+            'omitted': omitted,
+            'platform': Platform.operatingSystem,
+            'build': int.tryParse(PlatformManager.instance.appBuild),
+            if (RegExp(r'^\d{1,4}\.\d{1,4}\.\d{1,4}$').hasMatch(firmware)) 'firmware': firmware,
+            'health': health,
+            'chunks': chunks.sublist(page * 200, min((page + 1) * 200, chunks.length)),
+          }));
+        }
+        if (!current()) return;
+        pending = _pending = _PendingReport(uid, enabled, observed, bodies);
+      }
+      final client = _client = http.Client();
+      final uri = Uri.parse('${base.endsWith('/') ? base : '$base/'}v1/mobile/chunk-diagnostics');
+      while (pending.next < pending.pages.length) {
+        if (!current()) return;
+        final request = http.Request('POST', uri)
+          ..followRedirects = false
+          ..headers.addAll({'Authorization': 'Bearer $token', 'Content-Type': 'application/json'})
+          ..body = pending.pages[pending.next];
+        final response = await client.send(request).timeout(const Duration(seconds: 15));
+        await response.stream.drain<void>().timeout(const Duration(seconds: 5));
+        if (response.statusCode != 201) return;
+        pending.next++;
+      }
+      if (current() && await _prefs.saveInt('${prefix}_last', pending.observed)) _pending = null;
+    } catch (_) {
+      // A later app wake retries; telemetry cannot fail a recording or show a dialog.
+    } finally {
+      _client?.close();
+      _client = null;
+      _busy = false;
+    }
+  }
+
+  Future<Map<String, int>> _health(String id, int since, int now) async {
+    final result = <String, int>{};
+    final native = BleHostApi();
+    try {
+      final snapshot = await native.getDeviceDiagnostics(id).timeout(const Duration(seconds: 2));
+      final events = snapshot.disconnectHistory.where((e) => e.timestamp >= since && e.timestamp <= now);
+      result['reconnects'] = events.where((e) => e.timeToReconnectMs > 0).length;
+      result['failed_connects'] = events.where((e) => e.eventType == 'fail_to_connect').length;
+      final levels = events.map((e) => e.lastRssi).where((v) => v >= -127 && v < 0);
+      if (levels.isNotEmpty) result['weakest_disconnect_rssi'] = levels.reduce(min);
+    } catch (_) {}
+    try {
+      final samples = await native.getBatteryHistory(id).timeout(const Duration(seconds: 2));
+      final levels = samples
+          .where((p) => p.timestamp >= since && p.timestamp <= now)
+          .map((p) => p.level)
+          .where((v) => v >= 0 && v <= 100);
+      if (levels.isNotEmpty) {
+        result['battery_min'] = levels.reduce(min);
+        result['battery_max'] = levels.reduce(max);
+      }
+    } catch (_) {}
+    try {
+      // This getter reads retained native diagnostics. Only two integer counters cross the wire.
+      final nativeJson = await native.getExtendedDeviceDiagnostics(id).timeout(const Duration(seconds: 2));
+      final extended = jsonDecode(nativeJson);
+      if (extended is Map) {
+        for (final field in ['received', 'expected']) {
+          final count = extended['audio_packets_$field'];
+          if (count is int && count >= 0 && count <= 2147483647) result['packets_$field'] = count;
+        }
+      }
+    } catch (_) {}
+    return result;
+  }
+}

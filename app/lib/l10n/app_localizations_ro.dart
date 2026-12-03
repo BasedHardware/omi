@@ -9,6 +9,13 @@ class AppLocalizationsRo extends AppLocalizations {
   AppLocalizationsRo([String locale = 'ro']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Distribuie rapoarte despre fiabilitatea înregistrării';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Aproximativ la fiecare 12 ore, trimite echipei de asistență Omi orele exacte de înregistrare a segmentelor, starea încărcării și confirmării și starea dispozitivului. Rapoartele sunt asociate contului tău, se păstrează 30 de zile și nu includ sunet sau text din conversații.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesiunea a expirat — autentifică-te din nou.';
 
   @override

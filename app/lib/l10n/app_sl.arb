@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Deli poročila o zanesljivosti snemanja",
+    "chunkTimelineSharingDescription": "Približno vsakih 12 ur pošljite podpori Omi natančne čase snemanja odsekov, stanje nalaganja in potrditve ter stanje naprave. Poročila so povezana z vašim računom, hranijo se 30 dni in ne vsebujejo zvoka ali besedila pogovorov.",
     "@@locale": "sl",
     "sessionExpiredSignInAgain": "Seja je potekla — znova se prijavite.",
     "@@last_modified": "2024-12-26",

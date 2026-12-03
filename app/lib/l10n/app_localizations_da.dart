@@ -9,6 +9,13 @@ class AppLocalizationsDa extends AppLocalizations {
   AppLocalizationsDa([String locale = 'da']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Del rapporter om optagelsernes pålidelighed';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Del de præcise optagelsestider for hvert segment, status for upload og bekræftelse samt enhedens tilstand med Omi-support cirka hver 12. time. Rapporterne knyttes til din konto, gemmes i 30 dage og indeholder hverken lyd eller samtaletekst.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sessionen er udløbet — log ind igen.';
 
   @override

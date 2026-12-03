@@ -528,6 +528,7 @@ class AnalyticsManager {
   void optOutTracking() {
     _consentRevision++;
     _trackingEnabled = false;
+    unawaited(_preferences.saveInt('chunk_diagnostics_revoked_at', DateTime.now().millisecondsSinceEpoch));
     _trackingConsent.value = false;
     unawaited(_persistTrackingPreference(false));
     _identityEpoch++;

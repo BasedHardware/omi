@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Berichte zur Aufnahmezuverlässigkeit teilen",
+    "chunkTimelineSharingDescription": "Teile etwa alle 12 Stunden die genauen Aufnahmezeiten einzelner Abschnitte, den Upload- und Bestätigungsstatus sowie den Gerätezustand mit dem Omi-Support. Die Berichte sind mit deinem Konto verknüpft, werden 30 Tage gespeichert und enthalten weder Audio noch Gesprächstexte.",
     "@@locale": "de",
     "sessionExpiredSignInAgain": "Deine Sitzung ist abgelaufen — melde dich erneut an.",
     "appTitle": "Omi",

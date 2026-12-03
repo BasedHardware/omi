@@ -9,6 +9,13 @@ class AppLocalizationsMr extends AppLocalizations {
   AppLocalizationsMr([String locale = 'mr']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'रेकॉर्डिंगच्या विश्वासार्हतेचे अहवाल शेअर करा';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'साधारण दर १२ तासांनी प्रत्येक भागाच्या रेकॉर्डिंगच्या अचूक वेळा, अपलोड आणि पुष्टीची स्थिती तसेच डिव्हाइसची स्थिती Omi सहाय्य टीमसोबत शेअर करा. अहवाल तुमच्या खात्याशी जोडलेले असतात आणि ३० दिवस ठेवले जातात. त्यात ऑडिओ किंवा संभाषणाचा मजकूर नसतो.';
+
+  @override
   String get sessionExpiredSignInAgain => 'सत्राची मुदत संपली — पुन्हा साइन इन करा.';
 
   @override

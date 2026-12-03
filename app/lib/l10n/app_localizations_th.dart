@@ -9,6 +9,13 @@ class AppLocalizationsTh extends AppLocalizations {
   AppLocalizationsTh([String locale = 'th']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'แชร์รายงานความน่าเชื่อถือของการบันทึก';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'แชร์เวลาบันทึกที่แน่นอนของแต่ละช่วง สถานะการอัปโหลดและการยืนยัน รวมถึงสถานะอุปกรณ์กับฝ่ายสนับสนุน Omi ทุกประมาณ 12 ชั่วโมง รายงานจะเชื่อมโยงกับบัญชีของคุณและเก็บไว้ 30 วัน โดยไม่มีเสียงหรือข้อความสนทนา';
+
+  @override
   String get sessionExpiredSignInAgain => 'เซสชันหมดอายุ — ลงชื่อเข้าใช้อีกครั้ง';
 
   @override

@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Del rapporter om opptakspålitelighet",
+    "chunkTimelineSharingDescription": "Del nøyaktige opptakstider for hvert segment, status for opplasting og bekreftelse samt enhetens tilstand med Omi-brukerstøtte omtrent hver 12. time. Rapportene knyttes til kontoen din, lagres i 30 dager og inneholder verken lyd eller samtaletekst.",
     "@@locale": "no",
     "sessionExpiredSignInAgain": "Økten er utløpt — logg på igjen.",
     "appTitle": "Omi",
