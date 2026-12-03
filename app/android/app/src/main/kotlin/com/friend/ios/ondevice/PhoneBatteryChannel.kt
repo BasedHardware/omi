@@ -13,6 +13,10 @@ object PhoneBatteryChannel {
     fun register(context: Context, engine: FlutterEngine) {
         MethodChannel(engine.dartExecutor.binaryMessenger, "com.omi/phone_battery").setMethodCallHandler {
             call, result ->
+            if (call.method == "cpuMillis") {
+                result.success(android.os.Process.getElapsedCpuTime())
+                return@setMethodCallHandler
+            }
             if (call.method != "read") {
                 result.notImplemented()
                 return@setMethodCallHandler

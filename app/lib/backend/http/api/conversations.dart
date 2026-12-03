@@ -1,3 +1,4 @@
+import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'dart:async';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
@@ -1554,6 +1555,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     var response = await makeMultipartApiCall(
       url: url,
       files: files,
+      onAttemptBody: PhoneResourceObservations.instance.uploadAttempt,
       headers: {
         if (captureManifest != null) 'X-Omi-Sync-Capture-Manifest': captureManifest,
         if (captureManifest != null) 'X-Omi-Wal-Retry': '1',
