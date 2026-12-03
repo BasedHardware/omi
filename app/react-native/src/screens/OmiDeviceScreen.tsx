@@ -9,6 +9,7 @@ import {
   Platform,
   StyleSheet,
   ActivityIndicator,
+  Switch,
 } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,6 +23,11 @@ import {
   type OmiScanResult,
   type OmiState,
 } from '@/services/omiBle';
+import {
+  flushDevkitNotificationQueue,
+  isDevkitNotificationSpeechEnabled,
+  setDevkitNotificationSpeechEnabled,
+} from '@/services/devkitNotificationSpeaker';
 
 /**
  * Connect an omi wearable. This is a product screen, not a debug one: pairing a
@@ -55,6 +61,7 @@ export default function OmiDeviceScreen() {
   const [found, setFound] = useState<OmiScanResult[]>([]);
   const [device, setDevice] = useState<OmiIdentity | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [speakNotifications, setSpeakNotifications] = useState(false);
 
   // Read the adapter once on mount. `alive` guards against setting state after
   // the screen goes away, which is a real possibility when the user backs out
@@ -68,6 +75,19 @@ export default function OmiDeviceScreen() {
       () => {
         if (alive) setAdapter('unsupported');
       },
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    isDevkitNotificationSpeechEnabled().then(
+      (enabled) => {
+        if (alive) setSpeakNotifications(enabled);
+      },
+      () => {},
     );
     return () => {
       alive = false;
@@ -122,6 +142,9 @@ export default function OmiDeviceScreen() {
       // before audio flows or every clip is filed against the wrong date.
       await omiBle.syncTime();
       setDevice(await omiBle.readIdentity());
+      void flushDevkitNotificationQueue().catch((e) => {
+        console.warn('[OmiDeviceScreen] notification flush failed:', e);
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -206,6 +229,25 @@ export default function OmiDeviceScreen() {
                     Battery is very low. Charge it before streaming audio.
                   </Text>
                 ) : null}
+              </Card>
+              <Card theme={theme}>
+                <View style={styles.row}>
+                  <View style={{ flex: 1, paddingRight: 12 }}>
+                    <Text style={[styles.rowLabel, { color: theme.textSecondary }]}>Speak notifications</Text>
+                    <Text style={[styles.body, { color: theme.textSecondary, fontSize: 13 }]}>
+                      Speak Omi calendar/reminder notifications on DevKit while connected. Queues on phone when disconnected.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={speakNotifications}
+                    onValueChange={(enabled) => {
+                      setSpeakNotifications(enabled);
+                      void setDevkitNotificationSpeechEnabled(enabled).then(() => {
+                        if (enabled) return flushDevkitNotificationQueue();
+                      });
+                    }}
+                  />
+                </View>
               </Card>
               <TouchableOpacity
                 style={[styles.btn, { backgroundColor: '#b91c1c' }]}
