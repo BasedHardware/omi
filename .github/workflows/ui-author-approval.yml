@@ -46,9 +46,9 @@ jobs:
               await approval.evaluateMergeGroup({github, context});
               core.notice('Every PR in the merge group was checked. See the UI author approval commit status for the result.');
             } else {
-              const requested = await approval.requestEvaluation({github, context});
-              core.notice(requested
-                ? 'Evaluation requested. See the UI author approval commit status for the decision.'
+              const handled = await approval.requestEvaluation({github, context});
+              core.notice(handled
+                ? 'See the UI author approval commit status for the decision or pending evaluation.'
                 : 'No open pull request uses the affected heads.');
             }
   guard:
