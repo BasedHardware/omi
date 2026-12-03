@@ -8,6 +8,16 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 )
 
+func TestEmptySyncDiscardUsesReferenceEmojiForStructuredNotes(t *testing.T) {
+	for _, emoji := range []string{"🧠", "🎉"} {
+		fields := map[string]any{}
+		stageSyncMinimumFields(fields, nil, finalization.NotesMinimum{Discarded: true, Reason: "empty_transcript", Emoji: emoji})
+		if fields["structured.emoji"] != emoji {
+			t.Fatalf("structured emoji = %v, want %s", fields["structured.emoji"], emoji)
+		}
+	}
+}
+
 func TestOrdinarySyncSummaryReceipts(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)

@@ -98,6 +98,20 @@ def candidate_lifecycle(raw_cases, cases, binary, database, key, backend, diag):
                     )
 
 
+def align_frozen_scope_seed(cases):
+    for case in cases:
+        if case['name'] != 'revision-two-segment-transcript':
+            continue
+        first, tail = case['document']['transcript_segments']
+        capture = case.get('conversation_id', case['name'])
+        speaker_id = first.get('speaker_id', 0)
+        if first.get('speaker_id_scope') or tail.get('speaker_id_scope'):
+            raise ValueError('case 037 seed already has speaker scope provenance')
+        # Both fresh serving controls retain the first revision as a legacy
+        # segment, then append the new, unscoped tail at revision two.
+        first['speaker_id_scope'] = f'legacy-conversation:{capture}:{speaker_id}'
+
+
 def run_child(backend, side, phase, binary):
     # -I drops the caller's cwd, PYTHONPATH and user site. There is only one
     # product backend root in this process, even for Python imports on Go's side.
@@ -122,6 +136,7 @@ def run_child(backend, side, phase, binary):
                 privacy['observe_python'](metrics, state.CaseState) as annotate_privacy,
             ):
                 if side == 'python':
+                    align_frozen_scope_seed(cases)
                     result = diag._run_side(cases, side, binary, database, diag.DEFAULT_TEST_KEY, backend, SETTINGS)
                 else:
                     result = candidate_lifecycle(

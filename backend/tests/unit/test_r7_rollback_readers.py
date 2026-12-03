@@ -1,6 +1,7 @@
 """Python projections for documents left by the Go finalization lane."""
 
 from database import home_feed, outbox_firestore, processing_attention
+from routers import pending_work
 from tests.unit.test_home_feed import AT, Store, conversation, reveal_display
 from utils.conversations import lifecycle
 from utils.sync import processing_hold
@@ -94,3 +95,18 @@ def test_rollback_reader_exposes_active_go_attention_item(monkeypatch):
     monkeypatch.setattr(processing_attention, '_scan_pages', lambda *_args, **_kwargs: iter((snapshot,)))
     rows = processing_attention.list_items('u', firestore_client=store)
     assert [(row['id'], row['title'], row['retryable']) for row in rows] == [(item['id'], 'Retry this', True)]
+
+
+def test_unreadable_sync_has_no_attention_in_either_lane_after_rollback(monkeypatch):
+    store = Store()
+    monkeypatch.setattr(processing_attention, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(processing_attention, 'pending_conversations', lambda _uid: [])
+    monkeypatch.setattr(pending_work, 'ownership_enabled', lambda _uid: False)
+    monkeypatch.setattr(pending_work.sync_jobs, 'pending_sync_jobs', lambda _uid: [])
+    for lane, state in [('python', {}), ('go', {'finalization_status': 'dead_letter'})]:
+        store.put(
+            f'users/{lane}/conversations/c',
+            {'status': 'completed', 'transcript_segments': 'unreadable-fixture-ciphertext', **state},
+        )
+        assert pending_work.attention_items(lane) == {'enabled': True, 'items': [], 'unseen_count': 0}
+        assert pending_work.pending_work(lane)['attention_unseen_count'] == 0

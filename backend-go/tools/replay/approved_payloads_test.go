@@ -35,6 +35,35 @@ func sealReplayValue(t *testing.T, uid, plaintext string, nonceByte byte) string
 	return base64.StdEncoding.EncodeToString(sealed)
 }
 
+func TestEmptySyncDiscardEmojiComparisonRequiresSharedSetAndMatchingCard(t *testing.T) {
+	const owner = "emoji-fixture"
+	observed := func(emoji, card, title, trigger string, nonce byte) *observation {
+		return &observation{OwnerID: owner, Document: map[string]any{
+			"discarded": true, "structured": map[string]any{"emoji": emoji},
+			"relevance_decision": map[string]any{"trigger": trigger, "reason": "empty_transcript"},
+			"home_display":       sealReplayValue(t, owner, `{"emoji":"`+card+`","title":"`+title+`"}`, nonce),
+		}}
+	}
+	python := observed("🧠", "🧠", "", "sync_update", 1)
+	goRun := observed("🎉", "🎉", "", "sync_update", 2)
+	diffs := []difference{{Path: "/conversation/structured/emoji", Kind: "different_value"},
+		{Path: "/conversation/home_display", Kind: "different_value"}}
+	applyComparisonRules(diffs, python, goRun, nil, nil)
+	if diffs[0].Reason != emptyDiscardEmojiReason || diffs[1].Reason != emptyDiscardEmojiReason {
+		t.Fatalf("reviewed draws were not accepted: %+v", diffs)
+	}
+	for _, invalid := range []*observation{
+		observed("🎙️", "🎙️", "", "sync_update", 3),
+		observed("🎉", "🎉", "Changed title", "sync_update", 4),
+		observed("🎉", "💬", "", "sync_update", 5),
+		observed("🎉", "🎉", "", "capture_end", 6),
+	} {
+		if reason, _ := protectedDifferenceEvidence("/conversation/home_display", python, invalid); reason != "" {
+			t.Fatalf("unexpected allowance for %+v: %s", invalid.Document, reason)
+		}
+	}
+}
+
 func encryptedTranscript(t *testing.T, segments any, nonceByte byte) string {
 	t.Helper()
 	const uid = "synthetic-owner"

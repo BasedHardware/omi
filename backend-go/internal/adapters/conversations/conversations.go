@@ -326,7 +326,7 @@ const (
 	CauseMissing       queue.Cause = "conversation_missing"
 	CauseChanged       queue.Cause = "conversation_source_changed"
 	CausePointer       queue.Cause = "conversation_transcript_pointer"
-	CauseUnreadable    queue.Cause = "conversation_unreadable"
+	CauseUnreadable                = finalization.CauseUnreadable
 	CauseRestricted    queue.Cause = "conversation_restricted"
 )
 

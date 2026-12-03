@@ -239,6 +239,7 @@ const (
 type NotesMinimum struct {
 	DecidedBy    string `json:"decided_by"`
 	Title        string `json:"title"`
+	Emoji        string `json:"emoji"`
 	Discarded    bool   `json:"discarded"`
 	Reason       string `json:"reason"`
 	RulesVersion int64  `json:"rules_version"`

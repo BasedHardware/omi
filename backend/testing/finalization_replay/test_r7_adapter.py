@@ -11,7 +11,7 @@ import pytest
 
 from testing.finalization_replay.gateway_v2 import is_notes_submission, ledger_path
 from testing.finalization_replay.providers import provider_server
-from testing.finalization_replay.r7_adapter import write_stock_observations
+from testing.finalization_replay.r7_adapter import align_frozen_scope_seed, write_stock_observations
 from testing.finalization_replay.r7_assignment import PRIVACY_COUNTERS, _assignment_row, privacy_operations
 from testing.finalization_replay.r7_report import (
     ARCHIVED_TOTALS,
@@ -53,6 +53,21 @@ def test_assignment_requires_per_case_parity_and_archived_totals():
 def test_pairing_refuses_mismatched_case_order():
     with pytest.raises(ValueError, match='different case names'):
         pair_cases({'python': [{'name': 'one'}], 'go': [{'name': 'two'}]}, [{'case': 'one'}])
+
+
+def test_frozen_case_037_receives_only_the_retained_segment_scope():
+    case = {
+        'name': 'revision-two-segment-transcript',
+        'conversation_id': 'case-037',
+        'document': {'transcript_segments': [{'speaker_id': 3}, {'speaker_id': 3}]},
+    }
+    untouched = {'name': 'other', 'document': {'transcript_segments': [{'speaker_id': 3}]}}
+    align_frozen_scope_seed([case, untouched])
+    assert case['document']['transcript_segments'] == [
+        {'speaker_id': 3, 'speaker_id_scope': 'legacy-conversation:case-037:3'},
+        {'speaker_id': 3},
+    ]
+    assert untouched['document']['transcript_segments'] == [{'speaker_id': 3}]
 
 
 def test_privacy_comparison_meters_assignment_and_lifecycle_once_per_lane():

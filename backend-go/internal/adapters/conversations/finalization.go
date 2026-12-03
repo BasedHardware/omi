@@ -137,6 +137,9 @@ func stageServingSyncFields(fields, row, structured map[string]any, patch Finali
 
 func stageSyncMinimumFields(fields, row map[string]any, minimum finalization.NotesMinimum) {
 	discarded := effectiveDiscard(row, minimum.Discarded)
+	if discarded && minimum.EmptyTranscriptDiscard() && minimum.Emoji != "" {
+		fields["structured.emoji"] = minimum.Emoji
+	}
 	verdict := "keep"
 	if discarded {
 		verdict = "discard"

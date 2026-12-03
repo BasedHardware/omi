@@ -34,6 +34,7 @@ const (
 const (
 	CauseInvalid         queue.Cause = "finalization_invalid"
 	CauseStore           queue.Cause = "finalization_store"
+	CauseUnreadable      queue.Cause = "conversation_unreadable"
 	CauseStale           queue.Cause = "finalization_stale"
 	CauseChanged         queue.Cause = "finalization_source_changed"
 	CauseArchiveOpen     queue.Cause = "finalization_archive_open"

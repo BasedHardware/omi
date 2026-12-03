@@ -164,6 +164,47 @@ func TestF17DeadLetterClosesBindingPreservesSpeechAndWritesAttention(t *testing.
 	}
 }
 
+func TestUnreadableFoldedSyncDeadLetterLeavesNoAttentionItem(t *testing.T) {
+	store, bench, req := setup(t)
+	store.SyncOnly = true
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
+	}
+	const ciphertext = "unreadable-fixture-ciphertext"
+	put(t, bench, conversationPath, document{
+		"status": completed, "data_protection_level": "enhanced", "sync_content_revision": int64(1),
+		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		"transcript_segments": ciphertext, "transcript_segments_compressed": true,
+	})
+	scope := queue.AdmittingForTest(t, req.Ref.Owner)
+	plan, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bindErr := store.BindFoldedSync(t.Context(), scope, plan); bindErr != nil {
+		t.Fatal(bindErr)
+	}
+	guard := queue.GuardedForTest(t, req.Ref.Owner, plan.Intent.JobID)
+	claim := finalization.Claim{Intent: plan.Intent, Epoch: 1}
+	if _, _, beginErr := store.BeginSync(t.Context(), guard, claim); beginErr != nil {
+		t.Fatal(beginErr)
+	}
+	state, err := store.DeadLetter(t.Context(), guard, claim, finalization.CauseUnreadable, false)
+	if err != nil || state != finalization.TerminalDeadLetter {
+		t.Fatalf("terminal: %v %v", state, err)
+	}
+	row := read(t, bench, conversationPath)
+	job := field[map[string]any](row, foldedCustodyField)
+	if row["status"] != completed || row["finalization_status"] != deadLetter || row["transcript_segments"] != ciphertext ||
+		row["transcript_segments_compressed"] != true || terminal(job) != finalization.TerminalDeadLetter {
+		t.Fatalf("dead letter changed ciphertext or failed to settle custody: %v", row)
+	}
+	items, err := bench.Raw.Doc("users/" + req.Ref.Owner).Collection("processing_attention_items").Documents(t.Context()).GetAll()
+	if err != nil || len(items) != 0 {
+		t.Fatalf("attention: %d items, %v", len(items), err)
+	}
+}
+
 func TestF38UnstampedLegacyTerminalDoesNotChangeTheProjection(t *testing.T) {
 	t.Parallel()
 	store, bench, req := setup(t)

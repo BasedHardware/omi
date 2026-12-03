@@ -15,7 +15,6 @@ from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
-import random
 import re
 import sys
 import uuid
@@ -722,15 +721,9 @@ def _get_structured_steps(
                 main_conv.finished_at,
             )
         if decision.discard:
-            if (
-                trigger == ProcessingTrigger.SYNC_UPDATE
-                and decision.reason == 'empty_transcript'
-                and isinstance(conversation, Conversation)
-            ):
-                # Ordinary sync finalization preserves the capture's icon and
-                # uses the Structured default for older rows without one.
-                return Structured(emoji=conversation.structured.emoji), True
-            return Structured(emoji=random.choice(['🧠', '🎉'])), True
+            from models.conversation_emoji import relevance_discard_emoji
+
+            return Structured(emoji=relevance_discard_emoji()), True
 
         yield
         require_request_budget()

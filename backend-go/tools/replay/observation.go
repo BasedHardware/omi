@@ -82,6 +82,9 @@ func applyComparisonRules(diffs []difference, python, goRun *observation, python
 		}
 		switch diff.Kind {
 		case "different_value":
+			if diff.Reason == "" && diff.Path == "/conversation/structured/emoji" && emptyDiscardEmojis(python, goRun) {
+				diff.Reason = emptyDiscardEmojiReason
+			}
 			if diff.Reason == "" {
 				diff.Reason = approvedTimestampDifference(diff.Path, python, goRun)
 			}

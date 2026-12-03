@@ -125,10 +125,36 @@ func protectedDifferenceEvidence(path string, python, goRun *observation) (strin
 		return "both episode content ciphertexts decrypt with the fixture key to the same content plaintext", ""
 	default:
 		if !equalReplayValue(pyPlain, goPlain) {
+			if path == "/conversation/home_display" && emptyDiscardEmojis(python, goRun) {
+				pyCard, pyOK := pyPlain.(map[string]any)
+				goCard, goOK := goPlain.(map[string]any)
+				if pyOK && goOK && pyCard["emoji"] == objectField(objectField(python.Document, "structured"), "emoji") &&
+					goCard["emoji"] == objectField(objectField(goRun.Document, "structured"), "emoji") {
+					delete(pyCard, "emoji")
+					delete(goCard, "emoji")
+					if equalReplayValue(pyCard, goCard) {
+						return emptyDiscardEmojiReason, ""
+					}
+				}
+			}
 			return "", "home_display_plaintext_mismatch"
 		}
 		return "both home_display ciphertexts decrypt with the fixture key to the same card plaintext", ""
 	}
+}
+
+const emptyDiscardEmojiReason = "both empty sync discards use the shared relevance-discard emoji set"
+
+func emptyDiscardEmojis(python, goRun *observation) bool {
+	for _, run := range []*observation{python, goRun} {
+		decision := objectField(run.Document, "relevance_decision")
+		emoji := objectField(objectField(run.Document, "structured"), "emoji")
+		if objectField(run.Document, "discarded") != true || objectField(decision, "trigger") != "sync_update" ||
+			objectField(decision, "reason") != "empty_transcript" || (emoji != "🧠" && emoji != "🎉") {
+			return false
+		}
+	}
+	return true
 }
 
 func episodeDocumentPath(path string) bool {

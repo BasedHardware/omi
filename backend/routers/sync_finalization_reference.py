@@ -51,18 +51,20 @@ def _notes_source_projection(conversation) -> dict:
 
 
 def _empty_discard_home(uid, row, source):
+    from models.conversation_emoji import relevance_discard_emoji
     from utils.home_feed.projection import stamp
 
+    emoji = relevance_discard_emoji()
     structured = {**(row.get('structured') or {})}
     structured['title'] = structured.get('title', '') if row.get('title_locked') else ''
     structured['overview'] = row.get('user_overview') or ''
     structured['sections'] = []
-    structured.setdefault('emoji', '💬')
+    structured['emoji'] = emoji
     final = {**row, 'structured': structured}
     start = source['recorded_start']
     final['recorded_start'] = datetime.fromisoformat(start) if start else None
     fields = stamp(uid, final, 'conversation')
-    return {key: value.isoformat() if isinstance(value, datetime) else value for key, value in fields.items()}
+    return emoji, {key: value.isoformat() if isinstance(value, datetime) else value for key, value in fields.items()}
 
 
 def _notes_title_evidence(stored: dict, conversation) -> dict | None:
@@ -544,9 +546,9 @@ def _adapt(client, req: ReferenceRequest):
         plan['source_projection']['title_evidence'] = _notes_title_evidence(stored, conversation)
         minimum = plan.get('minimum') or {}
         if minimum.get('discarded') and minimum.get('reason') == 'empty_transcript':
-            plan['source_projection']['empty_discard_home'] = _empty_discard_home(
-                req.owner, stored, plan['source_projection']
-            )
+            emoji, home = _empty_discard_home(req.owner, stored, plan['source_projection'])
+            minimum['emoji'] = emoji
+            plan['source_projection']['empty_discard_home'] = home
         plan['terminal_family_enabled'] = terminal_settled.serving(req.owner)
         plan['open_loops_enabled'] = open_loops_enabled()
         plan['inline_fanout'] = True
