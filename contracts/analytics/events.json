@@ -6538,14 +6538,6 @@
           "type": "int",
           "wire_name": "not_disk_bytes"
         },
-        "diskNoPathRows": {
-          "type": "int",
-          "wire_name": "disk_no_path_rows"
-        },
-        "diskNoPathBytes": {
-          "type": "int",
-          "wire_name": "disk_no_path_bytes"
-        },
         "playbackCopyRows": {
           "type": "int",
           "wire_name": "playback_copy_rows"

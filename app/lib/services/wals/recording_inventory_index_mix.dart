@@ -9,7 +9,6 @@ const indexMixHistorySeconds = 30 * 86400;
 const indexMixClasses = [
   'invalid',
   'not_disk',
-  'disk_no_path',
   'playback_copy',
   'empty_ring_marker',
   'protected',
@@ -27,6 +26,15 @@ class _IndexMix {
   final groups = <String, (String, int, int)>{};
   // Paths named by any other disk row: a copy sharing one with live or pending state is never extra.
   final otherPaths = <String>{};
+
+  /// The measurement is optional: a failure loses only the mix, never the decoded rows or the census.
+  static _IndexMix? tryOf(List rows, int nowSeconds, void Function()? checkpoint) {
+    try {
+      return of(rows, nowSeconds, checkpoint);
+    } catch (_) {
+      return null;
+    }
+  }
 
   static _IndexMix of(List rows, int nowSeconds, void Function()? checkpoint) {
     final mix = _IndexMix();
@@ -53,10 +61,11 @@ class _IndexMix {
   }
 
   static String _classify(Object? row, int now) {
-    if (row is! Map || row['timer_start'] is! int) return 'invalid';
+    // Same minimum schema as the census's invalid_minimum_schema_rows, so both counts agree.
+    if (row is! Map || !_validWalReferenceRow(row)) return 'invalid';
     if (row['storage'] != 'disk') return 'not_disk';
-    final file = row['file_path'];
-    if (file is! String || file.isEmpty) return 'disk_no_path';
+    // A valid disk row always names its file.
+    final file = row['file_path'] as String;
     if (row['playback_copy'] == true) return 'playback_copy';
     final name = path.basename(file);
     if (name.startsWith('custody_empty_') || name.contains('.ring-empty')) return 'empty_ring_marker';

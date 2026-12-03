@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/services/wals/orphan_dry_run_report.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 
@@ -54,7 +56,7 @@ void main() {
       {...row('audio_job.bin'), 'job_id': 'job-1'},
       {...row('audio_copy.bin'), 'playback_copy': true},
       row('custody_empty_1.ring-empty'),
-      row('', storage: 'disk'),
+      row('', storage: 'disk'), // a disk row with no path fails the census's minimum schema
       row('audio_mem.bin', storage: 'mem'),
       {'codec': 'opus'},
     ];
@@ -80,9 +82,9 @@ void main() {
     expect(rowsOf('protected'), 2);
     expect(rowsOf('playback_copy'), 1);
     expect(rowsOf('empty_ring_marker'), 1);
-    expect(rowsOf('disk_no_path'), 1);
     expect(rowsOf('not_disk'), 1);
-    expect(rowsOf('invalid'), 1);
+    expect(rowsOf('invalid'), 2);
+    expect(census.summary['invalid_minimum_schema_rows'], 2, reason: 'one validity rule for both counts');
     expect(mix['duplicate_groups'], 1);
     expect(mix['duplicate_extra_rows'], 2);
     expect(mix['duplicate_extra_bytes'], 2 * (utf8.encode(jsonEncode(dup)).length + 1));
@@ -98,6 +100,33 @@ void main() {
     expect(event.wireName, 'WAL Index Mix');
     expect(event.properties['duplicate_extra_rows'], 2);
     expect(event.properties.values.every((v) => v is int || v is bool), true);
+  });
+
+  test('finish emits one WAL Index Mix per written report, complete or incomplete', () async {
+    await File('${docs.path}/audio_a.bin').writeAsString('a');
+    await File('${docs.path}/wals.json').writeAsString(jsonEncode({
+      'wals': [row('audio_a.bin'), row('audio_a.bin')]
+    }));
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final counts = (await captureRecordingCensus(
+            documents: docs.path,
+            currentOwner: 'secret-owner',
+            memoryBuckets: {'active': []},
+            phoneSeconds: secs,
+            dryRunObservation: (at: now, reclaimOff: false)))
+        .dryRun!;
+    final mixes = <WalIndexMix>[];
+    var dryRuns = 0;
+    for (final (complete, at) in [(false, now), (true, now.add(const Duration(hours: 7)))]) {
+      final reporter = OrphanDryRunReporter();
+      expect(await reporter.begin(docs, prefs, at, allowed: true), isTrue);
+      await reporter.finish(docs, prefs, at, {...counts, 'census_complete': complete},
+          interrupted: false, emit: (_) async => dryRuns++, emitIndexMix: mixes.add);
+    }
+    expect(mixes.map((m) => m.censusComplete), [false, true]);
+    expect(mixes.every((m) => m.duplicateExtraRows == 1), isTrue);
+    expect(dryRuns, 1, reason: 'only the clean census emits the dry-run event');
   });
 
   test('no mix without the dry-run audit', () async {

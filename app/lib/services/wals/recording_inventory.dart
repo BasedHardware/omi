@@ -631,10 +631,12 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       final journalReadable = await _dryRunJournalReadable(documents);
       final report = withAllocationProbe(
           (probe) => _dryRunCounts(census, audio, journalReadable, dryRunObservation, probe, pace.checkpoint));
+      try {
+        report['wal_index_mix'] = indexMix?.json(audio, documents);
+      } catch (_) {/* Losing the mix must not lose the dry-run report. */}
       final end = dryRunProcessCpuUs();
       report['census_process_cpu_seconds'] =
           cpuStart != null && end != null && end >= cpuStart ? (end - cpuStart) / 1000000 : null;
-      report['wal_index_mix'] = indexMix?.json(audio, documents);
       report['census_wall_ms'] = timer!.elapsedMilliseconds;
       census._dryRun = report;
     } catch (_) {/* Optional measurement must never abort the custody census. */}

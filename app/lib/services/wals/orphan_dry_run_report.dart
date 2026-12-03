@@ -168,8 +168,6 @@ class OrphanDryRunReporter {
         invalidBytes: count('invalid', 'bytes'),
         notDiskRows: count('not_disk', 'rows'),
         notDiskBytes: count('not_disk', 'bytes'),
-        diskNoPathRows: count('disk_no_path', 'rows'),
-        diskNoPathBytes: count('disk_no_path', 'bytes'),
         playbackCopyRows: count('playback_copy', 'rows'),
         playbackCopyBytes: count('playback_copy', 'bytes'),
         emptyRingMarkerRows: count('empty_ring_marker', 'rows'),

@@ -83,7 +83,7 @@ _Decoded _decode(Uint8List bytes, String kind, String name, {int? indexMixAt, vo
                 status: 'unknown', captureSeconds: null, audioSeconds: null, indexBytes: 0, disk: false)
     ], null,
         invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length,
-        indexMix: indexMixAt == null ? null : _IndexMix.of(rows, indexMixAt, checkpoint));
+        indexMix: indexMixAt == null ? null : _IndexMix.tryOf(rows, indexMixAt, checkpoint));
   } catch (_) {
     return _Decoded([], 'unreadable');
   }

@@ -4126,15 +4126,13 @@ final class OrphanReclaimDryRun extends RegisteredEvent {
 }
 
 final class WalIndexMix extends RegisteredEvent {
-  const WalIndexMix({required this.rows, required this.encodedBytes, required this.invalidRows, required this.invalidBytes, required this.notDiskRows, required this.notDiskBytes, required this.diskNoPathRows, required this.diskNoPathBytes, required this.playbackCopyRows, required this.playbackCopyBytes, required this.emptyRingMarkerRows, required this.emptyRingMarkerBytes, required this.protectedRows, required this.protectedBytes, required this.pendingRows, required this.pendingBytes, required this.syncedUnconfirmedRows, required this.syncedUnconfirmedBytes, required this.syncedRecentRows, required this.syncedRecentBytes, required this.syncedOldRows, required this.syncedOldBytes, required this.duplicateGroups, required this.duplicateExtraRows, required this.duplicateExtraBytes, required this.duplicateFileMissingRows, required this.samePathVariantRows, required this.censusComplete});
+  const WalIndexMix({required this.rows, required this.encodedBytes, required this.invalidRows, required this.invalidBytes, required this.notDiskRows, required this.notDiskBytes, required this.playbackCopyRows, required this.playbackCopyBytes, required this.emptyRingMarkerRows, required this.emptyRingMarkerBytes, required this.protectedRows, required this.protectedBytes, required this.pendingRows, required this.pendingBytes, required this.syncedUnconfirmedRows, required this.syncedUnconfirmedBytes, required this.syncedRecentRows, required this.syncedRecentBytes, required this.syncedOldRows, required this.syncedOldBytes, required this.duplicateGroups, required this.duplicateExtraRows, required this.duplicateExtraBytes, required this.duplicateFileMissingRows, required this.samePathVariantRows, required this.censusComplete});
   final int rows;
   final int encodedBytes;
   final int invalidRows;
   final int invalidBytes;
   final int notDiskRows;
   final int notDiskBytes;
-  final int diskNoPathRows;
-  final int diskNoPathBytes;
   final int playbackCopyRows;
   final int playbackCopyBytes;
   final int emptyRingMarkerRows;
@@ -4158,7 +4156,7 @@ final class WalIndexMix extends RegisteredEvent {
   @override
   String get wireName => "WAL Index Mix";
   @override
-  Map<String, Object> get properties => {"rows": rows, "encoded_bytes": encodedBytes, "invalid_rows": invalidRows, "invalid_bytes": invalidBytes, "not_disk_rows": notDiskRows, "not_disk_bytes": notDiskBytes, "disk_no_path_rows": diskNoPathRows, "disk_no_path_bytes": diskNoPathBytes, "playback_copy_rows": playbackCopyRows, "playback_copy_bytes": playbackCopyBytes, "empty_ring_marker_rows": emptyRingMarkerRows, "empty_ring_marker_bytes": emptyRingMarkerBytes, "protected_rows": protectedRows, "protected_bytes": protectedBytes, "pending_rows": pendingRows, "pending_bytes": pendingBytes, "synced_unconfirmed_rows": syncedUnconfirmedRows, "synced_unconfirmed_bytes": syncedUnconfirmedBytes, "synced_recent_rows": syncedRecentRows, "synced_recent_bytes": syncedRecentBytes, "synced_old_rows": syncedOldRows, "synced_old_bytes": syncedOldBytes, "duplicate_groups": duplicateGroups, "duplicate_extra_rows": duplicateExtraRows, "duplicate_extra_bytes": duplicateExtraBytes, "duplicate_file_missing_rows": duplicateFileMissingRows, "same_path_variant_rows": samePathVariantRows, "census_complete": censusComplete};
+  Map<String, Object> get properties => {"rows": rows, "encoded_bytes": encodedBytes, "invalid_rows": invalidRows, "invalid_bytes": invalidBytes, "not_disk_rows": notDiskRows, "not_disk_bytes": notDiskBytes, "playback_copy_rows": playbackCopyRows, "playback_copy_bytes": playbackCopyBytes, "empty_ring_marker_rows": emptyRingMarkerRows, "empty_ring_marker_bytes": emptyRingMarkerBytes, "protected_rows": protectedRows, "protected_bytes": protectedBytes, "pending_rows": pendingRows, "pending_bytes": pendingBytes, "synced_unconfirmed_rows": syncedUnconfirmedRows, "synced_unconfirmed_bytes": syncedUnconfirmedBytes, "synced_recent_rows": syncedRecentRows, "synced_recent_bytes": syncedRecentBytes, "synced_old_rows": syncedOldRows, "synced_old_bytes": syncedOldBytes, "duplicate_groups": duplicateGroups, "duplicate_extra_rows": duplicateExtraRows, "duplicate_extra_bytes": duplicateExtraBytes, "duplicate_file_missing_rows": duplicateFileMissingRows, "same_path_variant_rows": samePathVariantRows, "census_complete": censusComplete};
 }
 
 final class WalCustodyAudit extends RegisteredEvent {
