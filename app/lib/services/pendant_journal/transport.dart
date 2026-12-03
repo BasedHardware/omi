@@ -37,6 +37,11 @@ Future<bool> sendJournalPage(
   return true;
 }
 
+class JournalAdmissionRefused implements Exception {
+  final int status;
+  const JournalAdmissionRefused(this.status);
+}
+
 class JournalTransport {
   final Uri endpoint;
   final Future<String?> Function() token;
@@ -82,6 +87,9 @@ class JournalTransport {
       post.headers.contentType = ContentType.json;
       post.add(bytes);
       final response = await post.close();
+      if (const {403, 404, 409, 410}.contains(response.statusCode)) {
+        throw JournalAdmissionRefused(response.statusCode);
+      }
       if (response.statusCode != 200) throw HttpException('Journal refused: ${response.statusCode}');
       final reply = BytesBuilder();
       await for (final chunk in response) {

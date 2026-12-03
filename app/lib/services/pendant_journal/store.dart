@@ -47,7 +47,15 @@ class PendantJournalStore {
     }
   }
 
+  // Leave four pages for table/index splits. At capacity the old route can
+  // take a new source before its first packet. STORED never permits eviction.
+  bool get hasWriterCapacity {
+    int pages(String pragma) => _db.select('PRAGMA $pragma').single[pragma] as int;
+    return pages('max_page_count') - pages('page_count') + pages('freelist_count') >= 4;
+  }
+
   int start(JournalKey key, {int fragmentFloor = 17}) => _transaction(() {
+        if (!hasWriterCapacity) throw StateError('Journal capacity reached');
         final tombstone = _db.select('SELECT generation FROM erased WHERE owner=?', [key.owner]);
         if (tombstone.isNotEmpty && tombstone.single['generation'] >= key.generation) {
           throw StateError('Erased generation');

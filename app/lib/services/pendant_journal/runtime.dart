@@ -34,7 +34,6 @@ class PendantJournal {
   bool Function()? _allowed;
   bool Function()? _stream;
   int _httpUntil = 0;
-  int _expires = 0;
   int _retryAfter = 0;
   final _clock = Stopwatch()..start();
 
@@ -116,7 +115,6 @@ class PendantJournal {
         capability['epoch'] == _key!.epoch &&
         capability['generation'] is int &&
         capability['generation'] == _key!.generation) {
-      _expires = _clock.elapsedMilliseconds + 600000;
       return;
     }
     if (_controller != null) disconnect(_controller!);
@@ -143,16 +141,14 @@ class PendantJournal {
     _retryAfter = 0;
     _controller = controller;
     final revision = ++_revision;
-    _expires = _clock.elapsedMilliseconds + 600000;
     bool current() =>
         revision == _revision &&
-        _clock.elapsedMilliseconds < _expires &&
         Env.apiBaseUrl == base &&
         AuthService.instance.isSessionSnapshotCurrent(session) &&
         eligible();
     try {
       final store = await _open();
-      if (!current()) return;
+      if (!current() || !store.hasWriterCapacity) return;
       // Offer is read-only. Probe the actual data path while legacy capture
       // continues. These synthetic bytes are never put or claimed as audio.
       final probe = [
@@ -255,14 +251,16 @@ class PendantJournal {
         if (leaves.isEmpty) break;
         if (!await sendJournalPage(store, leaves, send: adapter.call, authorized: current, socket: preferSocket)) break;
       }
-    } catch (_) {
+    } catch (error) {
       if (!current()) return;
       if (preferSocket) {
         _httpUntil = _clock.elapsedMilliseconds + 60000;
         await _pump();
       } else {
         _retryAfter = _clock.elapsedMilliseconds + 60000;
-        _sealWriter();
+        // A transport delay does not revoke the writer. An authoritative
+        // refusal hands subsequent notifications back to released capture.
+        if (error is JournalAdmissionRefused) _sealWriter();
       }
       Logger.debug('Pendant journal transfer pending');
     }
