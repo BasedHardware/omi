@@ -49,7 +49,7 @@ bool freeOutOfCloudMinutes(UserSubscriptionResponse subscription) {
 }
 
 /// What Restore Purchases found: a paid plan, the free plan, or no answer.
-enum RestoreOutcome { paid, free, failed }
+enum RestoreOutcome { paid, recovery, free, failed }
 
 class UsageProvider with ChangeNotifier {
   UsageProvider({
@@ -85,7 +85,7 @@ class UsageProvider with ChangeNotifier {
   bool _playPendingSent = false;
   String? _backlogIdempotencyKey;
   bool _isProcessingBacklog = false;
-  int _backlogMutationGeneration = 0;
+  int _subscriptionMutationGeneration = 0;
   Timer? _backlogRefreshTimer;
 
   void _scheduleBacklogRefresh() {
@@ -204,12 +204,12 @@ class UsageProvider with ChangeNotifier {
     final generation = _sessionGeneration;
     final idempotencyKey = _backlogIdempotencyKey ??= const Uuid().v4();
     _isProcessingBacklog = true;
-    _backlogMutationGeneration++;
+    _subscriptionMutationGeneration++;
     notifyListeners();
     try {
       final snapshot = await _processBacklogRequest(idempotencyKey: idempotencyKey);
       if (generation != _sessionGeneration || snapshot == null || _subscription == null) return false;
-      _backlogMutationGeneration++;
+      _subscriptionMutationGeneration++;
       _subscription = UserSubscriptionResponse.fromJson({
         ..._subscription!.toJson(),
         'processing_backlog': snapshot.toJson(),
@@ -691,6 +691,19 @@ class UsageProvider with ChangeNotifier {
   String? get lastPlayRestoreRefusal => _lastPlayRestoreRefusal;
   String? _lastPlayRestoreRefusal;
 
+  PlanRecoveryResponse? _planRecoveryOffer;
+  int? _planRecoverySession;
+  PlanRecoveryResponse? get planRecoveryOffer => _planRecoverySession == _sessionGeneration ? _planRecoveryOffer : null;
+
+  Future<void> checkPlanRecovery() async {
+    final generation = _sessionGeneration;
+    final offer = await requestPlanRecovery(canSend: () => generation == _sessionGeneration);
+    if (generation != _sessionGeneration) return;
+    _planRecoveryOffer = offer;
+    _planRecoverySession = generation;
+    notifyListeners();
+  }
+
   Future<RestoreOutcome> restorePurchases() async {
     final config = playBilling;
     _lastPlayRestoreRefusal = null;
@@ -701,14 +714,17 @@ class UsageProvider with ChangeNotifier {
     await fetchSubscription(fresh: true);
     final plan = _subscription?.subscription.plan;
     if (_error != null || plan == null) return RestoreOutcome.failed;
-    return plan.isPaid ? RestoreOutcome.paid : RestoreOutcome.free;
+    if (plan.isPaid) return RestoreOutcome.paid;
+    await checkPlanRecovery();
+    if (planRecoveryOffer?.status == 'available') return RestoreOutcome.recovery;
+    return RestoreOutcome.free;
   }
 
   Future<void> _fetchSubscription() async {
     if (_isSubscriptionLoading) return;
 
     final generation = _sessionGeneration;
-    final backlogGeneration = _backlogMutationGeneration;
+    final mutationGeneration = _subscriptionMutationGeneration;
     final askedCloudHeld = PhoneFirst.active;
     _isSubscriptionLoading = true;
     _subscriptionReadFailed = false;
@@ -719,7 +735,7 @@ class UsageProvider with ChangeNotifier {
       final sentAt = clock.now();
       final sinceSent = _newStopwatch()..start();
       final subscription = await _subscriptionRequest();
-      if (generation != _sessionGeneration || backlogGeneration != _backlogMutationGeneration) return;
+      if (generation != _sessionGeneration || mutationGeneration != _subscriptionMutationGeneration) return;
       if (subscription == null) {
         _subscriptionReadFailed = true;
         _subscriptionStale = true;
@@ -1006,14 +1022,23 @@ class UsageProvider with ChangeNotifier {
   Future<bool> cancelUserSubscription({String? reason, String? reasonDetails}) async {
     if (_isPaymentLoading) return false;
 
+    final generation = _sessionGeneration;
+    final canceledId = _subscription?.subscription.stripeSubscriptionId;
     _isPaymentLoading = true;
     _error = null;
     notifyListeners();
 
     try {
       final success = await cancelSubscription(reason: reason, reasonDetails: reasonDetails);
+      if (generation != _sessionGeneration) return false;
+      final current = _subscription;
+      if (success && current != null && canceledId != null && current.subscription.stripeSubscriptionId == canceledId) {
+        _subscriptionMutationGeneration++;
+        _subscription = current.withCancellationConfirmed();
+        notifyListeners();
+      }
+      await fetchSubscription(fresh: true);
       if (success) {
-        await fetchSubscription(fresh: true);
         await loadAvailablePlans();
       }
       return success;

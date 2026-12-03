@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:app_links/app_links.dart';
 import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
@@ -1165,6 +1166,40 @@ class AuthService {
     final credential = await _authorizeProviderLink(provider, authorization);
     if (credential == null) return null;
     return _linkOwnedProvider(owner, user, provider, credential, authorization: authorization);
+  }
+
+  /// Gets a fresh Firebase proof for billing without switching the app's account.
+  Future<String?> proveBillingAccount(String provider, {required bool originalAccount}) async {
+    final user = _firebaseAuth.currentUser;
+    if (user == null) return null;
+    final owner = _captureLinkOwner(user, user.uid);
+    final credential = await _authorizeProviderLink(provider, null);
+    if (credential == null) return null;
+    _requireLinkOwner(owner);
+    if (!originalAccount) {
+      final verified = await user.reauthenticateWithCredential(credential);
+      _requireLinkOwner(owner);
+      if (verified.user?.uid != owner.ownerUid) return null;
+      return (await refreshIdToken()).tokenOrNull;
+    }
+
+    final app = await Firebase.initializeApp(
+      name: 'omi-billing-proof-${_generateState()}',
+      options: Firebase.app().options,
+    );
+    final secondaryAuth = FirebaseAuth.instanceFor(app: app);
+    try {
+      final verified = await secondaryAuth.signInWithCredential(credential);
+      _requireLinkOwner(owner);
+      if (verified.user?.uid == owner.ownerUid) return null;
+      return await verified.user?.getIdToken(true);
+    } finally {
+      try {
+        await secondaryAuth.signOut();
+      } finally {
+        await app.delete();
+      }
+    }
   }
 
   Future<AuthCredential?> _authorizeProviderLink(String provider, ProviderLinkAuthorization? authorization) async {

@@ -11,6 +11,7 @@ from config.stt_cap_dispatch import any_legacy_admission_enabled as stt_cap_disp
 from utils.observability.stt_cap_dispatch import CONFIG_ERRORS
 import os
 from database.fsr_read_cache import fresh_reader
+from database.billing_recovery_owners import stripe_owner_matches
 from dataclasses import dataclass
 import time
 from datetime import datetime, timezone
@@ -1136,7 +1137,7 @@ def _has_active_stripe_subscription(uid: str) -> bool:
             sub_dict: Dict[str, Any] = sub.to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
             if sub_dict.get('cancel_at_period_end'):
                 continue
-            if sub_dict.get('metadata', {}).get('uid') == uid:
+            if sub_dict.get('metadata', {}).get('uid') == uid and stripe_owner_matches(uid, sub_dict.get('id')):
                 return True
     except Exception as e:
         logger.error(f"Error checking Stripe for active subscriptions: {e}")
@@ -1170,6 +1171,8 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
         d: Dict[str, Any] = sub.to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
         sub_uid = d.get('metadata', {}).get('uid')
         if sub_uid and sub_uid != uid:
+            continue
+        if not stripe_owner_matches(uid, d.get('id')):
             continue
         items: List[Dict[str, Any]] = d.get('items', {}).get('data') or []
         if not items or not items[0].get('price'):
@@ -1863,7 +1866,7 @@ def reconcile_basic_plan_with_stripe(
         return subscription
 
     try:
-        if subscription.stripe_subscription_id:
+        if subscription.stripe_subscription_id and stripe_owner_matches(uid, subscription.stripe_subscription_id):
             try:
                 stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
             except Exception as e:

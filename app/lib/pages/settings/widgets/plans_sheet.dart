@@ -22,6 +22,7 @@ import 'package:omi/pages/settings/widgets/plans/storefront_plans_content.dart';
 import 'package:omi/services/experiments/plan_storefront_gate.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_cards.dart';
+import 'package:omi/pages/settings/widgets/plans/paid_plan_recovery.dart';
 import 'package:omi/pages/settings/widgets/plans/promo_code_field.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
 import 'package:omi/pages/settings/widgets/plans/plans_hero.dart';
@@ -858,7 +859,11 @@ class _PlansSheetState extends State<PlansSheet> {
     PaywallPacing.markShown();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Reopening the sheet re-reads the plan; the last answer stays on screen while it loads.
-      if (mounted) unawaited(context.read<UsageProvider>().fetchSubscription());
+      if (mounted) {
+        final usage = context.read<UsageProvider>();
+        unawaited(usage.fetchSubscription());
+        unawaited(usage.checkPlanRecovery());
+      }
       _loadAvailablePlans();
       _initializeStorefront();
     });
@@ -922,17 +927,43 @@ class _PlansSheetState extends State<PlansSheet> {
           return const SizedBox.shrink();
         }
         if (provider.billingProviderUnknown) return const PlayPlansLoading();
+        final recovery = provider.planRecoveryOffer;
+        if (recovery != null &&
+            recovery.status == 'available' &&
+            recovery.message != null &&
+            provider.subscription?.subscription.plan.isPaid != true) {
+          return Padding(
+            padding: const EdgeInsets.all(OmiSpacing.xl),
+            child: OmiButton(
+              label: recovery.message!,
+              onPressed: () => showPaidPlanRecovery(context, recovery),
+            ),
+          );
+        }
+        Widget withEnrollment(Widget child) {
+          if (recovery == null || recovery.status != 'enrollment_available' || recovery.message == null) return child;
+          return SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.85,
+            child: Column(
+              children: [
+                TextButton(onPressed: () => showPaidPlanRecovery(context, recovery), child: Text(recovery.message!)),
+                Expanded(child: child),
+              ],
+            ),
+          );
+        }
+
         if (provider.playBilledPurchaser || provider.subscription?.subscription.billedByPlay == true) {
           return PlayPlansContent(analyticsSource: widget.analyticsSource);
         }
         final current = provider.subscription?.subscription;
         if (provider.buysThroughPlay && current != null && current.plan.isPaid && current.prepaid != true) {
-          return _stripePlanOnPlayBuild(provider, current);
+          return withEnrollment(_stripePlanOnPlayBuild(provider, current));
         }
 
         // A Play build never shows Stripe's storefront: only a prepaid plan reaches here, for its own body.
         if (_storefrontEnabled && !provider.buysThroughPlay) {
-          return StorefrontPlansContent(
+          return withEnrollment(StorefrontPlansContent(
             storefront: _storefront,
             loading: _storefrontLoading,
             failed: _storefrontFailed,
@@ -942,7 +973,7 @@ class _PlansSheetState extends State<PlansSheet> {
             onRetry: _loadStorefront,
             onSelect: _selectStorefrontPrice,
             onManage: _openPaymentPortal,
-          );
+          ));
         }
 
         final l10n = context.l10n;
@@ -1230,6 +1261,11 @@ class _PlansSheetState extends State<PlansSheet> {
                           },
                         ),
                       const SizedBox(height: OmiSpacing.md),
+                      if (recovery != null && recovery.status == 'enrollment_available' && recovery.message != null)
+                        TextButton(
+                          onPressed: () => showPaidPlanRecovery(context, recovery),
+                          child: Text(recovery.message!),
+                        ),
                       if (isUnlimited || sub?.stripeSubscriptionId?.isNotEmpty == true) ...[
                         OmiButton.secondary(
                           label: l10n.managePaymentMethod,

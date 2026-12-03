@@ -31,6 +31,36 @@
   },
   "budgets": [
     {
+      "collection": "billing_recovery_owners",
+      "owner": "Goal: Churn / SCA-6568",
+      "unit": "enabled recovery request or Stripe subscription write",
+      "reads_per_unit_budget": 6,
+      "reads_per_day_budget": 30000,
+      "basis": "planning-bound",
+      "source": "SCA-6568 approved design. Discovery returns at most two owner documents, a link adds one transactional owner read, and enabled Stripe subscription writes check one document per attempt. Budget allows retries and a planning envelope of 5000 operations per day.",
+      "reviewed": "2026-12-03"
+    },
+    {
+      "collection": "billing_recovery_checkouts",
+      "owner": "Goal: Churn / SCA-6568",
+      "unit": "enabled Stripe checkout or completion webhook",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 5000,
+      "basis": "planning-bound",
+      "source": "SCA-6568 approved design. One direct read per checkout completion or replay of an existing checkout binding. Planning envelope of 5000 operations per day.",
+      "reviewed": "2026-12-03"
+    },
+    {
+      "collection": "billing_recovery_challenges",
+      "owner": "Goal: Churn / SCA-6568",
+      "unit": "enabled proof confirmation or link",
+      "reads_per_unit_budget": 3,
+      "reads_per_day_budget": 3000,
+      "basis": "planning-bound",
+      "source": "SCA-6568 approved design. One read per transaction attempt and at most three attempts. Planning envelope of 1000 operations per day.",
+      "reviewed": "2026-12-03"
+    },
+    {
       "collection": "v3_transcript_retirement_checkpoints",
       "owner": "Goal: Pipeline / SCA-5779",
       "unit": "one enabled v3 transcript retirement sweep invocation",

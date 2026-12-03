@@ -1,4 +1,5 @@
 from database.people_generation import bump_people_generation, write_person
+from database import billing_recovery_owners
 from database.person_speech_samples import add_sample_transaction
 from database.people_projection import project_people
 from config.refactor_modes import serving_for
@@ -1973,6 +1974,62 @@ def paid_since_patch(
     return {'paid_since': int(paid_at)}
 
 
+STRIPE_RENEWAL_FIELD = 'stripe_renewal_state'
+
+
+def _apply_stripe_renewal_projection(subscription: dict, user: dict) -> None:
+    renewal = user.get(STRIPE_RENEWAL_FIELD) or {}
+    if (
+        subscription.get('provider') != 'play'
+        and renewal.get('subscription_id')
+        and renewal['subscription_id'] == subscription.get('stripe_subscription_id')
+    ):
+        subscription['cancel_at_period_end'] = renewal['cancel_at_period_end']
+
+
+def stripe_renewal_state(uid: str) -> dict:
+    user = db.collection('users').document(uid).get(field_paths=[STRIPE_RENEWAL_FIELD])
+    return (user.to_dict() or {}).get(STRIPE_RENEWAL_FIELD) or {}
+
+
+@cache_writer('subscription_cache')
+def set_stripe_renewal_state(
+    uid: str, subscription_id: str, *, cancel_at_period_end: bool, expected_revision: str | None = None
+) -> bool:
+    """Apply the confirmed renewal state only to the current Stripe subscription."""
+    document = db.collection('users').document(uid)
+    next_revision = uuid.uuid4().hex
+
+    @transactional
+    def apply(transaction):
+        snapshot = document.get(field_paths=['subscription', STRIPE_RENEWAL_FIELD], transaction=transaction)
+        data = snapshot.to_dict() or {}
+        current = data.get('subscription') or {}
+        if current.get('stripe_subscription_id') != subscription_id or current.get('provider') == 'play':
+            return False
+        renewal = data.get(STRIPE_RENEWAL_FIELD) or {}
+        if expected_revision is not None and renewal.get('revision') != expected_revision:
+            return False
+        transaction.update(
+            document,
+            {
+                'subscription.cancel_at_period_end': cancel_at_period_end,
+                STRIPE_RENEWAL_FIELD: {
+                    'subscription_id': subscription_id,
+                    'cancel_at_period_end': cancel_at_period_end,
+                    'revision': next_revision,
+                },
+            },
+        )
+        return True
+
+    invalidate_subscription(uid)
+    try:
+        return run_transactional(db, apply, transient=True)
+    finally:
+        invalidate_subscription(uid)
+
+
 @cache_writer('subscription_cache')
 def update_user_subscription(uid: str, subscription_data: dict):
     """Updates the user's subscription information, removing dynamic fields before storing."""
@@ -1983,7 +2040,9 @@ def update_user_subscription(uid: str, subscription_data: dict):
     trial_conversion = subscription_data_to_store.pop('_first_week_trial_conversion', None)
     paid_since_at = subscription_data_to_store.pop('_first_week_paid_since', None)
     subscription_data_to_store.pop('_first_week_trialing', None)
+    play_purchase = subscription_data_to_store.pop('_owned_play_purchase', None)
     feature_enabled = first_week_enabled()
+    enforce_billing_owner = billing_recovery_owners.configured_keys() is not None
     paid_since_input = {
         **subscription_data_to_store,
         **({'_first_week_payment_status': payment_status} if isinstance(payment_status, str) else {}),
@@ -2004,12 +2063,18 @@ def update_user_subscription(uid: str, subscription_data: dict):
                 subscription_data_to_store,
                 client=db,
                 paid_since_context=paid_since_input,
+                enforce_billing_owner=enforce_billing_owner,
+                play_purchase=play_purchase,
             )
         else:
             if feature_enabled:
 
                 @transactional
                 def apply_paid_subscription(transaction):
+                    if enforce_billing_owner:
+                        billing_recovery_owners.require_purchase_owner(
+                            db, transaction, uid, subscription_data_to_store, play_purchase
+                        )
                     snapshot = user_ref.get(
                         field_paths=[
                             'subscription',
@@ -2040,6 +2105,16 @@ def update_user_subscription(uid: str, subscription_data: dict):
                     )
 
                 run_transactional(db, apply_paid_subscription, transient=True)
+            elif enforce_billing_owner:
+
+                @transactional
+                def apply_owned_subscription(transaction):
+                    billing_recovery_owners.require_purchase_owner(
+                        db, transaction, uid, subscription_data_to_store, play_purchase
+                    )
+                    transaction.update(user_ref, {'subscription': subscription_data_to_store})
+
+                run_transactional(db, apply_owned_subscription, transient=True)
             else:
                 user_ref.update({'subscription': subscription_data_to_store})
     finally:
@@ -2350,7 +2425,7 @@ def _s4_get_user_subscription_uncached(
 ) -> Subscription:
     """Get a subscription; read_only suppresses default creation and legacy migration."""
     user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_snapshot(uid, firestore_client or db, ['subscription'])
+    user_doc = user_snapshot(uid, firestore_client or db, ['subscription', STRIPE_RENEWAL_FIELD])
     if user_doc.exists:
         user_data = user_doc.to_dict()
         if 'subscription' in user_data:
@@ -2361,6 +2436,7 @@ def _s4_get_user_subscription_uncached(
                 if not isinstance(sub_data, dict):
                     raise TypeError('Firestore subscription payload must be a mapping')
                 payload = dict(sub_data)
+                _apply_stripe_renewal_projection(payload, user_data)
                 if legacy_free_plan:
                     payload['plan'] = PlanType.basic.value
                 return payload
@@ -2402,7 +2478,7 @@ def get_existing_user_subscription_and_fields(
 ) -> tuple[Optional[Subscription], dict]:
     """The stored subscription plus top-level ``fields`` of the user document, in the same single read."""
     user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_ref.get(['subscription', *fields])
+    user_doc = user_ref.get(['subscription', STRIPE_RENEWAL_FIELD, *fields])
     if not user_doc.exists:
         observe_subscription(uid, None)
         return None, {}
@@ -2419,6 +2495,7 @@ def get_existing_user_subscription_and_fields(
         if not isinstance(sub_data, dict):
             raise TypeError('Firestore subscription payload must be a mapping')
         payload = dict(sub_data)
+        _apply_stripe_renewal_projection(payload, user_data)
         if payload.get('plan') == 'free':
             payload['plan'] = PlanType.basic.value
         return payload

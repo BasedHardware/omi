@@ -14,6 +14,7 @@ import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/trial_paywall_proof.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/pages/settings/widgets/plans/paid_plan_recovery.dart';
 import 'package:omi/services/billing/play_billing.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -145,6 +146,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
       if (!mounted || _dismissed) return;
       final l10n = context.l10n;
       switch (outcome) {
+        case RestoreOutcome.recovery:
+          await showMatchedPlanRecovery(context);
         case RestoreOutcome.paid:
           OmiFeedback.confirm(context, l10n.unlimitedPlan);
           _dismissed = true;

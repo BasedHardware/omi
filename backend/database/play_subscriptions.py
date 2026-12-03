@@ -12,6 +12,7 @@ import hashlib
 from typing import Any, Callable, Mapping, Optional
 
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
+from google.cloud import firestore
 
 from database import _client
 
@@ -86,6 +87,22 @@ def get_user_fields(uid: str, *, firestore_client: Optional[Any] = None) -> dict
 def set_user_fields(uid: str, fields: Mapping[str, Any], *, firestore_client: Optional[Any] = None) -> None:
     client = firestore_client or _client.get_firestore_client()
     client.collection('users').document(uid).update(dict(fields))
+
+
+def set_purchase_owner_fields(uid: str, token_hash: str, fields: dict) -> bool:
+    client = _client.get_firestore_client()
+    purchase = client.collection(COLLECTION).document(token_hash)
+    user = client.collection('users').document(uid)
+
+    @firestore.transactional
+    def apply(transaction):
+        owner = purchase.get(transaction=transaction).to_dict() or {}
+        if owner.get('uid') != uid:
+            return False
+        transaction.update(user, fields)
+        return True
+
+    return _client.run_transactional(client, apply, transient=True)
 
 
 def get_user_pointer(uid: str, *, firestore_client: Optional[Any] = None) -> Optional[str]:

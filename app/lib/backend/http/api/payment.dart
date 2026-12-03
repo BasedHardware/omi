@@ -8,6 +8,37 @@ import 'package:omi/env/env.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/storefront_region.dart';
 
+typedef PlanRecoveryResponse = ({String status, String? message, String? offerKey});
+
+Future<PlanRecoveryResponse?> requestPlanRecovery({
+  String action = '',
+  Map<String, Object?>? data,
+  bool Function()? canSend,
+}) async {
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/recovery$action',
+      headers: {},
+      method: action.isEmpty ? 'GET' : 'POST',
+      body: data == null ? '' : jsonEncode(data),
+      retryServerErrors: false,
+      canSend: canSend,
+    );
+    if (response == null || response.statusCode != 200) return null;
+    final decoded = jsonDecode(response.body);
+    if (decoded is Map && decoded['status'] is String) {
+      return (
+        status: decoded['status'] as String,
+        message: decoded['message'] as String?,
+        offerKey: decoded['offer_key'] as String?
+      );
+    }
+  } catch (_) {
+    return null;
+  }
+  return null;
+}
+
 Future<Map<String, dynamic>?> createCheckoutSession({
   required String priceId,
   String? promotionCode,
@@ -241,7 +272,6 @@ Future<Map<String, dynamic>?> getAppSubscription(String appId) async {
     var jsonResponse = wire.GeneratedAppSubscriptionResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     ).toJson();
-    Logger.debug('getAppSubscription response: ${response.body}');
     return jsonResponse;
   }
   return null;
@@ -293,7 +323,6 @@ Future<Map<String, dynamic>?> cancelAppSubscription(String appId) async {
     var jsonResponse = wire.GeneratedAppSubscriptionCancelResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     ).toJson();
-    Logger.debug('cancelAppSubscription response: ${response.body}');
     return jsonResponse;
   }
   return null;

@@ -11,6 +11,7 @@ import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/settings/usage_page.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/pages/settings/widgets/plans/paid_plan_recovery.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -223,6 +224,8 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
     final outcome = await context.read<UsageProvider>().restorePurchases();
     if (!mounted) return;
     switch (outcome) {
+      case RestoreOutcome.recovery:
+        await showMatchedPlanRecovery(context);
       case RestoreOutcome.paid:
         OmiFeedback.confirm(context, context.l10n.unlimitedPlan);
         _closed = true;
