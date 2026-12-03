@@ -15,6 +15,7 @@ from testing.finalization_replay.r7_adapter import align_frozen_scope_seed, writ
 from testing.finalization_replay.r7_assignment import PRIVACY_COUNTERS, _assignment_row, privacy_operations
 from testing.finalization_replay.r7_report import (
     ARCHIVED_TOTALS,
+    assignment_index_report,
     assignment_report,
     audit_entrypoints,
     gateway_report,
@@ -48,6 +49,29 @@ def test_assignment_requires_per_case_parity_and_archived_totals():
     go[0]['reads'] -= 1
     go[1]['reads'] += 1
     assert assignment_report({'python': python, 'go': go})['status'] == 'blocked'
+
+
+def test_assignment_index_compares_serving_day_keys_and_entry_contents():
+    recent = [{'id': 'fixture'}]
+    day = '2026-12-03'
+    python = {'recent': recent, day: recent}
+    reports = assignment_index_report(
+        [
+            {
+                'name': name,
+                'assignment': {'python': {'assignment_index': python}},
+                'go': {'held_assignment': {'assignment_index': go}},
+            }
+            for name, go in [
+                ('same', python),
+                ('missing-day', {'recent': recent}),
+                ('different-entry', python | {day: [{'id': 'other'}]}),
+                ('missing-checkpoint', None),
+            ]
+        ]
+    )
+    assert reports['matched_cases'] == 1
+    assert [case['differing_keys'] for case in reports['cases']] == [[], [day], [day], [day, 'recent']]
 
 
 def test_pairing_refuses_mismatched_case_order():

@@ -379,6 +379,9 @@ def run(args):
             },
             assignment['cases'],
         )
+        write_json(
+            args.output / 'assignment-index.json', provenance | report_tools.assignment_index_report(observations)
+        )
         report = report_tools.gateway_report(observations, manifest['entrypoint_contract'])
         write_json(args.output / 'gateway-r7.json', provenance | report)
         for case in observations:

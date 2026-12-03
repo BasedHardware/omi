@@ -22,7 +22,13 @@ from testing.finalization_replay.corpus import seed_document
 from testing.finalization_replay.metrics import suspend_meter
 from testing.finalization_replay.ordinary_sync_retry import UNREADABLE
 from testing.finalization_replay.providers import allow_provider_port
-from testing.finalization_replay.r7_assignment import _assign, _assignment_row, privacy_operations, scope_witness
+from testing.finalization_replay.r7_assignment import (
+    _assign,
+    _assignment_row,
+    assignment_index_snapshot,
+    privacy_operations,
+    scope_witness,
+)
 from utils import encryption
 from utils.byok import has_byok_keys, set_byok_keys
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
@@ -142,6 +148,7 @@ def assign_and_enqueue(state, scope):
         CreateConversation.model_validate(row), uid=state.uid
     ).model_dump()
     assigned, revision = _assign(ingest_sync_conversation, state, row)
+    assignment_index = assignment_index_snapshot(state.user)
     with suspend_meter():
         stored = state.conversation.get().to_dict() or {}
     hold = stored.get(processing_hold.FIELD) or {}
@@ -176,6 +183,7 @@ def assign_and_enqueue(state, scope):
         'owner_present_at_assignment': False,
         'hold_pending_at_assignment': True,
         'source_revision': revision,
+        'assignment_index': assignment_index,
         'outbox_key': row_id,
     }
     if state.case['name'] == UNREADABLE:

@@ -1,7 +1,7 @@
 """Measure fresh serving assignment for the archived hold-ON corpus."""
 
 from contextlib import ExitStack
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import importlib
 import json
 import re
@@ -97,6 +97,22 @@ def _assign(ingest, state, row):
     return assigned, 2
 
 
+def assignment_index_snapshot(user):
+    """Capture the post-assignment index without charging the serving meter."""
+    metrics = importlib.import_module('testing.finalization_replay.metrics')
+    with metrics.suspend_meter():
+        return {
+            document.id: [
+                {
+                    key: value.astimezone(timezone.utc).isoformat() if isinstance(value, datetime) else value
+                    for key, value in entry.items()
+                }
+                for entry in document.to_dict()['entries']
+            ]
+            for document in user.collection('sync_assignment').stream()
+        }
+
+
 def measure_assignment(cases, side):
     # Resolve these modules only once the child has selected its backend root.
     firestore = importlib.import_module('google.cloud.firestore')
@@ -163,6 +179,7 @@ def measure_assignment(cases, side):
                 results.append(
                     {
                         'case': case['name'],
+                        'assignment_index': assignment_index_snapshot(state.user),
                         'reads': counts['document_reads'] + counts['query_documents'],
                         'writes': counts['writes'],
                         'deletes': counts['deletes'],

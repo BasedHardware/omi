@@ -43,6 +43,28 @@ def pair_cases(sides, assignment_cases):
     return paired
 
 
+def assignment_index_report(observations):
+    """Compare frozen Python assignment with the continuous Go serving assignment."""
+    cases = []
+    for case in observations:
+        python = case['assignment']['python']['assignment_index']
+        go = (case.get('go', {}).get('held_assignment') or {}).get('assignment_index')
+        go_documents = go or {}
+        differing_keys = sorted(
+            key for key in python.keys() | go_documents.keys() if python.get(key) != go_documents.get(key)
+        )
+        cases.append(
+            {
+                'case': case['name'],
+                'python': python,
+                'go': go,
+                'differing_keys': differing_keys,
+                'match': bool(python.get('recent')) and len(python) > 1 and not differing_keys,
+            }
+        )
+    return {'matched_cases': sum(case['match'] for case in cases), 'cases': cases}
+
+
 def align_privacy_boundary(case):
     """Give the privacy subtotal the same phase set as the serving total."""
     checkpoints = {}
@@ -89,7 +111,7 @@ def audit_entrypoints(report, observations, contract):
         paths = {side: case.get(side, {}).get('replay_entrypoints', []) for side in ('go', 'python')}
         report_case['entrypoints'] = paths
         held = case.get('go', {}).get('held_assignment') or {}
-        report_case['held_assignment'] = held
+        report_case['held_assignment'] = {key: value for key, value in held.items() if key != 'assignment_index'}
         if (
             held.get('source_existed_before_assignment') is not False
             or held.get('owner_present_at_assignment') is not False

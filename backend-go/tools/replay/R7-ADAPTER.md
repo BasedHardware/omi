@@ -68,6 +68,10 @@ admission or refusal.
 - `assignment.json` records the independent closed hold-ON assignment
   control. It checks case-wise parity and the archived total of 217 reads,
   257 writes, zero deletes and zero provider calls on each side.
+- `assignment-index.json` compares the `recent` and UTC day documents from
+  frozen Python's fresh assignment and Go's continuous serving assignment.
+  It captures keys and ordered entries immediately after assignment, outside the
+  Firestore meter, and reports differing keys for each case.
 - `gateway-r7.json` records per-case operations, request statuses, upstream
   calls, entrypoints and deltas. Serving totals add the frozen Python
   assignment control to its separately measured frozen lifecycle and
