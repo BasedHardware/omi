@@ -20503,5 +20503,35 @@
     "firmwareBatteryNeedsCharger": "Put Omi on its charger to update. Its battery reading may be out of date.",
     "@firmwareBatteryNeedsCharger": {
         "description": "Firmware update blocked: the pendant's low battery reading is not believable (stuck or unconfirmed), so the app asks the user to charge it instead of quoting the number."
+    },
+    "signOutJournalPending": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio here for your next sign-in or delete this phone’s copy.",
+    "@signOutJournalPending": {
+        "description": "Sign-out dialog for pendant audio belonging to the signed-in account. Duration is rounded up to whole minutes.",
+        "placeholders": {
+            "minutes": {
+                "type": "int",
+                "example": "8"
+            }
+        }
+    },
+    "signOutUploadFirst": "Upload first",
+    "@signOutUploadFirst": {
+        "description": "Sign-out action to upload pending audio before leaving the account."
+    },
+    "signOutKeepAudio": "Sign out and keep audio",
+    "@signOutKeepAudio": {
+        "description": "Sign out now and keep pending audio on this phone, under the same account."
+    },
+    "signOutUploadIncomplete": "Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.",
+    "@signOutUploadIncomplete": {
+        "description": "Message when the phone did not receive a receipt for every pending range before sign-out."
+    },
+    "signOutCouldNotFinish": "Sign-out could not finish. Check which account is open, then try signing out again.",
+    "@signOutCouldNotFinish": {
+        "description": "Recovery guidance when a sign-out action or its local storage update fails."
+    },
+    "signOutPartialAudio": "Part of a recording could not be uploaded. You can keep it here for your next sign-in or delete this phone’s copy.",
+    "@signOutPartialAudio": {
+        "description": "Shown when only unconfirmed pieces of pendant audio remain. They cannot be uploaded as a complete frame."
     }
 }

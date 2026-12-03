@@ -6,6 +6,10 @@ import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/pendant_journal/store.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -20,6 +24,7 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/settings/device_settings.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -59,7 +64,13 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   BtDevice? get connectedDevice => device;
   @override
-  BtDevice? get pairedDevice => null; // No BLE feature discovery in a hermetic test.
+  BtDevice? pairedDevice;
+
+  void pair() {
+    pairedDevice = device;
+    notifyListeners();
+  }
+
   @override
   bool get isConnected => true;
   @override
@@ -203,6 +214,28 @@ Wal _stalledUpload() => Wal(
       device: 'pendant',
     );
 
+class _SignOutAuth extends Fake implements AuthService {
+  var uid = 'alpha';
+  var cleared = false;
+  @override
+  String? get localSignOutOwner => uid;
+  @override
+  AuthSessionSnapshot? captureSessionSnapshot({String? expectedUid}) => null;
+  @override
+  bool Function() captureSignOutFence() {
+    final captured = uid;
+    return () => uid == captured;
+  }
+
+  @override
+  Future<bool> signOutIfCurrent(bool Function() current, Future<void> Function() clear) async {
+    if (!current()) return false;
+    await clear();
+    cleared = true;
+    return true;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -311,6 +344,94 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     return device;
   }
+
+  test('Upload first waits through bounded batches and keeps the account on a stalled or stale receipt', () async {
+    var frames = 10;
+    expect(
+        await uploadBeforeSignOut(
+            current: () => true,
+            pending: () async => frames,
+            upload: () async {
+              frames -= 2;
+            }),
+        isTrue);
+    frames = 4;
+    expect(await uploadBeforeSignOut(current: () => true, pending: () async => frames, upload: () async {}), isFalse);
+    var signedIn = true;
+    expect(
+        await uploadBeforeSignOut(
+            current: () => signedIn,
+            pending: () async => frames,
+            upload: () async {
+              frames = 0;
+              signedIn = false;
+            }),
+        isFalse);
+  });
+
+  testWidgets('an expired owner can delete a partial recording only while the same owner remains', (tester) async {
+    await pumpDevice(tester);
+    final root = tester.element(find.byType(DeviceSettings));
+    final locale = lookupAppLocalizations(const Locale('en'));
+    final store = PendantJournalStore.open(':memory:');
+    addTearDown(store.dispose);
+    for (final owner in ['alpha', 'beta']) {
+      final source = store.start((owner: owner, device: 'ab' * 32, epoch: 'cd' * 16, generation: 1));
+      store.append(source, 9, 0, [0xf8, ...List.filled(20, 0)]);
+      store.closeSource(source);
+    }
+    final auth = _SignOutAuth();
+    final journal = PendantJournal.withStore(store);
+    for (final switchOwners in [true, false]) {
+      auth.uid = 'alpha';
+      final done = confirmAndSignOut(root, authService: auth, pendantJournal: journal);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(locale.signOutPartialAudio), findsOneWidget);
+      expect(find.text(locale.signOutUploadFirst), findsNothing);
+      if (!switchOwners) await writeFrame(tester, '003-mobile-ios-sign-out-partial');
+      if (switchOwners) auth.uid = 'beta';
+      await tester.tap(find.text(locale.delete).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await done;
+      expect(store.pendingFrames('alpha'), switchOwners ? 1 : 0);
+      expect(store.pendingFrames('beta'), 1);
+      expect(auth.cleared, !switchOwners);
+    }
+  });
+
+  testWidgets('journal settings and pending sign-out actions', (tester) async {
+    final device = await pumpDevice(tester);
+    device.pair();
+    await tester.pump();
+    final locale = lookupAppLocalizations(const Locale('en'));
+    final alerts = find.byKey(const Key('sync_health_alerts_toggle'));
+    await tester.scrollUntilVisible(alerts, 200);
+    await Scrollable.ensureVisible(tester.element(alerts), alignment: 0.6);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(locale.autoSync), findsNothing);
+    expect(alerts.hitTestable(), findsOneWidget);
+    await writeFrame(tester, '001-mobile-ios-device-sync-settings');
+    final root = tester.element(find.byType(DeviceSettings));
+    for (final option in [
+      (locale.signOutUploadFirst, JournalSignOutChoice.upload),
+      (locale.signOutKeepAudio, JournalSignOutChoice.keep),
+      (locale.delete, JournalSignOutChoice.delete),
+      (locale.cancel, null),
+    ]) {
+      final result = showJournalSignOutPrompt(root, 8);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(locale.signOutJournalPending(8)), findsOneWidget);
+      if (option.$2 == JournalSignOutChoice.upload) await writeFrame(tester, '002-mobile-ios-sign-out-pending');
+      await tester.tap(find.text(option.$1).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(await result, option.$2);
+    }
+  });
 
   testWidgets('Device Settings omits routine disconnects and the stalled upload card', (tester) async {
     await pumpDevice(tester);

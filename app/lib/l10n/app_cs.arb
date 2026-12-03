@@ -4986,5 +4986,11 @@
     "onDeviceModelSwitchTitle": "Přepnout model pro rozpoznávání řeči?",
     "onDeviceModelSwitchMessage": "Současný model bude z tohoto telefonu smazán a stáhne se {model} ({size}).",
     "onDeviceModelSwitch": "Přepnout",
-    "firmwareBatteryNeedsCharger": "Pro aktualizaci položte Omi na nabíječku. Údaj o baterii může být zastaralý."
+    "firmwareBatteryNeedsCharger": "Pro aktualizaci položte Omi na nabíječku. Údaj o baterii může být zastaralý.",
+    "signOutJournalPending": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio here for your next sign-in or delete this phone’s copy.",
+    "signOutUploadFirst": "Upload first",
+    "signOutKeepAudio": "Sign out and keep audio",
+    "signOutUploadIncomplete": "Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.",
+    "signOutCouldNotFinish": "Sign-out could not finish. Check which account is open, then try signing out again.",
+    "signOutPartialAudio": "Part of a recording could not be uploaded. You can keep it here for your next sign-in or delete this phone’s copy."
 }

@@ -4986,5 +4986,11 @@
     "onDeviceModelSwitchTitle": "¿Cambiar el modelo de voz?",
     "onDeviceModelSwitchMessage": "El modelo actual se eliminará de este teléfono y se descargará {model} ({size}).",
     "onDeviceModelSwitch": "Cambiar",
-    "firmwareBatteryNeedsCharger": "Coloca Omi en su cargador para actualizarlo. Es posible que la lectura de su batería esté desactualizada."
+    "firmwareBatteryNeedsCharger": "Coloca Omi en su cargador para actualizarlo. Es posible que la lectura de su batería esté desactualizada.",
+    "signOutJournalPending": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio here for your next sign-in or delete this phone’s copy.",
+    "signOutUploadFirst": "Upload first",
+    "signOutKeepAudio": "Sign out and keep audio",
+    "signOutUploadIncomplete": "Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.",
+    "signOutCouldNotFinish": "Sign-out could not finish. Check which account is open, then try signing out again.",
+    "signOutPartialAudio": "Part of a recording could not be uploaded. You can keep it here for your next sign-in or delete this phone’s copy."
 }

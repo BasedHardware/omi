@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -76,23 +79,126 @@ Future<void> clearPreferencesForSignOut() async {
   }
 }
 
-/// Asks "Sign Out?" (destructive, confirmed every time) and, on confirm, signs out and returns to
-/// the auth screen. The message says what happens: sign in again; the paired device and app
-/// preferences stay on the phone.
-Future<void> confirmAndSignOut(BuildContext context) async {
-  final confirmed = await showOmiConfirm(
-    context,
-    title: context.l10n.signOutQuestion,
-    message: context.l10n.signOutConfirmation,
-    confirmLabel: context.l10n.signOut,
-    destructive: true,
+enum JournalSignOutChoice { upload, delete, keep }
+
+Future<JournalSignOutChoice?> showJournalSignOutPrompt(BuildContext context, int minutes, {bool allowUpload = true}) {
+  final l10n = context.l10n;
+  return showDialog<JournalSignOutChoice>(
+    context: context,
+    builder: (dialog) => OmiAlertDialog(
+      title: l10n.signOutQuestion,
+      message: minutes == 0 ? l10n.signOutPartialAudio : l10n.signOutJournalPending(minutes),
+      actions: [
+        if (minutes > 0 && allowUpload)
+          OmiDialogAction(
+              label: l10n.signOutUploadFirst, onPressed: () => Navigator.pop(dialog, JournalSignOutChoice.upload)),
+        OmiDialogAction(
+            label: l10n.signOutKeepAudio, onPressed: () => Navigator.pop(dialog, JournalSignOutChoice.keep)),
+        OmiDialogAction(
+            label: l10n.delete,
+            isDestructive: true,
+            onPressed: () => Navigator.pop(dialog, JournalSignOutChoice.delete)),
+        OmiDialogAction(label: l10n.cancel, isDefault: true, onPressed: () => Navigator.pop(dialog)),
+      ],
+    ),
   );
-  if (!confirmed) return;
-  // The caller's context (often the Settings sheet) may be gone after this; route through the
-  // root navigator so we always land back on the auth screen.
-  final rootCtx = globalNavigatorKey.currentContext;
-  if (rootCtx != null && rootCtx.mounted) clearAllUserState(rootCtx);
-  await clearPreferencesForSignOut();
-  await AuthService.instance.signOut();
-  if (rootCtx != null && rootCtx.mounted) routeToPage(rootCtx, const AppShell(), replace: true);
+}
+
+/// Each pass is bounded. Keep uploading while receipts make progress, and
+/// remain signed in if the owner changes or the receiver cannot advance.
+Future<bool> uploadBeforeSignOut({
+  required bool Function() current,
+  required Future<int> Function() pending,
+  required Future<void> Function() upload,
+}) async {
+  var remaining = await pending();
+  while (current() && remaining > 0) {
+    await upload();
+    if (!current()) return false;
+    final next = await pending();
+    if (next >= remaining) return false;
+    remaining = next;
+  }
+  return current() && remaining == 0;
+}
+
+Future<void> confirmAndSignOut(BuildContext context, {AuthService? authService, PendantJournal? pendantJournal}) async {
+  final auth = authService ?? AuthService.instance;
+  final owner = auth.localSignOutOwner;
+  final journal = pendantJournal ?? PendantJournal.instance;
+  final current = auth.captureSignOutFence();
+  final l10n = context.l10n;
+  Future<int?> knownFrames() async {
+    if (owner == null) return 0;
+    try {
+      return await journal.pendingFrames(owner);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> confirmEmpty(int? frames) => showOmiConfirm(context,
+      title: l10n.signOutQuestion,
+      message: l10n.signOutConfirmation,
+      confirmLabel: frames == null ? l10n.signOutKeepAudio : l10n.signOut,
+      destructive: true);
+  int? frames;
+  JournalSignOutHold? hold;
+  try {
+    frames = await knownFrames();
+    if (!context.mounted || !current()) return;
+    final askedEmpty = frames == null || frames == 0;
+    if (askedEmpty && (!await confirmEmpty(frames) || !current() || !context.mounted)) return;
+    if (owner != null) {
+      hold = journal.holdForSignOut(owner);
+      await hold.settled;
+      if (!current() || !context.mounted) return;
+      frames = await knownFrames();
+      if (!current() || !context.mounted) return;
+      if (!askedEmpty &&
+          (frames == null || frames == 0) &&
+          (!await confirmEmpty(frames) || !current() || !context.mounted)) return;
+      while (frames != null && frames > 0) {
+        final sendable = await journal.drainableFrames(owner);
+        if (!context.mounted || !current()) return;
+        final choice = await showJournalSignOutPrompt(context, (sendable + 2999) ~/ 3000,
+            allowUpload: auth.captureSessionSnapshot(expectedUid: owner) != null);
+        if (choice == null || !current() || !context.mounted) return;
+        if (choice == JournalSignOutChoice.delete) {
+          await journal.erase(owner, pendingOnly: true, authorized: current);
+          break;
+        }
+        if (choice == JournalSignOutChoice.keep) break;
+        final user = context.read<UserProvider>();
+        final upload = hold.upload;
+        final complete = await uploadBeforeSignOut(
+            current: current,
+            pending: () => journal.drainableFrames(owner),
+            upload: () => upload(() => current() && user.privateCloudSyncKnown && user.privateCloudSyncEnabled));
+        if (!complete) {
+          if (context.mounted && current()) {
+            await showOmiAlert(context, title: l10n.signOutQuestion, message: l10n.signOutUploadIncomplete);
+          }
+          return;
+        }
+        frames = await knownFrames();
+        if (frames == null || !current()) return;
+      }
+    }
+    if (!current()) return;
+    final root = globalNavigatorKey.currentContext;
+    Future<void> clear() async {
+      if (root != null && root.mounted) clearAllUserState(root);
+      await clearPreferencesForSignOut();
+    }
+
+    if (!await auth.signOutIfCurrent(current, clear)) return;
+    if (root != null && root.mounted) routeToPage(root, const AppShell(), replace: true);
+  } catch (_) {
+    if (context.mounted && current()) {
+      await showOmiAlert(context, title: l10n.signOutQuestion, message: l10n.signOutCouldNotFinish);
+    }
+  } finally {
+    hold?.release();
+  }
 }

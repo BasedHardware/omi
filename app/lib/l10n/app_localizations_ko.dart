@@ -16313,4 +16313,33 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '업데이트하려면 Omi를 충전기에 올려 두세요. 배터리 잔량 표시가 최신이 아닐 수 있습니다.';
+
+  @override
+  String signOutJournalPending(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutes not uploaded yet.',
+      one: '1 minute not uploaded yet.',
+    );
+    return '$_temp0 You can keep this audio here for your next sign-in or delete this phone’s copy.';
+  }
+
+  @override
+  String get signOutUploadFirst => 'Upload first';
+
+  @override
+  String get signOutKeepAudio => 'Sign out and keep audio';
+
+  @override
+  String get signOutUploadIncomplete =>
+      'Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.';
+
+  @override
+  String get signOutCouldNotFinish =>
+      'Sign-out could not finish. Check which account is open, then try signing out again.';
+
+  @override
+  String get signOutPartialAudio =>
+      'Part of a recording could not be uploaded. You can keep it here for your next sign-in or delete this phone’s copy.';
 }

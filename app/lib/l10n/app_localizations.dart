@@ -29108,6 +29108,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Put Omi on its charger to update. Its battery reading may be out of date.'**
   String get firmwareBatteryNeedsCharger;
+
+  /// Sign-out dialog for pendant audio belonging to the signed-in account. Duration is rounded up to whole minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio here for your next sign-in or delete this phone’s copy.'**
+  String signOutJournalPending(int minutes);
+
+  /// Sign-out action to upload pending audio before leaving the account.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload first'**
+  String get signOutUploadFirst;
+
+  /// Sign out now and keep pending audio on this phone, under the same account.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign out and keep audio'**
+  String get signOutKeepAudio;
+
+  /// Message when the phone did not receive a receipt for every pending range before sign-out.
+  ///
+  /// In en, this message translates to:
+  /// **'Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.'**
+  String get signOutUploadIncomplete;
+
+  /// Recovery guidance when a sign-out action or its local storage update fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign-out could not finish. Check which account is open, then try signing out again.'**
+  String get signOutCouldNotFinish;
+
+  /// Shown when only unconfirmed pieces of pendant audio remain. They cannot be uploaded as a complete frame.
+  ///
+  /// In en, this message translates to:
+  /// **'Part of a recording could not be uploaded. You can keep it here for your next sign-in or delete this phone’s copy.'**
+  String get signOutPartialAudio;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

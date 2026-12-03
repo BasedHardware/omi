@@ -5028,5 +5028,11 @@
     "onDeviceModelSwitchTitle": "Skift talegenkendelsesmodel?",
     "onDeviceModelSwitchMessage": "Den nuværende model slettes fra denne telefon, og {model} ({size}) downloades.",
     "onDeviceModelSwitch": "Skift",
-    "firmwareBatteryNeedsCharger": "Læg Omi på opladeren for at opdatere. Batteriaflæsningen kan være forældet."
+    "firmwareBatteryNeedsCharger": "Læg Omi på opladeren for at opdatere. Batteriaflæsningen kan være forældet.",
+    "signOutJournalPending": "{minutes, plural, =1{1 minute not uploaded yet.} other{{minutes} minutes not uploaded yet.}} You can keep this audio here for your next sign-in or delete this phone’s copy.",
+    "signOutUploadFirst": "Upload first",
+    "signOutKeepAudio": "Sign out and keep audio",
+    "signOutUploadIncomplete": "Some audio is still on this phone. You’re still signed in. Try uploading again when you’re connected.",
+    "signOutCouldNotFinish": "Sign-out could not finish. Check which account is open, then try signing out again.",
+    "signOutPartialAudio": "Part of a recording could not be uploaded. You can keep it here for your next sign-in or delete this phone’s copy."
 }
