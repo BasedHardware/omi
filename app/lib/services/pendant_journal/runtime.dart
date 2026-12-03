@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
-import 'package:omi/backend/http/shared.dart' show makeApiCall;
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -291,10 +291,10 @@ class PendantJournal {
           Env.apiBaseUrl == base;
       if (!current()) return;
       final endpoint = Uri.parse(base).resolve('v1/pendant-journal');
-      final response =
-          await makeApiCall(url: '$endpoint/capabilities', headers: {}, body: '', method: 'GET', canSend: current);
-      if (!current() || response?.statusCode != 200) return;
-      final cap = jsonDecode(response!.body);
+      final result = await executeApi<Object?>(
+          request: ApiRequest(url: '$endpoint/capabilities', method: 'GET'), decode: jsonDecode, canSend: current);
+      if (!current() || result is! ApiSuccess<Object?>) return;
+      final cap = result.data;
       if (cap is! Map ||
           cap['owner'] != owner ||
           cap['version'] is! int ||
@@ -319,6 +319,7 @@ class PendantJournal {
     final store = await _open();
     if (!authorized()) throw StateError('Account changed');
     if (_key?.owner == owner && _controller != null) disconnect(_controller!);
+    _revision++; // Fence any recovery issued without a live capture controller.
     store.erase(owner, pendingOnly: pendingOnly);
   }
 }

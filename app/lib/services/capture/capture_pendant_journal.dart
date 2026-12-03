@@ -1,3 +1,5 @@
+// Bind a registered journal epoch to the current BLE producer.
+// Unsupported or uncommitted packets remain on the existing capture path.
 part of 'capture_controller.dart';
 
 extension _PendantJournalCapture on CaptureController {

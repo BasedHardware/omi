@@ -1,3 +1,4 @@
+// The manifest commits the exact coordinates and unmodified packet bytes.
 // Wire format shared with backend/utils/batch_pipeline/pendant_journal_wire.py.
 import 'dart:convert';
 import 'dart:typed_data';

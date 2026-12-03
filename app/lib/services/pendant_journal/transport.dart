@@ -1,3 +1,5 @@
+// Send the same sealed extents over either authenticated transport.
+// A lost response requires a fresh Offer before retransmission.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
