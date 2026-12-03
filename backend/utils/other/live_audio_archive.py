@@ -11,6 +11,7 @@ from config.audio_archive import admitted
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.audio_custody import framed_pack
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
+from config.playback_index import read_mode as index_read_mode
 from database import record_projection_rebuild
 from utils.other.audio_frame_table import FRAME_SCHEMA
 from database.server_batch_audio import note_server_batch_audio, note_server_batch_audio_received
@@ -355,7 +356,12 @@ class LiveAudioArchive:
                 metadata,
                 frames,
             )
-            if pack.conversation_id and not getattr(self.host, 'is_multi_channel', False) and projection_debt_enabled():
+            if (
+                pack.conversation_id
+                and not getattr(self.host, 'is_multi_channel', False)
+                and projection_debt_enabled()
+                and index_read_mode() != "serve"
+            ):
                 # A successful relay send is not proof that pusher consumed it.
                 # Persist socket-independent, coalesced recovery work before
                 # releasing this pack or publishing any phone custody receipt.

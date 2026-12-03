@@ -10,6 +10,7 @@ from typing import Any, Dict, List
 from google.api_core.exceptions import InvalidArgument
 from prometheus_client import Counter
 
+from config.playback_index import read_mode as index_read_mode
 from config import audio_archive
 from config.pusher_record import close_fast_path_enabled
 from config.batch_pipeline_projection_rebuild import enabled as durable_debt_enabled
@@ -330,7 +331,12 @@ class PusherAudioProjection:
         # A prior refresh may already have retired that batch's durable marker.
         if paths or not closing:
             self.finished.discard(conv_id)
-        if closing and not paths and conv_id in self.finished and conv_id in self.durable_debt:
+        if (
+            closing
+            and not paths
+            and conv_id in self.finished
+            and (index_read_mode() == "serve" or conv_id in self.durable_debt)
+        ):
             return True
         if not durable_debt_enabled():
             return False
@@ -365,7 +371,7 @@ class PusherAudioProjection:
 
     async def defer_rebuild(self, conv_id: str) -> bool:
         """Success means a committed write, never only a scheduled task."""
-        if not durable_debt_enabled():
+        if index_read_mode() == "serve" or not durable_debt_enabled():
             return True
         if not close_fast_path_enabled():
             return self._defer_rebuild_legacy(conv_id)
@@ -406,7 +412,7 @@ class PusherAudioProjection:
 
     def _defer_rebuild_legacy(self, conv_id: str) -> bool:
         """Original optional-debt handoff, unchanged with fast closure disabled."""
-        if not durable_debt_enabled():
+        if index_read_mode() == "serve" or not durable_debt_enabled():
             return True
         if conv_id not in self.marker_retry and len(self.marker_retry) >= MAX_MARKER_RETRIES - MAX_CONVERSATIONS:
             MARKER_WRITES.labels(outcome='marker_retry_overflow').inc()
@@ -454,6 +460,9 @@ class PusherAudioProjection:
             self.close_debt.clear()
             self.marker_retry.clear()
             return
+        if index_read_mode() == "serve":
+            self.close_debt.clear()
+            self.marker_retry.clear()
         for cid in self.close_debt:
             if cid not in self.marker_retry:
                 self.marker_sequence += 1

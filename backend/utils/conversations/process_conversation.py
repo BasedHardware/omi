@@ -8,6 +8,7 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 (backend/utils/conversations/ARCHITECTURE.md).
 """
 
+from utils.audio_index_writer import finalize_files
 from utils import funded_processing
 from utils.sync import processing_hold
 from utils.conversations.summary_delivery import PROCESS_CONTEXT
@@ -3512,11 +3513,9 @@ def _process_conversation_steps(
         capture_audio = not is_recovery_trigger(trigger) and not v3_policy.flag(conversation, 'v3_derived')
         if not is_reprocess and conversation.private_cloud_sync_enabled and capture_audio:
             try:
-                audio_files = conversations_db.create_audio_files_from_chunks(uid, conversation.id)
-                if audio_files:
+                audio_files, files_payload = finalize_files(conversations_db, uid, conversation.id, 'completion')
+                if files_payload:
                     conversation.audio_files = audio_files
-                    files_payload = [af.dict() for af in audio_files]
-                    conversations_db.update_conversation(uid, conversation.id, {'audio_files': files_payload})
                     # Pre-cache audio files in background
                     precache_conversation_audio(uid, conversation.id, files_payload)
                     # Build the conversation-level playback artifact (dense MP3 + spans)

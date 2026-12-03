@@ -130,6 +130,7 @@ overlay:
         # SERVER_BATCH_ONLY_AUTO_LANGUAGE_PERCENT at the serving 100. Rollback: UNSUPPORTED '' and HINTABLE 100.
         SERVER_BATCH_UNSUPPORTED_LANGUAGES: {value: 'af,ar,az,be,bn,bs,ca,cy,eu,fa,gl,gu,he,hi,id,kk,kn,ko,mk,ml,mr,ms,no,pa,sq,sr,sw,ta,te,th,tl,tr,ur,vi,zh', category: ops_kill}
         STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT: {value: '0', category: rollout}
+        PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
         PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
         # Replay uses the existing singleton loop; live admission stays inline.
         LISTEN_FINALIZATION_REPLAY_ENABLED:
@@ -324,9 +325,6 @@ overlay:
           category: rollout
     pusher:
       env:
-        # SCA-2304: preserve the rollback after the pusher latency breaches.
-        AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED: {value: 'false', category: ops_kill}
-        NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
           category: rollout
@@ -374,6 +372,7 @@ overlay:
         # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
         # artifacts on open/play/download only. Kill switch: set false.
         STT_GPU_FLEET_OFF: {value: 'true', category: ops_kill}
+        PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
         PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
         OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
         OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
@@ -767,6 +766,7 @@ overlay:
 
           # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
           # artifacts on open/play/download only. Kill switch: set false.
+          PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           # SCA-3504: client job-status GETs are served by backend. Rollback sets enabled to false.
           # SCA-4102: named Home owners remain empty until all writer receipts,
@@ -1248,6 +1248,7 @@ overlay:
 
           # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
           # artifacts on open/play/download only. Kill switch: set false.
+          PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
@@ -1732,6 +1733,7 @@ overlay:
 
           # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
           # artifacts on open/play/download only. Kill switch: set false.
+          PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           # O4 excluded consumer: preserve decision cache 0, owner enforcement 0,
           # shadow 10, negative/TTL60 caches 0 (Release 2026-11-17 reconciliation).
@@ -2192,6 +2194,7 @@ overlay:
 
           # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
           # artifacts on open/play/download only. Kill switch: set false.
+          PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           # Margin-40 O2b stage 2, 2026-11-17: API owner-memo enforcement 100,
           # shadow 0; decision/negative/TTL60 caches 0. Preserve all other map entries.

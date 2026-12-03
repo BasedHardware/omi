@@ -11,6 +11,7 @@ from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse, RedirectResponse
 from pydub import AudioSegment
 
+from config.playback_index import read_mode as index_read_mode
 from config.repeat_work import playback_on_demand
 from config.pusher_record import close_fast_path_enabled
 from utils.other.gcs_read_reuse import ReadMemo
@@ -41,6 +42,27 @@ AUDIO_SAMPLE_RATE = 16000
 AUDIO_URLS_POLL_AFTER_MS = 3000
 PCM_FIXED_LENGTH_LIMIT = 32 * 1024 * 1024
 PCM_STREAM_CHUNK_SIZE = 256 * 1024
+
+
+def _require_playback_access(row: dict[str, Any] | None) -> dict[str, Any]:
+    if not row or row.get('deleted'):
+        raise HTTPException(404, "Conversation not found")
+    if row.get('is_locked'):
+        raise HTTPException(402, "A paid plan is required to access this conversation.")
+    return row
+
+
+def check_open_access(uid: str, cid: str, row: dict[str, Any] | None, caller: str) -> tuple[dict[str, Any], bool]:
+    from database import conversations
+    from utils.sync.playback_metadata import derive_on_open
+
+    row = _require_playback_access(row)
+    outcome = derive_on_open(uid, cid, row, caller)
+    if outcome == 'gone':
+        raise HTTPException(404, "Conversation not found")
+    if outcome in {'filled', 'grew', 'match', 'held', 'card'}:
+        row = _require_playback_access(conversations.get_conversation(uid, cid))
+    return row, outcome in {'pending', 'error', 'partial', 'conflict'}
 
 
 def _has_recording_pieces(conversation: dict[str, Any] | None) -> bool:
@@ -461,6 +483,13 @@ def get_audio_signed_urls(
         if not owner or owner.get('deleted'):
             raise HTTPException(404, 'Conversation not found')
         owner = playback_snapshot(uid, owner)
+        if audio_files and index_read_mode() != 'off':
+            from utils.sync.playback_metadata import derive_on_open
+
+            missing = not owner.get('recording_pieces') or any(
+                'source' not in part for part in owner.get('_v3_playback_parts', ())
+            )
+            derive_on_open(uid, conversation_id, owner, 'urls', missing_pieces=missing)
         entry = _conversation_audio_urls_entry(uid, conversation_id, owner.get('audio_files') or [], owner)
         return {
             'audio_files': (
@@ -476,7 +505,8 @@ def get_audio_signed_urls(
         }
     if not audio_files:
         if (
-            close_fast_path_enabled()
+            index_read_mode() != "serve"
+            and close_fast_path_enabled()
             and conversation
             and conversation.get('record_lane_owner') in {'batch_live_v1', 'batch_sync_v1'}
         ):

@@ -221,6 +221,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     # outside the pipeline scanner's scope. Keep helper kill switches separate.
     rollout_name = 'SERVER_BATCH_ONLY_WEB_PERCENT'
     assert helper_names == HELPER_KILL_SWITCHES | {
+        'PLAYBACK_INDEX_READ_DERIVE',
         'STT_FREE_ALLOWANCE_WATCH_ENABLED',
         'PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED',
         'CONVERSATION_TERMINAL_FAMILY_MODE',
@@ -250,6 +251,10 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         FEATURE_FLAGS_PATH.read_text(encoding='utf-8'), Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
     )
     flags = {flag['key']: flag for flag in registry['flags']}
+    playback = flags['PLAYBACK_INDEX_READ_DERIVE']
+    assert names[playback['key']]['owner'] == playback['owner'] == 'pipeline'
+    assert names[playback['key']]['review_by'] == playback['review_by']
+    assert playback['lifecycle'] == 'rollout' and playback['ramp']['expander'] == 'Release'
     first_week = flags['FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED']
     assert first_week['kind'] == 'env'
     assert first_week['lifecycle'] == 'ops_kill'

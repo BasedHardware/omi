@@ -297,3 +297,49 @@ class TestDownloadAudioFile:
         mock_download.assert_called_once_with(
             'user-1', 'conv-1', 'audio-1', {'id': 'audio-1', 'status': 'ready'}, mock_request, 'wav'
         )
+
+
+@pytest.mark.parametrize('endpoint', ['urls', 'precache'])
+def test_serve_uses_repaired_row_on_first_call_without_marker(monkeypatch, endpoint):
+    from utils import audio_index
+    from database import record_projection_rebuild as jobs
+    from utils.sync import playback_metadata
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    path = ('users', 'u', 'conversations', 'c')
+    store = StrictFirestore(
+        {
+            path[:2]: {'private_cloud_sync_enabled': True},
+            path: {
+                'status': 'completed',
+                'record_lane_owner': 'batch_sync_v1',
+                'audio_files': [],
+                'id': 'c',
+            },
+        }
+    )
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
+    monkeypatch.setattr(jobs, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(jobs, 'pending_version', MagicMock(side_effect=AssertionError))
+    monkeypatch.setattr(conversations_db, 'get_conversation', lambda *args, **kw: dict(store.rows[path]))
+    monkeypatch.setattr(
+        audio_index,
+        'list_sources',
+        lambda *a: [{'timestamp': 100, 'size': 32000, 'generation': 1, 'path': 'chunks/u/c/100.batch.bin'}],
+    )
+    monkeypatch.setitem(
+        playback_metadata._index_coordinators, 'serve', playback_metadata.DemandCoordinator(index_mode='serve')
+    )
+    if endpoint == 'urls':
+        monkeypatch.setattr(sync_routes.sync_playback, 'is_audio_merge_dispatch_enabled', lambda: False)
+        monkeypatch.setattr(
+            sync_routes.sync_playback, '_get_audio_urls_inline', lambda uid, cid, files: {'audio_files': files}
+        )
+        result = sync_routes.get_audio_signed_urls_endpoint('c', 'u')
+        assert result['audio_files'] and result['audio_files'] == store.rows[path]['audio_files']
+    else:
+        monkeypatch.setattr(
+            sync_routes.sync_playback, 'precache_audio_files', lambda uid, cid, files: {'audio_file_count': len(files)}
+        )
+        assert sync_routes.precache_conversation_audio_endpoint('c', 'u') == {'audio_file_count': 1}
+    jobs.pending_version.assert_not_called()

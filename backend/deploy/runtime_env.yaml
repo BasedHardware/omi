@@ -3282,6 +3282,7 @@ environments:
           STT_GPU_FLEET_OFF:
             value: 'true'
             category: ops_kill
+          PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
           LISTEN_FINALIZATION_REPLAY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -3545,10 +3546,6 @@ environments:
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
             value: '100'
-          AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED:
-            value: 'false'
-            category: ops_kill
-          NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
           SYNC_TASKS_PROJECT:
             value: based-hardware
@@ -3612,6 +3609,7 @@ environments:
           STT_GPU_FLEET_OFF:
             value: 'true'
             category: ops_kill
+          PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
           OMI_FLAGS_FIRESTORE_PROJECT:
             value: based-hardware
             category: service_discovery
@@ -4462,6 +4460,7 @@ environments:
             ENRICHMENT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: service_auth
+            PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
             OMI_REFERRAL_CAMPAIGN_PREVIEW_UIDS: {value: 'viUv7GtdoHXbK1UBCDlPuTDuPgJ2,kiTPO8XwMlOpFpb4x1diyMg213j2,UZXlf0K6KlNbPmkNwPH73krNwhj1',
               category: rollout}
             OMI_FLAGS_FIRESTORE_PROJECT:
@@ -5092,6 +5091,7 @@ environments:
             PROVIDER_STT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app
               category: service_auth
+            PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
             OMI_FLAGS_FIRESTORE_PROJECT:
               value: based-hardware
               category: service_discovery
@@ -5706,6 +5706,7 @@ environments:
             ENRICHMENT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: service_auth
+            PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -6281,6 +6282,7 @@ environments:
             PROVIDER_STT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app
               category: service_auth
+            PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'true', category: rollout}
             SUMMARY_DEBT_REPAIR_ADMISSION_LIMIT:
               value: '8'
@@ -6835,6 +6837,7 @@ environments:
             PROVIDER_STT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app
               category: service_auth
+            PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'true', category: rollout}
             SUMMARY_DEBT_REPAIR_ADMISSION_LIMIT:
               value: '8'
