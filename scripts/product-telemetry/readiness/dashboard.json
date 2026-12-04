@@ -357,7 +357,7 @@
     {
       "layout": {
         "h": 5,
-        "w": 12,
+        "w": 6,
         "x": 0,
         "y": 72
       },
@@ -368,6 +368,25 @@
         "metric": "Card and transcript"
       },
       "visual": "transcript-ready-daily-readiness-time"
+    },
+    {
+      "layout": {
+        "x": 6,
+        "y": 72,
+        "w": 6,
+        "h": 5
+      },
+      "name": "Home live transcript · verified passage on open",
+      "description": "Sampled first detail results after a mobile Home live-card tap. Ready is the earliest observed matching cached passage or its verified render. Render requires the tapped speech endpoint on screen. Times include waiting to open the app. Missing verification is counted separately. Older builds supply no observations.",
+      "sql": "home-live-passage",
+      "filters": {
+        "dateRange": {
+          "date_from": "-7d",
+          "explicitDate": false,
+          "excludeIncompletePeriods": false
+        }
+      },
+      "visual": "home-live-passage"
     },
     {
       "layout": {
