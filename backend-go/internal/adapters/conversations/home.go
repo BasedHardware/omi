@@ -3,6 +3,7 @@ package conversations
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -48,6 +49,19 @@ func stageHome(ref Ref, fields map[string]any) ([]homeWrite, error) {
 		return nil, err
 	}
 	fields["home_source_version"] = uuidHex(entropy[:16])
+	var contentWritten, structuredWritten bool
+	for path := range fields {
+		root, _, _ := strings.Cut(path, ".")
+		switch root {
+		case "transcript_segments", "user_corrections":
+			contentWritten = true
+		case "structured":
+			structuredWritten = true
+		}
+	}
+	if contentWritten {
+		fields["home_content_invalidated"] = !structuredWritten
+	}
 	control := map[string]any{"ready": false, "generation": uuidHex(entropy[16:])}
 	if ref.ID == homeControlID {
 		control["home_dirty"] = true

@@ -1,0 +1,32 @@
+package conversations
+
+import "testing"
+
+func TestHomeWriteTracksContentInvalidation(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name        string
+		fields      map[string]any
+		invalidated any
+	}{
+		{"transcript without structure", map[string]any{"transcript_segments": []any{}}, true},
+		{"corrections without structure", map[string]any{"user_corrections": []byte{}}, true},
+		{"corrections with structured mask", map[string]any{"user_corrections": []byte{}, "structured.sections": []any{}}, false},
+		{"metadata only", map[string]any{"finalization_status": "completed"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			writes, err := stageHome(Ref{Owner: "owner", ID: "capture"}, tc.fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			value, exists := tc.fields["home_content_invalidated"]
+			if exists != (tc.invalidated != nil) || value != tc.invalidated {
+				t.Fatalf("home_content_invalidated = %v, present %v, want %v", value, exists, tc.invalidated)
+			}
+			if len(writes) != 2 || writes[0].fields["home_dirty"] != true || writes[1].fields["ready"] != false {
+				t.Fatalf("incorrect Home receipts: %+v", writes)
+			}
+		})
+	}
+}

@@ -210,7 +210,7 @@ func TestNoiseLedgerPreservesExistingTerminalOrNewerStage(t *testing.T) {
 
 func TestRichSummaryLedgerSamplesEachTransition(t *testing.T) {
 	start := time.Unix(100, 123).UTC()
-	noted := time.Unix(101, 900).UTC()
+	noted := time.Unix(101, 900_000).UTC()
 	done := noted.Add(13 * time.Microsecond)
 	times := []time.Time{noted, done}
 	calls := 0

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -50,7 +51,7 @@ func (s Store) observeSummaryLedger(ctx context.Context, g queue.Guarded, claim 
 		return false
 	}
 	var observed bool
-	err := s.withJob(ctx, g, claim, "summary_ledger", func(tx *docstore.Tx, _ jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(ctx, g, claim, "summary_ledger", func(tx *docstore.Tx, _ jobTarget, job document, _ time.Time, bound boundReader) error {
 		observed = false
 		source := bound()
 		receipt := summaryLedgerClock(source.row)
@@ -69,7 +70,7 @@ func (s Store) observeSummaryLedger(ctx context.Context, g queue.Guarded, claim 
 		if !receipt.IsZero() {
 			next = planRichSummaryLedger(current, claim.Intent.Ref.Owner, receipt.UnixMicro(), s.Clock.Now, s.SummaryLedgerTTL)
 		} else {
-			next = planNoiseLedger(current, claim.Intent.Ref.Owner, source.version.UnixMicro(), now, s.SummaryLedgerTTL)
+			next = planNoiseLedger(current, claim.Intent.Ref.Owner, source.version.UnixMicro(), s.Clock.Now().UTC(), s.SummaryLedgerTTL)
 		}
 		observed = true
 		if next == nil {
@@ -95,22 +96,34 @@ func observesSummaryLedger(job, row document, claim finalization.Claim, revision
 }
 
 func planRichSummaryLedger(current document, owner string, revision int64, now func() time.Time, ttl time.Duration) document {
-	if field[int64](current, "revision") >= revision {
+	previousRevision := field[int64](current, "revision")
+	// The source revision applies to noted. On a duplicate or stale first
+	// hop, Python still attempts done from the ledger's current revision.
+	if revision > previousRevision {
+		if strings.HasPrefix(field[string](current, "stage"), "failed:") {
+			return nil
+		}
+		current = ledgerTransition(current, owner, "noted", revision, now().UTC(), ttl)
+	}
+	if ledgerTerminal(current) {
 		return nil
 	}
-	noted := ledgerTransition(current, owner, "noted", revision, now().UTC(), ttl)
-	return ledgerTransition(noted, owner, "done", revision+1, now().UTC(), ttl)
+	return ledgerTransition(current, owner, "done", field[int64](current, "revision")+1, now().UTC(), ttl)
 }
 
 // This is the noise transition from database/pipeline_ledger.py. Its
 // terminal cannot reopen another terminal, even at a higher source revision.
 func planNoiseLedger(current document, owner string, revision int64, now time.Time, ttl time.Duration) document {
-	previous := field[string](current, "stage")
-	if field[int64](current, "revision") >= revision || field[bool](current, "terminal") ||
-		previous == "done" || previous == "no_speech" || previous == noiseStage || strings.HasPrefix(previous, "failed:") {
+	if field[int64](current, "revision") >= revision || ledgerTerminal(current) {
 		return nil
 	}
 	return ledgerTransition(current, owner, noiseStage, revision, now, ttl)
+}
+
+func ledgerTerminal(row document) bool {
+	stage := field[string](row, "stage")
+	return field[bool](row, "terminal") || stage == "done" || stage == "no_speech" ||
+		stage == noiseStage || strings.HasPrefix(stage, "failed:")
 }
 
 func ledgerTransition(current document, owner, stage string, revision int64, now time.Time, ttl time.Duration) document {
@@ -132,7 +145,7 @@ func ledgerTransition(current document, owner, stage string, revision int64, now
 		"speech_seconds": current["speech_seconds"], "has_speech": current["has_speech"],
 		"speech_basis":  ledgerLabel(current, "speech_basis", "vad", "transcript"),
 		"home_ready_at": current["home_ready_at"], "episode_done_at": current["episode_done_at"],
-		"expires_at": now.Add(ttl),
+		"expires_at": ledgerExpiry(stamp, ttl),
 	}
 	if stage == noiseStage {
 		next["reason"], hop["reason"] = stage, stage
@@ -143,12 +156,20 @@ func ledgerTransition(current document, owner, stage string, revision int64, now
 	switch stage {
 	case "noted":
 		next["home_ready_at"], next["deadline_at"] = stamp, stamp+1800
-		next["expires_at"] = now.Add(7 * 24 * time.Hour)
+		next["expires_at"] = ledgerExpiry(stamp, 7*24*time.Hour)
 	case "done":
 		next["episode_done_at"] = stamp
 	}
 	next["transitions"] = append(append([]any(nil), history...), hop)
 	return next
+}
+
+// Python's datetime.fromtimestamp rounds the epoch plus TTL to microseconds
+// before Firestore encodes the timestamp.
+func ledgerExpiry(stamp float64, ttl time.Duration) time.Time {
+	seconds, fraction := math.Modf(stamp + ttl.Seconds())
+	micros := int64(math.RoundToEven(fraction * 1e6))
+	return time.Unix(int64(seconds), micros*int64(time.Microsecond)).UTC()
 }
 
 func ledgerLabel(row document, key string, known ...string) string {
