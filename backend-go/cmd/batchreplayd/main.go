@@ -96,7 +96,7 @@ func serve(ctx context.Context, cfg config) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, cleanup()) }()
-	store, err := openKernel(bootstrap, caseURL, cfg.emulator, cfg.seedEndpoint)
+	store, err := openReplayDatabase(bootstrap, caseURL, cfg.emulator, cfg.seedEndpoint)
 	if err != nil {
 		return err
 	}

@@ -1,16 +1,9 @@
-# Batch replay adapters
+# Batch replay fixtures
 
-The phase-one replay drives `batchunit.Service` on a real queue using recorded
-recognizer results, synthetic owner facts and in-memory provider receipts.
-Capture positions and the record clock follow the script. The product queue
-still uses database time. This phase exercises queue admission, attempts,
-funding release, results and erasure. It models a lost provider response as a
-retry with a recoverable receipt. It exercises the ordered lane when the
-recognizer cassette requests a delay. Exact lease expiry, virtual custody
-expiry and out-of-order compute require the kernel replay path. Projection
-and usage are outside the legacy service.
+The session candidate uses the pinned preparation geometry, synthetic owner
+facts and recorded recognition timelines from this package. The final-state
+[report](REPLAY-REPORT.md) describes the comparator, measurements and corpus
+coverage. `local.sh --go-aa` compares two independent Go session runs.
 
-| Rule | Check |
-| --- | --- |
-| Timelines omit interior straddlers, clip spans, and take one-shot faults once across attempts. | `TestTimelineClipsSpansAndTakesFaultOnce` |
-| Independent runs produce equivalent decisions at every S-tier checkpoint. | `../../../cmd/batchreplayd/local.sh --go-aa` |
+`TestTimelineClipsSpansAndTakesFaultOnce` verifies word and VAD placement and
+shared one-shot recognizer faults.

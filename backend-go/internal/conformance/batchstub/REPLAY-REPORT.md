@@ -2,120 +2,87 @@
 
 The final-state gate compares published transcript text, projected speech
 seconds and paid vendor submissions by route per upload. It also compares
-conversation capture membership and the same metrics per conversation.
-`GB-SPLIT` explains a connected regrouping only if its changed boundaries
-fall at capture-clock gaps and concatenating its transcripts in capture order
-preserves text, speech and paid-call totals. The upload metrics must also agree.
-Conversation document IDs are implementation-local.
+capture membership and the same metrics per conversation. `GB-SPLIT` permits
+regrouping at capture-clock gaps when text in capture order, speech and paid
+calls agree at both scopes. Conversation document IDs are local to each engine.
 
-The Go driver exercises production session intake, SQL reservation and
-settlement, and the debounced Firestore writer. Each pinned preparation unit
-becomes one Go chunk, matching the serving intake boundary. The recorder reads
-the published documents from the emulator and the settled speech from Postgres.
-The Python reference snapshots its persisted assignment rows and projection
-results. Both sides use pinned PCM and recognition timelines, with no live
-provider calls. Local GPU authorization is tracked as compute, outside paid
-vendor-call parity.
+Go stages pinned synthetic PCM and drives production session intake, SQL
+reservation and settlement, and the Firestore writer. It observes the quiet
+transcript in the emulator and settled speech in Postgres. Python snapshots
+persisted model assignment and projection output in its local simulator. Both
+sides use pinned recognition timelines. Local GPU authorization counts as
+compute. The paid-call metric counts vendor requests.
 
 Run from `backend-go` with JDK 21 and `TEST_FIRESTORE_REQUIRED=1`:
 
 ```sh
-REPLAY_REPORT=/path/to/fresh/report-dir ./cmd/batchreplayd/local.sh --final --tier S
-REPLAY_REPORT=/path/to/another/report-dir ./cmd/batchreplayd/local.sh --final --tier C
+REPLAY_REPORT=/path/to/fresh/report-dir ./cmd/batchreplayd/local.sh --tier S
+REPLAY_REPORT=/path/to/another/report-dir ./cmd/batchreplayd/local.sh --tier C
 ```
 
-The prior edit-level baseline is in `4a78b279aef`. The edit-level runner
-remains available through the default `local.sh --tier S|C` invocation.
+## Final results
 
-## Results
+Local replay on 2026-12-04 measured the cleanup code at `77c7e0d5844127c69346e043872880b811e8619d`.
 
-Paired run on 2026-12-04 at `604de3364103285ef74bfae3cdd014b9565532b8`,
-with SL-CORE merged through `8238dc4924e`. Python final-state A/A reported
-zero differences for all 12 S cases and all 30 runnable C cases.
+| Tier | Corpus | Compared | Strict passes | Expected BYOK cases | Insufficient | Strict fields | GB-SPLIT |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| S | 12 | 12 | 11 | 1 | 0 | 7 | 0 |
+| C | 52 | 33 | 32 | 1 | 19 | 7 | 0 |
 
-| Tier | Corpus | Compared | Strict passes | Insufficient | Upload text | Upload speech | Upload paid | Conversation text | Conversation speech | Conversation paid | Grouping | Strict total | GB-SPLIT |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| S | 12 | 12 | 9 | 0 | 4 | 4 | 1 | 3 | 3 | 1 | 2 | 18 | 0 |
-| C | 52 | 30 | 22 | 22 | 8 | 7 | 1 | 7 | 6 | 1 | 6 | 36 | 0 |
+Go final-state A/A had zero differences over 12 S cases. Python final-state
+A/A had zero differences over 33 runnable C cases.
 
-Seven formerly insufficient C cases completed the paired run.
-`c-b02-retry-before-commit`, `c-b02-retry-after-commit`,
-`c-b09-pull-takeover`, `c-b10-expired-token-after-takeover` and
-`c-b14-crash-before-paid-start` passed final-state parity.
-`c-b12-crash-and-retry-cap` and `c-b23-tombstone-scoped-to-conversation`
-produced strict differences. The Go fixture advances the relevant SQL
-reservations across virtual lease expiry and then lets Postgres evaluate the
-reservation fence. The before-admission crash leaves Go before persistence.
-These scenarios qualify the final state at the replay boundaries.
+Every remaining strict difference comes from `s11-own-key` or
+`c-b07-unknown-language-and-byok`. Python serves BYOK owners. Go's signed
+admission refuses them before staging audio. Each case has three differing
+upload metrics, three differing conversation metrics and one grouping
+difference. The raw gate retains these expected findings.
 
-## Firestore and SQL operations
+The fairness mismatch was in Go. The rebuild was applying live-text replacement
+to already placed speech from a different batch chunk. Overlapping chunks can
+now both contribute text and edits still remap within the applicable source.
+`c-b09-tenant-fairness` agrees on both upload and conversation text.
 
-Go counts document reads and writes through the emulator proxy and top-level
-Postgres statements through `pg_stat_statements`. Python counts logical
-Firestore document operations in the simulator and has no SQL path in this
-run. Figures cover only paired cases and exclude fixture seeding and final
-observations. They include product calls made by the replay's scripted claim
-and publication passes. The input denominator is the same pinned preparation
-units on both sides, including silent and refused units with valid geometry.
+The retry and attempt-cap cases use SQL attempts and due times. A definitive
+GPU failure can retry under a new token. Ambiguous paid vendor responses and
+expired authorized leases retain the one-shot spend fence. Allowance replay
+drives the queue's monotonic entitlement observations and verifies grant release,
+stale observations and custody expiry. The serving integration still needs a
+production entitlement feed into that API. The empty positive-VAD case discards
+the generated processing row. The scoped-delete case seeds explicit targets
+and drives the Go privacy purge, so the sibling remains eligible to publish.
 
-| Tier | Input units | Go reads/unit | Go writes/unit | Go SQL/unit | Python reads/unit | Python writes/unit |
+Three formerly insufficient C cases now compare cleanly:
+
+- `c-b19-retryable-read-failure` injects a failed Python result read and a
+  failed Go publication pass, then checks recovery from retained state.
+- `c-b20-usage-commit-with-silent-sibling` redelivers after the usage commit
+  and checks the quiet upload containing speech and a silent sibling.
+- `c-b25-application-error-is-not-contention` checks a Python application
+  error escaping the merge transaction and a failed Go publication attempt
+  before the next pass.
+
+## Firestore and SQL work per prepared unit
+
+The tables use paired cases and the same prepared input denominator on both
+sides, including silent and refused units with valid geometry. The Go proxy
+excludes setup and final observations. Python counts logical operations in the
+in-process reference, including scripted checkpoints. Deletes are shown
+separately from writes. Go uses ordinary fenced publication transactions.
+
+| Tier | Input units | Go reads | Go writes | Go deletes | Go SQL statements | Python reads | Python writes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| S | 18 | 1.89 | 0.94 | 0.00 | 33.56 | 76.56 | 17.94 |
+| C | 53 | 2.42 | 1.17 | 0.04 | 39.21 | 81.00 | 19.25 |
+
+| Tier | Go complete chunks | Go reads / complete chunk | Go writes / complete chunk | Python committed units | Python reads / committed unit | Python writes / committed unit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| S | 18 | 1.56 | 0.78 | 27.17 | 67.89 | 17.94 |
-| C | 47 | 2.17 | 1.06 | 35.81 | 71.49 | 19.47 |
+| S | 13 | 2.62 | 1.31 | 15 | 91.87 | 21.53 |
+| C | 44 | 2.91 | 1.41 | 48 | 89.44 | 21.25 |
 
-| Tier | Go complete chunks | Go reads / complete chunk | Go writes / complete chunk | Go SQL / complete chunk | Python committed units | Python reads / committed unit | Python writes / committed unit |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| S | 10 | 2.80 | 1.40 | 48.90 | 15 | 81.47 | 21.53 |
-| C | 37 | 2.76 | 1.35 | 45.49 | 42 | 80.00 | 21.79 |
-
-The S totals were 28 reads, 14 writes and 489 statements for Go, and 1,222
-reads and 323 writes for Python. C totals were 102 reads, 50 writes and
-1,683 statements for Go, and 3,360 reads and 915 writes for Python. The Go
-writer used its ordinary fenced transaction path on this merged ref.
-
-## Expected BYOK differences
-
-`s11-own-key` and `c-b07-unknown-language-and-byok` exercise Python-owned
-custom speech keys. Go refuses their signed admission before staging audio.
-Their strict transcript, speech, paid-call and grouping findings remain in
-the raw replay totals and are expected under the cohort rule.
-
-## Residual differences by case
-
-Each count is one failed final-state field at the indicated scope. Cases
-without a difference are omitted. No grouping difference met GB-SPLIT.
-
-| Tier | Case | Upload differences | Conversation differences |
-| --- | --- | --- | --- |
-| S | `s05-retryable-provider` | text, speech | text, speech |
-| S | `s08-grant-releases-hold` | text ×2, speech ×2 | text, speech, grouping |
-| S | `s11-own-key` | text, speech, paid | text, speech, paid, grouping |
-| C | `c-b07-unknown-language-and-byok` | text, speech, paid | text, speech, paid, grouping |
-| C | `c-b08-expired-hold-and-rollover` | text, speech | text, speech, grouping |
-| C | `c-b08-grant-and-stale-funding` | text ×2, speech ×2 | text, speech, grouping |
-| C | `c-b09-tenant-fairness` | text | text |
-| C | `c-b12-crash-and-retry-cap` | text, speech | text, speech, grouping |
-| C | `c-b12-retry-due` | text, speech | text, speech |
-| C | `c-b13-empty-with-positive-vad` | — | grouping |
-| C | `c-b23-tombstone-scoped-to-conversation` | text, speech | text, speech, grouping |
-
-- The BYOK cases, `s11-own-key` and `c-b07-unknown-language-and-byok`, compare
-  Python's paid vendor submission with the Go cohort refusal.
-- `s08-grant-releases-hold`, `c-b08-expired-hold-and-rollover` and
-  `c-b08-grant-and-stale-funding` compare Python's allowance release with
-  Go admission refusal. No previously refused Go chunk is queued by the grant.
-- `s05-retryable-provider` and `c-b12-retry-due` reach Python success after
-  retry. Go records a failed completion after authorization. In
-  `c-b12-crash-and-retry-cap`, Python reaches its configured attempt cap,
-  while the SQL reservation replay produces a completed chunk.
-- `c-b13-empty-with-positive-vad` retains a Go processing conversation with
-  empty text and no vendor spend. Python's quarantine has no published row.
-- In `c-b23-tombstone-scoped-to-conversation`, the two uploads share a Go
-  session. Deleting that document prevents its flush, while Python's
-  separate target for the sibling still publishes. The per-upload settlement
-  also differs.
-- `c-b09-tenant-fairness` has a strict transcript digest difference with
-  equal capture membership, speech and paid totals.
+The S run counted 34 reads, 17 writes and 604 SQL statements in Go, and
+1,378 reads and 323 writes in Python. C counted 128 reads, 62 writes, 2
+deletes and 2,078 statements in Go, and 4,293 reads and 1,020 writes in Python.
 
 ## Insufficient C cases
 
@@ -134,10 +101,7 @@ boundary below.
 - `c-b16-revoked-dead-letter` — no redrive simulator hook at gpu.
 - `c-b18-part-claim-rotation` — no crash simulator hook at after_projection_part.
 - `c-b19-invalid-result-authentication-tag` — no result simulator hook at after_result_persist.
-- `c-b19-retryable-read-failure` — no fault simulator hook at projection_result_read.
-- `c-b20-usage-commit-with-silent-sibling` — no crash simulator hook at after_usage_commit.
 - `c-b23-stale-generation-after-purge` — no pause hook at before_assignment.
-- `c-b25-application-error-is-not-contention` — no fault simulator hook at merge_transaction.
 - `c-b25-contention-recomputes-authority` — no pause hook at before_merge_commit.
 - `c-b26-bounded-same-owner-shadow` — no shadow driver action.
 - `c-b26-foreign-shadow-reader-refused` — no shadow driver action.
@@ -145,9 +109,174 @@ boundary below.
 - `c-b29-wal-exact-bounds-receipt-replay` — wal_bundle admission has no simulator entry point.
 - `c-b29-wal-over-bound-and-mutation` — wal_bundle admission has no simulator entry point.
 
+## Legacy Go kernel removal
+
+The cleanup removed 140 files and 26,985 lines, with 420 added lines for a net
+reduction of 26,565. This includes 17,691 removed Go implementation lines,
+6,779 Go test lines, 263 SQL migration lines and 2,252 fixture, script and
+documentation lines.
+
+| Area | Lines removed |
+| --- | ---: |
+| Ordered commit, intake, reuse, projection and other retired domain code in `internal/batch` | 9,834 |
+| Retired SQL store and migrations in `internal/adapters/batchstore` | 4,991 |
+| Ledger bridge in `internal/adapters/batchledger` | 2,299 |
+| Projection shell and part receipts in `internal/adapters/batchconv` | 4,146 |
+| Follow-up adapters in `internal/adapters/batchfollow` | 2,149 |
+| Artifact and erase journal adapters, command, endpoints and runbook | 1,659 |
+| Old replay kernel and retired conformance fixture paths | 1,907 |
+
+<details>
+<summary>Deleted paths and line counts</summary>
+
+```text
+   94  backend-go/cmd/batcherasereplay/journal.go
+  108  backend-go/cmd/batcherasereplay/main.go
+  210  backend-go/cmd/batcherasereplay/replay_test.go
+  247  backend-go/cmd/batchreplayd/kernel.go
+   57  backend-go/cmd/batchreplayd/kernel_allowance.go
+   54  backend-go/cmd/batchreplayd/kernel_faults.go
+   50  backend-go/cmd/batchreplayd/kernel_queue.go
+  319  backend-go/cmd/batchreplayd/kernel_records.go
+  331  backend-go/cmd/batchreplayd/kernel_run.go
+  145  backend-go/cmd/batchreplayd/kernel_scripted.go
+  201  backend-go/cmd/batchreplayd/kernel_test.go
+   69  backend-go/cmd/batchreplayd/parity_test.go
+  128  backend-go/cmd/workerd/batch_erase.go
+  251  backend-go/cmd/workerd/batch_reuse_test.go
+  147  backend-go/cmd/workerd/batch_source_reuse_test.go
+   74  backend-go/docs/batch-restore-erasure.md
+   87  backend-go/internal/adapters/batchconv/assign.go
+  117  backend-go/internal/adapters/batchconv/corrections.go
+  311  backend-go/internal/adapters/batchconv/discovery.go
+   25  backend-go/internal/adapters/batchconv/discovery_test.go
+   55  backend-go/internal/adapters/batchconv/material_test.go
+  149  backend-go/internal/adapters/batchconv/plan.go
+  100  backend-go/internal/adapters/batchconv/points.go
+  209  backend-go/internal/adapters/batchconv/reader.go
+  141  backend-go/internal/adapters/batchconv/receipt.go
+  486  backend-go/internal/adapters/batchconv/store_test.go
+  168  backend-go/internal/adapters/batchconv/testdata/generate.py
+ 1616  backend-go/internal/adapters/batchconv/testdata/python_rows.json
+  170  backend-go/internal/adapters/batchconv/write.go
+  191  backend-go/internal/adapters/batchfollow/assignment.go
+  146  backend-go/internal/adapters/batchfollow/chunks.go
+  155  backend-go/internal/adapters/batchfollow/coordination.go
+  428  backend-go/internal/adapters/batchfollow/followup_test.go
+  150  backend-go/internal/adapters/batchfollow/objects.go
+   70  backend-go/internal/adapters/batchfollow/objects_test.go
+  352  backend-go/internal/adapters/batchfollow/playback.go
+   94  backend-go/internal/adapters/batchfollow/range_audio.go
+  106  backend-go/internal/adapters/batchfollow/receipt.go
+   57  backend-go/internal/adapters/batchledger/README.md
+  202  backend-go/internal/adapters/batchledger/admission.go
+  152  backend-go/internal/adapters/batchledger/authority.go
+  195  backend-go/internal/adapters/batchledger/completion.go
+   63  backend-go/internal/adapters/batchledger/effect.go
+   94  backend-go/internal/adapters/batchledger/erase.go
+   88  backend-go/internal/adapters/batchledger/handback.go
+  152  backend-go/internal/adapters/batchledger/ingress.go
+  175  backend-go/internal/adapters/batchledger/ledger.go
+  302  backend-go/internal/adapters/batchledger/ledger_test.go
+  111  backend-go/internal/adapters/batchledger/legacy_effect.go
+   61  backend-go/internal/adapters/batchledger/privacy_write.go
+   32  backend-go/internal/adapters/batchledger/privacy_write_test.go
+  270  backend-go/internal/adapters/batchledger/race_test.go
+   81  backend-go/internal/adapters/batchledger/status.go
+   45  backend-go/internal/adapters/batchledger/status_test.go
+  176  backend-go/internal/adapters/batchledger/usage.go
+   43  backend-go/internal/adapters/batchledger/usage_test.go
+   69  backend-go/internal/adapters/batchobjects/authority.go
+   58  backend-go/internal/adapters/batchobjects/authority_test.go
+  106  backend-go/internal/adapters/batchobjects/objects_test.go
+  217  backend-go/internal/adapters/batchobjects/restore.go
+   52  backend-go/internal/adapters/batchstore/README.md
+   39  backend-go/internal/adapters/batchstore/README.reuse.md
+  146  backend-go/internal/adapters/batchstore/activate.go
+  108  backend-go/internal/adapters/batchstore/allowance.go
+  103  backend-go/internal/adapters/batchstore/artifacts.go
+  241  backend-go/internal/adapters/batchstore/coalesce.go
+  320  backend-go/internal/adapters/batchstore/coalesce_drain.go
+  318  backend-go/internal/adapters/batchstore/commit.go
+  161  backend-go/internal/adapters/batchstore/commit_test.go
+  190  backend-go/internal/adapters/batchstore/completion.go
+  114  backend-go/internal/adapters/batchstore/compute.go
+   99  backend-go/internal/adapters/batchstore/compute_test.go
+  287  backend-go/internal/adapters/batchstore/erase.go
+   92  backend-go/internal/adapters/batchstore/erase_test.go
+  244  backend-go/internal/adapters/batchstore/external.go
+  283  backend-go/internal/adapters/batchstore/intake.go
+  130  backend-go/internal/adapters/batchstore/migrate.go
+  127  backend-go/internal/adapters/batchstore/migrations/001_batch.sql
+    2  backend-go/internal/adapters/batchstore/migrations/002_projection.sql
+  132  backend-go/internal/adapters/batchstore/migrations/002_reuse.sql
+    1  backend-go/internal/adapters/batchstore/migrations/003_compute.sql
+    1  backend-go/internal/adapters/batchstore/migrations/004_followup.sql
+  166  backend-go/internal/adapters/batchstore/paid.go
+  138  backend-go/internal/adapters/batchstore/paid_test.go
+  191  backend-go/internal/adapters/batchstore/projection.go
+   69  backend-go/internal/adapters/batchstore/projection_material.go
+   99  backend-go/internal/adapters/batchstore/projection_test.go
+  134  backend-go/internal/adapters/batchstore/replay_test.go
+  148  backend-go/internal/adapters/batchstore/reuse_erase.go
+   66  backend-go/internal/adapters/batchstore/reuse_resume.go
+  191  backend-go/internal/adapters/batchstore/source.go
+  162  backend-go/internal/adapters/batchstore/source_prepare.go
+  234  backend-go/internal/adapters/batchstore/store.go
+  203  backend-go/internal/adapters/batchstore/store_test.go
+  304  backend-go/internal/batch/admit.go
+   96  backend-go/internal/batch/admit_drain.go
+  247  backend-go/internal/batch/admit_ingress.go
+   53  backend-go/internal/batch/admit_resume.go
+  171  backend-go/internal/batch/admit_source.go
+  173  backend-go/internal/batch/admit_test.go
+  231  backend-go/internal/batch/coalesce.go
+   77  backend-go/internal/batch/coalesce_test.go
+  120  backend-go/internal/batch/commit.go
+  286  backend-go/internal/batch/commit_test.go
+  168  backend-go/internal/batch/complete.go
+  473  backend-go/internal/batch/compute.go
+  258  backend-go/internal/batch/compute_test.go
+  289  backend-go/internal/batch/erase.go
+  157  backend-go/internal/batch/erase_test.go
+  345  backend-go/internal/batch/followup.go
+  471  backend-go/internal/batch/project.go
+  336  backend-go/internal/batch/project_ports.go
+  371  backend-go/internal/batch/project_test.go
+  222  backend-go/internal/batch/provider.go
+  183  backend-go/internal/batch/provider_test.go
+  120  backend-go/internal/batch/recover.go
+   99  backend-go/internal/batch/retain.go
+   97  backend-go/internal/batch/retain_test.go
+  209  backend-go/internal/batch/reuse.go
+   90  backend-go/internal/batch/reuse_test.go
+  208  backend-go/internal/batch/rules/admission.go
+  103  backend-go/internal/batch/rules/admission_canonical.go
+  156  backend-go/internal/batch/rules/admission_test.go
+  279  backend-go/internal/batch/rules/coalesce.go
+  193  backend-go/internal/batch/rules/coalesce_test.go
+  313  backend-go/internal/batch/rules/complete.go
+  227  backend-go/internal/batch/rules/complete_test.go
+  105  backend-go/internal/batch/rules/complete_usage.go
+  275  backend-go/internal/batch/rules/merge.go
+  239  backend-go/internal/batch/rules/merge_test.go
+  210  backend-go/internal/batch/rules/project.go
+   75  backend-go/internal/batch/rules/project_hold.go
+  117  backend-go/internal/batch/rules/project_test.go
+  154  backend-go/internal/batch/rules/reuse.go
+  115  backend-go/internal/batch/rules/reuse_test.go
+  320  backend-go/internal/batch/rules/status.go
+  263  backend-go/internal/batch/rules/status_test.go
+   86  backend-go/internal/batch/status.go
+  220  backend-go/internal/conformance/batchstub/kernel_input.go
+   62  backend-go/internal/conformance/batchstub/kernel_silence.go
+```
+
+</details>
+
 ## Verification
 
-`go build ./...`, `go vet ./...`, and `go run ./tools/archcheck .` passed.
-The race tests for `cmd/batchcompare`, `cmd/batchreplayd`,
-`internal/batchcompare/...` and `internal/conformance/batchstub` passed with
-private Postgres and Firestore emulator coverage required.
+`go build ./...`, `go vet ./...` and `go run ./tools/archcheck .` passed.
+Race tests passed for the touched Go packages using private Postgres and
+required Firestore emulator coverage. The Firestore manifest generator check
+and focused Python owner pin, replay driver and index tests passed.

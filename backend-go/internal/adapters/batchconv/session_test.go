@@ -68,7 +68,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, segment := range items(logical[transcriptField]) {
+	for _, segment := range asSegments(logical[transcriptField]) {
 		got = append(got, value[string](asMap(segment), "text"))
 	}
 	if !slices.Equal(got, []string{"Speech"}) {
@@ -137,7 +137,7 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	segments := items(logical[transcriptField])
+	segments := asSegments(logical[transcriptField])
 	if len(segments) != 1 {
 		t.Fatalf("transcript: %v", segments)
 	}
@@ -154,4 +154,9 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 		t.Fatalf("live publication operations: %v", ops)
 	}
 	t.Logf("live session operations %v", ops)
+}
+
+func asSegments(raw any) []any {
+	items, _ := raw.([]any)
+	return items
 }

@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -141,7 +141,7 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		if row.Metadata.Source == "" {
 			fields["source"] = "omi"
 		}
-		reader := Reader{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
+		reader := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
 		if _, err := reader.protect(fields, nil); err != nil {
 			return err
 		}
@@ -325,7 +325,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 		"sync_content_revision": value[int64](stored, "sync_content_revision") + 1,
 		"data_protection_level": value[string](stored, "data_protection_level"),
 	}
-	r := Reader{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
+	r := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
 	remove, err := r.protect(fields, stored)
 	if err != nil {
 		return nil, err
@@ -346,13 +346,7 @@ func sessionSpans(row session.Session, chunks []session.Chunk) ([]rules.SessionS
 		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
 			return nil, session.ErrInvalid
 		}
-		key := batch.UnitKey{OwnerID: c.UID, SegmentID: string(c.Key)}
-		snapshot := batch.ProjectionSnapshot{
-			Unit: batch.Unit{Key: key, Position: rules.Position{CaptureAt: c.CaptureStart}, DurationSeconds: c.CaptureEnd - c.CaptureStart,
-				TargetConversationID: row.ConversationID, UntrustedCapture: meta.UntrustedCapture},
-		}
-		snapshot.Input.Entry.Result.SpeechSeconds = &c.SpeechSeconds
-		media, err := decodeSpeechFor(c.Result, snapshot, true)
+		media, err := decodeSpeech(c, meta, row.ConversationID)
 		if err != nil {
 			return nil, err
 		}
@@ -397,4 +391,30 @@ func (s SessionWriter) DiscardEmpty(ctx context.Context, a queue.Admitting, row 
 		}
 		return tx.Delete(ref)
 	})
+}
+
+func partTime(seconds float64) time.Time {
+	whole, fraction := math.Modf(seconds)
+	return time.Unix(int64(whole), int64(math.Round(fraction*1e6))*1e3).UTC()
+}
+
+func truthy(raw any) bool {
+	switch v := raw.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case string:
+		return v != ""
+	case int64:
+		return v != 0
+	case float64:
+		return v != 0
+	case map[string]any:
+		return len(v) != 0
+	case []any:
+		return len(v) != 0
+	default:
+		return true
+	}
 }

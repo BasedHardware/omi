@@ -6,10 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
@@ -28,18 +28,17 @@ func TestSessionReplayPublishesQuietTranscript(t *testing.T) {
 	t.Chdir(t.TempDir())
 	replayOK(t, os.WriteFile("audio-"+pin, pcm, 0o600))
 	sha := strings.Repeat("a", 40)
-	corpus, err := batchstub.OpenKernelCorpus(c, timeline, sha)
+	corpus, err := batchstub.OpenSessionCorpus(c, timeline, sha)
 	replayOK(t, err)
-	h := queuetest.Open(t, queuetest.Policy(), append(batch.Declarations(), batch.AdmissionRecoveryDeclaration(), batch.FollowupDeclaration())...)
+	h := queuetest.Open(t, queuetest.Policy())
 	emulator := os.Getenv("FIRESTORE_EMULATOR_HOST")
 	if emulator == "" {
 		docstoretest.Open(t) // Enforces TEST_FIRESTORE_REQUIRED.
 	}
-	base, err := openKernel(ctx, h.URL, emulator, emulator)
+	base, err := openReplayDatabase(ctx, h.URL, emulator, emulator)
 	replayOK(t, err)
 	t.Cleanup(func() { replayOK(t, base.close()) })
-	base.KernelCorpus = corpus
-	replay, err := openSessionReplay(ctx, base, c.Name, sha)
+	replay, err := openSessionReplay(ctx, base, corpus, c.Name, sha)
 	replayOK(t, err)
 	for _, step := range []batchstub.Step{{Do: "upload", Upload: "u1"}, {Do: "upload", Upload: "u1"}, {Do: "drain"}} {
 		replayOK(t, replay.step(ctx, step))
@@ -53,5 +52,19 @@ func TestSessionReplayPublishesQuietTranscript(t *testing.T) {
 	u, conv := state.Uploads[0], state.Conversations[0]
 	if len(u.Text) == 0 || len(conv.Captures) != 3 || u.SpeechMS <= 0 || u.SpeechMS != conv.SpeechMS {
 		t.Fatalf("no final transcript: words=%d captures=%d upload_ms=%d conversation_ms=%d", len(u.Text), len(conv.Captures), u.SpeechMS, conv.SpeechMS)
+	}
+}
+
+func readReplayFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("../../../backend/testing/batch_replay", name))
+	replayOK(t, err)
+	return data
+}
+
+func replayOK(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

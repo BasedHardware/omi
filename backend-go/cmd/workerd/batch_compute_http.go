@@ -30,15 +30,13 @@ type batchComputeClaims interface {
 	LeaseExternalWithin(ctx context.Context, kinds []string, limit int, maxSeconds float64) ([]queue.Leased, error)
 }
 
-// batch.Compute owns tenant scopes, token checks, expiry reconciliation, and policy.
+// The compute adapter owns tenant scopes and reservation checks.
 type batchGPUCompute interface {
 	Delivered(context.Context, queue.Leased) (batch.ComputeLease, error)
 	Heartbeat(context.Context, batch.ExternalLease) (batch.ExternalLease, error)
 	Authorize(context.Context, batch.ExternalLease) (batch.ComputeGrant, error)
 	Settle(context.Context, batch.Settlement) (batch.SettlementReceipt, error)
 }
-
-var _ batchGPUCompute = batch.Compute{}
 
 type batchComputeEndpoint struct {
 	queue      batchComputeClaims
@@ -138,11 +136,10 @@ func writeBatchCompute(w http.ResponseWriter, status int, value any) {
 }
 
 func batchComputeStatus(err error) int {
-	var invalid *batch.InvalidComputeReport
 	switch {
 	case errors.Is(err, queue.ErrLease), errors.Is(err, queue.ErrErased), errors.Is(err, queue.ErrAbsent), errors.Is(err, session.ErrLease):
 		return http.StatusConflict
-	case errors.As(err, &invalid), errors.Is(err, session.ErrInvalid):
+	case errors.Is(err, session.ErrInvalid):
 		return http.StatusUnprocessableEntity
 	}
 	return http.StatusServiceUnavailable
@@ -295,7 +292,7 @@ func (e batchComputeEndpoint) claimPass(ctx context.Context, request batch.PullR
 			switch {
 			case err == nil:
 				leases = append(leases, wireBatchLease(lease))
-			case errors.Is(err, batch.ErrComputeReconciled), errors.Is(err, queue.ErrLease), errors.Is(err, queue.ErrErased):
+			case errors.Is(err, queue.ErrLease), errors.Is(err, queue.ErrErased):
 			default:
 				claimErr = errors.Join(claimErr, err)
 			}

@@ -13,7 +13,6 @@ import (
 	"google.golang.org/api/googleapi"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 // NamedTasks only creates named delivery hints. The Python outbox or v3
@@ -22,28 +21,12 @@ type NamedTasks struct {
 	Client   *cloudtasks.Service
 	Project  string
 	Location string
-	V3       Dispatch
 }
 
 type taskPayload struct {
 	Kind  string `json:"kind,omitempty"`
 	Key   string `json:"key,omitempty"`
 	Token string `json:"task_token,omitempty"`
-	Owner string `json:"uid,omitempty"`
-}
-
-// WakeEnrichment matches the Python task envelope and pinned queue route.
-func (n NamedTasks) WakeEnrichment(ctx context.Context, g queue.Guarded, task EnrichmentTask) error {
-	payload := taskPayload{Kind: "sync_reprocess", Key: task.RowID, Token: task.Token}
-	return n.send(ctx, g, task.Dispatch, task.Name, task.DueAt, payload)
-}
-
-// WakeV3 dispatches the existing owner reconcile callback with a stable name.
-func (n NamedTasks) WakeV3(ctx context.Context, g queue.Guarded, owner, wakeName string) error {
-	if g.Tenant() != owner {
-		return ErrConfiguration
-	}
-	return n.send(ctx, g, n.V3, wakeName, time.Time{}, taskPayload{Owner: owner})
 }
 
 func (n NamedTasks) send(ctx context.Context, g docstore.Live, d Dispatch, name string, due time.Time, payload taskPayload) error {
@@ -87,3 +70,8 @@ func (n NamedTasks) send(ctx context.Context, g docstore.Live, d Dispatch, name 
 }
 
 var errTaskUnavailable = errors.New("batch follow-up: task dispatcher unavailable")
+
+func component(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\") &&
+		strings.IndexFunc(s, func(c rune) bool { return c < 32 }) < 0
+}

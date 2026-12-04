@@ -2,14 +2,12 @@ package batchfollow
 
 import (
 	"maps"
-
-	"github.com/BasedHardware/omi/backend-go/internal/batch"
 )
 
 // updateOutbox ports the ordinary sync producer transaction
 // (backend/utils/enrichment/outbox.py:522-699). Preserve active leases and
 // routing; a new part dirties the obligation once, a retried part never does.
-func (p EnrichmentPolicy) updateOutbox(old document, part batch.FollowupPart, from, cid, rowID, token string, now float64) (document, bool, error) {
+func (p EnrichmentPolicy) updateOutbox(old document, uid, language, cid, rowID, token string, now float64) (document, bool, error) {
 	if outboxParked(old) {
 		return old, false, nil
 	}
@@ -18,18 +16,18 @@ func (p EnrichmentPolicy) updateOutbox(old document, part batch.FollowupPart, fr
 		row = make(document)
 	}
 	dormant := old["dormant"] == true
-	row["language"], row["version"] = part.OutputLanguage(from), int64(number(old["version"]))+1
+	row["language"], row["version"] = language, int64(number(old["version"]))+1
 	row["latest_pending_at"] = max(now, number(old["latest_pending_at"]))
 	if dormant && old["finalization_owner_parked"] == true {
 		return row, false, nil
 	}
-	row["document_id"], row["uid"], row["conversation_id"] = rowID, part.ID.Authority.Owner.ID, cid
+	row["document_id"], row["uid"], row["conversation_id"] = rowID, uid, cid
 	row["dormant"], row["effects_only"], row["summary_repair"] = false, false, false
 	if row["summary_lane"] == nil {
 		row["summary_lane"] = "batch"
 	}
 	p.stampSummary(row, old, dormant, now)
-	due := p.dueAt(row, part.EndTailFor(from), dormant, now)
+	due := p.dueAt(row, false, dormant, now)
 	row["due_at"] = due
 	if old["sync_hold"] == true && old["merge_hold"] != true && !dormant {
 		row["sync_hold_requested"] = true
@@ -37,7 +35,7 @@ func (p EnrichmentPolicy) updateOutbox(old document, part batch.FollowupPart, fr
 	if dormant {
 		resetDormant(row)
 	}
-	dispatch, err := p.binding(old, part.Backfill, dormant)
+	dispatch, err := p.binding(old, false, dormant)
 	if err != nil {
 		return nil, false, err
 	}

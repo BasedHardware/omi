@@ -19,7 +19,7 @@ import (
 type protocol struct {
 	mu            sync.Mutex
 	fixtures, sha string
-	replay        *kernel
+	replay        *replayDatabase
 	meter         *statementMeter
 	session       *sessionReplay
 	quiet         []byte
@@ -49,7 +49,6 @@ func (p *protocol) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /replay/v1/step", p.step)
 	mux.HandleFunc("GET /replay/v1/checkpoint", p.checkpoint)
-	mux.HandleFunc("GET /replay/v1/records", p.records)
 	mux.HandleFunc("GET /replay/v1/final", p.final)
 	return mux
 }
@@ -77,7 +76,7 @@ func (p *protocol) step(w http.ResponseWriter, req *http.Request) {
 
 func (p *protocol) apply(ctx context.Context, input stepRequest) error {
 	if input.Step.Do == "init" {
-		if p.initialized || p.replay == nil || input.Step.Case == nil {
+		if p.initialized || p.replay == nil || input.Step.Case == nil || !input.Step.Final {
 			return errors.New("expected one case")
 		}
 		c := input.Step.Case
@@ -85,9 +84,9 @@ func (p *protocol) apply(ctx context.Context, input stepRequest) error {
 		if err != nil {
 			return err
 		}
-		p.replay.KernelCorpus, err = batchstub.OpenKernelCorpus(*c, timeline, p.sha)
-		if err == nil && input.Step.Final {
-			p.session, err = openSessionReplay(ctx, p.replay, c.Name, p.sha)
+		corpus, err := batchstub.OpenSessionCorpus(*c, timeline, p.sha)
+		if err == nil {
+			p.session, err = openSessionReplay(ctx, p.replay, corpus, c.Name, p.sha)
 			if err == nil && p.meter != nil {
 				var count *int64
 				count, err = p.meter.count(ctx)
@@ -102,21 +101,7 @@ func (p *protocol) apply(ctx context.Context, input stepRequest) error {
 	if !p.initialized || input.Step.Case != nil || input.Step.Final || p.quiet != nil {
 		return errors.New("expected case initialization")
 	}
-	if p.session != nil {
-		return p.sessionStep(ctx, input.Step.Step)
-	}
-	if err := p.replay.Step(ctx, input.Step.Step, p.index); err != nil {
-		return err
-	}
-	if input.Step.Do == "checkpoint" {
-		statements, err := p.meter.count(ctx)
-		if err != nil {
-			return err
-		}
-		p.last = &checkpoint{Step: p.index, Records: p.replay.Count(), Committed: p.replay.committed, Statements: statements}
-	}
-	p.index++
-	return nil
+	return p.sessionStep(ctx, input.Step.Step)
 }
 
 func (p *protocol) checkpoint(w http.ResponseWriter, _ *http.Request) {
@@ -132,21 +117,6 @@ func (p *protocol) checkpoint(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	write(w, "application/json", data)
-}
-
-func (p *protocol) records(w http.ResponseWriter, _ *http.Request) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.last == nil || p.last.Step != p.index-1 || p.failed {
-		http.Error(w, "records require a checkpoint", http.StatusConflict)
-		return
-	}
-	data, err := p.replay.JSONL()
-	if err != nil || len(data) > 32<<20 {
-		http.Error(w, "records unavailable", http.StatusInternalServerError)
-		return
-	}
-	write(w, "application/x-ndjson", data)
 }
 
 func write(w http.ResponseWriter, media string, data []byte) {

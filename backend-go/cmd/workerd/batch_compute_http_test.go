@@ -19,6 +19,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // The test records the duration predicate and exercises the real PA-2 claims.
@@ -267,7 +268,7 @@ func TestBatchComputeRejectsUnknownVersionAndOversizedPoll(t *testing.T) {
 type invalidComputePort struct{ testBatchComputePort }
 
 func (invalidComputePort) Settle(context.Context, batch.Settlement) (batch.SettlementReceipt, error) {
-	return batch.SettlementReceipt{}, &batch.InvalidComputeReport{Err: errors.New("invalid synthetic evidence")}
+	return batch.SettlementReceipt{}, session.ErrInvalid
 }
 
 func TestBatchComputeMapsSemanticReportFailureTo422(t *testing.T) {

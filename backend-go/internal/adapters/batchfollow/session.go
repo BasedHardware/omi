@@ -6,7 +6,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -67,12 +66,11 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		if old["go_session_summary"] == row.ID {
 			patch = old
 		} else {
-			part := batch.FollowupPart{ID: batch.EffectID{Authority: batch.Authority{Owner: batch.Owner{ID: row.UID}}},
-				Language: field[string](current, "language")}
-			if part.Language == "" {
-				part.Language = "multi"
+			language := field[string](current, "language")
+			if language == "" {
+				language = "multi"
 			}
-			patch, _, err = s.Policy.updateOutbox(old, part, cid, cid, rowID, token, epochSeconds(now))
+			patch, _, err = s.Policy.updateOutbox(old, row.UID, language, cid, rowID, token, epochSeconds(now))
 			if err != nil {
 				return err
 			}

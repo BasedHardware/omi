@@ -2,13 +2,56 @@ package batchstub
 
 import (
 	"encoding/json"
+	"math"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batchcompare"
 )
 
-func (c KernelCorpus) PolicyDigest() string { return c.view.stream.envelope.PolicyDigest }
+type SessionCorpus struct{ view *Replay }
+
+func OpenSessionCorpus(c Case, timeline []byte, sha string) (SessionCorpus, error) {
+	view, err := New(c, timeline, sha, nil, nil)
+	if err == nil {
+		view.stream.envelope.Emitter = "go-batch"
+	}
+	return SessionCorpus{view}, err
+}
+
+func (c SessionCorpus) Owners() map[string]string {
+	out := make(map[string]string)
+	for _, o := range c.view.caseData.Owners {
+		out[o.Ref] = o.ID
+	}
+	return out
+}
+
+func (c SessionCorpus) Elapsed() time.Duration {
+	return c.view.now.Sub(c.view.caseData.Clock.Epoch)
+}
+
+func (c SessionCorpus) ObserveFunding(ref string, generation int64, exhausted bool) {
+	id := c.Owners()[ref]
+	f := c.view.funding[id]
+	if generation > f.Generation {
+		f.Generation, f.Exhausted = generation, exhausted
+		c.view.funding[id] = f
+	}
+}
+
+func (c SessionCorpus) Advance(step Step) error {
+	if step.Do == "advance" || step.Do == "upload" && step.At != "" {
+		offset, err := relative(step.At)
+		if err != nil {
+			return err
+		}
+		c.view.now = c.view.caseData.Clock.Epoch.Add(offset)
+	}
+	return nil
+}
+
+func (c SessionCorpus) Funding(id string) funding { return c.view.funding[id] }
+func (c SessionCorpus) PolicyDigest() string      { return c.view.stream.envelope.PolicyDigest }
 
 const SessionDigestSecret = "omi-batch-replay-v1-synthetic"
 
@@ -24,14 +67,14 @@ type SessionInput struct {
 	Valid                                     bool
 }
 
-func (c KernelCorpus) SessionMaxAttempts() int {
+func (c SessionCorpus) SessionMaxAttempts() int {
 	flags, _ := c.view.caseData.flags()
 	return flags.Flags.MaxAttempts
 }
 
 // SessionTargets describes pre-existing targets needed by a scoped delete
 // script. Other upload conversation IDs label reference assignment fixtures.
-func (c KernelCorpus) SessionTargets() map[string]string {
+func (c SessionCorpus) SessionTargets() map[string]string {
 	owners := make(map[string]bool)
 	for _, step := range c.view.caseData.Script {
 		if step.Do == "privacy" && step.Op == "delete_conversation" {
@@ -47,7 +90,7 @@ func (c KernelCorpus) SessionTargets() map[string]string {
 	return targets
 }
 
-func (c KernelCorpus) SessionInput(ref string) (SessionInput, error) {
+func (c SessionCorpus) SessionInput(ref string) (SessionInput, error) {
 	u, a, err := c.view.upload(ref)
 	if err != nil {
 		return SessionInput{}, err
@@ -67,19 +110,19 @@ func (c KernelCorpus) SessionInput(ref string) (SessionInput, error) {
 		PrivacyGeneration: owner.Generation, Untrusted: u.CaptureTrust == "untrusted",
 		Start: float64(start.UnixMicro()) / 1e6, OwnKey: funding.OwnKey, Exhausted: funding.Exhausted,
 	}
-	upload, err := c.Upload(ref, time.Time{})
+	pieces, err := c.preparedPieces(u, a, owner.ID, start)
 	if err != nil {
 		return input, err
 	}
-	if len(upload.Units) == 0 {
+	if len(pieces) == 0 {
 		return input, nil
 	}
 	input.Valid = true
-	for _, unit := range upload.Units {
-		p := c.view.pieces[unit.Key.SegmentID]
+	for _, p := range pieces {
+		c.view.pieces[p.id] = p
 		end := start.Add(time.Duration(p.end() * float64(time.Second)))
 		input.Captures = append(input.Captures, batchcompare.Capture{
-			ID: unit.Key.SegmentID, StartUS: p.capture.UnixMicro(), EndUS: end.UnixMicro(),
+			ID: p.id, StartUS: p.capture.UnixMicro(), EndUS: end.UnixMicro(),
 		})
 		input.End = float64(end.UnixMicro()) / 1e6
 	}
@@ -87,7 +130,7 @@ func (c KernelCorpus) SessionInput(ref string) (SessionInput, error) {
 }
 
 // SessionSpeech reads the recorded VAD without consuming a compute fault.
-func (c KernelCorpus) SessionSpeech(input SessionInput) bool {
+func (c SessionCorpus) SessionSpeech(input SessionInput) bool {
 	probe := recognizer{timeline: c.view.recognizer.timeline}
 	for _, capture := range input.Captures {
 		if len(probe.read(c.view.pieces[capture.ID]).vad) > 0 {
@@ -103,19 +146,31 @@ type SessionResult struct {
 	Fault   string
 }
 
-func (c KernelCorpus) SessionResult(input SessionInput) (SessionResult, error) {
+func (c SessionCorpus) SessionResult(input SessionInput) (SessionResult, error) {
 	p := c.view.pieces[input.Captures[0].ID]
-	unit := batch.Unit{Key: batch.UnitKey{SegmentID: p.id}, DurationSeconds: p.end() - p.start()}
-	recorded, err := c.Recognize(batch.ComputeLease{Unit: unit})
-	if err != nil {
-		return SessionResult{}, err
+	out := c.view.recognizer.read(p)
+	spans := make([]span, 0, len(out.vad))
+	var speech float64
+	for _, s := range out.vad {
+		left, right := math.Round(s.Start*16000), math.Round(s.End*16000)
+		if right > left {
+			spans = append(spans, span{Start: left / 16000, End: right / 16000})
+			speech += right - left
+		}
 	}
-	return SessionResult{Payload: recorded.Payload, Speech: *recorded.Receipt.SpeechSeconds, Fault: recorded.Fault}, nil
+	speech /= 16000
+	words := make([]map[string]any, 0, len(out.words))
+	for _, w := range out.words {
+		words = append(words, map[string]any{"word": w.Text, "timestamp": []float64{w.Start, w.End}, "speaker": w.Speaker})
+	}
+	payload, err := json.Marshal(map[string]any{"audio_seconds": p.end() - p.start(), "speech_seconds": speech,
+		"speech_spans": spans, "language": out.language, "words": words, "diarization": map[string]any{"turns": out.turns}})
+	return SessionResult{Payload: payload, Speech: speech, Fault: out.fault}, err
 }
 
 // SpeechCaptures maps a published upload to the reference's speech-bearing
 // evidence intervals. No provider fault is consumed during observation.
-func (c KernelCorpus) SpeechCaptures(input SessionInput) []batchcompare.Capture {
+func (c SessionCorpus) SpeechCaptures(input SessionInput) []batchcompare.Capture {
 	probe := recognizer{timeline: c.view.recognizer.timeline}
 	var captures []batchcompare.Capture
 	for _, capture := range input.Captures {
@@ -124,4 +179,21 @@ func (c KernelCorpus) SpeechCaptures(input SessionInput) []batchcompare.Capture 
 		}
 	}
 	return captures
+}
+
+func (c SessionCorpus) preparedPieces(u upload, a audio, uid string, start time.Time) ([]piece, error) {
+	identity, err := batchcompare.CanonicalJSON([]string{uid, u.Ref, a.Digest})
+	if err != nil {
+		return nil, err
+	}
+	if u.DurationOverride != nil {
+		if err := json.Unmarshal(u.DurationOverride, &a.Seconds); err != nil {
+			return nil, nil
+		}
+	}
+	pieces, err := split(start, u, uid, a, digest(identity), c.view.maxSeconds)
+	if err != nil {
+		return nil, nil
+	}
+	return pieces, nil
 }

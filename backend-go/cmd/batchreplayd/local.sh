@@ -40,5 +40,6 @@ export BATCH_METER_LOOPBACK=1
         comparator="$wrapper"
     fi
     export BATCH_REPLAY_EMULATOR="$FIRESTORE_EMULATOR_HOST"
-    exec ./testing/batch_replay/run.sh --candidate "$launcher" --comparator "$comparator" "$@"
+    if [[ ${1:-} == --final ]]; then shift; fi
+    exec ./testing/batch_replay/run.sh --candidate "$launcher" --comparator "$comparator" --final "$@"
 ' bash "$@"

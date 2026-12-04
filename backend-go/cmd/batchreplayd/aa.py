@@ -1,4 +1,4 @@
-"""Compare two independent Go candidate runs at every S-tier checkpoint."""
+"""Compare two independent Go candidate runs at quiet S-tier final state."""
 
 import argparse
 import json
@@ -7,7 +7,6 @@ import tempfile
 
 from testing.batch_replay.driver.candidate import run_candidate
 from testing.batch_replay.driver.main import cases_for, compare_streams
-from testing.batch_replay.emit.canonical import canonical
 
 
 def run(case, binary, comparator):
@@ -16,28 +15,10 @@ def run(case, binary, comparator):
         second = Path(temporary) / 'b'
         first.mkdir()
         second.mkdir()
-        left, left_checkpoints = run_candidate(binary, first, case)
-        right, right_checkpoints = run_candidate(binary, second, case)
-    left_rows = [json.loads(line) for line in left.splitlines()]
-    right_lines = right.splitlines(keepends=True)
-    sha = json.loads(right_lines[0])['envelope']['impl_sha']
-    # The shared CLI assigns comparator input slots by envelope. Both sets of
-    # decisions came from Go; adjust only the transport envelope for slot A.
-    for row in left_rows:
-        row['envelope'].update(side='python', emitter='py-store-tap', route='py-postgres')
-    total = 0
-    for a, b in zip(left_checkpoints, right_checkpoints, strict=True):
-        if a['step'] != b['step']:
-            raise ValueError('checkpoint steps differ')
-        if a['records'] == b['records'] == 0:
-            continue
-        total += compare_streams(
-            comparator,
-            b''.join(canonical(row) + b'\n' for row in left_rows[: a['records']]),
-            b''.join(reversed(right_lines[: b['records']])),
-            sha,
-        )
-    return total
+        left, _ = run_candidate(binary, first, case, final=True)
+        right, _ = run_candidate(binary, second, case, final=True)
+    sha = json.loads(right)['impl_sha']
+    return compare_streams(comparator, left, right, sha, final=True)
 
 
 def main():

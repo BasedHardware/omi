@@ -15,7 +15,7 @@ func TestProtocolRejectsOutOfSequenceRequests(t *testing.T) {
 		want               int
 	}{
 		{"GET", "checkpoint", "", http.StatusConflict},
-		{"GET", "records", "", http.StatusConflict},
+		{"GET", "final", "", http.StatusConflict},
 		{"POST", "step", `{"step":{"do":"checkpoint"}} {}`, http.StatusBadRequest},
 		{"POST", "step", `{"step":{"do":"checkpoint"}}`, http.StatusUnprocessableEntity},
 		{"POST", "step", `{"step":{"do":"init"}}`, http.StatusBadRequest},

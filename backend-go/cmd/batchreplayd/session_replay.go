@@ -19,8 +19,8 @@ import (
 )
 
 type sessionReplay struct {
-	batchstub.KernelCorpus
-	base                *kernel
+	batchstub.SessionCorpus
+	base                *replayDatabase
 	store               *sessionstore.Store
 	privacy             sessionprivacy.Store
 	attempts            int
@@ -43,9 +43,9 @@ type sessionUpload struct {
 	keys  []session.IdempotencyKey
 }
 
-func openSessionReplay(ctx context.Context, k *kernel, name, sha string) (*sessionReplay, error) {
+func openSessionReplay(ctx context.Context, k *replayDatabase, corpus batchstub.SessionCorpus, name, sha string) (*sessionReplay, error) {
 	r := &sessionReplay{
-		KernelCorpus: k.KernelCorpus, base: k, name: name, sha: sha,
+		SessionCorpus: corpus, base: k, name: name, sha: sha,
 		store: sessionstore.New(k.pool, k.queue), privacy: sessionprivacy.New(k.pool), objects: make(sessionObjects),
 		retries: make(map[session.IdempotencyKey]replayRetry),
 		uploads: make(map[string]sessionUpload), chunks: make(map[session.IdempotencyKey]batchstub.SessionInput),
@@ -87,8 +87,8 @@ func (r *sessionReplay) seed(ctx context.Context, uid string) error {
 	}
 	return r.base.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
 		fact := r.Funding(uid)
-		if fact.EntitlementGeneration > 0 {
-			if err := scope.ObserveEntitlement(ctx, queue.EntitlementSnapshot{Generation: fact.EntitlementGeneration, Exhausted: fact.Exhausted}); err != nil {
+		if fact.Generation > 0 {
+			if err := scope.ObserveEntitlement(ctx, queue.EntitlementSnapshot{Generation: fact.Generation, Exhausted: fact.Exhausted}); err != nil {
 				return err
 			}
 		}
@@ -107,7 +107,7 @@ func (r *sessionReplay) admit(ctx context.Context, ref string) error {
 		r.uploads[ref] = sessionUpload{input: input}
 	}
 	if !input.Valid || input.OwnKey || r.erased[input.Owner] ||
-		(input.Exhausted && r.Funding(input.Owner).EntitlementGeneration <= 0) {
+		(input.Exhausted && r.Funding(input.Owner).Generation <= 0) {
 		return nil
 	}
 	if r.crash == "before_admission_commit" {

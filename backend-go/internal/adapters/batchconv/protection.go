@@ -25,20 +25,9 @@ func protectedNames() []string {
 	return []string{transcriptField, manualField, scoresField, loopsField, correctionsField}
 }
 
-func hasProtectedFields(fields map[string]any) bool {
-	for name := range fields {
-		base, _, _ := strings.Cut(name, ".")
-		switch base {
-		case transcriptField, manualField, scoresField, loopsField, correctionsField:
-			return true
-		}
-	}
-	return false
-}
-
 // protect implements the inline storage formats of backend/database/conversations.py:250–266,428–565.
 // Assignment planning supplies the logical rows and derived write metadata.
-func (r *Reader) protect(fields, current map[string]any) ([]string, error) {
+func (r *encoder) protect(fields, current map[string]any) ([]string, error) {
 	level := value[string](fields, "data_protection_level")
 	if level == "" {
 		level = "enhanced"
@@ -46,7 +35,7 @@ func (r *Reader) protect(fields, current map[string]any) ([]string, error) {
 	if level != "enhanced" && level != "standard" {
 		return nil, ErrPrivacy
 	}
-	if r.level == "enhanced" || current["data_protection_level"] == "enhanced" {
+	if current["data_protection_level"] == "enhanced" {
 		level = "enhanced"
 		fields["data_protection_level"] = level
 	}
