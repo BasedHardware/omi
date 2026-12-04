@@ -1860,7 +1860,7 @@ class Projector:
             rows = discovery.next(limit=size, snapshots=snapshots)
         # A paced newest-only pass reads half a page (``ProjectionDiscovery.recent_page``): record what it had.
         capacity = size if page is None else size // 2
-        shadow.page(rows, snapshots, lambda sid: 'newest' if sid in discovery.newest_rows else 'main', capacity)
+        shadow.page(discovery.streamed, capacity)
         for segment_id in rows:
             read = 'newest' if segment_id in discovery.newest_rows else 'main'
             if segment_id in chained:
@@ -2033,7 +2033,7 @@ class Projector:
         shadow = shadow if shadow is not None else SweepShadow(None)
         snapshots = shadow.snapshots()
         rows = self.finish_page.page(size, **({} if snapshots is None else {'snapshots': snapshots}))
-        shadow.page(rows, snapshots, lambda _: 'finish', size)
+        shadow.page(self.finish_discovery.streamed, size, read='finish')
         for segment_id in rows:
             if segment_id in touched:
                 shadow.row('finish', 'chained_skip')

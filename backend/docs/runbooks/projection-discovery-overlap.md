@@ -92,9 +92,12 @@ receipt change needs reversal. Any telemetry error leaves discovery unchanged.
 
 `Projector.sweep` adds three `mode` values to the same families, observed only
 for a direct `FirestoreStore` (not `DualStore`, index or Postgres) and under the
-same switch. `sweep_rows` sketches the segment ids on each sweep page (the
-assignment/main page and the finish page). `sweep_owners` sketches the distinct
-`owner_key` per page. `sweep_requested` sketches the owners the sweep handed to
+same switch. `sweep_rows` sketches the segment ids every sweep page query
+streamed (the newest-commits read, the main cursor and the finish page), counted
+before the offered-row and outbox filters: a blocked recent row that the newest
+read streams again on each pass but no longer returns is still a visit, because
+it was read and billed. `sweep_owners` sketches the distinct `owner_key` of
+those streamed rows per sweep read. `sweep_requested` sketches the owners the sweep handed to
 the owner drain in one pass, keyed by `owner_key` so it unions with
 `sweep_owners`. Owner keys come from the result documents the page query
 already streamed (`snapshots`), so the sweep makes no extra Firestore read; a

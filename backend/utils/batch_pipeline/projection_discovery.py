@@ -41,6 +41,10 @@ class ProjectionDiscovery:
         # Rows of the last page that the newest-commits read offered (the rest came from the main
         # cursor). Observation only: the sweep labels what it writes with the read that found it.
         self.newest_rows: frozenset[str] = frozenset()
+        # Diagnostics only (SCA-6814 sweep shadow): every row the page queries of the last ``next``/``newest``
+        # call streamed, before the offered-row and outbox filters, as (segment, document or None, 'newest'|'main').
+        # Collected only when the caller passes ``snapshots``; None otherwise. Never read by discovery.
+        self.streamed: list[tuple[str, Any, str]] | None = None
         self.random = random.random
         self.pass_started = time.time()
         # None keeps the store's default drain states and its exact legacy call.
@@ -69,6 +73,7 @@ class ProjectionDiscovery:
         cutoff = followup_due_before if followup_due_before is not None else due_before
         # Whatever this call returns, no row of an earlier page is still "found by the newest read".
         self.newest_rows = frozenset()
+        self.streamed = [] if snapshots is not None else None
         if clock_mode != self.clock_mode:
             # A cursor from one ordering is meaningless in the other.
             self.clock_mode, self.due_mode, self.after, self.seeded = clock_mode, due_mode, None, False
@@ -87,6 +92,8 @@ class ProjectionDiscovery:
             options = {} if snapshots is None else {'snapshots': snapshots}
             rows = self.store.projection_pending(limit=limit, **options)
             self.observe(rows, scope)
+            if self.streamed is not None and snapshots is not None:
+                self.streamed.extend((sid, snapshots.get(sid), 'main') for sid in rows)
             return rows
         if self.outbox_coverage is not None:
             covered = self.outbox_coverage() is True
@@ -186,6 +193,7 @@ class ProjectionDiscovery:
         if self.outbox_coverage is not None and self.outbox_coverage() is True:
             scope['include_outbox'] = True
         self.recent_failed = False
+        self.streamed = [] if snapshots is not None else None
         rows, _ = self.recent_page(limit, scope, snapshots=snapshots)
         if self.recent_failed:
             return None
@@ -203,7 +211,7 @@ class ProjectionDiscovery:
             except Exception:
                 logger.debug('Projection discovery observer failed; page and cursor unchanged')
 
-    def read_page(self, *, snapshots: dict | None = None, **scope):
+    def read_page(self, *, snapshots: dict | None = None, read: str = 'main', **scope):
         options = {} if snapshots is None else {'snapshots': {}}
         if scope.pop('include_outbox', False):
             page = self.store.projection_page_with_outbox(**scope, **options)
@@ -211,6 +219,9 @@ class ProjectionDiscovery:
             page = self.store.projection_page(**scope, **options)
         rows, cursor = page[:2]
         self.observe(rows, scope)
+        if snapshots is not None and self.streamed is not None:
+            # Every row this query read and billed, including rows filtered below or by the caller.
+            self.streamed.extend((sid, options['snapshots'].get(sid), read) for sid in rows)
         visible = [sid for sid in rows if sid not in page[2]] if len(page) == 3 else rows
         if snapshots is not None:
             # A backend without Firestore snapshots leaves rows unhinted.
@@ -235,7 +246,9 @@ class ProjectionDiscovery:
         try:
             start = now - window + window * self.random()
             recent_snapshots = None if snapshots is None else {}
-            segments, _, read = self.read_page(limit=limit // 2, after=(start, ''), snapshots=recent_snapshots, **scope)
+            segments, _, read = self.read_page(
+                limit=limit // 2, after=(start, ''), snapshots=recent_snapshots, read='newest', **scope
+            )
         except Exception:
             # The main cursor still reads this tick; record that the newest-commits read did not.
             self.recent_failed = True

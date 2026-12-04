@@ -14,7 +14,6 @@ import logging
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
 from typing import Any
 
 from utils.batch_pipeline import projection_overlap
@@ -76,18 +75,24 @@ class SweepShadow:
         """A dict for discovery to fill with documents it already read; None keeps the exact legacy call."""
         return {} if self.namespace is not None else None
 
-    def page(self, rows: list[str], snapshots: dict | None, read: Callable[[str], str], capacity: int) -> None:
+    def page(self, streamed: list[tuple[str, Any, str]] | None, capacity: int, *, read: str | None = None) -> None:
+        """One sweep read: every row its page queries streamed (``ProjectionDiscovery.streamed``).
+
+        Counted before the offered-row and outbox filters, so a blocked recent row that the
+        newest read streams again but does not return is still a visit: it was read and billed.
+        ``read`` overrides each row's own label (the finish page).
+        """
         if self.namespace is None:
             return
         try:
-            projection_overlap.observe_page(self.namespace, rows, 'sweep_rows')
+            streamed = streamed or []
+            projection_overlap.observe_page(self.namespace, [sid for sid, _, _ in streamed], 'sweep_rows')
             owners: dict[str, None] = {}
             missing: Counter[str] = Counter()
-            for segment_id in rows:
-                snapshot = None if snapshots is None else snapshots.get(segment_id)
+            for _, snapshot, row_read in streamed:
                 key = None if snapshot is None else snapshot_owner_key(snapshot)
                 if key is None:
-                    missing[read(segment_id)] += 1
+                    missing[read or row_read] += 1
                 else:
                     owners[key] = None
             projection_overlap.observe_page(self.namespace, list(owners), 'sweep_owners')

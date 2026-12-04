@@ -64,10 +64,12 @@ class SnapshotLog(ResultLog):
     """The contract model's page query, also handing back the documents it read, like FirestoreStore."""
 
     drop_owner_key: frozenset = frozenset()
+    streamed_rows = 0  # rows the queries that carried ``snapshots`` returned: what the shadow must count
 
     def projection_page(self, limit=100, *, snapshots=None, **scope):
         ids, cursor = super().projection_page(limit, **scope)
         if snapshots is not None:
+            self.streamed_rows += len(ids)
             for sid in ids:
                 row = {
                     k: v for k, v in self.results[sid].items() if not (k == 'owner_key' and sid in self.drop_owner_key)
@@ -192,7 +194,9 @@ def test_shadow_makes_no_extra_reads_and_changes_no_behaviour(monkeypatch, sketc
     # The outcome counter carries what today only reaches logs (completed + waiting + blocked + error).
     for name in ('completed', 'error'):
         assert sum(n for (_, outcome), n in rows.items() if outcome == name) == sum(c[name] for c in on.counts)
-    assert visits(registry, 'sweep_rows') == sum(n for n in rows.values())
+    # Visits are every row the page queries streamed, before the offered-row filter, so at least
+    # every row the pass handled.
+    assert visits(registry, 'sweep_rows') == on.log.streamed_rows >= sum(n for n in rows.values())
     assert visits(registry, 'sweep_owners') == shards
     # Owners handed to the drain, once per owner per pass; none when the sweep walks chains itself.
     requested = visits(registry, 'sweep_requested')
@@ -218,7 +222,7 @@ def test_disabled_shadow_does_nothing(monkeypatch):
     monkeypatch.setattr(projection_overlap, 'observe_page', calls)
     shadow = SweepShadow(None)
     assert shadow.snapshots() is None
-    shadow.page(['a'], None, lambda _: 'main', 100)
+    shadow.page([('a', None, 'main')], 100)
     shadow.row('main', 'completed')
     shadow.request('uid-a')
     shadow.finish()
@@ -230,7 +234,7 @@ def test_observer_failures_never_reach_the_sweep(monkeypatch, caplog):
     monkeypatch.setattr(projection_sweep_shadow, '_warned_at', [float('-inf')])
     caplog.set_level('WARNING', logger=projection_sweep_shadow.__name__)
     shadow = SweepShadow(NAMESPACE)
-    shadow.page(['a'], {'a': object()}, lambda _: 'main', 100)
+    shadow.page([('a', object(), 'main')], 100)
     shadow.row('main', 'completed')
     shadow.request('uid-a')
     shadow.finish()
@@ -327,6 +331,40 @@ def test_firestore_page_snapshots_cost_no_extra_stream(monkeypatch, pagination):
     assert [projection_sweep_shadow.snapshot_owner_key(filled[sid]) for sid, _ in rows] == [
         row['owner_key'] for _, row in rows
     ]
+
+
+def test_blocked_recent_rows_the_newest_read_streams_again_are_still_visits(monkeypatch, sketches):
+    """Codex P2 on #27389: rows re-read but not re-offered were read and billed; they are visits."""
+    _, registry = sketches
+    pace_on(monkeypatch)
+    log, recorder, projector = build(shadow=True)
+    log.clock = NOW - 20.0
+    blocked = [f'recent-stuck-{n}' for n in range(3)]
+    for sid in blocked:
+        log.commit('recent-stuck', 'rs', sid, ['rs'])
+    log.owners[projection.owner_key('recent-stuck')] = {'projection_watermark': 'never'}
+    clock = [1_000.0]
+    projector.stock_pace.monotonic = lambda: clock[0]
+    projector.sweep()  # full pass: the newest read offers the blocked rows once
+    assert all(log.results[sid]['projection_state'] == 'pending' for sid in blocked)
+    clock[0] += 60  # paced: newest-only
+    newest = projector.assignment_discovery.newest
+    returned = []
+
+    def recording_newest(*args, **kwargs):
+        rows = newest(*args, **kwargs)
+        returned.append(rows)
+        return rows
+
+    monkeypatch.setattr(projector.assignment_discovery, 'newest', recording_newest)
+    rows_before, owners_before = visits(registry, 'sweep_rows'), visits(registry, 'sweep_owners')
+    streamed_before, before = log.streamed_rows, shadow_samples()
+    projector.sweep()
+    assert returned == [[]]  # the newest read returns none of them: already offered
+    assert log.streamed_rows - streamed_before == len(blocked)  # but it read them again
+    assert visits(registry, 'sweep_rows') - rows_before == len(blocked)
+    assert visits(registry, 'sweep_owners') - owners_before == 1
+    assert delta(before, shadow_samples())[0] == {}  # nothing handled: rows are metrics only
 
 
 def test_a_paced_newest_only_pass_records_the_half_page_it_read(monkeypatch, sketches):
