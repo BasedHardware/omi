@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -75,9 +76,14 @@ func unit(id string, capture float64, state rules.UnitState) rules.AdmissionUnit
 }
 
 func receipt(u batch.Upload, d rules.AdmissionDecision) batch.AdmissionReceipt {
+	subjects := make([]string, 0, len(d.Units))
+	for _, item := range d.Units {
+		subjects = append(subjects, conversationIDs(u.ConversationID, item.Unit)...)
+	}
+	slices.Sort(subjects)
 	return batch.AdmissionReceipt{
 		Authority: batch.Authority{Owner: batch.Owner{ID: u.OwnerID, Epoch: u.Epoch}, UploadID: u.UploadID,
-			ContentID: u.ContentID, PrivacyGeneration: u.PrivacyGeneration},
+			ContentID: u.ContentID, PrivacyGeneration: u.PrivacyGeneration, ConversationIDs: slices.Compact(subjects)},
 		Digest: d.Digest, Accepted: time.Unix(1_800_000_000, 0),
 	}
 }
@@ -106,11 +112,23 @@ func TestAdmissionIsIdempotent(t *testing.T) {
 		_, err := s.PrepareUpload(ctx, scope.Admitting(), u, decision, queue.NewJob{})
 		return err
 	}))
+	guarded := queue.GuardedForTest(t, owner.ID, "recovery")
+	auth, err := s.PreparedAuthority(ctx, guarded, owner, u.UploadID)
+	must(t, err)
+	if auth.ContentID != u.ContentID || auth.PrivacyGeneration != u.PrivacyGeneration ||
+		!slices.Equal(auth.ConversationIDs, []string{"part-a", "part-b"}) {
+		t.Fatalf("unexpected persisted recovery authority: %+v", auth)
+	}
 	first := stageJob(t, h, decision.Units[0], batch.KindComputeFresh)
 	failed, err := batch.NewJob(batch.Job{OwnerID: owner.ID, Epoch: owner.Epoch, SegmentID: "part-b",
 		UploadID: u.UploadID, Kind: batch.KindComputeFresh})
 	must(t, err)
 	a := queue.AdmittingForTest(t, owner.ID)
+	wrong := receipt(u, decision)
+	wrong.Authority.ConversationIDs = []string{"part-b"}
+	if err := s.Activate(ctx, a, wrong, []queue.NewJob{first, failed}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("activation accepted a different conversation receipt: %v", err)
+	}
 	if err := s.Activate(ctx, a, receipt(u, decision), []queue.NewJob{first, failed}); !errors.Is(err, queue.ErrAbsent) {
 		t.Fatalf("activation with missing staged sibling: %v", err)
 	}

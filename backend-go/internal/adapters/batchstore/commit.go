@@ -177,11 +177,16 @@ func markResultReady(ctx context.Context, tx pgx.Tx, request batch.CommitRequest
 func pendingUnits(ctx context.Context, tx pgx.Tx, owner batch.Owner) ([]rules.MergeCandidate, error) {
 	// Match the stable queue key across epochs. Keep all capture comparisons in
 	// float8 and use the C-collated ID as the second half of the position.
-	rows, err := tx.Query(ctx, `SELECT u.envelope,u.capture_at_s,u.state,u.result,u.ready_at,u.head_since,
+	rows, err := tx.Query(ctx, `SELECT u.envelope,u.capture_at_s,
+        CASE WHEN u.state<>'pending' THEN u.state
+            WHEN q.outcome='failure' THEN 'dead'
+            WHEN q.outcome='expired_unfunded' THEN 'expired_unfunded'
+            WHEN q.outcome='fenced' THEN 'fenced'
+            ELSE u.state END,u.result,u.ready_at,u.head_since,
         q.ready_at,q.lease_until,q.custody_deadline,
         COALESCE(q.intent IS NOT NULL AND q.outcome IS NULL,false),
         COALESCE(q.initializing AND q.state IN ('ready','blocked'),false),
-        COALESCE(q.state='waiting' AND q.custody_deadline IS NOT NULL,false)
+        COALESCE((q.state='waiting' AND q.custody_deadline IS NOT NULL) OR q.timed_deadline IS NOT NULL,false)
         FROM batch_units u JOIN batch_owners o USING (uid,engine_epoch)
         LEFT JOIN queue_jobs q ON q.uid=u.uid AND q.job_key =
             (CASE WHEN u.envelope->>'Route'='provider' THEN 'bp:' ELSE 'bc:' END
