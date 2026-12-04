@@ -15,8 +15,8 @@ and escaping. `TestGoldenRecords` checks the same bytes from Go.
 
 | Rule | Verification |
 | --- | --- |
-| Closed, case-sensitive wire schema and exact JCS bytes | `TestClosedDecisionSchema`, `TestGoldenRecords` |
-| Issuance-order tokens, scoped relationships, and side-local clocks | `TestTokenRelationships`, `TestSyntheticSameImplementation` |
+| Closed, case-sensitive wire schema and exact JCS bytes | `TestClosedDecisionSchema`, `TestGoldenRecords`, `TestJCSNumbersAndUnicode` |
+| Issuance-order tokens, scoped relationships, and side-local clocks | `TestTokenRelationships`, `TestSyntheticSameImplementation`, `TestOwnerTokensFollowUnitCaptureOrder` |
 | Strict edits, order, status, speech, paid calls and receipt mutations | `TestComparatorMutations`, `TestSwappedCommitsAndStrictCheckpoints` |
 | Exact numbers and JSON Pointer presence | `TestDiffCore` |
 | Half-even decimal seconds, owner digest key and speaker defaults | `TestDecimalSeconds`, `TestOwnerDigestHKDF` |
@@ -24,7 +24,8 @@ and escaping. `TestGoldenRecords` checks the same bytes from Go.
 `Compare` uses case, owner, subject, boundary, and logical sequence as the
 join key. It also accepts Python/Python and Go/Go streams. Emitters set
 `shared.checkpoint` to the same script checkpoint identifier on both sides
-when sending checkpoint observations. Paid requests compare as owner and
+when sending checkpoint observations and supply a stable logical sequence
+for corresponding decisions. Paid requests compare as owner and
 checkpoint multisets keyed by operation, service, upload target, interval
 and audio seconds. Edits and segment arrays preserve order.
 Clock witnesses use `instant.issued_at` with `expires_at` or `due_at`,

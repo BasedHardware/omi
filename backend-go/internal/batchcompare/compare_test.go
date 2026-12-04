@@ -262,3 +262,20 @@ func TestDecimalSeconds(t *testing.T) {
 		})
 	}
 }
+
+func TestOwnerTokensFollowUnitCaptureOrder(t *testing.T) {
+	t.Parallel()
+	const earlier = "2026-01-02T10:00:00Z"
+	const later = "2026-01-02T10:01:00Z"
+	a, z := goldenStream(t)[3], goldenStream(t)[3]
+	holdA, holdZ := goldenStream(t)[27], goldenStream(t)[27]
+	a.Key.Subject.ID, holdA.Key.Subject.ID = "a", "a"
+	z.Key.Subject.ID, holdZ.Key.Subject.ID = "z", "z"
+	a.Instant["capture_at"], z.Instant["capture_at"] = later, earlier
+	holdA.Issued["allowance"], holdZ.Issued["allowance"] = "late-hold", "early-hold"
+	normalized, findings := Normalize([]Record{holdA, a, holdZ, z})
+	if len(findings) != 0 || normalized[1].Issued["allowance"] != "allowance#1" ||
+		normalized[1].Key.Subject.ID != "z" || normalized[3].Issued["allowance"] != "allowance#2" {
+		t.Fatalf("owner allowance issuance: %+v; %+v", normalized, findings)
+	}
+}

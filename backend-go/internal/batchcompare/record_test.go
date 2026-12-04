@@ -58,4 +58,7 @@ func TestJCSNumbersAndUnicode(t *testing.T) {
 	if _, err := CanonicalJSON(json.Number("9007199254740993")); err == nil {
 		t.Fatal("silently rounded a wire integer")
 	}
+	if _, err := CanonicalJSON(map[string]string{"text": string([]byte{0xff})}); err == nil {
+		t.Fatal("silently replaced malformed UTF-8")
+	}
 }

@@ -28,7 +28,10 @@ type tokenIssuer struct {
 // ordinals. It checks issue/use relationships in logical sequence order.
 func Normalize(records []Record) ([]Record, []Finding) {
 	ordered := slices.Clone(records)
-	slices.SortStableFunc(ordered, canonicalOrder)
+	captures := captureTimes(ordered)
+	slices.SortStableFunc(ordered, func(left, right Record) int {
+		return canonicalOrder(left, right, captures)
+	})
 	issuer := tokenIssuer{
 		ordinal: make(map[tokenIdentity]string), next: make(map[tokenScope]int),
 		owners: make(map[tokenIdentity]string), bad: make(map[recordAddress]map[string]bool),
@@ -51,7 +54,30 @@ func Normalize(records []Record) ([]Record, []Finding) {
 	return ordered, findings
 }
 
-func canonicalOrder(left, right Record) int {
+type captureKey struct {
+	caseName, owner, unit string
+}
+
+func unitCaptureKey(record Record) captureKey {
+	return captureKey{record.Envelope.Case, record.Key.Owner, record.Key.Subject.ID}
+}
+
+func captureTimes(records []Record) map[captureKey]time.Time {
+	captures := make(map[captureKey]time.Time)
+	for _, record := range records {
+		if record.Key.Subject.Kind != "unit" {
+			continue
+		}
+		stamp := instantValue(record.Instant, "capture_at")
+		key := unitCaptureKey(record)
+		if current := captures[key]; !stamp.IsZero() && (current.IsZero() || stamp.Before(current)) {
+			captures[key] = stamp
+		}
+	}
+	return captures
+}
+
+func canonicalOrder(left, right Record, captures map[captureKey]time.Time) int {
 	if order := compareOwner(left, right); order != 0 {
 		return order
 	}
@@ -59,7 +85,7 @@ func canonicalOrder(left, right Record) int {
 		return order
 	}
 	if left.Key.Subject.Kind == "unit" {
-		if order := compareCapture(left, right); order != 0 {
+		if order := captures[unitCaptureKey(left)].Compare(captures[unitCaptureKey(right)]); order != 0 {
 			return order
 		}
 		if order := cmp.Compare(left.Key.Subject.ID, right.Key.Subject.ID); order != 0 {
@@ -74,22 +100,6 @@ func compareOwner(left, right Record) int {
 		return order
 	}
 	return cmp.Compare(left.Key.Owner, right.Key.Owner)
-}
-
-func compareCapture(left, right Record) int {
-	leftTime, leftErr := time.Parse(time.RFC3339Nano, left.Instant["capture_at"])
-	rightTime, rightErr := time.Parse(time.RFC3339Nano, right.Instant["capture_at"])
-	if leftErr != nil || rightErr != nil {
-		switch {
-		case leftErr == nil:
-			return 1
-		case rightErr == nil:
-			return -1
-		default:
-			return 0
-		}
-	}
-	return leftTime.Compare(rightTime)
 }
 
 func sequenceOrder(left, right Record) int {

@@ -143,17 +143,6 @@ func Decode(raw []byte) (Record, error) {
 	return record, nil
 }
 
-func recordJSON(record Record) ([]byte, error) {
-	data, err := json.Marshal(record)
-	if err != nil {
-		return nil, ErrInvalidRecord
-	}
-	if _, err := Decode(data); err != nil {
-		return nil, err
-	}
-	return data, nil
-}
-
 func shape(node any, fields string) bool {
 	object, ok := node.(map[string]any)
 	keys := strings.Fields(fields)

@@ -75,7 +75,7 @@ func cleanPair(python, goRecords []Record, report *Report) Pair {
 func cleanStream(records []Record, side string, policies map[string]string) ([]Record, bool) {
 	result := make([]Record, 0, len(records))
 	for _, record := range records {
-		data, err := json.Marshal(prepareRecord(record))
+		data, err := marshalWire(prepareRecord(record))
 		if err != nil {
 			return nil, false
 		}
@@ -133,7 +133,7 @@ func streamIndex(records []Record) (map[recordAddress]map[string]any, bool) {
 
 func comparedRecord(record Record) (map[string]any, bool) {
 	record.External = slices.DeleteFunc(slices.Clone(record.External), func(call External) bool { return isPaid(call.Op) })
-	data, err := json.Marshal(record)
+	data, err := marshalWire(record)
 	if err != nil {
 		return nil, false
 	}
