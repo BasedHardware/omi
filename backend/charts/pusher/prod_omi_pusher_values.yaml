@@ -187,6 +187,8 @@ env:
     value: "on"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
     value: "true"
+  - name: BATCH_READY_COUNT_CAP_ENABLED
+    value: "true"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
     value: "true"
   - name: HOME_TRANSCRIPTION_DEADLINE_SECONDS

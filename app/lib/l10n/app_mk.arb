@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "Време на екранот",
     "recapScreenTimeExplainer": "Од Omi за Mac. Паузите подолги од 5 минути не се бројат.",
     "recapNoMemories": "Нема нови спомени во овој преглед.",
-    "recapNoTasks": "Нема нови задачи во овој преглед."
+    "recapNoTasks": "Нема нови задачи во овој преглед.",
+    "newOwnerOfferTitle": "Пред да заминете",
+    "newOwnerOfferSubtitle": "Земете ја првата година од Omi Pro по еднократна цена за нови сопственици.",
+    "newOwnerOfferPeriod": "за првата година",
+    "newOwnerOfferThen": "Потоа {regular}/година. Откажете во секое време.",
+    "newOwnerOfferEnds": "Понудата истекува на {date}",
+    "newOwnerOfferCta": "Искористете ја понудата",
+    "newOwnerOfferFinePrint": "Денес се наплаќа {price}. Се обновува по {regular}/година, освен ако не откажете во „Поставки > План и користење“.",
+    "newOwnerOfferRowMinutesMeta": "Прва година Pro за {price} до {date}",
+    "newOwnerOfferLastDayTitle": "Последен ден за цената за нови сопственици",
+    "newOwnerOfferLastDayMeta": "Цената од {price} за првата година Pro истекува на {date}"
 }

@@ -1,6 +1,6 @@
 # Churn factors dashboard
 
-The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness and User Behavior sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read snapshot-backed saved views generated from the same read-only Firestore snapshot.
+The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness, User Behavior and Phone resources sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read saved views generated from the same read-only Firestore snapshot.
 
 ## Refresh the readiness views
 
@@ -20,18 +20,25 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
 
 ## Rebuild the panel
 
-1. Run `python3 build.py setup`. Use the generated dashboard and SQL variable definitions to create missing entities. Reuse the project variable named **Conversation readiness** if it exists. Note its UUID and the dashboard ID.
+1. Run `python3 build.py setup`. Use the generated dashboard and SQL variable definitions to create missing entities. Reuse the project variables **Conversation readiness** and **Timeline** when present. Note their UUIDs and the dashboard ID.
 2. Install the views above. The live churn queries require `stripe.stripe.subscription`, the two rollout cohorts, and the subscription metadata UID mapping to PostHog distinct IDs. PostHog supplies release annotations from the target project.
 3. Render the text tiles and saved insights using the cutoff saved in `series.json`.
 
    ```sh
    python3 build.py tiles --project "$POSTHOG_PROJECT" --dashboard "$DASHBOARD_ID" \
-     --variable "$VARIABLE_UUID" --treatment "$TREATMENT_COHORT_ID" --control "$CONTROL_COHORT_ID" \
+     --variable "$VARIABLE_UUID" --timeline-variable "$TIMELINE_UUID" \
+     --treatment "$TREATMENT_COHORT_ID" --control "$CONTROL_COHORT_ID" \
      --series "$OUT/series.json" > "$OUT/tiles.jsonl"
    ```
 
    Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links.
-4. Fetch the dashboard with `dashboard-get`. Save the dashboard object containing its ID and tiles to `$OUT/dashboard.json`. Run `python3 build.py layout "$OUT/dashboard.json"` and apply the emitted `dashboard-update` after all insights have tiles. Text tiles receive their layout at creation. Run each section's insights to verify data access.
+4. Fetch the dashboard with `dashboard-get`. Save the dashboard object containing its ID, complete tile list and customization to `$OUT/dashboard.json`. Run `python3 build.py layout "$OUT/dashboard.json"` and apply the emitted `dashboard-update` after all insights have tiles. Grouped text tiles also receive group membership in this step. Run each section's insights to verify data access.
+
+## Restore the Phone resources layout
+
+Run `python3 build.py layout "$OUT/dashboard.json" --group phone-resources` to render a patch for just this section of an existing board. Apply the emitted `dashboard-update`. The input needs all eight phone insights, the section note with its text body, and the dashboard's existing group settings. When the connector shortens a large dashboard response, use the full dashboard JSON from the PostHog API.
+
+`phone-resources.json` defines the section relative to its top row. The builder places it after the preceding sections. The four battery charts by app state each span six of the twelve desktop columns. The top row contains the mean and median. The next contains P90 and P99. The Timeline variable controls the time buckets on all four.
 
 ## Reading the charts
 

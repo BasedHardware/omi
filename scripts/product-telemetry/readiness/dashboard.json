@@ -14,6 +14,21 @@
     "default_value": "Card and transcript",
     "is_multi": false
   },
+  "timeline_variable": {
+    "name": "Timeline",
+    "type": "List",
+    "values": [
+      "Chart default",
+      "Daily · 30 days",
+      "Weekly · 12 weeks",
+      "Monthly · 6 months"
+    ],
+    "default_value": "Chart default",
+    "is_multi": false
+  },
+  "append_groups": [
+    "phone-resources"
+  ],
   "tiles": [
     {
       "layout": {
