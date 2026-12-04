@@ -200,7 +200,7 @@ def test_sync_predecessor_route_matrix(
         return saturated
 
     monkeypatch.setattr(gpu_overflow, 'saturated', backlog)
-    route, provider, deferred = intake._select_intake_route(
+    route, provider, deferred = intake_support.select_intake_route(
         SUPPORTED,
         uid=UID,
         byok=False,

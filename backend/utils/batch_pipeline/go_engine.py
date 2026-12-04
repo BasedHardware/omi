@@ -128,7 +128,7 @@ def admission_envelope(
     unit_routes: Mapping[str, SttRoute],
     usage_period: str | None,
 ) -> dict:
-    if not pin.admits_go or not 0 < pin.epoch < 2**63 or binding.privacy_generation is None:
+    if not pin.admits_go or not 0 < pin.epoch < 2**63:
         raise GoAdmissionUnavailable('Go admission requires current engine and privacy authority')
     if (
         binding.native_record

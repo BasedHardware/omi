@@ -42,7 +42,7 @@ def upload_capture_trust(context):
     )
 
 
-def _sync_unavailable_response() -> JSONResponse:
+def sync_unavailable_response() -> JSONResponse:
     """The single retryable intake answer for every failure except a proven decode refusal."""
     return JSONResponse(
         status_code=503,
@@ -51,12 +51,12 @@ def _sync_unavailable_response() -> JSONResponse:
     )
 
 
-def _next_unit(iterator):
+def next_unit(iterator):
     # StopIteration cannot cross asyncio Future boundaries.
     return next(iterator, None)
 
 
-def _source_decode_context(context, device, source, locked, record_origin, conversation_id, sampled, group):
+def source_decode_context(context, device, source, locked, record_origin, conversation_id, sampled, group):
     return {
         **(context or {}),
         'client_device_id': device,
@@ -66,7 +66,7 @@ def _source_decode_context(context, device, source, locked, record_origin, conve
     }
 
 
-def _select_intake_route(
+def select_intake_route(
     language: str,
     *,
     uid: str,

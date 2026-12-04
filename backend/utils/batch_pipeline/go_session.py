@@ -74,6 +74,8 @@ def _call(method, path, uid, payload=None, *, byok=None):
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
     try:
         token = fetch_id_token(GoogleRequest(), audience)
+        if not isinstance(token, str) or not token:
+            raise ValueError('missing workerd identity token')
         with requests.request(
             method,
             origin + path,

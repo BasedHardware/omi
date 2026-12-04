@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
+from typing import Any, TypedDict
 from urllib.parse import urlsplit
 
 import requests
@@ -73,14 +74,22 @@ class RemoteWorkItem(WorkItem):
 
 
 class _ResultURI(str):
-    def __new__(cls, uri, speech_seconds, vad):
+    speech_seconds: float | None
+    vad: dict[str, Any] | None
+
+    def __new__(cls, uri: str, speech_seconds: float | None, vad: dict[str, Any] | None):
         value = super().__new__(cls, uri)
         value.speech_seconds = speech_seconds
         value.vad = vad
         return value
 
 
-def _object_ref(uri, generation=None):
+class _ObjectRef(TypedDict):
+    uri: str
+    generation: int
+
+
+def _object_ref(uri: str, generation: int | None = None) -> _ObjectRef:
     parsed = urlsplit(uri)
     if parsed.scheme != 'gs' or not parsed.netloc or not parsed.path or parsed.query or parsed.username:
         raise ValueError('invalid compute object reference')
@@ -147,7 +156,7 @@ class RemoteScheduler:
                 self._refresh_at = time.monotonic() + 300
             return self._oidc
 
-    def _call(self, action, fields):
+    def _call(self, action: str, fields: dict[str, Any]) -> dict[str, Any] | None:
         try:
             token = self._token()
             with self._send(
@@ -252,6 +261,8 @@ class RemoteScheduler:
             },
         )
         try:
+            if reply is None:
+                raise ValueError('missing claims')
             values = reply['leases']
             if reply.keys() != {'version', 'leases'} or not isinstance(values, list) or len(values) > limit:
                 raise ValueError('unexpected claims')
@@ -301,6 +312,8 @@ class RemoteScheduler:
             raise ValueError('authorize requires 1–4 leases')
         identities = [self._wire_identity(self._identity(lease.item.segment_id, lease.token)) for lease in leases]
         reply = self._call('authorize', {'leases': identities})
+        if reply is None:
+            raise InvalidReceipt('missing Go spend admission receipt')
         segments = {v['segment_id'] for v in identities}
         allowed, retries, reasons = reply.get('allowed'), reply.get('retry_after'), reply.get('held_reason')
         if (

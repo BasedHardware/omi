@@ -13,10 +13,10 @@ from utils.batch_pipeline import go_engine, go_session
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.intake_support import (
-    _next_unit,
-    _select_intake_route,
-    _source_decode_context,
-    _sync_unavailable_response,
+    next_unit,
+    select_intake_route,
+    source_decode_context,
+    sync_unavailable_response,
     start_response,
     upload_decoder,
 )
@@ -48,8 +48,8 @@ async def admit_session_upload(
     unsupported,
 ):
     if unsupported or not await run_blocking(db_executor, go_engine.switch_open):
-        return _sync_unavailable_response()
-    route, provider, _ = _select_intake_route(
+        return sync_unavailable_response()
+    route, provider, _ = select_intake_route(
         language,
         uid=uid,
         byok=False,
@@ -67,7 +67,7 @@ async def admit_session_upload(
             decode_for_intake,
             paths,
             uid=uid,
-            context=_source_decode_context(
+            context=source_decode_context(
                 intake_context, device, source, locked, False, seed.conversation_id, False, None
             ),
             decoder=upload_decoder(uid, device, intake_context),
@@ -76,7 +76,7 @@ async def admit_session_upload(
     iterator = decoder(maximum)
     chunks = []
     try:
-        while unit := await run_blocking(sync_executor, _next_unit, iterator):
+        while unit := await run_blocking(sync_executor, next_unit, iterator):
             if len(chunks) >= 128:
                 raise ValueError('capture bundle exceeds the session chunk limit')
             capture = getattr(unit, 'stored_capture_at', None)
@@ -152,7 +152,7 @@ async def admit_legacy_go(
     # The switch freezes new Go admissions. The durable pin still fences
     # Python until the hand-back transaction.
     if unsupported or len(archive_paths) != total_files or not await run_blocking(db_executor, go_engine.switch_open):
-        return _sync_unavailable_response()
+        return sync_unavailable_response()
     archive = await run_blocking(storage_executor, go_engine.archive_references, binding.owner_id, archive_paths)
     envelope = go_engine.admission_envelope(
         pin,
@@ -190,4 +190,4 @@ async def admit_legacy_go(
         )
     if receipt['disposition'] == 'busy':
         return sync_content_in_progress_response(receipt['upload_id'] or None)
-    return _sync_unavailable_response()
+    return sync_unavailable_response()

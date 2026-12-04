@@ -77,16 +77,16 @@ from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.go_session_intake import admit_legacy_go, admit_session_upload
 from utils.batch_pipeline.intake_support import (
-    _next_unit,
-    _select_intake_route,
-    _source_decode_context,
-    _sync_unavailable_response,
-    start_response,
+    next_unit,
+    select_intake_route,
+    source_decode_context,
+    sync_unavailable_response,
+    start_response as start_response,
     upload_capture_trust,
     upload_decoder,
 )
 from utils.batch_pipeline.owner_cancel import cancelled_status
-from database.outbox import OutboxKind, outbox_for
+from database.outbox import Outbox, OutboxKind, outbox_for
 from utils.batch_pipeline import fresh_class, go_engine, go_session, gpu_overflow
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
@@ -541,7 +541,7 @@ def _decode_failure_response(terminal: bool) -> JSONResponse:
     ``terminal`` is the kill switch read once by the caller; off restores the 503.
     """
     if not terminal:
-        return _sync_unavailable_response()
+        return sync_unavailable_response()
     return JSONResponse(
         status_code=400,
         content={'code': 'audio_decode_failed', 'detail': AUDIO_DECODE_FAILED_DETAIL},
@@ -724,6 +724,58 @@ async def _upload_languages(
     if inherited:
         input_language = inherited
     return language, input_language, inherited
+
+
+def _upload_route_inputs(
+    store: FirestoreStore,
+    user: dict,
+    target: dict,
+    mode: LegacySyncMode,
+    seed: WorkItem,
+    evidence: IntakeRouteEvidence | None,
+) -> tuple[str | None, bool] | None:
+    """Choose the language inputs or decline while the legacy route can still serve."""
+    admission_language = None
+    sampled = False
+    if admission_language_exclusion_enabled() and target.get('record_lane_owner') != 'batch_sync_v1':
+        admission_language, exclusion_reason = _batch_admission(user, target)
+        # Exclusion is safe only while this owner still has legacy. Once its
+        # legacy is draining/dark the upload is admitted (C8's provider route
+        # serves it) instead of being refused by both lanes; a supported
+        # conversation keeps its pinned input language in every mode.
+        if (
+            exclusion_reason == 'unknown_multilingual_conversation'
+            and mode is LegacySyncMode.ON
+            and admission_language_sample_enabled()
+        ):
+            # Decide on audio, not the declaration: the first unit's LID runs below,
+            # before any staging, and an unsafe answer keeps the upload on legacy.
+            sampled = True
+        elif exclusion_reason and mode is LegacySyncMode.ON:
+            _sampled_refusal(target, user, evidence, exclusion_reason)
+            future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
+            return None
+    fresh = seed.priority == Priority.FRESH
+    if (
+        fresh
+        and mode is LegacySyncMode.ON
+        and target.get('record_lane_owner') != 'batch_sync_v1'
+        and legacy_capacity_fallback_enabled()
+        and gpu_overflow.saturated(store)
+    ):
+        # Capacity fallback: the GPU ring is past its fresh-backlog SLO and this owner still
+        # has legacy sync, which serves the upload now instead of queueing it (same exit as
+        # heavy-owner exclusion; nothing was written). Backfill waits for the ring.
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='batch',
+            to_mode='legacy',
+            reason='capacity_full',
+            outcome='recovered',
+        )
+        future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
+        return None
+    return admission_language, sampled
 
 
 async def accept_upload(
@@ -923,46 +975,10 @@ async def accept_upload(
                 evidence=evidence,
             )
         phase = 'route_selection'
-        admission_language = None
-        sampled = False
-        if admission_language_exclusion_enabled() and target.get('record_lane_owner') != 'batch_sync_v1':
-            admission_language, exclusion_reason = _batch_admission(user, target)
-            # Exclusion is safe only while this owner still has legacy. Once its
-            # legacy is draining/dark the upload is admitted (C8's provider route
-            # serves it) instead of being refused by both lanes; a supported
-            # conversation keeps its pinned input language in every mode.
-            if (
-                exclusion_reason == 'unknown_multilingual_conversation'
-                and mode is LegacySyncMode.ON
-                and admission_language_sample_enabled()
-            ):
-                # Decide on audio, not the declaration: the first unit's LID runs below,
-                # before any staging, and an unsafe answer keeps the upload on legacy.
-                sampled = True
-            elif exclusion_reason and mode is LegacySyncMode.ON:
-                _sampled_refusal(target, user, evidence, exclusion_reason)
-                future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
-                return None
-        fresh = seed.priority == Priority.FRESH
-        if (
-            fresh
-            and mode is LegacySyncMode.ON
-            and target.get('record_lane_owner') != 'batch_sync_v1'
-            and legacy_capacity_fallback_enabled()
-            and gpu_overflow.saturated(store)
-        ):
-            # Capacity fallback: the GPU ring is past its fresh-backlog SLO and this owner still
-            # has legacy sync, which serves the upload now instead of queueing it (same exit as
-            # heavy-owner exclusion; nothing was written). Backfill waits for the ring.
-            record_fallback(
-                component='sync_dispatch',
-                from_mode='batch',
-                to_mode='legacy',
-                reason='capacity_full',
-                outcome='recovered',
-            )
-            future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
+        route_inputs = _upload_route_inputs(store, user, target, mode, seed, evidence)
+        if route_inputs is None:
             return None
+        admission_language, sampled = route_inputs
         if isinstance(conversation_id, str) and target.get('record_lane_owner') == 'legacy_final_pass_v1':
             if mode is LegacySyncMode.ON:
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
@@ -989,7 +1005,7 @@ async def accept_upload(
         if upload_languages is None:
             return None
         language, input_language, inherited = upload_languages
-        route, provider, overflow_language = _select_intake_route(
+        route, provider, overflow_language = select_intake_route(
             language,
             uid=uid,
             byok=byok_enabled,
@@ -1098,7 +1114,7 @@ async def accept_upload(
                 decode_paths,
                 max_unit_seconds,
                 uid,
-                _source_decode_context(
+                source_decode_context(
                     intake_context,
                     client_device_id,
                     source,
@@ -1170,7 +1186,7 @@ async def accept_upload(
         packing = IntakePacking(upload_arguments, canonical_decode=decode is None)
         phase = 'decode'
         while unit := (
-            queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, _next_unit, iterator)
+            queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, next_unit, iterator)
         ):
             if len(items) >= 128:
                 raise ValueError('capture bundle exceeds bounded conversation-unit limit')
@@ -1353,7 +1369,7 @@ async def accept_upload(
         )
         if isinstance(outcome, EnginePin):
             if go_session.configured():
-                return _sync_unavailable_response()
+                return sync_unavailable_response()
             phase = 'go_admit'
             return await admit_legacy_go(
                 store,
@@ -1374,14 +1390,7 @@ async def accept_upload(
                 unsupported=bool(adopt is not None or _coalescing_group is not None or source_aliases or byok_enabled),
             )
         phase = 'wake'
-        for row_id, wake_token in wakes.items():
-            try:
-                await run_blocking(db_executor, outbox.wake, row_id, wake_token)  # type: ignore[union-attr]
-            except Exception as error:
-                # The row is durable; the outbox sweep re-wakes it (contract (b), invariant 4).
-                logger.warning(
-                    'event=batch_provider_stt action=wake outcome=deferred exception_type=%s', type(error).__name__
-                )
+        await _wake_provider_rows(outbox, wakes)
         if adopt is not None and outcome['outcome'] == 'batch' and outcome.get('job_id') == public_job_id:
             legacy_dark.record_dark_ack(legacy_dark.LegacyDarkReason.LEGACY_STRANDED_ADOPTED)
         if outcome['outcome'] == 'batch':
@@ -1406,6 +1415,19 @@ async def accept_upload(
             await run_blocking(sync_executor, iterator.close)
         if sample_directory is not None:
             await run_blocking(sync_executor, shutil.rmtree, sample_directory, True)
+
+
+async def _wake_provider_rows(outbox: Outbox | None, wakes: dict[str, str]) -> None:
+    if outbox is None:
+        return
+    for row_id, wake_token in wakes.items():
+        try:
+            await run_blocking(db_executor, outbox.wake, row_id, wake_token)
+        except Exception as error:
+            # The row is durable; the outbox sweep re-wakes it (contract (b), invariant 4).
+            logger.warning(
+                'event=batch_provider_stt action=wake outcome=deferred exception_type=%s', type(error).__name__
+            )
 
 
 async def _upload_failure_response(
@@ -1490,7 +1512,7 @@ async def _sample_language_units(
     queue, decisions, first = [], {}, None
     set_phase('sample_decode')
     speeches = []
-    while unit := await run_blocking(sync_executor, _next_unit, iterator):
+    while unit := await run_blocking(sync_executor, next_unit, iterator):
         if len(queue) >= 128 or sum(u.duration_seconds for u in queue) + unit.duration_seconds > (SAMPLE_SCAN_SECONDS):
             return _sampled_refusal(target, user, evidence)
         queue.append(unit)
