@@ -91,6 +91,10 @@ class DiagnosticsBundle(BaseModel):
     bundle: dict[str, Any]
 
 
+class ChunkDiagnosticsReceipt(BaseModel):
+    accepted: bool
+
+
 def _admin_key(
     x_admin_key: str = Header(..., alias='X-Admin-Key'),
     x_admin_user: str | None = Header(None, alias='X-Admin-User'),
@@ -133,15 +137,17 @@ async def read_device_diagnostics(ticket: str, admin: str = Depends(_admin_key))
     return DiagnosticsBundle(bundle=bundle)
 
 
-@router.post('/v1/mobile/chunk-diagnostics', status_code=201)
-async def upload_chunk_diagnostics(report: ChunkReport, uid: str = Depends(chunk_upload_uid)):
+@router.post('/v1/mobile/chunk-diagnostics', status_code=201, response_model=ChunkDiagnosticsReceipt)
+async def upload_chunk_diagnostics(
+    report: ChunkReport, uid: str = Depends(chunk_upload_uid)
+) -> ChunkDiagnosticsReceipt:
     if os.getenv('MOBILE_CHUNK_DIAGNOSTICS_ENABLED') != 'true':
         raise HTTPException(status_code=503, detail='Technical reports are disabled')
     now_ms = time.time() * 1000
     if not now_ms - 30 * 86400000 < report.observed_ms <= now_ms + 300000:
         raise HTTPException(status_code=422, detail='Invalid observation time')
     await run_blocking(db_executor, chunk_diagnostics.save_page, uid, report.model_dump(exclude_none=True))
-    return {'accepted': True}
+    return ChunkDiagnosticsReceipt(accepted=True)
 
 
 @router.post('/v1/admin/chunk-diagnostics/lookup')

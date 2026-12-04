@@ -509,10 +509,16 @@ def get_daily_summaries(
                 payload = summary_read_payload(row)
                 # Historical producers capped their input at 100 conversations.
                 # A read-time aggregation corrects the count without rewriting history.
-                payload.setdefault('stats', {})['total_conversations'] = daily_summaries_db.get_day_recording_count(
-                    uid, day_start, day_end
-                )
-                payload['stats']['conversation_count_basis'] = 'non_discarded_started_in_local_day'
+                # A since-last-recap row already counted its own window; keep it.
+                if row.get('window_start'):
+                    payload.setdefault('stats', {})[
+                        'conversation_count_basis'
+                    ] = 'non_discarded_started_in_recap_window'
+                else:
+                    payload.setdefault('stats', {})['total_conversations'] = daily_summaries_db.get_day_recording_count(
+                        uid, day_start, day_end
+                    )
+                    payload['stats']['conversation_count_basis'] = 'non_discarded_started_in_local_day'
                 payload['timezone'] = str(zone)
                 page.append(payload)
                 continue
@@ -536,7 +542,9 @@ def get_daily_summaries(
         page = []
         for row in raw_page:
             payload = summary_read_payload(row)
-            if row.get('date'):
+            if row.get('window_start'):
+                payload.setdefault('stats', {})['conversation_count_basis'] = 'non_discarded_started_in_recap_window'
+            elif row.get('date'):
                 day_start, day_end, _ = local_date_window(uid, row['date'], row['date'], str(zone))
                 assert day_start is not None and day_end is not None
                 payload.setdefault('stats', {})['total_conversations'] = daily_summaries_db.get_day_recording_count(

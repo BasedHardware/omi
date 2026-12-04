@@ -5040,5 +5040,11 @@
     "pairingDeviceStillConnecting": "Tilslutter stadig · hold den tæt på telefonen",
     "pairingDeviceTapToRetry": "Tryk for at prøve igen",
     "pairingStopConnecting": "Stop tilslutningen",
-    "pairingNotNearbyCount": "Ikke i nærheden ({count})"
+    "pairingNotNearbyCount": "Ikke i nærheden ({count})",
+    "recapRecordedTitle": "Optaget",
+    "recapRecordedExplainer": "Tale optaget i dette recaps samtaler.",
+    "recapScreenTimeTitle": "Skærmtid",
+    "recapScreenTimeExplainer": "Fra Omi til Mac. Pauser over 5 minutter tælles ikke.",
+    "recapNoMemories": "Ingen nye minder i dette recap.",
+    "recapNoTasks": "Ingen nye opgaver i dette recap."
 }

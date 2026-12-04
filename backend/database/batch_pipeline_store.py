@@ -39,6 +39,7 @@ from database import batch_pipeline_projection_outbox as outbox
 from database.firestore_read_origin import read_origin
 from database._client import get_data_plane_firestore_client
 from database import record_recovery_gate
+from database import batch_privacy_cert
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
@@ -88,7 +89,9 @@ class Store(Protocol):
     def run(self, body: Callable[[Transaction], T]) -> T: ...
     def projection_finish_backfill_complete(self) -> bool: ...
     def projection_followup_backfill_complete(self) -> bool: ...
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]: ...
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]: ...
     def due(self, state: str, now: float, limit: int) -> list[str]: ...
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]: ...
     def oldest(self, priority: int, *, ready_only: bool) -> float | None: ...
@@ -283,7 +286,7 @@ class FirestoreTransaction:
             uid,
             conversation_ids=ids,
             expected_generation=expected_generation,
-            shared_owner_cache=True,
+            cert_site=batch_privacy_cert.store_site(),
             **({'read_budget': self.read_budget} if self.read_budget is not None else {}),
         )
 
@@ -591,8 +594,10 @@ class FirestoreStore:
     def projection_page_with_outbox(self, **scope):
         return projection_page(self.client, self.namespace, include_outbox=True, **scope)
 
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:
-        return projection_outbox_page(self.client, self.namespace, now, limit)
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]:
+        return projection_outbox_page(self.client, self.namespace, now, limit, due_after=due_after)
 
     def projection_successor(self, owner_key: str, previous: str | None) -> str | None:
         return projection_successor(self.client, self.namespace, owner_key, previous)
@@ -692,17 +697,10 @@ def projection_page(
     return ids, cursor
 
 
-def projection_outbox_page(client: Any, namespace: str, now: float, limit: int) -> list[outbox.DueObligation]:
-    docs = (
-        client.collection(f'{namespace}_results')
-        .where(outbox.KIND_FIELD, '==', outbox.KIND)
-        .where(outbox.DUE_FIELD, '<=', now)
-        .order_by(outbox.DUE_FIELD)
-        .order_by('__name__')
-        .select([outbox.KIND_FIELD, outbox.DUE_FIELD, 'log_sequence'])
-        .limit(max(1, min(limit, 200)))
-        .stream()
-    )
+def projection_outbox_page(
+    client: Any, namespace: str, now: float, limit: int, *, due_after: float | None = None
+) -> list[outbox.DueObligation]:
+    docs = outbox.due_query(client, namespace, now, limit, due_after=due_after).stream()
     return [due for doc in docs if (due := outbox.due_obligation(doc.id, doc.to_dict())) is not None]
 
 

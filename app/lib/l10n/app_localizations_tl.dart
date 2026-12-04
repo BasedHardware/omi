@@ -16769,4 +16769,22 @@ class AppLocalizationsTl extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Hindi malapit ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Naitala';
+
+  @override
+  String get recapRecordedExplainer => 'Pananalitang naitala sa mga pag-uusap ng buod na ito.';
+
+  @override
+  String get recapScreenTimeTitle => 'Oras sa screen';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mula sa Omi para sa Mac. Hindi binibilang ang mga pahinga na higit 5 minuto.';
+
+  @override
+  String get recapNoMemories => 'Walang bagong alaala sa buod na ito.';
+
+  @override
+  String get recapNoTasks => 'Walang bagong gawain sa buod na ito.';
 }

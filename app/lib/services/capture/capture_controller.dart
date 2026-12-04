@@ -6,6 +6,7 @@
 // device/account switches were the recurring capture-corruption incidents. The
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
+import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/capture_speaker_assignment.dart';
 import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/services/capture/live_held_audio_state.dart';
@@ -1192,6 +1193,15 @@ class CaptureController extends ChangeNotifier
       readEnvironment: _readCaptureEnvironment,
       onCommit: (state) {
         if (!_captureControllerDisposed) {
+          PhoneResourceObservations.instance.modeChanged(
+              this,
+              switch (state.phase) {
+                CapturePhase.pendantLive => 'pendant_live',
+                CapturePhase.pendantBatchLive => 'pendant_batch',
+                CapturePhase.phoneLive => 'phone_live',
+                CapturePhase.phoneBatchLive => 'phone_batch',
+                _ => 'idle',
+              });
           _syncCalendarGapTimer();
           _syncReconnectGraceTimer(state);
           _reconcileTranscriptionKeepAlive();
@@ -3202,6 +3212,7 @@ class CaptureController extends ChangeNotifier
       unawaited(_drainMicrophone().catchError(
           (Object error, StackTrace stack) => _reportDetachedCaptureError('microphone disposal', error, stack)));
     }
+    PhoneResourceObservations.instance.modeChanged(this, 'idle');
     _captureControllerDisposed = true;
     _retireConversationClosures(accountChanged: false);
     _reconnectGraceTimer?.cancel();

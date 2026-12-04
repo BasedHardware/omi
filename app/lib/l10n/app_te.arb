@@ -12504,5 +12504,11 @@
     "pairingDeviceStillConnecting": "ఇంకా కనెక్ట్ అవుతోంది · దీన్ని మీ ఫోన్ పక్కనే ఉంచండి",
     "pairingDeviceTapToRetry": "మళ్లీ ప్రయత్నించడానికి ట్యాప్ చేయండి",
     "pairingStopConnecting": "కనెక్ట్ చేయడం ఆపండి",
-    "pairingNotNearbyCount": "సమీపంలో లేదు ({count})"
+    "pairingNotNearbyCount": "సమీపంలో లేదు ({count})",
+    "recapRecordedTitle": "రికార్డ్ చేసినది",
+    "recapRecordedExplainer": "ఈ సారాంశంలోని సంభాషణల్లో రికార్డ్ చేసిన ప్రసంగం.",
+    "recapScreenTimeTitle": "స్క్రీన్ టైమ్",
+    "recapScreenTimeExplainer": "Mac కోసం Omi నుండి. 5 నిమిషాల కంటే ఎక్కువ విరామాలు లెక్కించబడవు.",
+    "recapNoMemories": "ఈ సారాంశంలో కొత్త జ్ఞాపకాలు లేవు.",
+    "recapNoTasks": "ఈ సారాంశంలో కొత్త పనులు లేవు."
 }

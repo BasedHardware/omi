@@ -116,6 +116,7 @@ runtimeConfigMapName: prod-omi-backend-config
 
 env:
   # SCA-2304: preserve the rollback after the pusher latency breaches.
+  # Compression stays off until requalified (2026-11-15 pusher codec latency budget).
   - name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED
     value: "false"
   - name: NOTES_SHORT_CLIP_FLOOR
@@ -174,6 +175,14 @@ env:
     value: "true"
   - name: CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED
     value: "off"
+  - name: LIVE_PRIVACY_LEASE
+    value: "shadow"
+  - name: LIVE_PRIVACY_LEASE_SERVE_PERCENT
+    value: "0"
+  - name: LIVE_PRIVACY_LEASE_TOMBSTONES
+    value: "false"
+  - name: DELETION_MARKER_FOUND_CACHE
+    value: "false"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
@@ -250,11 +259,6 @@ env:
     value: "0"
   - name: AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT
     value: "0"
-  # Pusher compression stays off until requalified (2026-11-15 pusher codec latency budget).
-  - name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED
-    value: "false"
-  - name: NOTES_SHORT_CLIP_FLOOR
-    value: "true"
   - name: BUCKET_AUDIO_DERIVED
     value: ""
   # Bounded, process-local late identity repair coalescing; rollback with false.
