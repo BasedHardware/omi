@@ -60,7 +60,7 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
     assert 'timeout-minutes: 5' in job
     assert 'npm run test:listen-pusher-stack:emulator -- --state-dir "$RUNNER_TEMP/listen-pusher-stack"' in job
     assert 'name: Show listen gauntlet process diagnostics on failure' in job
-    assert 'if: failure()' in job
+    assert 'failure()' in job
     assert "find \"$state_dir\" -type f \\( -name '*.log' -o -name '*.jsonl' \\) -print -exec tail -n 160 {} \\;" in job
 
     assert package['scripts']['test:listen-pusher-stack:emulator'] == 'backend/testing/listen_pusher_stack/run.sh'
@@ -156,40 +156,46 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     assert '  scope:\n' in workflow
     scope = workflow.split('  scope:\n', 1)[1].split('\n  hermetic-e2e:\n', 1)[0]
+    scope_action = (_REPO_ROOT / '.github' / 'actions' / 'detect-changes' / 'action.yml').read_text(encoding='utf-8')
     # The PR base is resolved live against the checkout (origin/<base-ref>) rather
     # than the event-payload base.sha, which can be stale for a queued run
     # (FC-stale-event-payload-diff-base, #10785).
     assert 'github.event.pull_request.base.sha' not in scope
-    assert 'PR_BASE_REF: origin/${{ github.base_ref }}' in scope
-    assert 'github.event.merge_group.base_sha' in scope
+    assert 'uses: ./.github/actions/detect-changes' in scope
+    assert 'PR_BASE_REF: origin/${{ github.base_ref }}' in scope_action
+    assert 'github.event.merge_group.base_sha' in scope_action
     assert 'timeout-minutes: 10' in scope
-    assert 'fetch-depth: 0' not in scope
-    assert 'git fetch --unshallow --filter=blob:none --no-tags' in scope
-    assert 'filter: blob:none' in scope
-    assert 'git diff --name-only "$base_sha"...HEAD' in scope
-    assert "^(backend/|package\\.json$|package-lock\\.json$|\\.github/workflows/backend-hermetic-e2e\\.yml$)" in scope
+    assert 'fetch-depth: 0' not in scope_action
+    assert 'git fetch --unshallow --filter=blob:none --no-tags' in scope_action
+    assert '--filter=blob:none' in scope_action
+    assert 'merge_group) base_sha="$MERGE_GROUP_BASE_SHA"; diff_spec="$base_sha..HEAD" ;;' in scope_action
+    assert 'git diff --name-only "$diff_spec"' in scope_action
+    assert (
+        "^(backend/|package\\.json$|package-lock\\.json$|\\.github/workflows/backend-hermetic-e2e\\.yml$)"
+        in scope_action
+    )
 
     # #10945: fail closed on unresolvable scope base or a failed (partial-clone)
     # history fetch. The scope job must FAIL rather than silently emit
     # applies=false, which would skip the hermetic backend gate entirely.
-    run_block = scope.split('      - name: Decide whether hermetic backend coverage applies', 1)[1].split('run: |', 1)[
-        1
-    ]
+    run_block = scope_action.split('    - name: Decide whether hermetic backend coverage applies', 1)[1].split(
+        'run: |', 1
+    )[1]
     assert 'set -euo pipefail' in run_block
     assert 'if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}"; then' in run_block
     assert 'Cannot resolve hermetic backend scope base' in run_block
     assert 'exit 1' in run_block
-    assert 'a failed diff must never yield empty -> applies=false' in run_block
+    assert 'a failed diff must never yield empty -> applies=false' in run_block.lower()
     # applies=false must be reachable only AFTER a successful diff, never as a fallback.
     diff_index = run_block.index('changed_files="$(git diff')
-    applies_false_index = run_block.index('echo "applies=false" >> "$GITHUB_OUTPUT"')
-    assert diff_index < applies_false_index
+    applies_index = run_block.index('echo "applies=$hermetic_applies" >> "$GITHUB_OUTPUT"')
+    assert diff_index < applies_index
     # The two exit-1 guards precede the diff; a failed scope never reaches applies=false.
 
     for job_name in ('hermetic-e2e', 'listen-pusher-stack-gauntlet', 'sync-cloud-tasks-stack-gauntlet'):
         job = workflow.split(f'  {job_name}:\n', 1)[1]
         assert 'needs: scope' in job
-        assert "if: needs.scope.outputs.applies == 'true'" in job
+        assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
@@ -198,7 +204,17 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     # upstream results and minting a red check with no code cause.
     assert 'if: ${{ !cancelled() }}' in gate
     assert 'if: ${{ always() }}' not in gate
-    assert 'needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet]' in gate
+    gate_needs = next(line for line in gate.splitlines() if line.strip().startswith('needs:'))
+    for job_name in (
+        'scope',
+        'hermetic-e2e',
+        'listen-pusher-stack-gauntlet',
+        'sync-cloud-tasks-stack-gauntlet',
+        'hermetic-e2e-merge-group',
+        'listen-pusher-stack-gauntlet-merge-group',
+        'sync-cloud-tasks-stack-gauntlet-merge-group',
+    ):
+        assert job_name in gate_needs
     assert "true) required_result='success'" in gate
     assert "false) required_result='skipped'" in gate
     for result_name in (
@@ -209,6 +225,35 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
         'SYNC_CLOUD_TASKS_RESULT',
     ):
         assert result_name in gate
+
+
+def test_hermetic_scope_checkout_materializes_only_the_paths_it_reads() -> None:
+    """The scope job must not download the product tree it never opens.
+
+    Run 46948021226 attempt 1 (job 143701535319) gave the scope job's blobless
+    checkout the whole ~1 GB tree; `git checkout` then lazily fetched every
+    product blob inside the 5-minute step cap, timed out, and failed the merge
+    gate on a commit that passed on attempt 2 (checkout 46 s). The scope job
+    reads only `.github/` (the local ci-tier action) plus Git object metadata,
+    so a cone-mode sparse tree of `.github` keeps the transfer a few MB and
+    leaves the step cap as a hang backstop.
+    """
+    workflow = yaml.safe_load((_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text())
+    steps = workflow['jobs']['scope']['steps']
+    checkout = next(step for step in steps if step.get('name') == 'Checkout code')
+
+    assert checkout['uses'].startswith('actions/checkout@')
+    assert checkout['timeout-minutes'] == 5
+    assert checkout['with']['filter'] == 'blob:none'
+    assert checkout['with'].get('sparse-checkout-cone-mode', True) is not False
+    patterns = str(checkout['with']['sparse-checkout']).split()
+    assert patterns == ['.github'], f'scope checkout must stay sparse to .github, got {patterns}'
+
+    # Every local action the job runs must live in the sparse tree.
+    local_actions = [step['uses'] for step in steps if str(step.get('uses', '')).startswith('./')]
+    assert local_actions, 'scope job is expected to run the local ci-tier action'
+    for action in local_actions:
+        assert action.startswith('./.github/'), action
 
 
 def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
@@ -277,7 +322,12 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     source.mkdir()
     git(source, 'init', '-b', 'main')
     identity = ('-c', 'user.name=Scope Test', '-c', 'user.email=scope@example.invalid')
-    git(source, *identity, 'commit', '--allow-empty', '-m', 'base')
+    # A `.github` tree exists at the base so the scope job's sparse pattern
+    # materializes something to check.
+    (source / '.github' / 'workflows').mkdir(parents=True)
+    (source / '.github' / 'workflows' / 'probe.yml').write_text('name: probe\n')
+    git(source, 'add', '.')
+    git(source, *identity, 'commit', '-m', 'base')
     base = git(source, 'rev-parse', 'HEAD')
     git(source, 'checkout', '-b', 'pr-merge')
     changed = source / changed_path
@@ -295,9 +345,10 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
     expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
     workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
-    steps = workflow['jobs']['scope']['steps']
-    fetch = next(step['run'] for step in steps if step['name'] == 'Fetch hermetic scope base history')
-    scope = next(step['run'] for step in steps if step.get('id') == 'scope')
+    action = yaml.safe_load((_REPO_ROOT / '.github/actions/detect-changes/action.yml').read_text())
+    steps = action['runs']['steps']
+    fetch = next(step['run'] for step in steps if step.get('name') == 'Fetch hermetic scope base history')
+    scope = next(step['run'] for step in steps if step.get('id') == 'backend')
     output = tmp_path / 'output'
     environment = os.environ | {
         'EVENT_NAME': event,
@@ -305,9 +356,14 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
         'PUSH_BEFORE': base,
         'MERGE_GROUP_BASE_SHA': base,
         'FULL_CI': 'true',
+        'NIGHTLY_MAIN_SHA': '',
         'GITHUB_OUTPUT': str(output),
     }
     subprocess.run(['bash', '-e', '-c', fetch], cwd=checkout, env=environment, check=True, timeout=15)
+    if event == 'merge_group':
+        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
+    else:
+        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'false'
     result = subprocess.run(
         ['bash', '-e', '-c', scope],
         cwd=checkout,

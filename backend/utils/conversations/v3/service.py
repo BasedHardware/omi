@@ -62,6 +62,7 @@ from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import (
+    card_trace,
     Conflict,
     SiblingReads,
     UnlockedPage,
@@ -75,7 +76,7 @@ from utils.conversations.v3 import (
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
-from utils.conversations.v3 import end_record, live_tail, locked_append, size_check
+from utils.conversations.v3 import end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
@@ -1276,7 +1277,7 @@ async def _plan_projection(
         if not (derive or on_open):
             rows.extend(silent_finish.rows_for_sources(uid, recordings, existing, rows))
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
-        return rows
+        return visibility.with_short_beside_hidden(rows, existing)
 
     if not size_cap and not multipart:
         return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
@@ -1323,6 +1324,7 @@ async def _plan_projection(
 
 
 @_measure_reconcile_writes
+@card_trace.timed_pass
 @pass_timing.measured
 async def reconcile(
     uid,
@@ -2172,6 +2174,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     passive = row.get('kind') in {'media', 'background'}
     manual = policy.manual_intent(row)
     notes = False
+    result, stored_at = None, []
     tail_words = None
     # Memory extraction is its own stage for an account whose stages are split (handoff.py): this pass
     # then leaves it out and the settle below records that the conversation owes it.
@@ -2189,6 +2192,8 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             # at that moment instead of after them; settle_processing below still owns the obligation.
             # Off, this is the baseline observer and nothing else is written.
             persisted.append(current)
+            if current and not stored_at:
+                stored_at.append(datetime.now(timezone.utc))
             if current and reliability_experiments.enabled('fast_end_feedback', uid):
                 try:
                     if writers.show_summary_stored(uid, row['id'], token):
@@ -2263,6 +2268,9 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
         )
     metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
+    # Every account, no experiment: the End request that ended this conversation, for the End request
+    # series, stamped on the row by the settle below (end_requests.py). Empty for any other row.
+    end_request = end_requests.at_summary(uid, row, stored_at[0] if stored_at else None, result)
     memory_args: dict[str, Any] = {'memory_hash': writers.processing_hash(row)} if memory_owed else {}
     word_floor_outcomes = None
     if not (passive or manual or row.get('backfilled') or row.get('v3_rewrites')) and any(
@@ -2282,6 +2290,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         # Experiment live_words_cascade: how many tail words this summary used, for the rewrite rule.
         tail_words=tail_words if notes and tail_words is not None else None,
         **memory_args,
+        **end_request,
     )
     # Experiment fast_end_feedback: a client waiting on this row (GET .../summary/wait) is woken again at
     # the end of the pass, for the passes that had no early summary write. Off, nothing is published.

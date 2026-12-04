@@ -8,6 +8,13 @@ from pathlib import Path
 
 import pytest
 
+from scripts.redis_pager_route import (
+    QUEUE_PAGE_INSTANCES,
+    QUEUE_OWNER_UIDS,
+    QUEUE_OWNER_RECEIVER,
+    QUEUE_PAGE_RECEIVER,
+    QUEUE_TARGET,
+)
 from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID, TELEGRAM_RECEIVER
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -32,6 +39,15 @@ def test_severity_timing_and_actionable_annotations():
                 assert severity == 'critical', uid
                 assert settings.pop('mute_time_intervals', []) == [], uid
                 receiver = REDIS_PAGER_RECEIVER
+            elif uid in QUEUE_PAGE_INSTANCES or uid in QUEUE_OWNER_UIDS:
+                page = uid in QUEUE_PAGE_INSTANCES
+                assert labels['owner'] == 'goal-pipeline'
+                assert labels['tier'] == ('page' if page else 'agent')
+                assert severity == ('critical' if page else 'warning')
+                if page:
+                    assert labels.get('paging_target') == QUEUE_TARGET
+                assert settings.pop('mute_time_intervals', []) == []
+                receiver = QUEUE_PAGE_RECEIVER if page else QUEUE_OWNER_RECEIVER
             elif labels.get('tier') == 'agent':
                 assert settings.pop('mute_time_intervals') == ['omi-tier-silent'], uid
             else:

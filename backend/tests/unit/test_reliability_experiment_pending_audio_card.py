@@ -152,6 +152,16 @@ def test_the_card_is_a_processing_row_the_wire_model_accepts():
     assert wire['transcript_segments'] == [] and 'recording' not in wire and wire['discarded'] is False
 
 
+def test_audio_that_arrived_late_has_only_now_begun_to_wait():
+    # Recorded an hour ago, uploaded 30 s ago: the app counts its "taking longer" deadline from finished_at.
+    kwargs, _ = readers([unit(3600, 200.0, queued_ago=40), unit(3390, 90.0, queued_ago=30)])
+    row = pending_audio.card(UID, now=NOW, **kwargs)
+    assert (row['started_at'], row['finished_at']) == (at(3600), at(30))
+    # A unit that is no longer waiting, or one outside the stretch, does not move it.
+    late = [unit(3600, 200.0, queued_ago=40), unit(3390, 90.0, queued_ago=5, state='result_ready')]
+    assert pending_audio.arrived_at(late + [unit(100, 30.0, queued_ago=1)], (T - 3600, T - 3300)) == T - 40
+
+
 def test_conversations_are_read_only_when_a_stretch_qualifies():
     kwargs, calls = readers([unit(600, 20.0)])
     assert pending_audio.card(UID, now=NOW, **kwargs) is None
@@ -219,12 +229,16 @@ def test_a_full_page_of_units_is_followed_to_the_newest_audio(monkeypatch):
 
 def test_a_slow_conversation_read_serves_no_card(monkeypatch):
     from concurrent.futures import Future
+    from unittest.mock import Mock
 
+    future = Mock(spec=Future)
+    future.result.side_effect = TimeoutError('conversation window read timed out')
     monkeypatch.setattr(pending_audio, 'record_fallback', lambda **labels: None)
-    monkeypatch.setattr(pending_audio, 'READ_TIMEOUT_SECONDS', 0.5)
-    monkeypatch.setattr(pending_audio.conversation_list_executor, 'submit', lambda *a, **k: Future())
+    monkeypatch.setattr(pending_audio.conversation_list_executor, 'submit', lambda *a, **k: future)
     kwargs, _ = readers([unit(900, 200.0)])
     assert pending_audio.card(UID, now=NOW, read_units=kwargs['read_units']) is None
+    future.result.assert_called_once_with(timeout=pending_audio.READ_TIMEOUT_SECONDS)
+    future.cancel.assert_called_once_with()
 
 
 def test_a_failed_conversation_read_serves_no_card(monkeypatch):

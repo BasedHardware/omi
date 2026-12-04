@@ -1,3 +1,4 @@
+import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'dart:async';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
@@ -91,6 +92,16 @@ const endedAtHeader = 'X-Omi-Ended-At';
 Map<String, String> endedAtHeaders(DateTime? endedAt) =>
     endedAt == null ? const {} : {endedAtHeader: (endedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3)};
 
+/// Every End, whatever the experiments: the instant the person asked for it, as seconds since the epoch
+/// on this phone's clock, taken before the request waits for anything. Measurement only: the server times
+/// the wait from this instant to the request's arrival. Nothing in the app reads it, and it is not the
+/// End time above, which only some experiments send and which decides where the conversation is cut.
+const endTappedAtHeader = 'X-Omi-End-Tapped-At';
+
+Map<String, String> endTappedAtHeaders(DateTime? tappedAt) => tappedAt == null
+    ? const {}
+    : {endTappedAtHeader: (tappedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3)};
+
 /// Reliability experiment `end_checkpoint`: the End's id and the lane that carried its last audio.
 /// The server waits (bounded) until that audio is transcribed before finalizing.
 const endIdHeader = 'X-Omi-End-Id';
@@ -109,6 +120,8 @@ Map<String, String> endCheckpointHeaders(
 Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   String? liveConversationId,
   DateTime? endedAt,
+  // When the person asked for this End ([endTappedAtHeader]); sent whatever the experiments.
+  DateTime? endTappedAt,
   // Reliability experiment `live_words_cascade`: the live words the phone was showing for the
   // conversation being ended (LiveTail.payload). The server keeps them with the stored End for that
   // conversation's first summary only. Null (the experiment is off, or no words): the field is not sent.
@@ -122,7 +135,10 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
 }) async {
   final request = ApiRequest(
     url: '${Env.apiBaseUrl}v1/conversations',
-    headers: endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
+    headers: {
+      ...endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
+      ...endTappedAtHeaders(endTappedAt),
+    },
     method: 'POST',
     body: jsonEncode({
       if (liveConversationId != null) 'live_conversation_id': liveConversationId,
@@ -1539,6 +1555,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     var response = await makeMultipartApiCall(
       url: url,
       files: files,
+      onAttemptBody: PhoneResourceObservations.instance.uploadAttempt,
       headers: {
         if (captureManifest != null) 'X-Omi-Sync-Capture-Manifest': captureManifest,
         if (captureManifest != null) 'X-Omi-Wal-Retry': '1',

@@ -162,6 +162,10 @@ spec:
             - {name: BATCH_ADMISSION_PARALLEL_CALLS, value: {{ .Values.worker.admissionParallelCalls | quote }}}
             - {name: BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED, value: {{ .Values.worker.dispatchOverlapEnabled | quote }}}
             - {name: BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS, value: {{ .Values.worker.idlePollMaxSeconds | quote }}}
+            # SCA-6363: the queue sampler caps its ready count at the HPA saturation point below; false restores
+            # uncapped counts on every caller in the worker.
+            - {name: BATCH_READY_COUNT_CAP_ENABLED, value: {{ .Values.worker.readyCountCapEnabled | quote }}}
+            - {name: BATCH_READY_COUNT_HPA_CAP, value: {{ include "batch-pipeline-worker.readyCountHpaCap" (dict "Values" .Values "Release" .Release) | quote }}}
             {{- if not (has "FIRESTORE_READ_LEVERS" $preserveLiveEnv) }}
             - {name: FIRESTORE_READ_LEVERS, value: {{ .Values.worker.firestoreReadLevers | quote }}}
             {{- end }}
@@ -258,7 +262,13 @@ spec:
             - {name: BATCH_PIPELINE_DIARIZER, value: pyannote}
             - {name: OMI_FIRESTORE_DATA_PLANE_PROJECT, value: {{ required "explicit customer data plane project required" .Values.dataPlaneProject | quote }}}
 {{- if .Values.firestoreDatabaseId }}
+{{- if eq .Values.stage "dev" }}{{ fail "firestoreDatabaseId would retarget dev-local clients; dev sets firestoreDataPlaneDatabaseId" }}{{ end }}
             - {name: FIRESTORE_DATABASE_ID, value: {{ .Values.firestoreDatabaseId | quote }}}
+            # The bare-ADC client refuses a named database, so the switch pins the customer project too (SCA-6184).
+            - {name: OMI_CUSTOMER_DATA_PROJECT, value: {{ .Values.dataPlaneProject | quote }}}
+{{- end }}
+{{- if .Values.firestoreDataPlaneDatabaseId }}
+            - {name: OMI_FIRESTORE_DATA_PLANE_DATABASE_ID, value: {{ .Values.firestoreDataPlaneDatabaseId | quote }}}
 {{- end }}
             - {name: OMI_ENV_STAGE, value: {{ .Values.stage | quote }}}
             - {name: BATCH_PIPELINE_NAMESPACE, value: {{ .Values.namespace | quote }}}

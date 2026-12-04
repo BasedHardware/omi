@@ -730,6 +730,22 @@ Future<List<ScriptStep>> shrinkEffects(List<ScriptStep> failing, String failure,
 }
 
 void main() {
+  test('explicit microphone start is live and cannot displace another owner', () {
+    final idle = CaptureCoordinatorState.idle();
+    final started = transitionCapture(idle, const MicrophoneStartRequested(), environment(idle));
+    expect(started.state.active?.source, CaptureSource.phone);
+    expect(started.state.active?.mode, CaptureTransport.live);
+    expect(started.state.active?.accountId, 'account-1');
+    final device = transitionCapture(idle, DeviceStartRequested(device: pendant), environment(idle)).state;
+    for (final busy in [device, started.state]) {
+      final denied = transitionCapture(busy, const MicrophoneStartRequested(), environment(busy));
+      expect(denied.effects, isEmpty);
+      expect(denied.state, same(busy));
+    }
+    expect(transitionCapture(idle, const MicrophoneStartRequested(), environment(idle, call: true)).effects, isEmpty);
+    expect(
+        transitionCapture(idle, const MicrophoneStartRequested(), environment(idle, signedIn: false)).effects, isEmpty);
+  });
   test('short same-device link loss preserves the recording identity', () async {
     final fake = HarnessPorts();
     late CaptureCoordinator coordinator;
@@ -2241,6 +2257,26 @@ void main() {
     final reopen = stages.indexWhere((stage) => stage is StartDeviceSessionStage);
     expect(process, greaterThanOrEqualTo(0));
     expect(reopen, greaterThan(process));
+  });
+
+  test('finish hands the instant it was asked for to the process stage and decides nothing by it', () {
+    final model = SequenceModel();
+    model.step(const ScriptStep(0));
+    model.step(const ScriptStep(2));
+    final tappedAt = DateTime.utc(2026, 12, 2, 9, 30);
+    List<CaptureStage> stagesOf(FinishRequested event) =>
+        transitionCapture(model.state, event, environment(model.state, muted: model.muted))
+            .effects
+            .whereType<RunStage>()
+            .map((effect) => effect.stage)
+            .toList();
+    final plain = stagesOf(const FinishRequested(liveConversationId: 'window-1'));
+    final tapped = stagesOf(FinishRequested(liveConversationId: 'window-1', tappedAt: tappedAt));
+    expect(tapped.map((stage) => stage.runtimeType), plain.map((stage) => stage.runtimeType));
+    final process = tapped.whereType<ProcessConversationStage>().single;
+    expect(process.tappedAt, tappedAt);
+    expect(process.liveConversationId, 'window-1');
+    expect(plain.whereType<ProcessConversationStage>().single.tappedAt, isNull);
   });
 
   test('launch never reopens hardware, and an orphaned phone pause restores admission', () {

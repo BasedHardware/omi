@@ -44,6 +44,26 @@
   },
   "workflows": [
     {
+      "id": "stuck_sync_private_watchlist",
+      "risk": "high",
+      "sources": [
+        "backend/scripts/stuck_sync_watchlist.py",
+        "backend/docs/metrics/stuck-sync/basis.json"
+      ],
+      "tests": [
+        "tests/unit/test_stuck_sync_watchlist.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "only the private confirmed-account watchlist is assessed; unmapped and incomplete evidence stays unknown",
+        "the producer performs at most six bounded Firestore reads per account, 160 attempts, 960 read operations, one pass per UTC day, and 15 minutes",
+        "production access requires the ro-prod identity and a fresh SCA-4936 same-work receipt-to-finalization preflight",
+        "read failures, stale clocks, and mismatched work scopes never become healthy zeroes or recovery observations",
+        "the SCA-6005 recovery output contains only positive same-work completions after case serving and is stored privately with mode 0600",
+        "UIDs appear only in the private positive-recovery contract; aggregate files and stdout contain no UID"
+      ]
+    },
+    {
       "id": "home_health_review_and_repair",
       "risk": "high",
       "sources": [
@@ -653,6 +673,7 @@
         "backend/scripts/render_gke_backend_config.py"
       ],
       "tests": [
+        "tests/unit/test_gke_operator_setting_persistence.py",
         "tests/unit/test_runtime_env_sources.py",
         "tests/unit/test_render_backend_runtime_env.py",
         "tests/unit/test_render_gke_backend_config.py",
@@ -742,6 +763,7 @@
         "tests/unit/test_cloud_run_traffic_snapshot.py",
         "tests/unit/test_stage_split_image.py",
         "tests/unit/test_split_release_controls.py",
+        "tests/unit/test_plugins_rollout_guard.py",
         "tests/unit/test_integration_canary_workflow.py",
         "tests/unit/test_deploy_status_report.py",
         "tests/unit/test_backend_runtime_env_validator.py",
@@ -806,6 +828,7 @@
         "tests/unit/test_verify_pusher_live_alert_route.py",
         "tests/unit/test_backend_runtime_env_validator.py",
         "tests/unit/test_pusher_static_capability_admission.py",
+        "tests/unit/test_gke_operator_setting_persistence.py",
         "tests/unit/test_verify_pusher_cohost_env_diff.py"
       ],
       "checks": [],
@@ -876,7 +899,10 @@
       "sources": [
         ".gitignore",
         ".github/actions/detect-changes/**",
+        ".github/actions/ci-tier/**",
+        ".github/workflows/backend-hermetic-e2e.yml",
         ".github/workflows/backend-checks.yml",
+        ".github/workflows/mobile-app-checks.yml",
         ".github/workflows/backend-unit-tests.yml",
         ".github/workflows/desktop-checks.yml",
         ".github/workflows/desktop-swift-ci.yml",
@@ -886,11 +912,13 @@
         "scripts/pre-push",
         "scripts/pre-push-singleflight",
         "backend/runtime_images.json",
+        "backend/scripts/prepare_backend_unit_shards.sh",
         "backend/scripts/select_backend_unit_tests.py"
       ],
       "tests": [
         "tests/unit/test_changed_files_script.py",
-        "tests/unit/test_workflow_contracts.py"
+        "tests/unit/test_workflow_contracts.py",
+        "tests/unit/test_backend_unit_sharding.py"
       ],
       "checks": [],
       "invariants": [

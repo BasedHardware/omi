@@ -17,6 +17,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -800,6 +801,11 @@ def test_pl666_projection_due_page_filters_before_limiting(h, monkeypatch):
     b_tie = outbox.DueObligation(outbox.Obligation('b-tie', 1), 10)
 
     assert h.store.projection_outbox_page(10, 2) == [first, a_tie]
+    # Both range bounds apply in the due index before the page cap, preserving
+    # document-name order for equal times without admitting other writers or future work.
+    assert h.store.projection_outbox_page(10, 2, due_after=8) == [a_tie, b_tie]
+    assert h.store.projection_outbox_page(10, 1, due_after=8) == [a_tie]
+    assert not h.store.projection_outbox_page(10, 2, due_after=10)
     assert outbox.claim(h.store, first.key, lambda: 10)
     assert h.store.projection_outbox_page(10, 2) == [a_tie, b_tie]
     assert outbox.claim(h.store, a_tie.key, lambda: 10)
@@ -808,6 +814,62 @@ def test_pl666_projection_due_page_filters_before_limiting(h, monkeypatch):
         b_tie,
         outbox.DueObligation(outbox.Obligation('a-future', 1), 10.001),
     ]
+
+
+def test_pl939_lost_wake_recovers_behind_old_projection_debt(h, monkeypatch):
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'true')
+    outbox = projection_outbox
+    now = 1000.0
+
+    def commit_due(segment, due_at):
+        put_all(
+            h,
+            [
+                ('jobs', segment, job(h, segment, state='committed')),
+                (
+                    'results',
+                    segment,
+                    {
+                        'segment_id': segment,
+                        'projection_state': 'pending',
+                        'log_sequence': 1,
+                        outbox.KIND_FIELD: outbox.KIND,
+                        outbox.DUE_FIELD: due_at,
+                    },
+                ),
+            ],
+        )
+        return outbox.DueObligation(outbox.Obligation(segment, 1), due_at)
+
+    oldest = commit_due('oldest', 100.0)
+    commit_due('older', 110.0)
+    query = Mock(wraps=h.store.projection_outbox_page)
+    monkeypatch.setattr(h.store, 'projection_outbox_page', query)
+    projector_store = SimpleNamespace(store=h.store)
+    coordinator = ProjectionOutbox(h.store, SimpleNamespace(store=projector_store), clock=lambda: now)
+
+    def scan_one_page():
+        reads_before = query.call_count
+        page = coordinator.scan(1)
+        assert query.call_count == reads_before + 1
+        assert query.call_args.args == (now, 1)
+        return page
+
+    for _ in range(3):
+        assert scan_one_page() == [oldest]
+        now += 5.0
+
+    # The write survives a lost wake. The old page stays full, and a
+    # future obligation sits beyond the recent turn's cutoff.
+    recent = commit_due('recent', now)
+    commit_due('future', now + 60.0)
+    assert scan_one_page() == [recent]
+    assert query.call_args.kwargs == {'due_after': now - 300.0}
+    observer = ProjectionOutbox(h.store, SimpleNamespace(store=projector_store), clock=lambda: now)
+    assert not observer.has_coverage()
+
+    now += 5.0
+    assert scan_one_page() == [oldest]
 
 
 @pytest.mark.parametrize(
@@ -1168,6 +1230,17 @@ def test_ready_for_capacity_counts_only_due_admissible_ready_work(h):
     assert empty == 0 and type(empty) is int
 
 
+@pytest.mark.parametrize('cap,expected', [(None, 5), (1, 1), (4, 4), (5, 5), (6, 5), (1000, 5)])
+def test_ready_for_capacity_cap_limits_the_aggregation(h, monkeypatch, cap, expected):
+    # SCA-6363: Firestore must honour limit() under count(); every backend answers min(true count, cap).
+    monkeypatch.delenv('BATCH_READY_COUNT_CAP_ENABLED', raising=False)
+    put_all(h, [_pending(h, f's{i}', available_at=10.0, compute_decision={'outcome': 'unattempted'}) for i in range(5)])
+    count = h.store.ready_for_capacity(1, 100.0, cap=cap)
+    assert count == expected and type(count) is int
+    monkeypatch.setenv('BATCH_READY_COUNT_CAP_ENABLED', 'false')
+    assert h.store.ready_for_capacity(1, 100.0, cap=cap) == 5  # the kill switch restores the full count
+
+
 def test_oldest_uncommitted_age_skips_allowance_holds(h):
     hold = {'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'}}
     parked = {'last_policy_hold': {'reason': 'allowance_exhausted'}}
@@ -1176,6 +1249,75 @@ def test_oldest_uncommitted_age_skips_allowance_holds(h):
     put_all(h, [_pending(h, 'c', enqueued_at=3.0)])
     assert h.store.oldest(1) == 3.0
     assert h.store.oldest(1, ready_only=True) == 1.0
+
+
+@pytest.fixture
+def incident_window(monkeypatch):
+    now = 1_800_000_000.0
+    floor = now - 26 * 3600
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', '100')
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', str(floor))
+    monkeypatch.setenv('BATCH_PIPELINE_HEAD_PRIORITY_ENABLED', 'false')
+    return now, floor
+
+
+def test_pl919_incident_captures_lease_before_backlog_and_lend_unused_slots(h, incident_window):
+    now, floor = incident_window
+    queue = Scheduler(h.store)
+    captures = {
+        'stock-recent': (floor - 1, Priority.RECENT),
+        'stock-deep': (floor - 3600, Priority.DEEP),
+        'at-floor': (floor, Priority.RECENT),
+        'after-floor': (floor + 1, Priority.RECENT),
+    }
+    for segment, (capture_end, priority) in captures.items():
+        # Same owner and admission class for the recent rows. Only the capture
+        # window can move the incident work ahead of the older queue head.
+        item = WorkItem(segment, h.uid('o'), capture_end - 30, f'gs://synthetic/{segment}', 30, priority)
+        assert queue.enqueue(item, now)
+
+    leases = queue.pull(now, 4)
+    assert {lease.item.segment_id for lease in leases[:2]} == {'at-floor', 'after-floor'}
+    assert {lease.item.segment_id for lease in leases[2:]} == {'stock-recent', 'stock-deep'}
+    for lease in leases:
+        capture_end, priority = captures[lease.item.segment_id]
+        row = h.store.run(lambda tx: tx.get('jobs', lease.item.segment_id))
+        assert lease.item.priority == row['priority'] == priority
+        assert 'admitted_priority' not in row
+        assert row['capture_at'] == capture_end - 30
+        assert row['merge_pending'] is True
+        assert row['fresh_capture'] is False
+
+
+def test_pl919_full_protected_share_preserves_oldest_due_retry_service(h, incident_window):
+    now, floor = incident_window
+    queue = Scheduler(h.store)
+    captures = {
+        'stock-a': floor - 3600,
+        'stock-b': floor - 3500,
+        'stock-c': floor - 3400,
+        'incident-a': floor + 600,
+        'incident-b': floor + 700,
+        'incident-c': floor + 800,
+    }
+    for offset, (segment, start) in enumerate(captures.items()):
+        attempt_at = now - 600 + offset
+        item = WorkItem(segment, h.uid('o'), start, f'gs://synthetic/{segment}', 30, Priority.RECENT)
+        assert queue.enqueue(item, attempt_at)
+        [lease] = queue.pull(attempt_at)
+        assert lease.item.segment_id == segment
+        assert queue.fail(segment, lease.token, attempt_at)
+
+    assert Scheduler(h.store).recover(now, limit=4) == 4
+    states = h.store.run(lambda tx: {segment: tx.get('jobs', segment)['state'] for segment in captures})
+    assert states['stock-a'] == states['stock-b'] == 'ready'
+    assert states['stock-c'] == 'retry'
+    assert sorted(states[segment] for segment in ('incident-a', 'incident-b', 'incident-c')) == [
+        'ready',
+        'ready',
+        'retry',
+    ]
 
 
 def test_key_tie_breaks_use_firestore_byte_order_not_the_database_collation(h):

@@ -38,6 +38,7 @@ import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
 from database._client import db
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import conversation_tombstones
 from database.firestore_read_metrics import FirestoreReadSite
 
@@ -1614,6 +1615,7 @@ def get_conversations(
                 categories=[c.value for c in category_list],
                 folder_id=folder_id,
                 starred=starred,
+                list_route='developer-conversations',
                 **budget_kwargs,
             )
             has_more = len(conversations) > limit
@@ -2030,7 +2032,13 @@ def _apply_late_from_segments_context(
         stored_calendar_context = calendar_context.to_storage_dict()
         updates['external_data.calendar_meeting_context'] = stored_calendar_context
 
-    if not updates or not conversations_db.update_conversation(uid, conversation_id, updates):
+    if not updates:
+        return existing_conversation
+    # A live socket times its rollover from the calendar window (SCA-6366).
+    calendar_row = conversation_id if stored_calendar_context is not None else None
+    with bump_conversation_epoch(uid, calendar_row, writer=EpochWriter.CALENDAR_CONTEXT):
+        applied = conversations_db.update_conversation(uid, conversation_id, updates)
+    if not applied:
         return existing_conversation
 
     if 'folder_id' in updates:

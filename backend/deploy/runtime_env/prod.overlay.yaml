@@ -324,6 +324,11 @@ overlay:
           category: rollout
     pusher:
       env:
+        # SCA-2304: preserve the rollback after the pusher latency breaches. Re-asserted by the 2026-12-03 break-glass fold-back
+        # (run 47001650092); compression stays off until requalified
+        # (listen_pusher_pipeline/changes/2026-11-15-pusher-codec-latency-budget.md).
+        AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED: {value: 'false', category: ops_kill}
+        NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
           category: rollout
@@ -644,6 +649,10 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # SCA-3846 1% step (David 2026-12-04, anx ev-3a751acf; 1->10->100 pre-authorized). Rollback: MODE off.
+          # omi-deployer latches it off on an sca3846-trip/v1 TRIP (infra/rollout/from_segments_guard).
+          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: 'shadow', category: rollout}
+          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
           OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: 'agentic-chat-main', category: rollout}
@@ -778,7 +787,7 @@ overlay:
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
           # or ops_kill_switches/privacy_decision_cache; source revert does not apply it.
           # Reconcile source after an inverse before another train reasserts this map.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -994,6 +1003,12 @@ overlay:
             value: price_1TuIa81F8wnoWYvw0iX0j5M8
           STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID:
             value: price_1TuIap1F8wnoWYvwHWq0EvNU
+          # New-owner price (backend/utils/new_owner_offer.py): US$70.91 off the first Omi Pro year, applied by
+          # the server inside a reader's 7-day window; the coupon has no promotion code. Turn on after the app
+          # release that shows the offer is live.
+          NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
+          NEW_OWNER_OFFER_COUPON_ID:
+            value: omi-new-owner-first-year-199
           # No-card prepaid Pro code redemption: cohort = only members of the prepaid-code-redeem rollout
           # cohort (one internal test account). Rollback: set 'off' and deploy.
           PREPAID_CODE_REDEEM: {value: 'cohort', category: rollout}
@@ -1084,6 +1099,20 @@ overlay:
           --timeout: 3600s
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
+        # The legacy fresh Sync rollout was retired without a replacement.
+        - SYNC_LEGACY_FRESH_ENABLED
+        # The legacy fresh Sync rollout percentage was retired.
+        - SYNC_LEGACY_FRESH_PERCENT
+        # The legacy fresh Sync burst token budget was retired.
+        - SYNC_LEGACY_FRESH_BURST_TOKENS
+        # The legacy fresh Sync hourly token budget was retired.
+        - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+        # The Sync poll-backoff rollout was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_ENABLED
+        # The Sync poll-backoff rollout percentage was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_PERCENT
+        # Speaker-span resolution graduated in PR #22846, retiring its rollout flag.
+        - LIVE_SPEAKER_SPAN_RESOLUTION
         - SONIOX_ORDERED_FINALIZE
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -1129,9 +1158,11 @@ overlay:
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+          CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+          BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
@@ -1581,6 +1612,20 @@ overlay:
             version: latest
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
+        # The legacy fresh Sync rollout was retired without a replacement.
+        - SYNC_LEGACY_FRESH_ENABLED
+        # The legacy fresh Sync rollout percentage was retired.
+        - SYNC_LEGACY_FRESH_PERCENT
+        # The legacy fresh Sync burst token budget was retired.
+        - SYNC_LEGACY_FRESH_BURST_TOKENS
+        # The legacy fresh Sync hourly token budget was retired.
+        - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+        # The Sync poll-backoff rollout was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_ENABLED
+        # The Sync poll-backoff rollout percentage was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_PERCENT
+        # Speaker-span resolution graduated in PR #22846, retiring its rollout flag.
+        - LIVE_SPEAKER_SPAN_RESOLUTION
         - SONIOX_ORDERED_FINALIZE
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -1600,6 +1645,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-4084: set to 'off' to roll back Fast Finish on this carrier.
+          CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           OBJECT_LAKE_WRITE_PERCENT: {value: '0', category: rollout}
           OBJECT_LAKE_WRITE_ENABLED: {value: 'false', category: rollout}
           OBJECT_LAKE_READ_ENABLED: {value: 'true', category: rollout}
@@ -1630,6 +1677,7 @@ overlay:
           CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
           CONVERSATIONS_V3_BACKFILL: {value: 'on', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+          BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
@@ -2190,7 +2238,7 @@ overlay:
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
           # or ops_kill_switches/privacy_decision_cache; source revert does not apply it.
           # Reconcile source after an inverse before another train reasserts this map.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -2395,6 +2443,8 @@ overlay:
           BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED:
             value: 'true'
             category: rollout
+          BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
+          BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       # SCA-3120: dedicated projection pump, prod only (never dev, auto-dev or staging).
       # Deployed only by gcp_backend.yml cloud_run_service=backend-projection-pump through
@@ -2412,6 +2462,8 @@ overlay:
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
+        # SCA-3508 (c'): the pump has no certificate site; the binding would only widen the epoch drain.
+        - BPP_CERT_MODE
         env:
           # Keep the pump's existing pins when Integration preserves its serving settings.
           BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
@@ -2456,16 +2508,37 @@ overlay:
           # Bill this service's Firestore reads to itself, not to backend-integration.
           FIRESTORE_READ_LEDGER_SERVICE:
             value: backend-projection-pump
+          # Empty-ASR settlement runs on the integration recovery handler.
+          BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'false', category: rollout}
           # Independent language recovery stays on the recovery role (backend-integration) only.
           BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED: {value: 'false', category: ops_kill}
     jobs:
       notifications-job:
         flags:
           --service-account: backend-jobs-runtime@based-hardware.iam.gserviceaccount.com
+        secrets:
+          GOOGLE_MAPS_API_KEY:
+            secret: GOOGLE_MAPS_API_KEY
+            version: latest
+          LANGCHAIN_API_KEY:
+            secret: LANGCHAIN_API_KEY
+            version: latest
+          REDIS_DB_PASSWORD:
+            secret: REDIS_DB_PASSWORD
+            version: latest
         env:
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          # Preserve the production recap job's existing LangSmith configuration.
+          LANGCHAIN_ENDPOINT: {value: 'https://api.smith.langchain.com', category: integrations}
+          LANGCHAIN_PROJECT: {value: 'production', category: integrations}
+          LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
           PINECONE_INDEX_NAME:
             value: memories-backend
+          REDIS_DB_HOST:
+            value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
+          REDIS_DB_PORT:
+            value: '13151'
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
       x-connector-sync-job:

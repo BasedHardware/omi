@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 	"strconv"
 	"strings"
@@ -124,8 +125,40 @@ func checkRoles(t *tree) []string {
 			if reason := forbidden(t.module, from, s, imported); reason != "" {
 				problems = append(problems, s.at(spec.Pos(), "a %s package may not import %q: %s", from, imported, reason))
 			}
+			if imported == t.module+"/"+firestoreOwner {
+				problems = append(problems, checkReaderUse(s, spec)...)
+			}
 		}
 	}
+	return problems
+}
+
+// checkReaderUse reserves direct access to the shadow reader for its adapter and binary.
+func checkReaderUse(s source, spec *ast.ImportSpec) []string {
+	switch s.dir {
+	case firestoreOwner, "internal/adapters/pythonbatch", "cmd/batchshadowd":
+		return nil
+	}
+	alias := "docstore"
+	if spec.Name != nil {
+		alias = spec.Name.Name
+	}
+	if alias == "." {
+		return []string{s.at(spec.Pos(), "dot import of docstore hides use of the shadow reader")}
+	}
+	const reason = "only internal/adapters/pythonbatch and cmd/batchshadowd may use docstore.%s"
+	var problems []string
+	ast.Inspect(s.file, func(node ast.Node) bool {
+		sel, ok := node.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if ok && pkg.Name == alias && pkg.Obj == nil && (sel.Sel.Name == "Reader" || sel.Sel.Name == "OpenReader") {
+			problems = append(problems, s.at(sel.Pos(), reason, sel.Sel.Name))
+		}
+		return true
+	})
 	return problems
 }
 

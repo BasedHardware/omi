@@ -695,7 +695,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Not a user outcome. All llm-gateway-metrics requests, volume-weighted. Embeddings and the chat model hide a bad model; read Gateway requests by model before calling this healthy. Restricted to job=llm-gateway-metrics so a heavy unfiltered query cannot time out and render as no traffic. A failed or empty query reads 'not measured', which is not zero traffic.",
+      "description": "Not a user outcome. All llm-gateway-metrics requests, volume-weighted. Embeddings and the chat model hide a bad model; read Gateway requests by model before calling this healthy. The recorded rule sums every job's llm_gateway_requests_total; on 2026-12-03 only job llm-gateway-metrics carried that family (481 series). A failed or empty query reads 'not measured', which is not zero traffic. Reads the recorded series lane_outcome:llm_gateway_requests:rate5m_offset5m (core-features/recording-rules.yaml), so it lags 5 minutes; over 24 h it matched the raw llm-gateway-metrics counter to 0.001 points (2026-12-03). The raw query timed out at 30 s in the dashboard batch.",
       "fieldConfig": {
         "defaults": {
           "max": 100,
@@ -739,7 +739,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (sum(rate(llm_gateway_requests_total{job=\"llm-gateway-metrics\",outcome=\"success\"}[$__range])) or 0 * sum(rate(llm_gateway_requests_total{job=\"llm-gateway-metrics\"}[$__range]))) / (sum(rate(llm_gateway_requests_total{job=\"llm-gateway-metrics\"}[$__range])) > 0)",
+          "expr": "100 * (sum(sum_over_time(lane_outcome:llm_gateway_requests:rate5m_offset5m{outcome=\"success\"}[$__range])) or 0 * sum(sum_over_time(lane_outcome:llm_gateway_requests:rate5m_offset5m[$__range]))) / (sum(sum_over_time(lane_outcome:llm_gateway_requests:rate5m_offset5m[$__range])) > 0)",
           "instant": true,
           "refId": "A"
         }
@@ -1043,7 +1043,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(100 * (sum(increase(llm_gateway_requests_total{job=\"llm-gateway-metrics\",outcome=\"success\"}[$__interval])) or 0 * sum(increase(llm_gateway_requests_total{job=\"llm-gateway-metrics\"}[$__interval]))) / sum(increase(llm_gateway_requests_total{job=\"llm-gateway-metrics\"}[$__interval]))) >= 0",
+          "expr": "(100 * (sum(sum_over_time(lane_outcome:llm_gateway_requests:rate5m_offset5m{outcome=\"success\"}[$__interval])) or 0 * sum(sum_over_time(lane_outcome:llm_gateway_requests:rate5m_offset5m[$__interval]))) / sum(sum_over_time(lane_outcome:llm_gateway_requests:rate5m_offset5m[$__interval]))) >= 0",
           "refId": "A",
           "range": true,
           "legendFormat": "Gateway requests"
@@ -1237,7 +1237,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Oldest queued or leased finalization job: system-owned work only. Jobs waiting for user BYOK reconnect have a separate informational age gauge and do not page. Replicated per process; aggregate with max(). blocked_byok is excluded by the summary producer; user-side credential waits are not system-caused age. Read it with Queued: a low queue with a steadily climbing age is one stuck job or a few, while a growing queue is a backlog.",
+      "description": "Oldest queued or leased finalization job: system-owned work only. Jobs waiting for user BYOK reconnect have a separate informational age gauge and do not page. Only the summary leader refreshes these gauges and the lease rotates between backend-listen pods, while a former leader keeps exporting its last values; the tile reads the pod with the newest summary refresh (a plain max() across pods stayed at 31.5 days for 40+ minutes after the rows it reported were closed, 2026-12-03). blocked_byok is excluded by the summary producer; user-side credential waits are not system-caused age. Read it with Queued: a low queue with a steadily climbing age is one stuck job or a few, while a growing queue is a backlog.",
       "fieldConfig": {
         "defaults": {
           "noValue": "not reporting",
@@ -1324,7 +1324,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds)",
+          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
           "instant": true,
           "refId": "A",
           "legendFormat": "Oldest"
@@ -1334,7 +1334,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(listen_finalization_jobs{status=\"queued\"})",
+          "expr": "max(listen_finalization_jobs{status=\"queued\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
           "instant": true,
           "refId": "B",
           "legendFormat": "Queued"
@@ -1348,7 +1348,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "New durable dead-letter jobs over the selected range, estimated from the change in the global Firestore projection (max across replicas before delta, sampled each minute). This survives pod restarts and includes events before a new pod is first scraped, unlike the per-process counter. The projection generation starts 2026-07-25; older jobs are not backfilled. Includes exhausted retries and abandoned BYOK credential waits. Dead-letter jobs are not a count of lost conversations: some already finalized inline, and BYOK abandonment preserves the conversation. Delta extrapolates range edges; short ranges or missing summary samples can be blank. A telemetry gap is not zero. A missing current summary or no successful summary in 15 minutes suppresses the stat.",
+      "description": "New durable dead-letter jobs over the selected range, estimated from the change in the global Firestore projection (sampled each minute from the pod with the newest summary). This survives pod restarts and includes events before a new pod is first scraped, unlike the per-process counter. The projection generation starts 2026-07-25; older jobs are not backfilled. Includes exhausted retries and abandoned BYOK credential waits. Dead-letter jobs are not a count of lost conversations: some already finalized inline, and BYOK abandonment preserves the conversation. Delta extrapolates range edges; short ranges or missing summary samples can be blank. A telemetry gap is not zero. A missing current summary or no successful summary in 15 minutes suppresses the stat.",
       "fieldConfig": {
         "defaults": {
           "noValue": "not reporting",
@@ -1398,7 +1398,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "round(clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"}))[$__range:1m]), 0)) and on() (time() - max(listen_finalization_summary_last_success_timestamp_seconds) < 900)",
+          "expr": "round(clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))))[$__range:1m]), 0)) and on() (time() - max(listen_finalization_summary_last_success_timestamp_seconds) < 900)",
           "instant": true,
           "refId": "A"
         }
@@ -1686,12 +1686,182 @@
       "type": "stat"
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Age of the oldest unfinished live-finalization job (left) and how many jobs are queued (right) over the selected range. A line that climbs one day per day is a single row that never finishes, not a backlog. Both lines read the pod with the newest summary refresh, as the tile does.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": 3600000
+          },
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Oldest job"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Queued"
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 0,
+        "y": 15
+      },
+      "id": 121,
+      "interval": "5m",
+      "maxDataPoints": 96,
+      "options": {
+        "legend": {
+          "displayMode": "hidden",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(listen_finalization_jobs{status=\"queued\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Oldest job \u00b7 trend",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Rise of the durable dead-letter stock, as an hourly rate (bars wider than an hour on long ranges are averaged to per hour). Both this trend and the Dead letters tile show decreases as zero. Replays can still offset arrivals within a window, and the bars and tile use different windows. Steady arrivals and a one-off burst look different here.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "unit": "short",
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Dead-letter stock rise / h"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 4,
+        "y": 15
+      },
+      "id": 122,
+      "interval": "1h",
+      "maxDataPoints": 168,
+      "options": {
+        "legend": {
+          "displayMode": "hidden",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))))[$__interval:1m]), 0) / (${__interval_ms} / 3600000)",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Dead letters \u00b7 per hour",
+      "type": "timeseries"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 18
       },
       "id": 89,
       "panels": [],
@@ -1700,10 +1870,10 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
       },
-      "description": "New subscriptions started over the selected time range. Counts are webhook deliveries, which Stripe may retry \u2014 this is an operational trend signal, not billing-grade numbers. Stripe (via the Omi TV board) remains source of truth. Missing subscription telemetry reads not measured; a missing event is zero only while subscription counters report. Scoped to the Cloud Run backend, the only service that receives Stripe webhooks; the unscoped query also scanned thousands of always-zero listen series and timed out at long ranges. Select a time range of at least 5 minutes to see this panel.",
+      "description": "New subscriptions started over the selected time range. Counts are webhook deliveries, which Stripe may retry \u2014 this is an operational trend signal, not billing-grade numbers. Stripe (via the Omi TV board) remains source of truth. Missing subscription telemetry reads not measured; a missing event is zero only while subscription counters report. Scoped to the Cloud Run backend, the only service that receives Stripe webhooks; the unscoped query also scanned thousands of always-zero listen series and timed out at long ranges. Select a time range of at least 5 minutes to see this panel. Reads the Cloud Run counters directly from Google Managed Prometheus (one step per range), not the in-cluster copy, which timed out under the dashboard batch.",
       "fieldConfig": {
         "defaults": {
           "noValue": "not measured",
@@ -1724,7 +1894,7 @@
         "h": 3,
         "w": 6,
         "x": 0,
-        "y": 16
+        "y": 19
       },
       "id": 13,
       "options": {
@@ -1742,12 +1912,19 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
           },
-          "expr": "(round(sum(increase(omi_subscription_events_total{job=\"cloud-run-application-metrics\",event=\"created\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
-          "instant": true,
-          "refId": "A"
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "((round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"created\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)) and on() (vector(time()) > ${__to:date:seconds} - 300)",
+            "projectName": "based-hardware",
+            "step": "$__range"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
         }
       ],
       "title": "New subscriptions",
@@ -1755,10 +1932,10 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
       },
-      "description": "The leading churn indicator: the moment a user set cancel_at_period_end, before the subscription actually ends. Counts are webhook deliveries, which Stripe may retry \u2014 this is an operational trend signal, not billing-grade numbers. Stripe (via the Omi TV board) remains source of truth. Missing subscription telemetry reads not measured; a missing event is zero only while subscription counters report. Scoped to the Cloud Run backend, the only service that receives Stripe webhooks; the unscoped query also scanned thousands of always-zero listen series and timed out at long ranges. Select a time range of at least 5 minutes to see this panel.",
+      "description": "The leading churn indicator: the moment a user set cancel_at_period_end, before the subscription actually ends. Counts are webhook deliveries, which Stripe may retry \u2014 this is an operational trend signal, not billing-grade numbers. Stripe (via the Omi TV board) remains source of truth. Missing subscription telemetry reads not measured; a missing event is zero only while subscription counters report. Scoped to the Cloud Run backend, the only service that receives Stripe webhooks; the unscoped query also scanned thousands of always-zero listen series and timed out at long ranges. Select a time range of at least 5 minutes to see this panel. Reads the Cloud Run counters directly from Google Managed Prometheus (one step per range), not the in-cluster copy, which timed out under the dashboard batch.",
       "fieldConfig": {
         "defaults": {
           "noValue": "not measured",
@@ -1779,7 +1956,7 @@
         "h": 3,
         "w": 6,
         "x": 6,
-        "y": 16
+        "y": 19
       },
       "id": 12,
       "options": {
@@ -1797,12 +1974,19 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
           },
-          "expr": "(round(sum(increase(omi_subscription_events_total{job=\"cloud-run-application-metrics\",event=\"cancellation_requested\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
-          "instant": true,
-          "refId": "A"
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "((round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"cancellation_requested\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)) and on() (vector(time()) > ${__to:date:seconds} - 300)",
+            "projectName": "based-hardware",
+            "step": "$__range"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
         }
       ],
       "title": "Cancellation requests",
@@ -1810,10 +1994,10 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
       },
-      "description": "Win-backs: a user who requested cancellation and then reverted it. Counts are webhook deliveries, which Stripe may retry \u2014 this is an operational trend signal, not billing-grade numbers. Stripe (via the Omi TV board) remains source of truth. Missing subscription telemetry reads not measured; a missing event is zero only while subscription counters report. Scoped to the Cloud Run backend, the only service that receives Stripe webhooks; the unscoped query also scanned thousands of always-zero listen series and timed out at long ranges. Select a time range of at least 5 minutes to see this panel.",
+      "description": "Win-backs: a user who requested cancellation and then reverted it. Counts are webhook deliveries, which Stripe may retry \u2014 this is an operational trend signal, not billing-grade numbers. Stripe (via the Omi TV board) remains source of truth. Missing subscription telemetry reads not measured; a missing event is zero only while subscription counters report. Scoped to the Cloud Run backend, the only service that receives Stripe webhooks; the unscoped query also scanned thousands of always-zero listen series and timed out at long ranges. Select a time range of at least 5 minutes to see this panel. Reads the Cloud Run counters directly from Google Managed Prometheus (one step per range), not the in-cluster copy, which timed out under the dashboard batch.",
       "fieldConfig": {
         "defaults": {
           "noValue": "not measured",
@@ -1834,7 +2018,7 @@
         "h": 3,
         "w": 6,
         "x": 12,
-        "y": 16
+        "y": 19
       },
       "id": 15,
       "options": {
@@ -1852,12 +2036,19 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
           },
-          "expr": "(round(sum(increase(omi_subscription_events_total{job=\"cloud-run-application-metrics\",event=\"cancellation_reverted\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
-          "instant": true,
-          "refId": "A"
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "((round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"cancellation_reverted\"}[$__range]))) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) and on() (vector(${__range_s}) >= 300)) and on() (vector(time()) > ${__to:date:seconds} - 300)",
+            "projectName": "based-hardware",
+            "step": "$__range"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
         }
       ],
       "title": "Saves",
@@ -1865,10 +2056,10 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
       },
-      "description": "Created minus ended over the selected time range. `ended` lags the decision to leave by up to a month, so this is a trailing net, not a real-time one. Counts are webhook deliveries, which Stripe may retry \u2014 this is an operational trend signal, not billing-grade numbers. Stripe (via the Omi TV board) remains source of truth. Missing subscription telemetry reads not measured; a missing event is zero only while subscription counters report. Scoped to the Cloud Run backend, the only service that receives Stripe webhooks; the unscoped query also scanned thousands of always-zero listen series and timed out at long ranges. Select a time range of at least 5 minutes to see this panel.",
+      "description": "Created minus ended over the selected time range. `ended` lags the decision to leave by up to a month, so this is a trailing net, not a real-time one. Counts are webhook deliveries, which Stripe may retry \u2014 this is an operational trend signal, not billing-grade numbers. Stripe (via the Omi TV board) remains source of truth. Missing subscription telemetry reads not measured; a missing event is zero only while subscription counters report. Scoped to the Cloud Run backend, the only service that receives Stripe webhooks; the unscoped query also scanned thousands of always-zero listen series and timed out at long ranges. Select a time range of at least 5 minutes to see this panel. Reads the Cloud Run counters directly from Google Managed Prometheus (one step per range), not the in-cluster copy, which timed out under the dashboard batch.",
       "fieldConfig": {
         "defaults": {
           "noValue": "not measured",
@@ -1889,7 +2080,7 @@
         "h": 3,
         "w": 6,
         "x": 18,
-        "y": 16
+        "y": 19
       },
       "id": 14,
       "options": {
@@ -1907,16 +2098,150 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
           },
-          "expr": "(round(sum(increase(omi_subscription_events_total{job=\"cloud-run-application-metrics\",event=\"created\"}[$__range])) or (0 * sum(increase(omi_subscription_events_total{job=\"cloud-run-application-metrics\"}[$__range])))) - round(sum(increase(omi_subscription_events_total{job=\"cloud-run-application-metrics\",event=\"ended\"}[$__range])) or (0 * sum(increase(omi_subscription_events_total{job=\"cloud-run-application-metrics\"}[$__range]))))) and on() (vector(${__range_s}) >= 300)",
-          "instant": true,
-          "refId": "A"
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "((round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"created\"}[$__range])) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range])))) - round(sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"ended\"}[$__range])) or (0 * sum(increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\"}[$__range]))))) and on() (vector(${__range_s}) >= 300)) and on() (vector(time()) > ${__to:date:seconds} - 300)",
+            "projectName": "based-hardware",
+            "step": "$__range"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
         }
       ],
       "title": "Net change",
       "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
+      },
+      "description": "Subscription events per day: 24-hour windows from local midnight (viewer time zone; across a daylight-saving change a window starts an hour off midnight), last 14 days; the last bars are today so far. Same Cloud Run counters as the tiles above. Saves are cancellation requests the user took back.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "barAlignment": 0,
+            "fillOpacity": 70,
+            "lineWidth": 1,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "New subscriptions"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cancellation requests"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ended"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Saves"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "id": 120,
+      "interval": "1d",
+      "timeFrom": "now-14d/d",
+      "maxDataPoints": 31,
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "sum by (kind) (label_replace(label_replace(label_replace(label_replace(sum by (event) (increase(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=~\"created|cancellation_requested|ended|cancellation_reverted\"}[1d] offset -1d)), \"kind\", \"New subscriptions\", \"event\", \"created\"), \"kind\", \"Cancellation requests\", \"event\", \"cancellation_requested\"), \"kind\", \"Ended\", \"event\", \"ended\"), \"kind\", \"Saves\", \"event\", \"cancellation_reverted\"))",
+            "projectName": "based-hardware",
+            "step": "1d"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        }
+      ],
+      "title": "Subscriptions per day",
+      "type": "timeseries"
     },
     {
       "collapsed": false,
@@ -1924,7 +2249,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 29
       },
       "id": 93,
       "title": "Home value \u2014 rows the user could see",
@@ -1957,7 +2282,7 @@
         "h": 3,
         "w": 6,
         "x": 0,
-        "y": 20
+        "y": 30
       },
       "id": 94,
       "options": {
@@ -1987,12 +2312,87 @@
       "type": "stat"
     },
     {
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
+      },
+      "description": "Home rows per user per day: each bar is the 24 hours from local midnight (viewer time zone), last 14 days; the last bar is today so far. The emitter counts each user once per UTC day, so a bar that spans UTC midnight blends two UTC user-days (as the tile does for any range not aligned to UTC days): read it as a trend, not an exact per-user-day level. Same sum/count counters as the tile, read from Google Managed Prometheus because in-cluster Prometheus keeps only 10 days.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "unit": "short",
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Rows / user / day"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 18,
+        "x": 6,
+        "y": 30
+      },
+      "id": 123,
+      "interval": "1d",
+      "timeFrom": "now-14d/d",
+      "maxDataPoints": 31,
+      "options": {
+        "legend": {
+          "displayMode": "hidden",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "sum(increase(omi_home_rows_user_day_sum_total[1d] offset -1d)) / (sum(increase(omi_home_rows_user_day_count_total[1d] offset -1d)) > 0)",
+            "projectName": "based-hardware",
+            "step": "1d"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        }
+      ],
+      "title": "Home rows / user / day \u00b7 daily trend",
+      "type": "timeseries"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 33
       },
       "id": 95,
       "panels": [],
@@ -2001,10 +2401,10 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
       },
-      "description": "Share of units admitted 20 to 5 minutes ago whose transcript was published within the 5-minute p90 target. Counts the admission cohort, so a unit still held at the provider lowers this row; a commit-based ratio cannot see it. Empty means no admitted units in the cohort.",
+      "description": "Share of units admitted 20 to 5 minutes ago whose transcript was published within the 5-minute p90 target. Counts the admission cohort, so a unit still held at the provider lowers this row; a commit-based ratio cannot see it. Empty means no admitted units in the cohort. The gauges are published by the batch maintenance leader on Cloud Run (backend-integration) and exist only in Google Managed Prometheus; `max by (route, language)` keeps a leader handoff from double counting.",
       "fieldConfig": {
         "defaults": {
           "max": 100,
@@ -2039,7 +2439,7 @@
         "h": 3,
         "w": 6,
         "x": 0,
-        "y": 24
+        "y": 34
       },
       "id": 96,
       "options": {
@@ -2057,23 +2457,32 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
           },
-          "expr": "100 * sum(omi_batch_pipeline_delivered_share_units) / clamp_min(sum(omi_batch_pipeline_delivered_share_admitted_units), 1)",
-          "instant": true,
-          "refId": "A"
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "100 * sum(max by (route, language) (omi_batch_pipeline_delivered_share_units{job=\"omi-cloud-run-application-metrics\"})) / clamp_min(sum(max by (route, language) (omi_batch_pipeline_delivered_share_admitted_units{job=\"omi-cloud-run-application-metrics\"})), 1)",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
         }
       ],
       "title": "Delivered within 5 min",
-      "type": "stat"
+      "type": "stat",
+      "timeFrom": "10m",
+      "hideTimeOverride": true
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
       },
-      "description": "One line per route and language. A language whose provider route stalls falls on its own line while the fleet number stays near normal. Folded other/unknown cells are excluded.",
+      "description": "One line per route and language. A language whose provider route stalls falls on its own line while the fleet number stays near normal. Folded other/unknown cells are excluded. The gauges are published by the batch maintenance leader on Cloud Run (backend-integration) and exist only in Google Managed Prometheus; `max by (route, language)` keeps a leader handoff from double counting.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2098,7 +2507,8 @@
               }
             ]
           },
-          "unit": "percent"
+          "unit": "percent",
+          "displayName": "${__field.labels.route} / ${__field.labels.language}"
         },
         "overrides": []
       },
@@ -2106,7 +2516,7 @@
         "h": 3,
         "w": 18,
         "x": 6,
-        "y": 24
+        "y": 34
       },
       "id": 97,
       "interval": "5m",
@@ -2125,13 +2535,19 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
           },
-          "expr": "100 * omi_batch_pipeline_delivered_share_ratio{language!=\"other\"}",
-          "legendFormat": "{{route}} / {{language}}",
-          "range": true,
-          "refId": "A"
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "100 * max by (route, language) (omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\"})",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
         }
       ],
       "title": "Delivered share by language",
@@ -2139,10 +2555,10 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
       },
-      "description": "Latest cohort, per route and language. Use this table to see which language fell and whether its volume is real. Read the same table across a backfilled window with scripts/batch_pipeline_delivered_share_report.py.",
+      "description": "Latest cohort, per route and language. Use this table to see which language fell and whether its volume is real. Read the same table across a backfilled window with scripts/batch_pipeline_delivered_share_report.py. The gauges are published by the batch maintenance leader on Cloud Run (backend-integration) and exist only in Google Managed Prometheus; `max by (route, language)` keeps a leader handoff from double counting.",
       "fieldConfig": {
         "defaults": {
           "decimals": 1,
@@ -2173,7 +2589,7 @@
         "h": 3,
         "w": 24,
         "x": 0,
-        "y": 27
+        "y": 37
       },
       "id": 98,
       "options": {
@@ -2190,39 +2606,299 @@
         "sortBy": [
           {
             "desc": true,
-            "displayName": "Value"
+            "displayName": "Delivered %"
           }
         ]
       },
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
           },
-          "expr": "100 * omi_batch_pipeline_delivered_share_ratio",
-          "format": "table",
-          "instant": true,
-          "refId": "A"
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "100 * max by (route, language) (omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\"})",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
         }
       ],
       "title": "Delivered share by route and language",
       "type": "table",
       "transformations": [
         {
+          "id": "reduce",
+          "options": {
+            "mode": "seriesToRows",
+            "reducers": [
+              "lastNotNull"
+            ],
+            "labelsToFields": true
+          }
+        },
+        {
           "id": "organize",
           "options": {
             "excludeByName": {
-              "Time": true
+              "Field": true
             },
             "renameByName": {
               "route": "Route",
               "language": "Language",
-              "Value": "Delivered %"
+              "Last *": "Delivered %"
             }
           }
         }
-      ]
+      ],
+      "timeFrom": "10m",
+      "hideTimeOverride": true
+    },
+    {
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
+      },
+      "description": "Share of captured audio whose transcript was saved within 5 min, 1 h, 6 h and 24 h of being spoken, per day: 24-hour windows from local midnight (viewer time zone; across a daylight-saving change a window starts an hour off midnight), all users. Grey bars (right axis) are how many audio pieces were saved that day. The last point is today so far. Source: `omi_batch_pipeline_capture_to_text_seconds` (since 2026-11-29; Nov 29 is a partial day).\n\nRead it with these caveats:\n- **Spoken \u2192 transcript saved, not audio arrival.** Timed from the end of the captured audio (`capture_at + duration`, the phone's clock for phone files) to the batch projection saving the part's words into a conversation. Upload, queue and transcription are all inside it.\n- **Counts pieces of audio, not minutes.** One sample per saved part, whatever its length.\n- **Days are the day the transcript was saved.** A backlog draining makes the drain day look late (Dec 1's low shares are mostly fleet backlog replay; compare the grey bar).\n- **Only saved parts with words.** Silence, quarantined units (e.g. `unsupported_language`), held and not-yet-delivered parts are absent, so a stall can look like a *better* day until the parts save.\n- **Duplicates count.** Phone copies of audio the live stream already delivered are included (about 40% of piece-audio on one checked account).\n- **Arrival can be on time while saving is late.** When transcript saving stalls (e.g. an account merge hold, SCA-6158), this shows the delay correctly; an arrival measure would not. On one account on Dec 1, 98% of audio reached the server within 1 h while this metric read 0% within 6 h.\n- **No 12 h line:** the histogram has no 12 h bucket (buckets 5 s to 24 h).\n\nA deduplicated \"spoken \u2192 server received\" comparison lives in the omi-workspace run record `data/run-2026-12-03-sync-details-check`. A future arrival panel can use `omi_sync_admitted_seal_to_accept_seconds` (PR #27137) once it serves.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "axisLabel": "share of pieces"
+          },
+          "min": 0,
+          "max": 100,
+          "unit": "percent",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "\u2264 5 min"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "\u2264 1 h"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "\u2264 6 h"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "\u2264 24 h"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "> 24 h"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    4
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pieces saved"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "pieces"
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 40
+      },
+      "id": 119,
+      "interval": "1d",
+      "timeFrom": "now-14d/d",
+      "maxDataPoints": 31,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "sum by (within) (label_replace(label_replace(label_replace(label_replace(100 * sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket{job=\"omi-cloud-run-application-metrics\",le=~\"(300|3600|21600|86400)([.]0+)?\"}[1d] offset -1d)) / ignoring(le) group_left() (sum(increase(omi_batch_pipeline_capture_to_text_seconds_bucket{job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1d] offset -1d)) > 0), \"within\", \"\u2264 5 min\", \"le\", \"300([.]0+)?\"), \"within\", \"\u2264 1 h\", \"le\", \"3600([.]0+)?\"), \"within\", \"\u2264 6 h\", \"le\", \"21600([.]0+)?\"), \"within\", \"\u2264 24 h\", \"le\", \"86400([.]0+)?\"))",
+            "projectName": "based-hardware",
+            "step": "1d"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "B",
+          "promQLQuery": {
+            "expr": "label_replace(100 - 100 * sum(increase(omi_batch_pipeline_capture_to_text_seconds_bucket{job=\"omi-cloud-run-application-metrics\",le=~\"86400([.]0+)?\"}[1d] offset -1d)) / (sum(increase(omi_batch_pipeline_capture_to_text_seconds_bucket{job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1d] offset -1d)) > 0), \"within\", \"> 24 h\", \"\", \"\")",
+            "projectName": "based-hardware",
+            "step": "1d"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "C",
+          "promQLQuery": {
+            "expr": "label_replace(sum(increase(omi_batch_pipeline_capture_to_text_seconds_count{job=\"omi-cloud-run-application-metrics\"}[1d] offset -1d)), \"within\", \"Pieces saved\", \"\", \"\")",
+            "projectName": "based-hardware",
+            "step": "1d"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        }
+      ],
+      "title": "Spoken \u2192 transcript saved, by day saved (share of audio pieces, all users, duplicates counted)",
+      "type": "timeseries"
     },
     {
       "collapsed": true,
@@ -2230,7 +2906,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 30
+        "y": 49
       },
       "id": 43,
       "panels": [
@@ -2260,7 +2936,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 30
+            "y": 49
           },
           "id": 6,
           "interval": "5m",
@@ -2315,7 +2991,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 30
+            "y": 49
           },
           "id": 7,
           "interval": "5m",
@@ -2379,7 +3055,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 38
+            "y": 57
           },
           "id": 8,
           "interval": "5m",
@@ -2434,7 +3110,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 45
+            "y": 64
           },
           "id": 9,
           "interval": "5m",
@@ -2473,7 +3149,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 50
       },
       "id": 44,
       "panels": [
@@ -2502,7 +3178,7 @@
             "h": 8,
             "w": 6,
             "x": 0,
-            "y": 31
+            "y": 50
           },
           "id": 28,
           "options": {
@@ -2557,7 +3233,7 @@
             "h": 8,
             "w": 8,
             "x": 6,
-            "y": 31
+            "y": 50
           },
           "id": 32,
           "interval": "5m",
@@ -2615,7 +3291,7 @@
             "h": 8,
             "w": 8,
             "x": 14,
-            "y": 31
+            "y": 50
           },
           "id": 33,
           "interval": "5m",
@@ -2688,7 +3364,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 39
+            "y": 58
           },
           "id": 34,
           "interval": "5m",
@@ -2816,7 +3492,7 @@
             "h": 8,
             "w": 14,
             "x": 8,
-            "y": 39
+            "y": 58
           },
           "id": 90,
           "interval": "15m",
@@ -2856,7 +3532,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 51
       },
       "id": 61,
       "panels": [
@@ -2886,7 +3562,7 @@
             "h": 4,
             "w": 12,
             "x": 0,
-            "y": 32
+            "y": 51
           },
           "id": 62,
           "options": {
@@ -2941,7 +3617,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 32
+            "y": 51
           },
           "id": 64,
           "interval": "5m",
@@ -2989,7 +3665,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 33
+        "y": 52
       },
       "id": 45,
       "panels": [
@@ -3019,7 +3695,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 33
+            "y": 52
           },
           "id": 46,
           "interval": "5m",
@@ -3097,7 +3773,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 33
+            "y": 52
           },
           "id": 47,
           "interval": "5m",
@@ -3137,7 +3813,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 33
+            "y": 52
           },
           "id": 48,
           "options": {
@@ -3190,7 +3866,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 41
+            "y": 60
           },
           "id": 49,
           "interval": "5m",
@@ -3238,7 +3914,7 @@
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 49
+            "y": 68
           },
           "id": 77,
           "options": {
@@ -3274,7 +3950,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 34
+        "y": 53
       },
       "panels": [
         {
@@ -3307,7 +3983,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 34
+            "y": 53
           },
           "hideTimeOverride": true,
           "id": 74,
@@ -3379,7 +4055,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 34
+            "y": 53
           },
           "hideTimeOverride": true,
           "id": 75,
@@ -3451,7 +4127,7 @@
             "h": 4,
             "w": 6,
             "x": 12,
-            "y": 34
+            "y": 53
           },
           "hideTimeOverride": true,
           "id": 76,
@@ -3529,7 +4205,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 38
+            "y": 57
           },
           "id": 66,
           "options": {
@@ -3636,7 +4312,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 38
+            "y": 57
           },
           "id": 67,
           "options": {
@@ -3729,7 +4405,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 46
+            "y": 65
           },
           "id": 68,
           "options": {
@@ -3786,7 +4462,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 46
+            "y": 65
           },
           "id": 69,
           "options": {
@@ -3821,7 +4497,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 35
+        "y": 54
       },
       "id": 19,
       "panels": [
@@ -3859,7 +4535,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 35
+            "y": 54
           },
           "id": 22,
           "options": {
@@ -3922,7 +4598,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 35
+            "y": 54
           },
           "id": 23,
           "options": {
@@ -3977,7 +4653,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 35
+            "y": 54
           },
           "id": 24,
           "interval": "5m",
@@ -4032,7 +4708,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 43
+            "y": 62
           },
           "id": 25,
           "interval": "5m",
@@ -4087,7 +4763,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 51
+            "y": 70
           },
           "id": 26,
           "interval": "5m",
@@ -4142,7 +4818,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 58
+            "y": 77
           },
           "id": 91,
           "interval": "5m",
@@ -4197,7 +4873,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 58
+            "y": 77
           },
           "id": 92,
           "interval": "5m",
@@ -4236,7 +4912,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 36
+        "y": 55
       },
       "id": 35,
       "panels": [
@@ -4266,7 +4942,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 36
+            "y": 55
           },
           "id": 37,
           "options": {
@@ -4329,7 +5005,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 36
+            "y": 55
           },
           "id": 38,
           "options": {
@@ -4392,7 +5068,7 @@
             "h": 4,
             "w": 6,
             "x": 12,
-            "y": 36
+            "y": 55
           },
           "id": 39,
           "options": {
@@ -4447,7 +5123,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 40
+            "y": 59
           },
           "id": 40,
           "interval": "5m",
@@ -4502,7 +5178,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 40
+            "y": 59
           },
           "id": 41,
           "interval": "5m",
@@ -4557,7 +5233,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 40
+            "y": 59
           },
           "id": 42,
           "interval": "5m",
@@ -4596,7 +5272,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 37
+        "y": 56
       },
       "id": 50,
       "panels": [
@@ -4636,7 +5312,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 37
+            "y": 56
           },
           "id": 51,
           "options": {
@@ -4701,7 +5377,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 37
+            "y": 56
           },
           "id": 52,
           "options": {
@@ -4766,7 +5442,7 @@
             "h": 4,
             "w": 6,
             "x": 12,
-            "y": 37
+            "y": 56
           },
           "id": 53,
           "options": {
@@ -4831,7 +5507,7 @@
             "h": 4,
             "w": 6,
             "x": 18,
-            "y": 37
+            "y": 56
           },
           "id": 54,
           "options": {
@@ -4896,7 +5572,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 41
+            "y": 60
           },
           "id": 55,
           "options": {
@@ -4961,7 +5637,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 41
+            "y": 60
           },
           "id": 56,
           "options": {
@@ -5016,7 +5692,7 @@
             "h": 4,
             "w": 6,
             "x": 12,
-            "y": 41
+            "y": 60
           },
           "id": 57,
           "options": {
@@ -5071,7 +5747,7 @@
             "h": 4,
             "w": 6,
             "x": 18,
-            "y": 41
+            "y": 60
           },
           "id": 58,
           "options": {
@@ -5136,7 +5812,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 45
+            "y": 64
           },
           "id": 59,
           "options": {
@@ -5191,7 +5867,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 45
+            "y": 64
           },
           "id": 60,
           "interval": "5m",
@@ -5246,7 +5922,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 49
+            "y": 68
           },
           "id": 79,
           "interval": "5m",
@@ -5288,7 +5964,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 57
       },
       "panels": [
         {
@@ -5330,7 +6006,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 38
+            "y": 57
           },
           "id": 71,
           "options": {
@@ -5364,7 +6040,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 39
+        "y": 58
       },
       "id": 10,
       "panels": [
@@ -5377,7 +6053,7 @@
             "h": 3,
             "w": 24,
             "x": 0,
-            "y": 39
+            "y": 58
           },
           "id": 11,
           "options": {
@@ -5414,7 +6090,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 42
+            "y": 61
           },
           "id": 16,
           "interval": "5m",
@@ -5469,7 +6145,7 @@
             "h": 7,
             "w": 12,
             "x": 0,
-            "y": 50
+            "y": 69
           },
           "id": 17,
           "interval": "5m",
@@ -5524,7 +6200,7 @@
             "h": 7,
             "w": 12,
             "x": 12,
-            "y": 50
+            "y": 69
           },
           "id": 18,
           "interval": "5m",
@@ -5558,1795 +6234,1796 @@
       "type": "row"
     },
     {
-      "collapsed": false,
+      "collapsed": true,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 40
+        "y": 59
       },
       "id": 100,
-      "panels": [],
+      "panels": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Failed / started upload attempts at the application on v1 and v2 sync-local-files, including HTTP 207 and exceptions. The Cloud Run series is the HTTP 503 share across requests reaching backend-sync revisions across all routes. Both are trailing one-hour ratios with different denominators.",
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "unit": "percentunit",
+              "max": 1
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Failed / started uploads"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "HTTP 503 / all backend-sync requests"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 60
+          },
+          "id": 101,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "(sum(increase(omi_sync_upload_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",outcome=\"failed\"}[1h])) or 0 * sum(increase(omi_sync_upload_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",outcome=\"started\"}[1h]))) / (sum(increase(omi_sync_upload_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",outcome=\"started\"}[1h])) > 0)",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "(sum(increase(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",service_name=\"backend-sync\",response_code=\"503\"}[1h])) or 0 * sum(increase(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",service_name=\"backend-sync\"}[1h]))) / (sum(increase(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",service_name=\"backend-sync\"}[1h])) > 0)",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Upload refusal rate (attempt-weighted)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Share of v2 uploads with a valid trace whose oldest sealed phone audio waited over 1 h or 6 h. Counters include retries and are recorded before admission. The 6 h line uses instances exposing the new bucket during rollout.",
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "unit": "percentunit",
+              "max": 1
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Over 1 h"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Over 6 h"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 60
+          },
+          "id": 102,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "1 - sum(increase(omi_sync_seal_to_accept_seconds_bucket{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",le=~\"3600([.]0+)?\"}[1h])) / (sum(increase(omi_sync_seal_to_accept_seconds_bucket{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h])) > 0)",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "1 - sum(increase(omi_sync_seal_to_accept_seconds_bucket{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",le=~\"21600([.]0+)?\"}[1h])) / (sum(increase(omi_sync_seal_to_accept_seconds_bucket{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h]) and ignoring(le) increase(omi_sync_seal_to_accept_seconds_bucket{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",le=~\"21600([.]0+)?\"}[1h])) > 0)",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Oldest audio at upload (attempt-weighted)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Share of traced v2 upload attempts over 6 h by platform and allowlisted mobile build. Older groups other numeric builds and unknown covers requests without a usable build. Installations that never sent an upload do not contribute.",
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "unit": "percentunit",
+              "max": 1
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "${__field.labels.platform} ${__field.labels.build_band}"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 68
+          },
+          "id": 103,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "(sum by (platform, build_band) (increase(omi_sync_upload_trace_age_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",age=\"gt_6h\"}[1h])) or 0 * sum by (platform, build_band) (increase(omi_sync_upload_trace_age_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\"}[1h]))) / (sum by (platform, build_band) (increase(omi_sync_upload_trace_age_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\"}[1h])) > 0)",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Upload age over 6 h by build (attempt-weighted)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Accepted snapshots over the preceding hour. Each sending installation contributes once per UTC hour. Older groups other numeric builds and unknown covers missing or invalid build metadata. Offline and suspended apps can be absent.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Reporting installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.build_band}"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 68
+          },
+          "id": 104,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_snapshots_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet reporting by app build",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Audio duration is estimated from fresh ring INFO and a known codec. Unavailable sources are omitted. Ring INFO has no oldest-record timestamp.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "C"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 76
+          },
+          "id": 105,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.5, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_device_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_device_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "C",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_on_device_audio_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet audio waiting \u00b7 On pendant",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Audio in the phone inventory still awaiting upload, including known empty queues.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "C"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 76
+          },
+          "id": 106,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.5, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "C",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_on_phone_audio_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet audio waiting \u00b7 On phone",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Audio with an uploaded job the phone still considers pending, including known empty queues.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "C"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 84
+          },
+          "id": 107,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.5, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "C",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet audio waiting \u00b7 Awaiting settlement",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Unread ring records multiplied by reported packet size. Only fresh ring INFO with a known packet size contributes.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 84
+          },
+          "id": 108,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_device_bytes_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_on_device_bytes_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet bytes waiting \u00b7 On pendant",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "The age of the oldest sealed recording still on the phone. Known empty queues contribute zero. A queue with an unknown age is omitted.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 92
+          },
+          "id": 109,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet oldest waiting age \u00b7 On phone",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Time since the oldest upload the phone still sees as pending. Known empty queues contribute zero. A queue with an unknown age is omitted.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 92
+          },
+          "id": 110,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet oldest waiting age \u00b7 Awaiting settlement",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Share of installation-hours with a known oldest on-phone age above six hours. Compare exact builds within each platform. The share is visible at 30 eligible snapshots per hour or more; coverage remains visible below that floor.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Over 6 h \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.build_band}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.build_band}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 100
+          },
+          "id": 111,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "(1 - (sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"21600\"}[1h])) / (sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])) > 0))) and (sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])) >= 30)",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet oldest on-phone age over 6 h by build",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Unread records as a share of ring capacity from fresh INFO. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 100
+          },
+          "id": 112,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_fill_ratio_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_fill_ratio_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet Ring fill",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Reader-running time divided by observed connected time with unread records. Only intervals bracketed by fresh INFO contribute. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 108
+          },
+          "id": 113,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_read_share_ratio_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_read_share_ratio_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet Ring reader duty cycle",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Net reduction in unread records per second, after subtracting overwrites. Only fresh intervals on the same identified ring contribute. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "pps"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 108
+          },
+          "id": 114,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_net_drain_packets_per_second_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_net_drain_packets_per_second_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet Ring net drain",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Net ring drain on fresh same-ring intervals sampled while the app is foregrounded with phone audio waiting. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "pps"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 116
+          },
+          "id": 115,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_fg_backlog_drain_packets_per_second_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_fg_backlog_drain_packets_per_second_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet Ring net drain with foreground phone backlog",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "A sample is eligible when it includes a fresh same-ring counter comparison. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Per 1,000 eligible \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 116
+          },
+          "id": 116,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "1000 * (1 - (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_dropped_increased_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"0\",fw_band=\"ge_3_0_20\"}[1h])) / (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_dropped_increased_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])) > 0)))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_dropped_increased_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet Ring drop increases per 1,000 eligible installation-hours",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "A sample is eligible when fresh ring INFO is available. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Per 1,000 eligible \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 124
+          },
+          "id": 117,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "1000 * (1 - (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_full_observed_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"0\",fw_band=\"ge_3_0_20\"}[1h])) / (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_full_observed_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])) > 0)))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_full_observed_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet Ring-full observations per 1,000 eligible installation-hours",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "description": "Start and terminal outcomes reported during sampled ring windows, by cohort. A pass can start and end in different hours.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Passes \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort} ${__field.labels.outcome}"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 124
+          },
+          "id": 118,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "A",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel, drain_cohort, outcome) (increase(omi_client_pendant_ring_transfer_pass_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            },
+            {
+              "datasource": {
+                "type": "stackdriver",
+                "uid": "beuxmaq8oxhq8e"
+              },
+              "queryType": "promQL",
+              "refId": "B",
+              "promQLQuery": {
+                "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_fill_ratio_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+                "projectName": "based-hardware",
+                "step": "5m"
+              },
+              "timeSeriesList": {
+                "projectName": "based-hardware"
+              }
+            }
+          ],
+          "title": "Fleet ring transfer pass outcomes",
+          "type": "timeseries"
+        }
+      ],
       "title": "Offline sync backlog",
       "type": "row"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Failed / started upload attempts at the application on v1 and v2 sync-local-files, including HTTP 207 and exceptions. The Cloud Run series is the HTTP 503 share across requests reaching backend-sync revisions across all routes. Both are trailing one-hour ratios with different denominators.",
-      "fieldConfig": {
-        "defaults": {
-          "min": 0,
-          "unit": "percentunit",
-          "max": 1
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Failed / started uploads"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "HTTP 503 / all backend-sync requests"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 41
-      },
-      "id": 101,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "(sum(increase(omi_sync_upload_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",outcome=\"failed\"}[1h])) or 0 * sum(increase(omi_sync_upload_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",outcome=\"started\"}[1h]))) / (sum(increase(omi_sync_upload_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",outcome=\"started\"}[1h])) > 0)",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "(sum(increase(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",service_name=\"backend-sync\",response_code=\"503\"}[1h])) or 0 * sum(increase(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",service_name=\"backend-sync\"}[1h]))) / (sum(increase(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",service_name=\"backend-sync\"}[1h])) > 0)",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Upload refusal rate (attempt-weighted)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Share of v2 uploads with a valid trace whose oldest sealed phone audio waited over 1 h or 6 h. Counters include retries and are recorded before admission. The 6 h line uses instances exposing the new bucket during rollout.",
-      "fieldConfig": {
-        "defaults": {
-          "min": 0,
-          "unit": "percentunit",
-          "max": 1
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Over 1 h"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Over 6 h"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 41
-      },
-      "id": 102,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "1 - sum(increase(omi_sync_seal_to_accept_seconds_bucket{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",le=~\"3600([.]0+)?\"}[1h])) / (sum(increase(omi_sync_seal_to_accept_seconds_bucket{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h])) > 0)",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "1 - sum(increase(omi_sync_seal_to_accept_seconds_bucket{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",le=~\"21600([.]0+)?\"}[1h])) / (sum(increase(omi_sync_seal_to_accept_seconds_bucket{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h]) and ignoring(le) increase(omi_sync_seal_to_accept_seconds_bucket{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",le=~\"21600([.]0+)?\"}[1h])) > 0)",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Oldest audio at upload (attempt-weighted)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Share of traced v2 upload attempts over 6 h by platform and allowlisted mobile build. Older groups other numeric builds and unknown covers requests without a usable build. Installations that never sent an upload do not contribute.",
-      "fieldConfig": {
-        "defaults": {
-          "min": 0,
-          "unit": "percentunit",
-          "max": 1
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "${__field.labels.platform} ${__field.labels.build_band}"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 49
-      },
-      "id": 103,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "(sum by (platform, build_band) (increase(omi_sync_upload_trace_age_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",age=\"gt_6h\"}[1h])) or 0 * sum by (platform, build_band) (increase(omi_sync_upload_trace_age_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\"}[1h]))) / (sum by (platform, build_band) (increase(omi_sync_upload_trace_age_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\"}[1h])) > 0)",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Upload age over 6 h by build (attempt-weighted)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Accepted snapshots over the preceding hour. Each sending installation contributes once per UTC hour. Older groups other numeric builds and unknown covers missing or invalid build metadata. Offline and suspended apps can be absent.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Reporting installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.build_band}"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 49
-      },
-      "id": 104,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_snapshots_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet reporting by app build",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Audio duration is estimated from fresh ring INFO and a known codec. Unavailable sources are omitted. Ring INFO has no oldest-record timestamp.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "C"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 57
-      },
-      "id": 105,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.5, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_device_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_device_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "C",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_on_device_audio_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet audio waiting \u00b7 On pendant",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Audio in the phone inventory still awaiting upload, including known empty queues.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "C"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 57
-      },
-      "id": 106,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.5, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "C",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_on_phone_audio_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet audio waiting \u00b7 On phone",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Audio with an uploaded job the phone still considers pending, including known empty queues.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "C"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 65
-      },
-      "id": 107,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.5, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "C",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet audio waiting \u00b7 Awaiting settlement",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Unread ring records multiplied by reported packet size. Only fresh ring INFO with a known packet size contributes.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 65
-      },
-      "id": 108,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_device_bytes_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_on_device_bytes_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet bytes waiting \u00b7 On pendant",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "The age of the oldest sealed recording still on the phone. Known empty queues contribute zero. A queue with an unknown age is omitted.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 73
-      },
-      "id": 109,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet oldest waiting age \u00b7 On phone",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Time since the oldest upload the phone still sees as pending. Known empty queues contribute zero. A queue with an unknown age is omitted.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p95 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 73
-      },
-      "id": 110,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet oldest waiting age \u00b7 Awaiting settlement",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Share of installation-hours with a known oldest on-phone age above six hours. Compare exact builds within each platform. The share is visible at 30 eligible snapshots per hour or more; coverage remains visible below that floor.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Over 6 h \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.build_band}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.build_band}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 81
-      },
-      "id": 111,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "(1 - (sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"21600\"}[1h])) / (sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])) > 0))) and (sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])) >= 30)",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet oldest on-phone age over 6 h by build",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Unread records as a share of ring capacity from fresh INFO. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 81
-      },
-      "id": 112,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_fill_ratio_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_fill_ratio_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet Ring fill",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Reader-running time divided by observed connected time with unread records. Only intervals bracketed by fresh INFO contribute. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 89
-      },
-      "id": 113,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_read_share_ratio_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_read_share_ratio_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet Ring reader duty cycle",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Net reduction in unread records per second, after subtracting overwrites. Only fresh intervals on the same identified ring contribute. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "pps"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 89
-      },
-      "id": 114,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_net_drain_packets_per_second_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_net_drain_packets_per_second_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet Ring net drain",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Net ring drain on fresh same-ring intervals sampled while the app is foregrounded with phone audio waiting. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "pps"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "p50 \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 97
-      },
-      "id": 115,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_fg_backlog_drain_packets_per_second_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_fg_backlog_drain_packets_per_second_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet Ring net drain with foreground phone backlog",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "A sample is eligible when it includes a fresh same-ring counter comparison. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Per 1,000 eligible \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 97
-      },
-      "id": 116,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "1000 * (1 - (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_dropped_increased_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"0\",fw_band=\"ge_3_0_20\"}[1h])) / (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_dropped_increased_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])) > 0)))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_dropped_increased_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet Ring drop increases per 1,000 eligible installation-hours",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "A sample is eligible when fresh ring INFO is available. Compare on and holdout on the same beta with firmware 3.0.20 or later.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Per 1,000 eligible \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 105
-      },
-      "id": 117,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "1000 * (1 - (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_full_observed_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"0\",fw_band=\"ge_3_0_20\"}[1h])) / (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_full_observed_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])) > 0)))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_full_observed_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet Ring-full observations per 1,000 eligible installation-hours",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
-      },
-      "description": "Start and terminal outcomes reported during sampled ring windows, by cohort. A pass can start and end in different hours.",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Passes \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort} ${__field.labels.outcome}"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Eligible installation-hours \u00b7 ${__field.labels.platform} ${__field.labels.build_channel} ${__field.labels.drain_cohort}"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 105
-      },
-      "id": 118,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "A",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel, drain_cohort, outcome) (increase(omi_client_pendant_ring_transfer_pass_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        },
-        {
-          "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
-          },
-          "queryType": "promQL",
-          "refId": "B",
-          "promQLQuery": {
-            "expr": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_fill_ratio_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
-            "projectName": "based-hardware",
-            "step": "5m"
-          },
-          "timeSeriesList": {
-            "projectName": "based-hardware"
-          }
-        }
-      ],
-      "title": "Fleet ring transfer pass outcomes",
-      "type": "timeseries"
     }
   ],
   "refresh": "5m",

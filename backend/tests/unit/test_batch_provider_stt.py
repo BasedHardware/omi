@@ -4,6 +4,7 @@ from utils.batch_pipeline import provider_stt_admission
 
 import json
 import logging
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from database.firestore_transaction_retry import FirestoreContentionExhausted
 from routers import batch_provider_stt
 from utils.batch_pipeline.intake import stranded_adopter
 from testing.pipeline_sim.store import CustomerData, SimStore
-from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
+from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline import provider_stt
 from unittest.mock import Mock
@@ -261,8 +262,6 @@ def test_one_paid_call_then_result_ready_and_merge_in_capture_order(world, monke
     lease = gpu.pull(150.0)[0]
     assert lease.item.segment_id == 'g1'
     store.run(lambda tx: tx.put('jobs', 'g1', {**tx.get('jobs', 'g1'), 'compute_admission_token': lease.token}))
-    from utils.batch_pipeline.contracts import WorkResult
-
     assert gpu.complete(WorkResult('g1', 'gs://synthetic/results/g1'), lease.token, 151.0)
     merge = OrderedMerge(store)
     assert merge.commit_next(OWNER, 152.0) is None
@@ -1103,6 +1102,98 @@ async def test_active_legacy_owner_is_acknowledged_never_readmitted(dark_intake)
     response = await dark_intake.intake.accept_upload(**UPLOAD)
     assert response.status_code == 409 and json.loads(response.body)['job_id'] == 'legacy-1'
     assert dark_intake.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled', [True, False])
+@pytest.mark.parametrize('vendor_table,service', [(True, 'soniox'), (False, 'modulate')])
+async def test_guarded_sync_units_use_provider_before_gpu_admission(
+    dark_intake, monkeypatch, enabled, vendor_table, service
+):
+    from types import SimpleNamespace
+
+    from utils.stt import batch_language
+    from utils.batch_pipeline import route_selection
+    from utils.batch_pipeline.vendor_route_contracts import AlwaysHealthy
+
+    intake, store = dark_intake.intake, dark_intake.store
+    monkeypatch.setenv('BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED', str(enabled).lower())
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_VENDOR_ROUTING_ENABLED', 'true')
+    monkeypatch.setenv(
+        'BATCH_VENDOR_ROUTE_TABLE',
+        (Path(__file__).parents[2] / 'deploy/batch-pipeline/vendor_route_table.prod.json').read_text(),
+    )
+    monkeypatch.setattr(route_selection, 'vendor_routing_percent', lambda _: 100)
+    monkeypatch.setattr(route_selection, '_health', AlwaysHealthy())
+    monkeypatch.setattr(intake, 'resolve_batch_policy', lambda _: POLICY)
+    monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'true')
+    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GUARD_ENABLED', 'true')
+    dark_intake.user.update(language='en', live_stt_language_sessions=[{'ja': 12, 'en': 10}] * 2)
+
+    def authorize(_store, _seed, *, snapshots):
+        snapshots['user'] = dark_intake.user
+        snapshots['conversations'] = {'conv-1': {'language': 'en'}}
+        return SimpleNamespace(generation=0, level='standard')
+
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    decisions = {
+        b'english': batch_language.LanguageDecision('en', 0.99, 'audio_lid', 5),
+        b'japanese': batch_language.LanguageDecision('ja', 0.99, 'audio_lid', 5),
+        b'unknown': batch_language.LanguageDecision('und', 0.0, 'unavailable'),
+    }
+
+    def classify(language, wav, **kwargs):
+        assert language == 'multi'
+        return decisions[wav]
+
+    def decode(_):
+        capture_at = time.time() - 60
+        for index, wav in enumerate(decisions):
+            yield SimpleNamespace(capture_at=capture_at + index * 5, duration_seconds=5.0, wav=wav)
+
+    def admit_real(store, items, binding, now, **kwargs):
+        # The fixture stubs the encrypted staging store. Exercise the real admission transaction.
+        return batch_pipeline_intake.admit(store, items, binding, now, **{**kwargs, 'require_artifacts': False})
+
+    outbox = Outbox()
+    outbox.wake = lambda row_id, token: dark_intake.woken.append((row_id, token))
+    monkeypatch.setattr(intake, 'outbox_for', lambda _: outbox)
+    monkeypatch.setattr(intake, 'admit', admit_real)
+    monkeypatch.setattr(batch_language, 'resolve_language', classify)
+
+    response = await intake.accept_upload(
+        **{**UPLOAD, 'conversation_id': 'conv-1'}, decode=decode, vendor_table=vendor_table
+    )
+    assert response.status_code == 202
+    receipt = store.get('content', f'{OWNER}/content')
+    ids = store.get('intakes', receipt['job_id'])['segment_ids']
+    rows = [job(store, segment_id) for segment_id in ids]
+    assert [row['state'] for row in rows] == (['ready', PENDING, PENDING] if enabled else ['ready'] * 3)
+    assert [row['requires_compute_admission'] for row in rows] == [True, not enabled, not enabled]
+    if not enabled:
+        assert outbox.enqueued == [] and dark_intake.woken == []
+        return
+    assert [row['policy']['provider_service'] for row in rows] == ['none', service, service]
+    assert [row['stt_route']['language'] for row in rows[1:]] == ['ja', 'und']
+    assert [entry[0] for entry in outbox.enqueued] == ids[1:]
+    assert [entry[0] for entry in dark_intake.woken] == ids[1:]
+    now = rows[0]['enqueued_at'] + 1
+    gpu = Scheduler(store)
+    (lease,) = gpu.pull(now, limit=4)
+    assert lease.item.segment_id == ids[0]
+    store.run(lambda tx: tx.put('jobs', ids[0], {**tx.get('jobs', ids[0]), 'compute_admission_token': lease.token}))
+    assert gpu.complete(WorkResult(ids[0], 'gs://synthetic/results/english'), lease.token, now)
+
+    artifacts, vendor = Artifacts(), Vendor()
+    provider = stage(store, artifacts, vendor, now=now)
+    for segment_id in ids[1:]:
+        assert provider.run(segment_id).reason == 'processed'
+        assert job(store, segment_id)['state'] == 'result_ready'
+    assert vendor.calls == 2
+    assert {result['words_provider'] for result in artifacts.results.values()} == {service}
+    merge = OrderedMerge(store)
+    assert [merge.commit_next(OWNER, now)['segment_id'] for _ in ids] == ids
 
 
 @pytest.mark.asyncio

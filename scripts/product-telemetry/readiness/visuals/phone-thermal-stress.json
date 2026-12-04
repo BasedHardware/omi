@@ -1,0 +1,33 @@
+{
+  "display": "ActionsBar",
+  "chartSettings": {
+    "xAxis": {
+      "column": "capture"
+    },
+    "yAxis": [
+      {
+        "column": "iOS",
+        "settings": {
+          "formatting": {
+            "style": "percent",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "Android",
+        "settings": {
+          "formatting": {
+            "style": "percent",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "showNullsAsZero": false,
+    "leftYAxisSettings": {
+      "label": "Share of thermal readings"
+    }
+  }
+}
