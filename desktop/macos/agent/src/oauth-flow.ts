@@ -305,8 +305,9 @@ function storeCredentials(tokens: OAuthResult, logErr: (msg: string) => void): v
     // Use -U flag to upsert (update if exists, add if not)
     execFileSync("security", ["add-generic-password", "-U", ...writeArgs], execOptions);
     logErr("Credentials stored in macOS Keychain");
-  } catch (err) {
-    logErr(`Failed to store in Keychain: ${err}, trying delete+add`);
+  } catch {
+    // Never log the error: it carries the command argv, which includes the credential.
+    logErr("Failed to store in Keychain, trying delete+add");
     try {
       try {
         execFileSync("security", ["delete-generic-password", ...itemArgs], execOptions);
@@ -315,8 +316,8 @@ function storeCredentials(tokens: OAuthResult, logErr: (msg: string) => void): v
       }
       execFileSync("security", ["add-generic-password", ...writeArgs], execOptions);
       logErr("Credentials stored in macOS Keychain (after delete+add)");
-    } catch (err2) {
-      logErr(`Failed to store credentials: ${err2}`);
+    } catch {
+      logErr("Failed to store credentials in macOS Keychain");
     }
   }
 }

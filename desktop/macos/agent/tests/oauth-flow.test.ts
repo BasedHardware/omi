@@ -34,9 +34,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function completeOAuth() {
+async function completeOAuth(logErr = vi.fn()) {
   vi.stubEnv("USER", "Test Account");
-  const flow = await startOAuthFlow(vi.fn());
+  const flow = await startOAuthFlow(logErr);
   const authUrl = new URL(flow.authUrl);
   const callbackUrl = new URL(authUrl.searchParams.get("redirect_uri")!);
   callbackUrl.searchParams.set("state", authUrl.searchParams.get("state")!);
@@ -85,4 +85,18 @@ it("deletes and adds the same keychain item using argv if the upsert fails", asy
     ["add-generic-password", ...keychainItem, "-w", password],
     execOptions
   );
+});
+
+it("does not log keychain write errors, which carry the credential argv", async () => {
+  vi.mocked(execFileSync).mockImplementation((_file, args) => {
+    throw new Error(`Command failed: security ${(args as string[]).join(" ")}`);
+  });
+  const logErr = vi.fn();
+
+  await completeOAuth(logErr);
+
+  const logged = logErr.mock.calls.map((call) => String(call[0])).join("\n");
+  expect(logged).toContain("Failed to store credentials in macOS Keychain");
+  expect(logged).not.toContain("access-token");
+  expect(logged).not.toContain("refresh-token");
 });
