@@ -5501,6 +5501,37 @@
       "correlation": null
     },
     {
+      "id": "walReceiptRecovery",
+      "wire_name": "WAL Receipt Recovery",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "exact_retry",
+            "overlap_only",
+            "lookup",
+            "hit",
+            "miss",
+            "error",
+            "fallback"
+          ]
+        },
+        "bytesAvoided": {
+          "type": "int",
+          "wire_name": "bytes_avoided"
+        }
+      },
+      "consumers": [
+        "wal-receipt-recovery"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walUploadRefused",
       "wire_name": "WAL Upload Refused",
       "status": "active",
