@@ -16,6 +16,18 @@ var ErrInvalidJSON = errors.New("invalid canonical JSON input")
 
 // Encode returns one canonical record, with no trailing newline.
 func Encode(record Record) ([]byte, error) {
+	raw, err := recordJSON(prepareRecord(record))
+	if err != nil {
+		return nil, err
+	}
+	node, err := parseJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	return appendCanonical(nil, node)
+}
+
+func prepareRecord(record Record) Record {
 	if record.Schema == "" {
 		record.Schema = Schema
 	}
@@ -28,7 +40,7 @@ func Encode(record Record) ([]byte, error) {
 	if record.External == nil {
 		record.External = []External{}
 	}
-	return CanonicalJSON(record)
+	return record
 }
 
 func emptyMap[V any](bag map[string]V) map[string]V {

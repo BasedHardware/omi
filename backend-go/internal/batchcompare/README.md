@@ -12,3 +12,25 @@ object) and `canonical` (the expected UTF-8 JSON string, without LF). RIG-PY can
 encode each record and compare with `canonical.encode("utf-8")`. Fixtures cover
 all boundaries, UUID-like and numeric tokens, optional fields, and JCS ordering
 and escaping. `TestGoldenRecords` checks the same bytes from Go.
+
+| Rule | Verification |
+| --- | --- |
+| Closed, case-sensitive wire schema and exact JCS bytes | `TestClosedDecisionSchema`, `TestGoldenRecords` |
+| Issuance-order tokens, scoped relationships, and side-local clocks | `TestTokenRelationships`, `TestSyntheticSameImplementation` |
+| Strict edits, order, status, speech, paid calls and receipt mutations | `TestComparatorMutations`, `TestSwappedCommitsAndStrictCheckpoints` |
+| Exact numbers and JSON Pointer presence | `TestDiffCore` |
+| Half-even decimal seconds, owner digest key and speaker defaults | `TestDecimalSeconds`, `TestOwnerDigestHKDF` |
+
+`Compare` uses case, owner, subject, boundary, and logical sequence as the
+join key. It also accepts Python/Python and Go/Go streams. Emitters set
+`shared.checkpoint` to the same script checkpoint identifier on both sides
+when sending checkpoint observations. Paid requests compare as owner and
+checkpoint multisets keyed by operation, service, upload target, interval
+and audio seconds. Edits and segment arrays preserve order.
+Clock witnesses use `instant.issued_at` with `expires_at` or `due_at`,
+and optional paired `started_at` and `finished_at` bounds. Missing
+absolute witnesses and relational clocks are reported as insufficient
+evidence. A replay emitter reports unattributed committed writes via
+`evidence.unattributed_writes`. Field values, join keys and evidence payloads
+are omitted from serialized reports. Comparator attribution share is null
+without independent attribution data.
