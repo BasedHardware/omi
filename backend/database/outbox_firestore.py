@@ -592,7 +592,7 @@ class FirestoreEnrichmentOutbox:
                         hold = source.get(outbox.processing_hold.FIELD)
                         if (
                             isinstance(hold, dict)
-                            and hold.get(outbox.processing_hold.GO_CANDIDATE) is True
+                            and isinstance(hold.get(outbox.processing_hold.GO_PENDING_FULL_SNAPSHOT), dict)
                             and hold.get('held') is False
                             and hold.get('pending_since') is None
                             and not lever_enabled('privacy_negative_lookup_cache', row['uid'])
