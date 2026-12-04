@@ -2,7 +2,7 @@
   "display": "ActionsLineGraph",
   "chartSettings": {
     "xAxis": {
-      "column": "day"
+      "column": "period"
     },
     "yAxis": [
       {
@@ -48,17 +48,17 @@
         }
       }
     ],
+    "goalLines": [
+      {
+        "label": "100% of conversations",
+        "value": 100
+      }
+    ],
     "showLegend": true,
     "legendPosition": "top",
     "leftYAxisSettings": {
       "label": "Ready within 5 min (%)",
       "startAtZero": true
-    },
-    "goalLines": [
-      {
-        "value": 100,
-        "label": "100% of conversations"
-      }
-    ]
+    }
   }
 }

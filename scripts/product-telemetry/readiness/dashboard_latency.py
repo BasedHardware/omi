@@ -11,6 +11,7 @@ from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from calendar_view import calendar_windows
 from snapshot import Snapshot, connection_args, report
 
 NY = ZoneInfo("America/New_York")
@@ -25,7 +26,9 @@ AGE_INTERVAL_KEYS = [f"{age}_interval_{stage}" for age in ("fresh", "old") for s
 
 
 def periods(finish):
-    yield datetime.fromtimestamp(finish, NY).date().isoformat()
+    day = datetime.fromtimestamp(finish, NY).replace(hour=0, minute=0, second=0, microsecond=0)
+    yield day.date().isoformat()
+    yield from calendar_windows(day)
     if finish >= week_start:
         yield "last7d"
 
@@ -121,7 +124,11 @@ if __name__ == "__main__":
         for r in selected
     }
     week_start = expected["last7d"]["start"]
-    start = collection_start = min(r["start"] for r in selected)
+    start = collection_start = ref.get("window_start", min(r["start"] for r in selected))
+    expected.update({
+        (r["period"], r["start"]): r for r in ref["rows"]
+        if r["period"] in ("week", "month") and r["group"] == r["audio"] == "all"
+    })
     store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration)
     first = int(start - report.MAX_CONVERSATION_SECONDS)
     bounds = [(t, min(t + 600, read_at)) for t in range(first, read_at, 600)]
@@ -156,7 +163,8 @@ if __name__ == "__main__":
     if expected.keys() != totals.keys():
         raise ValueError("Observed latency periods differ from the series snapshot")
     result = {}
-    for period, cell in sorted(totals.items()):
+    calendar = defaultdict(dict)
+    for period, cell in totals.items():
         r = expected[period]
         if (cell["n"], cell["row5"], cell["text5"], cell["both5"]) != (r["n"], r["row"], r["text"], r["both"]):
             raise ValueError(f"Readiness totals disagree for {period}")
@@ -183,13 +191,18 @@ if __name__ == "__main__":
             "at_or_before_end": sum(v == 0 for v in grouped[period]),
             "under_one_second": sum(v < 1 for v in grouped[period]),
         }
-        result[period] = {
+        summary = {
             "timings": timings,
             "checkpoints": cell,
             "stage_timings": stages,
             "record_evidence": record_evidence,
         }
         if period != "last7d":
-            result[period]["interval_medians_by_audio"] = medians
-    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, periods=result), indent=2))
+            summary["interval_medians_by_audio"] = medians
+        if isinstance(period, tuple):
+            grain, start_epoch = period
+            calendar[grain][str(start_epoch)] = summary
+        else:
+            result[period] = summary
+    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, periods=result, calendar=calendar), indent=2))
     print("verified", len(result), "periods", flush=True)
