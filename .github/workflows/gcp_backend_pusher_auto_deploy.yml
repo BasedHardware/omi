@@ -26,6 +26,8 @@ on:
       - 'backend/scripts/pusher_release_receipt.py'
       - 'backend/scripts/pusher_semantic_probe.py'
       - 'backend/scripts/pusher_prod_canary.py'
+      - 'backend/scripts/listen_canary_routes.py'
+      - 'backend/scripts/listen_canary_guard.py'
       - 'backend/scripts/verify_pusher_live_alert_route.py'
       - 'backend/scripts/runtime_env_capability_contracts.py'
       - 'backend/scripts/runtime_env_validation/**'

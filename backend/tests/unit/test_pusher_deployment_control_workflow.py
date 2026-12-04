@@ -17,6 +17,21 @@ MANUAL = (ROOT / ".github/workflows/gcp_backend_pusher.yml").read_text(encoding=
 AUTO = (ROOT / ".github/workflows/gcp_backend_pusher_auto_deploy.yml").read_text(encoding="utf-8")
 
 
+def test_prod_semantic_probe_finishes_before_canary_recording_rechecks_listen():
+    workflow = yaml.safe_load(MANUAL)
+    step = next(
+        step
+        for step in workflow['jobs']['deploy']['steps']
+        if step.get('name') == 'Exercise isolated production Pusher finalization semantics'
+    )
+    script = step['run']
+    probe = script.index('python3 backend/scripts/pusher_semantic_probe.py')
+    record = script.index('python3 backend/scripts/pusher_prod_canary.py record-canary')
+    verify = script.index('python3 backend/scripts/verify_pusher_promotion_evidence.py')
+    assert probe < record < verify
+    assert '--listener-receipt pusher-prod-canary-listener-receipt.json' in script[record:verify]
+
+
 def test_dev_semantic_probe_uses_the_cluster_service_for_streaming_and_readback():
     workflow = yaml.safe_load(AUTO)
     step = next(
@@ -238,6 +253,8 @@ def test_prod_pusher_requires_successful_dev_attestation_and_never_rebuilds() ->
     selection = MANUAL.index("Select development-qualified Pusher digest for production")
     build = MANUAL.index("- name: Build and Push Docker image")
     promotion = MANUAL.index("Promote qualified Pusher digest into the production registry")
+    listener_preflight = MANUAL.index("Preflight the active production Listen slot")
+    canary_config = MANUAL.index("Create isolated proposed production Pusher ConfigMap")
     helm = MANUAL.index('image.digest=${PUSHER_IMAGE_DIGEST}')
 
     assert "pusher_image_digest:" in MANUAL
@@ -250,7 +267,12 @@ def test_prod_pusher_requires_successful_dev_attestation_and_never_rebuilds() ->
     assert "--canary-evidence pusher-prod-canary-evidence.json" in MANUAL
     assert "pusher-prod-canary-evidence" in MANUAL
     assert "gcloud container images add-tag --quiet" in MANUAL
-    assert selection < promotion < helm
+    assert selection < listener_preflight < promotion < canary_config < helm
+    assert "pusher_prod_canary.py preflight-listener" in MANUAL[listener_preflight:promotion]
+    assert "--source-deployment" not in MANUAL
+    assert "--source-service" not in MANUAL
+    cleanup = MANUAL.index("Remove isolated production Pusher canary")
+    assert "env.PUSHER_CANARY_CONFIG != ''" in MANUAL[cleanup : cleanup + 300]
     # Plan B B3: development may skip the build for an admitted backend-pusher
     # digest; production still never builds.
     assert (
