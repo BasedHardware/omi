@@ -202,6 +202,7 @@ def test_fee_ready_artifact_covers_every_window_day_including_zero(stripe, tmp_p
         "date": "2026-10-17",
         "fee_usd": 0.88,
         "subscription_fee_usd": 0.0,  # the charge paid no invoice
+        "subscription_fee_recognized_usd": 0.0,
         "volume_usd": 40.0,
         "transaction_count": 1,
         "foreign_transaction_count": 0,
@@ -231,7 +232,13 @@ def test_subscription_fees_are_invoice_charges_plus_billing_fees(stripe):
     assert rows[0]["fee_usd"] == 5.75 and rows[0]["subscription_fee_usd"] == 3.7
     # The invoice window opens a lookback before the fee window (charges retry late).
     midnight = int(dt.datetime(2026, 10, 1, tzinfo=dt.timezone.utc).timestamp())
-    assert calls[0][1]["created[gte]"] == midnight - stripe.INVOICE_LOOKBACK_DAYS * 86400
+    lookback = stripe.INVOICE_LOOKBACK_DAYS + stripe.RECOGNITION_HISTORY_DAYS
+    assert calls[0][1]["created[gte]"] == midnight - lookback * 86400
+    # The fee pull reaches back the recognition history too (annual periods started earlier).
+    fee_call = next(params for path, params in calls if path == "/balance_transactions")
+    assert fee_call["created[gte]"] == midnight - stripe.RECOGNITION_HISTORY_DAYS * 86400
+    # Neither invoice carried line periods, so the subscription fee is recognized on its day.
+    assert rows[0]["subscription_fee_recognized_usd"] == 3.7
 
 
 def test_subscription_split_falls_back_to_expanded_charges_then_unavailable(stripe):
@@ -338,3 +345,60 @@ def test_loader_rejects_a_ready_artifact_with_a_missing_or_duplicate_day(stripe,
         )
         with pytest.raises(SystemExit, match="one row per window day"):
             loader.load_stripe_fees(tmp_path, "r", "t", lambda _: None, lambda *a: 0)
+
+
+def invoice(charge, start_day, days):
+    start = int(dt.datetime.fromisoformat(start_day + "T00:00:00+00:00").timestamp())
+    line = {"period": {"start": start, "end": start + days * 86400}}
+    return {"id": "in_" + charge, "charge": charge, "lines": {"data": [line]}}
+
+
+def test_subscription_fee_is_recognized_over_the_period_it_paid_for(stripe):
+    """David 2026-12-04: an annual plan's upfront fee is spread over its year, a monthly
+    plan's over its month (the MRR basis); the cash columns still carry the charge day."""
+    window = ["2026-12-01", "2026-12-02", "2026-12-03"]
+    annual = dict(txn(epoch("2026-12-02"), 36500, 1000000), source="ch_year")
+    monthly = dict(txn(epoch("2026-12-02"), 3000, 20000), source="ch_month")
+    # An annual charge from before the window still lands its daily slice in it.
+    earlier = dict(txn(epoch("2026-08-01"), 73000, 2000000), source="ch_old")
+    invoices = [invoice("ch_year", "2026-12-02", 365), invoice("ch_month", "2026-12-02", 30)]
+    invoices.append(invoice("ch_old", "2026-08-01", 365))
+
+    def get(path, **params):
+        if path == "/invoices":
+            return {"has_more": False, "data": invoices}
+        return {"has_more": False, "data": [earlier, annual, monthly]}
+
+    rows, split = stripe.split_fees(get, window)
+    assert split == "invoice_charges"
+    by_day = {row["date"]: row for row in rows}
+    # Cash: the window days only, the whole fee on the charge day.
+    assert by_day["2026-12-02"]["subscription_fee_usd"] == 395.0
+    assert by_day["2026-12-01"]["fee_usd"] == 0 and by_day["2026-12-01"]["transaction_count"] == 0
+    # Recognized: $730/365 = $2/day from August, then +$1/day (annual) and +$1/day (monthly).
+    assert by_day["2026-12-01"]["subscription_fee_recognized_usd"] == 2.0
+    assert by_day["2026-12-02"]["subscription_fee_recognized_usd"] == 4.0
+    assert by_day["2026-12-03"]["subscription_fee_recognized_usd"] == 4.0
+
+
+def test_an_implausible_invoice_period_is_a_shape_failure(stripe):
+    def get(path, **params):
+        if path == "/invoices":
+            return {"has_more": False, "data": [invoice("ch_1", "2026-01-01", 800)]}
+        return {"has_more": False, "data": []}
+
+    with pytest.raises(stripe.FeeUnavailable):
+        stripe.split_fees(get, ["2026-12-01"])
+
+
+def test_recognized_fee_needs_invoice_periods(stripe):
+    """The expanded-charge fallback has no periods: no recognized column, never a guess."""
+    expanded = dict(txn(epoch("2026-10-01"), 300, 10000), source={"id": "ch_1", "invoice": "in_1"})
+
+    def get(path, **params):
+        if path == "/invoices":
+            raise urllib.error.HTTPError("u", 403, "b", {}, None)
+        return {"has_more": False, "data": [expanded]}
+
+    rows, split = stripe.split_fees(get, ["2026-10-01"])
+    assert split == "expanded_source" and "subscription_fee_recognized_usd" not in rows[0]

@@ -317,7 +317,10 @@ def run_rate_rows(rows: list[dict], dates: list[str], config: dict, category: st
                 'coverage_days': covered,
                 'annual_history_complete': annual_complete,
                 'annual_history_reason': annual_reason,
-                'inputs_complete': covered == 30 and uncategorized <= max_uncategorized,
+                # David 2026-12-04: unmapped payments are excluded from the run rate
+                # (never in `amount_usd`) and no longer hold the day incomplete; the
+                # undercount is accepted and stays visible in `unmapped_usd`.
+                'inputs_complete': covered == 30,
             }
         )
     return output

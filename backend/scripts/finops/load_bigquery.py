@@ -133,6 +133,9 @@ SCHEMAS["stripe_fee_daily"] = [
     # SCA-5490 ruling (g): fees on subscription-invoice charges plus Stripe Billing fees.
     # NULL on rows from runs before the split (or when the split is unavailable).
     ("subscription_fee_usd", "NUMERIC"),
+    # David 2026-12-04: subscription fees recognized over the billing period each
+    # charge paid for (the MRR basis). NULL unless invoice periods were readable.
+    ("subscription_fee_recognized_usd", "NUMERIC"),
 ]
 CLUSTER["stripe_fee_daily"] = ["run_id"]
 STRIPE_FEE_KEYS = {"date", "fee_usd", "volume_usd", "transaction_count", "foreign_transaction_count"}
@@ -368,13 +371,14 @@ def load_stripe_fees(raw: pathlib.Path, run_id: str, computed_at: str, ensure_ta
     if split not in STRIPE_FEE_SPLITS:
         raise SystemExit("invalid Stripe fee split")
     expected = STRIPE_FEE_KEYS | ({"subscription_fee_usd"} if split != "unavailable" else set())
+    expected |= {"subscription_fee_recognized_usd"} if split == "invoice_charges" else set()
     window = set(load_mercury.days(snapshot["start"], snapshot["end"]))
     if sorted(r.get("date") for r in snapshot["rows"]) != sorted(window):
         raise SystemExit("invalid Stripe fee aggregate: exactly one row per window day")  # a gap would delete a day
     for row in snapshot["rows"]:
         if set(row) != expected or row["date"] not in window:
             raise SystemExit("invalid Stripe fee aggregate")
-        for key in ("fee_usd", "subscription_fee_usd"):
+        for key in ("fee_usd", "subscription_fee_usd", "subscription_fee_recognized_usd"):
             if key in row and (row[key] is None or not math.isfinite(float(row[key]))):
                 raise SystemExit("invalid Stripe fee amount")
         counts = (row["transaction_count"], row["foreign_transaction_count"])
