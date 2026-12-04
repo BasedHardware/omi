@@ -91,6 +91,68 @@ func TestSettleSiblings(t *testing.T) {
 	}
 }
 
+func TestSettlePartialReplayKeepsChargeChain(t *testing.T) {
+	t.Parallel()
+	held := CompletionSibling{
+		Sibling: Sibling{SegmentID: "a", State: Held}, BindingVerified: true, Recovery: RecoveryFailedHeld,
+	}
+	in := SettlementInput{Upload: completionUpload("a"), Siblings: []CompletionSibling{held}}
+	first := SettleSiblings(in)
+	if first.Result == nil || !first.Partial || first.ReplayPartial {
+		t.Fatalf("first settlement = %+v", first)
+	}
+	in.Existing, in.PartialLedger = first.Result, true
+	replay := SettleSiblings(in)
+	if !replay.ReplayPartial {
+		t.Fatalf("identical partial = %+v", replay)
+	}
+	in.Siblings[0].ArtifactMissing = true
+	changed := SettleSiblings(in)
+	if changed.ReplayPartial || changed.Result == nil || changed.Result.Reason != ReasonArtifactMissing {
+		t.Fatalf("changed partial = %+v", changed)
+	}
+}
+
+func TestSettleCompletedReplayRepairsDeletedOutputs(t *testing.T) {
+	t.Parallel()
+	previous := completedContent(4)
+	speech := 1.5
+	for _, tt := range []struct {
+		name        string
+		receipt     CompletionPart
+		wantReason  StatusReason
+		wantDeleted int
+		wantPublish bool
+	}{
+		{"ordinary replay keeps the ledger result", CompletionPart{}, "", 0, true},
+		{"source deletion removes prior IDs", CompletionPart{Disposition: PartSourceDeleted}, ReasonSourceDeleted, 0, false},
+		{"output deletion keeps the old result counts", CompletionPart{Disposition: PartOutputDeleted, ConversationDeleted: true}, "", 1, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := SettleSiblings(SettlementInput{
+				Upload: completionUpload("a"), Existing: previous,
+				Siblings: []CompletionSibling{{
+					Sibling:         Sibling{SegmentID: "a", Projected: ProjectionProjected},
+					BindingVerified: true, Ready: true, SpeechSeconds: &speech, Receipts: []CompletionPart{tt.receipt},
+				}},
+			})
+			r := got.Result
+			if r == nil || r.TotalSegments != 4 || r.Reason != tt.wantReason || r.DeletedOutputSegments != tt.wantDeleted ||
+				got.Publish != tt.wantPublish || len(previous.NewMemories) != 1 {
+				t.Fatalf("replay = %+v, result %+v, previous %+v", got, r, previous)
+			}
+			expectedIDs := 0
+			if tt.receipt.Disposition == PartAssigned {
+				expectedIDs = 1
+			}
+			if len(r.NewMemories) != expectedIDs {
+				t.Fatalf("visible IDs = %v, want %d", r.NewMemories, expectedIDs)
+			}
+		})
+	}
+}
+
 func TestSettleSiblingsZeroSpeechShortcut(t *testing.T) {
 	t.Parallel()
 	zero := 0.0
