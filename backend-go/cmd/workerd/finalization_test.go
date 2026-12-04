@@ -79,7 +79,6 @@ func (*syntheticGateway) OperationID(g queue.Guarded, step string) string {
 	return g.Operation(step)
 }
 
-
 func (*syntheticGateway) Recover(context.Context, queue.Guarded, string) (string, error) {
 	return "", finalization.ErrCompletionAbsent
 }
@@ -174,7 +173,6 @@ func (unavailableNotes) Complete(context.Context, queue.Guarded, finalization.Co
 func (unavailableNotes) OperationID(g queue.Guarded, step string) string {
 	return g.Operation(step)
 }
-
 
 func (unavailableNotes) Recover(context.Context, queue.Guarded, string) (string, error) {
 	return "", finalization.ErrCompletionAbsent
