@@ -2862,6 +2862,16 @@
         "objectId": {
           "type": "record_reference",
           "wire_name": "object_id"
+        },
+        "homePassageMs": {
+          "type": "int",
+          "wire_name": "home_passage_ms",
+          "optional": true
+        },
+        "homePassageReadyMs": {
+          "type": "int",
+          "wire_name": "home_passage_ready_ms",
+          "optional": true
         }
       },
       "consumers": [
@@ -6503,6 +6513,124 @@
       },
       "consumers": [
         "orphan-reclaim-dry-run"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "walIndexMix",
+      "wire_name": "WAL Index Mix",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "rows": {
+          "type": "int",
+          "wire_name": "rows"
+        },
+        "encodedBytes": {
+          "type": "int",
+          "wire_name": "encoded_bytes"
+        },
+        "invalidRows": {
+          "type": "int",
+          "wire_name": "invalid_rows"
+        },
+        "invalidBytes": {
+          "type": "int",
+          "wire_name": "invalid_bytes"
+        },
+        "notDiskRows": {
+          "type": "int",
+          "wire_name": "not_disk_rows"
+        },
+        "notDiskBytes": {
+          "type": "int",
+          "wire_name": "not_disk_bytes"
+        },
+        "playbackCopyRows": {
+          "type": "int",
+          "wire_name": "playback_copy_rows"
+        },
+        "playbackCopyBytes": {
+          "type": "int",
+          "wire_name": "playback_copy_bytes"
+        },
+        "emptyRingMarkerRows": {
+          "type": "int",
+          "wire_name": "empty_ring_marker_rows"
+        },
+        "emptyRingMarkerBytes": {
+          "type": "int",
+          "wire_name": "empty_ring_marker_bytes"
+        },
+        "protectedRows": {
+          "type": "int",
+          "wire_name": "protected_rows"
+        },
+        "protectedBytes": {
+          "type": "int",
+          "wire_name": "protected_bytes"
+        },
+        "pendingRows": {
+          "type": "int",
+          "wire_name": "pending_rows"
+        },
+        "pendingBytes": {
+          "type": "int",
+          "wire_name": "pending_bytes"
+        },
+        "syncedUnconfirmedRows": {
+          "type": "int",
+          "wire_name": "synced_unconfirmed_rows"
+        },
+        "syncedUnconfirmedBytes": {
+          "type": "int",
+          "wire_name": "synced_unconfirmed_bytes"
+        },
+        "syncedRecentRows": {
+          "type": "int",
+          "wire_name": "synced_recent_rows"
+        },
+        "syncedRecentBytes": {
+          "type": "int",
+          "wire_name": "synced_recent_bytes"
+        },
+        "syncedOldRows": {
+          "type": "int",
+          "wire_name": "synced_old_rows"
+        },
+        "syncedOldBytes": {
+          "type": "int",
+          "wire_name": "synced_old_bytes"
+        },
+        "duplicateGroups": {
+          "type": "int",
+          "wire_name": "duplicate_groups"
+        },
+        "duplicateExtraRows": {
+          "type": "int",
+          "wire_name": "duplicate_extra_rows"
+        },
+        "duplicateExtraBytes": {
+          "type": "int",
+          "wire_name": "duplicate_extra_bytes"
+        },
+        "duplicateFileMissingRows": {
+          "type": "int",
+          "wire_name": "duplicate_file_missing_rows"
+        },
+        "samePathVariantRows": {
+          "type": "int",
+          "wire_name": "same_path_variant_rows"
+        },
+        "censusComplete": {
+          "type": "bool",
+          "wire_name": "census_complete"
+        }
+      },
+      "consumers": [
+        "wal-index-mix"
       ],
       "correlation": null
     },

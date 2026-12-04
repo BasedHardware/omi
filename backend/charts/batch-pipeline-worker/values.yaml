@@ -26,9 +26,13 @@ gcpServiceAccount: ""
 namespace: batch_pipeline_prod
 stage: prod
 dataPlaneProject: ""
-# Named Firestore database (SCA-6184 cutover sets omi-uc1). Empty emits nothing: the
-# process stays on (default), and staging keeps its post-render FIRESTORE_DATABASE_ID.
+# Named Firestore database (SCA-6184 cutover sets omi-uc1 in prod). Empty emits nothing: the
+# process stays on (default), and staging keeps its post-render FIRESTORE_DATABASE_ID. Setting it
+# also pins OMI_CUSTOMER_DATA_PROJECT to dataPlaneProject; refused when stage is dev.
 firestoreDatabaseId: ""
+# Database for clients pinned to the production project only (dev's prod data plane). The SCA-6184
+# cutover sets omi-uc1 in dev; dev-local clients keep their own database.
+firestoreDataPlaneDatabaseId: ""
 bucket: ""
 secretName: ""
 # Optional existing namespace-scoped decision-cache credentials. Leave empty
@@ -85,6 +89,8 @@ worker:
   # Post-seal rollback controls, shared with the CPU serving hosts.
   heldDeadLetterEnabled: true
   inputExpiringEnabled: true
+  # SCA-6363 kill switch: false restores the uncapped admissible ready count.
+  readyCountCapEnabled: true
   # Match the serving hosts; prod overrides this below the 120s guard blind window.
   servingMetricsMinRefreshSeconds: 30
   # Control-loop defaults; rollback independently with 64 / false / 2 / {}.

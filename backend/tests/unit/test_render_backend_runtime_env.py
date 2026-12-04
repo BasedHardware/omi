@@ -218,6 +218,32 @@ def test_selected_job_renders_only_shared_network_and_named_job_outputs(monkeypa
     assert 'notifications_job_env_vars<<' not in output
 
 
+def test_prod_notifications_job_renders_recap_bindings(monkeypatch):
+    monkeypatch.setenv('CLOUD_RUN_VPC_NETWORK', 'omi-prod-vpc')
+    monkeypatch.setenv('CLOUD_RUN_VPC_SUBNET', 'omi-prod-subnet')
+    monkeypatch.setenv('OMI_LLM_GATEWAY_URL', 'http://gateway.example')
+    monkeypatch.setattr('sys.argv', ['render_backend_runtime_env.py', '--env', 'prod', '--job', 'notifications-job'])
+
+    assert _MODULE['main']() == 0
+
+    output = _read_workflow_outputs()
+    env_lines = _job_env_block(output, 'notifications_job').splitlines()
+    secrets = {
+        'GOOGLE_MAPS_API_KEY',
+        'LANGCHAIN_API_KEY',
+        'REDIS_DB_PASSWORD',
+    }
+    assert {f'{name}={name}:latest' for name in secrets} <= set(_job_secret_lines(output, 'notifications_job'))
+    assert secrets.isdisjoint(line.partition('=')[0] for line in env_lines)
+    assert {
+        'REDIS_DB_HOST=redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com',
+        'REDIS_DB_PORT=13151',
+        'LANGCHAIN_ENDPOINT=https://api.smith.langchain.com',
+        'LANGCHAIN_PROJECT=production',
+        'LANGCHAIN_TRACING_V2=true',
+    } <= set(env_lines)
+
+
 def test_selected_job_rejects_unknown_name_without_emitting_partial_output(monkeypatch):
     monkeypatch.setattr('sys.argv', ['render_backend_runtime_env.py', '--env', 'dev', '--job', 'unknown-job'])
 
@@ -938,7 +964,10 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'OMI_LLM_GATEWAY_SERVICE_TOKEN',
             'OPENAI_API_KEY',
             'ENCRYPTION_SECRET',
+            'GOOGLE_MAPS_API_KEY',
+            'LANGCHAIN_API_KEY',
             'PINECONE_API_KEY',
+            'REDIS_DB_PASSWORD',
         },
         'x-connector-sync-job': {
             'OMI_LLM_GATEWAY_SERVICE_TOKEN',
@@ -1567,6 +1596,9 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                     lifecycle_record_pending_head=100,
                     batch_timeliness_leader=100,
                 )
+            if name in {'cloud_run/backend', 'cloud_run/backend-integration', 'cloud_run/backend-projection-pump'}:
+                # SCA-6364: count-verified list bookmarks serve on the list-serving API roles; shadow off.
+                wanted.update(conversation_list_bookmark=100, conversation_list_bookmark_shadow=0)
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing

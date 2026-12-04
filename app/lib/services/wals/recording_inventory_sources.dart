@@ -4,8 +4,22 @@ part of 'recording_inventory.dart';
 
 final _custodyProofLogName = RegExp(r'^capture_committed_([0-9a-f]{64})\.jsonl(?:\.tmp)?$');
 
-_Decoded _decode(Uint8List bytes, String kind, String name) {
+_Decoded _decode(Uint8List bytes, String kind, String name, {int? indexMixAt, void Function()? checkpoint}) {
   try {
+    if (kind == 'index_journal') {
+      // Every row a journal record names is a reference, whichever snapshot the journal belongs to. A cut
+      // last record means a commit in flight or a crash: the census cannot be called complete.
+      final scan = scanWalJournal(bytes);
+      if (scan.snapshotId == null) return _Decoded([], 'invalid_schema');
+      final rows = [for (final record in scan.records) ...record.changed.values];
+      return _Decoded([
+        for (final row in rows)
+          row is Map
+              ? _row(row)
+              : const RecordingInventoryRow(
+                  status: 'unknown', captureSeconds: null, audioSeconds: null, indexBytes: 0, disk: false)
+      ], scan.torn ? 'invalid_schema' : null, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+    }
     final content = utf8.decode(bytes);
     final proof = kind == 'capture_committed' ? _custodyProofLogName.firstMatch(name) : null;
     if (proof != null) {
@@ -81,7 +95,9 @@ _Decoded _decode(Uint8List bytes, String kind, String name) {
             ? _row(row)
             : const RecordingInventoryRow(
                 status: 'unknown', captureSeconds: null, audioSeconds: null, indexBytes: 0, disk: false)
-    ], null, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+    ], null,
+        invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length,
+        indexMix: indexMixAt == null ? null : _IndexMix.tryOf(rows, indexMixAt, checkpoint));
   } catch (_) {
     return _Decoded([], 'unreadable');
   }
@@ -102,6 +118,7 @@ String? _kind(String name) {
   if (name == 'wals.json') return 'main_index';
   if (name == 'wals_backup.json') return 'backup_index';
   if (name == 'wals.json.tmp' || name == 'wals_backup.json.tmp') return 'temporary_index';
+  if (name == walIndexJournalName || name == '$walIndexJournalName.tmp') return 'index_journal';
   if (name.startsWith('wals.json.corrupt-') || name.startsWith('wals_backup.json.corrupt-')) return 'quarantine_index';
   if (name.endsWith('.batch-journal')) return 'batch_journal';
   if (name == 'omibatch_owners.json') return 'ownership_receipts';

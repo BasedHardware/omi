@@ -9,6 +9,13 @@ class AppLocalizationsEl extends AppLocalizations {
   AppLocalizationsEl([String locale = 'el']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Κοινοποίηση αναφορών αξιοπιστίας εγγραφής';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Στείλτε ώρες εγγραφής, κατάσταση μεταφόρτωσης και συσκευής στην υποστήριξη Omi για τη διερεύνηση εγγραφών που λείπουν. Οι αναφορές δεν περιέχουν ήχο ή απομαγνητοφωνήσεις.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Η συνεδρία έληξε — συνδεθείτε ξανά.';
 
   @override
@@ -16742,5 +16749,63 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String pairingNotNearbyCount(int count) {
     return 'Εκτός εμβέλειας ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Ηχογράφηση';
+
+  @override
+  String get recapRecordedExplainer => 'Ομιλία που ηχογραφήθηκε στις συνομιλίες αυτής της σύνοψης.';
+
+  @override
+  String get recapScreenTimeTitle => 'Χρόνος οθόνης';
+
+  @override
+  String get recapScreenTimeExplainer => 'Από το Omi για Mac. Τα διαλείμματα άνω των 5 λεπτών δεν υπολογίζονται.';
+
+  @override
+  String get recapNoMemories => 'Δεν υπάρχουν νέες αναμνήσεις σε αυτή τη σύνοψη.';
+
+  @override
+  String get recapNoTasks => 'Δεν υπάρχουν νέες εργασίες σε αυτή τη σύνοψη.';
+
+  @override
+  String get newOwnerOfferTitle => 'Πριν φύγεις';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Πάρε τον πρώτο σου χρόνο Omi Pro σε ειδική τιμή μίας φοράς για νέους κατόχους.';
+
+  @override
+  String get newOwnerOfferPeriod => 'τον πρώτο χρόνο';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Μετά $regular/έτος. Ακύρωση ανά πάσα στιγμή.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Η προσφορά λήγει στις $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Θέλω την προσφορά';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Σήμερα χρεώνεται $price. Ανανεώνεται στα $regular/έτος, εκτός αν ακυρώσεις από Ρυθμίσεις > Πρόγραμμα & Χρήση.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Πρώτος χρόνος Pro με $price έως $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Τελευταία μέρα για την τιμή νέου κατόχου';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Η προσφορά $price για τον πρώτο χρόνο Pro λήγει στις $date';
   }
 }

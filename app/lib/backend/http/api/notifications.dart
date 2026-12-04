@@ -8,13 +8,14 @@ import 'package:omi/backend/schema/gen/misc_wire.g.dart' as wire;
 import 'package:omi/env/env.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart';
 
-Future<void> syncUserTimeZoneServer({required String timeZone}) async {
-  await makeApiCall(
+Future<bool> syncUserTimeZoneServer({required String timeZone}) async {
+  final response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/time-zone',
     headers: {},
     method: 'PUT',
     body: jsonEncode({'time_zone': timeZone}),
   );
+  return response?.statusCode == 200;
 }
 
 Future<bool> saveFcmTokenServer({

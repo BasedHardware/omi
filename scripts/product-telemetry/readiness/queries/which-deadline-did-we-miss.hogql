@@ -1,0 +1,6 @@
+SELECT reason AS cause,
+    round(sumIf(multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', transcript_pct, combined_pct), period_kind = 'last3h'), 1) AS now_pct,
+    round(sumIf(multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', transcript_pct, combined_pct), period_kind = 'last7d'), 1) AS before_pct
+FROM conversation_readiness_miss_reasons
+GROUP BY reason HAVING now_pct > 0 OR before_pct > 0
+ORDER BY now_pct DESC, before_pct DESC LIMIT 100

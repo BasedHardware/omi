@@ -9,6 +9,13 @@ class AppLocalizationsLt extends AppLocalizations {
   AppLocalizationsLt([String locale = 'lt']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Bendrinti įrašymo patikimumo ataskaitas';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Siųskite įrašymo laiką, įkėlimo būseną ir įrenginio būklę „Omi“ pagalbai, kad ji galėtų ištirti dingusius įrašus. Ataskaitose nėra garso ar išklotinių.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Seanso laikas baigėsi — prisijunkite dar kartą.';
 
   @override
@@ -16650,5 +16657,63 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String pairingNotNearbyCount(int count) {
     return 'Nėra netoliese ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Įrašyta';
+
+  @override
+  String get recapRecordedExplainer => 'Šios santraukos pokalbiuose įrašyta kalba.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekrano laikas';
+
+  @override
+  String get recapScreenTimeExplainer => 'Iš „Omi for Mac“. Pertraukos, ilgesnės nei 5 minutės, neįskaičiuojamos.';
+
+  @override
+  String get recapNoMemories => 'Šioje santraukoje naujų prisiminimų nėra.';
+
+  @override
+  String get recapNoTasks => 'Šioje santraukoje naujų užduočių nėra.';
+
+  @override
+  String get newOwnerOfferTitle => 'Prieš išeidami';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Gaukite pirmuosius Omi Pro metus už vienkartinę kainą naujiems savininkams.';
+
+  @override
+  String get newOwnerOfferPeriod => 'už pirmuosius metus';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Vėliau $regular/metus. Atšaukite bet kada.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Pasiūlymas baigiasi $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Pasinaudoti pasiūlymu';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Šiandien nuskaičiuojama $price. Atnaujinama už $regular/metus, nebent atšauksite skiltyje „Nustatymai > Planas ir naudojimas“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pirmieji Pro metai už $price iki $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Paskutinė naujo savininko kainos diena';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pirmųjų Pro metų kaina $price galioja iki $date';
   }
 }

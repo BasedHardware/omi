@@ -42,6 +42,7 @@ from database.apps import (
 )
 from database.auth import get_user_name
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversations import get_conversations
 from database._client import db as firestore_db
 from utils.memory.memory_service import MemoryService
@@ -425,7 +426,13 @@ def get_popular_apps() -> List[App]:
     return active_app_creator_records(memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or [])
 
 
-def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
+def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only: bool = False) -> List[App]:
+    """Apps this user may see. ``enabled_only`` returns only the apps the user enabled.
+
+    With ``enabled_only`` the result equals ``[app for app in get_available_apps(uid) if app.enabled]``.
+    Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
+    deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
+    """
     cache_key = PUBLIC_APPROVED_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
@@ -480,7 +487,12 @@ def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
         if app_id not in seen_ids:
             seen_ids.add(app_id)
             all_apps.append(record)
+    if enabled_only and creator_filter_first_enabled():
+        # Per-record filters commute: the creator check only removes records.
+        all_apps = [record for record in all_apps if record['id'] in user_enabled]
     all_apps = active_app_creator_records(all_apps)
+    if enabled_only:
+        all_apps = [record for record in all_apps if record['id'] in user_enabled]
     apps: List[App] = []
 
     app_ids = [app['id'] for app in all_apps]

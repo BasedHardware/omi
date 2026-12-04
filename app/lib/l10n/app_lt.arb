@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Bendrinti įrašymo patikimumo ataskaitas",
+    "chunkTimelineSharingDescription": "Siųskite įrašymo laiką, įkėlimo būseną ir įrenginio būklę „Omi“ pagalbai, kad ji galėtų ištirti dingusius įrašus. Ataskaitose nėra garso ar išklotinių.",
     "@@locale": "lt",
     "sessionExpiredSignInAgain": "Seanso laikas baigėsi — prisijunkite dar kartą.",
     "@captureRecordingError": {
@@ -4996,5 +4998,21 @@
     "pairingDeviceStillConnecting": "Vis jungiamasi · laikykite jį šalia telefono",
     "pairingDeviceTapToRetry": "Palieskite, kad bandytumėte dar kartą",
     "pairingStopConnecting": "Stabdyti jungimąsi",
-    "pairingNotNearbyCount": "Nėra netoliese ({count})"
+    "pairingNotNearbyCount": "Nėra netoliese ({count})",
+    "recapRecordedTitle": "Įrašyta",
+    "recapRecordedExplainer": "Šios santraukos pokalbiuose įrašyta kalba.",
+    "recapScreenTimeTitle": "Ekrano laikas",
+    "recapScreenTimeExplainer": "Iš „Omi for Mac“. Pertraukos, ilgesnės nei 5 minutės, neįskaičiuojamos.",
+    "recapNoMemories": "Šioje santraukoje naujų prisiminimų nėra.",
+    "recapNoTasks": "Šioje santraukoje naujų užduočių nėra.",
+    "newOwnerOfferTitle": "Prieš išeidami",
+    "newOwnerOfferSubtitle": "Gaukite pirmuosius Omi Pro metus už vienkartinę kainą naujiems savininkams.",
+    "newOwnerOfferPeriod": "už pirmuosius metus",
+    "newOwnerOfferThen": "Vėliau {regular}/metus. Atšaukite bet kada.",
+    "newOwnerOfferEnds": "Pasiūlymas baigiasi {date}",
+    "newOwnerOfferCta": "Pasinaudoti pasiūlymu",
+    "newOwnerOfferFinePrint": "Šiandien nuskaičiuojama {price}. Atnaujinama už {regular}/metus, nebent atšauksite skiltyje „Nustatymai > Planas ir naudojimas“.",
+    "newOwnerOfferRowMinutesMeta": "Pirmieji Pro metai už {price} iki {date}",
+    "newOwnerOfferLastDayTitle": "Paskutinė naujo savininko kainos diena",
+    "newOwnerOfferLastDayMeta": "Pirmųjų Pro metų kaina {price} galioja iki {date}"
 }

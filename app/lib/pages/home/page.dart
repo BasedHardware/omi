@@ -5,11 +5,13 @@
 // state rather than the stored flag (the OS may have revoked a granted
 // permission), and the static FGS call here stays an App UI handoff -- capture
 // ownership belongs to CaptureSessionOwner (app/lib/services/capture/OWNERSHIP.md).
+import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/time_zone_sync.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'dart:async';
 import 'dart:io';
@@ -158,7 +160,8 @@ class _HomePageProductState extends State<_HomePageProduct> {
     ConnectAiPrompt.instance.holdForThisOpen();
     PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_next_launch'});
     if (!mounted) return;
-    await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
+    final bought = await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
+    if (bought != true && mounted) await NewOwnerCloseOffer.showAfterClose(context, source: 'home_next_launch');
   }
 
   @override
@@ -167,6 +170,7 @@ class _HomePageProductState extends State<_HomePageProduct> {
       if (mounted) {
         context.read<DeviceProvider>().initiateConnection('HomePageWrapper', boundDeviceOnly: true);
       }
+      unawaited(TimeZoneSync.instance.syncIfChanged());
       // Check actual system permission state — the SharedPreferences flag may
       // be stale (e.g. user granted via Settings > Permissions, or reinstall).
       final notifGranted = await Permission.notification.isGranted;
@@ -202,6 +206,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver, TickerProviderStateMixin {
+  CaptureProvider? _foregroundCapture;
   ForegroundUtil foregroundUtil = ForegroundUtil();
 
   final _upgrader = MyUpgrader(debugLogging: false, debugDisplayOnce: false);
@@ -425,6 +430,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       _homePromptShownThisOpen = false;
       unawaited(_maybeOfferHomePrompts());
       unawaited(_syncNotificationsTurnedOnElsewhere());
+      unawaited(TimeZoneSync.instance.syncIfChanged());
 
       // Reload convos
       if (mounted) {
@@ -519,9 +525,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       // is captured directly at recording start and first transcript instead.
       if (Platform.isAndroid) {
         final permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
-          await ForegroundUtil.initializeForegroundService();
-          await ForegroundUtil.startForegroundTask();
+        if (mounted && (permission == LocationPermission.always || permission == LocationPermission.whileInUse)) {
+          _foregroundCapture = context.read<CaptureProvider>();
+          await _foregroundCapture!.setHomeForegroundRequired(true);
         }
       } else if (Platform.isIOS) {
         // Stop a headless foreground-task engine persisted by an older build.
@@ -1309,9 +1315,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     _freemiumHandler.dispose();
     // Remove foreground task callback to prevent memory leak
     FlutterForegroundTask.removeTaskDataCallback(_onReceiveTaskData);
-    if (Platform.isAndroid) {
-      ForegroundUtil.stopForegroundTask();
-    }
+    unawaited(_foregroundCapture?.setHomeForegroundRequired(false));
     super.dispose();
   }
 }

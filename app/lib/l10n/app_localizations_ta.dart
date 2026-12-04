@@ -9,6 +9,13 @@ class AppLocalizationsTa extends AppLocalizations {
   AppLocalizationsTa([String locale = 'ta']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'பதிவு நம்பகத்தன்மை அறிக்கைகளைப் பகிரவும்';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'காணாமல் போன பதிவுகளை ஆராய, பதிவு நேரம், பதிவேற்ற நிலை மற்றும் சாதன நிலையை Omi ஆதரவுக் குழுவுக்கு அனுப்பவும். அறிக்கைகளில் ஒலியோ உரை வடிவமோ இடம்பெறாது.';
+
+  @override
   String get sessionExpiredSignInAgain => 'அமர்வு காலாவதியானது — மீண்டும் உள்நுழையவும்.';
 
   @override
@@ -16751,5 +16758,65 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String pairingNotNearbyCount(int count) {
     return 'அருகில் இல்லை ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'பதிவு நேரம்';
+
+  @override
+  String get recapRecordedExplainer => 'இந்தச் சுருக்கத்தின் உரையாடல்களில் பதிவு செய்யப்பட்ட பேச்சு.';
+
+  @override
+  String get recapScreenTimeTitle => 'திரை நேரம்';
+
+  @override
+  String get recapScreenTimeExplainer =>
+      'Mac-க்கான Omi இலிருந்து. 5 நிமிடத்திற்கு மேலான இடைவேளைகள் கணக்கில் எடுக்கப்படாது.';
+
+  @override
+  String get recapNoMemories => 'இந்தச் சுருக்கத்தில் புதிய நினைவுகள் இல்லை.';
+
+  @override
+  String get recapNoTasks => 'இந்தச் சுருக்கத்தில் புதிய பணிகள் இல்லை.';
+
+  @override
+  String get newOwnerOfferTitle => 'செல்வதற்கு முன்';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'புதிய உரிமையாளர்களுக்கான ஒருமுறை மட்டுமான விலையில் Omi Pro-வின் முதல் ஆண்டைப் பெறுங்கள்.';
+
+  @override
+  String get newOwnerOfferPeriod => 'முதல் ஆண்டுக்கு';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'பின்னர் $regular/ஆண்டு. எப்போது வேண்டுமானாலும் ரத்து செய்யலாம்.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'சலுகை $date அன்று முடிகிறது';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'சலுகையைப் பெறுங்கள்';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'இன்று $price வசூலிக்கப்படும். அமைப்புகள் > திட்டம் & பயன்பாடு பகுதியில் ரத்து செய்யாவிட்டால் $regular/ஆண்டு விலையில் புதுப்பிக்கப்படும்.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro-வின் முதல் ஆண்டு $price-க்கு, $date வரை';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'புதிய உரிமையாளர் விலையின் கடைசி நாள்';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$price-க்கு Pro-வின் முதல் ஆண்டு சலுகை $date அன்று முடிகிறது';
   }
 }

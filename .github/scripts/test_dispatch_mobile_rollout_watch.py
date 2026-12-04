@@ -55,14 +55,14 @@ class AdvanceDispatchTests(unittest.TestCase):
         ]["variables"]
         self.assertEqual(variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"], "noise, DZ")
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": "t"}), patch.object(
-            dispatcher, "latest_gate_receipt", return_value=datetime.now(timezone.utc)
+            dispatcher, "latest_gate_receipt", return_value=dispatcher.GateReceipt(datetime.now(timezone.utc), "both")
         ), patch.object(dispatcher, "_api_post", return_value={"buildId": "b-1"}) as post:
             self.assertEqual(dispatcher.main(["--app-id", "app-1", "--capture-health-override", "why"]), 0)
         self.assertEqual(post.call_args.args[2]["environment"]["variables"]["TRAIN_CAPTURE_HEALTH_OVERRIDE"], "why")
 
     def test_main_fails_without_a_token_and_before_any_codemagic_request(self):
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": ""}), patch.object(
-            dispatcher, "latest_gate_receipt", return_value=datetime.now(timezone.utc)
+            dispatcher, "latest_gate_receipt", return_value=dispatcher.GateReceipt(datetime.now(timezone.utc), "both")
         ), patch.object(dispatcher, "_api_post") as post:
             self.assertEqual(dispatcher.main(["--app-id", "app-1"]), 1)
         post.assert_not_called()
@@ -81,7 +81,7 @@ class GateFreshnessTests(unittest.TestCase):
         "-f",
         "status=success",
         "-f",
-        "per_page=1",
+        "per_page=20",
     ]
     LATEST_QUERY = [
         "gh",
@@ -95,7 +95,9 @@ class GateFreshnessTests(unittest.TestCase):
         "per_page=1",
     ]
 
-    def run_main(self, receipt_age, *, github_token="t", latest_run=None, extra_argv=()):
+    def run_main(
+        self, receipt_age, *, github_token="t", latest_run=None, title="Mobile daily train scope=legacy dry-run=false", extra_receipts=(), extra_argv=()
+    ):
         """Run main with the success lookup and the freeze diagnostic lookup stubbed."""
 
         def gh_call(command, **_kwargs):
@@ -107,11 +109,12 @@ class GateFreshnessTests(unittest.TestCase):
                         "head_branch": "main",
                         "conclusion": "success",
                         "created_at": (self.NOW - receipt_age).isoformat(),
+                        "display_title": title,
                     }
                 ]
             )
             if "status=success" in command:
-                return subprocess.CompletedProcess([], 0, stdout=json.dumps({"workflow_runs": runs}))
+                return subprocess.CompletedProcess([], 0, stdout=json.dumps({"workflow_runs": [*runs, *extra_receipts]}))
             return subprocess.CompletedProcess(
                 [], 0, stdout=json.dumps({"workflow_runs": [] if latest_run is None else [latest_run]})
             )
@@ -173,13 +176,104 @@ class GateFreshnessTests(unittest.TestCase):
         # A frozen ladder is a stalled release pipeline, not a quiet no-op:
         # the scheduled run fails so it cannot sit green and unnoticed.
         self.assertEqual(code, 1)
-        self.assertIn("LADDER FROZEN: no successful mobile_daily_train run in the last 26h", stdout)
+        self.assertIn("LADDER FROZEN: no verified live mobile_daily_train run in the last 26h", stdout)
         self.assertIn(f"last success: {(self.NOW - timedelta(hours=30)).isoformat()}", stdout)
         # The diagnostic names the newest run even when it failed, so "the
         # dispatcher stopped" is distinguishable from "the train is failing".
         self.assertIn("latest run: failure at", stdout)
         self.assertIn("::error::LADDER FROZEN", stderr)
         self.assertIn("LADDER FROZEN", summary)
+
+    def test_scoped_receipt_only_dispatches_the_admitted_platform_and_protects_its_peer(self):
+        for selected, excluded in (("ios", "android"), ("android", "ios")):
+            with self.subTest(selected=selected):
+                code, stdout, _stderr, _summary, _github, post = self.run_main(
+                    timedelta(hours=1), title=f"Mobile daily train scope={selected} dry-run=false"
+                )
+                self.assertEqual(code, 0)
+                self.assertIn(f"platform={selected}", stdout)
+                self.assertEqual(
+                    post.call_args.args[2]["environment"]["variables"],
+                    {
+                        "TRAIN_ADVANCE_ROLLOUTS": "true",
+                        "TRAIN_DRY_RUN": "true",
+                        "TRAIN_CAPTURE_HEALTH_OVERRIDE": "why",
+                        "TRAIN_PLATFORM": selected,
+                        f"TRAIN_PIN_{excluded.upper()}": "skip",
+                    },
+                )
+
+    def test_dry_run_never_refreshes_or_widens_a_live_receipt(self):
+        dry_run = "Mobile daily train scope=both dry-run=true"
+        previous = {
+            "head_branch": "main",
+            "conclusion": "success",
+            "created_at": (self.NOW - timedelta(hours=1)).isoformat(),
+            "display_title": "Mobile daily train scope=ios dry-run=false",
+        }
+        code, _stdout, _stderr, _summary, _github, post = self.run_main(
+            timedelta(minutes=30), title=dry_run, extra_receipts=(previous,)
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(post.call_args.args[2]["environment"]["variables"]["TRAIN_PLATFORM"], "ios")
+
+        code, _stdout, _stderr, _summary, _github, post = self.run_main(timedelta(minutes=30), title=dry_run)
+        self.assertEqual(code, 1)
+        post.assert_not_called()
+
+    def test_old_title_does_not_authorize_exposure_without_explicit_live_mode(self):
+        old_title = "Mobile daily train"
+        code, stdout, _stderr, _summary, _github, post = self.run_main(timedelta(minutes=30), title=old_title)
+        self.assertEqual(code, 1)
+        self.assertIn("LADDER FROZEN", stdout)
+        post.assert_not_called()
+
+        live = {
+            "head_branch": "main",
+            "conclusion": "success",
+            "created_at": (self.NOW - timedelta(hours=1)).isoformat(),
+            "display_title": "Mobile daily train scope=ios dry-run=false",
+        }
+        code, _stdout, _stderr, _summary, _github, post = self.run_main(
+            timedelta(minutes=30), title=old_title, extra_receipts=(live,)
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(post.call_args.args[2]["environment"]["variables"]["TRAIN_PLATFORM"], "ios")
+
+    def test_newest_partial_live_receipt_supersedes_a_still_fresh_broader_receipt(self):
+        previous = {
+            "head_branch": "main",
+            "conclusion": "success",
+            "created_at": (self.NOW - timedelta(hours=1)).isoformat(),
+            "display_title": "Mobile daily train scope=both dry-run=false",
+        }
+        code, _stdout, _stderr, _summary, _github, post = self.run_main(
+            timedelta(minutes=30), title="Mobile daily train scope=ios dry-run=false", extra_receipts=(previous,)
+        )
+        self.assertEqual(code, 0)
+        variables = post.call_args.args[2]["environment"]["variables"]
+        self.assertEqual(variables["TRAIN_PLATFORM"], "ios")
+        self.assertEqual(variables["TRAIN_PIN_ANDROID"], "skip")
+
+    def test_malformed_scope_cannot_fall_back_to_the_legacy_default(self):
+        for title in (None, "Mobile daily train scope=ios", "Mobile daily train scope=unknown dry-run=false"):
+            with self.subTest(title=title):
+                code, _stdout, stderr, _summary, _github, post = self.run_main(
+                    timedelta(hours=1), title=title, extra_argv=("--gate-freeze-override", "operator")
+                )
+                self.assertEqual(code, 1)
+                self.assertIn("receipt scope is malformed", stderr)
+                post.assert_not_called()
+
+    def test_freeze_override_preserves_expired_receipt_scope(self):
+        code, _stdout, stderr, _summary, _github, post = self.run_main(
+            timedelta(hours=30),
+            title="Mobile daily train scope=android dry-run=false",
+            extra_argv=("--gate-freeze-override", "operator"),
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("LADDER FROZEN OVERRIDDEN", stderr)
+        self.assertEqual(post.call_args.args[2]["environment"]["variables"]["TRAIN_PLATFORM"], "android")
 
     def test_no_runs_at_all_freezes_and_says_so(self):
         code, stdout, _stderr, _summary, _github, post = self.run_main(None)
@@ -221,7 +315,7 @@ class GateFreshnessTests(unittest.TestCase):
             {"head_branch": "main", "conclusion": "success", "created_at": "2026-10-20T17:00:00"},
         ):
             with self.subTest(run=run), patch.object(dispatcher.subprocess, "run") as github:
-                github.return_value.stdout = json.dumps({"workflow_runs": [run]})
+                github.return_value.stdout = json.dumps({"workflow_runs": [run | {"display_title": "Mobile daily train scope=legacy dry-run=false"}]})
                 with self.assertRaises(dispatcher.DispatchError):
                     dispatcher.latest_gate_receipt()
 

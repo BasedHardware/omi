@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Jaa tallennuksen luotettavuusraportit",
+    "chunkTimelineSharingDescription": "Lähetä tallennusajat, lähetyksen tila ja laitteen tila Omin tukeen puuttuvien tallenteiden selvittämiseksi. Raportit eivät sisällä ääntä tai litterointeja.",
     "@@locale": "fi",
     "sessionExpiredSignInAgain": "Istunto on vanhentunut — kirjaudu uudelleen.",
     "appTitle": "Omi",
@@ -4996,5 +4998,21 @@
     "pairingDeviceStillConnecting": "Yhdistetään yhä · pidä laite puhelimen vieressä",
     "pairingDeviceTapToRetry": "Yritä uudelleen napauttamalla",
     "pairingStopConnecting": "Lopeta yhdistäminen",
-    "pairingNotNearbyCount": "Ei lähellä ({count})"
+    "pairingNotNearbyCount": "Ei lähellä ({count})",
+    "recapRecordedTitle": "Nauhoitettu",
+    "recapRecordedExplainer": "Tämän yhteenvedon keskusteluissa nauhoitettu puhe.",
+    "recapScreenTimeTitle": "Ruutuaika",
+    "recapScreenTimeExplainer": "Omi for Mac -sovelluksesta. Yli 5 minuutin taukoja ei lasketa.",
+    "recapNoMemories": "Ei uusia muistoja tässä yhteenvedossa.",
+    "recapNoTasks": "Ei uusia tehtäviä tässä yhteenvedossa.",
+    "newOwnerOfferTitle": "Ennen kuin lähdet",
+    "newOwnerOfferSubtitle": "Hanki Omi Pron ensimmäinen vuosi kertaluonteiseen hintaan uusille omistajille.",
+    "newOwnerOfferPeriod": "ensimmäiseltä vuodelta",
+    "newOwnerOfferThen": "Sen jälkeen {regular}/vuosi. Peruuta milloin tahansa.",
+    "newOwnerOfferEnds": "Tarjous päättyy {date}",
+    "newOwnerOfferCta": "Lunasta tarjous",
+    "newOwnerOfferFinePrint": "Tänään veloitetaan {price}. Uusiutuu hintaan {regular}/vuosi, ellet peru kohdassa Asetukset > Paketti ja käyttö.",
+    "newOwnerOfferRowMinutesMeta": "Pron ensimmäinen vuosi hintaan {price} {date} asti",
+    "newOwnerOfferLastDayTitle": "Uuden omistajan hinnan viimeinen päivä",
+    "newOwnerOfferLastDayMeta": "Pron ensimmäisen vuoden hinta {price} päättyy {date}"
 }

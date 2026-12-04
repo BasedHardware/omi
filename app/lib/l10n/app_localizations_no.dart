@@ -9,6 +9,13 @@ class AppLocalizationsNo extends AppLocalizations {
   AppLocalizationsNo([String locale = 'no']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Del rapporter om opptakspålitelighet';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Send opptakstidspunkter, opplastingsstatus og enhetens tilstand til Omi-brukerstøtte for å undersøke manglende opptak. Rapportene inneholder verken lyd eller transkripsjoner.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Økten er utløpt — logg på igjen.';
 
   @override
@@ -16627,5 +16634,63 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String pairingNotNearbyCount(int count) {
     return 'Ikke i nærheten ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Opptakstid';
+
+  @override
+  String get recapRecordedExplainer => 'Tale spilt inn i samtalene i denne oppsummeringen.';
+
+  @override
+  String get recapScreenTimeTitle => 'Skjermtid';
+
+  @override
+  String get recapScreenTimeExplainer => 'Fra Omi for Mac. Pauser over 5 minutter telles ikke.';
+
+  @override
+  String get recapNoMemories => 'Ingen nye minner i denne oppsummeringen.';
+
+  @override
+  String get recapNoTasks => 'Ingen nye oppgaver i denne oppsummeringen.';
+
+  @override
+  String get newOwnerOfferTitle => 'Før du går';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Få ditt første år med Omi Pro til en engangspris for nye eiere.';
+
+  @override
+  String get newOwnerOfferPeriod => 'det første året';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Deretter $regular/år. Avbryt når som helst.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Tilbudet avsluttes $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Få tilbudet';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price belastes i dag. Fornyes til $regular/år med mindre du avbryter under Innstillinger > Abonnement og forbruk.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Første år med Pro for $price frem til $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Siste dag med prisen for nye eiere';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Tilbudet på $price for første år med Pro avsluttes $date';
   }
 }

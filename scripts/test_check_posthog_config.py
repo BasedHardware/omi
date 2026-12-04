@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fixture tests for scripts/check_posthog_config.py (stdlib unittest)."""
 import contextlib
+from copy import deepcopy
 import datetime as dt
 import io
 import json
@@ -133,6 +134,29 @@ class CheckPostHogConfig(unittest.TestCase):
         doc = passing()
         del doc['events']['Memory Created']['reader']
         self.assertOneError(doc, 'kept at 100% with no reader')
+
+    def test_protected_event_coverage_across_all_sampling_stages(self):
+        prior = passing()
+        name = 'Memory Created'
+        prior['events'][name]['preserve_coverage'] = True
+        sampled = deepcopy(prior)
+        sampled['functions'][0]['events'].remove(name)
+        self.assertIn('100% to 2%', check.protected_coverage_errors(prior, sampled)[0])
+        self.assertEqual(check.protected_coverage_errors(sampled, prior), [])
+        dropped = deepcopy(prior)
+        dropped['functions'][2]['events'].append(name)
+        self.assertIn('100% to 0%', check.protected_coverage_errors(prior, dropped)[0])
+        self.assertIn('2% to 0%', check.protected_coverage_errors(sampled, dropped)[0])
+
+    def test_removing_protection_or_the_event_row_is_reported(self):
+        prior = passing()
+        name = 'Memory Created'
+        prior['events'][name]['preserve_coverage'] = True
+        doc = deepcopy(prior)
+        del doc['events'][name]['preserve_coverage']
+        self.assertIn('preserve_coverage was removed', check.protected_coverage_errors(prior, doc)[0])
+        del doc['events'][name]
+        self.assertIn('preserve_coverage was removed', check.protected_coverage_errors(prior, doc)[0])
 
     def test_debug_purpose_above_ceiling_without_waiver(self):
         doc = passing()

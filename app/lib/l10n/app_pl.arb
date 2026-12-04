@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Udostępniaj raporty o niezawodności nagrywania",
+    "chunkTimelineSharingDescription": "Wysyłaj godziny nagrań, stan przesyłania i stan urządzenia do pomocy technicznej Omi, aby pomóc w wyjaśnieniu brakujących nagrań. Raporty nie zawierają dźwięku ani transkrypcji.",
     "@@locale": "pl",
     "sessionExpiredSignInAgain": "Sesja wygasła — zaloguj się ponownie.",
     "appTitle": "Omi",
@@ -5031,5 +5033,21 @@
     "pairingDeviceStillConnecting": "Nadal trwa łączenie · trzymaj urządzenie przy telefonie",
     "pairingDeviceTapToRetry": "Dotknij, aby spróbować ponownie",
     "pairingStopConnecting": "Zatrzymaj łączenie",
-    "pairingNotNearbyCount": "Nie w pobliżu ({count})"
+    "pairingNotNearbyCount": "Nie w pobliżu ({count})",
+    "recapRecordedTitle": "Czas nagrywania",
+    "recapRecordedExplainer": "Mowa nagrana w rozmowach z tego podsumowania.",
+    "recapScreenTimeTitle": "Czas przed ekranem",
+    "recapScreenTimeExplainer": "Z Omi dla Mac. Przerwy dłuższe niż 5 minut nie są liczone.",
+    "recapNoMemories": "Brak nowych wspomnień w tym podsumowaniu.",
+    "recapNoTasks": "Brak nowych zadań w tym podsumowaniu.",
+    "newOwnerOfferTitle": "Zanim wyjdziesz",
+    "newOwnerOfferSubtitle": "Zdobądź pierwszy rok Omi Pro w jednorazowej cenie dla nowych właścicieli.",
+    "newOwnerOfferPeriod": "za pierwszy rok",
+    "newOwnerOfferThen": "Potem {regular}/rok. Anuluj w dowolnym momencie.",
+    "newOwnerOfferEnds": "Oferta kończy się {date}",
+    "newOwnerOfferCta": "Odbierz ofertę",
+    "newOwnerOfferFinePrint": "Dziś pobierzemy {price}. Plan odnowi się za {regular}/rok, chyba że anulujesz w „Ustawienia > Plan i wykorzystanie”.",
+    "newOwnerOfferRowMinutesMeta": "Pierwszy rok Pro za {price} do {date}",
+    "newOwnerOfferLastDayTitle": "Ostatni dzień ceny dla nowych właścicieli",
+    "newOwnerOfferLastDayMeta": "Cena {price} za pierwszy rok Pro obowiązuje do {date}"
 }

@@ -392,6 +392,26 @@ environments:
         # a slow Firestore pass finishes instead of being killed and retried.
         attempt_deadline: 1800s
         owner: backend/docs/runbooks/batch-stuck-census.md
+      - name: batch-stock-census-ages
+        lifecycle: planned
+        region: us-central1
+        schedule: "5 * * * *"
+        time_zone: UTC
+        state: ENABLED
+        target:
+          type: http
+          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/batch-census/run?age_distribution=true
+          method: POST
+          oidc:
+            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
+            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        attempt_deadline: 1800s
+        owner: backend/docs/runbooks/batch-stuck-census.md
       - name: error-class-alerts-sweep
         region: us-central1
         schedule: "*/15 * * * *"
@@ -472,3 +492,23 @@ environments:
           min_backoff: 5s
         attempt_deadline: 600s
         owner: backend/docs/runbooks/conversations-v3.md
+      # Prod only, like conversations v3: a dev sweeper would push real users from production Firestore.
+      - name: new-owner-offer-last-call-hourly
+        region: us-central1
+        schedule: "7 * * * *"
+        time_zone: Etc/UTC
+        state: ENABLED
+        target:
+          type: http
+          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v1/payments/new-owner-offer/last-call-sweep
+          method: POST
+          oidc:
+            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
+            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        attempt_deadline: 300s
+        owner: backend/routers/new_owner_offer.py

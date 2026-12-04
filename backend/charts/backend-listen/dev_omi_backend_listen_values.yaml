@@ -159,6 +159,20 @@ env:
     value: "true"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
     value: "true"
+  - name: LISTEN_LIFECYCLE_EPOCH
+    value: "on"
+  - name: PUSHER_CREATOR_FILTER_FIRST
+    value: "true"
+  - name: BATCH_READY_COUNT_CAP_ENABLED
+    value: "true"
+  - name: LIVE_PRIVACY_LEASE
+    value: "shadow"
+  - name: LIVE_PRIVACY_LEASE_SERVE_PERCENT
+    value: "0"
+  - name: LIVE_PRIVACY_LEASE_TOMBSTONES
+    value: "false"
+  - name: DELETION_MARKER_FOUND_CACHE
+    value: "false"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE

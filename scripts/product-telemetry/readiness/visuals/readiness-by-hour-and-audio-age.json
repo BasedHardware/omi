@@ -1,0 +1,62 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "fresh",
+        "settings": {
+          "display": {
+            "color": "#2a78d6",
+            "label": "Fresh audio",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      },
+      {
+        "column": "old_audio",
+        "settings": {
+          "display": {
+            "color": "#eb6834",
+            "label": "Old audio",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      },
+      {
+        "column": "all_audio",
+        "settings": {
+          "display": {
+            "color": "#898781",
+            "label": "All audio",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "showAnnotations": true,
+    "leftYAxisSettings": {
+      "label": "% of conversations",
+      "startAtZero": true
+    }
+  }
+}

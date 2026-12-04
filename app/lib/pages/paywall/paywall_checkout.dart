@@ -38,6 +38,7 @@ abstract final class PaywallCheckout {
     void Function(String message)? surface,
     int? trialDays,
     String? currency,
+    String? promotionCode,
   }) async {
     final provider = context.read<UsageProvider>();
     final l10n = context.l10n;
@@ -63,6 +64,8 @@ abstract final class PaywallCheckout {
       return PaywallCheckoutOutcome.failed;
     }
     if (provider.playBilledPurchaser) {
+      // A Stripe discount means nothing to Google Play: that offer is never sold there.
+      if (promotionCode != null) return PaywallCheckoutOutcome.failed;
       return _startPlay(context, plan: plan, interval: interval, source: source, report: report, trialDays: trialDays);
     }
     // A build that sells through Google Play starts no Stripe Checkout. A paid Stripe reader (a paywall still
@@ -79,8 +82,8 @@ abstract final class PaywallCheckout {
     }
     PlatformManager.instance.analytics.upgradePlanSelected(plan: plan, billingInterval: interval, source: source);
     try {
-      final session =
-          await provider.createUserCheckoutSession(priceId: priceId, trialDays: trialDays, currency: currency);
+      final session = await provider.createUserCheckoutSession(
+          priceId: priceId, trialDays: trialDays, currency: currency, promotionCode: promotionCode);
       if (!context.mounted) return PaywallCheckoutOutcome.cancelled;
       if (session != null && session['error'] == true) {
         // Checkout's 409 is an existing subscription, not a pending cancellation.

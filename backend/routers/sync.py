@@ -4773,6 +4773,8 @@ async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks
 
 @router.post('/v2/batch-census/run', include_in_schema=False)
 @read_origin('job:batch_census')
-async def run_batch_census(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    """Exact per-stock counts and oldest ages for the batch census registry."""
+async def run_batch_census(_retry_count: int = Depends(verify_cloud_tasks_oidc), age_distribution: bool = False):
+    """Serve the ten-minute stock census and its separately scheduled hourly age distribution."""
+    if age_distribution:
+        return JSONResponse(status_code=200, content=await batch_census.hourly_waiting_ages())
     return JSONResponse(status_code=200, content=await batch_census.snapshot())

@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Абагульваць справаздачы аб надзейнасці запісу",
+    "chunkTimelineSharingDescription": "Адпраўляйце час запісу, стан запампоўвання і прылады ў падтрымку Omi, каб дапамагчы знайсці прычыну знікнення запісаў. Справаздачы не ўключаюць аўдыя і расшыфроўкі.",
     "@@locale": "be",
     "sessionExpiredSignInAgain": "Сеанс скончыўся — увайдзіце зноў.",
     "@@last_modified": "2024-12-26",
@@ -12502,5 +12504,21 @@
     "pairingDeviceStillConnecting": "Усё яшчэ падключаем · трымаеце побач з тэлефонам",
     "pairingDeviceTapToRetry": "Націсніце, каб паспрабаваць яшчэ раз",
     "pairingStopConnecting": "Спыніць падключэнне",
-    "pairingNotNearbyCount": "Не поблизу ({count})"
+    "pairingNotNearbyCount": "Не поблизу ({count})",
+    "recapRecordedTitle": "Запісана",
+    "recapRecordedExplainer": "Маўленне, запісанае ў размовах гэтай зводкі.",
+    "recapScreenTimeTitle": "Экранны час",
+    "recapScreenTimeExplainer": "З Omi для Mac. Паўзы даўжэй за 5 хвілін не ўлічваюцца.",
+    "recapNoMemories": "Няма новых успамінаў у гэтай зводцы.",
+    "recapNoTasks": "Няма новых задач у гэтай зводцы.",
+    "newOwnerOfferTitle": "Перш чым пайсці",
+    "newOwnerOfferSubtitle": "Атрымайце першы год Omi Pro па разовай цане для новых уладальнікаў.",
+    "newOwnerOfferPeriod": "за першы год",
+    "newOwnerOfferThen": "Потым {regular}/год. Адмяняйце ў любы час.",
+    "newOwnerOfferEnds": "Прапанова заканчваецца {date}",
+    "newOwnerOfferCta": "Атрымаць прапанову",
+    "newOwnerOfferFinePrint": "Сёння спісваецца {price}. Падпіска падаўжаецца па {regular}/год, калі вы не адменіце яе ў «Параметры > План і выкарыстанне».",
+    "newOwnerOfferRowMinutesMeta": "Першы год Pro за {price} да {date}",
+    "newOwnerOfferLastDayTitle": "Апошні дзень цаны для новых уладальнікаў",
+    "newOwnerOfferLastDayMeta": "Прапанова {price} за першы год Pro заканчваецца {date}"
 }
