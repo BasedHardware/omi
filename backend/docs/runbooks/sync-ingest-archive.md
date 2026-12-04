@@ -136,8 +136,10 @@ Consent-off mobile uploads are accepted without cloud archival.
 ## Step 3 canonical regional routing
 
 Deploy the successor binding with both write percentages at 0 and raw-live
-discovery disabled. After the mixed-history hold-and-erasure gate in
-[SCA-6559](https://multica.ai/issues/SCA-6559), start the WAL write cohort at 1%
+discovery disabled. Use `backend/scripts/check_sync_staging_lifecycle.py` from
+the read-only Release tier with the successor binding set to check that an age
+Delete cannot reach retained originals. After the mixed-history hold-and-erasure
+gate in [SCA-6559](https://multica.ai/issues/SCA-6559), start the WAL write cohort at 1%
 using `AUDIO_CANONICAL_REGIONAL_WAL_PERCENT`. Check dual-bucket reads and
 erasure throughout one 24-hour canary day. Ramp WAL to 100% after the canary
 passes. Roll back new WAL assignments by returning its percentage to 0 and
