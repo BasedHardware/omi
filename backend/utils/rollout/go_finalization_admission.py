@@ -167,7 +167,8 @@ def go_finalization_decision(uid: str) -> tuple[Engine, Reason]:
     bucket_percent = _switch.bucket_percent()
     if bucket_percent is None:
         return 'python', 'closed'
-    if bucket_percent > 0 and policy.valid_uid(uid) and _owner_bucket(uid) < bucket_percent * 100:
+    # Compare in percent units so multiplying a fractional threshold cannot round it up.
+    if bucket_percent > 0 and policy.valid_uid(uid) and _owner_bucket(uid) / 100 < bucket_percent:
         return 'go', 'bucket'
     try:
         member = policy.in_rollout_cohort(uid, COHORT)

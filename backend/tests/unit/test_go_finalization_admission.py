@@ -95,13 +95,13 @@ def test_bucket_ramp_is_monotonic_and_uses_one_read_per_refresh(member):
 
 def test_bucket_threshold_is_exclusive_and_skips_membership(monkeypatch, member):
     reader, clock = configure(
-        env(100, **{store.GO_FINALIZATION_BUCKET_PERCENT: 46.69}),
-        env(100, **{store.GO_FINALIZATION_BUCKET_PERCENT: 46.70}),
+        env(100, **{store.GO_FINALIZATION_BUCKET_PERCENT: 33.34}),
+        env(100, **{store.GO_FINALIZATION_BUCKET_PERCENT: 33.35}),
     )
-    assert admission.go_finalization_decision('synthetic-other') == ('python', 'not_member')
+    assert admission.go_finalization_decision('synthetic-33') == ('python', 'not_member')
     monkeypatch.setattr(policy, 'in_rollout_cohort', lambda *args: pytest.fail('bucket must bypass membership'))
     clock.now += admission.TTL_SECONDS
-    assert admission.go_finalization_decision('synthetic-other') == ('go', 'bucket')
+    assert admission.go_finalization_decision('synthetic-33') == ('go', 'bucket')
     assert reader.calls == 2
 
 
