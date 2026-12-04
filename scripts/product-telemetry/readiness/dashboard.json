@@ -78,12 +78,12 @@
     {
       "layout": {
         "h": 6,
-        "w": 12,
+        "w": 6,
         "x": 0,
         "y": 12
       },
-      "name": "Conversation readiness within 5 minutes",
-      "description": "Daily, New York time. Record created is the median account rate for accounts with at least five eligible records. Transcript and combined are shares of automatically ended v3 conversations eventually listed on Home. The last day is partial.",
+      "name": "Fresh audio · Conversation readiness within 5 minutes",
+      "description": "Fresh audio means every required audio piece reached the server less than 10 minutes after its recording ended. Each line shows the share of automatically ended v3 conversations in this group that later appeared on Home and reached that milestone within 5 minutes of the last speech. Days use New York time. The last day is partial.",
       "sql": "conversation-readiness-within-5-minutes",
       "filters": {
         "dateRange": {
@@ -92,7 +92,34 @@
           "excludeIncompletePeriods": false
         }
       },
-      "visual": "conversation-readiness-within-5-minutes"
+      "visual": "conversation-readiness-within-5-minutes",
+      "parameters": {
+        "audio": "fresh"
+      },
+      "show_description": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 12
+      },
+      "name": "Old audio · Conversation readiness within 5 minutes",
+      "description": "Old audio means at least one required audio piece reached the server 10 minutes or more after its recording ended. Each line shows the share of automatically ended v3 conversations in this group that later appeared on Home and reached that milestone within 5 minutes of the last speech. Days use New York time. The last day is partial.",
+      "sql": "conversation-readiness-within-5-minutes",
+      "filters": {
+        "dateRange": {
+          "date_from": "-8d",
+          "explicitDate": false,
+          "excludeIncompletePeriods": false
+        }
+      },
+      "visual": "conversation-readiness-within-5-minutes",
+      "parameters": {
+        "audio": "old"
+      },
+      "show_description": true
     },
     {
       "layout": {
@@ -101,7 +128,7 @@
         "x": 0,
         "y": 18
       },
-      "body": "## Choose what “ready” means\n\n[Card and transcript](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Card%20and%20transcript%22%7D)　•　[Transcript ready](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Transcript%20ready%22%7D)　•　[Record created](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Record%20created%22%7D)\n\nSelect a definition here or use **Conversation readiness** in the toolbar. The seven speed charts follow your choice. The comparison above shows all three. The checkpoint table and deadline breakdown always explain **Card and transcript**.\n\nThe time charts below show fixed percentile lines. Record creation uses Firestore’s creation timestamp.\n\nThe clock starts at the last recorded speech. Firestore can create the record before or after the server stores the transcript. **Card and transcript** requires both. The app displays the card on Home separately.\n\nSpeed data through **@@cutoff_label@@**. The latest day is partial. Firestore snapshots are refreshed manually."
+      "body": "## Choose what “ready” means\n\n[Card and transcript](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Card%20and%20transcript%22%7D)　•　[Transcript ready](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Transcript%20ready%22%7D)　•　[Record created](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Record%20created%22%7D)\n\nSelect a definition here or use **Conversation readiness** in the toolbar. The seven speed charts follow your choice. The two charts above show all three measures separately for fresh and old audio. Conversations without enough information to classify their audio are excluded from both charts. The checkpoint table and deadline breakdown always explain **Card and transcript**.\n\nThe time charts below show fixed percentile lines. Record creation uses Firestore’s creation timestamp.\n\nThe clock starts at the last recorded speech. Firestore can create the record before or after the server stores the transcript. **Card and transcript** requires both. The app displays the card on Home separately.\n\nSpeed data through **@@cutoff_label@@**. The latest day is partial. Firestore snapshots are refreshed manually."
     },
     {
       "layout": {
@@ -159,7 +186,7 @@
         "y": 24
       },
       "name": "Five-minute readiness funnel · today",
-      "description": "Both paths start with the same eligible conversations and meet at metric 3. The middle bars show the independent record-creation and transcript checkpoints. Record creation uses the funnel population. The original account median is on the comparison chart.",
+      "description": "Both paths start with the same eligible conversations and meet at metric 3. The middle bars show the independent record-creation and transcript checkpoints. Record creation uses the funnel population.",
       "sql": "five-minute-readiness-funnel-today",
       "visual": "five-minute-readiness-funnel-today"
     },
@@ -235,12 +262,8 @@
         "y": 40
       },
       "name": "Time in each batch stage · median",
-      "description": "Uncapped minutes spent in each interval after last speech, per matched batch conversation with both timestamps present and in order. Late record creation contributes only after the transcript is ready. Each point is calculated from individual intervals.",
-      "sql": "batch-checkpoint-duration",
-      "parameters": {
-        "stat": "p50_s",
-        "mode": "interval"
-      },
+      "description": "Median minutes between adjacent checkpoints for matched batch conversations with both timestamps in order. To change only this tile, open ⋯ → Set override → Properties. Set age_bucket to Fresh audio or Old audio. Clear the property for All audio.",
+      "sql": "batch-stage-median-by-audio",
       "visual": "time-in-each-batch-stage-median"
     },
     {
