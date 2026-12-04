@@ -13,7 +13,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Khoảng 12 giờ một lần, chia sẻ thời gian ghi chính xác của từng đoạn, trạng thái tải lên và xác nhận, cùng tình trạng thiết bị với bộ phận hỗ trợ Omi. Báo cáo được liên kết với tài khoản của bạn và lưu trong 30 ngày, không chứa âm thanh hay văn bản hội thoại. Báo cáo cũng được gửi khi bạn mở màn hình này, tối đa một lần mỗi phút.';
+      'Gửi thời gian ghi âm, trạng thái tải lên và tình trạng thiết bị cho bộ phận hỗ trợ Omi để tìm hiểu nguyên nhân mất bản ghi. Báo cáo không chứa âm thanh hay bản chép lời.';
 
   @override
   String get sessionExpiredSignInAgain => 'Phiên đã hết hạn — hãy đăng nhập lại.';
@@ -16633,5 +16633,64 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String pairingNotNearbyCount(int count) {
     return 'Không ở gần ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Đã ghi âm';
+
+  @override
+  String get recapRecordedExplainer => 'Giọng nói được ghi âm trong các cuộc trò chuyện của bản tóm tắt này.';
+
+  @override
+  String get recapScreenTimeTitle => 'Thời gian sử dụng màn hình';
+
+  @override
+  String get recapScreenTimeExplainer => 'Từ Omi cho Mac. Các khoảng nghỉ trên 5 phút không được tính.';
+
+  @override
+  String get recapNoMemories => 'Không có kỷ niệm mới trong bản tóm tắt này.';
+
+  @override
+  String get recapNoTasks => 'Không có nhiệm vụ mới trong bản tóm tắt này.';
+
+  @override
+  String get newOwnerOfferTitle => 'Trước khi bạn đi';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Nhận năm đầu tiên của Omi Pro với giá dành riêng cho chủ sở hữu mới, chỉ một lần.';
+
+  @override
+  String get newOwnerOfferPeriod => 'cho năm đầu tiên';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Sau đó $regular/năm. Hủy bất cứ lúc nào.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Ưu đãi kết thúc vào $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Nhận ưu đãi';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Hôm nay thanh toán $price. Gia hạn với giá $regular/năm trừ khi bạn hủy trong Cài đặt > Gói & Mức sử dụng.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Năm đầu tiên của Pro giá $price đến $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Ngày cuối cùng của giá dành cho chủ sở hữu mới';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Giá $price cho năm đầu tiên của Pro kết thúc vào $date';
   }
 }

@@ -31,6 +31,7 @@ import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/account_cutover/account_cutover_gate.dart';
+import 'package:omi/services/time_zone_sync.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
@@ -478,6 +479,7 @@ class _AppShellState extends State<AppShell> {
       context.read<IntegrationProvider>().loadFromBackend();
 
       NotificationService.instance.saveNotificationToken();
+      unawaited(TimeZoneSync.instance.syncIfChanged());
     } else {
       if (!PlatformManager.instance.isAnalyticsSupported) {
         await PlatformManager.instance.intercom.loginUnidentifiedUser();

@@ -10,8 +10,10 @@ from google.api_core.exceptions import AlreadyExists, NotFound
 
 from config.parked_conversations import parked_terminal_status_enabled
 from database._client import db
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.fsr_read_cache import cache_writer
 from database import privacy_check_metrics as metrics
+from database import live_privacy_lease
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
@@ -27,6 +29,10 @@ _DEFERRED_BATCH_PURGES: ContextVar[Optional[Tuple[str, List[str]]]] = ContextVar
 
 
 def is_deleted(uid: str, conversation_id: str) -> bool:
+    """Inside ``live_privacy_lease.before_write()`` a live operation's socket lease may answer.
+
+    Only a check made before a write opts in (SCA-3508 L1). A re-check after a write stays live.
+    """
     metrics.called('tombstone')
 
     def live():
@@ -34,7 +40,19 @@ def is_deleted(uid: str, conversation_id: str) -> bool:
             'tombstone', db.collection('users').document(uid).collection(COLLECTION).document(conversation_id), uid=uid
         ).exists
 
-    return not decide('tombstone', uid, db, conversation_id, live, 'tombstone_negative_cache')
+    def checked() -> bool:
+        return bool(decide('tombstone', uid, db, conversation_id, live, 'tombstone_negative_cache'))
+
+    if not live_privacy_lease.before_write_active():
+        return not checked()
+    return not live_privacy_lease.consult(
+        'tombstone',
+        uid,
+        db,
+        'tombstone:' + conversation_id,
+        checked,
+        serve_allowed=live_privacy_lease.tombstones_serve(),
+    )
 
 
 @contextmanager
@@ -156,7 +174,8 @@ def accept_deletion(
         else:
             transaction.set(obligation_ref, owed_fields)
 
-    _in_transaction(client, body)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
+        _in_transaction(client, body)
 
 
 def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_client: Any = None) -> None:

@@ -1425,6 +1425,10 @@ export interface Chunk {
   state: "empty_local" | "miss" | "uploaded" | "synced" | "corrupted" | "outsideRecoveryWindow" | "unsupportedAudio" | "uploadRejected";
 }
 
+export interface ChunkDiagnosticsReceipt {
+  accepted: boolean;
+}
+
 export interface ChunkReport {
   build?: number | null;
   chunks: Array<Chunk>;
@@ -1434,6 +1438,8 @@ export interface ChunkReport {
   omitted: number;
   page: number;
   pages: number;
+  phone_intervals?: Array<PhoneInterval> | null;
+  phone_storage?: PhoneStorage | null;
   platform: "ios" | "android";
   report_id: string;
   since_ms: number;
@@ -2133,6 +2139,14 @@ export interface DailySummaryActionItem {
   source_conversation_id?: string | null;
 }
 
+export interface DailySummaryConversationRef {
+  duration_seconds?: number | null;
+  emoji?: string | null;
+  id?: string | null;
+  started_at?: string | null;
+  title?: string | null;
+}
+
 export interface DailySummaryDayStats {
   action_items_count?: number | null;
   action_items_created?: number | null;
@@ -2143,6 +2157,7 @@ export interface DailySummaryDayStats {
   summarized_conversations?: number | null;
   total_conversations?: number | null;
   total_duration_minutes?: number | null;
+  watching_by_hour?: Array<DailySummaryHourMinutes> | null;
   watching_coverage?: string | null;
   watching_minutes?: number | null;
   watching_minutes_basis?: string | null;
@@ -2152,6 +2167,11 @@ export interface DailySummaryDayStats {
 export interface DailySummaryDecisionMade {
   conversation_id?: string | null;
   decision?: string | null;
+}
+
+export interface DailySummaryHourMinutes {
+  hour?: string | null;
+  minutes?: number | null;
 }
 
 export interface DailySummaryKnowledgeNugget {
@@ -2169,6 +2189,7 @@ export interface DailySummaryLocationPin {
 
 export interface DailySummaryResponse {
   action_items?: Array<DailySummaryActionItem> | null;
+  conversation_refs?: Array<DailySummaryConversationRef> | null;
   created_at?: string | null;
   date?: string | null;
   day_emoji?: string | null;
@@ -2182,6 +2203,8 @@ export interface DailySummaryResponse {
   overview?: string | null;
   stats?: DailySummaryDayStats | null;
   unresolved_questions?: Array<DailySummaryUnresolvedQuestion> | null;
+  window_end?: string | null;
+  window_start?: string | null;
   [key: string]: unknown;
 }
 
@@ -4046,6 +4069,16 @@ export interface MoveConversationRequest {
   folder_id?: string | null;
 }
 
+export interface NewOwnerOfferResponse {
+  currency?: string | null;
+  expires_at?: number | null;
+  offer_amount?: number | null;
+  price_id?: string | null;
+  promotion_code?: string | null;
+  regular_amount?: number | null;
+  state: string;
+}
+
 export interface NormalizedContextMatch {
   signals: Array<ContextMatchSignal>;
   subject_id: string;
@@ -4361,6 +4394,24 @@ export interface PhoneCallQuota {
   reset_at?: number | null;
 }
 
+export interface PhoneInterval {
+  app_state: "resumed" | "inactive" | "hidden" | "paused" | "detached" | "mixed" | "unknown";
+  batch_body_attempted_bytes: number;
+  ble_bytes: number;
+  cpu_ms?: number | null;
+  end_ms: number;
+  interval_id: string;
+  mode: "phone_live" | "phone_batch" | "pendant_live" | "pendant_batch" | "upload";
+  network: "wifi" | "cellular" | "offline" | "other" | "mixed" | "unknown";
+  rss_end_bytes: number;
+  rss_start_bytes: number;
+  start_ms: number;
+  thermal_elevated?: boolean | null;
+  unplugged_endpoint_drop_pp?: number | null;
+  wal_written_bytes: number;
+  websocket_bytes: number;
+}
+
 export interface PhoneMutationResponse {
   success: boolean;
 }
@@ -4375,6 +4426,15 @@ export interface PhoneNumberResponse {
 
 export interface PhoneNumbersResponse {
   numbers: Array<PhoneNumberResponse>;
+}
+
+export interface PhoneStorage {
+  audio_bytes: number;
+  cache_bytes: number;
+  database_bytes: number;
+  model_bytes: number;
+  observed_ms: number;
+  other_bytes: number;
 }
 
 export interface PlanIdentitySubscription {
@@ -7108,6 +7168,7 @@ export interface OmiApiSchemas {
   "CheckVerificationRequest": CheckVerificationRequest;
   "CheckVerificationResponse": CheckVerificationResponse;
   "Chunk": Chunk;
+  "ChunkDiagnosticsReceipt": ChunkDiagnosticsReceipt;
   "ChunkReport": ChunkReport;
   "ChunkSpan": ChunkSpan;
   "CleanerMemory": CleanerMemory;
@@ -7188,8 +7249,10 @@ export interface OmiApiSchemas {
   "CustomerPortalSessionResponse": CustomerPortalSessionResponse;
   "DailySummariesResponse": DailySummariesResponse;
   "DailySummaryActionItem": DailySummaryActionItem;
+  "DailySummaryConversationRef": DailySummaryConversationRef;
   "DailySummaryDayStats": DailySummaryDayStats;
   "DailySummaryDecisionMade": DailySummaryDecisionMade;
+  "DailySummaryHourMinutes": DailySummaryHourMinutes;
   "DailySummaryKnowledgeNugget": DailySummaryKnowledgeNugget;
   "DailySummaryLocationPin": DailySummaryLocationPin;
   "DailySummaryResponse": DailySummaryResponse;
@@ -7436,6 +7499,7 @@ export interface OmiApiSchemas {
   "MobileFeedbackRequest": MobileFeedbackRequest;
   "MonthlySwitchRequest": MonthlySwitchRequest;
   "MoveConversationRequest": MoveConversationRequest;
+  "NewOwnerOfferResponse": NewOwnerOfferResponse;
   "NormalizedContextMatch": NormalizedContextMatch;
   "NormalizedContextSnapshot": NormalizedContextSnapshot;
   "NormalizedRect": NormalizedRect;
@@ -7479,9 +7543,11 @@ export interface OmiApiSchemas {
   "PersonConfidenceReason": PersonConfidenceReason;
   "PersonRef": PersonRef;
   "PhoneCallQuota": PhoneCallQuota;
+  "PhoneInterval": PhoneInterval;
   "PhoneMutationResponse": PhoneMutationResponse;
   "PhoneNumberResponse": PhoneNumberResponse;
   "PhoneNumbersResponse": PhoneNumbersResponse;
+  "PhoneStorage": PhoneStorage;
   "PlanIdentitySubscription": PlanIdentitySubscription;
   "PlanIdentityUserSubscriptionResponse": PlanIdentityUserSubscriptionResponse;
   "PlanLimits": PlanLimits;
@@ -11012,7 +11078,7 @@ export interface OmiApiPaths {
     post: {
       operationId: "upload_chunk_diagnostics_v1_mobile_chunk_diagnostics_post";
       responses: {
-        "201": unknown;
+        "201": ChunkDiagnosticsReceipt;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -11092,6 +11158,26 @@ export interface OmiApiPaths {
       operationId: "create_customer_portal_endpoint_v1_payments_customer_portal_post";
       responses: {
         "200": CustomerPortalSessionResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/new-owner-offer": {
+    get: {
+      operationId: "get_new_owner_offer_endpoint_v1_payments_new_owner_offer_get";
+      responses: {
+        "200": NewOwnerOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/new-owner-offer/start": {
+    post: {
+      operationId: "start_new_owner_offer_endpoint_v1_payments_new_owner_offer_start_post";
+      responses: {
+        "200": NewOwnerOfferResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -19666,7 +19752,7 @@ export async function unlink_v1_messaging_links__link_id__delete(path: { link_id
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function upload_chunk_diagnostics_v1_mobile_chunk_diagnostics_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ChunkReport, init?: OmiApiClientInit): Promise<unknown> {
+export async function upload_chunk_diagnostics_v1_mobile_chunk_diagnostics_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ChunkReport, init?: OmiApiClientInit): Promise<ChunkDiagnosticsReceipt> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/mobile/chunk-diagnostics`;
   const _search = "";
@@ -19824,6 +19910,46 @@ export async function create_customer_portal_endpoint_v1_payments_customer_porta
       ...init?.headers,
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function get_new_owner_offer_endpoint_v1_payments_new_owner_offer_get(header: { X_App_Platform?: string, X_Omi_Storefront_Region?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<NewOwnerOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/new-owner-offer`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Omi_Storefront_Region !== undefined ? { "X-Omi-Storefront-Region": String(header.X_Omi_Storefront_Region) } : {}),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function start_new_owner_offer_endpoint_v1_payments_new_owner_offer_start_post(header: { X_App_Platform?: string, X_Omi_Storefront_Region?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<NewOwnerOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/new-owner-offer/start`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Omi_Storefront_Region !== undefined ? { "X-Omi-Storefront-Region": String(header.X_Omi_Storefront_Region) } : {}),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
@@ -24760,4 +24886,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 563 client methods generated.
+// Total: 565 client methods generated.

@@ -1,0 +1,100 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "ios_foreground",
+        "settings": {
+          "display": {
+            "color": "#2563eb",
+            "label": "iOS · foreground"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " pp/h",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "ios_background",
+        "settings": {
+          "display": {
+            "color": "#0e7490",
+            "label": "iOS · background"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " pp/h",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "android_foreground",
+        "settings": {
+          "display": {
+            "color": "#c2410c",
+            "label": "Android · foreground"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " pp/h",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "android_background",
+        "settings": {
+          "display": {
+            "color": "#9333a8",
+            "label": "Android · background"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " pp/h",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "ios_mixed",
+        "settings": {
+          "display": {
+            "color": "#64748b",
+            "label": "iOS · mixed"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " pp/h",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "android_mixed",
+        "settings": {
+          "display": {
+            "color": "#92743b",
+            "label": "Android · mixed"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " pp/h",
+            "decimalPlaces": 2
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "showTotalRow": false,
+    "showNullsAsZero": false,
+    "leftYAxisSettings": {
+      "label": "Percentage points per hour"
+    }
+  }
+}

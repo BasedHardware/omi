@@ -83,6 +83,21 @@ void main() {
     }
   }
 
+  test('Stop refuses a clean result for an unindexed final microphone tail', () async {
+    SharedPreferencesUtil().uid = 'owner';
+    sync.setActiveRecordingSessionId('recording');
+    capture(1);
+    diskFull = true;
+    await expectLater(sync.finishRecording('recording', 'owner'), throwsA(isA<FileSystemException>()));
+    expect(sync.testWals.single.data, isNotEmpty);
+    expect(await WalFileManager.loadIndexedWals(), isEmpty);
+    diskFull = false;
+    await sync.finishRecording('recording', 'owner');
+    expect((await WalFileManager.loadIndexedWals()).single.recordingSessionId, 'recording');
+    sync.setActiveRecordingSessionId('successor');
+    await expectLater(sync.finishRecording('recording', 'owner'), throwsStateError);
+  });
+
   test('periodic drain swallows a disk-full index save and retries on the next tick', () async {
     capture(1000);
     diskFull = true;
