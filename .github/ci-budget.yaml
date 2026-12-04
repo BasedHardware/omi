@@ -569,13 +569,13 @@
       "runs_on": "xcode-27"
     },
     "desktop-swift-ci.yml/desktop-swift": {
-      "budget_p50_minutes": 1,
+      "budget_p50_minutes": 0.1,
       "display_name": "Desktop Swift Build & Tests",
-      "expected_merge_group_runs_per_day": 8.49,
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 30,
-      "if": "${{ always() && needs.changes.outputs.should_run == 'true' }}",
+      "expected_runs_per_day": 212,
+      "if": "${{ always() }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -584,7 +584,7 @@
         "desktop-swift-release-compile"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 8.49 merge-group runs/day, estimated from this job's existing PR-day selection rate (30.00/212.00) across 60 main merges/day; uncovered groups skip it and the merge queue reads skipped as success.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 8.49 merge-group runs/day, estimated from this job's existing PR-day selection rate (30.00/212.00) across 60 main merges/day; uncovered groups skip it and the merge queue reads skipped as success. Inventory refresh 2026-12-04 (SCA-4272; cause PR #27290 merged as 962db2d6f09c): its follow-up commit 66c3c7f9acd7 changed the desktop-swift job condition to `always()`, so the gate now reports on every PR and every merge group instead of only desktop-selected ones and exits in seconds when no desktop path was selected. The inventory records that condition, the full 212 PR runs/day and 60 merge-group runs/day, and a reseeded budget measured from the 27 completed post-change gate jobs on 2026-12-04 (2 s-5 s, median 3 s x 1.25 = 0.1 min); desktop-selected runs still execute the validation step. Runner, runner class, trigger set and caps are unchanged. Exact-main Release Eligibility had failed on the stale if (run 47264846283).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
