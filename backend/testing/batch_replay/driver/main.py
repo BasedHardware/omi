@@ -118,10 +118,24 @@ def main():
                     left = first.emitter.records[: a['records']]
                     right = list(reversed(second.emitter.records[: b['records']]))
                     if comparator:
+                        # The CLI's right input requires a Go envelope. The
+                        # temporary transport copy changes envelope fields only.
+                        tagged_right = [
+                            {
+                                **row,
+                                'envelope': {
+                                    **row['envelope'],
+                                    'side': 'go',
+                                    'emitter': 'go-replayd',
+                                    'route': 'go-all',
+                                },
+                            }
+                            for row in right
+                        ]
                         differences += compare_streams(
                             comparator,
                             b''.join(canonical(row) + b'\n' for row in left),
-                            b''.join(canonical(row) + b'\n' for row in right),
+                            b''.join(canonical(row) + b'\n' for row in tagged_right),
                             sha,
                         )
                     else:
@@ -130,7 +144,8 @@ def main():
             else:
                 with tempfile.TemporaryDirectory(prefix='batch-replay-') as temporary:
                     records, _ = run_candidate(args.candidate, Path(temporary), case)
-                differences = compare_streams(comparator, first.emitter.jsonl(), records, sha)
+                candidate_sha = json.loads(records.split(b'\n', 1)[0])['envelope']['impl_sha']
+                differences = compare_streams(comparator, first.emitter.jsonl(), records, candidate_sha)
             differences += sum(first.emitter.unattributed.values())
             total += differences
             print(f"{case['name']}: {differences} differences", flush=True)

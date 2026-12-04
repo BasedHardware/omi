@@ -14,8 +14,8 @@
 - Fault steps can pause a pump just before submitting audio. Other pause
   boundaries, record and WAL inputs, and relational clock cases need
   additional drivers.
-- The A/A equality check is local while the Go comparator is being integrated.
-  Candidate runs require the Go comparator.
+- A/A uses the local equality check by default. Candidate runs require
+  the shared Go comparator.
 
 The smoke comparison captures what both Python runs do with the pinned inputs.
 The simulator starts at the logical intake store, so S07 shows an admitted
@@ -26,7 +26,8 @@ checkpoint. S06 exercises a simulated provider receipt lookup after the real
 scheduler expires and reissues the lease.
 
 Use `--aa --comparator /path/to/batchcompare` to run the shared comparator on
-each checkpoint. The built-in A/A test also covers reordered emission and
+each checkpoint. The temporary right-hand stream has a Go envelope for
+CLI validation. Its decision payloads come from the second Python run. The built-in A/A test also covers reordered emission and
 stale lease recognition (`test_aa_compares_strict_payload_and_checks_lease_binding`).
 `test_loopback_candidate_transport` exercises a sandboxed protocol peer,
 including process startup, step order, checkpoints and stream collection.
