@@ -527,16 +527,16 @@ annual aggregates continue contributing after they age out of the 90-day API
 refresh. NUMERIC outputs round to nine decimal places. SaaS never includes GCP,
 LLM, STT, other infrastructure or excluded spend.
 
-`inputs_complete` requires all 30 posted days and no more than
-`max_uncategorized_usd` of uncategorized spend in the rolling 30-day window
-(2026-10-22: the cash-window gate; see below for the separate annual-history
-signal). The map defaults that threshold
-to `$2,500`. The existing BigQuery fields `unmapped_usd` and `unmapped_count`
+`inputs_complete` requires all 30 posted days. Uncategorized spend is excluded
+from the run rate and no longer holds a day incomplete (David 2026-12-04: the
+undercount is accepted; before that, more than `max_uncategorized_usd` in the
+rolling 30-day window blocked completeness, and one unnamed $4,416 payment
+blanked the settled margin for a month). `max_uncategorized_usd` (default
+`$2,500`) now only feeds the separate annual-history signal below. The existing BigQuery fields `unmapped_usd` and `unmapped_count`
 retain their names for loader/admin compatibility; they now mean uncategorized
 USD and transaction count. Unlabelled wires/ACH are `other_opex`, so the
-residual is mostly unlabelled card spend; anything above the threshold (for
-example a kind with no rule) blocks completeness while it remains in the 30-day
-window, then ages out; it is never added to SaaS. Add a category or vendor map rule when its nature is known.
+residual is mostly unlabelled card spend; it is reported in `unmapped_usd` and
+never added to SaaS. Add a category or vendor map rule when its nature is known.
 `annual_history_complete` is its own signal and now requires a full preceding
 365 covered days **regardless of configured annual vendors** — an empty
 override map no longer implies complete (2026-10-23, Luna r3 finding 4: the
@@ -886,6 +886,35 @@ else is the non-software memo. Standalone fee rows (`stripe_fee`, `stripe_fx_fee
 charge ids (Billing read), then expanded source charges (Charges read); with
 neither permission the artifact has `split=unavailable` and both Stripe ledger
 lines are absent (unavailable), never estimated.
+
+Subscription fees are recognized over the billing period each charge paid for
+(David 2026-12-04), the same basis as MRR: an annual plan's upfront fee is spread
+over its year, a monthly plan's over its month. Periods come from the paid
+invoice's line periods; the fee leg reaches back `RECOGNITION_HISTORY_DAYS` (366)
+for subscription charges so earlier annual periods land their slices in the window.
+The artifact carries `subscription_fee_recognized_usd` beside the cash
+`subscription_fee_usd`, and `stripe_fees_subscription` takes the recognized figure.
+Billing fees and charges whose invoice has no line period stay on their day. The
+expanded-source fallback has no periods, so the line stays on cash timing and its
+`note` says so. `stripe_fees_other` (memo) stays cash: all fees minus cash
+subscription fees. On 2026-11-30 the cash basis booked $382.00 against $167.11
+recognized; on 2026-12-02, $497.46 against $183.60. A paid invoice whose line period exceeds 400 days
+(not a plan interval) is booked on its charge day rather than failing the leg.
+
+Restating: only the days a spend run loads move to the recognized basis; older
+`spend_daily` days keep cash timing. So that no fee is counted twice in a sum across
+that boundary, charges created before `RECOGNITION_FROM` (2026-10-15) keep cash timing
+in the recognized figure too: their fee is on their charge day, restated or not. Only
+charges from 2026-10-15 on are spread. The rollout's spend backfill must start on or
+before 2026-10-15; the 2026-12-04 rollout restates the job's 60-day maximum
+(`SPEND_BACKFILL_CAP`), frontier minus 59 days. Annual charges from before the cutover
+stay front-loaded on their cash day, so recognized fees read low until those periods
+end; that is a timing understatement, never a double count. The loader enforces the order:
+`check_recognition_boundary` refuses a spend load whose first recognized day is after
+2026-10-15 while any `spend_daily` day since 2026-10-15 still holds a cash-timed
+subscription fee, and names the backfill to run. A scheduled run that lands between
+deploy and backfill fails loudly instead of double-counting; the backfill then
+restates the gap and the next run passes.
 
 **margin_daily.** Every spend load replaces the view `omi_finops.margin_daily`
 (`load_bigquery.MARGIN_DAILY_VIEW`): per settled date the variable, all-in and

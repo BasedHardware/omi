@@ -940,3 +940,21 @@ def test_plan_settlement_fingerprint_uses_the_same_accounting_payload_as_tv():
     assert "computed_at" not in revisions(query)
     assert "plan," in revisions(query)
     assert "CAST(usd AS STRING)" in revisions(query)
+
+
+def test_subscription_fee_line_takes_the_recognized_figure_when_present(modules, tmp_path):
+    """David 2026-12-04: the ledger books subscription fees over the billing period each
+    charge paid for; the other-fees memo stays cash (all fees minus cash subscription fees)."""
+    fixture = tmp_path / 'raw'
+    shutil.copytree(FIXTURE, fixture)
+    fees = json.loads((fixture / 'stripe_fee_daily.json').read_text())
+    for row in fees['rows']:
+        row['subscription_fee_recognized_usd'] = 61.25
+    write(fixture / 'stripe_fee_daily.json', fees)
+    out = tmp_path / 'out'
+    out.mkdir()
+    artifact = modules.assemble.assemble(fixture, out, DAY, DAY, DAY)
+    rows = {r['line']: r for r in artifact['rows'] if r['date'] == DAY}
+    assert rows['stripe_fees_subscription']['usd'] == pytest.approx(61.25)
+    assert 'billing period' in rows['stripe_fees_subscription']['note']
+    assert rows['stripe_fees_other']['usd'] == pytest.approx(81.84)
