@@ -72,7 +72,7 @@ func TestPhoneLedgerViewCarriesPrivacyAndAbsoluteRetry(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 30, 23, 59, 0, 0, time.UTC)
 	in := rules.PhonePollInput{
-		Found: true, OwnerMatches: true, GenerationMatches: true, Now: now,
+		Found: true, OwnerMatches: true, GenerationMatches: true, Now: now, Privacy: rules.PollPrivacyClear,
 		Siblings: []rules.PollSibling{{State: rules.Held, AllowanceHeld: true}},
 	}
 	fields := derivePhoneStatus(in).LedgerFields()
@@ -260,7 +260,7 @@ func (m *projectionMemory) LoadCompletion(_ context.Context, g queue.Guarded, _ 
 	partial := m.result != nil && m.result.Outcome == rules.ContentPartial
 	settlement := rules.SettlementInput{Upload: m.upload, Existing: m.result, PartialLedger: partial, PriorCharge: m.priorCharge}
 	poll := rules.PhonePollInput{Found: true, OwnerMatches: true, GenerationMatches: true, JobID: m.upload.UploadID,
-		Lane: m.upload.Lane, TotalFiles: m.upload.TotalFiles, Now: m.now}
+		Lane: m.upload.Lane, TotalFiles: m.upload.TotalFiles, Now: m.now, Privacy: rules.PollPrivacyClear}
 	for i, unit := range m.upload.Units {
 		sibling, state := m.completionSibling(unit, int64(i+1))
 		settlement.Siblings = append(settlement.Siblings, sibling)
