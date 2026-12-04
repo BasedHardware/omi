@@ -139,6 +139,15 @@ export function buildFocusPrompt(context: FocusContextData, history: ScreenAnaly
   if (contextBlock) parts.push(contextBlock)
   const historyBlock = formatHistory(history)
   if (historyBlock) parts.push(historyBlock)
-  parts.push('Now analyze this new screenshot:')
+  // Numbered keys, not a compound sentence: small vision models follow the first
+  // instruction of a multi-question prompt and silently drop the rest, and the
+  // responseSchema alone never reaches them as prompt text.
+  parts.push(
+    'Now analyze this new screenshot. Respond with only a JSON object with exactly these keys:\n' +
+      '1) status: "focused" or "distracted"\n' +
+      '2) app_or_site: the app or website visible in the main window\n' +
+      '3) description: brief description of what is on screen\n' +
+      '4) message: short coaching message, 100 characters max'
+  )
   return parts.join('\n\n')
 }
