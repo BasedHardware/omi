@@ -193,6 +193,14 @@ def _storage_prefixes(uid: str, conversation_id: str) -> list[tuple[str, str]]:
         (sync, f'raw-live/{uid}/{conversation_id}/'),
         (sync, f'playback/{uid}/{conversation_id}/'),
         (_memories_recordings_bucket(), f'{uid}/{conversation_id}.wav'),
+        # The regional derived bucket keeps a 7-day soft delete (David 2026-12-03, SCA-6215), so its
+        # erased copies stay recoverable until they expire; list the conversation-scoped prefixes the
+        # erasure sweeps there so the report shows them as pending soft-delete expiry.
+        *[
+            (derived, f'{prefix}/{uid}/{conversation_id}/')
+            for derived in filter(None, [(os.getenv('BUCKET_AUDIO_DERIVED') or '').strip()])
+            for prefix in ('chunks', 'audio', 'merged', 'playback')
+        ],
     ]
 
 
@@ -214,8 +222,16 @@ def _list_prefix(storage: Any, bucket: str, prefix: str, counters: _Counters) ->
         'noncurrent': 0,
         'soft_deleted': 0,
         'soft_delete': 'listed',
+        # A soft-deleted copy is erased from serving but recoverable until its hard-delete time,
+        # so it is reported as pending expiry, never as complete physical erasure
+        # (docs/runbooks/audio-cleanup-custody.md, derived-bucket exception).
+        'soft_deleted_status': None,
+        'earliest_soft_deleted': None,
+        'latest_hard_delete': None,
     }
     created: list[Any] = []
+    soft_deleted_at: list[Any] = []
+    hard_delete_at: list[Any] = []
 
     def add(blob: Any, kind: str) -> None:
         report['objects'] += 1
@@ -233,12 +249,20 @@ def _list_prefix(storage: Any, bucket: str, prefix: str, counters: _Counters) ->
     try:
         for blob in storage.list_blobs(bucket, prefix=prefix, soft_deleted=True):
             add(blob, 'soft_deleted')
+            if getattr(blob, 'soft_delete_time', None) is not None:
+                soft_deleted_at.append(blob.soft_delete_time)
+            if getattr(blob, 'hard_delete_time', None) is not None:
+                hard_delete_at.append(blob.hard_delete_time)
     except Exception as exc:  # noqa: BLE001 - buckets without soft delete reject the listing
         report['soft_delete'] = f'unavailable: {type(exc).__name__}'
 
     if created:
         report['earliest_created'] = _iso(min(created))
         report['latest_created'] = _iso(max(created))
+    if report['soft_deleted']:
+        report['soft_deleted_status'] = 'pending soft-delete expiry'
+        report['earliest_soft_deleted'] = _iso(min(soft_deleted_at)) if soft_deleted_at else None
+        report['latest_hard_delete'] = _iso(max(hard_delete_at)) if hard_delete_at else None
     return report
 
 

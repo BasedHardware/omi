@@ -15,6 +15,7 @@ from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline import require_record_protocol_ready
 from config.record_audio import record_identity, require_record_audio_barrier, restore_pending
 from config.record_seal_rules import token_lease_mode
+from config.record_drain import record_intake_extended_fresh_enabled
 from config.record_latency import recent_record_end, record_fresh_merge_enabled, record_notes_eager_enabled
 from database.batch_pipeline_store import Store
 from database import batch_pipeline_allowance_hold as allowance_hold
@@ -330,10 +331,17 @@ def admit(
                     # recording ages out or the urgency switch changes later.
                     if not binding.partial_record and record_notes_eager_enabled():
                         job['record_notes_after_complete'] = True
-                    if record_fresh_merge_enabled():
-                        # Seal/staging latency must not demote a new recording
-                        # behind this owner's unresolved historical captures.
-                        # All siblings use the recording end, not unit ends.
+                    # A sealed recording with one GPU unit has no sibling to
+                    # reorder, even if a merge writer still has its guard off.
+                    single_gpu_unit = (
+                        not binding.partial_record
+                        and len(binding.segment_ids) == 1
+                        and enqueue is None
+                        and proposal is None
+                        and item.priority == Priority.FRESH
+                        and record_intake_extended_fresh_enabled()
+                    )
+                    if single_gpu_unit or record_fresh_merge_enabled():
                         job['fresh_capture'] = True
             if binding.native_record and record_barrier is not None and token_lease_mode() != 'off':
                 job['record_input_upload_revision'] = record_barrier.get('record_upload_revision')

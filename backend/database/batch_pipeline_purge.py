@@ -1,7 +1,9 @@
 """Bounded, retryable erasure of top-level batch state and referenced objects."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Set as AbstractSet
 from datetime import datetime, timedelta, timezone
+import json
+import math
 from config.batch_pipeline import scheduler_control_key
 from typing import Any
 
@@ -60,6 +62,126 @@ def _belongs(data: dict, conversation_id: str | None) -> bool:
 def _references(data: dict) -> set[str]:
     result = data.get('result') or {}
     return {uri for uri in (data.get('audio_uri'), result.get('result_uri'), data.get('uri')) if uri}
+
+
+# A capture_span upload shares one intake row across units that project into
+# different conversations (utils/batch_pipeline/intake.py, unit_kind). A
+# conversation purge that holds only some of its units trims those units out of
+# the row instead of deleting it, so the surviving units keep their intake.
+# Every intake field keyed by, aligned with or derived from a unit:
+INTAKE_SEGMENT_MAPS = (
+    'repair_languages',  # {segment_id: frozen language proof} (accept_upload)
+    'language_receipts',  # {segment_id: admission receipt} (record/live intakes)
+    'frame_outcome_text_v1',  # {segment_id: {part: {of, uri, spans}}} (frame_outcomes.TEXT_FIELD)
+)
+INTAKE_SEGMENT_JSON_MAP = 'frame_outcome_runs_v1'  # JSON {segment_id: runs} (frame_outcomes.RUNS_FIELD)
+INTAKE_SEGMENT_ALIGNED = 'record_ranges'  # [{start, end}] in segment_ids order (record/live intakes)
+INTAKE_RECORD_WAL_KINDS = frozenset({'record_wal_file', 'record_wal_reservation'})
+
+
+def intake_purge_scope(data: dict, segments: AbstractSet[str]) -> str | None:
+    """``'all'`` when every unit of an intake is being purged, ``'some'`` for a strict subset, else None."""
+    ids = set(data.get('segment_ids') or [])
+    if not ids & segments:
+        return None
+    return 'all' if ids <= segments else 'some'
+
+
+def _positive_seconds(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if math.isfinite(value) and value > 0 else 0.0
+
+
+def trimmed_intake(intake: dict, purged: AbstractSet[str], durations: dict[str, float]) -> dict:
+    """``intake`` without anything about the ``purged`` units; ``durations`` are the survivors' own.
+
+    ``total_audio_seconds`` (the backfill admission upper bound) is recomputed
+    from the surviving units' job durations; a survivor whose job is gone
+    contributes nothing because it can no longer be admitted. Upload-level
+    fields (content id, file count, lane, capture paths, lineage, clocks)
+    describe the shared upload, not one unit, and stay.
+    """
+    ids = list(intake.get('segment_ids') or [])
+    keep = [segment for segment in ids if segment not in purged]
+    trimmed = dict(intake)
+    trimmed['segment_ids'] = keep
+    trimmed['total_audio_seconds'] = sum(durations.get(segment, 0.0) for segment in keep)
+    for field in INTAKE_SEGMENT_MAPS:
+        value = trimmed.get(field)
+        if field not in trimmed:
+            continue
+        if not isinstance(value, dict):
+            trimmed.pop(field)  # Unreadable per-unit data cannot prove it holds no purged unit.
+            continue
+        trimmed[field] = {key: entry for key, entry in value.items() if key not in purged}
+        if not trimmed[field] and field != 'repair_languages':
+            trimmed.pop(field)  # Writers omit these when empty; accept_upload always writes repair_languages.
+    if INTAKE_SEGMENT_JSON_MAP in trimmed:
+        try:
+            runs = json.loads(trimmed[INTAKE_SEGMENT_JSON_MAP])
+        except (TypeError, ValueError):
+            runs = None
+        runs = {key: value for key, value in runs.items() if key not in purged} if isinstance(runs, dict) else {}
+        if runs:
+            trimmed[INTAKE_SEGMENT_JSON_MAP] = json.dumps(runs, allow_nan=False, sort_keys=True, separators=(',', ':'))
+        else:
+            trimmed.pop(INTAKE_SEGMENT_JSON_MAP)
+    if INTAKE_SEGMENT_ALIGNED in trimmed:
+        ranges = trimmed[INTAKE_SEGMENT_ALIGNED]
+        if isinstance(ranges, list) and len(ranges) == len(ids):
+            trimmed[INTAKE_SEGMENT_ALIGNED] = [entry for segment, entry in zip(ids, ranges) if segment not in purged]
+        else:
+            trimmed.pop(INTAKE_SEGMENT_ALIGNED)  # Misaligned: no entry can be attributed to a survivor.
+    if trimmed.get('record_partial_parent') in purged:
+        trimmed.pop('record_partial_parent')
+    return trimmed
+
+
+def erase_intake_segments(
+    client: Any,
+    namespace: str,
+    reference: Any,
+    segments: AbstractSet[str],
+    *,
+    fence: Callable[[Any], None] | None = None,
+    in_transaction: Callable[[Callable[[Any], Any]], Any] | None = None,
+) -> str | None:
+    """Remove the purged units from one shared intake in a single transaction.
+
+    Deletes the row when no unit survives, otherwise rewrites it with
+    ``trimmed_intake``. ``fence`` re-proves the caller's deletion authority
+    inside the same transaction; ``in_transaction`` is the caller's transaction
+    runner (default: a new Firestore transaction on ``client``). The row and the
+    surviving jobs are read before the one write. Returns ``'deleted'``,
+    ``'trimmed'`` or None when the row is gone or holds none of ``segments``
+    (an idempotent replay).
+    """
+
+    def trim(transaction):
+        if fence is not None:
+            fence(transaction)
+        intake = reference.get(transaction=transaction).to_dict() or {}
+        ids = list(intake.get('segment_ids') or [])
+        if not segments & set(ids):
+            return None
+        keep = list(dict.fromkeys(segment for segment in ids if segment not in segments))
+        if not keep:
+            transaction.delete(reference)
+            return 'deleted'
+        durations = {}
+        for segment in keep:
+            job = client.collection(f'{namespace}_jobs').document(segment).get(transaction=transaction)
+            durations[segment] = _positive_seconds((job.to_dict() or {}).get('duration_seconds'))
+        transaction.set(reference, trimmed_intake(intake, segments, durations))
+        return 'trimmed'
+
+    if in_transaction is None:
+        outcome = firestore.transactional(trim)(client.transaction())
+    else:
+        outcome = in_transaction(trim)
+    mirror_refresh(namespace, [('intakes', reference.id)])
+    return outcome
 
 
 def result_document(client: Any, namespace: str, segment_id: str) -> Any:
@@ -327,10 +449,17 @@ def purge_batch_owner(
                     matched = _belongs(
                         {**data, 'projection': result.get('projection') or data.get('projection')}, conversation_id
                     )
+                    scope = intake_purge_scope(data, segments) if table == 'intakes' else None
                     if not matched and not (
-                        (table in {'artifacts', 'projections'} and data.get('segment_id') in segments)
-                        or (table == 'intakes' and segments.intersection(data.get('segment_ids') or []))
+                        (table in {'artifacts', 'projections'} and data.get('segment_id') in segments) or scope
                     ):
+                        continue
+                    if not matched and scope == 'some' and data.get('kind') not in INTAKE_RECORD_WAL_KINDS:
+                        # A conversation purge reached a shared intake through some of its units:
+                        # erase those units from it; the other conversations' units keep it.
+                        # (An owner purge matches every row, so it never takes this branch.)
+                        erase_intake_segments(client, namespace, snapshot.reference, segments)
+                        deleted += 1
                         continue
                     if table in {'jobs', 'results'}:
                         segments.add(snapshot.id)
@@ -346,7 +475,7 @@ def purge_batch_owner(
                         _delete_job(client, namespace, snapshot, retain_ordering=conversation_id is not None)
                     elif table == 'results' and conversation_id is not None:
                         _erase_result(client, namespace, snapshot)
-                    elif table == 'intakes' and data.get('kind') in {'record_wal_file', 'record_wal_reservation'}:
+                    elif table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:
                         record_wal_capacity.erase_file(client, snapshot.reference, uid)
                     elif table == 'coalesce_groups':
                         from database.batch_pipeline_coalescing import purge_group

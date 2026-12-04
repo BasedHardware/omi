@@ -68,9 +68,11 @@ match existing data. The policy expires `merged/` after 3 days and `playback/`
 after 30 days. The validator enforces the accepted-staging retention floor
 for `syncing/`.
 The age-30 Coldline transition is for Standard batch chunks over 128 KiB.
-The regional retention contract requires an explicit zero-second soft-delete
-duration. If live metadata differs, reconcile the bucket through a separately
-approved retention change before dispatch. The workflow writes only the
+The regional retention contract requires an explicit soft-delete duration of at
+most 604800 seconds (7 days), the live setting David kept on 2026-12-03 (SCA-6215);
+the erasure consequence is disclosed in docs/runbooks/audio-cleanup-custody.md. If
+live metadata is longer or missing, reconcile the bucket through a separately approved
+retention change before dispatch. The workflow writes only the
 lifecycle field with the observed metageneration and verifies the result.
 Rollback removes these three rules from the bucket only while the live rules
 remain within that scope. Rollback cannot undo actions already performed.
