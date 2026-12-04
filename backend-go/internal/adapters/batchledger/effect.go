@@ -61,13 +61,3 @@ func (l *Ledger) ApplyPart(
 		ID: id, Digest: receipt.Digest, ConversationID: receipt.ConversationID, SpeechSeconds: receipt.SpeechSeconds,
 	}, nil
 }
-
-// ApplyCompletion is unavailable until the projection and completion contracts are selected.
-func (*Ledger) ApplyCompletion(context.Context, queue.Guarded, batch.CompletionEffect) (batch.EffectReceipt, error) {
-	return batch.EffectReceipt{}, ErrProjectionDeferred
-}
-
-// PublishStatus is unavailable in this kernel cut.
-func (*Ledger) PublishStatus(context.Context, queue.Guarded, batch.StatusEffect) (batch.EffectReceipt, error) {
-	return batch.EffectReceipt{}, ErrProjectionDeferred
-}

@@ -13,15 +13,18 @@ import (
 const ledgerRetentionDays = 45
 
 type contentRow struct {
-	Engine     string    `firestore:"engine"`
-	Epoch      int64     `firestore:"engine_epoch"`
-	Generation int64     `firestore:"privacy_generation"`
-	UploadID   string    `firestore:"job_id"`
-	Status     string    `firestore:"status"`
-	Go         goContent `firestore:"batch_go"`
+	Engine       string    `firestore:"engine"`
+	Epoch        int64     `firestore:"engine_epoch"`
+	Generation   int64     `firestore:"privacy_generation"`
+	UploadID     string    `firestore:"job_id"`
+	UsageSeconds float64   `firestore:"usage_committed_seconds,omitempty"`
+	UsageAt      time.Time `firestore:"usage_committed_at,omitempty"`
+	Status       string    `firestore:"status"`
+	Go           goContent `firestore:"batch_go"`
 }
 
 type goContent struct {
+	LegacyEffects    map[string]string      `firestore:"legacy_effects,omitempty"`
 	Digest           string                 `firestore:"admission_digest"`
 	Accepted         time.Time              `firestore:"accepted_at"`
 	Intents          map[string][]byte      `firestore:"completion_intents,omitempty"`

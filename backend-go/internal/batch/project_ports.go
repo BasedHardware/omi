@@ -287,12 +287,13 @@ type CompletionWrite struct {
 // CompletionReceipt is the immutable replay intent for one trigger. Partial
 // receipts hold all siblings; a full receipt acks the rule's RetentionIDs.
 type CompletionReceipt struct {
-	Authority Authority
-	Sequence  int64
-	Version   int64
-	Decision  rules.SettlementDecision
-	Usage     rules.UsageDecision
-	Status    PhoneStatus
+	Authority   Authority
+	Sequence    int64
+	Version     int64
+	Decision    rules.SettlementDecision
+	Usage       rules.UsageDecision
+	UsagePeriod string
+	Status      PhoneStatus
 }
 
 // PhoneStatus is the public response plus an absolute retry deadline. The

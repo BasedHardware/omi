@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
+
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -90,7 +92,22 @@ func (l *Ledger) PrepareCompletion(ctx context.Context, g queue.Guarded, write b
 			return ErrConflict
 		}
 		receipt = batch.CompletionReceipt{Authority: auth, Sequence: s.SeenSequence, Version: s.StatusVersion,
-			Decision: write.Decision, Usage: write.Usage, Status: write.Status}
+			Decision: write.Decision, Usage: write.Usage, Status: write.Status,
+			UsagePeriod: s.Settlement.Upload.UsagePeriod}
+		if row.Status == "completed" {
+			receipt.Usage = rules.UsageDecision{}
+		} else if row.Status == "partial" && !row.UsageAt.IsZero() {
+			input := s.Usage
+			input.ContentID, input.SpeechSeconds = auth.ContentID, write.Decision.SpeechSeconds
+			input.PriorCharge, input.PartialLedger = row.UsageSeconds, true
+			input.SourceDeleted = write.Decision.Result.Reason == rules.ReasonSourceDeleted
+			if prior, found, err := decodeCompletion(row, row.Go.CompletedVersion); err != nil {
+				return err
+			} else if found {
+				input.Boundaries = prior.Usage.Boundaries
+			}
+			receipt.Usage = rules.SettleUsage(input)
+		}
 		raw, err := json.Marshal(receipt)
 		if err != nil {
 			return err
@@ -152,6 +169,22 @@ func (l *Ledger) commitCompletion(t transaction, ref docstore.Ref, row contentRo
 	fields := phoneFields(stored.Version, stored.Status, slices.Clone(stored.Authority.ConversationIDs))
 	fields["batch_go.completed_version"] = stored.Version
 	fields["status"] = string(stored.Status.Poll.Status)
+	if stored.Usage.Commit && len(stored.Usage.Boundaries) > 0 {
+		boundaries := stored.Usage.Boundaries
+		steps := []float64{0}
+		times := make([]any, 0, len(boundaries))
+		for _, boundary := range boundaries {
+			steps = append(steps, boundary.Seconds)
+			if boundary.At.IsZero() {
+				times = append(times, nil)
+			} else {
+				times = append(times, boundary.At)
+			}
+		}
+		fields["usage_committed_seconds"] = steps[len(steps)-1]
+		fields["usage_committed_at"] = boundaries[len(boundaries)-1].At
+		fields["usage_steps"], fields["usage_step_times"] = steps, times
+	}
 	if stored.Decision.Partial {
 		fields["status"] = "partial"
 	}
