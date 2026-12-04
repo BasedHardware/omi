@@ -32,31 +32,46 @@ class _WalUploadAttempt {
 
   Future<UploadFilesResult?> lookup(String target) async {
     final claims = await _syncFileClaims(files);
-    final response = await sendUncaughtApiCall(
-      url: '${Env.apiBaseUrl}v2/sync-local-files',
-      method: 'PUT',
-      headers: {_header: 'lookup'},
-      body: _syncProbeBody(target, claims),
-      canSend: () => SharedPreferencesUtil().uid == owner,
-      retries: 0,
-      retryServerErrors: false,
-      timeout: const Duration(seconds: 10),
+    bool currentOwner() => SharedPreferencesUtil().uid == owner;
+    var found = false;
+    final result = await executeApi<UploadFilesResult?>(
+      request: ApiRequest(
+        url: '${Env.apiBaseUrl}v2/sync-local-files',
+        method: 'PUT',
+        headers: {_header: 'lookup'},
+        body: _syncProbeBody(target, claims),
+      ),
+      canSend: currentOwner,
+      send: (request) => sendUncaughtApiCall(
+        url: request.url,
+        method: request.method,
+        headers: request.headers,
+        body: request.body,
+        canSend: currentOwner,
+        retries: 0,
+        retryServerErrors: false,
+        timeout: const Duration(seconds: 10),
+      ),
+      onResponseHeaders: (headers) => found = headers['x-omi-wal-receipt'] == 'found',
+      decode: (body) {
+        if (body.isEmpty && !found) return null; // Ordinary 204, including an older server.
+        if (!found) throw const FormatException('Missing WAL receipt');
+        final receipt = SyncJobStartResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
+        if (receipt.jobId.isEmpty || receipt.totalFiles != files.length)
+          throw const FormatException('Invalid WAL receipt');
+        return UploadFilesResult.queued(receipt.jobId, pollAfterMs: receipt.pollAfterMs);
+      },
     );
-    if (SharedPreferencesUtil().uid != owner) throw const SyncUploadHttpException(401, 'Upload account changed');
-    // An older service returns 204 or has no PUT route. Use ordinary admission.
-    if ([204, 404, 405].contains(response.statusCode)) return null;
-    if (response.statusCode == 429) {
-      throw SyncRateLimitedException(
-          kind: SyncRateLimitKind.edgeThrottle, retryAfterSeconds: _parseRetryAfterSeconds(response) ?? 20);
-    }
-    if (response.statusCode != 202 || response.headers['x-omi-wal-receipt'] != 'found') {
-      throw SyncUploadHttpException(response.statusCode, 'Upload receipt unavailable');
-    }
-    final receipt = SyncJobStartResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    if (receipt.jobId.isEmpty || receipt.totalFiles != files.length) {
-      throw const SyncUploadHttpException(503, 'Invalid upload receipt');
-    }
-    return UploadFilesResult.queued(receipt.jobId, pollAfterMs: receipt.pollAfterMs);
+    if (!currentOwner()) throw const SyncUploadHttpException(401, 'Upload account changed');
+    return switch (result) {
+      ApiSuccess(:final data) => data,
+      ApiFailure(problem: ApiProblem(statusCode: 404 || 405)) => null,
+      ApiFailure(problem: ApiProblem(kind: ApiProblemKind.rateLimited, :final retryAfter)) =>
+        throw SyncRateLimitedException(
+            kind: SyncRateLimitKind.edgeThrottle, retryAfterSeconds: retryAfter?.inSeconds ?? 20),
+      ApiFailure(:final problem) =>
+        throw SyncUploadHttpException(problem.statusCode ?? 503, 'Upload receipt unavailable'),
+    };
   }
 }
 
