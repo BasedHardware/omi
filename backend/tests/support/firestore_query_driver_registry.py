@@ -1534,6 +1534,13 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.sync_bridges.pending_bridge_waiter_ids',
+        base={'uid': UID, 'target_id': 'conv-target-1'},
+        neutrals={'limit': _LIMIT},
+    )
+)
+_add(
+    DriverEntry(
         'database.sync_live_overlap.find_sync_live_overlap_candidates',
         base={
             'user_ref': ref_document(f'users/{UID}'),

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from _thread import LockType
+from datetime import datetime, timezone
 from typing import Callable, NotRequired, TypedDict
 
 from config.conversation_smart_merge import smart_merge_flatten_chain_repair_enabled, smart_merge_flatten_enabled
@@ -42,10 +43,15 @@ from database.legal_holds import (
     LegalHoldActive,
     LegalHoldAuthorityUnavailable,
 )
-from database.sync_bridges import mark_sync_bridge_cleaned
+from config.sync_bridge_wait import STUCK_TARGET_ACTIVITY_SECONDS, abandon_stuck_target_enabled
+from database.sync_bridges import abandon_sync_bridge_pending, mark_sync_bridge_cleaned, stuck_bridge_target
 from utils.conversations.action_item_refresh import transfer_donor
 from utils.conversations.merge_conversations import copy_sync_bridge_audio, retract_sync_bridge_source
-from utils.metrics import OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL, OMI_SYNC_BRIDGE_RETRACTION_TOTAL
+from utils.metrics import (
+    OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL,
+    OMI_SYNC_BRIDGE_PENDING_ABANDONED_TOTAL,
+    OMI_SYNC_BRIDGE_RETRACTION_TOTAL,
+)
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import (
     ContainedDonorShadowOutcome,
@@ -496,6 +502,40 @@ def resume_pending(uid: str, conversation_id: str, row: dict, context: dict | No
         raise processing_hold.finalization_owner_deferral()
     target_active = bool(target and not target.get('deleted') and target.get('status') in ('in_progress', 'processing'))
     if bridge_pending.hidden(row) or target_active:
+        stale_cutoff = datetime.fromtimestamp(
+            bridge_pending.current_time() - STUCK_TARGET_ACTIVITY_SECONDS, tz=timezone.utc
+        )
+        if (
+            target_active
+            and not bridge_pending.hidden(row)
+            and abandon_stuck_target_enabled()
+            and stuck_bridge_target(target, cutoff=stale_cutoff)
+        ):
+            # The bridge's own hide window already bounded the merge wait, and
+            # the target shows no capture write inside it: a dead session, not
+            # a finishing one. Abandon the bridge so the donor finalizes
+            # standalone instead of polling the dead session for hours
+            # (SCA-6640). The transaction re-checks both fences before commit.
+            try:
+                abandoned = abandon_sync_bridge_pending(
+                    uid,
+                    conversation_id,
+                    row[bridge_pending.FIELD]['target_id'],
+                    stale_cutoff=stale_cutoff,
+                )
+            except Exception as error:  # noqa: BLE001 - a failed abandon keeps the bounded wait
+                OMI_SYNC_BRIDGE_PENDING_ABANDONED_TOTAL.labels(outcome='error').inc()
+                logger.warning(
+                    'event=sync_bridge_pending outcome=abandon_error exception_type=%s', type(error).__name__
+                )
+            else:
+                if abandoned:
+                    OMI_SYNC_BRIDGE_PENDING_ABANDONED_TOTAL.labels(outcome='abandoned').inc()
+                    logger.info('event=sync_bridge_pending outcome=abandoned uid=%s source_id=%s', uid, conversation_id)
+                    row = dict(row)
+                    row.pop(bridge_pending.FIELD, None)
+                    return conversation_id, row
+                OMI_SYNC_BRIDGE_PENDING_ABANDONED_TOTAL.labels(outcome='refused').inc()
         if context is not None:
             now = bridge_pending.current_time()
             context.update(

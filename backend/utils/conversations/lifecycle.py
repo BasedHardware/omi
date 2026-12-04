@@ -54,6 +54,7 @@ from utils.conversations.finalization_decision import (
 )
 from utils.conversations.processing_trigger import is_recovery_trigger
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.sync import bridge_wake
 from utils.conversations.terminal_relevance import stamp_terminal_decision
 from utils.conversations import terminal_settled
 from utils.llm.gateway_error_contract import (
@@ -70,6 +71,10 @@ from utils.product_metrics import record_product_event
 
 logger = logging.getLogger(__name__)
 merge_jobs = merge_conversations_job
+
+# Donors waiting on a pending live bridge release when the target leaves a live
+# status; merging/completed/failed all wake them (SCA-6640).
+_LIVE_STATUSES = {ConversationStatus.in_progress.value, ConversationStatus.processing.value}
 
 _STATUS_TRANSITIONS = {
     ConversationStatus.in_progress.value: {
@@ -274,6 +279,9 @@ def persist_processed_conversation(
     def _observe_first_completion() -> None:
         if not conversation_data.get('deferred'):
             observe_completed_conversation_shape(uid, conversation_data)
+        # Donors pending on this capture's live bridge were waiting for it to
+        # finish; expedite their enrichment rows now (SCA-6640).
+        bridge_wake.wake_waiting_donors(uid, conversation_data['id'])
 
     kwargs: dict[str, Any] = {
         'on_first_completion': _observe_first_completion,
@@ -331,9 +339,13 @@ def transition(
         guards['expected_fields'] = expected_fields
     if allow_discarded:
         guards['allow_discarded'] = True
-    return conversations_db.claim_conversation_status(
+    claimed = conversations_db.claim_conversation_status(
         uid, conversation_id, expected, target, extra_updates=extra_updates, **guards
     )
+    if claimed and target.value not in _LIVE_STATUSES:
+        # A capture that leaves a live status releases its pending-bridge donors (SCA-6640).
+        bridge_wake.wake_waiting_donors(uid, conversation_id)
+    return claimed
 
 
 def admit_processing(uid: str, conversation_id: str, *, extra_updates: dict[str, Any] | None = None) -> bool:
@@ -456,14 +468,18 @@ def complete(uid: str, conversation_id: str) -> bool:
         ConversationStatus.processing,
         ConversationStatus.completed,
     ):
+        bridge_wake.wake_waiting_donors(uid, conversation_id)
         return True
-    return conversations_db.claim_conversation_status(
+    if conversations_db.claim_conversation_status(
         uid,
         conversation_id,
         ConversationStatus.merging,
         ConversationStatus.completed,
         allow_discarded=True,
-    )
+    ):
+        bridge_wake.wake_waiting_donors(uid, conversation_id)
+        return True
+    return False
 
 
 def close_oversized_in_progress_conversation(

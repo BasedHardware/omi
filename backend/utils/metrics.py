@@ -1197,6 +1197,16 @@ OMI_SYNC_BRIDGE_RETRACTION_TOTAL = Counter(
     ['outcome', 'reason'],
 )
 
+OMI_SYNC_BRIDGE_PENDING_ABANDONED_TOTAL = Counter(
+    'omi_sync_bridge_pending_abandoned_total',
+    (
+        'Pending live-bridge markers cleared after the target stayed live past the hide window; '
+        'the donor finalizes standalone. Labels are a closed set: outcome=abandoned|refused|error. '
+        'Never labeled by uid, conversation id, or content.'
+    ),
+    ['outcome'],
+)
+
 OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL = Counter(
     'omi_sync_bridge_contained_donor_shadow_total',
     (

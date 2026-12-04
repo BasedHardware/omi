@@ -76,7 +76,9 @@ OWNERSHIP_PROBE_SECONDS = 3600
 STUCK_DEFER_REASONS = frozenset(
     {'redirect_unresolved', 'conversation_missing', 'open_live_target', 'pending_live_bridge'}
 )
-STUCK_DEFER_GRACE_SECONDS = 6 * 3600
+# The bridge's own hide window (``bridge_pending.MAX_WAIT_SECONDS``) bounds the
+# fast-poll cadence for stuck waits; past it a row polls hourly (SCA-6640).
+STUCK_DEFER_GRACE_SECONDS = 600
 STUCK_DEFER_POLL_SECONDS = 3600
 # Both bindings stay valid so rows created before the C3 switch drain on their stored handler.
 HANDLER_PATHS = ('/v2/sync-jobs/run', '/v2/enrichment/run')
@@ -554,7 +556,20 @@ def mark_update(
         from utils.enrichment.age_gate import parked
 
         if old and parked(old):
-            return old, ({**old, '_wake': False}, True)
+            # New content reopens a parked obligation (SCA-6640): the park is
+            # reversible custody, not retirement. The stamps clear by value —
+            # the CAS write is a field merge — and the dormant-reopen path
+            # below re-arms the wake with fresh scheduling clocks.
+            # ``age_gate_reopened_at`` gives the reopened obligation one fresh
+            # window before the age gate can park it again on the conversation's
+            # immutable creation time.
+            old = {
+                **old,
+                'age_gate_parked': None,
+                'deferred_reason': None,
+                'deferred_since': None,
+                'age_gate_reopened_at': current,
+            }
         nonlocal candidate, recent
         if stamps is not None:
             stamps.clear()  # A CAS or transaction retry re-runs this operation.
@@ -1446,6 +1461,13 @@ def mark_effects(uid: str, conversation_id: str, language: str, *, immediate: bo
         effects_only=True,
         summary_lane=summary_delivery.lane({}),
         deferred_reason=None,
+        deferred_since=None,
+        age_gate_parked=None,
+        # A fresh completion reopens a parked obligation; without clearing the
+        # park fields the row would stay parked while no longer dormant —
+        # counted as pending yet never redriven (SCA-6640).
+        age_gate_reopened_at=current,
+        dormant=False,
         immediate=immediate,
         task_token=uuid.uuid4().hex,
         due_at=current + quiet_seconds,

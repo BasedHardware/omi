@@ -189,7 +189,7 @@ def test_completed_callback_ends_the_deferral_episode(admitted, pipeline, monkey
     assert not rows[key].get('dormant') and 'deferred_since' not in rows[key]
 
 
-def test_stuck_redirect_deliveries_per_day_drop_from_719_to_198(admitted, pipeline, monkeypatch):
+def test_stuck_redirect_deliveries_per_day_drop_from_719_to_29(admitted, pipeline, monkeypatch):
     rows, tasks = admitted
     key, process = reprocess.key('u', 'c'), _stuck_redirect(pipeline, monkeypatch)
     initial = deepcopy(rows[key]), list(tasks)
@@ -208,9 +208,9 @@ def test_stuck_redirect_deliveries_per_day_drop_from_719_to_198(admitted, pipeli
     rows[key], tasks[:] = deepcopy(initial[0]), initial[1]
     monkeypatch.setattr(reprocess, 'STUCK_DEFER_GRACE_SECONDS', grace)
     after = deliveries_over_a_day()
-    assert (len(before), len(after)) == (719, 198)
+    assert (len(before), len(after)) == (719, 29)
     # Unchanged inside the grace; afterwards the worst added wait is one poll interval.
-    assert after[:181] == before[:181]
+    assert after[:5] == before[:5]
     assert max(b - a for a, b in zip(after, after[1:])) == reprocess.STUCK_DEFER_POLL_SECONDS
 
 

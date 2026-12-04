@@ -1,0 +1,317 @@
+[
+ {
+  "uid": "omi-enrichment-dispatch-saturated",
+  "orgID": 1,
+  "folderUID": "betdycdziadc0e",
+  "ruleGroup": "Enrichment-queue",
+  "title": "Enrichment queue dispatch rate saturated",
+  "condition": "C",
+  "data": [
+   {
+    "refId": "A",
+    "queryType": "timeSeriesList",
+    "relativeTimeRange": {
+     "from": 3600,
+     "to": 0
+    },
+    "datasourceUid": "beuxmaq8oxhq8e",
+    "model": {
+     "datasource": {
+      "type": "stackdriver",
+      "uid": "beuxmaq8oxhq8e"
+     },
+     "instant": false,
+     "intervalMs": 60000,
+     "maxDataPoints": 43200,
+     "queryType": "timeSeriesList",
+     "range": true,
+     "refId": "A",
+     "timeSeriesList": {
+      "alignmentPeriod": "60s",
+      "crossSeriesReducer": "REDUCE_SUM",
+      "filters": [
+       "metric.type",
+       "=",
+       "cloudtasks.googleapis.com/queue/task_attempt_count",
+       "AND",
+       "resource.type",
+       "=",
+       "cloud_tasks_queue",
+       "AND",
+       "resource.label.queue_id",
+       "=",
+       "enrichment"
+      ],
+      "groupBys": [],
+      "perSeriesAligner": "ALIGN_RATE",
+      "preprocessor": "rate",
+      "projectName": "based-hardware",
+      "view": "FULL"
+     },
+     "promQLQuery": {
+      "expr": "sum(rate({\"cloudtasks.googleapis.com/queue/task_attempt_count\",monitored_resource=\"cloud_tasks_queue\",queue_id=\"enrichment\"}[5m]))",
+      "projectName": "based-hardware",
+      "step": "1m"
+     }
+    }
+   },
+   {
+    "refId": "B",
+    "queryType": "",
+    "relativeTimeRange": {
+     "from": 0,
+     "to": 0
+    },
+    "datasourceUid": "__expr__",
+    "model": {
+     "datasource": {
+      "type": "__expr__",
+      "uid": "__expr__"
+     },
+     "expression": "A",
+     "intervalMs": 1000,
+     "maxDataPoints": 43200,
+     "reducer": "last",
+     "refId": "B",
+     "type": "reduce"
+    }
+   },
+   {
+    "refId": "C",
+    "queryType": "",
+    "relativeTimeRange": {
+     "from": 0,
+     "to": 0
+    },
+    "datasourceUid": "__expr__",
+    "model": {
+     "conditions": [
+      {
+       "evaluator": {
+        "params": [
+         22.5
+        ],
+        "type": "gt"
+       },
+       "operator": {
+        "type": "and"
+       },
+       "query": {
+        "params": [
+         "C"
+        ]
+       },
+       "reducer": {
+        "params": [],
+        "type": "last"
+       },
+       "type": "query"
+      }
+     ],
+     "datasource": {
+      "type": "__expr__",
+      "uid": "__expr__"
+     },
+     "expression": "B",
+     "intervalMs": 1000,
+     "maxDataPoints": 43200,
+     "refId": "C",
+     "type": "threshold"
+    }
+   }
+  ],
+  "noDataState": "OK",
+  "execErrState": "KeepLast",
+  "for": "1h",
+  "keep_firing_for": "0s",
+  "annotations": {
+   "threshold": ">22.5 task attempts/s (=90% of the queue's 25/s max_dispatches_per_second cap) sustained for 1h (SCA-6640). Sustained saturation means wake/fallback dispatch is starved, not that depth alone is high.",
+   "summary": "Omi enrichment alert: Cloud Tasks queue 'enrichment' dispatch rate is pinned at its configured cap.",
+   "user_impact": "Conversation summaries stall: enrichment deliveries queue behind deferred retries and user-visible summaries arrive late or not at all.",
+   "scope": "The Omi production enrichment pipeline (sync_reprocess_outbox -> Cloud Tasks 'enrichment').",
+   "verification": "Check the enrichment depth and defer-cause panels; confirm whether deferred retries (pending_live_bridge/open_live_target) dominate dispatches.",
+   "safe_next_action": "Inspect defer reasons on the enrichment dashboard; prefer sweeping/parking dormant debt over raising the cap."
+  },
+  "isPaused": false,
+  "notification_settings": {
+   "receiver": "Omi - Services Alerting (Telegram)",
+   "group_by": [
+    "alertname"
+   ],
+   "group_wait": "5m",
+   "group_interval": "1h",
+   "repeat_interval": "24h",
+   "mute_time_intervals": [
+    "omi-tier-silent"
+   ]
+  },
+  "record": null,
+  "labels": {
+   "severity": "ticket",
+   "instatus_component": "speech-processing",
+   "alert_identity": "omi-enrichment-dispatch-saturated",
+   "component": "enrichment",
+   "impact": "product",
+   "tier": "agent",
+   "audience": "agent",
+   "owner": "two-lane-lead"
+  }
+ },
+ {
+  "uid": "omi-enrichment-attempt-delay-p99",
+  "orgID": 1,
+  "folderUID": "betdycdziadc0e",
+  "ruleGroup": "Enrichment-queue",
+  "title": "Enrichment queue attempt-delay p99 elevated",
+  "condition": "C",
+  "data": [
+   {
+    "refId": "A",
+    "queryType": "timeSeriesList",
+    "relativeTimeRange": {
+     "from": 1800,
+     "to": 0
+    },
+    "datasourceUid": "beuxmaq8oxhq8e",
+    "model": {
+     "datasource": {
+      "type": "stackdriver",
+      "uid": "beuxmaq8oxhq8e"
+     },
+     "instant": false,
+     "intervalMs": 60000,
+     "maxDataPoints": 43200,
+     "queryType": "timeSeriesList",
+     "range": true,
+     "refId": "A",
+     "timeSeriesList": {
+      "alignmentPeriod": "300s",
+      "crossSeriesReducer": "REDUCE_MAX",
+      "filters": [
+       "metric.type",
+       "=",
+       "cloudtasks.googleapis.com/queue/task_attempt_delays",
+       "AND",
+       "resource.type",
+       "=",
+       "cloud_tasks_queue",
+       "AND",
+       "resource.label.queue_id",
+       "=",
+       "enrichment"
+      ],
+      "groupBys": [],
+      "perSeriesAligner": "ALIGN_PERCENTILE_99",
+      "projectName": "based-hardware",
+      "view": "FULL"
+     },
+     "promQLQuery": {
+      "expr": "max({\"cloudtasks.googleapis.com/queue/task_attempt_delays\",monitored_resource=\"cloud_tasks_queue\",queue_id=\"enrichment\",percentile=\"99\"})",
+      "projectName": "based-hardware",
+      "step": "1m"
+     }
+    }
+   },
+   {
+    "refId": "B",
+    "queryType": "",
+    "relativeTimeRange": {
+     "from": 0,
+     "to": 0
+    },
+    "datasourceUid": "__expr__",
+    "model": {
+     "datasource": {
+      "type": "__expr__",
+      "uid": "__expr__"
+     },
+     "expression": "A",
+     "intervalMs": 1000,
+     "maxDataPoints": 43200,
+     "reducer": "last",
+     "refId": "B",
+     "type": "reduce"
+    }
+   },
+   {
+    "refId": "C",
+    "queryType": "",
+    "relativeTimeRange": {
+     "from": 0,
+     "to": 0
+    },
+    "datasourceUid": "__expr__",
+    "model": {
+     "conditions": [
+      {
+       "evaluator": {
+        "params": [
+         30000
+        ],
+        "type": "gt"
+       },
+       "operator": {
+        "type": "and"
+       },
+       "query": {
+        "params": [
+         "C"
+        ]
+       },
+       "reducer": {
+        "params": [],
+        "type": "last"
+       },
+       "type": "query"
+      }
+     ],
+     "datasource": {
+      "type": "__expr__",
+      "uid": "__expr__"
+     },
+     "expression": "B",
+     "intervalMs": 1000,
+     "maxDataPoints": 43200,
+     "refId": "C",
+     "type": "threshold"
+    }
+   }
+  ],
+  "noDataState": "OK",
+  "execErrState": "KeepLast",
+  "for": "30m",
+  "keep_firing_for": "0s",
+  "annotations": {
+   "threshold": "p99 attempt delay >30000 ms (30s; task_attempt_delays reports ms) sustained for 30m (SCA-6640). Done condition for this incident is p99 <5s.",
+   "summary": "Omi enrichment alert: p99 delay between scheduled and actual task attempts on queue 'enrichment' is elevated.",
+   "user_impact": "Conversation summaries arrive late: enrichment work sits in the queue far past its scheduled time.",
+   "scope": "The Omi production enrichment pipeline (sync_reprocess_outbox -> Cloud Tasks 'enrichment').",
+   "verification": "Correlate with the dispatch-saturation alert and queue depth; a saturated queue inflates attempt delays for first-time work.",
+   "safe_next_action": "Inspect defer reasons and depth; drain or park dormant defer loops before considering capacity changes."
+  },
+  "isPaused": false,
+  "notification_settings": {
+   "receiver": "Omi - Services Alerting (Telegram)",
+   "group_by": [
+    "alertname"
+   ],
+   "group_wait": "5m",
+   "group_interval": "1h",
+   "repeat_interval": "24h",
+   "mute_time_intervals": [
+    "omi-tier-silent"
+   ]
+  },
+  "record": null,
+  "labels": {
+   "severity": "ticket",
+   "instatus_component": "speech-processing",
+   "alert_identity": "omi-enrichment-attempt-delay-p99",
+   "component": "enrichment",
+   "impact": "product",
+   "tier": "agent",
+   "audience": "agent",
+   "owner": "two-lane-lead"
+  }
+ }
+]

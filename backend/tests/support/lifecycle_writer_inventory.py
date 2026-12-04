@@ -2798,6 +2798,17 @@ FIELD_SITES = {
     'database/sync_backfill_sequencer.py': [
         ('retire_expired.commit', 'status', "'retryable'", ('job_id', 'status', 'updated_at'))
     ],
+    # Stuck-target abandon removes the donor's bridge marker only; the marker is
+    # bridge custody, not a lifecycle state, and the fenced target re-read never
+    # writes (SCA-6640).
+    'database/sync_bridges.py': [
+        (
+            'abandon_sync_bridge_pending.abandon',
+            'sync_bridge_pending',
+            'firestore.DELETE_FIELD',
+            ('sync_bridge_pending',),
+        ),
+    ],
     'database/sync_cap_holds.py': [
         (
             'mark_content_held.commit',

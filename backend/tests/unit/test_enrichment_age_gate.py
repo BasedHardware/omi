@@ -58,8 +58,33 @@ def test_sweep_parks_old_work_and_never_rewakes_it(rows, sweep_query, monkeypatc
     rows[1].clear()
     assert outbox.sweep(now=now) == {'repaired': 0, 'error': 0}
     assert outbox.sweep(now=now + 3600) == {'repaired': 0, 'error': 0}
-    outbox.mark('u', 'c', 'en', now=now + 3600)
     assert rows[0][KEY]['age_gate_parked'] and not rows[1]
+
+
+def test_new_content_reopens_a_parked_obligation(rows, sweep_query, monkeypatch):
+    # SCA-6640: age-gate parking is reversible custody, not retirement.
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    now = time.time()
+    rows[0][KEY]['first_pending_at'] = now - 73 * 3600
+    rows[1].clear()
+    assert outbox.sweep(now=now) == {'repaired': 0, 'error': 0}
+    parked = rows[0][KEY]
+    assert parked['dormant'] and parked['age_gate_parked'] and parked['due_at'] is None
+    parked_version = parked['version']
+
+    outbox.mark('u', 'c', 'en', now=now + 3600)
+    reopened = rows[0][KEY]
+    assert not reopened['dormant'] and not reopened['age_gate_parked']
+    assert reopened['deferred_reason'] is None and reopened['deferred_since'] is None
+    assert reopened['age_gate_reopened_at'] == now + 3600
+    assert reopened['first_pending_at'] == now + 3600 and reopened['version'] > parked_version
+    assert rows[1] and rows[1][-1]['task_token'] == reopened['task_token']
+    # The reopen stamp holds off immediate re-parking; an aged stamp does not.
+    assert not age_gate.expired(reopened, now - 74 * 3600, now=now + 3600)
+    aged = dict(reopened, age_gate_reopened_at=now - 73 * 3600, first_pending_at=now - 60)
+    assert age_gate.expired(aged, now - 74 * 3600, now=now)
+    # And within the window the row survives the park check itself.
+    assert not age_gate.park_if_expired(KEY, reopened['task_token'], now=now + 3600)
 
 
 @pytest.mark.parametrize('fence', ['lease', 'token'])

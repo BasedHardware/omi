@@ -49,6 +49,11 @@ def expired(row, created_at=None, *, now: float) -> bool:
     if seconds == 0:
         return False
     cutoff = now - seconds
+    reopened = timestamp(row.get('age_gate_reopened_at'))
+    if reopened is not None and reopened >= cutoff:
+        # A reopened parked obligation gets one fresh window to run (SCA-6640);
+        # the stamp ages out and normal expiry applies again after it.
+        return False
     return any(
         value is not None and value < cutoff
         for value in (timestamp(row.get('first_pending_at')), timestamp(created_at))
