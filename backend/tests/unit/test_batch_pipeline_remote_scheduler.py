@@ -253,9 +253,7 @@ def test_runtime_off_builds_unchanged_local_pump_even_with_invalid_go_config(mon
         monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED', setting)
     monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_URL', 'invalid')
     monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'dedicated_batch')
-    monkeypatch.setattr(
-        scheduler_module, 'mixed_pump_from_env', lambda artifacts: pytest.fail('constructed Go transport')
-    )
+    monkeypatch.setattr(scheduler_module, 'mixed_pump_factory', lambda *args: pytest.fail('constructed Go transport'))
     persist = object()
     model = SimpleNamespace(persist=persist)
     monkeypatch.setattr(runtime, 'load_worker', lambda artifacts: model)

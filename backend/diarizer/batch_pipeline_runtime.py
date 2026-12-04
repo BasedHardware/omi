@@ -325,9 +325,13 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         )
         pump_factory = Pump
         if os.getenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED') == '1':
-            from utils.batch_pipeline.remote_scheduler import mixed_pump_from_env
+            from utils.batch_pipeline.remote_scheduler import mixed_pump_factory
 
-            pump_factory = mixed_pump_from_env(artifacts)
+            pump_factory = mixed_pump_factory(
+                artifacts,
+                os.getenv('BATCH_PIPELINE_GO_COMPUTE_URL', ''),
+                os.getenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', ''),
+            )
         pump = pump_factory(
             Scheduler(store, metrics=metrics),
             SynchronizedWorker(

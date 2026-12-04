@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import math
-import os
 import re
 import threading
 import time
@@ -476,10 +475,8 @@ def _persist_for_both_engines(artifacts, persist_local, timings, item, payload):
     return _ResultURI(uri, payload.get('speech_seconds'), payload.get('worker_vad_receipt'))
 
 
-def mixed_pump_from_env(artifacts):
-    remote = RemoteScheduler(
-        os.getenv('BATCH_PIPELINE_GO_COMPUTE_URL', ''), os.getenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', '')
-    )
+def mixed_pump_factory(artifacts, base_url, audience):
+    remote = RemoteScheduler(base_url, audience)
 
     def build(scheduler, worker, **kwargs):
         worker.worker.persist = partial(_persist_for_both_engines, artifacts, worker.worker.persist, kwargs['timings'])
