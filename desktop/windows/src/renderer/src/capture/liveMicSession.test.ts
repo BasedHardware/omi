@@ -168,6 +168,24 @@ describe('startLiveMicSession', () => {
     ctrl.stop()
   })
 
+  it('on a self-hosted build, a silence-timeout finalize persists the conversation locally', async () => {
+    // No backend finalizes from the audio stream there, so the client must save.
+    vi.stubEnv('VITE_OMI_LISTEN_WS_BASE', 'ws://stt.internal.example:8787')
+    try {
+      const ctrl = startLiveMicSession()
+      await vi.advanceTimersByTimeAsync(0)
+      const seg = { id: 's1', text: 'a long enough sentence to be worth saving', is_user: true, start: 0, end: 2 }
+      latest().cb.onSegments?.([seg]) // retained for the from-segments upload
+      latest().cb.onLine?.({ id: seg.id, speaker: 'User', text: seg.text }) // a finalized line arms the silence timer
+      await vi.advanceTimersByTimeAsync(30000) // silence timeout -> finalize -> rescue
+      expect(insertLocalConversation).toHaveBeenCalledOnce()
+      expect(syncLocalConversation).toHaveBeenCalledOnce()
+      ctrl.stop()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('does NOT reconnect on a quota/entitlement error — surfaces it immediately', async () => {
     const ctrl = startLiveMicSession()
     await vi.advanceTimersByTimeAsync(0)
