@@ -229,7 +229,7 @@ def main():
 
                     def projection():
                         nonlocal phase
-                        if shard != PROJECTION_PREPASS_SHARD:
+                        if shard != PROJECTION_PREPASS_SHARD or os.getenv('RECORD_PROJECTION_STANDALONE') == 'true':
                             return
                         phase = 'prepass'
                         try:

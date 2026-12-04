@@ -60,7 +60,12 @@ def test_workload_service_labels_render_and_are_exported(helm, stage, chart, suf
         assert {'from': 'service_name', 'to': 'service_name'} in monitor['spec']['targetLabels']['fromPod']
     jobs = [doc for doc in docs if doc['kind'] == 'CronJob']
     if chart == 'batch-pipeline-worker' and stage == 'prod':
-        assert {j['metadata']['name'] for j in jobs} == {'record-seal-repair', 'record-seal-sweeper'}
+        assert {j['metadata']['name'] for j in jobs} == {
+            'record-seal-repair',
+            'record-seal-sweeper',
+            'record-projection-consume',
+            'record-projection-census',
+        }
         for job in jobs:
             labels = job['spec']['jobTemplate']['spec']['template']['metadata']['labels']
             assert labels['service_name'] == job['metadata']['name']

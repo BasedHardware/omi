@@ -287,6 +287,23 @@ t4Fallback:
   # Pump lanes per process on the T4 sibling, independent of worker.pipelineDepth:
   # the slower T4 chain keeps the default 2 so fresh work waits at most one extra chain.
   pipelineDepth: 2
+# SCA-6800 CPU canary: does a worker pod with fewer cores keep its throughput?
+# When on, renders <release>-cpu3 from the same pod template as the primary
+# worker (image, env, secrets, GPU, memory, probes, pool, tolerations) with only
+# its CPU request and limit set to `cpu`, a fixed `replicas` count (no HPA; Helm
+# upgrades reset it), the pod label canary: cpu3, and its own selector and
+# PodMonitoring. The primary drops to mainReplicasWhenEnabled (its HPA floor
+# when autoscaling is on; the ceiling is unchanged) so the fleet size holds.
+# Off in every environment until Release activates it after the SCA-6173
+# operator handoff. Kill switch: enabled false removes the canary and restores
+# the primary's floor.
+cpuCanary:
+  enabled: false
+  replicas: 1
+  # Request and limit alike; fixed at "3" (the name and label say cpu3).
+  cpu: "3"
+  # Required when enabled, e.g. 11 when the primary floor is 12.
+  mainReplicasWhenEnabled: null
 podMonitoring:
   enabled: true
 recordSealRepair:
@@ -349,3 +366,11 @@ recordSealSweeper:
   runtimeEnabled: true
   # Lead can observe one in-cluster plan cycle before the apply train.
   mode: apply
+
+# Temporary queue maintenance. Disable this block when playback is derived on read.
+recordProjectionRebuild:
+  enabled: true
+  imageRepository: ""
+  imageDigest: ""
+  # Turn on for one historical pass after the consumer is serving.
+  sweepEnabled: false

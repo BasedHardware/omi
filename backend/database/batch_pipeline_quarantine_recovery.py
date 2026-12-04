@@ -855,29 +855,26 @@ def recovery_candidates(client, namespace: str, owner_id: str | None, limit: int
 
 
 @read_origin('job:batch_pipeline_quarantine_recovery:fresh_recovery_candidates')
-def fresh_recovery_candidates(client, namespace: str, since: float, limit: int = 64, *, after: dict | None = None):
-    """Recently admitted quarantined units no recovery intent was prepared for, oldest admission first.
-
-    ``recovery_candidates`` walks every quarantined unit in document order, so a new one
-    waits for the walk to reach its id. This page is bounded below by admission time and
-    leaves out prepared and running units, so it holds only what was refused lately and
-    not yet handed over. Served by the state / recovery_state / enqueued_at index that
-    ``input_expiring_candidates`` already uses. Returns ``(segment_id, owner_id, enqueued_at)``.
-    """
+def fresh_recovery_candidates(
+    client, namespace: str, since: float, limit: int = 64, *, after: dict | None = None, catchup: bool = False
+):
+    """Page held jobs by refusal time. Optional catch-up still walks admission time for legacy jobs."""
     collection = client.collection(f'{namespace}_jobs')
+    clock = 'enqueued_at' if catchup else 'quarantined_at'
     query = (
         collection.where('state', '==', 'quarantined')
         .where('recovery_state', '==', 'held')
-        .where('enqueued_at', '>=', since)
-        .order_by('enqueued_at')
+        .where(clock, '>=', since)
+        .order_by(clock)
         .order_by('__name__')
     )
     if after:
-        query = query.start_after({'enqueued_at': after['at'], '__name__': collection.document(after['id'])})
+        query = query.start_after({clock: after['at'], '__name__': collection.document(after['id'])})
+    fields = ('owner_id', 'enqueued_at') if catchup else ('owner_id', 'enqueued_at', 'quarantined_at')
     rows = []
-    for doc in query.select(('owner_id', 'enqueued_at')).limit(max(1, min(limit, 64))).stream():
+    for doc in query.select(fields).limit(max(1, min(limit, 64))).stream():
         job = doc.to_dict() or {}
-        rows.append((doc.id, job.get('owner_id'), job['enqueued_at']))
+        rows.append((doc.id, job.get('owner_id'), job[clock], job.get('enqueued_at')))
     return rows
 
 
