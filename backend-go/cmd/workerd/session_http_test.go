@@ -26,17 +26,35 @@ func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 	subject := base64.RawURLEncoding.EncodeToString([]byte("owner"))
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	request.Header.Set("X-Omi-Session-Owner", proof(http.MethodGet, path, subject+":125"))
-	if got := s.owner(request); got != "owner" {
+	if got := s.owner(request).uid; got != "owner" {
 		t.Fatal(got)
 	}
 	request.URL.Path += "-different"
-	if got := s.owner(request); got != "" {
+	if got := s.owner(request).uid; got != "" {
 		t.Fatal("proof reused on a different handle")
 	}
 	request.URL.Path = path
 	request.Header.Set("X-Omi-Session-Owner", proof(http.MethodGet, path, subject+":99"))
-	if got := s.owner(request); got != "" {
+	if got := s.owner(request).uid; got != "" {
 		t.Fatal("expired proof accepted")
+	}
+	for _, tc := range []struct {
+		claim  string
+		status int
+	}{
+		{":125:byok", http.StatusForbidden},
+		{":125", http.StatusUnauthorized},
+		{":125:platform", http.StatusNoContent},
+	} {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
+		request.Header.Set("X-Omi-Session-Owner", proof(http.MethodPost, request.URL.Path, subject+tc.claim))
+		response := httptest.NewRecorder()
+		s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
+			w.WriteHeader(http.StatusNoContent)
+		})(response, request)
+		if response.Code != tc.status {
+			t.Errorf("%q admission status = %d, want %d", tc.claim, response.Code, tc.status)
+		}
 	}
 }
 

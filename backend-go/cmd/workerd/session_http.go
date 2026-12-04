@@ -50,42 +50,56 @@ type sessionAdmissionWire struct {
 	Chunks  []sessionAudioWire `json:"chunks"`
 }
 
-func (s sessionHTTP) owner(r *http.Request) string {
+type sessionOwnerProof struct {
+	uid  string
+	byok bool
+}
+
+func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	token := r.Header.Get("X-Omi-Session-Owner")
 	encoded, signature, ok := strings.Cut(token, ".")
 	if !ok || len(encoded) > 512 {
-		return ""
+		return sessionOwnerProof{}
 	}
 	subject, expiry, ok := strings.Cut(encoded, ":")
+	expiry, funding, hasFunding := strings.Cut(expiry, ":")
+	admission := r.Method == http.MethodPost && r.URL.Path == sessionAdmissionPath
+	if admission != hasFunding || admission && funding != "platform" && funding != "byok" {
+		return sessionOwnerProof{}
+	}
 	expires, err := strconv.ParseInt(expiry, 10, 64)
 	now := s.clock.Now().Unix()
 	if !ok || err != nil || expires < now || expires > now+60 {
-		return ""
+		return sessionOwnerProof{}
 	}
 	proof, err := base64.RawURLEncoding.DecodeString(signature)
 	if err != nil {
-		return ""
+		return sessionOwnerProof{}
 	}
 	expected := hmac.New(sha256.New, s.secret)
 	expected.Write([]byte(r.Method + "\n" + r.URL.Path + "\n" + encoded))
 	if !hmac.Equal(proof, expected.Sum(nil)) {
-		return ""
+		return sessionOwnerProof{}
 	}
 	uid, err := base64.RawURLEncoding.DecodeString(subject)
 	if err != nil || !batchOpaqueID(string(uid), 128) || string(uid) == "." || string(uid) == ".." {
-		return ""
+		return sessionOwnerProof{}
 	}
-	return string(uid)
+	return sessionOwnerProof{uid: string(uid), byok: funding == "byok"}
 }
 
 func (s sessionHTTP) auth(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		uid := s.owner(r)
-		if uid == "" {
+		proof := s.owner(r)
+		if proof.uid == "" {
 			batchComputeError(w, http.StatusUnauthorized)
 			return
 		}
-		next(w, r, uid)
+		if proof.byok {
+			batchComputeError(w, http.StatusForbidden)
+			return
+		}
+		next(w, r, proof.uid)
 	}
 }
 

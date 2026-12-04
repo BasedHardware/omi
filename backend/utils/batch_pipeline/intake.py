@@ -41,7 +41,7 @@ from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_engine_pin import EnginePin, read_pin
+from database.batch_engine_pin import EnginePin, read_pin, requires_python_byok
 from database import record_wal_duplicate as wal_duplicate
 from database import record_wal_handoff as wal_receipts
 from database.batch_pipeline_intake import admit, cache_completed
@@ -563,7 +563,7 @@ def _sync_unavailable_response() -> JSONResponse:
 
 
 async def _admit_session_upload(
-    uid, paths, decoder, pin, context, seed, policy, language, source, device, locked, lane, evidence
+    uid, paths, decoder, pin, context, seed, policy, language, source, device, locked, lane, evidence, byok
 ):
     if not await run_blocking(db_executor, go_engine.switch_open):
         return _sync_unavailable_response()
@@ -611,7 +611,7 @@ async def _admit_session_upload(
             await run_blocking(sync_executor, iterator.close)
     if not chunks:
         return covered_response()
-    receipt = await run_blocking(sync_executor, go_session.submit, uid, chunks, len(paths), lane)
+    receipt = await run_blocking(sync_executor, go_session.submit, uid, chunks, len(paths), lane, byok=byok)
     if evidence is not None and receipt['disposition'] == 'accepted':
         evidence.batch_accepted = True
     return start_response(
@@ -1048,7 +1048,8 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
-        if go_session.configured() and not byok_enabled and not previous:
+        go_byok = byok_enabled or requires_python_byok(user)
+        if go_session.configured() and not go_byok and not previous:
             pin = (intake_context or {}).get('_go_session_pin')
             if not isinstance(pin, EnginePin):
                 pin = await run_blocking(db_executor, store.run, lambda tx: read_pin(tx.get('owners', owner_key(uid))))
@@ -1112,6 +1113,7 @@ async def accept_upload(
                     should_lock,
                     lane,
                     evidence,
+                    go_byok,
                 )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark

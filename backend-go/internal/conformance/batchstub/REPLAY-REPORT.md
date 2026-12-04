@@ -73,6 +73,13 @@ reads and 323 writes for Python. C totals were 102 reads, 50 writes and
 1,683 statements for Go, and 3,360 reads and 915 writes for Python. The Go
 writer used its ordinary fenced transaction path on this merged ref.
 
+## Expected BYOK differences
+
+`s11-own-key` and `c-b07-unknown-language-and-byok` exercise Python-owned
+custom speech keys. Go refuses their signed admission before staging audio.
+Their strict transcript, speech, paid-call and grouping findings remain in
+the raw replay totals and are expected under the cohort rule.
+
 ## Residual differences by case
 
 Each count is one failed final-state field at the indicated scope. Cases

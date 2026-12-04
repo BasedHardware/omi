@@ -42,7 +42,7 @@ def chunk(audio, capture_at, route, metadata):
     return {'wav': base64.b64encode(audio).decode(), 'capture_at': capture_at, 'route': route, 'meta': metadata}
 
 
-def _call(method, path, uid, payload=None):
+def _call(method, path, uid, payload=None, *, byok=None):
     origin = os.getenv('GO_BATCH_WORKERD_URL', '').strip().rstrip('/')
     audience = os.getenv('GO_BATCH_WORKERD_AUDIENCE', '').strip()
     secret = os.getenv('GO_BATCH_SESSION_EDGE_KEY', '').encode()
@@ -59,6 +59,8 @@ def _call(method, path, uid, payload=None):
     ):
         raise GoAdmissionUnavailable('session workerd transport unavailable')
     subject = f'{_b64(uid.encode())}:{int(time.time()) + 30}'
+    if byok is not None:
+        subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
     try:
         token = fetch_id_token(GoogleRequest(), audience)
@@ -86,12 +88,13 @@ def _call(method, path, uid, payload=None):
         raise GoAdmissionUnavailable('session workerd request unavailable') from None
 
 
-def submit(uid, chunks, total_files, lane):
+def submit(uid, chunks, total_files, lane, *, byok):
     reply = _call(
         'POST',
         '/internal/batch/session-admissions',
         uid,
         {'version': 1, 'chunks': chunks, 'total_files': total_files, 'lane': lane},
+        byok=byok,
     )
     if (
         reply is None

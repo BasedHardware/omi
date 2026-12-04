@@ -68,9 +68,13 @@ def require_go_cohort(uid: str, user: Mapping) -> None:
         raise GoCohortRefused('owner settings unavailable')
     if not session_log_configured() and live_record_enabled_for(uid):
         raise GoCohortRefused('native record enabled')
-    byok = user.get('byok', {})
-    if not isinstance(byok, Mapping) or byok.get('active', False) is not False:
+    if requires_python_byok(user):
         raise GoCohortRefused('BYOK active or unknown')
+
+
+def requires_python_byok(user: Mapping) -> bool:
+    byok = user.get('byok', {})
+    return not isinstance(byok, Mapping) or byok.get('active', False) is not False
 
 
 def begin_go_handoff(store, uid: str) -> EnginePin:
