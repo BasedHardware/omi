@@ -2637,16 +2637,18 @@ async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Reques
         while not result['receipts'] and not result['fallback']:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                if not body.has_poll_backstop(request.headers.get('x-app-version')):
-                    # An older waiter suppresses status GETs for every job it holds. Hand back
-                    # silent jobs or it can miss a lost note forever. The outer deletion fence applies.
-                    result['fallback'] = listed
-                return result
+                break
             if await request.is_disconnected():
                 return result
             message = await sub.get_message(ignore_subscribe_messages=True, timeout=min(1, remaining))
             if message and message['data'] in jobs:
                 result = await run_blocking(db_executor, snapshot, [message['data']])
+        if not body.has_poll_backstop(request.headers.get('x-app-version')):
+            # An old phone suppresses status GETs for the entire wait set. Return every unresolved
+            # handle even when a different job wakes the request; concurrent completions must not
+            # starve a lost note. The outer deletion fence gates this handoff.
+            completed = {receipt['job_id'] for receipt in result['receipts']}
+            result['fallback'] = sorted(jobs - completed)
         return result
 
 

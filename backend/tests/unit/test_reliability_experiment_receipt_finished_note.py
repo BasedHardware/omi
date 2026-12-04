@@ -132,7 +132,7 @@ class Wait:
         monkeypatch.setattr(sync, 'run_blocking', run)
         monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', lambda uid, fresh=False: False)
 
-    def start(self, *jobs, version=None, polls_waiting_jobs=False):
+    def start(self, *jobs, version='1.0.601', polls_waiting_jobs=False):
         class Request:
             headers = {'x-app-version': version} if version else {}
 
@@ -170,6 +170,16 @@ async def test_a_job_that_finished_before_the_wait_is_found_by_its_note(monkeypa
     result = await asyncio.wait_for(wait.start('a', 'b', 'c'), 2)
     assert sorted(wait.reads) == ['b', 'c']
     assert sorted(receipt['job_id'] for receipt in result['receipts']) == ['b', 'c']
+
+
+@pytest.mark.asyncio
+async def test_unresolved_legacy_handle_hands_off_even_when_another_job_finishes(monkeypatch):
+    select(monkeypatch, LONG_POLL)
+    wait = Wait(monkeypatch, {'finished': 'completed', 'silent': 'processing'}, notes={'finished'})
+    result = await wait.start('silent', 'finished', version='1.0.600')
+    assert [receipt['job_id'] for receipt in result['receipts']] == ['finished']
+    assert result['fallback'] == ['silent']
+    assert wait.reads == ['finished']
 
 
 @pytest.mark.asyncio

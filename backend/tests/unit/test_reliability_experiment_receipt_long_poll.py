@@ -87,6 +87,8 @@ async def test_wait_subscribes_before_snapshot_and_replays_multiple_completed_jo
         return Redis()
 
     class Request:
+        headers = {'x-app-version': '1.0.601'}
+
         async def is_disconnected(self):
             return False
 
