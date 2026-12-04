@@ -1,4 +1,5 @@
 import * as admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
 import { countFirestoreReads } from "./read-counter";
 
 export type FirebaseAdminCredentialMode =
@@ -111,7 +112,13 @@ function ensureInitialized() {
 
 export function getDb() {
   ensureInitialized();
-  return countFirestoreReads(admin.firestore());
+  // Same build-time switch as the browser client, so the dashboard moves as one (SCA-6184).
+  return countFirestoreReads(
+    getFirestore(
+      admin.app(),
+      process.env.NEXT_PUBLIC_FIRESTORE_DATABASE_ID || "(default)"
+    )
+  );
 }
 
 export function getAdminAuth() {

@@ -9,6 +9,13 @@ class AppLocalizationsSl extends AppLocalizations {
   AppLocalizationsSl([String locale = 'sl']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Deli poročila o zanesljivosti snemanja';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Približno vsakih 12 ur pošljite podpori Omi natančne čase snemanja odsekov, stanje nalaganja in potrditve ter stanje naprave. Poročila so povezana z vašim računom, hranijo se 30 dni in ne vsebujejo zvoka ali besedila pogovorov. Poročilo se pošlje tudi ob odprtju tega zaslona, največ enkrat na minuto.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Seja je potekla — znova se prijavite.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Dotakni se sinhroniziranja za začetek';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Obesek ni priključen. Povežite se za sinhroniziranje.';
@@ -9171,8 +9208,10 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizacija je za kratek čas ustavljena — samodejno se bo nadaljevala';
 
   @override
-  String get syncCardBackendBusy =>
-      'Strežniki Omi so obremenjeni — vaši posnetki se bodo sinhronizirali, ko se sprosti zmogljivost';
+  String get syncCardBackendBusy => 'Nalaganje je za zdaj zaustavljeno';
+
+  @override
+  String get syncCardPausedOnPhone => 'Vaš zvok je shranjen v tem telefonu.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Trenutne različice vdelane programske opreme ni mogoče določiti';
@@ -13379,7 +13418,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Zvočne datoteke';
 
   @override
-  String get syncDetailsServerJobs => 'Opravila strežnika (končana / skupaj)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Naložene datoteke, ki čakajo na rezultate';
 
   @override
   String get syncDetailsCopy => 'Kopiraj podrobnosti za podporo';
@@ -15696,6 +15735,24 @@ class AppLocalizationsSl extends AppLocalizations {
       'Nekateri posnetki so še na vaši napravi. Počakajte, da se dokonča sinhroniziranje s telefonom, nato pa začnite posodobitev.';
 
   @override
+  String get deleteFromServerTitle => 'Izbrišem povsod?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Ta posnetek je naložen, vendar še ni prepisan. Z brisanjem se trajno izbriše tudi kopija na Omijevih strežnikih, zato ne bo nikoli prepisan. Tega ni mogoče razveljaviti.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Že prepisano. Če ga želite odstraniti, izbrišite njegov pogovor.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Obdelava tega posnetka se bo nadaljevala. Pogovor lahko izbrišeš, ko se prikaže.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Brisanje tukaj odstrani kopijo s telefona. Pogovori že prepisanih posnetkov se ohranijo.';
+
+  @override
   String get batteryRestartToRefresh => 'Ponovno zaženite Omi, da osvežite podatke';
 
   @override
@@ -16584,4 +16641,40 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Zamenjaj';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Za posodobitev postavite Omi na polnilnik. Podatek o bateriji je morda zastarel.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Povezovanje še poteka · držite napravo poleg telefona';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tapnite za ponovni poskus';
+
+  @override
+  String get pairingStopConnecting => 'Ustavite povezovanje';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ni v bližini ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Čas snemanja';
+
+  @override
+  String get recapRecordedExplainer => 'Govor, posnet v pogovorih tega povzetka.';
+
+  @override
+  String get recapScreenTimeTitle => 'Čas pred zaslonom';
+
+  @override
+  String get recapScreenTimeExplainer => 'Iz Omi za Mac. Premori, daljši od 5 minut, niso upoštevani.';
+
+  @override
+  String get recapNoMemories => 'V tem povzetku ni novih spominov.';
+
+  @override
+  String get recapNoTasks => 'V tem povzetku ni novih nalog.';
 }

@@ -800,6 +800,11 @@ def test_pl666_projection_due_page_filters_before_limiting(h, monkeypatch):
     b_tie = outbox.DueObligation(outbox.Obligation('b-tie', 1), 10)
 
     assert h.store.projection_outbox_page(10, 2) == [first, a_tie]
+    # Both range bounds apply in the due index before the page cap, preserving
+    # document-name order for equal times without admitting other writers or future work.
+    assert h.store.projection_outbox_page(10, 2, due_after=8) == [a_tie, b_tie]
+    assert h.store.projection_outbox_page(10, 1, due_after=8) == [a_tie]
+    assert not h.store.projection_outbox_page(10, 2, due_after=10)
     assert outbox.claim(h.store, first.key, lambda: 10)
     assert h.store.projection_outbox_page(10, 2) == [a_tie, b_tie]
     assert outbox.claim(h.store, a_tie.key, lambda: 10)
@@ -1176,6 +1181,75 @@ def test_oldest_uncommitted_age_skips_allowance_holds(h):
     put_all(h, [_pending(h, 'c', enqueued_at=3.0)])
     assert h.store.oldest(1) == 3.0
     assert h.store.oldest(1, ready_only=True) == 1.0
+
+
+@pytest.fixture
+def incident_window(monkeypatch):
+    now = 1_800_000_000.0
+    floor = now - 26 * 3600
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', '100')
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', str(floor))
+    monkeypatch.setenv('BATCH_PIPELINE_HEAD_PRIORITY_ENABLED', 'false')
+    return now, floor
+
+
+def test_pl919_incident_captures_lease_before_backlog_and_lend_unused_slots(h, incident_window):
+    now, floor = incident_window
+    queue = Scheduler(h.store)
+    captures = {
+        'stock-recent': (floor - 1, Priority.RECENT),
+        'stock-deep': (floor - 3600, Priority.DEEP),
+        'at-floor': (floor, Priority.RECENT),
+        'after-floor': (floor + 1, Priority.RECENT),
+    }
+    for segment, (capture_end, priority) in captures.items():
+        # Same owner and admission class for the recent rows. Only the capture
+        # window can move the incident work ahead of the older queue head.
+        item = WorkItem(segment, h.uid('o'), capture_end - 30, f'gs://synthetic/{segment}', 30, priority)
+        assert queue.enqueue(item, now)
+
+    leases = queue.pull(now, 4)
+    assert {lease.item.segment_id for lease in leases[:2]} == {'at-floor', 'after-floor'}
+    assert {lease.item.segment_id for lease in leases[2:]} == {'stock-recent', 'stock-deep'}
+    for lease in leases:
+        capture_end, priority = captures[lease.item.segment_id]
+        row = h.store.run(lambda tx: tx.get('jobs', lease.item.segment_id))
+        assert lease.item.priority == row['priority'] == priority
+        assert 'admitted_priority' not in row
+        assert row['capture_at'] == capture_end - 30
+        assert row['merge_pending'] is True
+        assert row['fresh_capture'] is False
+
+
+def test_pl919_full_protected_share_preserves_oldest_due_retry_service(h, incident_window):
+    now, floor = incident_window
+    queue = Scheduler(h.store)
+    captures = {
+        'stock-a': floor - 3600,
+        'stock-b': floor - 3500,
+        'stock-c': floor - 3400,
+        'incident-a': floor + 600,
+        'incident-b': floor + 700,
+        'incident-c': floor + 800,
+    }
+    for offset, (segment, start) in enumerate(captures.items()):
+        attempt_at = now - 600 + offset
+        item = WorkItem(segment, h.uid('o'), start, f'gs://synthetic/{segment}', 30, Priority.RECENT)
+        assert queue.enqueue(item, attempt_at)
+        [lease] = queue.pull(attempt_at)
+        assert lease.item.segment_id == segment
+        assert queue.fail(segment, lease.token, attempt_at)
+
+    assert Scheduler(h.store).recover(now, limit=4) == 4
+    states = h.store.run(lambda tx: {segment: tx.get('jobs', segment)['state'] for segment in captures})
+    assert states['stock-a'] == states['stock-b'] == 'ready'
+    assert states['stock-c'] == 'retry'
+    assert sorted(states[segment] for segment in ('incident-a', 'incident-b', 'incident-c')) == [
+        'ready',
+        'ready',
+        'retry',
+    ]
 
 
 def test_key_tie_breaks_use_firestore_byte_order_not_the_database_collation(h):

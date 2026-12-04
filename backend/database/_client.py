@@ -171,25 +171,69 @@ _firestore_client_lock = Lock()
 _customer_firestore_client = None
 _customer_firestore_client_lock = Lock()
 
+# Database for clients pinned to the production project only (dev's prod data plane; SCA-6184).
+DATA_PLANE_DATABASE_ENV = "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID"
+
+
+def _selected_database(name: str) -> str | None:
+    """The named database in ``name``; empty and ``(default)`` both mean the default database."""
+    database = (os.getenv(name) or "").strip()
+    return None if not database or database == "(default)" else database
+
 
 def _firestore_database_id(project: str | None = None) -> str | None:
-    """Reject named database overrides outside the emulator, except staging's own DB.
+    """Reject named database overrides outside the emulator, except the listed ones.
 
     The staging deployment (contract (i)) reads and writes the named database
     ``staging`` in ``based-hardware-dev``. That is allowed only when
     ``OMI_DEPLOYMENT=staging`` and the client's project is ``based-hardware-dev``;
     the staging isolation fence runs first, so a staging process pointed at prod
     never gets this far.
+
+    A production process may select one of ``PROD_NAMED_DATABASES``, only when the
+    client's project is the production project and the process is not staging. Every
+    other name is refused, so a stray or misspelled value fails at client build
+    instead of reading an empty database.
+
+    ``OMI_FIRESTORE_DATA_PLANE_DATABASE_ID`` selects the database for clients pinned to
+    the production project only. Dev uses it: its data plane is prod (INV-DATA-1), while
+    its bare-ADC clients stay on the dev project's own database, which
+    ``FIRESTORE_DATABASE_ID`` would also retarget. It admits only a listed production
+    database, outside staging. Dev must not set ``FIRESTORE_DATABASE_ID`` at all: it
+    still governs every other client, so a dev-local client refuses a production
+    database even when the two values agree. Two values that disagree are refused.
     """
-    from utils.staging_fence import STAGING_DATABASE, STAGING_PROJECT, assert_staging_isolation, is_staging
+    from utils.staging_fence import (
+        PROD_FIRESTORE_PROJECT,
+        PROD_NAMED_DATABASES,
+        STAGING_DATABASE,
+        STAGING_PROJECT,
+        assert_staging_isolation,
+        is_staging,
+    )
 
     assert_staging_isolation()
-    database = (os.getenv("FIRESTORE_DATABASE_ID") or "").strip()
-    if not database or database == "(default)":
+    database = _selected_database("FIRESTORE_DATABASE_ID")
+    data_plane_database = _selected_database(DATA_PLANE_DATABASE_ENV)
+    if data_plane_database:
+        if data_plane_database not in PROD_NAMED_DATABASES or is_staging():
+            raise RuntimeError(
+                f"{DATA_PLANE_DATABASE_ENV} is restricted to {sorted(PROD_NAMED_DATABASES)} outside staging"
+            )
+        if database and database != data_plane_database:
+            raise RuntimeError(f"FIRESTORE_DATABASE_ID and {DATA_PLANE_DATABASE_ENV} name different databases")
+        if project == PROD_FIRESTORE_PROJECT:
+            return data_plane_database
+    if not database:
         return None
     if database == STAGING_DATABASE and is_staging() and project == STAGING_PROJECT:
         return database
-    raise RuntimeError("FIRESTORE_DATABASE_ID is restricted to local Firestore emulators and staging")
+    if database in PROD_NAMED_DATABASES and not is_staging() and project == PROD_FIRESTORE_PROJECT:
+        return database
+    raise RuntimeError(
+        "FIRESTORE_DATABASE_ID is restricted to local Firestore emulators, staging, "
+        f"and {sorted(PROD_NAMED_DATABASES)} in {PROD_FIRESTORE_PROJECT}"
+    )
 
 
 def _client_kwargs(credentials: Any, project: str) -> dict[str, Any]:

@@ -133,9 +133,6 @@ def native_opus(monkeypatch):
 
 @pytest.mark.parametrize('percent', ['nan', 'inf', '-1', '101', 'garbage'])
 def test_invalid_cohort_fails_closed(monkeypatch, percent):
-    enable(monkeypatch, 'SYNC')
-    monkeypatch.setenv('AUDIO_ARCHIVE_PERCENT', percent)
-    assert not audio_archive.admitted('owner', 'SYNC')
     enable(monkeypatch, 'REGIONAL_CACHE')
     monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT', percent)
     assert not audio_archive.admitted('owner', 'REGIONAL_CACHE')
@@ -163,9 +160,8 @@ def test_flags_default_on_for_fleet_phases_and_off_for_staged(monkeypatch):
     # COALESCE graduated on 2026-11-09 and is admitted unconditionally.
     assert audio_archive.admitted('owner', 'COALESCE')
     # Staged phases stay default-off.
-    for phase in ('SYNC', 'REGIONAL_CACHE'):
-        monkeypatch.delenv(f'AUDIO_ARCHIVE_{phase}_ENABLED', raising=False)
-        assert not audio_archive.admitted('owner', phase)
+    monkeypatch.delenv('AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED', raising=False)
+    assert not audio_archive.admitted('owner', 'REGIONAL_CACHE')
     # Kill switches.
     monkeypatch.setenv('AUDIO_ARCHIVE_LIVE_ENABLED', 'false')
     monkeypatch.setenv('AUDIO_ARCHIVE_READ_ENABLED', 'false')
@@ -247,22 +243,21 @@ def test_shared_writer_byte_exact_and_immutable(monkeypatch, buckets, encrypted)
     assert not buckets['regional'].blobs
 
 
-def test_offline_original_archived_before_decode(monkeypatch, buckets, tmp_path):
-    enable(monkeypatch, 'SYNC')
-    audio = tmp_path / 'audio_omi_opus_16000_1_fs160_1000.bin'
+def test_mobile_original_archived_before_decode(monkeypatch, buckets, tmp_path):
+    audio = tmp_path / 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
     # Even undecodable intake is preserved; archival never decodes or drops silence.
     audio.write_bytes(b'original-invalid-encoded-file')
     storage.archive_mobile_batch_raw_files('owner', [str(audio)])
     blob = next(iter(buckets['canonical'].blobs.values()))
     assert blob.data == audio.read_bytes()
-    assert blob.name.startswith('raw-sync/owner/')
+    assert blob.name.startswith('raw-mobile-batch/owner/')
     assert blob.metadata['frame_size'] == '160'
 
 
-def test_sync_off_does_not_gain_persistent_archive(monkeypatch, buckets, tmp_path):
-    enable(monkeypatch, 'SYNC')
-    monkeypatch.setattr(storage.users_db, 'get_user_private_cloud_sync_enabled', lambda uid: False)
-    storage.archive_mobile_batch_raw_files('owner', [str(tmp_path / 'audio_omi_opus_16000_1_fs160_1000.bin')])
+def test_device_sync_original_is_not_archived(buckets, tmp_path):
+    audio = tmp_path / 'audio_omi_opus_16000_1_fs160_1000.bin'
+    audio.write_bytes(b'original')
+    assert storage.archive_mobile_batch_raw_files('owner', [str(audio)]) == []
     assert not buckets['canonical'].blobs
 
 
@@ -274,8 +269,7 @@ def test_mobile_filename_cannot_claim_storage_consent(monkeypatch, buckets, tmp_
 
 
 def test_completed_job_links_archived_original_without_rewrite(monkeypatch, buckets, tmp_path):
-    enable(monkeypatch, 'SYNC')
-    audio = tmp_path / 'audio_omi_opus_16000_1_fs160_1000.bin'
+    audio = tmp_path / 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
     audio.write_bytes(b'original')
     paths = storage.archive_mobile_batch_raw_files('owner', [str(audio)])
     blob = buckets['canonical'].blob(paths[0])
@@ -538,16 +532,17 @@ def test_raw_coverage_reads_back_and_never_replaces_the_pcm_write(monkeypatch, b
         read_pack(buckets['canonical'], path, 'owner')
 
 
-def test_sync_rendition_uses_regional_and_remains_readable_after_rollback(monkeypatch, buckets):
-    enable(monkeypatch, 'SYNC')
-    enable(monkeypatch, 'REGIONAL_CACHE')
+def test_sync_rendition_in_the_regional_bucket_remains_readable(monkeypatch, buckets):
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'regional')
     monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda data: b'derived-opus')
     monkeypatch.setattr(storage, 'decode_opus_to_pcm', lambda data, **kwargs: b'\x01\x00' * 160)
     path = storage.upload_audio_chunk(b'\x01\x00' * 160, 'owner', 'conversation', 1000, 'standard')
-    assert not buckets['canonical'].blobs
-    assert buckets['regional'].blob(path).metadata['canonical'] == 'false'
-    monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED', 'false')
+    assert buckets['canonical'].blob(path).metadata['canonical'] == 'false'
+    # A rendition the retired regional sync routing may have left in the
+    # derived bucket stays listed and readable from there.
+    blob = buckets['canonical'].blobs.pop(path)
+    blob.bucket = buckets['regional']
+    buckets['regional'].blobs[path] = blob
     chunks = storage.list_audio_chunks('owner', 'conversation')
     assert chunks[0]['bucket'] == 'regional'
     assert storage.download_audio_chunks_and_merge('owner', 'conversation', [1000]) == b'\x01\x00' * 160

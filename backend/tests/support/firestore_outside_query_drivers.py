@@ -471,7 +471,10 @@ COVERED_BY['utils.other.list_budget.budgeted_stream_list'] = CoveredByEntry(
 _driver(
     'utils.other.list_budget.budgeted_stream_iter',
     base={'query': ref_collection(f'users/{UID}/memory_items'), 'budget': None},
-    neutrals={'retry': (None, 'optional retry override; forwarded to stream, no filter effect')},
+    neutrals={
+        'retry': (None, 'optional retry override; forwarded to stream, no filter effect'),
+        'transaction': (None, 'read snapshot only; forwarded to stream, no filter effect'),
+    },
     profile='request-budgeted-iterator',
 )
 
@@ -528,6 +531,13 @@ _driver(
     base={'job_id': 'legacy-job', 'uid': UID, 'job': None},
     patchers=(_completed_status_enabled,),
     profile='expired-legacy-handle',
+)
+
+
+_driver(
+    'utils.sync.owner_cancel_legacy.find_legacy_content',
+    base={'uid': UID, 'job_id': 'legacy-job'},
+    patchers=(_completed_status_enabled,),
 )
 
 

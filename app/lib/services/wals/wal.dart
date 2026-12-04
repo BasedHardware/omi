@@ -6,6 +6,7 @@
 // that backend sync intake decodes on, and a mislabeled codec token silently
 // decodes as the wrong codec (still HTTP 200), so naming schemes here must
 // stay in sync with backend/utils/sync (CUSTODY.md).
+import 'custody_index.dart';
 import 'dart:math';
 import 'dart:convert';
 import 'package:omi/services/wals/wal_ring_position.dart';
@@ -267,7 +268,10 @@ class WalStats {
   }
 }
 
-class Wal {
+class Wal implements CustodyIndexRow {
+  @override
+  String get custodyPath => filePath ?? getFileName();
+
   /// Runtime ordinal from a validated index load, used to seed the index owner
   /// without sending or serializing the unchanged history back to it.
   int? loadedIndexToken;
@@ -338,6 +342,7 @@ class Wal {
   }
 
   String _device;
+  @override
   String get device => _device;
   set device(String value) {
     if (_device == value) return;
@@ -355,6 +360,7 @@ class Wal {
   }
 
   WalStatus _status;
+  @override
   WalStatus get status => _status;
   set status(WalStatus value) {
     if (_status == value) return;
@@ -363,6 +369,7 @@ class Wal {
   }
 
   WalStorage _storage;
+  @override
   WalStorage get storage => _storage;
   set storage(WalStorage value) {
     if (_storage == value) return;
@@ -470,6 +477,7 @@ class Wal {
   }
 
   int _storageTotalBytes = 0;
+  @override
   int get storageTotalBytes => _storageTotalBytes;
   set storageTotalBytes(int value) {
     if (_storageTotalBytes == value) return;
@@ -539,6 +547,7 @@ class Wal {
   }
 
   int _totalFrames = 0;
+  @override
   int get totalFrames => _totalFrames;
   set totalFrames(int value) {
     if (_totalFrames == value) return;
@@ -589,6 +598,7 @@ class Wal {
   /// renders or uploads another account's recordings after an account switch.
   /// Null on records written before this field existed (pre-upgrade data).
   String? _ownerUid;
+  @override
   String? get ownerUid => _ownerUid;
   set ownerUid(String? value) {
     if (_ownerUid == value) return;
@@ -621,6 +631,7 @@ class Wal {
   }
 
   int? _liveRingId;
+  @override
   int? get liveRingId => _liveRingId;
   set liveRingId(int? value) {
     if (_liveRingId == value) return;
@@ -629,6 +640,7 @@ class Wal {
   }
 
   int? _liveOrdinalStart;
+  @override
   int? get liveOrdinalStart => _liveOrdinalStart;
   set liveOrdinalStart(int? value) {
     if (_liveOrdinalStart == value) return;
@@ -637,6 +649,7 @@ class Wal {
   }
 
   int? _liveOrdinalEnd;
+  @override
   int? get liveOrdinalEnd => _liveOrdinalEnd;
   set liveOrdinalEnd(int? value) {
     if (_liveOrdinalEnd == value) return;
@@ -648,6 +661,7 @@ class Wal {
 
   // Persisted batch coordinates. Ordinary live epochs remain process-local.
   String? _batchLiveSession;
+  @override
   String? get batchLiveSession => _batchLiveSession;
   set batchLiveSession(String? value) {
     if (_batchLiveSession == value) return;
@@ -656,6 +670,7 @@ class Wal {
   }
 
   String? _liveDeviceId;
+  @override
   String? get liveDeviceId => _liveDeviceId;
   set liveDeviceId(String? value) {
     if (_liveDeviceId == value) return;
@@ -689,6 +704,7 @@ class Wal {
   }
 
   int? _downloadRingId;
+  @override
   int? get downloadRingId => _downloadRingId;
   set downloadRingId(int? value) {
     if (_downloadRingId == value) return;
@@ -697,6 +713,7 @@ class Wal {
   }
 
   int? _downloadSeqStart;
+  @override
   int? get downloadSeqStart => _downloadSeqStart;
   set downloadSeqStart(int? value) {
     if (_downloadSeqStart == value) return;
@@ -705,6 +722,7 @@ class Wal {
   }
 
   int? _downloadSeqEnd;
+  @override
   int? get downloadSeqEnd => _downloadSeqEnd;
   set downloadSeqEnd(int? value) {
     if (_downloadSeqEnd == value) return;
@@ -723,6 +741,7 @@ class Wal {
   /// SHA-256 of the immutable fsynced file, using the upload manifest digest.
   /// Absent on legacy indexes: they cannot supply pendant reclaim authority.
   String? _fileSha256;
+  @override
   String? get fileSha256 => _fileSha256;
   set fileSha256(String? value) {
     if (_fileSha256 == value) return;
@@ -749,6 +768,7 @@ class Wal {
   }
 
   int? _downloadFileBytes;
+  @override
   int? get downloadFileBytes => _downloadFileBytes;
   set downloadFileBytes(int? value) {
     if (_downloadFileBytes == value) return;
@@ -783,6 +803,10 @@ class Wal {
     _changed();
   }
 
+  // Retained locally so a resolved chunk can still be joined to its server receipt.
+  String? _lastDiagnosticReceipt;
+  String? get lastDiagnosticReceipt => _lastDiagnosticReceipt;
+
   /// Server job id assigned when this recording's audio was uploaded (HTTP 202).
   /// The reconciler polls this to resolve [WalStatus.uploaded] → synced / miss /
   /// corrupted. Null until uploaded. Multiple WALs in one upload batch share it.
@@ -790,6 +814,7 @@ class Wal {
   String? get jobId => _jobId;
   set jobId(String? value) {
     if (_jobId == value) return;
+    _lastDiagnosticReceipt = value ?? _jobId ?? lastDiagnosticReceipt;
     _jobId = value;
     _changed();
   }
@@ -1107,6 +1132,7 @@ class Wal {
     Geolocation? geolocation,
     int retryCount = 0,
     int lastRetryAt = 0,
+    String? lastDiagnosticReceipt,
     String? jobId,
     int uploadedAt = 0,
     int jobPendingConfirmedAt = 0,
@@ -1167,6 +1193,7 @@ class Wal {
         _geolocation = geolocation,
         _retryCount = retryCount,
         _lastRetryAt = lastRetryAt,
+        _lastDiagnosticReceipt = lastDiagnosticReceipt,
         _jobId = jobId,
         _uploadedAt = uploadedAt,
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
@@ -1248,6 +1275,7 @@ class Wal {
           : null,
       retryCount: json['retry_count'] ?? 0,
       lastRetryAt: json['last_retry_at'] ?? 0,
+      lastDiagnosticReceipt: json['last_diagnostic_receipt'] as String?,
       jobId: json['job_id'],
       uploadedAt: json['uploaded_at'] ?? 0,
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
@@ -1323,6 +1351,7 @@ class Wal {
       'geolocation': geolocation?.toJson(),
       'retry_count': retryCount,
       'last_retry_at': lastRetryAt,
+      if (lastDiagnosticReceipt != null) 'last_diagnostic_receipt': lastDiagnosticReceipt,
       'job_id': jobId,
       'uploaded_at': uploadedAt,
       'job_pending_confirmed_at': jobPendingConfirmedAt,
@@ -1400,6 +1429,7 @@ class Wal {
     h = _mixFingerprint(h, identityHashCode(geolocation));
     h = _mixFingerprint(h, retryCount);
     h = _mixFingerprint(h, lastRetryAt);
+    h = _mixFingerprint(h, lastDiagnosticReceipt?.hashCode ?? 0);
     h = _mixFingerprint(h, jobId?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadedAt);
     h = _mixFingerprint(h, jobPendingConfirmedAt);
