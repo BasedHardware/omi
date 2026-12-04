@@ -117,7 +117,10 @@ jobs:
           # Resolve a PR merge base or the last green main SHA once here. The
           # eight (or fewer) test jobs use shallow checkouts below.
           fetch-depth: 0
-          filter: blob:none
+          sparse-checkout: |
+            .github
+            backend
+            scripts
       - name: Set up Python for test selection planning
         uses: actions/setup-python@v6
         with:
