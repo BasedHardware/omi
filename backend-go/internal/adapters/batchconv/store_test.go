@@ -448,3 +448,33 @@ func TestDiscoveryRefusesUnscopedFallback(t *testing.T) {
 		t.Fatalf("explicit target ran discovery, err=%v", err)
 	}
 }
+
+func TestCorrectedSpeechCannotMoveWithinPart(t *testing.T) {
+	t.Parallel()
+	b := fixture(t)
+	path := "users/" + testOwner + "/conversations/canonical"
+	b.put(t, path, map[string]any{"id": "canonical", "has_transcript_corrections": true,
+		"transcript_segments": []any{map[string]any{"id": "old", "text": "Original", "start": 1, "end": 1.5}}})
+	overlay, err := b.store.Codec.Seal(testOwner, []byte(`[{"segment_index":0,"undone":true}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.put(t, "users/"+testOwner+"/transcript_corrections/canonical",
+		map[string]any{"source": map[string]any{"review_encrypted_v1": overlay}})
+	group := b.group(map[string]json.RawMessage{
+		transcriptField: json.RawMessage(`[{"id":"old","text":"Changed","start":1,"end":1.5}]`),
+	})
+	group.Receipt.Outputs[0].Created = false
+	g := queue.GuardedForTest(t, testOwner, "assign")
+	before := revisions(t, b, []string{path, contentPath})
+	if _, err := b.store.ApplyWriteGroup(t.Context(), g, group); !errors.Is(err, batch.ErrProjectionConflict) {
+		t.Fatalf("changed anchor returned %v", err)
+	}
+	if !slices.Equal(before, revisions(t, b, []string{path, contentPath})) {
+		t.Fatal("invalid correction anchor changed conversation or receipt")
+	}
+	group.Mutations[0].Fields[transcriptField] = json.RawMessage(`[{"id":"old","text":"Original","start":1,"end":1.5},{"id":"new","text":"Appended","start":2,"end":3}]`)
+	if _, err := b.store.ApplyWriteGroup(t.Context(), g, group); err != nil {
+		t.Fatalf("append preserving the anchor failed: %v", err)
+	}
+}

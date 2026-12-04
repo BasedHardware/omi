@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 ASSIGN = HERE.parents[2] / 'batch' / 'rules' / 'testdata' / 'assign'
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(ASSIGN))
 os.environ.update(ENCRYPTION_SECRET='synthetic-fixture-key-only-0000000', OMI_ENV_STAGE='dev',
                   FIRESTORE_EMULATOR_HOST='127.0.0.1:1')

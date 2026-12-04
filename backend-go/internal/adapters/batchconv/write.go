@@ -80,9 +80,12 @@ func (r *Reader) prepareWrite(m batch.ConversationMutation, receipt batch.Assign
 		if truthy(current.fields["deleted"]) || (output >= 0 && receipt.Outputs[output].Created != (current.fields == nil)) {
 			return pendingWrite{}, batch.ErrProjectionConflict
 		}
-		extra, err := r.protect(fields, current.fields)
-		if err != nil {
-			return pendingWrite{}, err
+		if correctionErr := r.verifyCorrections(m.Row.ID, current.fields, fields); correctionErr != nil {
+			return pendingWrite{}, correctionErr
+		}
+		extra, protectionErr := r.protect(fields, current.fields)
+		if protectionErr != nil {
+			return pendingWrite{}, protectionErr
 		}
 		remove = append(append(remove, extra...), "client_processing")
 	} else if current.fields == nil || hasProtectedFields(fields) {

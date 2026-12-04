@@ -5,7 +5,8 @@
 the pure rule its requested snapshots and commits the result in a single
 fenced attempt. The split ports validate detached snapshots by revision and
 necessarily read those witnesses again. They are useful for replay tooling
-whose plan and execution are intentionally separate.
+whose plan and execution are intentionally separate. Wire the store into
+`ProjectWorker.AtomicAssign` to use the fused path.
 
 | Rule | Python source | Check |
 | --- | --- | --- |
@@ -23,6 +24,9 @@ protected content after authentication and decoding, and checks the shape of
 opaque Home revision tokens. Fresh ciphertext, compression bitstreams and
 random revision tokens can differ while preserving the stored value.
 
+Correction-anchor verification reads and authenticates the existing overlay
+inside the part transaction (`TestCorrectedSpeechCannotMoveWithinPart`).
+
 ## Platform seams
 
 - `(*docstore.Tx).ScanChildren(parent docstore.Ref, scan docstore.GroupScan) ([]docstore.ScanRow, error)`
@@ -38,9 +42,9 @@ random revision tokens can differ while preserving the stored value.
   the transaction snapshot and stores the result, under the same transaction
   conflict check. Member mutations must already represent the final edit per row.
 
-The serving composition still needs P-SHELL to use the fused entry point and
-supply normalized speech bounds and capture partition facts for discovery. The
+The serving composition must supply normalized speech bounds and capture
+partition facts for discovery. The
 codec handles inline storage. Offloaded transcript pointers are refused until the
-projection adapter has a guarded pointer reader. The first-week paid-start lookup,
-full correction-anchor validation and the complete shared-coverage eligibility
+projection adapter has a guarded pointer reader. The first-week paid-start lookup
+and the complete shared-coverage eligibility
 rules need their corresponding projection inputs before those cases are qualified.

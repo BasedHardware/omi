@@ -83,13 +83,15 @@ func (r *Reader) replay(id batch.EffectID, digest string, raw any) (batch.Assign
 	}
 	audio := value[map[string]any](row, "audio")
 	receipt := batch.AssignmentReceipt{
-		EffectReceipt: {ID: id, Digest: stored, ConversationID: value[string](row, "conversation_id"),
-			SpeechSeconds: value[float64](row, "speech_seconds")},
 		Disposition: batch.PartDisposition(value[string](row, "disposition")), HoldReason: value[string](row, "hold_reason"),
 		PartIndex: int(value[int64](row, "part_index")), PartCount: int(value[int64](row, "part_count")),
 		CaptureAt: value[float64](row, "capture_at"), AudioEnd: value[float64](row, "audio_end"),
 		Audio: batch.ObjectRef{URI: value[string](audio, "uri"), Generation: value[int64](audio, "generation")},
 	}
+	receipt.ID, receipt.Digest = id, stored
+	receipt.ConversationID = value[string](row, "conversation_id")
+	receipt.SpeechSeconds = value[float64](row, "speech_seconds")
+
 	for _, item := range value[[]any](row, "outputs") {
 		output, err := decodeOutput(item)
 		if err != nil {
