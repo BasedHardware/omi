@@ -20,8 +20,9 @@ func (s *Store) Reserve(ctx context.Context, g queue.Guarded, request batch.Paid
 		return batch.PaidOperation{}, err
 	}
 	var operation batch.PaidOperation
+	lease := g.LeaseIdentity()
 	err = s.ownerTx(ctx, ownerOf(request.Unit.Key), false, func(tx pgx.Tx) error {
-		if err := s.verifyLease(ctx, tx, g.LeaseIdentity()); err != nil {
+		if err := s.verifyLease(ctx, tx, lease); err != nil {
 			return err
 		}
 		if lockErr := checkPaidUnit(ctx, tx, request); lockErr != nil {
@@ -115,8 +116,9 @@ func (s *Store) Settle(ctx context.Context, g queue.Guarded, request batch.PaidR
 	if !validPaidSettlement(request, operation) {
 		return ErrScope
 	}
+	lease := g.LeaseIdentity()
 	return s.ownerTx(ctx, ownerOf(request.Unit.Key), false, func(tx pgx.Tx) error {
-		if err := s.verifyLease(ctx, tx, g.LeaseIdentity()); err != nil {
+		if err := s.verifyLease(ctx, tx, lease); err != nil {
 			return err
 		}
 		if err := checkPaidUnit(ctx, tx, request); err != nil {

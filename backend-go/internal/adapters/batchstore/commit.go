@@ -40,8 +40,9 @@ func (s *Store) CommitWithStatus(ctx context.Context, g queue.Guarded, request b
 		return batch.CommitResult{}, ErrScope
 	}
 	var result batch.CommitResult
+	lease := g.LeaseIdentity()
 	err = s.ownerTx(ctx, owner, false, func(tx pgx.Tx) error {
-		if err := s.verifyLease(ctx, tx, g.LeaseIdentity()); err != nil {
+		if err := s.verifyLease(ctx, tx, lease); err != nil {
 			return err
 		}
 		if fenceErr := checkCommitJob(ctx, tx, job, request); fenceErr != nil {
