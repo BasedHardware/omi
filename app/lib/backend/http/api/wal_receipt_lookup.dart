@@ -53,13 +53,10 @@ class _WalUploadAttempt {
         timeout: const Duration(seconds: 10),
       ),
       onResponseHeaders: (headers) => found = headers['x-omi-wal-receipt'] == 'found',
-      decode: (body) {
-        if (body.isEmpty && !found) return null; // Ordinary 204, including an older server.
-        if (!found) throw const FormatException('Missing WAL receipt');
-        final receipt = SyncJobStartResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
-        if (receipt.jobId.isEmpty || receipt.totalFiles != files.length)
-          throw const FormatException('Invalid WAL receipt');
-        return UploadFilesResult.queued(receipt.jobId, pollAfterMs: receipt.pollAfterMs);
+      decode: (body) => switch ((found, body)) {
+        (false, '') => null, // An ordinary 204, including an older server.
+        (false, _) => throw const FormatException('Missing WAL receipt'),
+        (true, _) => _decodeReceipt(body),
       },
     );
     if (!currentOwner()) throw const SyncUploadHttpException(401, 'Upload account changed');
@@ -72,6 +69,14 @@ class _WalUploadAttempt {
       ApiFailure(:final problem) =>
         throw SyncUploadHttpException(problem.statusCode ?? 503, 'Upload receipt unavailable'),
     };
+  }
+
+  UploadFilesResult _decodeReceipt(String body) {
+    final receipt = SyncJobStartResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
+    if (receipt.jobId.isEmpty || receipt.totalFiles != files.length) {
+      throw const FormatException('Invalid WAL receipt');
+    }
+    return UploadFilesResult.queued(receipt.jobId, pollAfterMs: receipt.pollAfterMs);
   }
 }
 
