@@ -230,6 +230,8 @@ async def test_transport_error_hands_off_requested_jobs_after_deletion_check(mon
         return_value=fence == 'deleting', side_effect=TimeoutError() if fence == 'unavailable' else None
     )
     monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', check_deletion)
+    metric = Mock()
+    monkeypatch.setattr(sync, 'record_fallback', metric)
     requested = [f'job-{i:02d}' for i in range(16)]
     if fence == 'unavailable':
         with pytest.raises(HTTPException) as exc:
@@ -240,6 +242,15 @@ async def test_transport_error_hands_off_requested_jobs_after_deletion_check(mon
         assert result.status_code == 503 and b'job-' not in result.body
     else:
         assert await wait.start(*requested) == {'receipts': [], 'fallback': requested}
+        metric.assert_called_once_with(
+            component='sync_dispatch',
+            from_mode='receipt_wait',
+            to_mode='status_poll',
+            reason='timeout' if isinstance(error, redis_errors.TimeoutError) else 'connection_error',
+            outcome='degraded',
+        )
+    if fence != 'active':
+        metric.assert_not_called()
     check_deletion.assert_called_once_with(OWNER, fresh=True)
     assert wait.reads == []
 

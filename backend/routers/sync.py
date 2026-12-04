@@ -2552,6 +2552,7 @@ async def wait_for_sync_receipts(
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
     noted = experiment('receipt_finished_note', uid)
+    transport_failure = None
     try:
         result = await _wait_for_sync_receipts(body, request, uid, noted=noted)
     except (RedisConnectionError, RedisTimeoutError, RuntimeError) as error:
@@ -2561,13 +2562,7 @@ async def wait_for_sync_receipts(
         redis_transport = type(error) in (RedisConnectionError, RedisTimeoutError)
         if not noted or not (redis_transport or closed_transport):
             raise
-        record_fallback(
-            component='sync_dispatch',
-            from_mode='receipt_wait',
-            to_mode='status_poll',
-            reason='timeout' if isinstance(error, RedisTimeoutError) else 'connection_error',
-            outcome='degraded',
-        )
+        transport_failure = 'timeout' if isinstance(error, RedisTimeoutError) else 'connection_error'
         result = {'receipts': [], 'fallback': sorted(set(body.job_ids))}
     if not result['receipts'] and not result['fallback']:
         return result
@@ -2585,6 +2580,14 @@ async def wait_for_sync_receipts(
     if blocked:
         logger.info('event=sync_receipts_wait outcome=account_pending_deletion')
         return JSONResponse(status_code=503, content={'status': 'account_pending_deletion'})
+    if transport_failure is not None:
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='receipt_wait',
+            to_mode='status_poll',
+            reason=transport_failure,
+            outcome='degraded',
+        )
     return result
 
 
