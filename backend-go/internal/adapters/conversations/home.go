@@ -23,6 +23,9 @@ type homeWrite struct {
 }
 
 func updateWithHome(tx *docstore.Tx, ref Ref, path docstore.Ref, fields map[string]any, rotatePrivacy bool, version time.Time) error {
+	if rotatePrivacy {
+		stageSummaryLedgerSource(tx, path, fields)
+	}
 	home, err := stageHome(ref, fields)
 	if err != nil {
 		return err
@@ -39,6 +42,47 @@ func updateWithHome(tx *docstore.Tx, ref Ref, path docstore.Ref, fields map[stri
 		return rotateBatchPrivacyToken(tx, ref.Owner)
 	}
 	return nil
+}
+
+// Preserve the Firestore version of the source read before its first summary
+// or discard receipt. The ledger observes the committed receipt separately.
+func stageSummaryLedgerSource(tx *docstore.Tx, path docstore.Ref, fields map[string]any) {
+	rich := fields["summary_completed_at"] != nil
+	decision := field[map[string]any](fields, "relevance_decision")
+	emptyDiscard := fields["summary_discard_receipted"] == true && field[string](decision, "reason") == "empty_transcript"
+	if !rich && !emptyDiscard {
+		return
+	}
+	if field[int64](fields, "go_sync_inline_fanout_epoch") <= 0 &&
+		field[int64](fields, finalization.SyncMinimumRevisionField) <= 0 {
+		return
+	}
+	// The Home write gets the field mask but no metadata from the preceding
+	// binding read. Capture only the document version and its binding here.
+	var source struct {
+		Engine      string         `firestore:"finalization_engine"`
+		JobID       string         `firestore:"finalization_job_id"`
+		JobRevision int64          `firestore:"finalization_revision"`
+		Sync        int64          `firestore:"sync_content_revision"`
+		Custody     map[string]any `firestore:"go_finalization_custody"`
+	}
+	version, err := tx.GetVersion(path, &source)
+	if err != nil || version.IsZero() || source.Engine != "go" || source.JobID == "" ||
+		source.JobRevision <= 0 || source.Sync <= 0 {
+		return
+	}
+	name := "go_summary_ledger_source"
+	if source.Custody != nil {
+		name = finalization.FoldedCustodyField + ".summary_ledger_source"
+	}
+	proof := map[string]any{
+		"source_revision": version.UnixMicro(), "sync_content_revision": source.Sync,
+		"job_id": source.JobID, "finalization_revision": source.JobRevision,
+	}
+	if rich {
+		proof["notes_written_at"] = fields["notes_written_at"]
+	}
+	fields[name] = proof
 }
 
 // stageHome mirrors the Python commit hook for these conversation field updates.

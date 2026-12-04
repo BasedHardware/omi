@@ -60,14 +60,110 @@ func TestFoldedEmptyDiscardSettlesJobWithConversation(t *testing.T) {
 }
 
 func TestFoldedEmptyDiscardLedgerReconcilesWithoutResurrectingErasedRows(t *testing.T) {
-	testFoldedLedgerReconciliation(t, true)
+	testFoldedLedgerReconciliation(t, true, false)
 }
 
 func TestFoldedRichSummaryLedgerReconcilesWithoutResurrectingErasedRows(t *testing.T) {
-	testFoldedLedgerReconciliation(t, false)
+	testFoldedLedgerReconciliation(t, false, false)
 }
 
-func testFoldedLedgerReconciliation(t *testing.T, discard bool) {
+func TestFoldedCommittedFanoutObservesLedgerWhenReconciliationClosesJob(t *testing.T) {
+	testFoldedLedgerReconciliation(t, false, true)
+}
+
+func TestFoldedLedgerUsesTheSnapshotBeforeTheReceiptWrite(t *testing.T) {
+	for _, name := range []string{"rich summary", "empty discard"} {
+		t.Run(name, func(t *testing.T) {
+			store, bench, req := setup(t)
+			store.SyncOnly = true
+			store.SummaryLedgerTTL = 26 * time.Hour
+			store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+				return tx.UpdateAtVersion(ref, fields, version)
+			}
+			put(t, bench, conversationPath, document{
+				"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
+				"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+			})
+			scope := queue.AdmittingForTest(t, req.Ref.Owner)
+			intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+			claim := finalization.Claim{Intent: intent, Epoch: 1}
+			if _, _, err := store.BeginSync(t.Context(), guard, claim); err != nil {
+				t.Fatal(err)
+			}
+			raw := bench.Raw.Doc(conversationPath)
+			before, err := raw.Get(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref, err := conversationRef(req.Ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			proof := document{
+				"source_revision": before.UpdateTime.UnixMicro(), "sync_content_revision": int64(1),
+				"job_id": intent.JobID, "finalization_revision": intent.Revision,
+			}
+			patch := document{
+				"status": completed, foldedCustodyField + ".summary_ledger_source": proof,
+			}
+			withoutObserver := store
+			withoutObserver.SummaryLedgerTTL = 0
+			wantStage, revisionDelta := "done", int64(1)
+			switch name {
+			case "rich summary":
+				notesAt := store.Clock.Now().UTC()
+				proof["notes_written_at"], patch["notes_written_at"] = notesAt, notesAt
+				patch["summary_completed_at"], patch["summary_output_present"] = float64(notesAt.UnixMicro())/1e6, true
+				patch["go_sync_inline_fanout_epoch"], patch["go_sync_inline_fanout_revision"] = claim.Epoch, int64(1)
+				if _, err := withoutObserver.ApplyAndClaimFanout(t.Context(), guard, claim, true, false, func(tx *docstore.Tx, _ map[string]any) (bool, error) {
+					return true, tx.Update(ref, patch)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if state, err := withoutObserver.CompleteFanout(t.Context(), guard, claim, false, false); err != nil || state != finalization.TerminalComplete {
+					t.Fatalf("complete fanout: %v %v", state, err)
+				}
+			case "empty discard":
+				patch["discarded"], patch["summary_discard_receipted"] = true, true
+				patch[finalization.SyncMinimumRevisionField], patch[finalization.SyncMinimumDiscardedField] = int64(1), true
+				patch["relevance_decision"] = document{"reason": "empty_transcript"}
+				_, err := withoutObserver.SettleEmptyDiscard(t.Context(), guard, claim, func(tx *docstore.Tx, _ map[string]any) error {
+					return tx.Update(ref, patch)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantStage, revisionDelta = noiseStage, 0
+			}
+			updated := read(t, bench, conversationPath)
+			updated["user_title"] = "Edited after the receipt"
+			if name == "rich summary" {
+				updated["notes_written_at"] = store.Clock.Now().Add(time.Minute)
+			}
+			put(t, bench, conversationPath, updated)
+			claim.Epoch++
+			if state, err := store.ReconcileCompletion(t.Context(), guard, claim); err != nil || state != finalization.TerminalComplete {
+				t.Fatalf("reconcile: %v %v", state, err)
+			}
+			path := "users/" + req.Ref.Owner + "/pipeline_ledger/" + req.Ref.ID
+			ledger := read(t, bench, path)
+			hops := field[[]any](ledger, "transitions")
+			want := before.UpdateTime.UnixMicro()
+			if ledger["stage"] != wantStage || ledger["revision"] != want+revisionDelta || len(hops) != int(revisionDelta)+1 {
+				t.Fatalf("ledger anchored to the wrong source: %+v, want revision %d", ledger, want+revisionDelta)
+			}
+			if first, _ := hops[0].(map[string]any); first["revision"] != want {
+				t.Fatalf("first transition revision = %v, want %d", first["revision"], want)
+			}
+		})
+	}
+}
+
+func testFoldedLedgerReconciliation(t *testing.T, discard, committedFanout bool) {
 	t.Helper()
 	store, bench, req := setup(t)
 	store.SyncOnly = true
@@ -115,13 +211,20 @@ func testFoldedLedgerReconciliation(t *testing.T, discard bool) {
 		"stage": "sealed", "revision": int64(1), "attempt": int64(1), "admitted_at": float64(1),
 		"transitions": []document{{"stage": "sealed", "at": float64(1), "revision": int64(1)}},
 	})
-	// Simulate a worker exiting after the real commit and before accounting.
-	withoutObserver := store
-	withoutObserver.SummaryLedgerTTL = 0
-	if state, err := withoutObserver.CompleteFanout(t.Context(), guard, claim, false, false); err != nil || state != finalization.TerminalComplete {
-		t.Fatalf("fanout: %v %v", state, err)
+	if committedFanout {
+		// An earlier worker committed fanout and left the job leased.
+		job := field[map[string]any](row, foldedCustodyField)
+		job["fanout_status"], job["go_fanout_sync_revision"] = completed, int64(1)
+		put(t, bench, conversationPath, row)
+	} else {
+		// Simulate a worker exiting after the real commit and before accounting.
+		withoutObserver := store
+		withoutObserver.SummaryLedgerTTL = 0
+		if state, err := withoutObserver.CompleteFanout(t.Context(), guard, claim, false, false); err != nil || state != finalization.TerminalComplete {
+			t.Fatalf("fanout: %v %v", state, err)
+		}
+		claim.Epoch++
 	}
-	claim.Epoch++
 	if state, err := store.ReconcileCompletion(t.Context(), guard, claim); err != nil || state != finalization.TerminalComplete {
 		t.Fatalf("reconcile: %v %v", state, err)
 	}

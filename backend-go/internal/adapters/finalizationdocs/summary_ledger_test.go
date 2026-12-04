@@ -1,8 +1,11 @@
 package finalizationdocs
 
 import (
+	"math"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 )
 
 func TestRichSummaryLedgerKeepsTrustedEndAndAdmissionClocks(t *testing.T) {
@@ -85,5 +88,49 @@ func TestLedgerExpiryUsesPythonTimestampPrecision(t *testing.T) {
 	next := planNoiseLedger(nil, "owner", 7, now, ttl)
 	if want := now.Truncate(time.Second).Add(time.Second + ttl); next["expires_at"] != want {
 		t.Fatalf("expires_at = %v, want %v", next["expires_at"], want)
+	}
+}
+
+func TestLedgerTransitionNormalizesStoredClockTypes(t *testing.T) {
+	t.Parallel()
+	const ttl = 26 * time.Hour
+	now := time.Unix(200, 0).UTC()
+	current := document{
+		"stage": "noted", "revision": int64(7), "home_ready_at": time.Unix(100, 123_456_000).UTC(),
+		"end_at": time.Unix(40, 0).UTC(), "last_speech_at": int64(30),
+		"end_observed_at": math.Inf(1), "quiet_due_at": true, "speech_seconds": int64(-1),
+	}
+	got := planRichSummaryLedger(current, "owner", 7, func() time.Time { return now }, ttl)
+	for key, want := range map[string]any{
+		"home_ready_at": float64(100.123456), "end_at": float64(40), "last_speech_at": float64(30),
+		"end_observed_at": nil, "quiet_due_at": nil, "speech_seconds": nil,
+	} {
+		if got[key] != want {
+			t.Errorf("%s = %v, want %v", key, got[key], want)
+		}
+	}
+}
+
+func TestSummaryLedgerRejectsUnboundSourceVersion(t *testing.T) {
+	t.Parallel()
+	claim := finalization.Claim{Intent: finalization.Intent{JobID: "job", OwnerEpoch: 1, Revision: 2}}
+	source := boundSnapshot{
+		row:     document{foldedCustodyField: document{}},
+		version: time.Unix(200, 0),
+	}
+	proof := map[string]any{
+		"source_revision": time.Unix(100, 0).UnixMicro(), "sync_content_revision": int64(3),
+		"job_id": "job", "finalization_revision": int64(2),
+	}
+	job := document{"summary_ledger_source": proof}
+	if got := summaryLedgerSourceRevision(job, source, claim, 3, time.Time{}); got != proof["source_revision"] {
+		t.Fatalf("source revision = %d, want %v", got, proof["source_revision"])
+	}
+	if got := summaryLedgerSourceRevision(job, source, claim, 4, time.Time{}); got != 0 {
+		t.Fatalf("source revision after sync append = %d, want 0", got)
+	}
+	proof["source_revision"] = source.version.UnixMicro() + 1
+	if got := summaryLedgerSourceRevision(job, source, claim, 3, time.Time{}); got != 0 {
+		t.Fatalf("future source revision = %d, want 0", got)
 	}
 }

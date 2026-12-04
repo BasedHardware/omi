@@ -23,7 +23,7 @@ func summaryLedgerRevision(job, row document) int64 {
 		return 0
 	}
 	decision := field[map[string]any](row, "relevance_decision")
-	if !summaryLedgerClock(row).IsZero() ||
+	if !summaryLedgerClock(job, row).IsZero() ||
 		(ownsSyncMinimum(row) && field[bool](row, finalization.SyncMinimumDiscardedField) &&
 			field[bool](row, "discarded") && field[bool](row, "summary_discard_receipted") &&
 			!field[bool](row, "summary_output_present") && field[string](decision, "reason") == "empty_transcript") {
@@ -32,10 +32,13 @@ func summaryLedgerRevision(job, row document) int64 {
 	return 0
 }
 
-func summaryLedgerClock(row document) time.Time {
+func summaryLedgerClock(job, row document) time.Time {
 	stamp := field[time.Time](row, "notes_written_at")
-	// The first rich receipt and the notes write share an instant. A notes
-	// refresh retains the first receipt but stamps a new notes write time.
+	// A refresh retains the first receipt. Recover its clock from the
+	// write that actually created it when that revision is still current.
+	if proof, exists := summaryLedgerSource(job, row); exists {
+		stamp = field[time.Time](proof, "notes_written_at")
+	}
 	if stamp.IsZero() || field[bool](row, "discarded") || !field[bool](row, "summary_output_present") ||
 		field[float64](row, "summary_completed_at") != float64(stamp.UnixMicro())/1e6 {
 		return time.Time{}
@@ -54,8 +57,12 @@ func (s Store) observeSummaryLedger(ctx context.Context, g queue.Guarded, claim 
 	err := s.withJob(ctx, g, claim, "summary_ledger", func(tx *docstore.Tx, _ jobTarget, job document, _ time.Time, bound boundReader) error {
 		observed = false
 		source := bound()
-		receipt := summaryLedgerClock(source.row)
+		receipt := summaryLedgerClock(job, source.row)
 		if !observesSummaryLedger(job, source.row, claim, syncRevision, receipt, afterNotes) {
+			return nil
+		}
+		revision := summaryLedgerSourceRevision(job, source, claim, syncRevision, receipt)
+		if revision <= 0 {
 			return nil
 		}
 		ref, pathErr := docstore.Doc("users", claim.Intent.Ref.Owner, "pipeline_ledger", claim.Intent.Ref.ID)
@@ -68,9 +75,9 @@ func (s Store) observeSummaryLedger(ctx context.Context, g queue.Guarded, claim 
 		}
 		var next document
 		if !receipt.IsZero() {
-			next = planRichSummaryLedger(current, claim.Intent.Ref.Owner, receipt.UnixMicro(), s.Clock.Now, s.SummaryLedgerTTL)
+			next = planRichSummaryLedger(current, claim.Intent.Ref.Owner, revision, s.Clock.Now, s.SummaryLedgerTTL)
 		} else {
-			next = planNoiseLedger(current, claim.Intent.Ref.Owner, source.version.UnixMicro(), s.Clock.Now().UTC(), s.SummaryLedgerTTL)
+			next = planNoiseLedger(current, claim.Intent.Ref.Owner, revision, s.Clock.Now().UTC(), s.SummaryLedgerTTL)
 		}
 		observed = true
 		if next == nil {
@@ -83,6 +90,35 @@ func (s Store) observeSummaryLedger(ctx context.Context, g queue.Guarded, claim 
 		s.ObserveSummaryLedgerFailure()
 	}
 	return err == nil && observed
+}
+
+func summaryLedgerSourceRevision(job document, source boundSnapshot, claim finalization.Claim, syncRevision int64, receipt time.Time) int64 {
+	proof, exists := summaryLedgerSource(job, source.row)
+	if !exists {
+		// Preserve reconciliation for receipts already stored by an older
+		// worker. A new receipt carries its real pre-write source version.
+		if !receipt.IsZero() {
+			return receipt.UnixMicro()
+		}
+		return source.version.UnixMicro()
+	}
+	revision := field[int64](proof, "source_revision")
+	if field[int64](proof, "sync_content_revision") != syncRevision ||
+		field[string](proof, "job_id") != claim.Intent.JobID ||
+		field[int64](proof, "finalization_revision") != claim.Intent.Revision ||
+		revision > source.version.UnixMicro() {
+		return 0
+	}
+	return revision
+}
+
+func summaryLedgerSource(job, row document) (document, bool) {
+	raw, exists := row["go_summary_ledger_source"]
+	if row[foldedCustodyField] != nil {
+		raw, exists = job["summary_ledger_source"]
+	}
+	proof, _ := raw.(map[string]any)
+	return proof, exists
 }
 
 func observesSummaryLedger(job, row document, claim finalization.Claim, revision int64, receipt time.Time, afterNotes bool) bool {
@@ -127,24 +163,31 @@ func ledgerTerminal(row document) bool {
 }
 
 func ledgerTransition(current document, owner, stage string, revision int64, now time.Time, ttl time.Duration) document {
-	stamp := float64(now.Unix()) + float64(now.Nanosecond())/1e9
+	stamp := epochSeconds(now)
 	digest := sha256.Sum256([]byte(owner))
 	history := field[[]any](current, "transitions")
 	history = history[max(0, len(history)-15):]
 	hop := document{"stage": stage, "at": stamp, "revision": revision}
 	terminal := stage != "noted"
+	if !terminal {
+		ttl = 7 * 24 * time.Hour
+	}
+	speechSeconds := ledgerEpoch(current["speech_seconds"])
+	if seconds, ok := speechSeconds.(float64); ok && seconds < 0 {
+		speechSeconds = nil
+	}
 	next := document{
 		"schema_version": 1, "owner_key": hex.EncodeToString(digest[:8]),
 		"stage": stage, "entered_at": stamp, "deadline_at": nil,
 		"attempt": field[int64](current, "attempt") + 1, "reason": current["reason"],
 		"end_type": ledgerLabel(current, "end_type", "user_initiated", "jev_initiated", "silence_backstop"),
-		"end_at":   current["end_at"], "last_speech_at": current["last_speech_at"],
-		"end_observed_at": current["end_observed_at"], "quiet_due_at": current["quiet_due_at"],
+		"end_at":   ledgerEpoch(current["end_at"]), "last_speech_at": ledgerEpoch(current["last_speech_at"]),
+		"end_observed_at": ledgerEpoch(current["end_observed_at"]), "quiet_due_at": ledgerEpoch(current["quiet_due_at"]),
 		"admitted_at": ledgerTime(current["admitted_at"], stamp), "created_at": ledgerTime(current["created_at"], stamp),
 		"updated_at": stamp, "revision": revision, "terminal": terminal, "terminal_reason": current["terminal_reason"],
-		"speech_seconds": current["speech_seconds"], "has_speech": current["has_speech"],
+		"speech_seconds": speechSeconds, "has_speech": current["has_speech"],
 		"speech_basis":  ledgerLabel(current, "speech_basis", "vad", "transcript"),
-		"home_ready_at": current["home_ready_at"], "episode_done_at": current["episode_done_at"],
+		"home_ready_at": ledgerEpoch(current["home_ready_at"]), "episode_done_at": ledgerEpoch(current["episode_done_at"]),
 		"expires_at": ledgerExpiry(stamp, ttl),
 	}
 	if stage == noiseStage {
@@ -156,12 +199,31 @@ func ledgerTransition(current document, owner, stage string, revision int64, now
 	switch stage {
 	case "noted":
 		next["home_ready_at"], next["deadline_at"] = stamp, stamp+1800
-		next["expires_at"] = ledgerExpiry(stamp, 7*24*time.Hour)
 	case "done":
 		next["episode_done_at"] = stamp
 	}
 	next["transitions"] = append(append([]any(nil), history...), hop)
 	return next
+}
+
+func epochSeconds(stamp time.Time) float64 {
+	return float64(stamp.Unix()) + float64(stamp.Nanosecond())/1e9
+}
+
+// Older ledger rows can contain Firestore timestamps where plan_advance now
+// emits numeric epochs. Match Python's conversion when carrying them forward.
+func ledgerEpoch(value any) any {
+	switch stamp := value.(type) {
+	case time.Time:
+		return epochSeconds(stamp)
+	case int64:
+		return float64(stamp)
+	case float64:
+		if !math.IsNaN(stamp) && !math.IsInf(stamp, 0) {
+			return stamp
+		}
+	}
+	return nil
 }
 
 // Python's datetime.fromtimestamp rounds the epoch plus TTL to microseconds
