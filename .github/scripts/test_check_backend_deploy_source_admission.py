@@ -480,6 +480,16 @@ class WorkflowContractTests(unittest.TestCase):
                 'workerd helm must retain if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then',
             ),
             (
+                '[[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")\n          helm upgrade --install "$RELEASE" "$CHART"',
+                'helm upgrade --install "$RELEASE" "$CHART"',
+                'workerd helm must retain [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")\n          helm upgrade --install "$RELEASE" "$CHART"',
+            ),
+            (
+                '[[ "$RELEASE" == prod-omi-batchshadow && "$REQUESTED_REVISION" == 0 && "$ACTION" == rollback ]] ||',
+                'true ||',
+                'workerd helm must retain [[ "$RELEASE" == prod-omi-batchshadow && "$REQUESTED_REVISION" == 0 && "$ACTION" == rollback ]] ||',
+            ),
+            (
                 "version: v4.2.4",
                 "version: latest",
                 "workerd helm must retain version: v4.2.4",

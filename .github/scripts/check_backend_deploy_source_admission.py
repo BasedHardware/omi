@@ -801,6 +801,7 @@ WORKERD_HELM_FRAGMENTS = (
     "--set migration.enabled=true",
     'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
     "$RELEASE migration did not complete; the Deployment is unchanged.",
+    "REQUESTED_REVISION: ${{ inputs.workerd_helm_revision }}",
     'kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m',
     "curl -fsS -m 5 http://127.0.0.1:18080/ready",
     "if: failure() && env.ACTION == 'install' && steps.install.outcome != 'skipped'",
@@ -814,7 +815,10 @@ WORKERD_HELM_FRAGMENTS = (
     '--revision "$REVISION" --all -o json | jq -r \'.intake.enabled // false\')"',
     # Batchshadow-only install steps (SCA-6758).
     'if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then',
-    '[[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")',
+    # The activation file reaches both the migration render and the install, step by step.
+    '[[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")\n          render() {',
+    '[[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")\n          helm upgrade --install "$RELEASE" "$CHART"',
+    '[[ "$RELEASE" == prod-omi-batchshadow && "$REQUESTED_REVISION" == 0 && "$ACTION" == rollback ]] ||',
     # Batchshadow-only emergency stop: revision 0 uninstalls the shadow and nothing else.
     'if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then',
     'helm -n "$NAMESPACE" uninstall "$RELEASE" --wait --timeout 5m',

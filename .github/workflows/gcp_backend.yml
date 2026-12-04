@@ -1189,6 +1189,8 @@ jobs:
 
       - name: Record current release
         id: before
+        env:
+          REQUESTED_REVISION: ${{ inputs.workerd_helm_revision }}
         run: |
           set -euo pipefail
           if ! status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)"; then
@@ -1203,7 +1205,13 @@ jobs:
           fi
           revision="$(helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json | jq -r '.[-1].revision')"
           [[ "$revision" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Cannot read the current $RELEASE revision." >&2; exit 1; }
-          image="$(kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          # A first batchshadow install can leave a Helm release without its Deployment; the revision-0
+          # uninstall must still reach that release, so only that path tolerates a missing Deployment.
+          if ! image="$(kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>&1)"; then
+            [[ "$RELEASE" == prod-omi-batchshadow && "$REQUESTED_REVISION" == 0 && "$ACTION" == rollback ]] ||
+              { echo "::error::Cannot read deployment/$RELEASE: $image" >&2; exit 1; }
+            image="(no Deployment)"
+          fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           { echo "### Prod workerd before"; echo "- Helm revision: \`$revision\`"; echo "- Image: \`$image\`"; } >> "$GITHUB_STEP_SUMMARY"
           helm -n "$NAMESPACE" history "$RELEASE" --max 5
