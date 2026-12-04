@@ -113,6 +113,14 @@ same order. The epoch context touches no People document and adds or removes no
 generation bump. Only the outer `retract_conversation` scope is re-pinned. The merge
 had left the pinned fingerprint behind, which kept the inventory test red on main.
 
+## Keyed Notes account erasure scope audit 2026-12-04
+
+#27077 added a call to erase root-level keyed Notes claims and receipts at the
+end of `purge_user_subtree`. The helper deletes owner-scoped rows from
+`llm_gateway_attempts`. The recursive People deletions still bump generation
+in each delete batch, and the purge still deletes the generation head after
+the subtree walk. The audit re-pins only `purge_user_subtree`.
+
 ## Measure before enabling
 
 `people_scan_dedupe` remains **0**. The closed-label counter

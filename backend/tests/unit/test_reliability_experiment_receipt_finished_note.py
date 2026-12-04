@@ -10,6 +10,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from fastapi import HTTPException
+from redis import exceptions as redis_errors
 
 from config import reliability_experiments
 from database import redis_db, sync_jobs
@@ -87,7 +89,7 @@ def test_a_failed_note_does_not_fail_the_completion(monkeypatch):
 class Wait:
     """The wait endpoint against a scripted Redis and a recording job-state reader."""
 
-    def __init__(self, monkeypatch, states, notes=()):
+    def __init__(self, monkeypatch, states, notes=(), *, fail_at=None, error=None):
         self.states, self.notes, self.reads = dict(states), set(notes), []
         self.listening, self.messages, self.note_checks = asyncio.Event(), asyncio.Queue(), []
         harness = self
@@ -104,6 +106,8 @@ class Wait:
                 harness.messages.put_nowait({'type': 'subscribe'})
 
             async def get_message(self, ignore_subscribe_messages=False, timeout=None):
+                if fail_at == 'wake' and ignore_subscribe_messages:
+                    raise error
                 if ignore_subscribe_messages:
                     harness.listening.set()
                 try:
@@ -115,6 +119,8 @@ class Wait:
             pubsub = Subscription
 
             async def mget(self, keys):
+                if fail_at == 'mget':
+                    raise error
                 harness.note_checks.append(list(keys))
                 wanted = {sync_jobs.receipt_note_key(OWNER, job) for job in harness.notes}
                 return ['1' if key in wanted else None for key in keys]
@@ -205,3 +211,63 @@ async def test_without_the_experiment_every_start_wake_and_expiry_reads_every_jo
     # Start, wake and expiry: three full reads of both jobs, and the notes are never consulted.
     assert sorted(wait.reads) == ['a', 'a', 'a', 'b', 'b', 'b']
     assert wait.note_checks == [] and result == {'receipts': [], 'fallback': []}
+
+
+@pytest.mark.parametrize(
+    ('site', 'error'),
+    [
+        ('mget', RuntimeError('unable to perform operation on <TCPTransport closed=True>; the handler is closed')),
+        ('wake', redis_errors.ConnectionError('Connection reset by peer')),
+        ('mget', redis_errors.TimeoutError('Redis read timed out')),
+    ],
+)
+@pytest.mark.parametrize('fence', ['active', 'deleting', 'unavailable'])
+@pytest.mark.asyncio
+async def test_transport_error_hands_off_requested_jobs_after_deletion_check(monkeypatch, site, error, fence):
+    select(monkeypatch, LONG_POLL, EXPERIMENT)
+    wait = Wait(monkeypatch, {}, fail_at=site, error=error)
+    check_deletion = Mock(
+        return_value=fence == 'deleting', side_effect=TimeoutError() if fence == 'unavailable' else None
+    )
+    monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', check_deletion)
+    metric = Mock()
+    monkeypatch.setattr(sync, 'record_fallback', metric)
+    requested = [f'job-{i:02d}' for i in range(16)]
+    if fence == 'unavailable':
+        with pytest.raises(HTTPException) as exc:
+            await wait.start(*requested)
+        assert exc.value.status_code == 503
+    elif fence == 'deleting':
+        result = await wait.start(*requested)
+        assert result.status_code == 503 and b'job-' not in result.body
+    else:
+        assert await wait.start(*requested) == {'receipts': [], 'fallback': requested}
+        metric.assert_called_once_with(
+            component='sync_dispatch',
+            from_mode='receipt_wait',
+            to_mode='status_poll',
+            reason='timeout' if isinstance(error, redis_errors.TimeoutError) else 'connection_error',
+            outcome='degraded',
+        )
+    if fence != 'active':
+        metric.assert_not_called()
+    check_deletion.assert_called_once_with(OWNER, fresh=True)
+    assert wait.reads == []
+
+
+@pytest.mark.parametrize(
+    'kind',
+    [
+        RuntimeError,
+        redis_errors.AuthenticationError,
+        redis_errors.AuthorizationError,
+        redis_errors.BusyLoadingError,
+        redis_errors.MaxConnectionsError,
+    ],
+)
+@pytest.mark.asyncio
+async def test_non_transport_errors_are_reported(monkeypatch, kind):
+    select(monkeypatch, LONG_POLL, EXPERIMENT)
+    wait = Wait(monkeypatch, {}, fail_at='mget', error=kind('unrelated failure'))
+    with pytest.raises(kind, match='unrelated failure'):
+        await wait.start('a')

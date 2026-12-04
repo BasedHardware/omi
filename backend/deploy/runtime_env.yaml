@@ -4438,6 +4438,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: shadow, category: rollout}
+            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
             OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: agentic-chat-main, category: rollout}
@@ -5227,7 +5229,7 @@ environments:
               value: '168'
               category: config
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             FIRST_WEEK_FORCED_CLOSE_ENABLED:
               value: 'false'
@@ -5387,6 +5389,13 @@ environments:
           flags:
             --timeout: 3600s
           forbidden_env:
+          - SYNC_LEGACY_FRESH_ENABLED
+          - SYNC_LEGACY_FRESH_PERCENT
+          - SYNC_LEGACY_FRESH_BURST_TOKENS
+          - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+          - SYNC_POLL_BACKOFF_ENABLED
+          - SYNC_POLL_BACKOFF_PERCENT
+          - LIVE_SPEAKER_SPAN_RESOLUTION
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -6006,6 +6015,13 @@ environments:
               category: reliability
           provisional: true
           forbidden_env:
+          - SYNC_LEGACY_FRESH_ENABLED
+          - SYNC_LEGACY_FRESH_PERCENT
+          - SYNC_LEGACY_FRESH_BURST_TOKENS
+          - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+          - SYNC_POLL_BACKOFF_ENABLED
+          - SYNC_POLL_BACKOFF_PERCENT
+          - LIVE_SPEAKER_SPAN_RESOLUTION
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -6448,7 +6464,7 @@ environments:
               value: '168'
               category: config
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             FIRST_WEEK_FORCED_CLOSE_ENABLED:
               value: 'false'

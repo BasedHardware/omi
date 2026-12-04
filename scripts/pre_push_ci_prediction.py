@@ -215,13 +215,13 @@ def _default_read_text(path: str) -> str | None:
         return None
 
 
-def read_text_at_revision(revision: str) -> Callable[[str], str | None]:
+def read_text_at_revision(revision: str, root: Path = REPO_ROOT) -> Callable[[str], str | None]:
     """Return a stdlib-only reader for paths as they existed at *revision*."""
 
     def read(path: str) -> str | None:
         result = subprocess.run(
             ["git", "show", f"{revision}:{path}"],
-            cwd=REPO_ROOT,
+            cwd=root,
             capture_output=True,
             check=False,
         )
@@ -233,6 +233,30 @@ def read_text_at_revision(revision: str) -> Callable[[str], str | None]:
             return None
 
     return read
+
+
+def _is_sparse_checkout(root: Path) -> bool:
+    result = subprocess.run(
+        ["git", "config", "--bool", "core.sparseCheckout"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout.strip() == "true"
+
+
+def current_text_reader(root: Path = REPO_ROOT) -> Callable[[str], str | None]:
+    """Read changed files as committed at HEAD when the worktree is sparse.
+
+    CI detect jobs check out only the scripts they run (SCA-6656), so a changed
+    app file is absent from the worktree. Reading it from HEAD keeps content
+    classification identical to a full checkout; a missing worktree file must
+    not read as "deleted".
+    """
+    if _is_sparse_checkout(root):
+        return read_text_at_revision("HEAD", root)
+    return _default_read_text
 
 
 def _is_generated_dart(path: str) -> bool:
@@ -708,6 +732,7 @@ def main() -> int:
 
     plan = resolve_impact(
         paths,
+        read_text=current_text_reader(),
         read_base_text=read_text_at_revision(args.base) if args.base else None,
         event=args.event,
     )

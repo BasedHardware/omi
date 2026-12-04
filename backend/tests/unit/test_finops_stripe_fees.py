@@ -202,6 +202,7 @@ def test_fee_ready_artifact_covers_every_window_day_including_zero(stripe, tmp_p
         "date": "2026-10-17",
         "fee_usd": 0.88,
         "subscription_fee_usd": 0.0,  # the charge paid no invoice
+        "subscription_fee_recognized_usd": 0.0,
         "volume_usd": 40.0,
         "transaction_count": 1,
         "foreign_transaction_count": 0,
@@ -231,7 +232,13 @@ def test_subscription_fees_are_invoice_charges_plus_billing_fees(stripe):
     assert rows[0]["fee_usd"] == 5.75 and rows[0]["subscription_fee_usd"] == 3.7
     # The invoice window opens a lookback before the fee window (charges retry late).
     midnight = int(dt.datetime(2026, 10, 1, tzinfo=dt.timezone.utc).timestamp())
-    assert calls[0][1]["created[gte]"] == midnight - stripe.INVOICE_LOOKBACK_DAYS * 86400
+    lookback = stripe.INVOICE_LOOKBACK_DAYS + stripe.RECOGNITION_HISTORY_DAYS
+    assert calls[0][1]["created[gte]"] == midnight - lookback * 86400
+    # The fee pull reaches back the recognition history too (annual periods started earlier).
+    fee_call = next(params for path, params in calls if path == "/balance_transactions")
+    assert fee_call["created[gte]"] == midnight - stripe.RECOGNITION_HISTORY_DAYS * 86400
+    # Neither invoice carried line periods, so the subscription fee is recognized on its day.
+    assert rows[0]["subscription_fee_recognized_usd"] == 3.7
 
 
 def test_subscription_split_falls_back_to_expanded_charges_then_unavailable(stripe):
@@ -338,3 +345,128 @@ def test_loader_rejects_a_ready_artifact_with_a_missing_or_duplicate_day(stripe,
         )
         with pytest.raises(SystemExit, match="one row per window day"):
             loader.load_stripe_fees(tmp_path, "r", "t", lambda _: None, lambda *a: 0)
+
+
+def invoice(charge, start_day, days):
+    start = int(dt.datetime.fromisoformat(start_day + "T00:00:00+00:00").timestamp())
+    line = {"period": {"start": start, "end": start + days * 86400}}
+    return {"id": "in_" + charge, "charge": charge, "lines": {"data": [line]}}
+
+
+def test_subscription_fee_is_recognized_over_the_period_it_paid_for(stripe):
+    """David 2026-12-04: an annual plan's upfront fee is spread over its year, a monthly
+    plan's over its month (the MRR basis); the cash columns still carry the charge day."""
+    window = ["2026-12-01", "2026-12-02", "2026-12-03"]
+    annual = dict(txn(epoch("2026-12-02"), 36500, 1000000), source="ch_year")
+    monthly = dict(txn(epoch("2026-12-02"), 3000, 20000), source="ch_month")
+    # An annual charge from before the window still lands its daily slice in it.
+    earlier = dict(txn(epoch("2026-10-20"), 73000, 2000000), source="ch_old")
+    # A charge before RECOGNITION_FROM keeps cash timing: its fee sits on an older,
+    # unrestated ledger day already, so it adds no slices here (never counted twice).
+    legacy = dict(txn(epoch("2026-10-01"), 36500, 1000000), source="ch_legacy")
+    invoices = [invoice("ch_year", "2026-12-02", 365), invoice("ch_month", "2026-12-02", 30)]
+    invoices.append(invoice("ch_old", "2026-10-20", 365))
+    invoices.append(invoice("ch_legacy", "2026-10-01", 365))
+
+    def get(path, **params):
+        if path == "/invoices":
+            return {"has_more": False, "data": invoices}
+        return {"has_more": False, "data": [legacy, earlier, annual, monthly]}
+
+    rows, split = stripe.split_fees(get, window)
+    assert split == "invoice_charges"
+    by_day = {row["date"]: row for row in rows}
+    # Cash: the window days only, the whole fee on the charge day.
+    assert by_day["2026-12-02"]["subscription_fee_usd"] == 395.0
+    assert by_day["2026-12-01"]["fee_usd"] == 0 and by_day["2026-12-01"]["transaction_count"] == 0
+    # Recognized: $730/365 = $2/day from 10-20 (none from the 10-01 legacy charge), then +$1/day (annual) and +$1/day (monthly).
+    assert by_day["2026-12-01"]["subscription_fee_recognized_usd"] == 2.0
+    assert by_day["2026-12-02"]["subscription_fee_recognized_usd"] == 4.0
+    assert by_day["2026-12-03"]["subscription_fee_recognized_usd"] == 4.0
+
+
+def test_an_implausible_invoice_period_books_on_the_charge_day(stripe):
+    """A custom or backdated invoice must not blank the whole fee leg."""
+    charge = dict(txn(epoch("2026-12-01"), 500, 10000), source="ch_1")
+
+    def get(path, **params):
+        if path == "/invoices":
+            return {"has_more": False, "data": [invoice("ch_1", "2026-01-01", 800)]}
+        return {"has_more": False, "data": [charge]}
+
+    rows, split = stripe.split_fees(get, ["2026-12-01"])
+    assert split == "invoice_charges" and rows[0]["subscription_fee_recognized_usd"] == 5.0
+
+
+def test_loader_requires_the_recognized_column_exactly_with_invoice_periods(stripe, tmp_path, monkeypatch):
+    loader = load("load_bigquery")
+    row = {
+        "date": "2026-12-01",
+        "fee_usd": 5.0,
+        "subscription_fee_usd": 5.0,
+        "subscription_fee_recognized_usd": 1.5,
+        "volume_usd": 100.0,
+        "transaction_count": 1,
+        "foreign_transaction_count": 0,
+    }
+    artifact = {
+        "status": "ready",
+        "start": "2026-12-01",
+        "end": "2026-12-01",
+        "split": "invoice_charges",
+        "rows": [row],
+    }
+    (tmp_path / "stripe_fee_daily.json").write_text(json.dumps(artifact))
+    loaded = []
+    result = loader.load_stripe_fees(
+        tmp_path,
+        "run",
+        "2026-12-04T00:00:00Z",
+        lambda name: None,
+        lambda name, rows, dates: loaded.extend(rows) or len(rows),
+    )
+    assert result == {"stripe_fee_daily": 1} and loaded[0]["subscription_fee_recognized_usd"] == 1.5
+    del row["subscription_fee_recognized_usd"]
+    (tmp_path / "stripe_fee_daily.json").write_text(json.dumps(artifact))
+    with pytest.raises(SystemExit):
+        loader.load_stripe_fees(tmp_path, "run", "t", lambda name: None, lambda *a: 0)
+
+
+def test_recognized_fee_needs_invoice_periods(stripe):
+    """The expanded-charge fallback has no periods: no recognized column, never a guess."""
+    expanded = dict(txn(epoch("2026-10-01"), 300, 10000), source={"id": "ch_1", "invoice": "in_1"})
+
+    def get(path, **params):
+        if path == "/invoices":
+            raise urllib.error.HTTPError("u", 403, "b", {}, None)
+        return {"has_more": False, "data": [expanded]}
+
+    rows, split = stripe.split_fees(get, ["2026-10-01"])
+    assert split == "expanded_source" and "subscription_fee_recognized_usd" not in rows[0]
+
+
+def test_recognized_fees_never_load_over_cash_timed_days(stripe):
+    """Panel F1: a run whose first recognized day is after RECOGNITION_FROM must find every
+    earlier day since the cutover already restated, or fail naming the backfill."""
+    loader = load("load_bigquery")
+    note = "fees on subscription-invoice charges plus Stripe Billing fees (ruling g), spread over the billing period"
+    rows = [{"date": "2026-12-03", "line": "stripe_fees_subscription", "note": note}]
+    queries = []
+
+    def query(sql, n=0):
+        queries.append(sql)
+        return [{"n": query.n}]
+
+    query.n = 0
+    loader.check_recognition_boundary(rows, query)
+    assert "DATE('%s')" % stripe.RECOGNITION_FROM in queries[0] and "DATE('2026-12-03')" in queries[0]
+    query.n = 3
+    with pytest.raises(SystemExit, match="spend backfill"):
+        loader.check_recognition_boundary(rows, query)
+    # The backfill itself starts at or before the cutover: no query, no refusal.
+    queries.clear()
+    early = [dict(rows[0], date="2026-10-05")] + rows
+    loader.check_recognition_boundary(early, query)
+    # Cash-timed rows (no invoice periods) are never checked.
+    loader.check_recognition_boundary([dict(rows[0], note="on the charge day")], query)
+    assert queries == []

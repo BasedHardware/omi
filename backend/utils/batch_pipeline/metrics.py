@@ -468,7 +468,7 @@ class QueueMetrics:
             'Per-item admission to lease wait; no owner labels; relet="true" is a re-lease, not fresh wait; '
             'priority is the leased queue class (fresh|recent|deep|unknown)',
             ['relet', 'priority'],
-            buckets=(1, 10, 30, 60, 300, 3600, 43200, 86400, 604800),
+            buckets=(1, 10, 30, 60, 300, 3600, 43200, 86400, 604800, 1209600, 2592000, 5184000),
             registry=registry,
         )
         self.scheduler_leases = Counter(

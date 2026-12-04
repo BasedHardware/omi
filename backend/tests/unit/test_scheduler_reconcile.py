@@ -107,6 +107,7 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
     }
     assert set(prod_jobs) == {
         "batch-stock-census",
+        "batch-stock-census-ages",
         "cap-hold-durable-redrive",
         "app-review-config-sweep-hourly",
         "candidate-integration-sweep",

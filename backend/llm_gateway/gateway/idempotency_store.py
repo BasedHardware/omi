@@ -73,7 +73,7 @@ class StoredResponse:
     body: bytes
 
 
-def _customer_firestore_client() -> Any:
+def idempotency_firestore_client() -> Any:
     project = os.getenv(DATA_PLANE_ENV, '').strip()
     if not project:
         raise IdempotencyError(503, 'idempotency_store_unavailable')
@@ -118,7 +118,7 @@ class Store:
     def __init__(self, operation: Operation, *, client: Any = None):
         self.operation = operation
         self.claim_token = uuid4().hex
-        self.client = client if client is not None else _customer_firestore_client()
+        self.client = client if client is not None else idempotency_firestore_client()
         self.keys = _KeyRing(operation.owner)
         user = self.client.collection('users').document(operation.owner)
         self.claim = user.collection(CLAIMS).document(operation.document_id)
