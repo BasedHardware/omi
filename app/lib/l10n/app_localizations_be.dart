@@ -13,7 +13,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Прыкладна кожныя 12 гадзін служба падтрымкі Omi атрымлівае дакладны час запісу фрагментаў, стан запампоўкі і пацвярджэння, а таксама стан прылады. Справаздачы прывязаны да вашага ўліковага запісу, захоўваюцца 30 дзён і не ўтрымліваюць аўдыя або тэксту размоў. Пры адкрыцці гэтага экрана таксама адпраўляецца справаздача, не часцей за раз на хвіліну.';
+      'Адпраўляйце час запісу, стан запампоўвання і прылады ў падтрымку Omi, каб дапамагчы знайсці прычыну знікнення запісаў. Справаздачы не ўключаюць аўдыя і расшыфроўкі.';
 
   @override
   String get sessionExpiredSignInAgain => 'Сеанс скончыўся — увайдзіце зноў.';
@@ -16690,4 +16690,44 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Няма новых задач у гэтай зводцы.';
+
+  @override
+  String get newOwnerOfferTitle => 'Перш чым пайсці';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Атрымайце першы год Omi Pro па разовай цане для новых уладальнікаў.';
+
+  @override
+  String get newOwnerOfferPeriod => 'за першы год';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Потым $regular/год. Адмяняйце ў любы час.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Прапанова заканчваецца $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Атрымаць прапанову';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Сёння спісваецца $price. Падпіска падаўжаецца па $regular/год, калі вы не адменіце яе ў «Параметры > План і выкарыстанне».';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Першы год Pro за $price да $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Апошні дзень цаны для новых уладальнікаў';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Прапанова $price за першы год Pro заканчваецца $date';
+  }
 }

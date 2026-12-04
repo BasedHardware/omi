@@ -14,9 +14,7 @@ persisting it, which is why the stored report holds pointers only.
 """
 
 import hashlib
-import hmac
 import logging
-import os
 from datetime import date as date_cls, datetime
 from typing import List, Optional
 
@@ -27,13 +25,12 @@ import database.feedback as feedback_db
 from database.firestore_read_origin import read_origin
 from jobs.feedback_daily_report import previous_utc_day, run as run_daily_report
 from models.feedback import FeedbackContextHydrated, FeedbackReport
+from utils.admin_key import has_valid_admin_key
 from utils.feedback_context import hydrate_context
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-ADMIN_KEY = os.getenv('ADMIN_KEY', '')
 
 
 def _verify_admin_key(
@@ -51,7 +48,7 @@ def _verify_admin_key(
     holding the key could set it) but it is not a second gate — it is the
     attribution that makes an authorized read traceable to a person.
     """
-    if not ADMIN_KEY or not hmac.compare_digest(x_admin_key, ADMIN_KEY):
+    if not has_valid_admin_key(x_admin_key):
         raise HTTPException(status_code=403, detail='Invalid admin key')
     key_id = hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]
     if x_admin_user:

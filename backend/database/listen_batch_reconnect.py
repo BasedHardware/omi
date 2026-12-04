@@ -14,6 +14,7 @@ from config import listen_reconnect as config
 from config.occasion_conversations import OCCASION_MAX_SPAN_SECONDS
 from config.server_batch import owned, has_audio
 from database._client import get_firestore_client, run_transactional
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from models.conversation_continuity import calendar_continuity_window, continuation_timeout, resumable_continuation
 from utils.conversations.lifecycle_clocks import speech_clock
@@ -121,7 +122,8 @@ def claim(
         tx.update(session_ref, {'lease_expires_at': lease, 'listen_producer_token': token, 'updated_at': now})
         return 'claimed'
 
-    return run_transactional(client, commit)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.PRODUCER_CLAIM):
+        return run_transactional(client, commit)
 
 
 def renew(uid, conversation_id, recording_session_id, token, *, now, firestore_client=None) -> bool:
@@ -184,7 +186,8 @@ def disconnect(
         tx.update(session_ref, {'lease_expires_at': now, 'updated_at': now})
         return 'held' if phase == 'disconnected' else 'ended'
 
-    return run_transactional(client, commit)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.PRODUCER_DISCONNECT):
+        return run_transactional(client, commit)
 
 
 def end_disabled_hold(uid, conversation_id, *, now, firestore_client=None) -> bool:
@@ -209,4 +212,5 @@ def end_disabled_hold(uid, conversation_id, *, now, firestore_client=None) -> bo
         tx.update(row_ref, {config.FIELD: {**state, 'phase': 'ended', 'deadline_at': now}})
         return True
 
-    return run_transactional(client, commit)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.PRODUCER_END_HOLD):
+        return run_transactional(client, commit)

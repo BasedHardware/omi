@@ -13,10 +13,13 @@ import 'package:omi/models/stt_provider.dart';
 import 'package:omi/pages/settings/data_export.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/telemetry/chunk_diagnostics.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
@@ -322,9 +325,24 @@ class PrivacyDataGroupPage extends StatefulWidget {
 }
 
 class _PrivacyDataGroupPageState extends State<PrivacyDataGroupPage> with _GroupRows {
+  Future<void> _setRecordingReportsEnabled(String uid, bool enabled) async {
+    final saved = await ChunkDiagnostics.instance.setEnabled(uid, enabled);
+    if (!mounted) return;
+    if (!saved) {
+      OmiFeedback.error(context, context.l10n.somethingWentWrong,
+          actionLabel: context.l10n.tryAgain, onAction: () => _setRecordingReportsEnabled(uid, enabled));
+    }
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final uid = context.select<AuthenticationProvider?, String?>((auth) {
+      if (auth == null || auth.requiresReauthentication) return null;
+      final user = auth.user;
+      return user == null || user.isAnonymous ? null : user.uid;
+    });
     return _GroupPage(
       pageKey: 'settings_page_privacy',
       title: l10n.dataAndPrivacy,
@@ -332,6 +350,18 @@ class _PrivacyDataGroupPageState extends State<PrivacyDataGroupPage> with _Group
         OmiSettingsGroup(
           children: [
             row(SettingsDestination.dataPrivacy, icon: FontAwesomeIcons.shield, title: l10n.dataProtection),
+            if (uid != null && [TargetPlatform.iOS, TargetPlatform.android].contains(Theme.of(context).platform))
+              ValueListenableBuilder<bool>(
+                valueListenable: AnalyticsManager.trackingConsent,
+                builder: (context, analyticsEnabled, _) => OmiSettingsRow.toggle(
+                  key: const ValueKey('recording_reliability_reports'),
+                  leading: const FaIcon(FontAwesomeIcons.stethoscope),
+                  title: l10n.chunkTimelineSharing,
+                  subtitle: l10n.chunkTimelineSharingDescription,
+                  value: ChunkDiagnostics.instance.sharingEnabled(uid),
+                  onChanged: analyticsEnabled ? (enabled) => _setRecordingReportsEnabled(uid, enabled) : null,
+                ),
+              ),
             ValueListenableBuilder<bool>(
               valueListenable: DataExport.exportInProgress,
               builder: (context, exporting, _) => OmiSettingsRow(

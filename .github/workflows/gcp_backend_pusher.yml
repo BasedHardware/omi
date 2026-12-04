@@ -540,6 +540,27 @@ jobs:
             echo "PUSHER_IMAGE_REFERENCE=${PUSHER_IMAGE_REPOSITORY}@${PUSHER_IMAGE_DIGEST}"
           } >> "$GITHUB_ENV"
 
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      # A Listen roll observed during qualification fails the run by design.
+      # Release re-dispatches qualification after the Listen roll completes.
+      - name: Preflight the active production Listen slot
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        run: |
+          set -euo pipefail
+          helper_paths=(backend/scripts/pusher_prod_canary.py backend/scripts/listen_canary_routes.py backend/scripts/listen_canary_guard.py)
+          if ! git diff --quiet "$GITHUB_WORKFLOW_SHA" -- "${helper_paths[@]}"; then
+            echo "The runtime checkout's listener source controls differ from the workflow-control revision." >&2
+            exit 1
+          fi
+          PYTHONPATH=backend python3 backend/scripts/pusher_prod_canary.py preflight-listener \
+            --namespace prod-omi-backend
+
       - name: Promote qualified Pusher digest into the production registry
         if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
         run: |
@@ -569,13 +590,6 @@ jobs:
           python3 backend/scripts/verify_pusher_rollout_gate.py preflight
           python3 backend/scripts/verify_pusher_cohost_env_diff.py
           python3 backend/scripts/verify_pusher_dev_observability.py
-
-      - name: Get GKE credentials
-        uses: google-github-actions/get-gke-credentials@v3
-        with:
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ env.REGION }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
 
       - name: Resolve production pusher runtime targets
         if: env.SERVICE == 'pusher' && vars.ENV == 'prod'
@@ -781,10 +795,8 @@ jobs:
               --config-map-name "$PUSHER_CANARY_CONFIG" \
               --output pusher-prod-canary-deployment-receipt.json
           fi
-          python3 backend/scripts/pusher_prod_canary.py create-listener \
+          PYTHONPATH=backend python3 backend/scripts/pusher_prod_canary.py create-listener \
             --namespace prod-omi-backend \
-            --source-deployment prod-omi-backend-listen \
-            --source-service prod-omi-backend-listen \
             --name "$LISTENER_CANARY" \
             --pusher-url "http://$PUSHER_CANARY.prod-omi-backend.svc.cluster.local:8080" \
             --output pusher-prod-canary-listener-receipt.json
@@ -857,7 +869,8 @@ jobs:
             --namespace prod-omi-backend \
             --run-id "$GITHUB_RUN_ID" \
             --output pusher-prod-canary-semantic-probe.json
-          python3 backend/scripts/pusher_prod_canary.py record-canary \
+          # record-canary rechecks the live Listen route before writing qualification evidence.
+          PYTHONPATH=backend python3 backend/scripts/pusher_prod_canary.py record-canary \
             --semantic-evidence pusher-prod-canary-semantic-probe.json \
             --pusher-receipt pusher-prod-canary-deployment-receipt.json \
             --listener-receipt pusher-prod-canary-listener-receipt.json \
@@ -930,7 +943,7 @@ jobs:
           retention-days: 90
 
       - name: Remove isolated production Pusher canary
-        if: always() && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        if: always() && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && env.PUSHER_CANARY_CONFIG != ''
         run: |
           set +e
           cleanup_failed=0
@@ -1018,6 +1031,7 @@ jobs:
             --image "$PUSHER_IMAGE_REFERENCE"
 
       - name: Deploy Pusher to GKE cluster using Helm
+        id: deploy-gke
         if: env.CANARY_ONLY != 'true'
         env:
           LLM_GATEWAY_GSA: ${{ vars.LLM_GATEWAY_GSA }}
@@ -1052,6 +1066,7 @@ jobs:
             fi
             python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service llm-gateway
           else
+            echo "pusher_helm_attempted=true" >> "$GITHUB_OUTPUT"
             helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-pusher ./backend/charts/pusher -f ./backend/charts/pusher/${{ vars.ENV }}_omi_pusher_values.yaml --set-string "image.repository=${PUSHER_IMAGE_REPOSITORY}" --set-string "image.digest=${PUSHER_IMAGE_DIGEST}" --set-string image.tag= --set-string image.pullPolicy=IfNotPresent
             # Must cover the chart-derived Pusher rollout budget (fourteen
             # availability waves at the current production HPA ceiling).
@@ -1062,8 +1077,11 @@ jobs:
             python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service pusher
           fi
 
+      # A failed Helm command can leave some resources updated. Run the readbacks
+      # after the attempt, and require a successful deploy for final attestation.
       - name: Record exact live production Pusher deployment receipt
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && env.CANARY_ONLY != 'true'
+        id: pusher-prod-receipt
+        if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
         run: |
           python3 backend/scripts/pusher_release_receipt.py record-live \
             --environment "${{ vars.ENV }}" \
@@ -1075,7 +1093,7 @@ jobs:
             --output pusher-prod-deployment-receipt.json
 
       - name: Reverify live finalization alert route after production rollout
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && env.CANARY_ONLY != 'true'
+        if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
         run: |
@@ -1093,10 +1111,18 @@ jobs:
             --attempts 12
 
       - name: Verify final production Pusher matches the canary-qualified candidate
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && env.CANARY_ONLY != 'true'
+        if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "${{ steps.deploy-gke.outcome }}" != success ]]; then
+            echo "::error::Pusher Helm deploy or rollout check failed and may have changed production. Cannot attest the rollout."
+            exit 1
+          fi
+          if [[ "${{ steps.pusher-prod-receipt.outcome }}" != success ]]; then
+            echo "::error::Pusher Helm upgrade applied, but the live receipt failed. Cannot attest the production rollout."
+            exit 1
+          fi
           EXPECTED_CANARY_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gcp_backend_pusher.yml" --jq .id)"
           python3 backend/scripts/verify_pusher_promotion_evidence.py \
             --phase final \

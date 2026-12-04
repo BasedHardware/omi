@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.support.gmp_queue_rules import queue_recording_names
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -125,6 +127,8 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi_firestore_billed_writes_by_caller_total',
             'omi_firestore_billed_writes_by_origin_total',
             'omi_batch_pipeline_completed_audio_seconds_total',
+            'omi_batch_pipeline_backlog_refused_total',
+            'omi_batch_pipeline_privacy_post_window_pending',
             'omi_audio_pcm_storage_total',
             'omi_audio_pcm_storage_seconds_bucket',
             'omi_audio_custody_failures_total',
@@ -170,11 +174,12 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         from scripts.alert_backtest import metric_names
 
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
+        recorded = queue_recording_names()
         for rule in rules:
             for node in rule['data']:
                 if node.get('datasourceUid') != 'gmp-cloud-run':
                     continue
-                for name in metric_names(node.get('model', {}).get('expr', '')):
+                for name in metric_names(node.get('model', {}).get('expr', '')) - recorded:
                     if name.startswith(('omi_', 'privacy_')) and 'cluster="__run__"' not in node['model']['expr']:
                         assert re.fullmatch(expression, name), (rule['uid'], name)
         # A missing partition expression must fail rather than drop all fast metrics.

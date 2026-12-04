@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "مشاركة تقارير موثوقية التسجيل",
-    "chunkTimelineSharingDescription": "كل 12 ساعة تقريبًا، شارك مع دعم Omi أوقات تسجيل المقاطع الدقيقة وحالة الرفع والتأكيد وحالة الجهاز. تُحفظ التقارير لمدة 30 يومًا وتُربط بحسابك ولا تشمل الصوت أو نص المحادثات. يُرسل تقرير أيضًا عند فتح هذه الشاشة، بحد أقصى مرة واحدة في الدقيقة.",
+    "chunkTimelineSharingDescription": "أرسل أوقات التسجيل وحالة الرفع وحالة الجهاز إلى دعم Omi للمساعدة في التحقق من التسجيلات المفقودة. لا تتضمن التقارير الصوت أو النصوص المفرّغة.",
     "@@locale": "ar",
     "sessionExpiredSignInAgain": "انتهت صلاحية الجلسة — سجّل الدخول مرة أخرى.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "وقت الشاشة",
     "recapScreenTimeExplainer": "من تطبيق Omi لأجهزة Mac. الاستراحات التي تتجاوز 5 دقائق لا تُحتسب.",
     "recapNoMemories": "لا توجد ذكريات جديدة في هذا الملخص.",
-    "recapNoTasks": "لا توجد مهام جديدة في هذا الملخص."
+    "recapNoTasks": "لا توجد مهام جديدة في هذا الملخص.",
+    "newOwnerOfferTitle": "قبل أن تغادر",
+    "newOwnerOfferSubtitle": "احصل على سنتك الأولى من Omi Pro بسعر خاص للمالكين الجدد، لمرة واحدة فقط.",
+    "newOwnerOfferPeriod": "للسنة الأولى",
+    "newOwnerOfferThen": "ثم {regular}/سنة. يمكنك الإلغاء في أي وقت.",
+    "newOwnerOfferEnds": "ينتهي العرض في {date}",
+    "newOwnerOfferCta": "احصل على العرض",
+    "newOwnerOfferFinePrint": "يُخصم {price} اليوم. يتجدد الاشتراك بسعر {regular}/سنة ما لم تلغِه من الإعدادات، ثم الخطة والاستخدام.",
+    "newOwnerOfferRowMinutesMeta": "السنة الأولى من Pro بسعر {price} حتى {date}",
+    "newOwnerOfferLastDayTitle": "آخر يوم لسعر المالكين الجدد",
+    "newOwnerOfferLastDayMeta": "عرض السنة الأولى من Pro بسعر {price} ينتهي في {date}"
 }

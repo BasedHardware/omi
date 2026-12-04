@@ -1328,3 +1328,38 @@ class TestEntrypoint:
         assert upserts[0]["namespace"] == "ns2"
         assert upserts[0]["vectors"][0]["metadata"]["uid"] == "u1"
         assert upserts[0]["vectors"][0]["metadata"]["memory_id"] == "mem1"
+
+
+def test_worker_terminal_counter_requires_its_proven_live_version(monkeypatch):
+    from types import SimpleNamespace
+    from google.api_core.exceptions import FailedPrecondition
+    from database import memory_vector_repair_outbox_worker as worker
+
+    events = []
+    version = 0
+    monkeypatch.setattr(worker, 'record_queue_rows', lambda queue, event: events.append(event))
+
+    class Document:
+        def update(self, data, *, option=None):
+            nonlocal version
+            if option is not None and option._last_update_time != version:
+                raise FailedPrecondition('competing write')
+            version += 1
+            return SimpleNamespace(update_time=version)
+
+    versions = {}
+    db = SimpleNamespace(document=lambda path: Document())
+
+    def write(status):
+        worker.ack_vector_repair_purge_outbox_record(
+            db_client=db, record={'outbox_path': 'synthetic'}, patch={'status': status}, live_versions=versions
+        )
+
+    write('in_progress')
+    write('completed')
+    write('completed')
+    write('in_progress')
+    version += 1
+    write('completed')
+    assert version == 6
+    assert events == ['done']

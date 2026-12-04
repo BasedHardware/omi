@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart'
         RenderAbstractViewport,
         RenderBox,
         RenderObject,
+        RenderParagraph,
         RenderViewport,
         ViewportOffset,
         RenderSliverMultiBoxAdaptor,
@@ -16,7 +17,7 @@ import 'package:flutter/rendering.dart'
         SliverMultiBoxAdaptorParentData;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/gestures.dart' show kTouchSlop, PointerDownEvent, PointerMoveEvent;
+import 'package:flutter/gestures.dart' show HitTestResult, kTouchSlop, PointerDownEvent, PointerMoveEvent;
 
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -164,6 +165,40 @@ class TranscriptWidget extends StatefulWidget {
     this.onToggleSegmentSelection,
     this.onSegmentLongPress,
   }) : assert(leadingItems.length == leadingItemIds.length);
+
+  /// Read after layout on the first detail result. Only inspect mounted rows and count a
+  /// nonempty text paragraph hit on screen, excluding cached or overlay-obscured rows.
+  static String? visiblePassageEndId(GlobalKey key, double endSeconds) {
+    final state = key.currentState;
+    if (state is! _TranscriptWidgetState || !state._scrollController.hasClients) return null;
+    final viewId = View.of(state.context).viewId;
+    for (final entry in state._builtSegmentRows()) {
+      final segment = state.widget.segments[entry.index];
+      if (!segment.start.isFinite ||
+          !segment.end.isFinite ||
+          segment.end <= segment.start ||
+          segment.id.isEmpty ||
+          (segment.end - endSeconds).abs() > 0.05 ||
+          segment.text.trim().isEmpty) {
+        continue;
+      }
+      bool hitText(RenderObject node) {
+        if (node is RenderParagraph && node.hasSize && node.text.toPlainText().contains(segment.text.trim())) {
+          final hit = HitTestResult();
+          WidgetsBinding.instance.hitTestInView(hit, node.localToGlobal(node.size.center(Offset.zero)), viewId);
+          return hit.path.any((entry) => identical(entry.target, node));
+        }
+        var hit = false;
+        node.visitChildren((child) {
+          if (!hit) hit = hitText(child);
+        });
+        return hit;
+      }
+
+      if (hitText(entry.row)) return segment.id;
+    }
+    return null;
+  }
 
   /// The clear space every transcript keeps under its last row, on top of [bottomMargin].
   static const double footerHeight = 120;

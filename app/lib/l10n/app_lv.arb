@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Kopīgot ierakstīšanas uzticamības pārskatus",
-    "chunkTimelineSharingDescription": "Aptuveni ik pēc 12 stundām nosūtiet Omi atbalsta dienestam precīzus segmentu ierakstīšanas laikus, augšupielādes un apstiprināšanas statusu un ierīces stāvokli. Pārskati ir saistīti ar jūsu kontu, tiek glabāti 30 dienas un nesatur audio vai sarunu tekstu. Pārskats tiek nosūtīts arī tad, kad atverat šo ekrānu, ne biežāk kā reizi minūtē.",
+    "chunkTimelineSharingDescription": "Nosūtiet ierakstīšanas laiku, augšupielādes statusu un ierīces stāvokli Omi atbalstam, lai palīdzētu izmeklēt pazudušus ierakstus. Pārskatos nav audio vai transkripciju.",
     "@@locale": "lv",
     "sessionExpiredSignInAgain": "Sesija ir beigusies — pierakstieties vēlreiz.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Ekrāna laiks",
     "recapScreenTimeExplainer": "No „Omi for Mac“. Pauzes, kas pārsniedz 5 minūtes, netiek ieskaitītas.",
     "recapNoMemories": "Šajā kopsavilkumā nav jaunu atmiņu.",
-    "recapNoTasks": "Šajā kopsavilkumā nav jaunu uzdevumu."
+    "recapNoTasks": "Šajā kopsavilkumā nav jaunu uzdevumu.",
+    "newOwnerOfferTitle": "Pirms dodaties prom",
+    "newOwnerOfferSubtitle": "Saņemiet Omi Pro pirmo gadu par vienreizēju cenu jaunajiem īpašniekiem.",
+    "newOwnerOfferPeriod": "pirmajā gadā",
+    "newOwnerOfferThen": "Pēc tam {regular}/gadā. Atcelt jebkurā laikā.",
+    "newOwnerOfferEnds": "Piedāvājums beidzas {date}",
+    "newOwnerOfferCta": "Izmantot piedāvājumu",
+    "newOwnerOfferFinePrint": "Šodien tiek iekasēts maksājums {price}. Atjaunojas par {regular}/gadā, ja vien neatcelsiet sadaļā “Iestatījumi > Plāns un lietojums”.",
+    "newOwnerOfferRowMinutesMeta": "Pro pirmais gads par {price} līdz {date}",
+    "newOwnerOfferLastDayTitle": "Jauno īpašnieku cenas pēdējā diena",
+    "newOwnerOfferLastDayMeta": "Pro pirmā gada cena {price} ir spēkā līdz {date}"
 }

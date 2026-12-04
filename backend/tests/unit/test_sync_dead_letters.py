@@ -239,6 +239,10 @@ def test_confirm_transaction_retry_does_not_double_emit(firestore, capsys, monke
 def test_confirm_emits_once_on_the_winning_attempt(firestore, capsys, monkeypatch):
     """When the retried attempt performs the transition itself the event fires
     exactly once."""
+    from utils.observability import queue_flow
+
+    ages = []
+    monkeypatch.setattr(queue_flow, 'observe_drain_age', lambda *args: ages.append(args))
     ledger.record_dead_letter_pending(job_id='job-1', uid='u1', firestore_client=firestore)
     capsys.readouterr()
     committed = {'done': False}
@@ -257,10 +261,12 @@ def test_confirm_emits_once_on_the_winning_attempt(firestore, capsys, monkeypatc
     with pytest.raises(ConnectionError):
         ledger.confirm_dead_letter('job-1', firestore_client=firestore)
 
+    assert ages == []
     monkeypatch.setattr(ledger.firestore, 'transactional', lambda fn: fn)
     confirmed = ledger.confirm_dead_letter('job-1', firestore_client=firestore)
 
     assert confirmed['status'] == 'dead_letter'
+    assert ages == [('sync_dead_letters', confirmed['created_at'], 'dead_letter')]
     assert capsys.readouterr().out.count('sync_backfill_dead_letter') == 1
 
 
