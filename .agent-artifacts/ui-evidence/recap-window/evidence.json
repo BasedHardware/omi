@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-recap-window-tiles.png",
+      "platform": "mobile-ios",
+      "description": "Recap header shows its window (Wed 10:02 PM \u2013 Thu 10:03 PM); icon tiles for conversations, recorded time, tasks, memories and Mac screen time, each opening its page; the bell is gone",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-recap-conversations.png",
+      "platform": "mobile-ios",
+      "description": "Conversations page lists exactly the conversations the recap summarized, in order, over the recap window",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-recap-recorded.png",
+      "platform": "mobile-ios",
+      "description": "Recorded page: total recorded speech and each summarized conversation's length, longest first",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-recap-tasks.png",
+      "platform": "mobile-ios",
+      "description": "Tasks page: tasks created during the recap window, open first, with their source conversation",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-recap-memories.png",
+      "platform": "mobile-ios",
+      "description": "Memories page: memories created during the recap window with their source conversation",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-recap-screen-time.png",
+      "platform": "mobile-ios",
+      "description": "Screen time page (Omi for Mac users only): total and per-hour bars across the window",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

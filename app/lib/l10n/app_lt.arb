@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Vis jungiamasi · laikykite jį šalia telefono",
     "pairingDeviceTapToRetry": "Palieskite, kad bandytumėte dar kartą",
     "pairingStopConnecting": "Stabdyti jungimąsi",
-    "pairingNotNearbyCount": "Nėra netoliese ({count})"
+    "pairingNotNearbyCount": "Nėra netoliese ({count})",
+    "recapRecordedTitle": "Įrašyta",
+    "recapRecordedExplainer": "Šios santraukos pokalbiuose įrašyta kalba.",
+    "recapScreenTimeTitle": "Ekrano laikas",
+    "recapScreenTimeExplainer": "Iš „Omi for Mac“. Pertraukos, ilgesnės nei 5 minutės, neįskaičiuojamos.",
+    "recapNoMemories": "Šioje santraukoje naujų prisiminimų nėra.",
+    "recapNoTasks": "Šioje santraukoje naujų užduočių nėra."
 }

@@ -12504,5 +12504,11 @@
     "pairingDeviceStillConnecting": "Још увек се повезује · држите га уз телефон",
     "pairingDeviceTapToRetry": "Додирните да покушате поново",
     "pairingStopConnecting": "Зауставите повезивање",
-    "pairingNotNearbyCount": "Нису у близини ({count})"
+    "pairingNotNearbyCount": "Нису у близини ({count})",
+    "recapRecordedTitle": "Време снимања",
+    "recapRecordedExplainer": "Снимљени говор у разговорима овог прегледа.",
+    "recapScreenTimeTitle": "Време пред екраном",
+    "recapScreenTimeExplainer": "Из Omi за Mac. Паузе дуже од 5 минута се не рачунају.",
+    "recapNoMemories": "Нема нових успомена у овом прегледу.",
+    "recapNoTasks": "Нема нових задатака у овом прегледу."
 }

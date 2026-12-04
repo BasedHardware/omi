@@ -437,6 +437,18 @@
       "reviewed": "2026-11-14"
     },
     {
+      "site": "backend/database/batch_pipeline_projection_outbox.py",
+      "expression": "f'{namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Batch pipeline projection",
+      "unit": "one elected due-page query",
+      "reads_per_unit_budget": 201,
+      "reads_per_day_budget": 6946560,
+      "basis": "planning-bound",
+      "source": "The elected scanner in utils/batch_pipeline/projection_outbox.py reads one page per five-second poll. Each page returns at most 200 documents. Allow one additional index read unit per page. Two namespaces at 17280 full pages per day each give 6946560 read units. A recent page uses an existing poll. Compare measured due-query reads during catch-up and leader changes. Delivery transactions and lease traffic are separate from this query.",
+      "reviewed": "2026-12-03"
+    },
+    {
       "site": "backend/database/outbox_provider_stt.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
@@ -642,10 +654,6 @@
       "site": "backend/testing/batch_push_chain/worker.py",
       "expression": "f'{NAMESPACE}_jobs'",
       "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
-    },
-    {
-      "collection": "batch_pipeline_privacy_global",
-      "reason": "One operator-written configuration document (epoch) for SCA-3508 privacy reuse. Each backend-listen or pusher process reads it at most once per 60 s while it serves live operations, plus one retry per 5 s while it is unreadable. It carries no queue, lease, retry or progress state and is never polled per unit of work."
     }
   ]
 }
