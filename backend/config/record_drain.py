@@ -5,11 +5,16 @@ from datetime import datetime
 import math
 
 from config.batch_pipeline import Priority, FRESH_CAPTURE_LAG_SECONDS
+from config.record_latency import recent_record_end
 from config.refactor_modes import default_on
 
 
 def record_intake_age_priority_enabled() -> bool:
     return os.getenv('RECORD_INTAKE_AGE_PRIORITY_ENABLED', 'true').strip().lower() not in {'false', 'off', '0'}
+
+
+def record_intake_extended_fresh_enabled() -> bool:
+    return default_on('RECORD_INTAKE_EXTENDED_FRESH_ENABLED')
 
 
 def capture_age_priority(age: float) -> Priority:
@@ -21,12 +26,14 @@ def capture_age_priority(age: float) -> Priority:
     return Priority.RECENT if age <= 604800 else Priority.DEEP
 
 
-def record_intake_priority(finished_at, now: float) -> Priority:
+def record_intake_priority(finished_at, now: float, *, gpu: bool = False) -> Priority:
     """Use the recording's end, so a long recording just ended stays fresh."""
     if not record_intake_age_priority_enabled():
         return Priority.FRESH
     if not isinstance(finished_at, datetime) or finished_at.tzinfo is None:
         return Priority.RECENT  # Unknown clocks must not fill the fresh ring.
+    if gpu and record_intake_extended_fresh_enabled() and recent_record_end(finished_at, now):
+        return Priority.FRESH
     return capture_age_priority(now - finished_at.timestamp())
 
 
