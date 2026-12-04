@@ -256,7 +256,7 @@ def assign_in_transaction(
     discover_on_reroute: bool = False,
     record_obligations: Callable[[], tuple[dict, ...]] | None = None,
     absorb_contained_processed_donor: bool = False,
-    capture_go_pin_authority: Callable[[], dict | None] | None = None,
+    go_pin_authority: Callable[[], dict | None] | None = None,
     try_source_create: bool = False,
 ) -> tuple[dict, bool, list[dict]]:
     """Production transaction body; injected codecs preserve encryption in adapters.
@@ -1065,15 +1065,10 @@ def assign_in_transaction(
             if any((row.get('data_protection_level') or 'enhanced') == 'enhanced' for row in [incoming, *records])
             else incoming['data_protection_level']
         )
-        if (
-            capture_go_pin_authority is not None
-            and created
-            and not records
-            and go_finalization.eligible_new_source(result)
-        ):
+        if go_pin_authority is not None and created and not records and go_finalization.eligible_new_source(result):
             if processing_hold.FIELD in result:
                 result[processing_hold.FIELD][processing_hold.GO_CANDIDATE] = True
-            elif (authority := capture_go_pin_authority()) is not None:
+            elif (authority := go_pin_authority()) is not None:
                 result['finalization_engine'] = 'pending'
                 result['finalization_owner_epoch'] = 1
                 result[PIN_AUTHORITY_FIELD] = authority

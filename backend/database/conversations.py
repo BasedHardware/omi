@@ -6046,7 +6046,7 @@ def assign_sync_conversation(
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
-                capture_go_pin_authority=capture_go_pin_authority if can_pin_go_source is not None else None,
+                go_pin_authority=capture_go_pin_authority if can_pin_go_source is not None else None,
                 **({'try_source_create': True} if try_source_create else {}),
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
                 **discovery.plan_kwargs(),

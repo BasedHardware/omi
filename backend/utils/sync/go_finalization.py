@@ -79,7 +79,14 @@ def allow_new_source(uid: str, *, user_snapshot: firestore.DocumentSnapshot | No
     return not users_db.is_byok_active(uid)
 
 
-def pin_authority(transaction, client, uid: str, *, user_snapshot=None, generation: int | None = None) -> dict | None:
+def pin_authority(
+    transaction: firestore.Transaction,
+    client: firestore.Client,
+    uid: str,
+    *,
+    user_snapshot: firestore.DocumentSnapshot | None = None,
+    generation: int | None = None,
+) -> dict | None:
     """Capture the protection choice and purge generation in the pin transaction."""
     from database.batch_pipeline_privacy import privacy_owner_key
 
@@ -182,7 +189,7 @@ def stage_ready_hold(
     source: firestore.DocumentSnapshot,
     *,
     now: float,
-    client,
+    client: firestore.Client,
     user_snapshot: firestore.DocumentSnapshot | None,
     generation: int | None = None,
 ) -> dict | Literal[False] | None:
