@@ -1,6 +1,6 @@
 # Churn factors dashboard
 
-The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness and User Behavior sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read six saved views generated from the same read-only Firestore snapshot.
+The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness and User Behavior sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read snapshot-backed saved views generated from the same read-only Firestore snapshot.
 
 ## Refresh the readiness views
 
@@ -16,7 +16,7 @@ python3 build.py views "$OUT/series.json" "$OUT/checkpoints.json" "$OUT/latency.
 
 To reproduce a particular read, add `--snapshot YYYY-MM-DDTHH:MM:00Z` to the first command within Firestore's supported read-time window. Every collector uses that read time. The cutoff is the last whole hour at least 20 minutes before the snapshot. Daily bins use New York time. The trailing-week distribution pools observations across the window.
 
-Each line emitted by `build.py` contains a PostHog connector tool name and its input. For a refresh, look up the six views by name and use `view-update` with the existing ID, current `edited_history_id` and rendered query. Create only missing views. Update the cutoff in the selector text after all six views are current. The collector writes anonymous aggregates. Keep these files and cohort memberships outside Git.
+Each line emitted by `build.py` contains a PostHog connector tool name and its input. For a refresh, look up the views by name and use `view-update` with the existing ID, current `edited_history_id` and rendered query. Create only missing views. Update the cutoff in the selector text after the views are current. The collector writes anonymous aggregates. Keep these files and cohort memberships outside Git.
 
 ## Rebuild the panel
 
@@ -39,3 +39,20 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
 - Transcript readiness requires persisted speech coverage for an automatically ended v3 conversation eventually visible on Home. Unmatched conversations use their speech-landed timestamp. Combined readiness takes the later of transcript readiness and document creation. The selector applies to seven speed charts. The three-way comparison, stage funnel and percentile lines have fixed definitions.
 - The time budget stacks only ordered, fully traced conversations, capped at five minutes. The percentile charts use uncapped elapsed times and valid adjacent intervals, with separate sample sizes for conversations and deduplicated audio units. Missing completion timestamps reduce coverage. Recent observations have less follow-up.
 - Diagnostic opens count every mobile `Diagnostics Opened` event. The churn-analysis ratio divides distinct openers by distinct `Conversation List Item Clicked` users in the same calendar period, counting each group independently. The OS filter includes iOS, iPadOS and Android. Weeks start on Monday. The selected date range can cut off the first or last period.
+
+### Automatic card creation and builder decisions
+
+The additional weekly table pools all eventually Home-listed automatically ended v3 conversations in the same snapshot. Its creation P90 uses the physical document creation time for each card. A document created before the last speech contributes zero. Sufficient saved words use the existing capture-coverage calculation, including streaming fallback and the existing unmatched-recording time-overlap heuristic. Text and card creation can occur in either order. Additional wait measures the positive difference between their elapsed times. The legacy series has a different eligibility rule.
+
+After deploying the builder change, export Cloud Logging records for the observation period through the snapshot to a private file. Include earlier deliveries for cards that predate the range. Supply that file as `--card-pass-log` to `dashboard_latency.py`. For example, use the following filter with the project's serving builder service and explicit UTC bounds. Check export limits before interpreting coverage.
+
+```sh
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="backend-sync" AND textPayload:"event=v3_card_pass" AND timestamp >= "START_UTC" AND timestamp <= "SNAPSHOT_UTC"' \
+  --project "$FIRESTORE_PROJECT" --format='value(textPayload)' > "$OUT/card-pass.log"
+```
+
+The accepted named task carries its enqueue-call and scheduled times. A duplicate leaves the original payload intact. Immediate tasks can have a rounded schedule slightly before the call and count as zero scheduled wait. The due-to-writing-pass interval includes earlier deliveries and earlier passes within the same delivery. Source changes, busy owners and refused wakes without a proven card remain unattributed. A retried owner delivery alone cannot establish a card retry.
+
+The confirmed transaction batch supplies the target ID. The collector verifies its window, recording set and creation-time bracket. Earlier deferrals and transaction replays require the same owner and exact source claim intervals as the matched write. A card can own several sources and a source can feed several cards. A subset of a larger card's claims leaves an earlier decision unattributed. Fragmented sets over 64 claims keep the physical creation evidence and omit the earlier-claim join.
+
+A finished publication at birth uses Firestore createTime. A later observed transition on a previously created ID uses the time the committed batch returned, an upper bound. The first observed publication can miss an earlier transition. The table shows independent sample counts and overlapping decisions. With an empty log export all eligible cards remain in the missing-decision row. Sampling selects 4 of 256 owner hash buckets and emits at most 12 card lines per committed or retried batch. The existing queue, metrics and Firestore operations serve the trace. The dashboard refresh adds one aggregate saved view, `automatic_card_builder_week`.

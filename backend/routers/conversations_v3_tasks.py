@@ -12,6 +12,7 @@ from utils.conversations.v3 import (
     Conflict,
     backfill,
     bind_request_log_trace,
+    card_trace,
     handoff,
     memory,
     metrics,
@@ -39,6 +40,7 @@ class ReconcileRequest(BaseModel):
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
     lane: Literal['user'] | None = None
     finish_landed_at: AwareDatetime | None = None
+    card_wake_ms: tuple[int, int] | None = None
 
     @field_validator('trigger', mode='wrap')
     @classmethod
@@ -78,7 +80,9 @@ async def _builder_task(body: ReconcileRequest):
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
     try:
-        with bind_request_log_trace(dict(request.headers.raw)):
+        with bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
+            body.uid, request.headers, _retry, body.card_wake_ms
+        ):
             if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':
                 return await _builder_task(body)
             with pass_budget.limit():

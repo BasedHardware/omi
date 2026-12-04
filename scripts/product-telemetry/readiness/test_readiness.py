@@ -8,11 +8,37 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import card_trace
 from build import HERE, saved_views
 from snapshot import Snapshot, report
 
 
 class ReadinessTest(unittest.TestCase):
+    def test_trace_joins_card_and_claims_and_deduplicates_deliveries(self):
+        conv = report.Conversation("owner", "card", 10, 20, ("a", "b"), document_created_at=50)
+        window = card_trace.tag(10000, 20000, ["a", "b"])
+        card = card_trace.tag("owner", "card")
+        line = f"event=v3_card_pass card={card} window={window} claims=c task=t request_ms=30000 due_ms=35000 pass_ms=42000 seen_ms=50002 birth=1 listed=1 decision=publish next_ms=0 delivery_retry=1 txn_tries=1"
+        earlier = (
+            line.replace("birth=1 listed=1 decision=publish", "birth=0 listed=0 decision=defer")
+            .replace("seen_ms=50002", "seen_ms=25000")
+            .replace(f"card={card}", "card=prior")
+        )
+        sibling = earlier.replace("claims=c", "claims=sibling").replace("decision=defer", "decision=retry")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "logs"
+            path.write_text("\n".join([line, line, earlier, sibling, line.replace("seen_ms=50002", "seen_ms=99999")]))
+            receipts = card_trace.read_receipts(path, 70)
+        times, decisions = card_trace.match(receipts, conv, 50, 28)
+        self.assertEqual(
+            times, dict(listed=30, pass_create=8, pass_publish=8, request_due=5, due_pass=7, saved_request=2)
+        )
+        self.assertEqual(decisions, {"publish", "defer", "redelivery"})
+        other = report.Conversation("owner", "other", 10, 20, ("a", "b"))
+        self.assertEqual(card_trace.match(receipts, other, 50, 28), ({}, {"no_decision"}))
+        changed = report.Conversation("owner", "card", 11, 20, ("a", "b"))
+        self.assertEqual(card_trace.match(receipts, changed, 50, 28), ({}, {"no_decision"}))
+
     def test_shared_audio_and_streaming_fallback(self):
         read_at = "2025-01-02T17:30:00Z"
         finish = int(report.parse_time("2025-01-02T16:00:00Z"))
@@ -78,6 +104,10 @@ class ReadinessTest(unittest.TestCase):
             run("dashboard_latency", series, latency)
             data = json.loads(latency.read_text())
             week = data["periods"]["last7d"]
+            self.assertAlmostEqual(week["card_trace"]["creation"]["p90"], 4)
+            self.assertEqual(week["card_trace"]["creation"]["observed"], 7)
+            self.assertEqual(week["checkpoints"]["card_no_decision"], 7)
+            self.assertIsNone(week["card_trace"]["request_due"]["p90"])
             self.assertEqual(week["timings"]["legacy"]["observed"], 6)
             self.assertEqual(week["timings"]["legacy"]["p50"], 0)
             self.assertEqual(week["timings"]["both"]["p50"], 520)
@@ -86,7 +116,7 @@ class ReadinessTest(unittest.TestCase):
             self.assertEqual(week["checkpoints"]["total_seconds"], 6 * 300)
             self.assertEqual(week["checkpoints"]["both5"], 1)
             self.assertEqual(
-                len(saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)), 6
+                len(saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)), 7
             )
 
 

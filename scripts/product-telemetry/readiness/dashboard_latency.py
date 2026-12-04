@@ -11,6 +11,7 @@ from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import card_trace
 from snapshot import Snapshot, connection_args, report
 
 NY = ZoneInfo("America/New_York")
@@ -18,6 +19,8 @@ ATTRS = ["admitted_at", "ready_at", "committed_at", "written_at"]
 STAGES = ["admitted", "recognized", "ordered", "written"]
 ALL_STAGES = [*STAGES, "record_tail"]
 SAMPLE_KEYS = [mode + "_" + stage for mode in ("elapsed", "interval") for stage in ALL_STAGES]
+CARD_STAGES = tuple(card_trace.STAGES)
+receipts = {}
 SAMPLE_KEYS += ["unit_" + stage for stage in STAGES]
 
 
@@ -29,6 +32,7 @@ def periods(finish):
 
 def latency_samples(counts, conv, record_seconds, outcome, local):
     pieces = report.conversation_pieces(conv, local)
+    saved_at = conv.text_landed_at
     if pieces:
         spans, target, tolerance = report.speech_coverage(conv, pieces)
         elapsed = []
@@ -36,6 +40,8 @@ def latency_samples(counts, conv, record_seconds, outcome, local):
             timed = [(getattr(p, attr), p) for p in pieces if getattr(p, attr) is not None]
             stamp = report.first_cover(timed, spans, target, tolerance)[0]
             elapsed.append(None if stamp is None else max(0.0, stamp - conv.finished_at))
+            if attr == "written_at":
+                saved_at = stamp
         text_seconds = elapsed[-1]
     else:
         elapsed = []
@@ -55,11 +61,21 @@ def latency_samples(counts, conv, record_seconds, outcome, local):
                 for name, left, right in zip(STAGES, stamps, stamps[1:]):
                     if left is not None and right is not None and right >= left:
                         cell.setdefault("unit_" + name, []).append(right - left)
+    times, decisions = card_trace.match(receipts, conv, conv.document_created_at, saved_at)
     if (text_seconds is not None and text_seconds <= 300) != (outcome.bucket == "le_5m"):
         raise ValueError("Transcript completion disagrees with five-minute classification")
     for period in periods(conv.finished_at):
         cell = counts[period]
         cell["n"] += 1
+        for stage, seconds in times.items():
+            cell.setdefault("card_" + stage, []).append(seconds)
+        for decision in decisions:
+            cell["card_" + decision] += 1
+        cell.setdefault("card_creation", []).append(record_seconds)
+        if text_seconds is not None:
+            cell.setdefault("card_saved", []).append(text_seconds)
+            cell.setdefault("card_after_saved", []).append(max(0.0, record_seconds - text_seconds))
+            cell["card_already_created"] += record_seconds <= text_seconds
         cell["row5"] += record_seconds <= 300
         cell["text5"] += text_seconds is not None and text_seconds <= 300
         cell["both5"] += combined is not None and combined <= 300
@@ -105,10 +121,12 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("reference", type=Path)
     p.add_argument("output", type=Path)
+    p.add_argument("--card-pass-log", type=Path, help="Cloud Logging textPayload export of v3_card_pass lines")
     connection_args(p)
     args = p.parse_args()
     ref = json.loads(args.reference.read_text())
     read_at, cutoff = ref["snapshot"], ref["cutoff"]
+    receipts = card_trace.read_receipts(args.card_pass_log, read_at)
     selected = [r for r in ref["rows"] if r["period"] in ("day", "last7d") and r["group"] == r["audio"] == "all"]
     expected = {
         ("last7d" if r["period"] == "last7d" else datetime.fromtimestamp(r["start"], NY).date().isoformat()): r
@@ -142,7 +160,7 @@ if __name__ == "__main__":
             cells.pop("_internal", None)
             for period, cell in cells.items():
                 dst = totals[period]
-                for key in ("text", "both", *SAMPLE_KEYS):
+                for key in ("text", "both", *("card_" + stage for stage in CARD_STAGES), *SAMPLE_KEYS):
                     dst.setdefault(key, []).extend(cell.pop(key, []))
                 dst.update(cell)
             if i % 400 == 0:
@@ -169,6 +187,7 @@ if __name__ == "__main__":
             "under_one_second": sum(v < 1 for v in grouped[period]),
         }
         result[period] = {
+            "card_trace": {stage: distribution(cell.pop("card_" + stage), cell["n"]) for stage in CARD_STAGES},
             "timings": timings,
             "checkpoints": cell,
             "stage_timings": stages,

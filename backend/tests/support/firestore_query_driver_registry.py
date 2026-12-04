@@ -178,7 +178,7 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': 'c87cede10ecbf1b70c24f24417fe88b0583571ba82bef665d6c359187bf9ad69',
+    'database.conversations_v3.commit_projection': '9eded8e152d065c89a0495376305a674b6bcbfb05fb806b69c6ba7ade0a3488d',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -3825,7 +3825,8 @@ for entry in (
         'body: the planned part-retirement field is dropped where the stored row is staged, before the '
         'unchanged-row decision and the write. Re-reviewed 2026-12-02 (End request series): a staged row that '
         'gets its first valid title also gets the instant (v3_first_title_at), decided from the projection '
-        'snapshot already read under the revision fence, in a row the batch writes anyway; no new query.',
+        'snapshot already read under the revision fence, in a row the batch writes anyway; no new query. '
+        'Re-reviewed 2026-12-03: card receipts use the existing batch plan, retry counter and committed write set.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
