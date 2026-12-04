@@ -438,13 +438,13 @@
       "budget_p50_minutes": 5,
       "display_name": "config-train",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 0,
+      "expected_runs_per_day": 0.07,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "backend deploy (two-lane lead)",
-      "rationale": "B4 config-train: manual dispatch only, no build; plan/apply of backend/deploy/ops in about 5 minutes",
+      "rationale": "Manual plan and apply for one recovery queue add two forecast dispatches over 30 days. Each uses the existing five-minute job budget.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4508,7 +4508,7 @@
     "config_train.yml": {
       "name": "Config Train (ops file)",
       "owner": "backend deploy (two-lane lead)",
-      "rationale": "B4 config-train (named by David 2026-10-19); manual dispatch only",
+      "rationale": "Operator-dispatched config reconciliation for a full environment or one enabled Cloud Tasks queue.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -4537,6 +4537,11 @@
               ],
               "required": "true",
               "type": "choice"
+            },
+            "queue": {
+              "description": "Optional enabled Cloud Tasks queue name. Leave empty for the full ops file.",
+              "required": "false",
+              "type": "string"
             },
             "ref": {
               "default": "main",
