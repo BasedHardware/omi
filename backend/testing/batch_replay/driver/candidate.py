@@ -8,6 +8,7 @@ from pathlib import Path
 import selectors
 import signal
 import subprocess
+import time
 
 from testing.batch_replay.emit.canonical import canonical
 
@@ -38,8 +39,6 @@ def candidate_process(binary, directory):
                 port = None
                 line = bytearray()
                 # One bounded readiness line. Do not block on a partial line.
-                import time
-
                 deadline = time.monotonic() + 15
                 while b'\n' not in line and len(line) < 128:
                     if not selector.select(max(0, deadline - time.monotonic())):

@@ -16,3 +16,17 @@
   additional drivers.
 - The A/A equality check is local while the Go comparator is being integrated.
   Candidate runs require the Go comparator.
+
+The smoke comparison captures what both Python runs do with the pinned inputs.
+The simulator starts at the logical intake store, so S07 shows an admitted
+allowance hold. The case's proposed edge-level 503 needs an HTTP intake
+driver. S09 advances 46 days. The Python retained-input expiry transaction
+requires 59 days, so both sides still show an allowance hold at that
+checkpoint. S06 exercises a simulated provider receipt lookup after the real
+scheduler expires and reissues the lease.
+
+Use `--aa --comparator /path/to/batchcompare` to run the shared comparator on
+each checkpoint. The built-in A/A test also covers reordered emission and
+stale lease recognition (`test_aa_compares_strict_payload_and_checks_lease_binding`).
+`test_loopback_candidate_transport` exercises a sandboxed protocol peer,
+including process startup, step order, checkpoints and stream collection.

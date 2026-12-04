@@ -76,7 +76,6 @@ def _job(key, before, after, now):
                 'order_key': f"{binding.get('segment_ids', (key,)).index(key):04d}",
                 'duration': seconds(after['duration_seconds']),
             },
-            issued=_issued(job=binding.get('job_id')),
             instant={'capture_at': instant(after['capture_at'])},
         )
     if state == 'leased' and after.get('token') != before.get('token'):
@@ -96,12 +95,12 @@ def _job(key, before, after, now):
             shared={'outcome': result.get('outcome'), 'language_receipt_present': bool(result.get('language_receipt'))},
             issued=_issued(lease=after.get('token'), result=result.get('result_uri')),
         )
-    if state in {'retry', 'quarantined', 'dead_letter'} and previous != state:
-        boundary = {'quarantined': 'quarantine'}.get(state, state)
+    if state in {'retry', 'quarantined', 'dead', 'dead_letter'} and previous != state:
+        boundary = {'quarantined': 'quarantine', 'dead': 'dead_letter'}.get(state, state)
         available = after.get('available_at')
         yield record(
             boundary,
-            {'retry': 'retry_scheduled', 'quarantined': 'held', 'dead_letter': 'dead_lettered'}[state],
+            {'retry': 'retry_scheduled', 'quarantine': 'held', 'dead_letter': 'dead_lettered'}[boundary],
             shared={
                 'attempt': after.get('attempt'),
                 'held': state != 'retry',
@@ -109,21 +108,39 @@ def _job(key, before, after, now):
             },
             issued=_issued(lease=before.get('token')),
             duration={'retry_delay_s': seconds(available - now)} if state == 'retry' and available is not None else {},
+            instant=(
+                {'issued_at': instant(now), 'due_at': instant(available)}
+                if state == 'retry' and available is not None
+                else {}
+            ),
         )
-    if after.get('recovery_state') != before.get('recovery_state'):
+    recovery_state = after.get('recovery_state')
+    if recovery_state and recovery_state != before.get('recovery_state'):
         recovery = after.get('recovery') or {}
+        disposition = {
+            'held': 'observed',
+            'cancelled': 'refused_stale',
+        }.get(recovery_state, recovery_state)
         yield record(
             'recovery',
-            after['recovery_state'],
-            shared={'intent_state': after['recovery_state'], 'service': recovery.get('service')},
+            disposition,
+            shared={
+                'intent_state': 'settled' if recovery_state == 'recovered' else recovery_state,
+                'service': recovery.get('provider'),
+            },
             issued=_issued(intent=recovery.get('token')),
         )
     if 'allowance_held' in (state, previous) and state != previous:
-        boundary = 'allowance_hold' if state == 'allowance_held' else 'allowance_release'
+        if state == 'allowance_held':
+            boundary, disposition = 'allowance_hold', 'held_unfunded'
+        elif state == 'dead':
+            boundary, disposition = 'expire', 'expired_unfunded'
+        else:
+            boundary, disposition = 'allowance_release', 'released'
         hold = after.get('allowance_hold') or before.get('allowance_hold') or {}
         yield record(
             boundary,
-            state,
+            disposition,
             shared={'generation': hold.get('generation'), 'release_index': hold.get('release_index')},
             issued=_issued(allowance=hold.get('token')),
         )
@@ -167,9 +184,8 @@ def _result(key, before, after):
                     'projection_hold': 'held',
                     'purge': 'purged',
                 }[boundary],
-                shared={'part_ids': sorted(parts)},
+                shared={'part_ids': sorted(parts), 'measured_s': seconds(speech) if speech is not None else None},
                 issued=_issued(outbox=after.get('projection_outbox_token')),
-                duration={'speech_s': seconds(speech)} if speech is not None else {},
             )
 
 
@@ -181,17 +197,31 @@ def extract(table, key, before, after, now) -> tuple[list[dict], bool]:
     changed = _changes(old, new)
     if after is None and table in {'jobs', 'results', 'artifacts', 'intakes', 'content'}:
         owner, _, content = key.partition('/')
-        kind = 'upload' if table in {'intakes', 'content'} else 'unit'
-        boundary = 'retention_delete' if table == 'artifacts' else 'purge'
-        row = decision(
-            boundary,
-            kind,
-            old.get('content_id', content or key),
-            old.get('owner_id', owner if content else ''),
-            'deleted',
-            shared={'scope': table, 'generation': old.get('privacy_generation')},
-        )
-        return [row], bool(row['key']['owner'])
+        uid = old.get('owner_id', owner if content else '')
+        if not uid:
+            return [], False
+        if table == 'artifacts':
+            return [
+                decision(
+                    'retention_delete',
+                    'unit',
+                    old.get('segment_id', key),
+                    uid,
+                    'deleted',
+                    shared={'object_class': old.get('kind')},
+                )
+            ], True
+        kind = 'owner' if table in {'intakes', 'content'} else 'unit'
+        return [
+            decision(
+                'purge',
+                kind,
+                uid if kind == 'owner' else key,
+                uid,
+                'purged',
+                shared={'scope': table, 'generation': old.get('privacy_generation')},
+            )
+        ], True
     if table == 'jobs':
         if not new.get('owner_id'):
             return [], False
@@ -252,15 +282,6 @@ def extract(table, key, before, after, now) -> tuple[list[dict], bool]:
             )
         return events, bool(events or (status == 'processing' and 'job_id' in new))
     if table == 'conversations' and changed == {'record_lane_owner'}:
-        owner, _, conversation = key.partition('/')
-        return [
-            decision(
-                'record_seal',
-                'conversation',
-                conversation,
-                owner,
-                'assigned',
-                shared={'seal': new['record_lane_owner']},
-            )
-        ], True
+        # Intake records account for the route pin in the same transaction.
+        return [], True
     return [], False

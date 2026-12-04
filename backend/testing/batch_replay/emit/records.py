@@ -2,13 +2,17 @@
 
 from collections import Counter
 from copy import deepcopy
-from datetime import datetime, timezone
 from threading import Lock
 
-from .canonical import canonical
+from .canonical import canonical, instant
 
 
 def decision(boundary, kind, subject, owner, disposition, *, reason=None, **payload) -> dict:
+    # The closed Go wire schema allows explicit null only for the log predecessor.
+    if 'shared' in payload:
+        payload['shared'] = {
+            key: value for key, value in payload['shared'].items() if value is not None or key == 'predecessor'
+        }
     return {
         'key': {'owner': owner, 'subject': {'kind': kind, 'id': subject}, 'boundary': boundary},
         'disposition': disposition,
@@ -47,7 +51,7 @@ class Emitter:
                 row = deepcopy(payload)
                 key = row['key']
                 subject = key['subject']
-                scope = (key['owner'], subject['kind'], subject['id'], key['boundary'])
+                scope = (key['owner'], subject['kind'], subject['id'])
                 self._sequence[scope] += 1
                 key['seq'] = self._sequence[scope]
                 self.records.append(
@@ -55,9 +59,7 @@ class Emitter:
                         'schema': 'batch-decision/v1',
                         'envelope': {
                             **self.envelope,
-                            'emitted_at': datetime.fromtimestamp(self.clock(), timezone.utc)
-                            .isoformat(timespec='milliseconds')
-                            .replace('+00:00', 'Z'),
+                            'emitted_at': instant(self.clock()),
                         },
                         **row,
                     }

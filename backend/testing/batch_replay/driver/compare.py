@@ -2,8 +2,9 @@
 
 from collections import defaultdict
 from copy import deepcopy
+from datetime import datetime
 
-from testing.batch_replay.emit.canonical import canonical
+from testing.batch_replay.emit.canonical import canonical, seconds
 
 
 def _key(record):
@@ -15,10 +16,10 @@ def _key(record):
 def normalized(records):
     """Canonicalize issuance in append order before reordering for the join."""
     tokens = defaultdict(dict)
-    issued_at = {}
     result = {}
     latest_leases = {}
-    for original in records:
+    upload_jobs = {}
+    for original in sorted(records, key=lambda row: (*_key(row)[:3], _key(row)[4])):
         record = deepcopy(original)
         owner, kind, subject, boundary, _ = key = _key(record)
         if key in result:
@@ -32,12 +33,21 @@ def normalized(records):
             if name == 'lease':
                 scope = scope[:-1]
                 if boundary == 'lease':
+                    if value in namespace:
+                        raise ValueError('invalid_token_binding')
                     latest_leases[scope] = value
-                    issued_at[scope, value] = instants
+                    if instants:
+                        issued = datetime.fromisoformat(instants['issued_at'])
+                        expires = datetime.fromisoformat(instants['expires_at'])
+                        if seconds((expires - issued).total_seconds()) != record['duration']['lease_s']:
+                            raise ValueError('invalid_token_binding')
                 elif latest_leases.get(scope) != value:
                     raise ValueError('invalid_token_binding')
-            if name == 'job' and boundary == 'intake' and record['disposition'] == 'cache_hit':
-                if value not in namespace:
+            if name == 'job' and kind == 'upload' and boundary in {'intake', 'status_view'}:
+                upload = owner, subject
+                if boundary == 'intake' and record['disposition'] == 'accepted':
+                    upload_jobs[upload] = value
+                elif upload_jobs.get(upload) != value:
                     raise ValueError('invalid_token_binding')
             if value not in namespace:
                 namespace[value] = len(namespace) + 1

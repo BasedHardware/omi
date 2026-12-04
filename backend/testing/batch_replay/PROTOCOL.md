@@ -40,7 +40,8 @@ new status observations. The response gives the zero-based script index
 (excluding `init`) and the number of records at that checkpoint in the
 append-only stream. The count is nondecreasing and the final count equals
 the number of streamed records. The comparator receives the complete stream,
-including decisions emitted at each checkpoint.
+including decisions emitted at each checkpoint. Within a subject, sequence
+numbers increase in decision order even across boundary kinds.
 
 Use the SHA-256 hex digest of the canonical case `policy` object as
 `envelope.policy_digest`. Synthetic identities and ordering come from the
@@ -54,7 +55,8 @@ HKDF-SHA256, salt equal to the UTF-8 owner ID, and info equal to
 ## Result
 
 Exit 0 means zero reported differences, 1 means differences including
-unattributed writes, and 2 means an input or setup error. Output is aggregated
+unattributed writes, and 2 means an input or setup error or missing simulator
+coverage. Output is aggregated
 by synthetic case and tier. Candidate streams and the comparator report are
 temporary. A/A compares decisions at each checkpoint and at the end. See
 [the driver README](driver/README.md) for the simulator coverage.

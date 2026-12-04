@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 from pathlib import Path
 
@@ -92,10 +93,12 @@ def test_jcs_and_decimal_seconds():
         ('results', {'projection_state': 'persisted'}, {'projection_state': 'ready'}, 'projection_part'),
         ('results', {'projection_state': 'pending'}, {'projection_state': 'quarantine_held'}, 'projection_hold'),
         ('content', {'status': 'processing'}, {'status': 'completed'}, 'upload_complete'),
+        ('content', {'status': 'completed'}, {'status': 'completed', 'usage_committed_seconds': 1}, 'usage_commit'),
         ('results', {'owner_id': 'owner'}, None, 'purge'),
         ('artifacts', {'owner_id': 'owner'}, None, 'retention_delete'),
         ('jobs', {'state': 'retry'}, {'state': 'allowance_held'}, 'allowance_hold'),
         ('jobs', {'state': 'allowance_held'}, {'state': 'ready'}, 'allowance_release'),
+        ('jobs', {'state': 'allowance_held'}, {'state': 'dead', 'dead_letter_reason': 'input_expiring'}, 'expire'),
     ],
 )
 def test_extracts_boundary(table, before, after, boundary):
@@ -119,3 +122,25 @@ def test_go_golden_wire_bytes():
             assert canonical(fixture['record']) == fixture['canonical'].encode()
             count += 1
     assert count >= 30
+
+
+def test_committed_intake_matches_golden():
+    golden = Path(__file__).resolve().parents[4] / 'backend-go/internal/batchcompare/testdata/golden/01.events.json'
+    fixture = json.loads(golden.read_bytes())[0]
+    envelope = fixture['record']['envelope']
+    emitter = Emitter(
+        envelope['case'],
+        envelope['impl_sha'],
+        envelope['policy_digest'],
+        lambda: datetime.fromisoformat(envelope['emitted_at']).timestamp(),
+    )
+    StoreTap(RetryingStore(), emitter).run(
+        lambda tx: tx.put(
+            'intakes',
+            'py-job',
+            {'owner_id': 'replay-owner', 'content_id': 'replay-upload', 'segment_ids': ['a', 'b'], 'accepted_at': 3},
+        )
+    )
+    # The first fixture also exercises Unicode in optional side-local evidence.
+    emitter.records[0]['evidence'] = fixture['record']['evidence']
+    assert emitter.jsonl() == fixture['canonical'].encode() + b'\n'

@@ -45,6 +45,20 @@ def relative(value):
     return float(value[:-1])
 
 
+def driveable(case):
+    actions = {'upload', 'drain', 'pump', 'pause', 'resume', 'privacy', 'entitlement', 'checkpoint', 'advance'}
+    return (
+        case['clock']['mode'] == 'virtual'
+        and all(upload['mode'] == 'sync_v2' and len(upload['audio']) == 1 for upload in case['uploads'])
+        and all(
+            step['do'] in actions
+            and (step['do'] != 'pause' or step['at'] == 'before_provider_submit')
+            and (step['do'] != 'privacy' or step['op'] == 'purge')
+            for step in case['script']
+        )
+    )
+
+
 class PythonReplay:
     def __init__(self, case, sha, seed, offset, workers):
         self.case = case
@@ -274,7 +288,7 @@ class PythonReplay:
         parts = {}
         edit = None
         if result.words:
-            segments = []
+            assigned = None
             fields = set()
             for part, part_payload in split_result(item, payload):
                 if not part_payload['words']:
@@ -307,29 +321,26 @@ class PythonReplay:
                 client.transactions.clear()
                 part_id = part.segment_id
                 parts[part_id] = True
-                offset = part.capture_at - item.capture_at + self.units[sid][1]
-                segments.extend(
-                    {
-                        **segment,
-                        'speaker': segment.get('speaker'),
-                        'start': segment['start'] + offset,
-                        'end': segment['end'] + offset,
-                    }
-                    for segment in incoming['transcript_segments']
-                )
                 for path, values in [*transaction.sets, *transaction.updates, *transaction.creates]:
                     if len(path) == 4 and path[2] == 'conversations' and path[-1] == assigned.get('id'):
                         fields.update(values)
-            edit = {
-                'conversation': binding.target_conversation_id,
-                'op': 'append_parts',
-                'units': [sid],
-                'parts': list(parts),
-                'fields_set': sorted(fields),
-                'status_values': [],
-                'transcript': transcript_digest(DIGEST_SECRET, binding.owner_id, segments),
-                'speech_s': seconds(speech),
-            }
+            if assigned is not None:
+                upload_start = item.capture_at - self.units[sid][1]
+                offset = assigned['started_at'].timestamp() - upload_start
+                segments = [
+                    {**segment, 'start': segment['start'] + offset, 'end': segment['end'] + offset}
+                    for segment in assigned.get('transcript_segments', ())
+                ]
+                edit = {
+                    'conversation': assigned['id'],
+                    'op': 'append_parts',
+                    'units': [sid],
+                    'parts': list(parts),
+                    'fields_set': sorted(fields),
+                    'status_values': [assigned['status']] if 'status' in fields and assigned.get('status') else [],
+                    'transcript': transcript_digest(DIGEST_SECRET, binding.owner_id, segments),
+                    'speech_s': seconds(speech),
+                }
         self.store.mutate(
             'results',
             sid,
@@ -413,7 +424,11 @@ class PythonReplay:
                     binding.content_id,
                     binding.owner_id,
                     status,
-                    shared={'status': status, 'poll_class': 'retry' if status == 'processing' else 'terminal'},
+                    shared={
+                        'status': status,
+                        'poll_class': 'retry' if status == 'processing' else 'terminal',
+                        'checkpoint': str(step),
+                    },
                     issued={'job': row['job_id']} if row.get('job_id') else {},
                 )
             )

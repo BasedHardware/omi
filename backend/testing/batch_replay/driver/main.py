@@ -2,10 +2,11 @@
 
 import argparse
 import hashlib
+from http.client import HTTPException
 import json
 import logging
-import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
 
@@ -42,27 +43,35 @@ def cases_for(tier):
     return cases
 
 
-def compare_candidate(comparator, left, right, directory, sha, checkpoints):
-    left_path, right_path = directory / 'python.jsonl', directory / 'candidate.jsonl'
-    report = directory / 'report.json'
-    left_path.write_bytes(left)
-    right_path.write_bytes(right)
-    process = subprocess.run(
-        [str(comparator), '-python', str(left_path), '-go', str(right_path), '-output', str(report), '-commit', sha],
-        cwd=directory,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=30,
-    )
-    if process.returncode not in (0, 1):
-        raise ValueError('Go comparator failed')
-    result = json.loads(report.read_bytes())
+def compare_streams(comparator, left, right, sha):
+    with tempfile.TemporaryDirectory(prefix='batch-replay-compare-') as temporary:
+        directory = Path(temporary)
+        left_path, right_path = directory / 'left.jsonl', directory / 'right.jsonl'
+        report = directory / 'report.json'
+        left_path.write_bytes(left)
+        right_path.write_bytes(right)
+        process = subprocess.run(
+            [
+                str(comparator),
+                '-python',
+                str(left_path),
+                '-go',
+                str(right_path),
+                '-output',
+                str(report),
+                '-commit',
+                sha,
+            ],
+            cwd=directory,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+        if process.returncode not in (0, 1):
+            raise ValueError('Go comparator failed')
+        result = json.loads(report.read_bytes())
     if result['input_error']:
         raise ValueError('Go comparator rejected replay input')
-    # The comparator receives every scripted checkpoint's status and edit
-    # records along with the final stream, in each side's original issue order.
-    if len(checkpoints) == 0:
-        raise ValueError('missing final checkpoint')
     return result['gate_count']
 
 
@@ -74,57 +83,67 @@ def main():
     parser.add_argument('--comparator', type=Path, help='built Go batchcompare CLI')
     parser.add_argument('--tier', choices=('S', 'C', 'F', 'D'), required=True)
     args = parser.parse_args()
-    if args.candidate and not args.comparator:
-        parser.error('--candidate requires --comparator')
     comparator = args.comparator.resolve() if args.comparator else None
+    if args.candidate:
+        comparator = (comparator or args.candidate.with_name('batchcompare')).resolve()
+        if not comparator.is_file():
+            parser.error('candidate needs a batchcompare binary beside it or --comparator PATH')
+    signal.signal(signal.SIGTERM, _terminate)
     install_no_egress_guard()
     import testing.pipeline_sim  # Initializes synthetic provider defaults before backend imports.
 
     from .candidate import run_candidate
+    from ..emit.canonical import canonical
     from .compare import aa_differences
-    from .python_side import PythonReplay
+    from .python_side import PythonReplay, driveable
 
     logging.disable(logging.CRITICAL)
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     case = None
-    total, cases = 0, 0
+    total, cases, insufficient = 0, 0, 0
     try:
         for case in cases_for(args.tier):
+            if not driveable(case):
+                insufficient += 1
+                print(f"{case['name']}: insufficient_evidence (simulator does not implement this case)", flush=True)
+                continue
             cases += 1
             first = PythonReplay(case, sha, 11, 0, 1).run()
             if args.aa:
                 second = PythonReplay(case, sha, 31, 3600, 3).run()
-                differences = aa_differences(first.emitter.records, second.emitter.records)
+                differences = 0
                 for a, b in zip(first.checkpoints, second.checkpoints, strict=True):
                     if a['step'] != b['step']:
                         raise ValueError('A/A checkpoint steps differ')
-                    if a != first.checkpoints[-1]:
-                        differences += aa_differences(
-                            first.emitter.records[: a['records']], second.emitter.records[: b['records']]
+                    left = first.emitter.records[: a['records']]
+                    right = list(reversed(second.emitter.records[: b['records']]))
+                    if comparator:
+                        differences += compare_streams(
+                            comparator,
+                            b''.join(canonical(row) + b'\n' for row in left),
+                            b''.join(canonical(row) + b'\n' for row in right),
+                            sha,
                         )
+                    else:
+                        differences += aa_differences(left, right)
                 differences += sum(second.emitter.unattributed.values())
             else:
                 with tempfile.TemporaryDirectory(prefix='batch-replay-') as temporary:
-                    directory = Path(temporary)
-                    records, checkpoints = run_candidate(args.candidate, directory, case)
-                    differences = compare_candidate(
-                        comparator, first.emitter.jsonl(), records, directory, sha, checkpoints
-                    )
+                    records, _ = run_candidate(args.candidate, Path(temporary), case)
+                differences = compare_streams(comparator, first.emitter.jsonl(), records, sha)
             differences += sum(first.emitter.unattributed.values())
             total += differences
             print(f"{case['name']}: {differences} differences", flush=True)
-    except (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError, http_error()) as error:
+    except (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError, HTTPException) as error:
         name = case['name'] if case is not None else '(corpus)'
         print(f'{name}: replay setup or input error ({type(error).__name__})', flush=True)
         return 2
-    print(f'Tier {args.tier}: {total} differences across {cases} cases')
-    return int(total != 0)
+    print(f'Tier {args.tier}: {total} differences across {cases} cases, {insufficient} with insufficient evidence')
+    return 2 if insufficient else int(total != 0)
 
 
-def http_error():
-    from http.client import HTTPException
-
-    return HTTPException
+def _terminate(_signum, _frame):
+    raise SystemExit(143)
 
 
 if __name__ == '__main__':
