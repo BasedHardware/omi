@@ -963,12 +963,15 @@ def test_completed_go_summary_settles_under_claim_fence(outbox, monkeypatch, sou
         assert released_fields.keys().isdisjoint(latest)
 
 
-@pytest.mark.parametrize('privacy_change', [None, 'deletion', 'purge', 'tombstone'])
-def test_sweep_settles_current_go_summary_without_rearming(outbox, monkeypatch, privacy_change):
+@pytest.mark.parametrize('change', [None, 'deletion', 'purge', 'tombstone', 'new_revision'])
+def test_sweep_settles_current_go_summary_without_rearming(outbox, monkeypatch, change):
+    from google.cloud.firestore_v1.document import DocumentReference
+
     client, uid, tasks = outbox
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
     user = client.collection('users').document(uid)
-    user.collection('conversations').document('c').set(
+    source = user.collection('conversations').document('c')
+    source.set(
         {
             'id': 'c',
             'owner_uid': uid,
@@ -993,23 +996,40 @@ def test_sweep_settles_current_go_summary_without_rearming(outbox, monkeypatch, 
     ref.set(parked)
     tasks.clear()
     marker = None
-    if privacy_change == 'deletion':
+    if change == 'deletion':
         marker = client.collection('account_deletions').document(uid)
         marker.set({'wipe_status': 'deletion_started'})
-    elif privacy_change == 'purge':
+    elif change == 'purge':
         _blocked_by_privacy_generation(client, uid)
-    elif privacy_change == 'tombstone':
+    elif change == 'tombstone':
         marker = user.collection('deleted_conversations').document('c')
         marker.set({'deleted': True})
+    elif change == 'new_revision':
+        source.update({'sync_content_revision': 2})
+
+    privacy_path = f'{batch_pipeline_privacy.PRIVACY_COLLECTION}/{batch_pipeline_privacy.privacy_owner_key(uid)}'
+    privacy_reads = []
+    get = DocumentReference.get
+
+    def count_get(document, *args, **kwargs):
+        if document.path == privacy_path:
+            privacy_reads.append(kwargs.get('transaction'))
+        return get(document, *args, **kwargs)
+
+    monkeypatch.setattr(DocumentReference, 'get', count_get)
     try:
         swept = FirestoreEnrichmentOutbox(client, create_wake=lambda *args: tasks.append(args)).sweep(
             now=parked['due_at']
         )
         assert swept.errors == 0 and swept.rewoken == 0 and not tasks
         saved = ref.get().to_dict()
-        if privacy_change:
+        if change == 'new_revision':
+            assert swept.discarded == 0 and reprocess.ownership_parked(saved)
+            assert saved['due_at'] > parked['due_at'] and saved['task_token'] == parked['task_token']
+        elif change:
             assert swept.discarded == 1 and saved is None
         else:
+            assert len(privacy_reads) == 1 and privacy_reads[0] is not None
             assert swept.discarded == 0
             assert saved['summary_seen'] and saved['dormant']
             assert saved['uid'] is None and saved['conversation_id'] is None and saved['dispatch'] is None
