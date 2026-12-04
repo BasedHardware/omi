@@ -13,7 +13,7 @@ DEFAULT_TIMEOUT = 10.0
 
 # A single-use OAuth state is short-lived: it is issued when the setup page
 # renders and must be spent before Notion redirects back, within minutes.
-OAUTH_STATE_TTL_SECONDS = 600
+STATE_TOKEN_TTL_SECONDS = 600
 
 
 def _safe_json(resp: requests.Response) -> dict:
@@ -136,7 +136,7 @@ class NotionClient:
             hashlib.sha256,
         ).hexdigest()
 
-    def create_oauth_state(self, uid: str, ttl: int = OAUTH_STATE_TTL_SECONDS) -> str:
+    def issue_state_token(self, uid: str, ttl: int = STATE_TOKEN_TTL_SECONDS) -> str:
         """Issue a single-use OAuth state bound to ``uid`` that expires after ``ttl`` seconds.
 
         The state is a random token; the record it names lives server-side and
@@ -152,10 +152,10 @@ class NotionClient:
             sort_keys=True,
             separators=(",", ":"),
         )
-        db.store_notion_oauth_state(token, f"{record}.{self._state_mac(record)}", ttl)
+        db.store_notion_state_token(token, f"{record}.{self._state_mac(record)}", ttl)
         return token
 
-    def consume_oauth_state(self, state: str) -> Optional[str]:
+    def consume_state_token(self, state: str) -> Optional[str]:
         """Atomically consume a state this server issued, returning its bound uid.
 
         Returns None when the state was never issued here, already consumed,
@@ -166,7 +166,7 @@ class NotionClient:
             return None
         import db
 
-        raw = db.consume_notion_oauth_state(state)
+        raw = db.consume_notion_state_token(state)
         if not raw:
             return None
         record_json, sep, mac = raw.rpartition(".")
@@ -182,7 +182,7 @@ class NotionClient:
         return uid if uid else None
 
     def get_oauth_url(self, uid: str):
-        state = self.create_oauth_state(uid)
+        state = self.issue_state_token(uid)
         return f"{self.auth_url}&state={requests.utils.quote(state, safe='')}"
 
     def get_database(self, database_id: str, access_token: str, timeout: float = DEFAULT_TIMEOUT):

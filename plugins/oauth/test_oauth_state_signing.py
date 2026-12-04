@@ -5,9 +5,9 @@ to an Omi account: a state accepted by the callback must be issued by this
 server, bound to one uid, single-use, and expiring — never a value derivable
 from the uid alone.
 
-- `create_oauth_state` issues a fresh random token per call, stored server-side
+- `issue_state_token` issues a fresh random token per call, stored server-side
   with a TTL; the token itself carries no uid.
-- `consume_oauth_state` consumes the record atomically: the first call returns
+- `consume_state_token` consumes the record atomically: the first call returns
   the bound uid; every later call — and any state never issued here (forged,
   tampered, foreign-secret, or the retired deterministic `uid:HMAC(uid)`
   construction) — returns None.
@@ -118,10 +118,10 @@ class _FakeStateStore(types.ModuleType):
         self.get_notion_crm_api_key = MagicMock(return_value=None)
         self.get_notion_database_id = MagicMock(return_value=None)
 
-    def store_notion_oauth_state(self, token, signed_record, ttl):
+    def store_notion_state_token(self, token, signed_record, ttl):
         self.records[token] = {"value": signed_record, "ttl": ttl}
 
-    def consume_notion_oauth_state(self, token):
+    def consume_notion_state_token(self, token):
         record = self.records.pop(token, None)
         return record["value"] if record else None
 
@@ -146,7 +146,7 @@ _stub_db_and_models()
 import hashlib
 import hmac
 
-from oauth.client import OAUTH_STATE_TTL_SECONDS, NotionClient
+from oauth.client import STATE_TOKEN_TTL_SECONDS, NotionClient
 from oauth import conversation_created
 from oauth.client import client as notion_client
 
@@ -178,39 +178,39 @@ class StateIssuanceTests(unittest.TestCase):
 
     def test_issued_state_is_random_per_issue(self):
         """Two issues for the same uid must never produce the same state."""
-        first = self.client.create_oauth_state("uid-abc")
-        second = self.client.create_oauth_state("uid-abc")
+        first = self.client.issue_state_token("uid-abc")
+        second = self.client.issue_state_token("uid-abc")
         self.assertNotEqual(first, second)
 
     def test_state_token_carries_no_uid(self):
         """The state is an opaque token; the uid lives only in the server-side record."""
         uid = "uid-abc-sensitive"
-        token = self.client.create_oauth_state(uid)
+        token = self.client.issue_state_token(uid)
         self.assertNotIn(uid, token)
         self.assertNotIn(":", token)
 
     def test_issued_state_is_expiry_bound(self):
         """Issued records must carry a TTL so unused states age out of the store."""
-        token = self.client.create_oauth_state("uid-abc")
-        self.assertEqual(self.store.recorded_ttl(token), OAUTH_STATE_TTL_SECONDS)
-        self.assertGreater(OAUTH_STATE_TTL_SECONDS, 0)
+        token = self.client.issue_state_token("uid-abc")
+        self.assertEqual(self.store.recorded_ttl(token), STATE_TOKEN_TTL_SECONDS)
+        self.assertGreater(STATE_TOKEN_TTL_SECONDS, 0)
 
     def test_record_tampering_is_rejected(self):
         """A record whose payload was altered in the store must not validate."""
         uid = "victim-uid"
-        token = self.client.create_oauth_state(uid)
+        token = self.client.issue_state_token(uid)
         record = self.store.records[token]["value"]
         payload, _, mac = record.rpartition(".")
         forged_payload = payload.replace("victim-uid", "attacker-uid")
         self.store.records[token]["value"] = f"{forged_payload}.{mac}"
-        self.assertIsNone(self.client.consume_oauth_state(token))
+        self.assertIsNone(self.client.consume_state_token(token))
 
     def test_foreign_secret_record_is_rejected(self):
         """A record MAC'd under a different secret must not validate."""
         attacker = make_client(secret="attacker-known-secret")
-        token = attacker.create_oauth_state("victim-uid")
+        token = attacker.issue_state_token("victim-uid")
         self.store.records[token] = self.store.records.pop(token)
-        self.assertIsNone(self.client.consume_oauth_state(token))
+        self.assertIsNone(self.client.consume_state_token(token))
 
 
 class StateConsumptionTests(unittest.TestCase):
@@ -221,28 +221,28 @@ class StateConsumptionTests(unittest.TestCase):
 
     def test_consume_roundtrip_then_single_use(self):
         """First consume returns the bound uid; the state is then spent."""
-        token = self.client.create_oauth_state("uid-abc")
-        self.assertEqual(self.client.consume_oauth_state(token), "uid-abc")
-        self.assertIsNone(self.client.consume_oauth_state(token))
+        token = self.client.issue_state_token("uid-abc")
+        self.assertEqual(self.client.consume_state_token(token), "uid-abc")
+        self.assertIsNone(self.client.consume_state_token(token))
 
     def test_legacy_deterministic_state_is_rejected(self):
         """The retired `uid:HMAC(uid)` state must no longer validate, even with the right secret."""
         state = legacy_signed_state(self.client, "victim-uid")
-        self.assertIsNone(self.client.consume_oauth_state(state))
+        self.assertIsNone(self.client.consume_state_token(state))
 
     def test_unknown_state_is_rejected(self):
         import secrets
 
-        self.assertIsNone(self.client.consume_oauth_state(secrets.token_urlsafe(32)))
+        self.assertIsNone(self.client.consume_state_token(secrets.token_urlsafe(32)))
 
     def test_empty_and_missing_state_rejected(self):
-        self.assertIsNone(self.client.consume_oauth_state(""))
-        self.assertIsNone(self.client.consume_oauth_state(None))
+        self.assertIsNone(self.client.consume_state_token(""))
+        self.assertIsNone(self.client.consume_state_token(None))
 
     def test_roundtrip_supports_colon_in_uid(self):
         uid = "ns:uid-abc"
-        token = self.client.create_oauth_state(uid)
-        self.assertEqual(self.client.consume_oauth_state(token), uid)
+        token = self.client.issue_state_token(uid)
+        self.assertEqual(self.client.consume_state_token(token), uid)
 
 
 class RouterFlowTests(unittest.IsolatedAsyncioTestCase):
@@ -256,7 +256,7 @@ class RouterFlowTests(unittest.IsolatedAsyncioTestCase):
         oauth_url = response["context"]["oauth_url"]
         self.assertIn("state=", oauth_url)
         state = oauth_url.split("state=")[1]
-        self.assertEqual(notion_client.consume_oauth_state(state), "uid-abc")
+        self.assertEqual(notion_client.consume_state_token(state), "uid-abc")
 
     async def test_callback_rejects_forged_state_before_token_exchange(self):
         """A state never issued here -> 400, no code exchange."""
@@ -276,7 +276,7 @@ class RouterFlowTests(unittest.IsolatedAsyncioTestCase):
         """The second callback carrying the same state -> 400, no second exchange."""
         from fastapi import HTTPException
 
-        state = notion_client.create_oauth_state("uid-abc")
+        state = notion_client.issue_state_token("uid-abc")
         with unittest.mock.patch.object(
             notion_client, "get_access_token", return_value={"error": {"status": 400}}
         ) as exchange:
@@ -289,7 +289,7 @@ class RouterFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_callback_accepts_server_issued_state(self):
         """A freshly issued state passes the gate and reaches the token exchange."""
-        state = notion_client.create_oauth_state("uid-abc")
+        state = notion_client.issue_state_token("uid-abc")
         with unittest.mock.patch.object(
             notion_client, "get_access_token", return_value={"error": {"status": 400}}
         ) as exchange:
@@ -301,14 +301,14 @@ class RouterFlowTests(unittest.IsolatedAsyncioTestCase):
         """After a failed exchange the retry page must carry a new, unspent state."""
         from fastapi import HTTPException
 
-        state = notion_client.create_oauth_state("uid-abc")
+        state = notion_client.issue_state_token("uid-abc")
         with unittest.mock.patch.object(
             notion_client, "get_access_token", return_value={"error": {"status": 400}}
         ):
             page = await conversation_created.callback_auth_notion_crm(MagicMock(), state, "some-code")
         retry_state = page["context"]["oauth_url"].split("state=")[1]
         self.assertNotEqual(retry_state, state)
-        self.assertEqual(notion_client.consume_oauth_state(retry_state), "uid-abc")
+        self.assertEqual(notion_client.consume_state_token(retry_state), "uid-abc")
         self.assertIsNotNone(page["context"].get("error_message"))
 
 
