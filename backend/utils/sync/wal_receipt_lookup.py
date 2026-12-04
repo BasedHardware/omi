@@ -4,6 +4,7 @@ import time
 
 from fastapi import HTTPException, Response
 from fastapi.responses import JSONResponse
+from google.api_core.exceptions import GoogleAPICallError, RetryError
 
 from config.batch_pipeline_coverage_wait import coverage_recovery_enabled
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -85,6 +86,6 @@ async def prepare_coverage_recovery(
                 if not is_early_capture_time(capture_at) and now >= due:
                     grant = issue_coverage_recovery_handle(uid, device_id, target, claim)
                     return Response(status_code=204, headers={RECOVERY_HEADER: grant})
-        except (ValueError, RuntimeError):
+        except (ValueError, RuntimeError, GoogleAPICallError, RetryError):
             pass
     return Response(status_code=204)
