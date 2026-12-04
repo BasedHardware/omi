@@ -460,6 +460,21 @@ class WorkflowContractTests(unittest.TestCase):
                 "workerd helm must set RELEASE exactly once, in the job env",
             ),
             (
+                'if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then',
+                "if true; then",
+                'workerd helm must retain if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then',
+            ),
+            (
+                'if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then',
+                'if [[ "$REVISION" == 0 ]]; then',
+                'workerd helm must retain if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then',
+            ),
+            (
+                '[[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
+                "true",
+                'workerd helm must retain [[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
+            ),
+            (
                 "version: v4.2.4",
                 "version: latest",
                 "workerd helm must retain version: v4.2.4",

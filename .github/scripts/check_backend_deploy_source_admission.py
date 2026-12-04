@@ -813,6 +813,13 @@ WORKERD_HELM_FRAGMENTS = (
     '[[ "${ready%/*}" == "${ready#*/}" ]]',
     '--revision "$REVISION" --all -o json | jq -r \'.intake.enabled // false\')"',
     # Batchshadow-only install steps (SCA-6758).
+    'if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then',
+    '[[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")',
+    # Batchshadow-only emergency stop: revision 0 uninstalls the shadow and nothing else.
+    'if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then',
+    'helm -n "$NAMESPACE" uninstall "$RELEASE" --wait --timeout 5m',
+    '[[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
+    "if: steps.rollback.outputs.uninstalled != 'true'",
     "printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
     'render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -',
     '[[ "$job" == "$RELEASE"-migrate* ]] || { echo "::error::Unexpected migration Job name: $job" >&2; exit 1; }',
