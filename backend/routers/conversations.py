@@ -774,7 +774,7 @@ def process_in_progress_conversation(
     # conversation being ended (live_tail); they are kept with the cut for that conversation's summary and
     # nowhere else. A request without them stores its End exactly as before.
     live_tail = getattr(request, 'live_tail', None)
-    cut_clock = arrived_at or datetime.now(timezone.utc)
+    cut_clock = datetime.now(timezone.utc)
     end_time = v3_manual_cuts.parse_ended_at(ended_at)
     cut_at = v3_manual_cuts.cut_instant(end_time, cut_clock)
     if checkpoint:
