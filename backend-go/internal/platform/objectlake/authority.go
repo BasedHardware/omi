@@ -19,7 +19,7 @@ func (r Reader) authority(ctx context.Context, live docstore.Live, owner, conver
 		return "", err
 	}
 	var wrapped string
-	err = r.Docs.Fenced(ctx, live, owner, func(tx *docstore.Tx) error {
+	err = r.Docs.Fenced(docstore.WithCaller(ctx, docstore.CheckTranscriptAuthority), live, owner, func(tx *docstore.Tx) error {
 		if readErr := checkConversation(tx, doc, owner, conversation, want); readErr != nil {
 			return readErr
 		}

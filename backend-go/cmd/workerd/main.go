@@ -15,6 +15,7 @@ import (
 	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -67,7 +68,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		store.Close()
 		return errors.New("could not verify PostgreSQL queue schema; check connectivity and migration state")
 	}
-	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger)
+	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger, docstore.NewBillingMetrics(registry))
 	if err != nil {
 		endStartup()
 		store.Close()

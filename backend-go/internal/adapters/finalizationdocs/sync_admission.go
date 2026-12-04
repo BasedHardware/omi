@@ -27,7 +27,7 @@ var ErrFoldedSize = errors.New("finalization documents: folded admission exceeds
 // transaction as the bind. The SQL reservation remains initializing until commit.
 func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, ref finalization.Ref, reserve func(finalization.Intent, bool) error) (finalization.Intent, error) {
 	var reserved finalization.Intent
-	err := s.foldedAdmissionTxn(ctx, a, ref, "admission", func(tx *docstore.Tx, path docstore.Ref, row document, version time.Time) error {
+	err := s.foldedAdmissionTxn(docstore.WithCaller(ctx, docstore.AdmitFinalization), a, ref, "admission", func(tx *docstore.Tx, path docstore.Ref, row document, version time.Time) error {
 		intent := plannedSyncIntent(ref, row)
 		// An aborted attempt may already have reserved SQL. Do not switch
 		// to another input or bind after the original input becomes ineligible.
@@ -139,7 +139,7 @@ func checkFoldedSize(row, patch document) error {
 // winning expiry pins Python before the SQL job can become terminal.
 func (s Store) ExpireFoldedSync(ctx context.Context, g queue.Guarded, intent finalization.Intent) (bool, error) {
 	expired := false
-	err := s.foldedAdmissionTxn(ctx, g, intent.Ref, "admission_expire", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
+	err := s.foldedAdmissionTxn(docstore.WithCaller(ctx, docstore.ExpireFoldedSync), g, intent.Ref, "admission_expire", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 		expired = true
 		if matchesFoldedJob(intent, row, field[map[string]any](row, foldedCustodyField)) {
 			expired = false

@@ -48,7 +48,7 @@ func getQuietRows(tx *docstore.Tx, ref finalization.Ref) (quietRows, error) {
 func (s Store) ArmQuiet(ctx context.Context, a queue.Admitting, ref finalization.Ref, timeout float64, requiresBYOK bool) (finalization.QuietCheck, error) {
 	now := s.Clock.Now().UTC()
 	var check finalization.QuietCheck
-	err := s.Docs.Fenced(ctx, a, ref.Owner, func(tx *docstore.Tx) error {
+	err := s.Docs.Fenced(docstore.WithCaller(ctx, docstore.ArmQuiet), a, ref.Owner, func(tx *docstore.Tx) error {
 		var armErr error
 		check, armErr = armQuiet(tx, ref, now, rules.QuietTimeout(timeout), requiresBYOK)
 		return armErr
@@ -111,7 +111,7 @@ func (s Store) WakeQuiet(ctx context.Context, a queue.Admitting, check finalizat
 func (s Store) evaluateQuiet(ctx context.Context, a queue.Admitting, check finalization.QuietCheck, now time.Time, proof archiveProof) (finalization.QuietWake, archiveProof, error) {
 	var wake finalization.QuietWake
 	var candidate archiveProof
-	err := s.Docs.Fenced(ctx, a, check.Ref.Owner, func(tx *docstore.Tx) error {
+	err := s.Docs.Fenced(docstore.WithCaller(ctx, docstore.EvaluateQuiet), a, check.Ref.Owner, func(tx *docstore.Tx) error {
 		var wakeErr error
 		wake, candidate, wakeErr = s.wakeQuiet(tx, check, now, proof)
 		return wakeErr

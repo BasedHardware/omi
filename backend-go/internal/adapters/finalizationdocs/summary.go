@@ -21,7 +21,7 @@ const enrichment = "sync_reprocess_outbox"
 func (s Store) RepairSummary(ctx context.Context, a queue.Admitting, ref finalization.Ref, maxAge time.Duration) (rules.SummaryAction, error) {
 	now := s.Clock.Now().UTC()
 	var result rules.SummaryAction
-	err := s.Docs.Fenced(ctx, a, ref.Owner, func(tx *docstore.Tx) error {
+	err := s.Docs.Fenced(docstore.WithCaller(ctx, docstore.RepairSummary), a, ref.Owner, func(tx *docstore.Tx) error {
 		var repairErr error
 		result, repairErr = repairSummary(tx, ref, now, maxAge)
 		return repairErr

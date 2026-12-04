@@ -25,7 +25,7 @@ var errSyncWait = errors.New("finalization documents: sync revision quiet window
 // Firestore remembers the deadline across a crash before the SQL yield.
 func (s Store) DeferSyncRevision(ctx context.Context, g queue.Guarded, claim finalization.Claim, expected int64) (time.Duration, error) {
 	var delay time.Duration
-	err := s.withJob(ctx, g, claim, "revision_wait", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(docstore.WithCaller(ctx, docstore.DeferFinalization), g, claim, "revision_wait", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		var deferErr error
 		delay, deferErr = deferSync(tx, ref, job, claim, expected, now, bound)
 		return deferErr
@@ -120,6 +120,7 @@ func (s Store) PrepareRedrive(ctx context.Context, a queue.Admitting, intent fin
 		return finalization.ErrInvalid
 	}
 	now := s.Clock.Now().UTC()
+	ctx = docstore.WithCaller(ctx, docstore.PrepareRedrive)
 	if intent.FoldedSync() {
 		return s.foldedAdmissionTxn(ctx, a, intent.Ref, "redrive", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 			job := field[map[string]any](row, foldedCustodyField)

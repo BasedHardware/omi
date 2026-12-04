@@ -68,6 +68,8 @@ type Config struct {
 	// Emulator, when set, is the host:port of a Firestore emulator. The connection is then
 	// unauthenticated and unencrypted, so it must never be set in a deployed service.
 	Emulator string
+	// Billing optionally records this client's document reads and committed writes.
+	Billing *BillingMetrics
 }
 
 // Live is the caller's claim that it still holds the right to act for one tenant: a
@@ -83,7 +85,10 @@ type Live interface {
 }
 
 // Store is a Firestore database handle. It is safe for concurrent use.
-type Store struct{ client *firestore.Client }
+type Store struct {
+	client  *firestore.Client
+	billing *BillingMetrics
+}
 
 // Open connects to the database.
 func Open(ctx context.Context, cfg Config) (*Store, error) {
@@ -99,11 +104,15 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		opts = append(opts, option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
 			option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
 	}
+	if cfg.Billing != nil {
+		opts = append(opts, option.WithGRPCDialOption(grpc.WithChainUnaryInterceptor(cfg.Billing.commit)),
+			option.WithGRPCDialOption(grpc.WithChainStreamInterceptor(cfg.Billing.lookup)))
+	}
 	client, err := firestore.NewClientWithDatabase(ctx, cfg.Project, database, opts...)
 	if err != nil {
 		return nil, classify(err)
 	}
-	return &Store{client: client}, nil
+	return &Store{client: client, billing: cfg.Billing}, nil
 }
 
 // Close releases the connection.
@@ -201,6 +210,7 @@ func (s *Store) ReadGuarded(ctx context.Context, live Live, owner, collection, i
 
 // Tx is one fenced transaction. Its methods are valid only inside the callback.
 type Tx struct {
+	readCaller   string
 	store        *Store
 	tx           *firestore.Transaction
 	privacyPaths map[string]struct{}
@@ -238,7 +248,7 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 	attempts := 0
 	err = s.client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
 		attempts++
-		fenced := &Tx{store: s, tx: tx}
+		fenced := &Tx{readCaller: callerLabel(ctx, false), store: s, tx: tx}
 		var fields map[string]any
 		exists, getErr := fenced.Get(marker, &fields)
 		if getErr != nil {

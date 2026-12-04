@@ -6,9 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
@@ -16,6 +19,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -23,8 +27,8 @@ import (
 )
 
 func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
-	t.Parallel()
-	bench := docstoretest.Open(t)
+	registry := prometheus.NewRegistry()
+	bench := docstoretest.OpenWithBilling(t, docstore.NewBillingMetrics(registry))
 	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
 	var mu sync.Mutex
 	steps := make(map[string]int)
@@ -103,7 +107,7 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 	}
 	defer runtime.gateway.Close()
 	service := runtime.family
-	store := finalizationdocs.Store{Docs: bench.Store, Clock: clock.System{}, SyncOnly: true}
+	store := finalizationdocs.Store{Docs: bench.Store, Clock: clock.System{}, SyncOnly: true, SummaryLedgerTTL: time.Hour}
 	wireFinalizationDocuments(service, store, nil, true)
 	wireSyncFinalizationReference(service, syncfinalization.Reference{
 		Client: client, Bearer: func(context.Context) (string, error) { return "test-only", nil },
@@ -111,6 +115,10 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 	handlers := workerdHandlers(service)
 	if handlers[finalization.Kind] != service {
 		t.Fatal("ordinary sync finalization handler did not register")
+	}
+	scan := finalizationdocs.QuietScan{Docs: bench.Store, Family: service, Clock: clock.System{}}
+	if failed, err := scan.Tick(t.Context()); err != nil || failed != 0 {
+		t.Fatalf("empty quiet scan failed: deliveries=%d err=%v", failed, err)
 	}
 	ref := finalization.Ref{Owner: "fixture-owner", ID: "fixture-sync"}
 	if _, admissionErr := service.Admit(t.Context(), finalization.AdmissionRequest{Ref: ref, Trigger: rules.SyncUpdate}); !errors.Is(admissionErr, finalization.ErrDispatchUnavailable) {
@@ -176,6 +184,7 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 	for _, id := range []string{"empty-capture", "transcript-empty-text"} {
 		assertEmptySyncDiscard(t, bench, id)
 	}
+	assertSyncBillingCallers(t, registry)
 	persisted, err := bench.Raw.Doc("users/fixture-owner/conversations/worker-owned").Get(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -258,6 +267,24 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 	}
 	if steps["targets"] != 0 {
 		t.Fatal("ordinary sync must not resolve conversation-created recipients")
+	}
+}
+
+func assertSyncBillingCallers(t *testing.T, registry *prometheus.Registry) {
+	t.Helper()
+	body := scrape(t, metricsHandler(registry))
+	for _, want := range []string{
+		`omi_firestore_billed_reads_by_caller_total{caller="workerd:scan_quiet_checks",collection="conversation_finalization_jobs",kind="query"} 1`,
+		`omi_firestore_billed_reads_by_caller_total{caller="workerd:finish_finalization",`,
+		`omi_firestore_billed_reads_by_caller_total{caller="workerd:apply_and_claim_fanout",`,
+		`omi_firestore_billed_writes_by_caller_total{caller="workerd:apply_and_claim_fanout",collection="users/conversations",op="update"}`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics missing %q", want)
+		}
+	}
+	if strings.Contains(body, `caller="other"`) {
+		t.Errorf("sync and idle quiet scan emitted an unclassified Firestore caller:\n%s", body)
 	}
 }
 

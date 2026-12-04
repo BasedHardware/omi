@@ -17,7 +17,7 @@ func (s Store) HandbackFoldedSync(ctx context.Context, a queue.Admitting, intent
 	if !intent.FoldedSync() || intent.OwnerEpoch == math.MaxInt64 {
 		return finalization.ErrInvalid
 	}
-	return s.foldedAdmissionTxn(ctx, a, intent.Ref, "handback", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
+	return s.foldedAdmissionTxn(docstore.WithCaller(ctx, docstore.HandbackSync), a, intent.Ref, "handback", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 		job := field[map[string]any](row, foldedCustodyField)
 		if field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
 			field[string](row, "finalization_job_id") != intent.JobID ||

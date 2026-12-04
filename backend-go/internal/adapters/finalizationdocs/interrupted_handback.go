@@ -34,7 +34,7 @@ func (s Store) checkOrWriteInterruptedNotes(ctx context.Context, a queue.Admitti
 	queueEpoch int64, receipt finalization.NotesReceipt, write bool,
 ) (bool, error) {
 	var transferred bool
-	err := s.foldedAdmissionTxn(ctx, a, intent.Ref, "interrupted-handback", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
+	err := s.foldedAdmissionTxn(docstore.WithCaller(ctx, docstore.InterruptedHandbackSync), a, intent.Ref, "interrupted-handback", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 		var verifyErr error
 		transferred, verifyErr = checkInterruptedNotesTransfer(row, intent, queueEpoch, receipt)
 		if verifyErr != nil || transferred || !write {

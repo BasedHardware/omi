@@ -34,7 +34,7 @@ func (s Receipts) Read(ctx context.Context, g queue.Guarded, ids []integrationfa
 		refs[i] = ref
 	}
 	var dispositions map[integrationfanout.Receipt]integrationfanout.Disposition
-	err := s.Store.Fenced(ctx, g, g.Tenant(), func(tx *docstore.Tx) error {
+	err := s.Store.Fenced(docstore.WithCaller(ctx, docstore.ReadIntegrationReceipts), g, g.Tenant(), func(tx *docstore.Tx) error {
 		var readErr error
 		dispositions, readErr = readReceipts(tx, ids, refs)
 		return readErr
@@ -69,7 +69,7 @@ func (s Receipts) Record(ctx context.Context, g queue.Guarded, id integrationfan
 	if err != nil {
 		return storeError(err)
 	}
-	err = s.Store.Fenced(ctx, g, g.Tenant(), func(tx *docstore.Tx) error {
+	err = s.Store.Fenced(docstore.WithCaller(ctx, docstore.RecordIntegrationReceipt), g, g.Tenant(), func(tx *docstore.Tx) error {
 		var previous storedReceipt
 		found, getErr := tx.Get(ref, &previous)
 		if getErr != nil || found {

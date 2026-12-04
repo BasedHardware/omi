@@ -15,7 +15,7 @@ import (
 // same transaction as the fanout claim. A committed fanout is replayable.
 func (s Store) ClaimFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim) (finalization.Fanout, error) {
 	var fanout finalization.Fanout
-	err := s.withJob(ctx, g, claim, "fanout_claim", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(docstore.WithCaller(ctx, docstore.ClaimFanout), g, claim, "fanout_claim", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		var readErr error
 		fanout, readErr = claimFanout(tx, ref, job, claim, now, bound)
 		return readErr
@@ -54,7 +54,7 @@ func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim f
 	}
 	var fanout finalization.Fanout
 	var homeReady bool
-	err := s.withJob(ctx, g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(docstore.WithCaller(ctx, docstore.ApplyAndClaimFanout), g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		if !owns(job, claim) || field[string](job, "fanout_status") == completed {
 			return queue.ErrLease
 		}
@@ -93,7 +93,7 @@ func (s Store) SettleEmptyDiscard(ctx context.Context, g queue.Guarded, claim fi
 		return finalization.Fanout{}, finalization.ErrInvalid
 	}
 	var revision int64
-	err := s.withFoldedJob(ctx, g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withFoldedJob(docstore.WithCaller(ctx, docstore.SettleEmptyDiscard), g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		if !owns(job, claim) || field[string](job, "fanout_status") == completed {
 			return queue.ErrLease
 		}
@@ -163,7 +163,7 @@ func fanoutSnapshot(row document) finalization.Conversation {
 func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, dropped, summaryLedgerObserved bool) (finalization.TerminalState, error) {
 	state := finalization.TerminalPending
 	var ledgerRevision int64
-	err := s.withJob(ctx, g, claim, "fanout_complete", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(docstore.WithCaller(ctx, docstore.CompleteFanout), g, claim, "fanout_complete", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		state = finalization.TerminalPending
 		ledgerRevision = 0
 		if !owns(job, claim) {

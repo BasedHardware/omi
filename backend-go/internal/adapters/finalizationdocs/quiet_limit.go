@@ -22,7 +22,7 @@ func (s Store) ResolveQuietLimit(ctx context.Context, a queue.Admitting, wake fi
 	}
 	now := s.Clock.Now().UTC()
 	var action rules.QuietAction
-	err := s.Docs.Fenced(ctx, a, wake.Check.Ref.Owner, func(tx *docstore.Tx) error {
+	err := s.Docs.Fenced(docstore.WithCaller(ctx, docstore.ResolveQuietLimit), a, wake.Check.Ref.Owner, func(tx *docstore.Tx) error {
 		var limitErr error
 		action, limitErr = resolveQuietLimit(tx, wake, limit.Names, limit.Named(), now)
 		return limitErr
