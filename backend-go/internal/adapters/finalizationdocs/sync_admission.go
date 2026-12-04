@@ -66,9 +66,11 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req final
 }
 
 func (s Store) checkPendingBind(tx *docstore.Tx, req finalization.AdmissionRequest, intent finalization.Intent, path docstore.Ref, row document, version time.Time) (func() error, error) {
-	if (req.PendingOwnerEpoch > 0 && req.PendingOwnerEpoch != intent.OwnerEpoch-1) ||
-		(req.ExpectedSourceRevision > 0 && req.ExpectedSourceRevision != intent.SourceRevision) {
+	if req.PendingOwnerEpoch > 0 && req.PendingOwnerEpoch != intent.OwnerEpoch-1 {
 		return nil, finalization.ErrStale
+	}
+	if req.ExpectedSourceRevision > 0 && req.ExpectedSourceRevision != intent.SourceRevision {
+		return nil, finalization.ErrSourceChanged
 	}
 	match, purge, err := syncPinAuthority(tx, intent.Ref.Owner, row)
 	if err != nil {
