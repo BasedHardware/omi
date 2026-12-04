@@ -236,7 +236,11 @@ func pendingTasks(tx *docstore.Tx, uid string, wakes document) ([]EnrichmentTask
 		d := dispatchOf(row)
 		if d.valid() {
 			token := field[string](row, "task_token")
-			tasks = append(tasks, EnrichmentTask{d, "sr-" + rowID + "-" + token, rowID, token, time.Unix(int64(math.Ceil(number(row["due_at"]))), 0).UTC()})
+			name := "sr-" + rowID + "-" + token
+			if generation := field[int64](row, "wake_generation"); generation > 0 {
+				name += "-repair-" + strconv.FormatInt(generation, 10)
+			}
+			tasks = append(tasks, EnrichmentTask{d, name, rowID, token, time.Unix(int64(math.Ceil(number(row["due_at"]))), 0).UTC()})
 		}
 	}
 	return tasks, nil

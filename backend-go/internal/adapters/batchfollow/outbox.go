@@ -92,7 +92,11 @@ func (p EnrichmentPolicy) stampSummary(row, old document, dormant bool, now floa
 }
 
 func (p EnrichmentPolicy) dueAt(row document, endTail, dormant bool, now float64) float64 {
-	due := now + p.Settle.Seconds()
+	settle := p.Settle.Seconds()
+	if settle <= 0 {
+		settle = 600
+	}
+	due := now + settle
 	if endTail {
 		due = now + 10
 	}
@@ -101,10 +105,14 @@ func (p EnrichmentPolicy) dueAt(row document, endTail, dormant bool, now float64
 	}
 	first := number(row["first_pending_at"])
 	deadline := p.FirstSummaryDeadline.Seconds()
-	if stored := number(field[document](row, "first_summary_policy")["first_summary_deadline_seconds"]); stored > 0 {
+	if deadline <= 0 {
+		deadline = 120
+	}
+	policy := field[document](row, "first_summary_policy")
+	if stored := number(policy["first_summary_deadline_seconds"]); stored > 0 {
 		deadline = stored
 	}
-	if row["summary_seen"] != true && deadline > 0 {
+	if row["summary_seen"] != true && (policy == nil || policy["first_summary_enabled"] == true) {
 		limit := first + deadline
 		if previous := number(row["summary_deadline_at"]); previous > 0 {
 			limit = min(limit, previous)
@@ -135,9 +143,9 @@ func resetDormant(row document) {
 	delete(row, "merge_hold")
 	delete(row, "sync_hold_requested")
 	switch row["held_reason"] {
-	case "transcript_unreadable", "empty_output_exhausted", "empty_output_lifetime_exhausted":
+	case "transcript_unreadable":
 		row["held_reason"], row["held_at"] = nil, nil
-	case "v3_custody_defer":
+	case "v3_custody_conflict":
 		for _, field := range []string{"held_reason", "held_at", "v3_custody_defers", "deferred_reason", "deferred_since"} {
 			delete(row, field)
 		}
