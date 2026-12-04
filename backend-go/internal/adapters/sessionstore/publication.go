@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -33,19 +34,21 @@ type InitRecovery interface {
 }
 
 const sessionColumns = `uid,session_id,COALESCE(conversation_id,''),live,capture_start_s,capture_end_s,last_chunk_at,
-dirty_since,last_result_at,revision,flushed,deleted_at,summary_at,initialize_started_at`
+dirty_since,last_result_at,revision,flushed,deleted_at,summary_at,initialize_started_at,COALESCE(protection_level,''),first_flush_started_at,conversation_version`
 
 func readSession(ctx context.Context, db database, uid, id string, lock bool) (session.Session, bool, error) {
 	var row session.Session
-	var dirty, latest, deleted, summary, init *time.Time
+	var dirty, latest, deleted, summary, init, firstFlush, version *time.Time
 	q := "SELECT " + sessionColumns + " FROM sessions WHERE uid=$1 AND session_id=$2"
 	if lock {
 		q += " FOR NO KEY UPDATE"
 	}
 	err := db.QueryRow(ctx, q, uid, id).Scan(&row.UID, &row.ID, &row.ConversationID, &row.Live,
 		&row.CaptureStart, &row.CaptureEnd, &row.LastChunkAt, &dirty, &latest, &row.Revision, &row.Flushed,
-		&deleted, &summary, &init)
+		&deleted, &summary, &init, &row.Protection, &firstFlush, &version)
 	row.DirtySince, row.LastResultAt, row.DeletedAt, row.SummaryAt = stamp(dirty), stamp(latest), stamp(deleted), stamp(summary)
+	row.ConversationVersion = stamp(version)
+	row.FirstFlush = firstFlush == nil && row.Flushed == 0
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrAbsent
 	}
@@ -57,6 +60,13 @@ func stamp(value *time.Time) time.Time {
 		return time.Time{}
 	}
 	return *value
+}
+
+func nonzero(value time.Time) *time.Time {
+	if value.IsZero() {
+		return nil
+	}
+	return &value
 }
 
 // Publish must run inside the session's subject scope. It pins a SQL revision
@@ -75,12 +85,28 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	if !rules.Flush(now, row.DirtySince, row.LastResultAt).Due {
 		return nil
 	}
-	return s.flush(ctx, a, id, now, writer)
+	if row.FirstFlush {
+		tag, err := s.pool.Exec(ctx, `UPDATE sessions SET first_flush_started_at=clock_timestamp()
+			WHERE uid=$1 AND session_id=$2 AND first_flush_started_at IS NULL AND deleted_at IS NULL`, a.Tenant(), id)
+		if err != nil {
+			return err
+		}
+		row.FirstFlush = tag.RowsAffected() == 1
+	}
+	return s.flush(ctx, a, id, now, row.FirstFlush, writer)
 }
 
 func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
 	var target session.Conversation
-	var err error
+	var raw []byte
+	err := s.pool.QueryRow(ctx, `SELECT metadata FROM session_chunks WHERE uid=$1 AND session_id=$2
+		ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw)
+	if err != nil {
+		return err
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &row.Metadata) != nil {
+		return session.ErrInvalid
+	}
 	if attempted {
 		recoverer, ok := writer.(InitRecovery)
 		if !ok {
@@ -105,12 +131,12 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 	if target.ID == "" {
 		return session.ErrInvalid
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE sessions SET conversation_id=$3,live=$4
-		WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL`, a.Tenant(), row.ID, target.ID, target.Live)
+	_, err = s.pool.Exec(ctx, `UPDATE sessions SET conversation_id=$3,live=$4,protection_level=NULLIF($5,''),conversation_version=$6
+		WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL`, a.Tenant(), row.ID, target.ID, target.Live, target.Protection, nonzero(target.Version))
 	return err
 }
 
-func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now time.Time, writer session.ConversationWriter) error {
+func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now time.Time, first bool, writer session.ConversationWriter) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
 		if err != nil || !row.DeletedAt.IsZero() || !rules.Flush(now, row.DirtySince, row.LastResultAt).Due {
@@ -133,6 +159,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 		if err := results.Err(); err != nil {
 			return err
 		}
+		row.FirstFlush = first && row.Flushed == 0
 		err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
 		if errors.Is(err, session.ErrDeleted) {
 			_, err = tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()

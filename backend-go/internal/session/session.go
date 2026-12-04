@@ -68,19 +68,23 @@ type Chunk struct {
 }
 
 type Session struct {
-	UID            string
-	ID             string
-	ConversationID string
-	Live           bool
-	CaptureStart   float64
-	CaptureEnd     float64
-	LastChunkAt    time.Time
-	DirtySince     time.Time
-	LastResultAt   time.Time
-	Revision       int64
-	Flushed        int64
-	DeletedAt      time.Time
-	SummaryAt      time.Time
+	UID                 string
+	ID                  string
+	ConversationID      string
+	Live                bool
+	CaptureStart        float64
+	CaptureEnd          float64
+	LastChunkAt         time.Time
+	DirtySince          time.Time
+	LastResultAt        time.Time
+	Revision            int64
+	Flushed             int64
+	DeletedAt           time.Time
+	SummaryAt           time.Time
+	Metadata            Metadata
+	Protection          string
+	FirstFlush          bool
+	ConversationVersion time.Time
 }
 
 // OwnerUsage is incremented in the same transaction that settles a chunk.
@@ -91,8 +95,10 @@ type OwnerUsage struct {
 }
 
 type Conversation struct {
-	ID   string
-	Live bool
+	ID         string
+	Live       bool
+	Protection string
+	Version    time.Time
 }
 
 type Result struct {
