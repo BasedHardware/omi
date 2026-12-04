@@ -100,6 +100,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	if vendorKey, _ := lookup("MODULATE_API_KEY"); vendorKey != "" {
 		vendors[session.Modulate] = speech.NewReservedModulate(vendorKey)
 	}
+	if vendorKey, _ := lookup("SONIOX_API_KEY"); vendorKey != "" {
+		vendors[session.Soniox] = speech.NewReservedSoniox(vendorKey)
+	}
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors,
 		intake: session.Intake{Queue: q, Store: store, Objects: objects}}
 	compute := batchComputeEndpoint{compute: gpu, pullChunks: gpu.pull,

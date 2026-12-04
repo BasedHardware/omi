@@ -69,6 +69,7 @@ class RemoteWorkItem(WorkItem):
     """Route result storage for a Go-pinned item, including inside worker IO threads."""
 
     engine_epoch: int
+    session_language: str | None = None
 
 
 class _ResultURI(str):
@@ -211,8 +212,15 @@ class RemoteScheduler:
         uri = audio['uri']
         if '#' not in uri:
             uri += f"#{audio['generation']}"
+        session_language = item.get('language') if f"/sessions/{item['segment_id']}/audio#" in uri else None
         work = RemoteWorkItem.from_dict(
-            {**item, 'owner_id': identity['owner_id'], 'audio_uri': uri, 'engine_epoch': epoch}
+            {
+                **item,
+                'owner_id': identity['owner_id'],
+                'audio_uri': uri,
+                'engine_epoch': epoch,
+                'session_language': session_language,
+            }
         )
         local_token = json.dumps(
             {

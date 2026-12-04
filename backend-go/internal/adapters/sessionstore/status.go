@@ -37,7 +37,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	rows, err := s.pool.Query(ctx, `SELECT c.state,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(s.conversation_id,''),COALESCE(s.live,false),
-		COALESCE((c.upload_details->$2->>0)::integer,1), COALESCE(c.upload_details->$2->>1,'fresh')
+		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh')
 		FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
 		WHERE c.uid=$1 AND c.upload_ids @> ARRAY[$2::text]`, a.Tenant(), handle)
 	if err != nil {
