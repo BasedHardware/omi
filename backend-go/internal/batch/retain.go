@@ -7,6 +7,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
+// Retention intervals apply to completed artifacts and acknowledged receipts.
 const (
 	ArtifactRetention = 24 * time.Hour
 	ReceiptRetention  = 45 * 24 * time.Hour
@@ -40,9 +41,9 @@ func (s Retention) Work(ctx context.Context, r *queue.Run) queue.Outcome {
 	owner := Owner{ID: job.OwnerID, Epoch: job.Epoch}
 	more := false
 	err = r.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
-		var err error
-		more, err = s.retainPage(ctx, g, owner)
-		return err
+		var pageErr error
+		more, pageErr = s.retainPage(ctx, g, owner)
+		return pageErr
 	})
 	if err != nil {
 		return queue.FromError(err, CauseStepFailed)
@@ -67,17 +68,17 @@ func (s Retention) retainPage(ctx context.Context, g queue.Guarded, owner Owner)
 	if err != nil {
 		return false, err
 	}
-	if err := checkRetentionPage(owner, now, artifacts); err != nil {
-		return false, err
+	if checkErr := checkRetentionPage(owner, now, artifacts); checkErr != nil {
+		return false, checkErr
 	}
 	for _, artifact := range artifacts {
-		if err := s.Objects.Delete(ctx, g, artifact); err != nil {
-			return false, err
+		if deleteErr := s.Objects.Delete(ctx, g, artifact); deleteErr != nil {
+			return false, deleteErr
 		}
 	}
 	if len(artifacts) != 0 {
-		if err := s.Inventory.RecordDeleted(ctx, g, artifacts); err != nil {
-			return false, err
+		if recordErr := s.Inventory.RecordDeleted(ctx, g, artifacts); recordErr != nil {
+			return false, recordErr
 		}
 	}
 	n, err := s.Receipts.PruneReceipts(ctx, g, owner, now.Add(-ReceiptRetention), retentionPageSize)

@@ -140,7 +140,7 @@ func TestEraseWaitsForDurableGPUDeadlineThenRejectsLateSettle(t *testing.T) {
 	f.now = time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
 	maxLease := 2 * time.Minute
 	f.fence = EraseFence{DrainFrom: f.now, MaxGPULease: maxLease}
-	got, ok := errors.AsType[*ErasePending](e.Erase(ctx, scope, f, f))
+	got, ok := errors.AsType[*ErasePendingError](e.Erase(ctx, scope, f, f))
 	if !ok || got.RetryAfter != maxLease+10*time.Minute {
 		t.Fatalf("expected the full durable wait: %v", got)
 	}

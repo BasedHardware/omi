@@ -3,12 +3,14 @@ package batch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
+// Scopes select the batch records affected by an authorized erase.
 const (
 	EraseAccount      = "account"
 	EraseConversation = "conversation"
@@ -20,6 +22,7 @@ const (
 	GPUUploadGrace = 10 * time.Minute
 )
 
+// Erasure errors carry bounded causes and no tenant data.
 var (
 	ErrEraseScope     = errors.New("batch: invalid erase scope")
 	ErrEraseAuthority = errors.New("batch: erase intent not authorized")
@@ -66,12 +69,12 @@ type EraseFence struct {
 	MaxGPULease time.Duration
 }
 
-// ErasePending tells the caller to retry at or after the durable fence deadline.
-type ErasePending struct {
+// ErasePendingError tells the caller to retry at or after the durable fence deadline.
+type ErasePendingError struct {
 	RetryAfter time.Duration
 }
 
-func (*ErasePending) Error() string { return "batch: erase waiting for external writers" }
+func (*ErasePendingError) Error() string { return "batch: erase waiting for external writers" }
 
 // ErasePage is one keyset page from the fenced inventory. Prefixes cover
 // unregistered objects and must be exclusive to the exact erase scope.
@@ -179,7 +182,7 @@ func (e Eraser) eraseFenced(ctx context.Context, sc *queue.Scope, scope EraseSco
 		}
 		readyAt := fence.DrainFrom.Add(fence.MaxGPULease).Add(GPUUploadGrace)
 		if now.Before(readyAt) {
-			return &ErasePending{RetryAfter: readyAt.Sub(now)}
+			return &ErasePendingError{RetryAfter: readyAt.Sub(now)}
 		}
 	}
 	if err := e.eraseObjects(ctx, a, scope); err != nil {
@@ -201,24 +204,31 @@ func (e Eraser) eraseObjects(ctx context.Context, a queue.Admitting, scope Erase
 		if len(page.Artifacts)+len(page.Prefixes) > erasePageSize || page.Next != "" && page.Next <= cursor {
 			return ErrEraseInventory
 		}
-		for _, artifact := range page.Artifacts {
-			if !scopeContainsArtifact(scope, artifact) {
-				return ErrEraseInventory
-			}
-			if err := e.Objects.DeleteErased(ctx, a, artifact); err != nil {
-				return err
-			}
-		}
-		for _, prefix := range page.Prefixes {
-			if err := e.Objects.DeletePrefix(ctx, a, scope, prefix); err != nil {
-				return err
-			}
+		if err := e.deleteObjectPage(ctx, a, scope, page); err != nil {
+			return err
 		}
 		if page.Next == "" {
 			return nil
 		}
 		cursor = page.Next
 	}
+}
+
+func (e Eraser) deleteObjectPage(ctx context.Context, a queue.Admitting, scope EraseScope, page ErasePage) error {
+	for _, artifact := range page.Artifacts {
+		if !scopeContainsArtifact(scope, artifact) {
+			return ErrEraseInventory
+		}
+		if err := e.Objects.DeleteErased(ctx, a, artifact); err != nil {
+			return err
+		}
+	}
+	for _, prefix := range page.Prefixes {
+		if err := e.Objects.DeletePrefix(ctx, a, scope, prefix); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func scopeContainsArtifact(scope EraseScope, artifact Artifact) bool {
@@ -250,7 +260,7 @@ func (e Eraser) eraseJobs(ctx context.Context, sc *queue.Scope, scope EraseScope
 			return ErrEraseInventory
 		}
 		for _, key := range keys {
-			if key <= cursor {
+			if key <= cursor || !eraseBatchKey(scope.Owner.ID, key) {
 				return ErrEraseInventory
 			}
 			if err := sc.EraseJob(ctx, key); err != nil {
@@ -262,4 +272,18 @@ func (e Eraser) eraseJobs(ctx context.Context, sc *queue.Scope, scope EraseScope
 			return nil
 		}
 	}
+}
+
+// Reject a foreign owner's or another queue family's job even if an inventory
+// adapter returned it by mistake.
+func eraseBatchKey(owner, key string) bool {
+	kind, rest, found := strings.Cut(key, ":")
+	if !found || !strings.HasPrefix(rest, fmt.Sprintf("%d:%s:", len(owner), owner)) {
+		return false
+	}
+	switch kind {
+	case "bc", "bp", "bk", "bj", "bu":
+		return true
+	}
+	return false
 }

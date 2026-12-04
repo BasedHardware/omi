@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"time"
@@ -31,7 +32,9 @@ type replayConfig struct {
 	namespace   string
 }
 
-func main() {
+func main() { os.Exit(mainResult()) }
+
+func mainResult() int {
 	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
@@ -43,10 +46,13 @@ func main() {
 	flag.StringVar(&cfg.namespace, "namespace", "", "batch object namespace")
 	flag.Parse()
 	if err := run(ctx, cfg, os.Stdin); err != nil {
-		fmt.Fprintln(os.Stderr, "Batch restore replay incomplete. Keep admission closed.")
-		os.Exit(1)
+		slog.Error("Batch restore replay incomplete. Keep admission closed.")
+		return 1
 	}
-	fmt.Fprintln(os.Stdout, "Batch restore replay complete.")
+	if _, err := fmt.Fprintln(os.Stdout, "Batch restore replay complete."); err != nil {
+		return 1
+	}
+	return 0
 }
 
 func (cfg replayConfig) postgres() (*pgxpool.Config, error) {
@@ -77,11 +83,11 @@ func run(ctx context.Context, cfg replayConfig, input io.Reader) error {
 		return err
 	}
 	defer store.Close()
-	if err := store.Ready(ctx); err != nil {
-		return err
+	if readyErr := store.Ready(ctx); readyErr != nil {
+		return readyErr
 	}
-	if err := batchstore.New(pool, nil).Ready(ctx); err != nil {
-		return err
+	if readyErr := batchstore.New(pool, nil).Ready(ctx); readyErr != nil {
+		return readyErr
 	}
 	service, err := gcs.NewService(ctx)
 	if err != nil {

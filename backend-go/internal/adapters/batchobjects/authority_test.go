@@ -42,11 +42,11 @@ func TestAuthorityRejectsForgedAndEarlyEraseAndDoesNotWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := authority.CheckErase(ctx, a, p); err != nil {
-		t.Fatal(err)
+	if checkErr := authority.CheckErase(ctx, a, p); checkErr != nil {
+		t.Fatal(checkErr)
 	}
-	if err := authority.CheckErase(ctx, a, c); !errors.Is(err, batch.ErrEraseAuthority) {
-		t.Fatalf("accepted stale conversation generation: %v", err)
+	if checkErr := authority.CheckErase(ctx, a, c); !errors.Is(checkErr, batch.ErrEraseAuthority) {
+		t.Fatalf("accepted stale conversation generation: %v", checkErr)
 	}
 	after, err := privacy.Get(ctx)
 	if err != nil {

@@ -58,7 +58,7 @@ func TestRestoreReplaysPreEraseSnapshotToZeroRows(t *testing.T) {
 	journalAt := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
 	data := export{Version: 1, RestoredAt: journalAt, CoveredFrom: journalAt.Add(-time.Hour), CoveredTo: journalAt.Add(time.Hour),
 		Entries: []intent{{AuthorizedAt: journalAt.Add(time.Minute), Tenant: n.Tenant, Epoch: 1,
-			Kind: batch.EraseProtection, Generation: pointer(int64(2))}}}
+			Kind: batch.EraseProtection, Generation: new(int64(2))}}}
 	if err := replay(ctx, data, e); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestRestoreReplaysPreEraseSnapshotToZeroRows(t *testing.T) {
 		t.Fatalf("snapshot cleanup did not reach both object paths: deletes=%d lists=%d", deletes.Load(), lists.Load())
 	}
 	data.Entries = append(data.Entries, intent{AuthorizedAt: journalAt.Add(2 * time.Minute), Tenant: n.Tenant,
-		Kind: batch.EraseAccount, Generation: pointer(int64(0))})
+		Kind: batch.EraseAccount, Generation: new(int64(0))})
 	for range 2 {
 		if err := replay(ctx, data, e); err != nil {
 			t.Fatal(err)
@@ -194,13 +194,11 @@ func restoreObjects(t *testing.T, handler http.HandlerFunc) batchobjects.Store {
 	return batchobjects.Store{Objects: s.Objects, Bucket: "batch-fixture", SyncBucket: "sync-fixture", Namespace: "batch_pipeline_dev"}
 }
 
-func pointer[T any](x T) *T { return &x }
-
 func TestReplayValidatesWholeJournalBeforeErasing(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	data := export{Version: 1, RestoredAt: now, CoveredFrom: now, CoveredTo: now, Entries: []intent{
-		{AuthorizedAt: now, Tenant: "fixture", Kind: batch.EraseAccount, Generation: pointer(int64(0))},
+		{AuthorizedAt: now, Tenant: "fixture", Kind: batch.EraseAccount, Generation: new(int64(0))},
 		{AuthorizedAt: now, Tenant: "other", Kind: batch.EraseAccount},
 	}}
 	if err := replay(t.Context(), data, batch.Eraser{}); !errors.Is(err, errJournal) {

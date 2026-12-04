@@ -19,6 +19,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
+// Storage failures carry a bounded cause.
 var (
 	ErrObjectRef        = errors.New("batch objects: invalid reference")
 	ErrStorageCall      = errors.New("batch objects: storage call failed")

@@ -91,7 +91,7 @@ func decodeBatchErase(w http.ResponseWriter, r *http.Request) (batch.EraseScope,
 }
 
 func (e batchEraseEndpoint) reject(w http.ResponseWriter, err error) {
-	if pending, ok := errors.AsType[*batch.ErasePending](err); ok {
+	if pending, ok := errors.AsType[*batch.ErasePendingError](err); ok {
 		seconds := (pending.RetryAfter + time.Second - 1) / time.Second
 		w.Header().Set("Retry-After", strconv.FormatInt(int64(seconds), 10))
 		http.Error(w, "erase pending", http.StatusServiceUnavailable)
