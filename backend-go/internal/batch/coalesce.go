@@ -48,6 +48,9 @@ type CoalescingOffer struct {
 	Member           CoalescingMember
 	Eligibility      rules.CoalesceEligibility
 	CompatibilityKey string
+	// OfferedAt is the authoritative clock sampled before packing or staging
+	// the raw files, as in upload_coalescing.py:166,182-188,224,240.
+	OfferedAt time.Time
 }
 
 // CoalescingOfferRequest is the immutable input to the atomic custody decision.
@@ -56,13 +59,14 @@ type CoalescingOfferRequest struct {
 	CompatibilityKey string
 	NewGroupID       string
 	Window           time.Duration
+	OfferedAt        time.Time
 }
 
 // CoalescingOfferRule applies with the content owner, head and quota locked.
 type CoalescingOfferRule func(rules.CoalesceOfferFacts) rules.CoalesceDecision
 
-// CoalescingAdmissionStore executes the rule with authoritative time, current
-// custody and live privacy. Create/join atomically bind the original content
+// CoalescingAdmissionStore executes the rule with current custody and live
+// privacy. The offer clock is fixed before any raw file I/O. Create/join atomically bind the original content
 // and status handle, its raw-pack artifact and group membership in Postgres.
 // Hold the runnable wake behind the fenced public ledger binding and recover
 // incomplete bindings from the prepared hold before new work may overtake it.
@@ -93,7 +97,7 @@ func OfferCoalescing(ctx context.Context, a queue.Admitting, store CoalescingAdm
 	}
 	if a.Tenant() != member.Owner.ID || member.Owner.Epoch <= 0 || member.UploadID == "" || member.Raw.URI == "" ||
 		member.Raw.Generation <= 0 || !isBatchDigest(offer.CompatibilityKey) || !isBatchDigest(member.ContentID) ||
-		!isBatchDigest(member.PolicyID) || !json.Valid(member.FrozenPolicy) {
+		!isBatchDigest(member.PolicyID) || !json.Valid(member.FrozenPolicy) || offer.OfferedAt.IsZero() {
 		return rules.CoalesceDecision{}, ErrCoalescingCustody
 	}
 	groupID, err := coalescingDigest(offer.CompatibilityKey, member.ContentID)
@@ -109,8 +113,9 @@ func OfferCoalescing(ctx context.Context, a queue.Admitting, store CoalescingAdm
 	}
 	window := rules.CoalescingWindow(member.Entitlement, member.Lane, member.Priority, policy.FreeWindow, policy.BacklogWindow)
 	result, err := store.OfferCoalescing(ctx, a, CoalescingOfferRequest{
-		Member: member, CompatibilityKey: offer.CompatibilityKey, NewGroupID: groupID, Window: window,
+		Member: member, CompatibilityKey: offer.CompatibilityKey, NewGroupID: groupID, Window: window, OfferedAt: offer.OfferedAt,
 	}, func(f rules.CoalesceOfferFacts) rules.CoalesceDecision {
+		f.Now = offer.OfferedAt
 		return rules.DecideCoalescing(f, member.Packing, member.Entitlement, window)
 	})
 	if err != nil {
