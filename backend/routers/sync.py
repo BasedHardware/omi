@@ -18,6 +18,7 @@ from utils.capture.coverage_endpoint import router as coverage_router
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
 from utils.observability.sync_phases import sync_attempt, set_sync_metrics_lane
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
+from utils.stt.pod_drain import is_draining
 import asyncio
 import json
 import logging
@@ -2623,6 +2624,11 @@ async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Reques
             result = await run_blocking(db_executor, snapshot)
         deadline = time.monotonic() + 20
         while not result['receipts'] and not result['fallback']:
+            # Redis is polled at most one second at a time. On SIGTERM release this connection
+            # before Cloud Run's ten-second shutdown deadline; the phone can wait on a new replica.
+            if is_draining():
+                logger.info('event=sync_receipts_wait outcome=instance_draining')
+                return result
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return result if noted else await run_blocking(db_executor, snapshot)
