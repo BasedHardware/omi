@@ -68,7 +68,7 @@ func TestCommitReplayRecoversEverySuccessorAfterCrash(t *testing.T) {
 	must(t, err)
 	jobs := make([]queue.NewJob, 0, len(d.Units))
 	for _, item := range d.Units {
-		jobs = append(jobs, stageJob(t, h, item, batch.KindCommit))
+		jobs = append(jobs, siblingJob(t, item, batch.KindCommit))
 	}
 	must(t, s.Activate(ctx, a, receipt(u, d), jobs))
 	trigger := jobs[0]

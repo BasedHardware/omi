@@ -84,7 +84,7 @@ func TestProjectionSettlesAndReplaysCommittedEntry(t *testing.T) {
 	u.Binding.Language = "en"
 	_, err := s.PrepareUpload(ctx, a, u, d, queue.NewJob{})
 	must(t, err)
-	commitJob := stageJob(t, h, d.Units[0], batch.KindCommit)
+	commitJob := siblingJob(t, d.Units[0], batch.KindCommit)
 	must(t, s.Activate(ctx, a, receipt(u, d), []queue.NewJob{commitJob}))
 	probe := projectionProbe{inputs: ProjectionInputs{Store: s}, result: make(chan error, 1)}
 	h.Start(map[string]queue.Handler{

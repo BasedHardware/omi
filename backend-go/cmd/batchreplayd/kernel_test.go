@@ -32,26 +32,10 @@ const (
 	replayLedger = "sync_content_ledger_local"
 )
 
-// kernelQueueFixture implements the transaction seams until Platform ships
-// them. It only accepts the unordered no-funding-hold fixtures in this case.
-// All claims, worker execution and post-compute continuations use the real queue.
+// kernelQueueFixture bridges the remaining external settlement seam.
 type kernelQueueFixture struct {
+	queue  *queue.Store
 	commit queue.NewJob
-}
-
-func (kernelQueueFixture) EnqueueBatchTx(ctx context.Context, tx pgx.Tx, owner string, jobs []queue.NewJob) error {
-	for _, job := range jobs {
-		if job.Tenant != owner || job.OrderKey != nil || job.Initializing && job.Kind != batch.AdmissionRecoveryKind {
-			return queue.ErrState
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO queue_jobs
-          (job_key,uid,kind,format,subject,meta,order_at,order_sub_us,order_sort,state,step,ready_at,run_at,initializing)
-          VALUES ($1,$2,$3,$4,$5,$6,to_timestamp(0),0,'','ready',$7,clock_timestamp(),clock_timestamp(),$8)
-          ON CONFLICT DO NOTHING`, job.Key, owner, job.Kind, job.Format, job.Subject, job.Meta, job.Step, job.Initializing); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (f kernelQueueFixture) SettleExternalTx(ctx context.Context, tx pgx.Tx, owner, key string, token int64, _ queue.Outcome) error {
@@ -65,7 +49,7 @@ func (f kernelQueueFixture) SettleExternalTx(ctx context.Context, tx pgx.Tx, own
 	if tag.RowsAffected() != 1 {
 		return queue.ErrLease
 	}
-	return f.EnqueueBatchTx(ctx, tx, owner, []queue.NewJob{f.commit})
+	return f.queue.EnqueueBatchTx(ctx, tx, owner, []queue.NewJob{f.commit})
 }
 
 type recordedPolicy struct{}
@@ -148,8 +132,8 @@ func TestRecordedStrictSilenceThroughKernelAndFirestore(t *testing.T) {
 	commit, err := batch.NewJob(batch.Job{Kind: batch.KindCommit, OwnerID: key.OwnerID, Epoch: key.Epoch, SegmentID: key.SegmentID,
 		UploadID: u.UploadID, CommitReceipt: &result})
 	replayOK(t, err)
-	fixture := kernelQueueFixture{commit: commit}
-	store := batchstore.New(pool, fixture)
+	fixture := kernelQueueFixture{queue: h.Store, commit: commit}
+	store := batchstore.New(pool, h.Store)
 	replayOK(t, store.Migrate(ctx))
 	replayOK(t, h.Store.Tenant(ctx, u.OwnerID, func(scope *queue.Scope) error {
 		return store.SeedOwner(ctx, scope.Admitting(), batch.Owner{ID: u.OwnerID, Epoch: u.Epoch}, rules.Head{})

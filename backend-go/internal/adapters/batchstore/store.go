@@ -19,21 +19,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-// Enqueuer is the queue's transaction-scoped insertion seam. It validates, deduplicates
-// and applies queue funding policy to the entire slice using the supplied transaction.
-type Enqueuer interface {
-	EnqueueBatchTx(ctx context.Context, tx pgx.Tx, tenant string, jobs []queue.NewJob) error
-}
-
 // Store uses the same database and schema as the queue. The caller owns the pool.
 type Store struct {
 	pool  *pgxpool.Pool
-	queue Enqueuer
+	queue *queue.Store
 }
 
 // New binds a store to the queue's database. A nil enqueuer permits migration,
 // reads and jobless transitions. Activation requiring a job then fails closed.
-func New(pool *pgxpool.Pool, enqueuer Enqueuer) *Store {
+func New(pool *pgxpool.Pool, enqueuer *queue.Store) *Store {
 	return &Store{pool: pool, queue: enqueuer}
 }
 
@@ -101,6 +95,13 @@ func (s *Store) ownerTx(ctx context.Context, owner batch.Owner, allowHistorical 
 		}
 		return fn(tx)
 	})
+}
+
+func (s *Store) verifyLease(ctx context.Context, tx pgx.Tx, id queue.LeaseIdentity) error {
+	if s.queue == nil {
+		return ErrQueueWiring
+	}
+	return s.queue.VerifyLeaseTx(ctx, tx, id)
 }
 
 func absent(err error) error {

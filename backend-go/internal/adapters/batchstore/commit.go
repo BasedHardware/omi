@@ -41,6 +41,9 @@ func (s *Store) CommitWithStatus(ctx context.Context, g queue.Guarded, request b
 	}
 	var result batch.CommitResult
 	err = s.ownerTx(ctx, owner, false, func(tx pgx.Tx) error {
+		if err := s.verifyLease(ctx, tx, g.LeaseIdentity()); err != nil {
+			return err
+		}
 		if fenceErr := checkCommitJob(ctx, tx, job, request); fenceErr != nil {
 			return fenceErr
 		}
@@ -57,7 +60,7 @@ func (s *Store) CommitWithStatus(ctx context.Context, g queue.Guarded, request b
 func checkCommitJob(ctx context.Context, tx pgx.Tx, expected queue.NewJob, request batch.CommitRequest) error {
 	var job queue.Job
 	err := tx.QueryRow(ctx, `SELECT uid,kind,subject,format,meta FROM queue_jobs
-        WHERE uid=$1 AND job_key=$2 AND state='leased' AND lease_until > clock_timestamp() FOR UPDATE`,
+        WHERE uid=$1 AND job_key=$2`,
 		expected.Tenant, expected.Key).Scan(&job.Tenant, &job.Kind, &job.Subject, &job.Format, &job.Meta)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return queue.ErrLease

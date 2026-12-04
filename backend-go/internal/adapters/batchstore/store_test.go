@@ -17,32 +17,13 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
-// The test jobs are inserted through the real queue as initializing rows.
-// Only this fixture releases them in the activation transaction. Production
-// will use the queue's registry, funding and tombstone checks on the same tx.
-type fixtureEnqueuer struct{}
-
-func (fixtureEnqueuer) EnqueueBatchTx(ctx context.Context, tx pgx.Tx, uid string, jobs []queue.NewJob) error {
-	for _, job := range jobs {
-		tag, err := tx.Exec(ctx, `UPDATE queue_jobs SET initializing=false,ready_at=clock_timestamp()
-            WHERE uid=$1 AND job_key=$2 AND initializing`, uid, job.Key)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return queue.ErrAbsent
-		}
-	}
-	return nil
-}
-
 func newFixture(t *testing.T) (*Store, *queuetest.Harness) {
 	t.Helper()
 	h := queuetest.Open(t, queuetest.Policy(), batch.Declarations()...)
 	pool, err := pgxpool.New(t.Context(), h.URL)
 	must(t, err)
 	t.Cleanup(pool.Close)
-	s := New(pool, fixtureEnqueuer{})
+	s := New(pool, h.Store)
 	must(t, s.Migrate(t.Context()))
 	return s, h
 }
@@ -88,13 +69,11 @@ func receipt(u batch.Upload, d rules.AdmissionDecision) batch.AdmissionReceipt {
 	}
 }
 
-func stageJob(t *testing.T, h *queuetest.Harness, item rules.AdmissionUnit, kind batch.Kind) queue.NewJob {
+func siblingJob(t *testing.T, item rules.AdmissionUnit, kind batch.Kind) queue.NewJob {
 	t.Helper()
 	u := item.Unit
 	job, err := batch.NewJob(batch.Job{OwnerID: u.Key.OwnerID, Epoch: u.Key.Epoch, SegmentID: u.Key.SegmentID,
-		UploadID: u.UploadID, Kind: kind, CommitReceipt: item.Result, Initializing: true})
-	must(t, err)
-	_, err = h.Store.Enqueue(t.Context(), job)
+		UploadID: u.UploadID, Kind: kind, CommitReceipt: item.Result})
 	must(t, err)
 	return job
 }
@@ -119,25 +98,22 @@ func TestAdmissionIsIdempotent(t *testing.T) {
 		!slices.Equal(auth.ConversationIDs, []string{"part-a", "part-b"}) {
 		t.Fatalf("unexpected persisted recovery authority: %+v", auth)
 	}
-	first := stageJob(t, h, decision.Units[0], batch.KindComputeFresh)
-	failed, err := batch.NewJob(batch.Job{OwnerID: owner.ID, Epoch: owner.Epoch, SegmentID: "part-b",
-		UploadID: u.UploadID, Kind: batch.KindComputeFresh})
-	must(t, err)
+	first := siblingJob(t, decision.Units[0], batch.KindComputeFresh)
+	second := siblingJob(t, decision.Units[1], batch.KindComputeFresh)
 	a := queue.AdmittingForTest(t, owner.ID)
 	wrong := receipt(u, decision)
 	wrong.Authority.ConversationIDs = []string{"part-b"}
-	if err = s.Activate(ctx, a, wrong, []queue.NewJob{first, failed}); !errors.Is(err, ErrConflict) {
+	if err = s.Activate(ctx, a, wrong, []queue.NewJob{first, second}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("activation accepted a different conversation receipt: %v", err)
 	}
-	if err = s.Activate(ctx, a, receipt(u, decision), []queue.NewJob{first, failed}); !errors.Is(err, queue.ErrAbsent) {
-		t.Fatalf("activation with missing staged sibling: %v", err)
+	invalid := second
+	invalid.Subject = first.Subject
+	if err = s.Activate(ctx, a, receipt(u, decision), []queue.NewJob{first, invalid}); !errors.Is(err, ErrScope) {
+		t.Fatalf("activation accepted an invalid sibling: %v", err)
 	}
-	firstRow, err := h.Store.Get(ctx, first.Key)
-	must(t, err)
-	if !firstRow.Initializing {
-		t.Fatal("a failed activation released its first sibling")
+	if _, err = h.Store.Get(ctx, first.Key); !errors.Is(err, queue.ErrAbsent) {
+		t.Fatalf("failed activation inserted its first sibling: %v", err)
 	}
-	second := stageJob(t, h, decision.Units[1], batch.KindComputeFresh)
 	must(t, s.Activate(ctx, a, receipt(u, decision), []queue.NewJob{first, second}))
 	must(t, s.Activate(ctx, a, receipt(u, decision), nil))
 	for _, want := range []queue.NewJob{first, second} {

@@ -15,13 +15,16 @@ import (
 // Reserve records the stable paid intent before any send. Created is true only
 // for the transaction that inserted the reservation.
 func (s *Store) Reserve(ctx context.Context, g queue.Guarded, request batch.PaidRequest) (batch.PaidOperation, error) {
-	jobKey, err := paidScope(g, request)
+	err := paidScope(g, request)
 	if err != nil {
 		return batch.PaidOperation{}, err
 	}
 	var operation batch.PaidOperation
 	err = s.ownerTx(ctx, ownerOf(request.Unit.Key), false, func(tx pgx.Tx) error {
-		if lockErr := lockPaidUnit(ctx, tx, request, jobKey); lockErr != nil {
+		if err := s.verifyLease(ctx, tx, g.LeaseIdentity()); err != nil {
+			return err
+		}
+		if lockErr := checkPaidUnit(ctx, tx, request); lockErr != nil {
 			return lockErr
 		}
 		var reserveErr error
@@ -34,36 +37,35 @@ func (s *Store) Reserve(ctx context.Context, g queue.Guarded, request batch.Paid
 	return operation, nil
 }
 
-func paidScope(g queue.Guarded, request batch.PaidRequest) (string, error) {
+func paidScope(g queue.Guarded, request batch.PaidRequest) error {
 	if err := g.Err(); err != nil {
-		return "", err
+		return err
 	}
 	key := request.Unit.Key
 	if err := validOwner(g.Tenant(), ownerOf(key)); err != nil {
-		return "", err
+		return err
 	}
 	job, err := batch.NewJob(batch.Job{
 		Kind: batch.KindProvider, OwnerID: key.OwnerID, Epoch: key.Epoch, SegmentID: key.SegmentID,
 	})
 	if err != nil || request.Service == "" || request.Operation != g.Operation(batch.StepSpeech) ||
 		request.Operation != queue.OperationID(job.Key, batch.StepSpeech) {
-		return "", ErrScope
+		return ErrScope
 	}
-	return job.Key, nil
+	return nil
 }
 
-func lockPaidUnit(ctx context.Context, tx pgx.Tx, request batch.PaidRequest, jobKey string) error {
+func checkPaidUnit(ctx context.Context, tx pgx.Tx, request batch.PaidRequest) error {
 	key := request.Unit.Key
 	var route rules.Route
 	err := tx.QueryRow(ctx, `SELECT u.envelope->>'Route' FROM batch_units u
         JOIN batch_owners o USING (uid,engine_epoch)
-        JOIN queue_jobs q ON q.uid=u.uid AND q.job_key=$5
         WHERE u.uid=$1 AND u.engine_epoch=$2 AND u.unit_id=$3 AND u.privacy_generation=$4
         AND u.privacy_generation >= o.erased_generation AND u.state IN ('pending','result_ready','committed')
-        AND q.state='leased' AND q.lease_until > clock_timestamp() FOR UPDATE OF q`,
-		key.OwnerID, key.Epoch, key.SegmentID, request.Unit.PrivacyGeneration, jobKey).Scan(&route)
+`,
+		key.OwnerID, key.Epoch, key.SegmentID, request.Unit.PrivacyGeneration).Scan(&route)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return queue.ErrLease
+		return ErrScope
 	}
 	if err != nil {
 		return fmt.Errorf("lock batch paid request: %w", err)
@@ -106,7 +108,7 @@ func readPaid(ctx context.Context, tx pgx.Tx, request batch.PaidRequest) (batch.
 
 // Settle records the terminal provider disposition. A repeated receipt is a no-op.
 func (s *Store) Settle(ctx context.Context, g queue.Guarded, request batch.PaidRequest, operation batch.PaidOperation) error {
-	jobKey, err := paidScope(g, request)
+	err := paidScope(g, request)
 	if err != nil {
 		return err
 	}
@@ -114,7 +116,10 @@ func (s *Store) Settle(ctx context.Context, g queue.Guarded, request batch.PaidR
 		return ErrScope
 	}
 	return s.ownerTx(ctx, ownerOf(request.Unit.Key), false, func(tx pgx.Tx) error {
-		if err := lockPaidUnit(ctx, tx, request, jobKey); err != nil {
+		if err := s.verifyLease(ctx, tx, g.LeaseIdentity()); err != nil {
+			return err
+		}
+		if err := checkPaidUnit(ctx, tx, request); err != nil {
 			return err
 		}
 		return settlePaid(ctx, tx, request, operation)
