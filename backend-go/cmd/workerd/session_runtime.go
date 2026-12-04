@@ -32,6 +32,7 @@ type sessionRuntime struct {
 	handler http.Handler
 	store   *sessionstore.Store
 	privacy sessionprivacy.Store
+	purger  sessionPurger
 	writer  batchconv.SessionWriter
 	outbox  batchfollow.SessionOutbox
 	gpu     sessionGPU
@@ -69,18 +70,32 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool)
+	// Admission holds a per-owner privacy transaction while intake uses the
+	// session pool, so the two cannot exhaust each other's connections.
+	privacyPool, err := pgxpool.New(startup, cfg.databaseURL)
+	if err != nil {
+		pool.Close()
+		return nil, errors.New("could not open session privacy Postgres pool")
+	}
 	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase})
 	if err != nil {
 		pool.Close()
+		privacyPool.Close()
 		return nil, errors.New("could not open session document adapter")
 	}
 	closeRuntime := func() {
 		pool.Close()
+		privacyPool.Close()
 		_ = docs.Close()
 	}
 	if err := store.Ready(startup); err != nil {
 		closeRuntime()
 		return nil, errors.New("session log schema is unavailable")
+	}
+	privacy := sessionprivacy.New(privacyPool)
+	if err := privacy.Ready(startup); err != nil {
+		closeRuntime()
+		return nil, errors.New("session privacy schema is unavailable")
 	}
 	storage, err := gcs.NewService(ctx)
 	if err != nil {
@@ -105,7 +120,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	if vendorKey, _ := lookup("MODULATE_API_KEY"); vendorKey != "" {
 		vendors[session.Modulate] = speech.NewReservedModulate(vendorKey)
 	}
-	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors,
+	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors, admitUpload: privacy.Admit,
 		intake: session.Intake{Queue: q, Store: store, Objects: objects}}
 	compute := batchComputeEndpoint{compute: gpu, pullChunks: gpu.pull,
 		caller: authorizeBatchCompute(validator.Validate, audience, subject)}
@@ -113,8 +128,15 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	mux.Handle("POST "+sessionAdmissionPath, edge.auth(edge.admit))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
 	mux.Handle(batchComputePath, compute.routes())
-	privacy := sessionprivacy.New(pool)
 	registerSessionPrivacy(mux, compute, privacy)
+	purger := sessionPurger{store: privacy, queue: q, docs: docs,
+		objects: sessionprivacy.Staging{Objects: storage.Objects, Bucket: bucket, Namespace: namespace},
+		age: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "omi_session_privacy_oldest_pending_purge_age_seconds",
+			Help: "Age of the oldest pending Go session privacy purge, zero when none is pending.",
+		}),
+	}
+	registry.MustRegister(purger.age)
 	outbox := batchfollow.SessionOutbox{Docs: docs, Count: writer.Count}
 	queueName, _ := lookup("GO_BATCH_SESSION_SUMMARY_QUEUE")
 	handler, _ := lookup("GO_BATCH_SESSION_SUMMARY_HANDLER")
@@ -132,7 +154,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		outbox.Policy.Default = batchfollow.Dispatch{Queue: queueName, Handler: handler, Audience: handler, InvokerSA: invoker}
 		outbox.Tasks = &batchfollow.NamedTasks{Client: client}
 	}
-	return &sessionRuntime{handler: mux, store: store, privacy: privacy, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+	return &sessionRuntime{handler: mux, store: store, privacy: privacy, purger: purger, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
 }
 
 func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
@@ -150,6 +172,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		})
 	}
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
+	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() {
 		s.tick(ctx, logger, "privacy_refresh", time.Minute, func(ctx context.Context) error {
 			pass, cancel := context.WithTimeout(ctx, 9*time.Minute)
@@ -187,7 +210,7 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
 			return scope.Subject(work, "session.publish", target.ID, func() error {
-				refused, err := s.privacy.Refused(work, target.UID)
+				refused, err := s.privacy.PublicationRefused(work, target.UID, target.ID)
 				if err != nil || refused {
 					return err
 				}

@@ -3745,6 +3745,9 @@ def delete_conversation(uid, conversation_id):
     for sub in conversation_ref.collections():
         delete_collection_recursive(sub, client=db)
     conversation_ref.delete()
+    from database.batch_go_privacy import push_conversation_deletion
+
+    push_conversation_deletion(uid, conversation_id)
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     from config.stt_cap_dispatch import any_execution_admission_enabled
 

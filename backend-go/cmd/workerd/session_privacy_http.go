@@ -19,6 +19,12 @@ type privacyWire struct {
 	Deleting   *bool     `json:"deleting"`
 }
 
+type privacyConversationWire struct {
+	batchWireVersion
+	UID            string `json:"uid"`
+	ConversationID string `json:"conversation_id"`
+}
+
 func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, store sessionprivacy.Store) {
 	mux.HandleFunc("POST "+sessionPrivacyPath, auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyWire) {
 		if body.Generation == nil || body.Deleting == nil || (body.State != "refused" && body.State != "allowed") {
@@ -34,6 +40,18 @@ func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, store
 			return
 		}
 		if err := store.Apply(r.Context(), notice); err != nil {
+			batchComputeError(w, http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	mux.HandleFunc("POST "+sessionPrivacyPath+"/conversation-delete", auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyConversationWire) {
+		if !sessionprivacy.ValidID(body.UID) || !sessionprivacy.ValidID(body.ConversationID) {
+			batchComputeError(w, http.StatusBadRequest)
+			return
+		}
+		if err := store.EnqueueConversation(r.Context(), body.UID, body.ConversationID); err != nil {
 			batchComputeError(w, http.StatusServiceUnavailable)
 			return
 		}

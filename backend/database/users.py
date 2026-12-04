@@ -485,7 +485,10 @@ def mark_user_deletion_wipe_running(uid: str, job_id: str | None = None, claim: 
         return None
     if claim is None:
         raise RuntimeError('Go queue erase requires a durable task claim')
-    return mark_wipe_running(client.transaction(), ref, job_id, claim, uuid.uuid4().hex)
+    started = mark_wipe_running(client.transaction(), ref, job_id, claim, uuid.uuid4().hex)
+    if started:
+        push_owner_privacy(client, uid)
+    return started
 
 
 @transactional

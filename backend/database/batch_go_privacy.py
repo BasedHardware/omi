@@ -158,6 +158,7 @@ def push_conversation_deletion(uid: str, conversation_id: str) -> None:
     try:
         target = _target()
         if target is not None:
-            _send(target, {'uid': uid, 'conversation_id': conversation_id})
+            url, audience = target
+            _send((url + '/conversation-delete', audience), {'uid': uid, 'conversation_id': conversation_id})
     except Exception as error:
         logger.warning('Go batch conversation deletion push failed (%s)', type(error).__name__)

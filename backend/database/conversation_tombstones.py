@@ -280,6 +280,8 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 @cache_writer('tombstone_negative_cache')
 def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+    from database.batch_go_privacy import push_conversation_deletion
+
     user = db.collection('users').document(uid)
     conversation_ref = user.collection('conversations').document(conversation_id)
     tombstone_ref = user.collection(COLLECTION).document(conversation_id)
@@ -336,6 +338,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             except AlreadyExists:
                 # Preserve the binding on retries after hard cleanup.
                 pass
+    push_conversation_deletion(uid, conversation_id)
     if deferred is not None and conversation_id not in deferred[1]:
         deferred[1].append(conversation_id)
     # Staged chunks are siblings, including when no conversation was ever created.

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
@@ -14,9 +13,6 @@ func TestRefreshSelectsOnlyInflightOwners(t *testing.T) {
 	s := openTestStore(t)
 	docs := docstoretest.Open(t)
 	ctx := t.Context()
-	if err := sessionstore.New(s.pool).Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO queue_tenants(uid) VALUES ('active'),('idle'),('other');
 		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s)
@@ -39,7 +35,7 @@ func TestRefreshSelectsOnlyInflightOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	for uid, want := range map[string]bool{"active": true, "idle": false, "other": false} {
-		got, err := s.Refused(ctx, uid)
+		got, err := s.PublicationRefused(ctx, uid, "s1")
 		if err != nil || got != want {
 			t.Errorf("refused(%s) = %t, %v, want %t", uid, got, err, want)
 		}

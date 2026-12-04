@@ -20,6 +20,9 @@ var schema string
 //go:embed migrations/003_refresh.sql
 var refreshSchema string
 
+//go:embed migrations/004_purge.sql
+var purgeSchema string
+
 type Store struct{ pool *pgxpool.Pool }
 
 func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
@@ -29,9 +32,14 @@ func (s Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, schema+refreshSchema)
+		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema)
 		return err
 	})
+}
+
+func (s Store) Ready(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `SELECT FROM session_owner_privacy,session_privacy_refresh,session_privacy_purges LIMIT 0`)
+	return err
 }
 
 type Notice struct {
@@ -66,7 +74,17 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 	if !notice.Valid() {
 		return errors.New("invalid owner privacy notice")
 	}
-	_, err := s.pool.Exec(ctx, applyNotice, notice.UID, notice.Revision, notice.Generation,
-		notice.MemoToken, notice.Refused, notice.Deleting)
-	return err
+	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		result, err := tx.Exec(ctx, applyNotice, notice.UID, notice.Revision, notice.Generation,
+			notice.MemoToken, notice.Refused, notice.Deleting)
+		if err != nil || result.RowsAffected() == 0 {
+			return err
+		}
+		if notice.Deleting {
+			_, err = tx.Exec(ctx, enqueuePurge, notice.UID, "")
+		} else {
+			_, err = tx.Exec(ctx, "DELETE FROM session_privacy_purges WHERE uid=$1 AND conversation_id=''", notice.UID)
+		}
+		return err
+	})
 }

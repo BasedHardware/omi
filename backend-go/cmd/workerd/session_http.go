@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -26,12 +27,13 @@ const (
 )
 
 type sessionHTTP struct {
-	intake session.Intake
-	store  *sessionstore.Store
-	queue  *queue.Store
-	secret []byte
-	clock  session.Clock
-	vendor map[session.Route]sessionVendor
+	intake      session.Intake
+	store       *sessionstore.Store
+	queue       *queue.Store
+	secret      []byte
+	clock       session.Clock
+	vendor      map[session.Route]sessionVendor
+	admitUpload func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
 }
 
 type sessionAudioWire struct {
@@ -98,6 +100,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 		return
 	}
 	input := make([]session.Audio, len(wire.Chunks))
+	spans := make([]sessionprivacy.Capture, len(wire.Chunks))
 	for i, c := range wire.Chunks {
 		duration, silent, err := inspectSessionWAV(c.Bytes)
 		if err != nil || c.Meta.EngineEpoch <= 0 || c.Meta.PrivacyGeneration < 0 ||
@@ -112,10 +115,17 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 		}
 		input[i] = session.Audio{Bytes: c.Bytes, CaptureStart: c.Capture, Duration: duration,
 			Silent: silent, Route: c.Route, Metadata: meta}
+		spans[i] = sessionprivacy.Capture{Start: c.Capture, End: c.Capture + duration}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	receipt, err := s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane})
+	var receipt session.UploadReceipt
+	upload := func() error {
+		var err error
+		receipt, err = s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane})
+		return err
+	}
+	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
 	switch {
 	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased):
 		batchComputeError(w, http.StatusGone)

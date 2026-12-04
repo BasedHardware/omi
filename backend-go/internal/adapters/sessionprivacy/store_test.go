@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
@@ -17,6 +18,9 @@ func openTestStore(t *testing.T) Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	if err := sessionstore.New(pool).Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	s := New(pool)
 	if err := s.Migrate(t.Context()); err != nil {
 		t.Fatal(err)

@@ -88,6 +88,8 @@ func (s Store) PublicationTargets(ctx context.Context, now time.Time, limit int)
 		WHERE s.deleted_at IS NULL AND (s.conversation_id IS NULL OR s.dirty_since IS NOT NULL AND
 		  (s.last_result_at <= $1::timestamptz-interval '10 seconds' OR s.dirty_since <= $1::timestamptz-interval '60 seconds'))
 		AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
+		AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=s.uid AND p.conversation_id<>''
+		  AND (p.conversation_id=s.conversation_id OR (s.conversation_id IS NULL AND p.conversation_id=s.session_id)))
 		ORDER BY COALESCE(s.last_result_at,s.last_chunk_at),s.uid,s.session_id LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, err
@@ -95,9 +97,12 @@ func (s Store) PublicationTargets(ctx context.Context, now time.Time, limit int)
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[PublicationTarget])
 }
 
-// Refused rechecks a candidate after it enters its publication scope.
-func (s Store) Refused(ctx context.Context, uid string) (bool, error) {
+// PublicationRefused rechecks a candidate after it enters its publication scope.
+func (s Store) PublicationRefused(ctx context.Context, uid, id string) (bool, error) {
 	var refused bool
-	err := s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)", uid).Scan(&refused)
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)
+		OR EXISTS (SELECT FROM sessions s JOIN session_privacy_purges p ON p.uid=s.uid
+		  AND (p.conversation_id=s.conversation_id OR (s.conversation_id IS NULL AND p.conversation_id=s.session_id))
+		  WHERE s.uid=$1 AND s.session_id=$2)`, uid, id).Scan(&refused)
 	return refused, err
 }
