@@ -338,7 +338,11 @@ class _PrivacyDataGroupPageState extends State<PrivacyDataGroupPage> with _Group
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final uid = context.select<AuthenticationProvider, String?>((auth) => auth.isSignedIn() ? auth.user?.uid : null);
+    final uid = context.select<AuthenticationProvider?, String?>((auth) {
+      if (auth == null || auth.requiresReauthentication) return null;
+      final user = auth.user;
+      return user == null || user.isAnonymous ? null : user.uid;
+    });
     return _GroupPage(
       pageKey: 'settings_page_privacy',
       title: l10n.dataAndPrivacy,
