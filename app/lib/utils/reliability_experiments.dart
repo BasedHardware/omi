@@ -36,6 +36,7 @@ class ReliabilityExperiments {
 
   /// name -> what turning it on changes. Register here before using a name.
   static const Map<String, String> registered = {
+    'shared_capture_receipts': 'For positioned mono WALs, reconcile durable Listen packs before multipart upload.',
     'receipt_long_poll': 'While foregrounded, one open receipts-wait request (waitForSyncReceipts) reports finished '
         'upload jobs; those jobs leave the per-job GET polling. Off: GET polling only, the endpoint is never called.',
     'receipt_finished_note': 'With receipt_long_poll, against a server running the same experiment (its wait reads '

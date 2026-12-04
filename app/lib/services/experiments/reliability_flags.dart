@@ -17,6 +17,7 @@ abstract final class ReliabilityFlags {
     'end_button_by_device': _EndButtonByDevice.enabledFlag,
     'instant_live_text': _InstantLiveText.enabledFlag,
     'early_title_icon': _EarlyTitleIcon.enabledFlag,
+    'shared_capture_receipts': _SharedCaptureReceipts.enabledFlag,
     'receipt_long_poll': _ReceiptLongPoll.enabledFlag,
     'receipt_finished_note': _ReceiptFinishedNote.enabledFlag,
     'vendor_recognizer_on_opened_app': _VendorRecognizerOnOpenedApp.enabledFlag,
@@ -90,4 +91,8 @@ abstract final class _LiveWordsCascade {
 
 abstract final class _WalIndexJournal {
   static const enabledFlag = 'wal_index_journal';
+}
+
+abstract final class _SharedCaptureReceipts {
+  static const enabledFlag = 'shared_capture_receipts';
 }
