@@ -387,3 +387,21 @@ def test_check_ignores_apply_and_writes_nothing():
     ), patch.object(retention, '_firestore_admin_client', return_value=FakeAdmin()):
         retention.check(_args(conversation='c1'), ctx, record)
     assert fs.docs == before
+
+
+def test_soft_deleted_copies_report_pending_expiry_with_deletion_times():
+    from utils.support import retention
+
+    deleted = datetime(2026, 12, 3, 12, tzinfo=timezone.utc)
+    expires = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+    soft = SimpleNamespace(
+        size=5, time_created=deleted, time_deleted=None, soft_delete_time=deleted, hard_delete_time=expires
+    )
+    storage = FakeStorage(soft_deleted={('omi-audio-derived-uc1', 'chunks/u/'): [soft]})
+    report = retention._list_prefix(storage, 'omi-audio-derived-uc1', 'chunks/u/', retention._Counters())
+    assert report['soft_deleted'] == 1
+    assert report['soft_deleted_status'] == 'pending soft-delete expiry'
+    assert report['earliest_soft_deleted'] == deleted.isoformat()
+    assert report['latest_hard_delete'] == expires.isoformat()
+    empty = retention._list_prefix(FakeStorage(), 'omi-audio-derived-uc1', 'chunks/u/', retention._Counters())
+    assert empty['soft_deleted_status'] is None
