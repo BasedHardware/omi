@@ -24,6 +24,7 @@ type Admission struct {
 	Queue   *queue.Store
 	Prepare AdmissionPreparer
 	Intake  Intake
+	Facts   PreparedAdmissionFacts
 	Ledger  AdmissionLedger
 	Clock   Clock
 }
