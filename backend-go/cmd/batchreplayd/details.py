@@ -45,13 +45,16 @@ def compare(binary, directory, args):
     inputs = options.parse_args(args)
     with inputs.go.open('rb') as stream:
         case = json.loads(stream.readline())['envelope']['case']
+    with inputs.python.open('rb') as stream:
+        first = stream.readline()
+    python_sha = json.loads(first)['envelope']['impl_sha'] if first else None
     if not re.fullmatch(r'[a-z0-9-]+', case):
         raise ValueError('invalid synthetic case id')
     result = subprocess.run([str(binary), *args, '-what-if'], timeout=25, check=False)
     if result.returncode in (0, 1):
         report = json.loads(inputs.output.read_bytes())
         with (directory / f'{case}.json').open('x') as file:
-            json.dump({'case': case, **report}, file)
+            json.dump({'case': case, 'go_sha': inputs.commit, 'python_sha': python_sha, **report}, file)
             file.write('\n')
     return result.returncode
 
@@ -69,7 +72,7 @@ def summary(directory):
         print(f'{lane} / {family}')
         for case, row in rows:
             what_if = f" WHAT-IF {row['rule_id']}" if row.get('what_if') else ''
-            print(f"  {case} {row.get('boundary', '-')} {row.get('path', '/')} "
+            print(f"  {case} {row.get('boundary') or '-'} {row.get('path') or '/'} "
                   f"{row.get('kind', row['label'])} x{row.get('count', 1)}{what_if}")
 
 
