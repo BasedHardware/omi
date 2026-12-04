@@ -53,6 +53,7 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | What follows a transient or deterministic failure | `rules.AfterRetry`, `rules.AfterFail` | `TestAfterRetry`, `TestAfterFail` |
 | Backoff doubles from the base and caps at 30 times | `rules.Backoff` | `TestBackoffDoublesFromBaseAndCapsAtThirtyTimes`, `TestBackoffNeverDecreasesAsAttemptsGrow` |
 | One automatic requeue per job lifetime, never for a gated job or a deterministic cause | `rules.WillRequeue`, `Run.park` | `TestWillRequeueNeedsEveryCondition`, `TestAttemptAccountingProperty` |
+| Finalization uses the store's lease and transient budget and the existing base and cap for retries | `Store.lease`, `Run.budget`, `Run.backoff` | `TestFinalizationUsesStoreLeaseBackoffAndCap` |
 | What a claim does: work, reconcile, or return a gated job to waiting | `rules.OnClaim` | `TestOnClaim` |
 | A gated job past initialization reaches `Work` only with its secret | `rules.OnClaim`, `Store.reblock` | `TestOnClaimNeverWorksAGatedJobWithoutItsSecret`, `TestGatedJobNeverWorksWithoutItsSecret`, `TestResumeRunsAGatedJobWithItsSecret` |
 | A resume cannot win after the gate's timeout; the database clock decides | `direct` in `claim.go` | `TestResumeAfterTheGateTimedOutIsRefused` |
