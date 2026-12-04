@@ -18,7 +18,6 @@ from utils.capture.coverage_endpoint import router as coverage_router
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
 from utils.observability.sync_phases import sync_attempt, set_sync_metrics_lane
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
-from utils.stt.pod_drain import is_draining
 import asyncio
 import json
 import logging
@@ -2575,6 +2574,7 @@ async def wait_for_sync_receipts(
 async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str, *, noted: bool) -> dict:
     from database.redis_db import get_async_redis_client
     from database.sync_jobs import receipt_channel, receipt_note_key, TERMINAL_STATUSES
+    from utils.stt.pod_drain import is_draining
 
     jobs = set(body.job_ids)
 
