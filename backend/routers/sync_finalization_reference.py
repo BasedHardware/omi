@@ -7,14 +7,15 @@ An ambiguous side effect remains reserved for drain reconciliation.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from hashlib import sha256
 from math import isfinite
 import os
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, AsyncIterator, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
@@ -27,7 +28,34 @@ from utils.conversations.minimum_derived import intentional_short_clip_minimum
 from utils.conversations.reprocess_contract import DERIVED_EFFECTS_TRANSCRIPT_FIELD, derived_effects_transcript_digest
 from utils.llm.known_spellings import spelling_context_run
 
-router = APIRouter()
+
+def _reference_identity() -> tuple[str, str]:
+    return (
+        os.getenv('WORKER_SYNC_FINALIZATION_REFERENCE_AUDIENCE', ''),
+        os.getenv('WORKER_SYNC_FINALIZATION_REFERENCE_CALLER', ''),
+    )
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    if all(value.strip() for value in _reference_identity()):
+        from utils.llm.gateway_client import feature_auto_lane_id
+        from utils.llm.model_config import feature_request_timeout
+        from utils.llm.providers import get_or_create_omi_gateway_llm
+
+        # Build the cached managed transport before the first notes request.
+        # Request handlers still resolve funding, BYOK, and attribution.
+        feature = 'conv_discard'
+        timeout = feature_request_timeout(feature)
+        get_or_create_omi_gateway_llm(
+            feature_auto_lane_id(feature),
+            options={'request_timeout': timeout} if timeout is not None else None,
+            feature=feature,
+        )
+    yield
+
+
+router = APIRouter(lifespan=_lifespan)
 Identifier = Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_-]{1,256}$')]
 Positive = Annotated[int, Field(strict=True, gt=0)]
 RECEIPTS = 'go_sync_reference_operations'
@@ -109,11 +137,8 @@ class ReferenceRequest(BaseModel):
 
 
 def _authorize(request: Request) -> int:
-    return verify_configured_cloud_tasks_oidc(
-        request,
-        audience=os.getenv('WORKER_SYNC_FINALIZATION_REFERENCE_AUDIENCE', ''),
-        invoker_sa=os.getenv('WORKER_SYNC_FINALIZATION_REFERENCE_CALLER', ''),
-    )
+    audience, invoker = _reference_identity()
+    return verify_configured_cloud_tasks_oidc(request, audience=audience, invoker_sa=invoker)
 
 
 def _owns(row: dict, job: dict, req: ReferenceRequest) -> bool:
