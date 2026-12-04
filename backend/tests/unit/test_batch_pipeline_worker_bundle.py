@@ -703,7 +703,7 @@ def test_closed_metric_events_and_completed_seconds_include_silence_once():
     for collector in worker_metrics.COLLECTORS:
         for metric in collector.collect():
             for sample in metric.samples:
-                assert set(sample.labels) <= {'outcome', 'le'}
+                assert set(sample.labels) <= {'outcome', 'stage', 'within_ttl', 'le'}
 
 
 @pytest.mark.asyncio
