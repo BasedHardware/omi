@@ -83,6 +83,16 @@ RETIRED_ENV_NAMES = (
     'MEMORY_DAILY_MEMORY_SWEEP_TIMEZONE_RECONCILIATION_ENABLED',
     'MEMORY_DAILY_MEMORY_SWEEP_STAGGER_SECONDS',
 )
+# These names are retired from Sync only; do not add them to unrelated services' removal lists.
+SYNC_RETIRED_ENV_NAMES = (
+    'SYNC_LEGACY_FRESH_ENABLED',
+    'SYNC_LEGACY_FRESH_PERCENT',
+    'SYNC_LEGACY_FRESH_BURST_TOKENS',
+    'SYNC_LEGACY_FRESH_HOURLY_TOKENS',
+    'SYNC_POLL_BACKOFF_ENABLED',
+    'SYNC_POLL_BACKOFF_PERCENT',
+    'LIVE_SPEAKER_SPAN_RESOLUTION',
+)
 # Only the API service talks to the pusher; every other service drops its URL.
 PUSHER_CLIENT_SERVICES = frozenset({'backend'})
 FIRESTORE_READ_RUNTIME_ENV_NAMES = (
@@ -104,6 +114,8 @@ FIRESTORE_READ_RUNTIME_ENV_NAMES = (
 def _action_removed_env_names(service: str) -> set[str]:
     """The literal --remove-env-vars names the deploy action passes for this service."""
     listed: set[str] = set(RETIRED_ENV_NAMES)
+    if service in {'backend-sync', 'backend-sync-backfill'}:
+        listed.update(SYNC_RETIRED_ENV_NAMES)
     if service not in PUSHER_CLIENT_SERVICES:
         listed.add('HOSTED_PUSHER_API_URL')
     return listed

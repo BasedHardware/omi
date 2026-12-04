@@ -9,9 +9,13 @@ import sys
 
 import pytest
 import yaml
+from scripts.runtime_env_validation.common import SYNC_RETIRED_ENV_NAMES as VALIDATION_SYNC_RETIRED_ENV_NAMES
+from scripts.runtime_env_validation.common import _remove_env_extra as validation_remove_env_extra
 
 ROOT = Path(__file__).resolve().parents[3]
 RENDER = runpy.run_path(str(ROOT / 'backend/scripts/render_backend_runtime_env.py'))
+SYNC_RETIRED_ENV_NAMES = set(RENDER['SYNC_RETIRED_ENV_NAMES'])
+assert SYNC_RETIRED_ENV_NAMES == set(VALIDATION_SYNC_RETIRED_ENV_NAMES)
 
 
 def _action(name):
@@ -70,7 +74,16 @@ def test_all_deploy_paths_remove_manifest_forbidden_keys(stage, monkeypatch, cap
         removals = _removals(flags)
         assert set(services[name]['forbidden_env']) <= set(removals)
         assert set(RENDER['RETIRED_ENV_NAMES']) <= set(removals)
+        if name == 'backend-sync':
+            assert SYNC_RETIRED_ENV_NAMES <= set(removals)
+        else:
+            assert SYNC_RETIRED_ENV_NAMES.isdisjoint(removals)
         assert ('HOSTED_PUSHER_API_URL' in removals) == (name != 'backend')
+    for service in ('backend-sync', 'backend-sync-backfill'):
+        assert SYNC_RETIRED_ENV_NAMES.isdisjoint(services[service].get('forbidden_env', []))
+        config = {'forbidden_env': list(SYNC_RETIRED_ENV_NAMES)}
+        assert RENDER['_remove_env_extra'](service, config) == ''
+        assert validation_remove_env_extra(service, config) == ''
     assert (
         worker['with']['forbidden_env_names']
         == '${{ steps.runtime-env.outputs.backend_sync_backfill_forbidden_env_names }}'
@@ -79,6 +92,7 @@ def test_all_deploy_paths_remove_manifest_forbidden_keys(stage, monkeypatch, cap
         worker['with']['remove_env_extra'] == '${{ steps.runtime-env.outputs.backend_sync_backfill_remove_env_extra }}'
     )
     forbidden = rendered['backend_sync_backfill_forbidden_env_names']
+    assert SYNC_RETIRED_ENV_NAMES.isdisjoint(forbidden.split(','))
     lifecycle = _action('sync-backfill-lifecycle')
     clone = next(s for s in lifecycle if s.get('id') == 'backfill-runtime')
     deploy = next(s for s in lifecycle if s.get('id') == 'deploy-backend-sync-backfill')
@@ -93,7 +107,11 @@ def test_all_deploy_paths_remove_manifest_forbidden_keys(stage, monkeypatch, cap
                             'containers': [
                                 {
                                     'env': [
-                                        *({'name': key, 'value': 'retired'} for key in forbidden.split(',')),
+                                        *(
+                                            {'name': key, 'value': 'retired'}
+                                            for key in set(forbidden.split(',')) | SYNC_RETIRED_ENV_NAMES
+                                            if key
+                                        ),
                                         {'name': 'KEEP_UNMODELLED_BINDING', 'value': 'keep'},
                                         {
                                             'name': 'KEEP_SECRET',
@@ -141,7 +159,9 @@ def test_all_deploy_paths_remove_manifest_forbidden_keys(stage, monkeypatch, cap
     }
     subprocess.run(['bash', '-euo', 'pipefail', '-c', script], env=env, check=True, capture_output=True)
     cloned = _outputs(output.read_text())
-    assert set(forbidden.split(',')).isdisjoint(line.split('=', 1)[0] for line in cloned['env_vars'].splitlines())
+    cloned_names = {line.split('=', 1)[0] for line in cloned['env_vars'].splitlines()}
+    assert set(filter(None, forbidden.split(','))).isdisjoint(cloned_names)
+    assert SYNC_RETIRED_ENV_NAMES.isdisjoint(cloned_names)
     assert 'KEEP_UNMODELLED_BINDING=keep' in cloned['env_vars']
     assert 'KEEP_OVERLAY=keep' in cloned['env_vars']
     assert 'KEEP_SECRET=synthetic-secret:latest' in cloned['secrets']
@@ -150,6 +170,7 @@ def test_all_deploy_paths_remove_manifest_forbidden_keys(stage, monkeypatch, cap
     assert expression in deploy['with']['flags']
     flags = deploy['with']['flags'].replace(expression, rendered['backend_sync_backfill_remove_env_extra'])
     assert set(forbidden.split(',')) | {'HOSTED_PUSHER_API_URL'} <= set(_removals(flags))
+    assert SYNC_RETIRED_ENV_NAMES <= set(_removals(flags))
     # The input's empty default must also be deployable on its own.
     assert set(RENDER['RETIRED_ENV_NAMES']) <= set(_removals(deploy['with']['flags'].replace(expression, '')))
 
