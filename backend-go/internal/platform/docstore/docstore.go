@@ -82,7 +82,10 @@ type Live interface {
 }
 
 // Store is a Firestore database handle. It is safe for concurrent use.
-type Store struct{ client *firestore.Client }
+type Store struct {
+	client *firestore.Client
+	scan   txScanScope
+}
 
 // Open connects to the database.
 func Open(ctx context.Context, cfg Config) (*Store, error) {
@@ -200,6 +203,7 @@ func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 		if Blocks(exists, fields[markerStatusField]) {
 			return ErrOwnerDeleting
 		}
+		fenced.bindScanOwner(owner)
 		if fnErr := fn(fenced); fnErr != nil {
 			return fnErr
 		}
