@@ -16668,4 +16668,22 @@ class AppLocalizationsLv extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Nav tuvumā ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Ierakstīts';
+
+  @override
+  String get recapRecordedExplainer => 'Šī kopsavilkuma sarunās ierakstītā runa.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekrāna laiks';
+
+  @override
+  String get recapScreenTimeExplainer => 'No „Omi for Mac“. Pauzes, kas pārsniedz 5 minūtes, netiek ieskaitītas.';
+
+  @override
+  String get recapNoMemories => 'Šajā kopsavilkumā nav jaunu atmiņu.';
+
+  @override
+  String get recapNoTasks => 'Šajā kopsavilkumā nav jaunu uzdevumu.';
 }

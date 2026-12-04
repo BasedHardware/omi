@@ -5094,5 +5094,11 @@
     "pairingDeviceStillConnecting": "Még csatlakozik · tartsd a telefonod közelében",
     "pairingDeviceTapToRetry": "Koppints az újrapróbáláshoz",
     "pairingStopConnecting": "Csatlakozás leállítása",
-    "pairingNotNearbyCount": "Nincs a közelben ({count})"
+    "pairingNotNearbyCount": "Nincs a közelben ({count})",
+    "recapRecordedTitle": "Rögzítve",
+    "recapRecordedExplainer": "Az összefoglaló beszélgetéseiben rögzített beszéd.",
+    "recapScreenTimeTitle": "Képernyőidő",
+    "recapScreenTimeExplainer": "Az Omi for Macből. Az 5 percnél hosszabb szünetek nem számítanak bele.",
+    "recapNoMemories": "Nincsenek új emlékek ebben az összefoglalóban.",
+    "recapNoTasks": "Nincsenek új feladatok ebben az összefoglalóban."
 }

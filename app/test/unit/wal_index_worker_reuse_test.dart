@@ -18,6 +18,18 @@ Map<String, dynamic> _row(int start, {String device = 'phone'}) => Wal(
         filePath: 'audio_$start.bin')
     .toJson();
 
+// This value travels with its row into the worker isolate. jsonEncode invokes
+// toJson there, so even a byte-identical redundant encode fails the save.
+class _EncodeOnce {
+  bool _encoded = false;
+
+  String toJson() {
+    if (_encoded) throw StateError('unchanged WAL row encoded again');
+    _encoded = true;
+    return 'encoded';
+  }
+}
+
 void main() {
   late Directory directory;
   late String path;
@@ -62,6 +74,19 @@ void main() {
 
     await worker.apply(const {}, const []);
     await expectByteIdentical(rows);
+  });
+
+  test('a one-row change never re-encodes unchanged rows from the owned snapshot', () async {
+    final worker = await WalIndexWorker.start(path);
+    addTearDown(worker.close);
+    await worker.apply({
+      for (var i = 0; i < 8; i++) i: {..._row(1000 + i), 'probe': _EncodeOnce()},
+    }, const []);
+
+    await worker.apply({3: _row(5003)}, const []);
+    final saved = jsonDecode(await File(path).readAsString())['wals'] as List;
+    expect(saved[3]['timer_start'], 5003);
+    expect(saved.where((row) => row['probe'] == 'encoded'), hasLength(7));
   });
 
   test('a same-length foreign edit to main is never reused as this worker\'s rows', () async {

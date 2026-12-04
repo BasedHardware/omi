@@ -1,0 +1,9 @@
+SELECT @@bucket@@ AS period,
+    countIf(event = 'Diagnostics Opened') AS opens,
+    uniqIf(person_id, event = 'Diagnostics Opened') AS openers,
+    uniqIf(person_id, event = 'Conversation List Item Clicked') AS readers,
+    openers / nullIf(readers, 0) AS opener_ratio
+FROM events
+WHERE event IN ('Diagnostics Opened', 'Conversation List Item Clicked') AND properties.$os IN ('iOS', 'iPadOS', 'Android') AND {filters}
+GROUP BY period
+ORDER BY period

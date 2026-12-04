@@ -20600,5 +20600,29 @@
                 "type": "int"
             }
         }
+    },
+    "recapRecordedTitle": "Recorded",
+    "@recapRecordedTitle": {
+        "description": "Title of a daily recap page that lists how long each summarized conversation was recorded."
+    },
+    "recapRecordedExplainer": "Speech recorded in this recap's conversations.",
+    "@recapRecordedExplainer": {
+        "description": "One short line under the total on the daily recap's Recorded page."
+    },
+    "recapScreenTimeTitle": "Screen time",
+    "@recapScreenTimeTitle": {
+        "description": "Title of a daily recap page showing how long the Mac screen was in use, from Omi for Mac."
+    },
+    "recapScreenTimeExplainer": "From Omi for Mac. Breaks over 5 minutes aren't counted.",
+    "@recapScreenTimeExplainer": {
+        "description": "One short line under the total on the daily recap's Screen time page."
+    },
+    "recapNoMemories": "No new memories in this recap.",
+    "@recapNoMemories": {
+        "description": "Empty state on the daily recap's Memories page."
+    },
+    "recapNoTasks": "No new tasks in this recap.",
+    "@recapNoTasks": {
+        "description": "Empty state on the daily recap's Tasks page."
     }
 }

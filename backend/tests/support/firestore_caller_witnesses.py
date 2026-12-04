@@ -474,6 +474,12 @@ def _run_daily_summary_generation(monkeypatch: pytest.MonkeyPatch, capture: Help
     )
 
 
+def _run_recap_window_read(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    from utils.other import recap_window
+
+    trial(capture, recap_window._read_all, 'u1', FROZEN_NOW, FROZEN_LATER)
+
+
 def _run_completed_day_generation(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     from utils.other import daily_recap
 
@@ -785,6 +791,14 @@ WITNESSES: dict[str, CallerWitness] = {
             ('daily-summary-generation',),
             1,
             _run_daily_summary_generation,
+        ),
+        CallerWitness(
+            'utils/other/recap_window.py:_read_all:database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            ('daily-summary-generation',),
+            1,
+            _run_recap_window_read,
         ),
         CallerWitness(
             'utils/open_loops/daily.py:run_daily_pass:database.conversations.get_conversations',

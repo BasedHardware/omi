@@ -1576,6 +1576,7 @@ def get_conversations(
             page_offset,
             cursor=page_cursor,
             cursor_page=page,
+            list_route='conversations',
             **options,
             **read_options,
         )

@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Stále se připojuje · držte zařízení u telefonu",
     "pairingDeviceTapToRetry": "Klepnutím to zkusíte znovu",
     "pairingStopConnecting": "Zastavit připojování",
-    "pairingNotNearbyCount": "Mimo dosah ({count})"
+    "pairingNotNearbyCount": "Mimo dosah ({count})",
+    "recapRecordedTitle": "Nahráno",
+    "recapRecordedExplainer": "Řeč nahraná v konverzacích tohoto souhrnu.",
+    "recapScreenTimeTitle": "Čas u obrazovky",
+    "recapScreenTimeExplainer": "Z Omi pro Mac. Přestávky delší než 5 minut se nezapočítávají.",
+    "recapNoMemories": "Žádné nové vzpomínky v tomto souhrnu.",
+    "recapNoTasks": "Žádné nové úkoly v tomto souhrnu."
 }
