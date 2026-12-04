@@ -13,8 +13,15 @@ which still holds them.
 Dry-run (default) writes nothing. It certifies each intent's scope from the
 source and counts the target receipts the sweep would erase. ``--apply`` first
 claims every still-queued pre-epoch intent (dead letter ``migration_epoch``, off
-the live queues), then drives each to completion. Re-running is safe: completed
-intents are gone and a claimed intent keeps its scan cursor.
+the live queues), then drives each to completion: oldest ``changed_at`` first
+within an owner, owners in parallel. Re-running is safe: completed intents are
+gone and a claimed intent keeps its scan cursor.
+
+Every run reports the cutover cohort that is still unresolved (pre-epoch,
+non-account intents and receipt retries still stored on the target) by cause.
+Exit 0 means custody is complete: nothing eligible and nothing unresolved.
+Exit 2 means rerun; exit 3 means the drive is done but unresolved rows remain
+for reconciliation (an intent relabelled with another cause is never done).
 
 Run with the backend runtime env (``JOBSTORE_PG_*``, ``BUCKET_*``,
 ``FIRESTORE_READ_LEVERS`` with ``bpp_late_erasure_execute``) and an identity
@@ -113,6 +120,20 @@ def classify(snapshot: Any) -> str:
     if cause is not None and cause != sweeps.MIGRATION_EPOCH_CAUSE:
         return f'skip_dead_letter:{cause}'
     return 'eligible'
+
+
+def unresolved(rows: list) -> tuple[Counter, Counter]:
+    """The cutover cohort still stored on the target, by cause (all, and receipt retries)."""
+    causes, retries = Counter(), Counter()
+    for row in rows:
+        data = row.to_dict() or {}
+        if data.get('reason') == 'account_deleted':
+            continue
+        cause = data.get('dead_letter_error') or 'queued'
+        causes[cause] += 1
+        if 'artifact_id' in data:
+            retries[cause] += 1
+    return causes, retries
 
 
 def claim_row(snapshot: Any, now: datetime, report: Report) -> str:
@@ -376,10 +397,12 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps(progress), file=sys.stderr, flush=True)
     drive_seconds = time.monotonic() - drive_started
     driven = sum(report.outcomes.values())
-    remaining = None
+    remaining, left = None, rows
     if args.apply and not args.claim_only:
         # Receipt retries created by this pass are parked as new migration_epoch rows.
-        remaining = sum(classify(row) == 'eligible' for row in pre_epoch_intents(target, args.epoch, report))
+        left = pre_epoch_intents(target, args.epoch, report)
+        remaining = sum(classify(row) == 'eligible' for row in left)
+    causes, retries = unresolved(left)
     print(
         json.dumps(
             {
@@ -390,6 +413,10 @@ def main(argv: list[str] | None = None) -> int:
                 'source_database': args.source_database,
                 'pre_epoch_intents': len(rows),
                 'remaining_eligible': remaining,
+                # Custody is complete only when both this and remaining_eligible are 0.
+                'unresolved': sum(causes.values()),
+                'unresolved_by_cause': dict(causes),
+                'unresolved_receipt_retries_by_cause': dict(retries),
                 'classes': dict(classes),
                 'owners': len(eligible),
                 # Each owner runs serially under its account gate: the long pole.
@@ -408,7 +435,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     pending = report.outcomes.keys() - TERMINAL - {'would_erase', 'would_complete_no_match', 'would_supersede'}
     failed_claims = classes['claim_failed']
-    return 0 if status == 'complete' and not pending and not remaining and not failed_claims else 2
+    if status != 'complete' or pending or remaining or failed_claims:
+        return 2
+    if args.apply and not args.claim_only and causes:
+        return 3
+    return 0
 
 
 if __name__ == '__main__':

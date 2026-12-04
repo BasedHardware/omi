@@ -47,6 +47,10 @@ DEFAULT_PERMANENT_ATTEMPTS = 5
 SCOPE_FIELDS = ('record_lane_owner', 'private_cloud_sync_enabled', 'uses_custom_stt')
 MIGRATION_EPOCH_ENV = 'FIRESTORE_MIGRATION_EPOCH'
 MIGRATION_EPOCH_CAUSE = 'migration_epoch'
+# Firestore serves any microsecond read time inside its one-hour version window.
+# Beyond it, point-in-time recovery serves whole-minute read times only. Keep a
+# small clock margin below the hour.
+EXACT_HISTORY = timedelta(minutes=57)
 _EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 
 
@@ -119,8 +123,9 @@ class MigrationOrigin:
         return times
 
     def _at_epoch(self, references: list, epoch: datetime) -> list:
-        # Reads older than an hour must name a whole minute; the source is frozen
-        # well before the epoch, so the minute floor sees the same documents.
+        # Reads older than an hour must name a whole minute. The epoch is set at
+        # least a minute after the last source write (runbook), so the minute
+        # floor sees the same documents.
         floor = epoch.replace(second=0, microsecond=0)
         for read_time in dict.fromkeys((epoch, floor)):
             try:
@@ -380,6 +385,23 @@ def _historical_scope(client, reference, fields, read_time):
     return snapshots[0]
 
 
+def _scope_at_commit(client, reference, fields, commit):
+    """The scope document as committed with the intent, or a refusal that keeps it unresolved."""
+    if datetime.now(timezone.utc) - commit < EXACT_HISTORY:
+        return _historical_scope(client, reference, fields, commit)
+    # Past the version window only whole minutes are readable. The first whole
+    # minute at or after the Commit shows the Commit's own state when nothing
+    # wrote the document in between. A later write or a missing document cannot
+    # be told apart from a change at the Commit, so neither is proof.
+    minute = commit.replace(second=0, microsecond=0)
+    if minute < commit:
+        minute += timedelta(minutes=1)
+    snapshot = _historical_scope(client, reference, fields, minute)
+    if not snapshot.exists or snapshot.update_time > commit:
+        raise PermanentSweepError('scope_history_ambiguous')
+    return snapshot
+
+
 def scope_denies(client, uid, reason, source, commit) -> bool:
     """Whether the scope committed with the intent at ``commit`` still owes erasure."""
     account_recording = reason == 'recording_policy' and not source
@@ -398,7 +420,9 @@ def scope_denies(client, uid, reason, source, commit) -> bool:
     # genuine obligation. Recover the exact state committed with the intent.
     if snapshot is None or not snapshot.exists or snapshot.update_time > commit:
         try:
-            snapshot = _historical_scope(client, reference, fields, commit)
+            snapshot = _scope_at_commit(client, reference, fields, commit)
+        except PermanentSweepError:
+            raise
         except (GoogleAPICallError, TimeoutError, RuntimeError, ValueError) as error:
             if account_recording or (
                 isinstance(error, (InvalidArgument, FailedPrecondition))
