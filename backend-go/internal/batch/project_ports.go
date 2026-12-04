@@ -14,13 +14,13 @@ import (
 // legacy and Python batch handles. Admission must return the first bound handle.
 const GoStatusJobPrefix = "bp_go_"
 
-// Projection steps share the batch_project order lane. The queue's settled step
+// ProjectionStep names work in the batch_project order lane. The queue's settled step
 // checkpoints each completed obligation together with its successor.
 type ProjectionStep string
 
+// Ordered projection stages.
 const (
 	ProjectAssign   ProjectionStep = "assign"
-	ProjectFollowup ProjectionStep = "followup"
 	ProjectComplete ProjectionStep = "completion"
 )
 
@@ -51,6 +51,7 @@ type ProjectionPolicy struct {
 // Payload and Context are transient (worker result and capture/manifest fields).
 // Part IDs, indices and ranges are stable across worker attempts.
 type ProjectionPartInput struct {
+	Disposition            PartDisposition // Empty means the part needs assignment.
 	ID                     string
 	Index                  int
 	Count                  int
@@ -147,6 +148,7 @@ type ConversationWriteGroup struct {
 // PartDisposition describes the assignment effect independent of follow-up.
 type PartDisposition string
 
+// Assignment dispositions recorded on part receipts.
 const (
 	PartAssigned   PartDisposition = "assigned"
 	PartEmpty      PartDisposition = "empty"
@@ -182,6 +184,7 @@ type AssignmentReceipt struct {
 	Disposition PartDisposition
 	PartIndex   int
 	PartCount   int
+	HoldReason  string
 	Audio       ObjectRef
 	CaptureAt   float64
 	AudioEnd    float64
@@ -201,6 +204,14 @@ type ProjectionWrites interface {
 // The shell passes prior receipts in part order and calls it again after reads.
 type ProjectionAssignment func(input AssignmentInput) (AssignmentPlan, error)
 
+// AtomicProjectionAssignment runs the pure assignment rule with incremental
+// reads and the protected write in one attempt. It recovers existing receipts
+// before discovery and avoids rereading the detached plan's witnesses.
+type AtomicProjectionAssignment interface {
+	AssignPart(ctx context.Context, g queue.Guarded, input AssignmentInput, assign ProjectionAssignment) (AssignmentReceipt, error)
+}
+
+// AssignmentInput is the pure rule's transient one-part snapshot.
 type AssignmentInput struct {
 	Snapshot ProjectionSnapshot
 	Part     ProjectionPartInput
@@ -209,6 +220,7 @@ type AssignmentInput struct {
 	Prior    []AssignmentReceipt
 }
 
+// AssignmentPlan requests more reads or supplies the effect and its disposition.
 type AssignmentPlan struct {
 	PointReads []ConversationRow
 	Group      ConversationWriteGroup
@@ -238,17 +250,17 @@ type ProjectionFollowup interface {
 	ArmFollowup(ctx context.Context, g queue.Guarded, request FollowupRequest) (FollowupReceipt, error)
 }
 
-// CompletionSnapshot holds the ordered siblings and other durable inputs to a
-// completion decision. SeenSequence is the trigger being settled, not the
-// upload-wide idempotency key. StatusVersion increases on visible transitions.
+// CompletionSnapshot carries authoritative facts from the upload ledger and
+// all bound siblings. StatusVersion is a monotonic ledger write witness;
+// AwaitingFollowup covers the triggering unit's asynchronous readiness.
 type CompletionSnapshot struct {
-	Authority     Authority
-	Input         rules.CompletionInput
-	Status        rules.StatusInput
-	SeenSequence  int64
-	StatusVersion int64
-	SourceDeleted bool
-	Followups     []FollowupReceipt
+	Authority        Authority
+	Settlement       rules.SettlementInput
+	Poll             rules.PhonePollInput
+	Usage            rules.UsageInput
+	SeenSequence     int64
+	StatusVersion    int64
+	AwaitingFollowup bool
 }
 
 // CompletionInputs loads the current authoritative sibling and follow-up facts.
@@ -256,66 +268,39 @@ type CompletionInputs interface {
 	LoadCompletion(ctx context.Context, g queue.Guarded, owner Owner, uploadID string, sequence int64) (CompletionSnapshot, error)
 }
 
-// UsageStep advances a single upload's cumulative speech within its frozen
-// period. Operation is stable for a charge from PreviousMilliseconds, even
-// when a later completion uses a different queue job.
-type UsageStep struct {
-	Operation            string
-	Period               string
-	PreviousMilliseconds int64
-	TotalMilliseconds    int64
-}
+// UsageStep is one idempotent fair-use increment. The historical once-key is
+// scoped to the owner and is independent of the triggering queue job.
+type UsageStep = rules.SpeechStep
 
-// CompletionWrite starts a fenced settlement for this ordered trigger. The
-// ledger reserves it before usage or retention effects may leave the process.
+// CompletionWrite reserves the immutable settlement for one ordered trigger.
+// An atomic CommitCompletion subsequently applies the authoritative usage and
+// publishes status on the protected ledger.
 type CompletionWrite struct {
 	Snapshot CompletionSnapshot
-	Decision rules.CompletionDecision
-	Usage    *UsageStep
+	Decision rules.SettlementDecision
+	Usage    rules.UsageDecision
+	Status   PhoneStatus
 }
 
-// CompletionReceipt is the immutable replay decision for one trigger.
-// A partial receipt retains all siblings. Publish and Retain are separate from
-// speech because source-deleted uploads must not emit conversation IDs.
+// CompletionReceipt is the immutable replay intent for one trigger. Partial
+// receipts hold all siblings; a full receipt acks the rule's RetentionIDs.
 type CompletionReceipt struct {
 	Authority Authority
 	Sequence  int64
 	Version   int64
-	Decision  rules.CompletionDecision
-	Usage     *UsageStep
-	Publish   bool
-	Retain    []UnitKey
+	Decision  rules.SettlementDecision
+	Usage     rules.UsageDecision
+	Status    PhoneStatus
 }
 
-// PhoneStatus is the existing public sync poll shape. RetryAt is an absolute
-// deadline so the edge can compute retry_after at read time.
+// PhoneStatus is the public response plus an absolute retry deadline. The
+// edge computes retry_after when it reads the row.
 type PhoneStatus struct {
-	Decision           rules.StatusDecision
-	Lane               rules.Lane
-	TotalSegments      int
-	ProcessedSegments  int
-	SuccessfulSegments int
-	FailedSegments     int
-	Errors             []string
-	Result             *PhoneResult
-	CompletedAt        time.Time
-	RetryAt            time.Time
-	PrivacyBlocked     bool
-}
-
-// PhoneResult is the public result only. FrameOutcomes contains numeric/enum
-// evidence for experiment-gated verdicts; it must never contain transcript text.
-type PhoneResult struct {
-	NewMemories     []string
-	UpdatedMemories []string
-	FailedSegments  int
-	TotalSegments   int
-	Errors          []string
-	FrameOutcomes   map[string]json.RawMessage
+	Poll    rules.PhonePoll
+	RetryAt time.Time
 }
 
 // PhoneStatusWrite is the monotonic public view under batch_go.status.
-// Wire names follow backend/models/sync_job_status.py.
 type PhoneStatusWrite struct {
 	Authority Authority
 	Version   int64
@@ -323,17 +308,20 @@ type PhoneStatusWrite struct {
 }
 
 // ProjectionStatusLedger persists the reference-only completion intent and
-// public view on the protected content row. Versions must not regress; an exact
-// trigger replay returns the same intent and never reserves a second charge.
+// public view on the protected content row. Prepare is CAS on the snapshot and
+// returns the original intent on replay. Commit is atomic across the billing
+// update, content result and public view; it is fenced and monotonic, including
+// under source or output deletion after prepare.
 type ProjectionStatusLedger interface {
 	FindCompletion(ctx context.Context, g queue.Guarded, authority Authority, sequence int64) (CompletionReceipt, bool, error)
 	PrepareCompletion(ctx context.Context, g queue.Guarded, write CompletionWrite) (CompletionReceipt, error)
+	CommitCompletion(ctx context.Context, g queue.Guarded, receipt CompletionReceipt) error
 	PublishPhoneStatus(ctx context.Context, g queue.Guarded, write PhoneStatusWrite) error
 }
 
-// ProjectionUsage settles the cumulative range once under its immutable
-// Operation. It must recover an applied range after a lost reply and refuse a
-// different range with the same operation; it also fences against deletion.
+// ProjectionUsage applies a fair-use step once by OnceKey, including after a
+// lost reply. The adapter refuses a different increment with the same key and
+// fences against deletion. The ledger owns the authoritative billing update.
 type ProjectionUsage interface {
 	SettleUsage(ctx context.Context, g queue.Guarded, authority Authority, step UsageStep) error
 }
