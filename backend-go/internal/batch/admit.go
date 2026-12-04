@@ -1,0 +1,203 @@
+package batch
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+)
+
+// AdmissionPreparer supplies two facts missing from Intake.Prepare: the full
+// immutable upload and the recovery job. It inserts both in the same transaction.
+type AdmissionPreparer interface {
+	PrepareUpload(ctx context.Context, a queue.Admitting, upload Upload, decision rules.AdmissionDecision, recovery queue.NewJob) (rules.AdmissionDecision, error)
+}
+
+// Admission coordinates inert preparation, ledger binding and sibling activation.
+type Admission struct {
+	Queue   *queue.Store
+	Prepare AdmissionPreparer
+	Intake  Intake
+	Facts   PreparedAdmissionFacts
+	Ledger  AdmissionLedger
+	Clock   Clock
+}
+
+// Admit processes the immutable envelope under the tenant and content fences.
+func (s Admission) Admit(ctx context.Context, request Upload) (rules.AdmissionDecision, error) {
+	upload, valid := rules.NormalizeAdmission(request)
+	if !valid {
+		return rules.AdmissionDecision{Disposition: rules.Refused422}, nil
+	}
+	canonical, err := rules.CanonicalAdmission(upload)
+	if err != nil {
+		return rules.AdmissionDecision{Disposition: rules.Refused422}, err
+	}
+	hash := sha256.Sum256(canonical)
+	digest := hex.EncodeToString(hash[:])
+	decision := rules.AdmissionDecision{Disposition: rules.Retry503}
+	err = s.Queue.Tenant(ctx, upload.OwnerID, func(sc *queue.Scope) error {
+		return sc.Subject(ctx, admissionSubject, upload.ContentID, func() error {
+			var admitErr error
+			decision, admitErr = s.admitScoped(ctx, sc, upload, digest)
+			return admitErr
+		})
+	})
+	return decision, err
+}
+
+func (s Admission) admitScoped(ctx context.Context, sc *queue.Scope, upload Upload, digest string) (rules.AdmissionDecision, error) {
+	retry := rules.AdmissionDecision{Disposition: rules.Retry503}
+	a := sc.Admitting()
+	authority := uploadAuthority(upload)
+	facts, err := s.Ledger.ObserveAdmission(ctx, a, authority)
+	if err != nil {
+		return retry, fmt.Errorf("observe batch admission: %w", err)
+	}
+	facts.Upload = upload
+	facts.AlreadyPaid = matchingPaidReceipts(upload, facts.AlreadyPaid)
+	decision := rules.DecideAdmission(facts, digest)
+	if decision.Disposition != rules.Accepted && decision.Disposition != rules.CacheHit {
+		return decision, nil
+	}
+	now, err := s.Clock.AdmissionNow(ctx, a)
+	if err != nil {
+		return retry, fmt.Errorf("read admission time: %w", err)
+	}
+	// Positive authoritative generations are monotonic in the queue and gate
+	// both the provider and GPU jobs, including after recovery of a lost bind.
+	if facts.EntitlementGeneration > 0 {
+		err = sc.ObserveEntitlement(ctx, queue.EntitlementSnapshot{
+			ChangedAt: now, Exhausted: facts.Exhausted, Generation: facts.EntitlementGeneration,
+		})
+		if err != nil {
+			return retry, fmt.Errorf("observe batch entitlement: %w", err)
+		}
+	}
+	prepared, err := s.Prepare.PrepareUpload(ctx, a, upload, decision, admissionRecoveryJob(upload))
+	if err != nil {
+		return retry, fmt.Errorf("prepare batch upload: %w", err)
+	}
+	if prepared.Disposition != rules.Accepted && prepared.Disposition != rules.CacheHit {
+		return prepared, nil
+	}
+	if prepared.UploadID == "" || prepared.Digest != digest || len(prepared.Units) != len(upload.Units) {
+		return retry, ErrAdmissionReceipt
+	}
+	return s.bind(ctx, a, authority, prepared, now)
+}
+
+func (s Admission) bind(ctx context.Context, a queue.Admitting, authority Authority, preparation rules.AdmissionDecision, now time.Time) (rules.AdmissionDecision, error) {
+	retry := rules.AdmissionDecision{Disposition: rules.Retry503, UploadID: preparation.UploadID}
+	authority.UploadID = preparation.UploadID
+	receipt, err := s.Ledger.BindAdmission(ctx, a, AdmissionReceipt{Authority: authority, Digest: preparation.Digest, Accepted: now})
+	if err != nil {
+		return retry, fmt.Errorf("bind batch upload: %w", err)
+	}
+	if !matchingAdmission(receipt, authority, preparation.Digest) {
+		return retry, ErrAdmissionReceipt
+	}
+	jobs, err := activationJobs(preparation)
+	if err != nil {
+		return retry, err
+	}
+	if err := s.Intake.Activate(ctx, a, receipt, jobs); err != nil {
+		return retry, fmt.Errorf("activate batch upload: %w", err)
+	}
+	return preparation, nil
+}
+
+// ErrAdmissionReceipt is returned if the ledger's proof differs from preparation.
+var ErrAdmissionReceipt = errors.New("batch: admission receipt mismatch")
+
+func matchingAdmission(receipt AdmissionReceipt, expected Authority, digest string) bool {
+	actual := receipt.Authority
+	return digest != "" && receipt.Digest == digest && actual.Owner == expected.Owner &&
+		actual.UploadID == expected.UploadID && actual.ContentID == expected.ContentID &&
+		actual.PrivacyGeneration == expected.PrivacyGeneration && !receipt.Accepted.IsZero() &&
+		slices.Equal(actual.ConversationIDs, expected.ConversationIDs)
+}
+
+func uploadAuthority(upload Upload) Authority {
+	ids := []string{upload.ConversationID}
+	for _, unit := range upload.Units {
+		ids = append(ids, unit.TargetConversationID, unit.CaptureSourceID)
+		ids = append(ids, unit.SourceConversationIDs...)
+	}
+	return Authority{
+		Owner: Owner{ID: upload.OwnerID, Epoch: upload.Epoch}, PrivacyGeneration: upload.PrivacyGeneration,
+		UploadID: upload.UploadID, ContentID: upload.ContentID, ConversationIDs: subjectIDs(ids),
+	}
+}
+
+func subjectIDs(ids []string) []string {
+	slices.Sort(ids)
+	return slices.Compact(slices.DeleteFunc(ids, func(id string) bool { return id == "" }))
+}
+
+func activationJobs(preparation rules.AdmissionDecision) ([]queue.NewJob, error) {
+	jobs := make([]queue.NewJob, 0, len(preparation.Units))
+	for _, item := range preparation.Units {
+		unit := item.Unit
+		if item.State == rules.ResultReady && item.Result == nil {
+			return nil, ErrAdmissionReceipt
+		}
+		if item.State != rules.ResultReady && item.State != rules.Pending {
+			continue
+		}
+		kind := computeKind(unit)
+		if item.State == rules.ResultReady {
+			kind = KindCommit
+		}
+		job, err := NewJob(Job{
+			Kind: kind, OwnerID: unit.Key.OwnerID, Epoch: unit.Key.Epoch, SegmentID: unit.Key.SegmentID,
+			UploadID: preparation.UploadID, CustodyDeadline: unit.CustodyDeadline,
+			AudioDuration: max(time.Nanosecond, time.Duration(unit.DurationSeconds*float64(time.Second))), CommitReceipt: item.Result,
+		})
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, job)
+	}
+	return jobs, nil
+}
+
+func computeKind(unit Unit) Kind {
+	if unit.Route == rules.Provider {
+		return KindProvider
+	}
+	switch unit.Priority {
+	case rules.Fresh:
+		return KindComputeFresh
+	case rules.Recent:
+		return KindComputeRecent
+	case rules.Deep:
+		return KindComputeDeep
+	}
+	return ""
+}
+
+func matchingPaidReceipts(upload Upload, receipts map[string]ResultReceipt) map[string]ResultReceipt {
+	if len(receipts) == 0 {
+		return nil
+	}
+	matched := make(map[string]ResultReceipt, len(receipts))
+	for _, unit := range upload.Units {
+		receipt, found := receipts[unit.Key.SegmentID]
+		if !found {
+			continue
+		}
+		job, err := NewJob(Job{Kind: KindProvider, OwnerID: unit.Key.OwnerID, Epoch: unit.Key.Epoch, SegmentID: unit.Key.SegmentID})
+		if err == nil && receipt.Operation == queue.OperationID(job.Key, StepSpeech) &&
+			rules.ValidateComputeResult(unit, &receipt, uriDigest(unit.Audio.URI)) == nil {
+			matched[unit.Key.SegmentID] = receipt
+		}
+	}
+	return matched
+}
