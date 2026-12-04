@@ -36,7 +36,6 @@ metrics.compare('batch', 'account_deleted', 'allow')
 metrics.memo_result('batch', 'hit')
 metrics.negative_lookup('conversations', 'shadow', 'mismatch')
 shared_cache.OUTCOMES.labels('covered').inc()
-shared_cache.SHADOW.labels('match').inc()
 Counter('unrelated_total', 'Not privacy').inc()
 print('ready', flush=True)
 sys.stdin.read()
@@ -119,10 +118,8 @@ async def test_child_counters_survive_reaping_without_double_count_or_file_growt
                 == attempt
             )
             assert before[('omi_batch_pipeline_privacy_owner_cache_total', (('outcome', 'covered'),))] == attempt
-            assert before[('omi_batch_pipeline_privacy_owner_shadow_total', (('outcome', 'match'),))] == attempt
             assert {name for name, _ in before} == {
                 'omi_batch_pipeline_privacy_owner_cache_total',
-                'omi_batch_pipeline_privacy_owner_shadow_total',
                 'privacy_checks_total',
                 'privacy_check_calls_total',
                 'privacy_check_reads_total',

@@ -333,7 +333,7 @@ void main() {
     expect(parseRecapDate('2026-07-15'), DateTime(2026, 7, 15));
   });
 
-  testWidgets('shows positive desktop watching and proactive stats', (tester) async {
+  testWidgets('shows desktop screen time and no proactive count', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -348,10 +348,91 @@ void main() {
       ),
     );
     await tester.pump();
+    expect(find.byKey(const ValueKey('recap_screen_time_stat')), findsOneWidget);
     expect(find.text('17m'), findsOneWidget);
-    expect(find.text('9'), findsOneWidget);
+    expect(find.text('9'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('no Mac data means no screen time tile', (tester) async {
+    await tester.pumpWidget(_app(_summary(stats: DayStats(totalConversations: 1, totalDurationMinutes: 30))));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('recap_screen_time_stat')), findsNothing);
+  });
+
+  testWidgets('a windowed recap shows its window and opens the conversations it summarized', (tester) async {
+    final summary = _windowed();
+    await tester.pumpWidget(_app(summary));
+    await tester.pump();
+
+    expect(find.textContaining('10:02'), findsOneWidget);
+    expect(find.text('2'), findsWidgets);
+
+    await tester.tap(find.byKey(const ValueKey('recap_conversations_stat')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('recap_conversation_c1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('recap_conversation_c2')), findsOneWidget);
+    expect(find.text('Late call'), findsOneWidget);
+    expect(find.byType(DayConversationsPage), findsNothing);
+  });
+
+  testWidgets('recorded tile lists each summarized conversation longest first', (tester) async {
+    await tester.pumpWidget(_app(_windowed()));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('recap_recorded_stat')));
+    await tester.pumpAndSettle();
+    final bench = tester.getTopLeft(find.byKey(const ValueKey('recap_recorded_c2'))).dy;
+    final late = tester.getTopLeft(find.byKey(const ValueKey('recap_recorded_c1'))).dy;
+    expect(bench, lessThan(late));
+    expect(find.text('18m'), findsOneWidget);
+  });
+
+  testWidgets('screen time tile opens the hourly page', (tester) async {
+    await tester.pumpWidget(_app(_windowed()));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('recap_screen_time_stat')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('recap_screen_hours')), findsOneWidget);
+  });
+}
+
+Widget _app(DailySummary summary) => MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      theme: ThemeData.dark(),
+      home: DailySummaryDetailPage(summaryId: summary.id, summary: summary),
+    );
+
+DailySummary _windowed() {
+  final start = DateTime(2026, 12, 2, 22, 2);
+  return DailySummary(
+    id: 'recap-2026-12-03',
+    date: '2026-12-03',
+    createdAt: DateTime(2026, 12, 3, 22, 3),
+    headline: 'Bench day',
+    overview: 'Bench in the morning.',
+    stats: DayStats(
+      totalConversations: 276,
+      totalDurationMinutes: 24,
+      watchingMinutes: 547,
+      watchingByHour: [
+        for (var i = 0; i < 24; i++) HourMinutes(hour: DateTime(2026, 12, 2, 22 + i), minutes: i % 3 == 0 ? 0 : 40),
+      ],
+    ),
+    windowStart: start,
+    windowEnd: DateTime(2026, 12, 3, 22, 3),
+    conversationRefs: [
+      RecapConversationRef(
+          id: 'c1',
+          title: 'Late call',
+          emoji: '🌙',
+          startedAt: start.add(const Duration(hours: 1)),
+          durationSeconds: 360),
+      RecapConversationRef(
+          id: 'c2', title: 'CV1 bench', emoji: '🔧', startedAt: DateTime(2026, 12, 3, 9, 14), durationSeconds: 1080),
+    ],
+    locations: const [],
+  );
 }
 
 DailySummary _summary({

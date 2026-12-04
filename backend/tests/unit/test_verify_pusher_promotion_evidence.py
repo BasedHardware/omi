@@ -1215,6 +1215,37 @@ def test_live_receipt_treats_downward_api_defaults_as_absent(receipt_builder: Si
     )
 
 
+def test_live_receipt_names_out_of_band_env_without_values(receipt_builder: SimpleNamespace) -> None:
+    # Run 47001650092: kubectl set env / patch left two entries Helm never owned.
+    def template(extra_env: list[dict]) -> dict:
+        env = [{"name": "MEMORY_ENABLED", "value": "on"}, {"name": "SHARED", "value": "a"}, *extra_env]
+        return {"spec": {"containers": [{"name": "pusher", "image": f"repo@{DIGEST}", "env": env}]}}
+
+    rendered = receipt_builder.pod_template_semantic_projection(template([]))
+    live = receipt_builder.pod_template_semantic_projection(
+        template(
+            [
+                {"name": "AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED", "value": "false"},
+                {"name": "NOTES_SHORT_CLIP_FLOOR", "value": "true"},
+            ]
+        )
+    )
+    assert rendered != live
+    difference = receipt_builder.pod_template_semantic_difference(rendered, live)
+    assert difference == "live-only env: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, NOTES_SHORT_CLIP_FLOOR"
+    assert "false" not in difference
+
+    shared = next(item for item in live["container"]["env"] if item["name"] == "SHARED")
+    shared["value"] = "secret-ish"
+    live["container"]["image"] = "repo@other"
+    difference = receipt_builder.pod_template_semantic_difference(live, rendered)
+    assert difference == (
+        "rendered-only env: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, NOTES_SHORT_CLIP_FLOOR; "
+        "differing env: SHARED; differing container fields: image"
+    )
+    assert "secret-ish" not in difference
+
+
 def test_isolated_canary_render_uses_one_proposed_config_map_for_every_reference(
     receipt_builder: SimpleNamespace,
 ) -> None:

@@ -9,6 +9,13 @@ class AppLocalizationsEt extends AppLocalizations {
   AppLocalizationsEt([String locale = 'et']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Jaga salvestamise töökindluse aruandeid';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Saada Omi toele salvestusajad, üleslaadimise olek ja seadme seisund, et aidata uurida puuduvaid salvestisi. Aruanded ei sisalda heli ega transkriptsioone.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Seanss aegus — logige uuesti sisse.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Alustamiseks vajutage Sünkrooni';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Ripats pole ühendatud. Sünkroonimiseks ühendage see.';
@@ -9142,7 +9179,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sünkroonimine on korraks peatatud — see jätkub automaatselt';
 
   @override
-  String get syncCardBackendBusy => 'Omi serverid on hõivatud — sinu salvestised sünkroonitakse, kui maht vabaneb';
+  String get syncCardBackendBusy => 'Üleslaadimine on praegu peatatud';
+
+  @override
+  String get syncCardPausedOnPhone => 'Sinu heli on selles telefonis salvestatud.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Praeguse püsivara versiooni ei õnnestunud tuvastada';
@@ -13344,7 +13384,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Helifailid';
 
   @override
-  String get syncDetailsServerJobs => 'Serveri tööd (valmis / kokku)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Üleslaaditud failid, mis ootavad tulemusi';
 
   @override
   String get syncDetailsCopy => 'Kopeeri üksikasjad klienditoele';
@@ -15663,6 +15703,24 @@ class AppLocalizationsEt extends AppLocalizations {
       'Mõned salvestised on veel teie seadmes. Oodake, kuni need on telefonisse sünkroonitud, ja seejärel alustage uuendust.';
 
   @override
+  String get deleteFromServerTitle => 'Kas kustutada kõikjalt?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'See salvestis on üles laaditud, kuid veel transkribeerimata. Kustutamine eemaldab jäädavalt ka koopia Omi serveritest, nii et seda ei transkribeerita kunagi. Seda ei saa tagasi võtta.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Juba transkribeeritud. Eemaldamiseks kustuta selle vestlus.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Selle salvestise töötlemine jätkub. Saad vestluse kustutada, kui see ilmub.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Siin kustutades eemaldad koopia telefonist. Juba transkribeeritud salvestiste vestlused jäävad alles.';
+
+  @override
   String get batteryRestartToRefresh => 'Taaskäivitage Omi värskendamiseks';
 
   @override
@@ -16548,4 +16606,80 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Vaheta';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'Pane Omi uuendamiseks laadijale. Aku näit võib olla aegunud.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Endiselt ühendatakse · hoidke see telefoni kõrval';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Uuesti proovimiseks puudutage';
+
+  @override
+  String get pairingStopConnecting => 'Peata ühendamine';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Pole lähedal ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Salvestatud';
+
+  @override
+  String get recapRecordedExplainer => 'Selle kokkuvõtte vestlustes salvestatud kõne.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekraaniaeg';
+
+  @override
+  String get recapScreenTimeExplainer => 'Pärineb rakendusest Omi for Mac. Üle 5 minuti kestvaid pause ei arvestata.';
+
+  @override
+  String get recapNoMemories => 'Selles kokkuvõttes pole uusi mälestusi.';
+
+  @override
+  String get recapNoTasks => 'Selles kokkuvõttes pole uusi ülesandeid.';
+
+  @override
+  String get newOwnerOfferTitle => 'Enne kui lähed';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Saa Omi Pro esimene aasta ühekordse hinnaga, mis kehtib ainult uutele omanikele.';
+
+  @override
+  String get newOwnerOfferPeriod => 'esimese aasta eest';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Seejärel $regular/aasta. Tühista igal ajal.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Pakkumine lõpeb $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Võta pakkumine';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Täna võetakse tasu $price. Uueneb hinnaga $regular/aasta, kui sa ei tühista: Seaded > Plaan ja kasutus.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro esimene aasta $price eest kuni $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Uue omaniku hinna viimane päev';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro esimese aasta hind $price kehtib kuni $date';
+  }
 }

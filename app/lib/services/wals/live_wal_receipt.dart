@@ -10,11 +10,13 @@ import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_row.dart';
 import 'wal.dart';
 
 typedef LiveWalBinding = ({String id, String owner, String digest});
-typedef LiveWalIndexEntry = ({LiveWalBinding binding, Object row});
+typedef RetirementBindings = Map<String, LiveWalBinding?>;
+typedef RetirementCandidate = ({String name, LiveWalBinding? binding, bool readable});
 
 enum LiveWalWithheld { invalid, deletedOwner, missingAudio, contentMismatch }
 
@@ -124,28 +126,6 @@ class LiveWalReceipt {
     return (id: id, owner: owner, digest: digest);
   }
 
-  static Map<String, LiveWalIndexEntry> indexBindings(Object? envelope) =>
-      envelope is Map ? bindings(envelope['wals']) : {};
-
-  static Map<String, LiveWalIndexEntry> bindings(Object? rows) {
-    final result = <String, LiveWalIndexEntry>{};
-    final collisions = <String>{};
-    if (rows is! Iterable) return result;
-    for (final row in rows) {
-      if (row is! Map || row['file_path'] is! String) continue;
-      final name = row['file_path'] as String;
-      if (!name.contains('_wr') || !_safeName(name)) continue;
-      final binding = _binding(name, row);
-      if (result.containsKey(name) || binding == null) {
-        collisions.add(name);
-        continue;
-      }
-      result[name] = (binding: binding, row: row);
-    }
-    collisions.forEach(result.remove);
-    return result;
-  }
-
   static Future<({Wal wal, int length, LiveWalBinding binding})?> _read(File entry, String name) async {
     if (await FileSystemEntity.type(entry.path, followLinks: false) != FileSystemEntityType.file ||
         await entry.length() > _maxReceiptBytes) {
@@ -208,12 +188,25 @@ class LiveWalReceipt {
     final record = await _read(pending, name);
     return record != null &&
         record.binding == expected &&
-        !(await _indexedBasenames(primary, backup)).contains(name.toLowerCase()) &&
+        !(await indexedBasenames(primary, backup)).contains(name.toLowerCase()) &&
         await _matchesPurgeAudio(audio, record.length, record.binding.digest);
   }
 
-  static Future<Set<String>> _indexedBasenames(File primary, File backup) async {
+  static Future<Set<String>> indexedBasenames(File primary, File backup, {Set<String> exceptOwners = const {}}) async {
     final names = <String>{};
+    // Read the journal first so a checkpoint between reads can only advance
+    // the snapshot. A torn tail can still name audio, so withhold deletion.
+    final journal = File(walIndexJournalPath(primary.path));
+    final journalType = await FileSystemEntity.type(journal.path, followLinks: false);
+    WalJournalScan? scan;
+    if (journalType != FileSystemEntityType.notFound) {
+      if (journalType != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index journal path');
+      final bytes = await journal.readAsBytes();
+      scan = await offUiIsolate<WalJournalScan>(() => scanWalJournal(bytes),
+          size: bytes.length, threshold: 0, debugName: 'live_wal_purge_journal');
+      if (scan.snapshotId == null || scan.torn) throw const FileSystemException('incomplete WAL index journal');
+    }
+    var hasSnapshot = false;
     final indexes = [primary, backup];
     // Index repair can discard a malformed row while retaining its file
     // reference in the quarantine copy. Missing canonical files alone do
@@ -229,17 +222,33 @@ class LiveWalReceipt {
       final type = await FileSystemEntity.type(index.path, followLinks: false);
       if (type == FileSystemEntityType.notFound && (index == primary || index == backup)) continue;
       if (type != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index path');
-      final content = await index.readAsString();
+      final bytes = await index.readAsBytes();
+      final canonical = index == primary || index == backup;
+      hasSnapshot = hasSnapshot || canonical;
+      final journalScan = canonical ? scan : null;
       names.addAll(await offUiIsolate(() {
-        final rows = (jsonDecode(content) as Map)['wals'] as List;
-        final basenames = <String>[];
-        for (final row in rows) {
-          final filePath = (row as Map)['file_path'];
-          if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
+        final envelope = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        final basenames = <String>{};
+        void include(Iterable<dynamic> rows) {
+          for (final row in rows) {
+            // A purge for deleted accounts must not let their own rows protect their files.
+            if (exceptOwners.contains((row as Map)['owner_uid'])) continue;
+            final filePath = row['file_path'];
+            if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
+          }
+        }
+
+        // Older builds and backup recovery can still reference raw rows.
+        include(envelope['wals'] as List);
+        if (journalScan != null) {
+          final effective =
+              overlayWalJournal(envelope, bytes.length, journalScan, fingerprint: walSnapshotFingerprint(bytes));
+          if (effective.journalApplies) include(effective.entries);
         }
         return basenames;
-      }, size: content.length, threshold: 0, debugName: 'live_wal_purge_index'));
+      }, size: bytes.length, threshold: 0, debugName: 'live_wal_purge_index'));
     }
+    if (scan != null && !hasSnapshot) throw const FileSystemException('missing WAL journal snapshot');
     return names;
   }
 
@@ -269,7 +278,7 @@ class LiveWalReceipt {
           continue;
         }
         if (record == null || !owners.contains(record.binding.owner) || !mayDelete(name)) continue;
-        indexedNames ??= await _indexedBasenames(primary, backup);
+        indexedNames ??= await indexedBasenames(primary, backup);
         if (indexedNames.contains(name.toLowerCase())) continue;
         try {
           final audio = File(path.join(documents.path, name));
@@ -372,10 +381,47 @@ class LiveWalReceipt {
     return (rows: rows, withheld: withheld, budgetExhausted: exhausted, nextAfter: exhausted ? lastAttempted : null);
   }
 
-  static Future<Map<String, LiveWalIndexEntry>> _readIndexBindings(File file) async {
-    final content = await file.readAsString();
-    return offUiIsolate(() => indexBindings(jsonDecode(content)),
-        size: content.length, threshold: 0, debugName: 'live_wal_receipt_index');
+  static RetirementCandidate? retirementCandidate(Object? row, {bool? readable}) {
+    if (row is! Map || row['file_path'] is! String) return null;
+    final name = row['file_path'] as String;
+    if (!name.contains('_wr') || !_safeName(name)) return null;
+    final binding = _binding(name, row);
+    if (readable == null && binding != null) {
+      try {
+        decodeWalIndexRow(row);
+        readable = true;
+      } catch (_) {
+        readable = false;
+      }
+    }
+    return (name: name, binding: binding, readable: readable ?? false);
+  }
+
+  static RetirementBindings retirementBindings(Iterable<RetirementCandidate?> candidates) {
+    final result = <String, LiveWalBinding?>{};
+    final collisions = <String>{};
+    for (final candidate in candidates.nonNulls) {
+      if (candidate.binding == null || result.containsKey(candidate.name)) {
+        collisions.add(candidate.name);
+      } else {
+        // An unreadable bound row still counts for cursor progression.
+        result[candidate.name] = candidate.readable ? candidate.binding : null;
+      }
+    }
+    collisions.forEach(result.remove);
+    return result;
+  }
+
+  static int indexBindingReadsForTesting = 0;
+  static Future<RetirementBindings> readIndexBindings(File file) {
+    indexBindingReadsForTesting++;
+    final filename = file.path;
+    return offUiIsolate(() {
+      // omi-perf-allow: sync-file-io -- dedicated receipt index isolate.
+      final envelope = jsonDecode(File(filename).readAsStringSync());
+      final rows = envelope is Map ? envelope['wals'] : null;
+      return rows is List ? retirementBindings(rows.map(retirementCandidate)) : <String, LiveWalBinding?>{};
+    }, size: 1, threshold: 0, debugName: 'live_wal_receipt_index');
   }
 
   static Future<void> _flushBackupCopy(File file) async {
@@ -431,7 +477,8 @@ class LiveWalReceipt {
   /// durable so repeated calls and app launches eventually visit the full set.
   /// Completing a cursor range starts one persisted wrap pass, so receipts
   /// that became eligible behind the cursor are revisited after a restart.
-  static Future<bool> retireCommitted(File primaryFile, File backupFile) async {
+  static Future<bool> retireCommitted(File primaryFile, File backupFile,
+      {Future<RetirementBindings> Function(File) loadBindings = readIndexBindings}) async {
     try {
       final pending = directory(backupFile.parent);
       if (await FileSystemEntity.type(pending.path, followLinks: false) != FileSystemEntityType.directory ||
@@ -439,10 +486,6 @@ class LiveWalReceipt {
           !await backupFile.exists()) {
         return false;
       }
-      final main = await _readIndexBindings(primaryFile);
-      final backup = await _readIndexBindings(backupFile);
-      if (main.isEmpty || backup.isEmpty) return false;
-
       final cursor = await _readRetirementCursor(pending);
       final after = cursor.after;
       final candidates = SplayTreeMap<String, ({File file, String name})>();
@@ -455,6 +498,13 @@ class LiveWalReceipt {
 
       final hasMore = candidates.length > _maxEntries;
       final page = candidates.entries.take(_maxEntries).toList();
+      // No cursor file and nothing pending: there is nothing to retire or reset,
+      // so neither index is read. Every other path reads both first, as before,
+      // so unusable indexes still leave any cursor file (even a malformed one) as is.
+      if (page.isEmpty && !await File(path.join(pending.path, _retirementCursorName)).exists()) return false;
+      final main = await loadBindings(primaryFile);
+      final backup = await loadBindings(backupFile);
+      if (main.isEmpty || backup.isEmpty) return false;
       if (page.isEmpty) {
         if (cursor.wrapping) {
           await _writeRetirementCursor(pending, after: null, wrapping: false);
@@ -469,11 +519,9 @@ class LiveWalReceipt {
         final entry = candidate.value.file;
         final name = candidate.value.name;
         final primary = main[name], previous = backup[name];
-        if (primary == null || previous == null || primary.binding != previous.binding) continue;
+        if (primary == null || previous == null || primary != previous) continue;
         try {
-          decodeWalIndexRow(primary.row);
-          decodeWalIndexRow(previous.row);
-          if ((await _read(entry, name))?.binding != primary.binding) continue;
+          if ((await _read(entry, name))?.binding != primary) continue;
           if (!backupFlushed) {
             // The existing writer copies its backup without a durability
             // barrier. Pay a sync only when a receipt can actually retire.

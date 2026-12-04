@@ -18,6 +18,15 @@ for fragment in 'kind: Job'; do
   fi
 done
 
+# SCA-6184: the database switch renders only when set, and only in prod.
+[[ "$disabled" != *FIRESTORE_DATABASE_ID* ]] || { echo 'an unset firestoreDatabaseId rendered FIRESTORE_DATABASE_ID' >&2; exit 1; }
+[[ "$(render --set-string firestoreDatabaseId=omi-uc1)" == *'{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}'* ]] ||
+  { echo 'firestoreDatabaseId did not render FIRESTORE_DATABASE_ID' >&2; exit 1; }
+if helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest" \
+    --set-string firestoreDatabaseId=omi-uc1 >/dev/null 2>&1; then
+  echo 'firestoreDatabaseId rendered outside prod' >&2; exit 1
+fi
+
 for switch in migration.enabled; do
   if result="$(render --set-string "$switch=false" 2>&1)" ||
       [[ "$result" != *"$switch:"* || "$result" != *boolean* ]]; then

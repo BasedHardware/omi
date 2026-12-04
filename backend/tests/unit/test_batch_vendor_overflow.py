@@ -335,7 +335,7 @@ def _overflow(readings, clock):
     """GpuOverflow whose sample returns the next (age, waiting) reading synchronously; age None: empty."""
     samples = []
 
-    def sample(now):
+    def sample(now, cap):
         samples.append(now)
         reading = readings.pop(0)
         if isinstance(reading, Exception):
@@ -428,13 +428,13 @@ def test_an_unschedulable_read_answers_not_saturated():
     def refuse(fn):
         raise RuntimeError('executor shut down')
 
-    overflow = GpuOverflow(lambda now: (0.0, BUSY), submit=refuse)
+    overflow = GpuOverflow(lambda now, cap: (0.0, BUSY), submit=refuse)
     assert overflow.saturated() is False
 
 
 def test_cold_process_answers_not_saturated_until_the_read_lands():
     pending = []
-    overflow = GpuOverflow(lambda now: (now - 5000.0, BUSY), submit=pending.append)
+    overflow = GpuOverflow(lambda now, cap: (now - 5000.0, BUSY), submit=pending.append)
     assert overflow.saturated() is False
     assert overflow.saturated() is False and len(pending) == 1  # one read in flight, not two
     pending.pop()()
@@ -449,7 +449,7 @@ def test_store_binding_reads_the_fresh_priority_once_per_process(monkeypatch):
             asked.append(('oldest', priority))
             return now - 5000.0
 
-        def ready_for_capacity(self, priority, now):
+        def ready_for_capacity(self, priority, now, cap=None):
             asked.append(('count', priority))
             return BUSY
 
@@ -480,7 +480,7 @@ def test_priority_samplers_have_independent_refresh_hysteresis_and_failures(monk
                 raise reading
             return now - reading[0]
 
-        def ready_for_capacity(self, priority, now):
+        def ready_for_capacity(self, priority, now, cap=None):
             reads.append(('count', priority, now))
             return readings[priority][1]
 

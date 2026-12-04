@@ -637,6 +637,44 @@ void main() {
       expect(harness.drainedWalIds, ['wal-1', 'due-mobile-batch']);
     });
 
+    for (final trigger in [WakeTrigger.mobileBatchReady, WakeTrigger.liveTailDurable, WakeTrigger.periodic]) {
+      test('${trigger.name}: a phone file that closes during the second background pass', () async {
+        final harness = _TransferHarness(backlog: ['file-1']);
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+        int passes() => harness.liveCaptureDrainPasses + harness.drainPasses;
+
+        final firstGate = harness.drainGate = Completer<void>();
+        final first = harness.coordinator.wake(trigger);
+        while (passes() < 1) {
+          await _settle();
+        }
+        harness.backlog.add('file-2');
+        unawaited(harness.coordinator.wake(trigger));
+        final secondGate = harness.drainGate = Completer<void>();
+        firstGate.complete();
+        while (passes() < 2) {
+          await _settle();
+        }
+        // The last file of the recording: nothing closes after it to wake the coordinator again.
+        harness.backlog.add('file-3');
+        unawaited(harness.coordinator.wake(trigger));
+        harness.drainGate = null;
+        secondGate.complete();
+        await first;
+        await harness.coordinator.waitUntilIdle();
+
+        if (trigger != WakeTrigger.periodic) {
+          expect(harness.drainedWalIds, ['file-1', 'file-2', 'file-3']);
+          expect(harness.discoveryPasses, 0, reason: 'a ready phone file never starts device discovery');
+        } else {
+          // Why a ready phone file is never announced with the periodic wake: its third pass is dropped.
+          expect(harness.drainedWalIds, ['file-1', 'file-2']);
+          expect(harness.backlog, ['file-3']);
+        }
+      });
+    }
+
     test('startup resumes a pending backlog once without loss or duplication', () async {
       final sharedBacklog = <String>['pending-wal'];
       final drainedWalIds = <String>[];

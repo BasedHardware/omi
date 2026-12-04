@@ -431,6 +431,20 @@ void main() {
     return sync;
   }
 
+  test('foreground recovery publishes the daily report from its own bounded census', () async {
+    final sync = await ledger(realCensus: true, reclaimOff: () async => true);
+    await sync.recoverOrphanAudio();
+    final file = File('${dir.path}/orphan_reclaim_dry_run.json');
+    const enabled = bool.fromEnvironment('OMI_ORPHAN_RECLAIM_DRY_RUN', defaultValue: true) &&
+        bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true);
+    expect(await file.exists(), enabled);
+    if (!enabled) return;
+    final bytes = await file.readAsBytes();
+    expect(jsonDecode(utf8.decode(bytes))['census_complete'], true);
+    await sync.recoverOrphanAudio();
+    expect(await file.readAsBytes(), bytes);
+  });
+
   final receiptFrames = List.generate(50, (i) => [i]);
 
   Future<void> captureReceiptAudio(LocalWalSyncImpl sync) async {
@@ -588,6 +602,33 @@ void main() {
     } else {
       await existing!.purgeAccountWals('owner-a');
     }
+  }
+
+  for (final scenario in ['backup reference', 'mismatched journal', 'linked audio']) {
+    test('deleted batch cleanup retains uncertain audio: $scenario', () async {
+      final sync = await ledger(realCensus: true);
+      final file = name(now, 'omimobilebatchphonemic1234567890abcdef1234567890abcdef');
+      final target = await audio('other-owner.bin');
+      final path = '${dir.path}/$file';
+      if (scenario == 'linked audio') {
+        await Link(path).create(target.path);
+      } else {
+        await audio(file);
+      }
+      await json(
+          '$file.batch-journal',
+          row(scenario == 'mismatched journal' ? 'other-owner.bin' : file)
+            ..['device'] = 'omimobilebatchphonemic1234567890abcdef1234567890abcdef');
+      if (scenario == 'backup reference') {
+        await json('wals_backup.json', {
+          'wals': [row(file, 'owner-b')]
+        });
+      }
+      await sync.purgeAccountWals('owner-a');
+      expect(await File(path).exists(), isTrue);
+      expect(await File('$path.batch-journal').exists(), isTrue);
+      expect(await target.exists(), isTrue);
+    });
   }
 
   for (final coldStart in [false, true]) {

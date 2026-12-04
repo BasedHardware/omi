@@ -57,6 +57,8 @@ from database.account_deletion_transitions import (
 )
 from database.firestore_cache import CachePolicy, get_or_fetch, invalidate
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from database.batch_privacy_masked_writes import masked_writes_enabled
+from google.api_core.exceptions import NotFound
 from database.firestore_tier_context import invalidate_subscription, observe_subscription
 from database.person_aliases import (
     dismiss_person_soft,
@@ -258,6 +260,14 @@ def record_user_platform(uid: str, raw_platform: Optional[str]) -> None:
             updates['signup_os'] = os_value
             updates['signup_platform_at'] = now
 
+        if snapshot.exists and masked_writes_enabled():
+            # An existence-preconditioned, field-masked update of telemetry
+            # fields does not rotate the batch privacy token (SCA-3508).
+            try:
+                user_ref.update(updates, **_request_deadline_firestore_kwargs())
+                return
+            except NotFound:
+                pass  # Deleted since the read: fall through to the upsert.
         user_ref.set(updates, merge=True, **_request_deadline_firestore_kwargs())
     except Exception as e:  # noqa: BLE001
         logger.warning("record_user_platform failed for uid=%s: %s", uid, e)
@@ -317,6 +327,23 @@ def set_user_private_cloud_sync_enabled(uid: str, value: bool, *, operation_id: 
     client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
     auto_enroll_db.update_privacy(
         uid, {'private_cloud_sync_enabled': value}, firestore_client=client, operation_id=operation_id
+    )
+
+
+def set_user_pendant_stop_feedback(
+    uid: str, reason: str, details: str, days_without_connection: int, *, firestore_client=None
+) -> None:
+    # Replace the single feedback record. Update cannot recreate a deleted profile.
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    client.collection('users').document(uid).update(
+        {
+            'pendant_stop_feedback': {
+                'reason': reason,
+                'details': details,
+                'days_without_connection': days_without_connection,
+                'timestamp': datetime.now(timezone.utc),
+            }
+        }
     )
 
 

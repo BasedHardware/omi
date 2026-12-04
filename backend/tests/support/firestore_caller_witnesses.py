@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Iterable
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 import database.conversations as conversations_db
 import database.conversation_scan as conversation_scan
@@ -352,7 +352,7 @@ def _run_search_overview(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture
     _stub(monkeypatch, search_router.memories_db, 'count_default_visible_memories', lambda uid: 0)
     _stub(monkeypatch, users_db, 'count_people', lambda uid: 0)
     _stub(monkeypatch, conversations_db, 'count_conversations_with_geolocation', lambda uid: 0)
-    asyncio.run(search_router.get_search_overview(uid='u1'))
+    asyncio.run(search_router.get_search_overview(Request({'type': 'http'}), uid='u1'))
     assert len(capture.calls) == 2, f'expected the starred and folder count call sites, got {capture.calls}'
 
 
@@ -472,6 +472,12 @@ def _run_daily_summary_generation(monkeypatch: pytest.MonkeyPatch, capture: Help
         FROZEN_NOW,
         FROZEN_LATER,
     )
+
+
+def _run_recap_window_read(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    from utils.other import recap_window
+
+    trial(capture, recap_window._read_all, 'u1', FROZEN_NOW, FROZEN_LATER)
 
 
 def _run_completed_day_generation(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
@@ -785,6 +791,14 @@ WITNESSES: dict[str, CallerWitness] = {
             ('daily-summary-generation',),
             1,
             _run_daily_summary_generation,
+        ),
+        CallerWitness(
+            'utils/other/recap_window.py:_read_all:database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            ('daily-summary-generation',),
+            1,
+            _run_recap_window_read,
         ),
         CallerWitness(
             'utils/open_loops/daily.py:run_daily_pass:database.conversations.get_conversations',

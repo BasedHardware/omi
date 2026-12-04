@@ -5,7 +5,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/backend/http/api/payment.dart' show paymentRefusalMessage, useGooglePlayCode;
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/services/billing/play_billing.dart';
-import 'package:omi/utils/analytics/registry/events.g.dart' show UpgradeBillingProviderStage;
+import 'package:omi/utils/analytics/registry/events.g.dart' show CheckoutOpenedProvider, UpgradeBillingProviderStage;
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
@@ -38,6 +38,7 @@ abstract final class PaywallCheckout {
     void Function(String message)? surface,
     int? trialDays,
     String? currency,
+    String? promotionCode,
   }) async {
     final provider = context.read<UsageProvider>();
     final l10n = context.l10n;
@@ -63,6 +64,8 @@ abstract final class PaywallCheckout {
       return PaywallCheckoutOutcome.failed;
     }
     if (provider.playBilledPurchaser) {
+      // A Stripe discount means nothing to Google Play: that offer is never sold there.
+      if (promotionCode != null) return PaywallCheckoutOutcome.failed;
       return _startPlay(context, plan: plan, interval: interval, source: source, report: report, trialDays: trialDays);
     }
     // A build that sells through Google Play starts no Stripe Checkout. A paid Stripe reader (a paywall still
@@ -79,8 +82,8 @@ abstract final class PaywallCheckout {
     }
     PlatformManager.instance.analytics.upgradePlanSelected(plan: plan, billingInterval: interval, source: source);
     try {
-      final session =
-          await provider.createUserCheckoutSession(priceId: priceId, trialDays: trialDays, currency: currency);
+      final session = await provider.createUserCheckoutSession(
+          priceId: priceId, trialDays: trialDays, currency: currency, promotionCode: promotionCode);
       if (!context.mounted) return PaywallCheckoutOutcome.cancelled;
       if (session != null && session['error'] == true) {
         // Checkout's 409 is an existing subscription, not a pending cancellation.
@@ -120,7 +123,17 @@ abstract final class PaywallCheckout {
         report(l10n.couldNotProcessSubscription, error: true);
         return PaywallCheckoutOutcome.failed;
       }
-      final completed = await routeToPage(context, PaymentWebViewPage(checkoutUrl: url));
+      final completed = await routeToPage(
+          context,
+          PaymentWebViewPage(
+            checkoutUrl: url,
+            onPresented: () => PlatformManager.instance.analytics.checkoutOpened(
+              plan: plan,
+              billingInterval: interval,
+              source: source,
+              provider: CheckoutOpenedProvider.stripe,
+            ),
+          ));
       if (completed != true) {
         PlatformManager.instance.analytics.upgradeCancelled();
         return PaywallCheckoutOutcome.cancelled;
@@ -170,6 +183,12 @@ Future<PaywallCheckoutOutcome> _startPlay(
     offer: offer,
     withTrial: withTrial,
     obfuscatedAccountId: config.obfuscatedAccountId,
+    onLaunched: () => analytics.checkoutOpened(
+      plan: plan,
+      billingInterval: interval,
+      source: source,
+      provider: CheckoutOpenedProvider.play,
+    ),
   );
   switch (result.outcome) {
     case PlayPurchaseOutcome.purchased:

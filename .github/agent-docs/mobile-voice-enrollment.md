@@ -12,7 +12,8 @@ audio becomes their voice profile.
   the start with a sound meter, voice-sample progress, Continue (after 15 words)
   and Skip. Hosts supply only the frame and their analytics names.
 - First run: `FirstMemoryStep` (`app/lib/pages/onboarding/first_memory/`) puts
-  it in the Pocket onboarding card after pairing or choosing to continue without a device.
+  it in the Pocket onboarding card when an Omi is connected as the step opens; without one,
+  first run goes past it to the survey (it never asks to pair a second time).
 - Home's "Teach Omi your voice" card and Settings > Voice Profile open
   `VoiceProfilePage` (`app/lib/pages/voice_profile/voice_profile_page.dart`)
   through `openVoiceProfile`. The card shows only with a connected Omi and no
