@@ -6051,10 +6051,17 @@ def assign_sync_conversation(
                 lambda: attempted.get('canonical'),
                 discover_live_candidates,
             )
-        conversation = result[0]
+        conversation, created, _ = result
         log_assignment_observations(conversation, lineage_eligible=lineage_eligible)
         output_ids = [conversation['id'], *(row['id'] for row, _ in conversation.get('_sync_size_rollover_rows', []))]
-        for retired_id in sorted({*output_ids, *absorbed}):
+        retired_ids = {*output_ids, *absorbed}
+        hold = conversation.get(processing_hold.FIELD)
+        if created and isinstance(hold, dict) and hold.get(processing_hold.GO_CANDIDATE) is True:
+            # This assignment created a completed, held source. A listen quiet
+            # check needs an existing in-progress source. A stale wake for an
+            # earlier incarnation will recheck the current lifecycle before use.
+            retired_ids.discard(conversation['id'])
+        for retired_id in sorted(retired_ids):
             stop_quiet_check_for_conversation(uid, retired_id, firestore_client=client)
         if defer_index is not None:
             # Coalesce the lineage's retryable donor deletes once per flush.
