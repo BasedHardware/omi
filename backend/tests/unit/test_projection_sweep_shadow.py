@@ -18,7 +18,7 @@ from prometheus_client import CollectorRegistry, generate_latest
 from database.batch_pipeline_store import FirestoreStore
 from database.jobstore.dual_store import DualStore
 from tests.unit.test_batch_pipeline_owner_chain_projection import ResultLog, projector_for
-from tests.unit.test_batch_pipeline_projection_stock_pace import NOW, settings  # noqa: F401  (autouse fixture)
+from tests.unit.test_batch_pipeline_projection_stock_pace import NOW, pace_on, settings  # noqa: F401  (autouse fixture)
 from tests.unit.test_batch_pipeline_sweep_owner_chain import Recording
 from utils.batch_pipeline import projection, projection_discovery, projection_overlap, projection_sweep_shadow
 from utils.batch_pipeline import metrics
@@ -179,7 +179,7 @@ def test_shadow_makes_no_extra_reads_and_changes_no_behaviour(monkeypatch, sketc
     assert on.projector.drain_requests == off.projector.drain_requests
     assert on.projector.chain_followups == off.projector.chain_followups
     assert on.projector.has_async_followups == off.projector.has_async_followups
-    # Shadow off exports nothing.
+    # The disabled shadow records no observations.
     assert off.metrics == ({}, 0, {}, 0)
     rows, shards, missing, capacity = on.metrics
     assert missing == {}
@@ -225,14 +225,21 @@ def test_disabled_shadow_does_nothing(monkeypatch):
     assert shadow.rows == {} and shadow.requested == set()
 
 
-def test_observer_failures_never_reach_the_sweep(monkeypatch):
-    monkeypatch.setattr(projection_overlap, 'observe_page', Mock(side_effect=RuntimeError('boom')))
+def test_observer_failures_never_reach_the_sweep(monkeypatch, caplog):
+    monkeypatch.setattr(projection_overlap, 'observe_page', Mock(side_effect=RuntimeError('boom-uid-a')))
+    monkeypatch.setattr(projection_sweep_shadow, '_warned_at', [float('-inf')])
+    caplog.set_level('WARNING', logger=projection_sweep_shadow.__name__)
     shadow = SweepShadow(NAMESPACE)
     shadow.page(['a'], {'a': object()}, lambda _: 'main', 100)
     shadow.row('main', 'completed')
     shadow.request('uid-a')
     shadow.finish()
     assert shadow.rows == {} and shadow.requested == set()
+    # One rate-limited warning for both failures, with no exception payload, row or owner.
+    assert [record.getMessage() for record in caplog.records] == [
+        'event=batch_projection action=sweep_shadow outcome=observer_error stage=page'
+    ]
+    assert 'uid-a' not in caplog.text and 'boom' not in caplog.text
 
 
 @pytest.mark.parametrize('key, shard', [('0' * 64, 0), ('00000003' + 'f' * 56, 3), ('ffffffff', 3)])
@@ -306,7 +313,8 @@ def test_firestore_page_snapshots_cost_no_extra_stream(monkeypatch, pagination):
     monkeypatch.setattr(projection_discovery, 'projection_striping_enabled', lambda: False)
     rows = [(f'seg-{n}', {'committed_at': float(n), 'owner_key': f'{n:064x}'}) for n in range(5)]
     reads = {}
-    for reuse in (None, {}):
+    filled = {}
+    for reuse in (None, filled):
         client = Client(rows)
         store = object.__new__(QueryStore)
         store.fake, store.namespace = client, NAMESPACE
@@ -314,6 +322,25 @@ def test_firestore_page_snapshots_cost_no_extra_stream(monkeypatch, pagination):
         page = ProjectionDiscovery(store).next(limit=100, **options)
         reads[reuse is None] = (page, client.streams)
     assert reads[True] == reads[False] == ([sid for sid, _ in rows], 1)
+    # The reuse dict holds exactly the streamed documents, and the shadow reads owner_key off them.
+    assert list(filled) == [sid for sid, _ in rows]
+    assert [projection_sweep_shadow.snapshot_owner_key(filled[sid]) for sid, _ in rows] == [
+        row['owner_key'] for _, row in rows
+    ]
+
+
+def test_a_paced_newest_only_pass_records_the_half_page_it_read(monkeypatch, sketches):
+    pace_on(monkeypatch)
+    log, recorder, projector = build(shadow=True)
+    clock = [1_000.0]
+    projector.stock_pace.monotonic = lambda: clock[0]
+    projector.sweep()  # a new process reads the stock at once: assignment page + finish page
+    clock[0] += 60  # stock scan not due
+    before, calls = shadow_samples(), len(recorder.calls)
+    projector.sweep()
+    limits = [dict(call[2]).get('limit') for call in recorder.calls[calls:] if call[0] == 'projection_page']
+    assert limits == [50]  # newest-only
+    assert delta(before, shadow_samples())[3] == 50
 
 
 # --- scrape and label bounds --------------------------------------------------------------------

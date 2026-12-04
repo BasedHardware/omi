@@ -72,7 +72,8 @@ SWEEP_SHADOW_ROWS = Counter(
 )
 SWEEP_SHADOW_OWNER_SHARD = Counter(
     'omi_batch_pipeline_sweep_shadow_owner_shard_total',
-    'Distinct owners per projection sweep page, by owner_key hash shard',
+    'Owner visits by owner_key hash shard: one per owner per projection sweep page, so an owner on several pages '
+    'counts on each. Size distinct owners from the sweep_owners HLL sketch',
     ['shards', 'shard'],
 )
 SWEEP_SHADOW_OWNER_MISSING = Counter(
@@ -82,7 +83,8 @@ SWEEP_SHADOW_OWNER_MISSING = Counter(
 )
 SWEEP_SHADOW_LEADER_CAPACITY = Counter(
     'omi_batch_pipeline_sweep_shadow_leader_capacity_rows_total',
-    'Page rows one sweep pass may read at its page size; the per-instance rate is one leader\'s row capacity',
+    'Row limit each projection sweep read actually used (half a page on a paced newest-only pass); the '
+    'per-instance rate is one leader\'s row capacity',
 )
 for _read in SWEEP_SHADOW_READS:
     SWEEP_SHADOW_OWNER_MISSING.labels(_read)

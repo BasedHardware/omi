@@ -71,7 +71,7 @@ class OverlapObserver:
         )
         self.pages = Counter(
             f'{PREFIX}_pages_total',
-            'Successful observed projection discovery pages, including empty pages',
+            'Successful observations, including empty ones: one per discovery page; sweep_requested once per sweep pass',
             labels,
             registry=registry,
         )

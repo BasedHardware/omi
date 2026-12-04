@@ -11,6 +11,8 @@ per-instance rate of the leader-capacity counter says whether one scanner fits.
 """
 
 import logging
+import threading
+import time
 from collections import Counter
 from collections.abc import Callable
 from typing import Any
@@ -28,6 +30,19 @@ from utils.batch_pipeline.metrics import (
 from utils.batch_pipeline.scheduler import owner_key
 
 logger = logging.getLogger(__name__)
+WARN_INTERVAL_SECONDS = 300.0
+_warned_at = [float('-inf')]
+_warn_lock = threading.Lock()
+
+
+def warn_failure(stage: str) -> None:
+    """At most one warning per interval per process; never the exception payload (rows or keys)."""
+    now = time.monotonic()
+    with _warn_lock:
+        if now - _warned_at[0] < WARN_INTERVAL_SECONDS:
+            return
+        _warned_at[0] = now
+    logger.warning('event=batch_projection action=sweep_shadow outcome=observer_error stage=%s', stage)
 
 
 def owner_shard(key: object) -> int | None:
@@ -84,7 +99,7 @@ class SweepShadow:
                     SWEEP_SHADOW_OWNER_MISSING.labels(label).inc(n)
             SWEEP_SHADOW_LEADER_CAPACITY.inc(max(0, capacity))
         except Exception:
-            logger.debug('Sweep shadow page observation failed; sweep unchanged')
+            warn_failure('page')
 
     def row(self, read: str, outcome: str) -> None:
         if self.namespace is not None:
@@ -106,7 +121,7 @@ class SweepShadow:
                 self.namespace, [owner_key(owner_id) for owner_id in self.requested], 'sweep_requested'
             )
         except Exception:
-            logger.debug('Sweep shadow pass observation failed; sweep unchanged')
+            warn_failure('pass')
         finally:
             self.rows.clear()
             self.requested.clear()
