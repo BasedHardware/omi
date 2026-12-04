@@ -116,9 +116,10 @@ class ReadinessTest(unittest.TestCase):
             sql = daily_stage_medians(data, json.loads(series.read_text()))
             self.assertIn("'old', 600", sql)
             self.assertIn("'fresh', 5", sql)
-            self.assertEqual(
-                len(saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)), 8
-            )
+            views = saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)
+            self.assertEqual(len(views), 8)
+            self.assertIn("'interval_p50', 'all', 'all', 5.0, 495.0", views["conversation_readiness_calendar"])
+            self.assertIn("'interval_p50', 'all', 'old', 600.0, 20.0", views["conversation_readiness_calendar"])
 
 
 if __name__ == "__main__":

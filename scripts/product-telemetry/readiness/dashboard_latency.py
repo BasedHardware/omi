@@ -124,7 +124,7 @@ if __name__ == "__main__":
         for r in selected
     }
     week_start = expected["last7d"]["start"]
-    start = collection_start = min(r["start"] for r in selected)
+    start = collection_start = ref.get("window_start", min(r["start"] for r in selected))
     expected.update({
         (r["period"], r["start"]): r for r in ref["rows"]
         if r["period"] in ("week", "month") and r["group"] == r["audio"] == "all"

@@ -62,9 +62,13 @@ def tile_definitions(manifest, args):
     bindings = dict(treatment=args.treatment, control=args.control)
     series = read(args.series)
     label = datetime.fromtimestamp(series["cutoff"], ZoneInfo("America/New_York"))
-    first = min((datetime.fromtimestamp(r["start"], label.tzinfo) for r in series.get("rows", []) if r["period"] == "day"), default=label - timedelta(days=7))
+    # Older snapshots use the same seven-day lookback from local midnight.
+    first = label - timedelta(days=7)
+    if "window_start" in series:
+        first = datetime.fromtimestamp(series["window_start"], label.tzinfo)
+    start_format = "%b %-d" if first.year == label.year else "%b %-d, %Y"
     bindings.update(
-        coverage=first.strftime("%b %-d" if first.year == label.year else "%b %-d, %Y") + "–" + label.strftime("%b %-d, %Y"),
+        coverage=first.strftime(start_format) + "–" + label.strftime("%b %-d, %Y"),
         churn_periods=(HERE / "queries/churn-periods.hogql").read_text().strip(),
         cutoff_label=label.strftime("%B %-d, %Y at %-I:%M %p New York time"),
         dashboard_url=f"{args.host.rstrip('/')}/project/{args.project}/dashboard/{args.dashboard}",

@@ -31,14 +31,14 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
      --series "$OUT/series.json" > "$OUT/tiles.jsonl"
    ```
 
-   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links. When upgrading a dashboard with a single **Conversation readiness within 5 minutes** tile, update that insight in place with the Fresh audio definition and create the Old audio insight if missing. Apply the new layout to place them side by side.
+   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links. When upgrading a dashboard with a single **Conversation readiness within 5 minutes** tile, rename it to **Fresh audio · Conversation readiness within 5 minutes**, apply the generated query and visual settings to that insight and create the Old audio insight if missing. Apply the new layout to place them side by side.
 4. Fetch the dashboard with `dashboard-get`. Save the dashboard object containing its ID, complete tile list and customization to `$OUT/dashboard.json`. Run `python3 build.py layout "$OUT/dashboard.json"` and apply the emitted `dashboard-update` after all insights have tiles. Grouped text tiles also receive group membership in this step. Run each section's insights to verify data access.
 
 ## Timeline
 
 Choose **Daily · 30 days**, **Weekly · 12 weeks**, or **Monthly · 6 months** to set the time scale across the dashboard. **Chart default** restores the original windows. A bounded dashboard date override selects a custom range. The three recording-mode comparisons follow the time window. Cards labeled Today or Trailing 7 days retain their named windows.
 
-Firestore charts cover the dates of the supplied snapshot. The calendar view pools raw observations into New York calendar weeks starting Monday and calendar months. The first and last buckets can be partial. Readiness percentages use conversation counts for the period. The legacy account median applies the five-record threshold within each period. Refresh all collectors when upgrading older snapshot files to generate the calendar distributions.
+Firestore charts cover the dates of the supplied snapshot. The calendar view pools raw observations into New York calendar weeks starting Monday and calendar months. The first and last buckets can be partial. The snapshot covers up to eight local dates and includes 48 hourly buckets. Stripe and phone queries use their existing PostHog project time zone. Readiness percentages use conversation counts for the period. The legacy account median applies the five-record threshold within each period. Refresh all collectors when upgrading older snapshot files to generate the calendar distributions.
 
 ## Restore the Phone resources layout
 
@@ -60,6 +60,3 @@ For this SQL insight, `age_bucket` binds to the conversation audio class from Fi
 - Transcript readiness requires persisted speech coverage for an automatically ended v3 conversation eventually visible on Home. Unmatched conversations use their speech-landed timestamp. Combined readiness takes the later of transcript readiness and document creation. The selector applies to seven speed charts. The two audio comparisons, stage funnel and percentile lines have fixed definitions.
 - The time budget stacks only ordered, fully traced conversations, capped at five minutes. The percentile charts use uncapped elapsed times and valid adjacent intervals, with separate sample sizes for conversations and deduplicated audio units. Missing completion timestamps reduce coverage. Recent observations have less follow-up.
 - Diagnostic opens count every mobile `Diagnostics Opened` event. The churn-analysis ratio divides distinct openers by distinct `Conversation List Item Clicked` users in the same calendar period, counting each group independently. The OS filter includes iOS, iPadOS and Android. Weeks start on Monday. The selected date range can cut off the first or last period.
-
-
-The two integer properties ride on the existing event under its existing sampling rule. The chart uses a bounded date filter on PostHog events. It adds no capture call, Firestore operation, scheduled refresh, or warehouse import.

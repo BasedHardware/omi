@@ -121,5 +121,5 @@ if __name__ == "__main__":
                 **c,
             )
         )
-    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, rows=rows)))
+    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, window_start=start, rows=rows)))
     print("published file rows", len(rows), flush=True)
