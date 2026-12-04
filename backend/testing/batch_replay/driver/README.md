@@ -35,3 +35,10 @@ CLI validation. Its decision payloads come from the second Python run. The built
 stale lease recognition (`test_aa_compares_strict_payload_and_checks_lease_binding`).
 `test_loopback_candidate_transport` exercises a sandboxed protocol peer,
 including process startup, step order, checkpoints and stream collection.
+
+`--final` snapshots the quiet Python simulator's persisted conversation and
+projection state and derives paid vendor counts from recorded provider
+submissions. `--aa --final` checks that snapshot under both reference schedules.
+With a candidate, the driver sends the pinned PCM and requests one final
+snapshot after the script. It retains edit-level decision comparison as the
+default.

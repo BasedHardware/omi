@@ -43,3 +43,11 @@ durable cache-hit preparation, S08 release, and S09 expiry. Scripted retry
 and lost-response steps only move the affected rows in the private replay
 database. The comparator still treats exact database-clock instants as
 insufficient evidence.
+
+Pass `--final` to `local.sh` to exercise the Go session log and compare
+published transcript text, speech seconds and paid vendor calls by route.
+The candidate stages pinned synthetic PCM, admits the case's prepared chunks
+through the production intake, then drives SQL claims, settlement and the
+production Firestore writer. It reads final transcripts from the emulator and
+counts logical document operations and top-level SQL statements in the script
+window. By default `local.sh` still drives the decision-stream kernel.
