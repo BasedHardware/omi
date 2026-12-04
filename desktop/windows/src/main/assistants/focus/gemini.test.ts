@@ -54,6 +54,16 @@ describe('analyzeScreenshot — retry classification', () => {
     expect(h.fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('selects 120 seconds for self-hosted builds', async () => {
+    vi.stubEnv('MAIN_VITE_SELF_HOSTED', '1')
+    vi.resetModules()
+    const { REQUEST_TIMEOUT_MS, analyzeScreenshot: analyze } = await import('./gemini')
+    expect(REQUEST_TIMEOUT_MS).toBe(120_000)
+    vi.unstubAllEnvs()
+    vi.resetModules()
+    expect(typeof analyze).toBe('function')
+  })
+
   it('does NOT retry a genuine session sign-out (single attempt, AbortError)', async () => {
     const ctrl = new AbortController()
     ctrl.abort() // the user signed out before the request went out

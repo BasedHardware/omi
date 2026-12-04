@@ -6,12 +6,16 @@
 // polling." So this is the single call that turns the whole proactive stack on.
 import { ipcMain } from 'electron'
 import { is } from '@electron-toolkit/utils'
-import { registerAssistant } from '../core/coordinator'
+import { getAssistantCoordinator, registerAssistant } from '../core/coordinator'
 import { latestRewindFrame } from '../../ipc/db'
 import { getFocusAssistant } from './focusAssistant'
 import { migrateFocusPromptIfNeeded } from './promptStore'
 
 let registered = false
+
+export function isFocusAnalysisRunning(): boolean {
+  return getAssistantCoordinator().isAnalyzing('focus')
+}
 
 export function registerFocusAssistant(): void {
   if (registered) return

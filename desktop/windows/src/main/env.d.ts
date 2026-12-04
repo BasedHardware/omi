@@ -9,6 +9,8 @@ interface ImportMetaEnv {
   /** Self-hosted builds: disables the auto-updater (MAIN_VITE_OMI_UPDATER_DISABLED=1), so a
    *  feed update cannot replace a private build with the stock app. */
   readonly MAIN_VITE_OMI_UPDATER_DISABLED?: string
+  /** Self-hosted builds use slower private inference hosts for background assistant calls. */
+  readonly MAIN_VITE_SELF_HOSTED?: string
   /** Self-hosted builds: WebSocket base for the STT lane (omiListen.ts). */
   readonly VITE_OMI_LISTEN_WS_BASE?: string
   /** Self-hosted builds: main accepts the Auth Emulator's unsigned (alg none) ID

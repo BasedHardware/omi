@@ -43,6 +43,7 @@ const MANUAL_SESSION_POLL_MS = 500
 /** Manual retry: 3 attempts, 5s between (Mac's generateNow backoff). */
 
 let isGenerating = false
+let generationInFlight = false
 let timer: ReturnType<typeof setInterval> | null = null
 
 /** Local calendar date `YYYY-MM-DD` for the once-per-day gate. Local (not UTC) so
@@ -121,6 +122,11 @@ export async function runGoalGenerationIfDue(): Promise<void> {
   }
 }
 
+/** Startup scheduling hook: true while the auto-generation run is doing work. */
+export function isGoalGenerationRunning(): boolean {
+  return generationInFlight
+}
+
 /**
  * Manual phase 1 (Suggest button IPC): GENERATE a candidate for the renderer to
  * preview. Bypasses the day + count gates — the user asked directly — but waits
@@ -158,7 +164,10 @@ export async function acceptGoalCandidate(candidate: GoalCandidate): Promise<Gen
  */
 export function startGoalScheduler(): void {
   const kick = (): void => {
-    void runGoalGenerationIfDue()
+    generationInFlight = true
+    void runGoalGenerationIfDue().finally(() => {
+      generationInFlight = false
+    })
   }
 
   if (getBackendSession()) kick()

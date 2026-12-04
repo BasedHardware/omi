@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Self-hosted startup assistants now run sequentially with 20-second spacing and allow up to 120 seconds for inference."
+  ]
+}

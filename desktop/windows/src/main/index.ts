@@ -120,11 +120,12 @@ import { removeFromIndex as removeTaskFromEmbeddingIndex } from './tasks/taskEmb
 import { createGlowWindow, registerGlowIpc, destroyGlow } from './glow/glowWindow'
 import { setTokenRefresher } from './assistants/core/session'
 import { makeRendererTokenRefresher } from './assistants/core/tokenPull'
-import { registerFocusAssistant } from './assistants/focus/register'
-import { registerMemoryAssistant } from './assistants/memory/register'
+import { isFocusAnalysisRunning, registerFocusAssistant } from './assistants/focus/register'
+import { isMemoryAnalysisRunning, registerMemoryAssistant } from './assistants/memory/register'
 import { registerTaskAssistant, bringUpTaskEmbeddingIndex } from './assistants/tasks/register'
 import { startTaskPromotionService } from './assistants/tasks/promotionService'
 import { registerGoalGeneration } from './assistants/goals/register'
+import { isGoalGenerationRunning } from './assistants/goals/schedule'
 import { startRendererServer, rendererBaseUrl } from './rendererServer'
 import { startRewindCapture } from './rewind/captureService'
 import {
@@ -138,7 +139,7 @@ import { startOrphanSweep } from './rewind/orphanSweep'
 import { prewarmPrimarySourceId } from './rewind/sourceId'
 import { perfMark, flushPerfMarks } from '../shared/perf'
 import { startStartupProfiler } from './dev/startupProfiler'
-import { scheduleStartupSteps } from './startupScheduler'
+import { scheduleStartupAssistants, scheduleStartupSteps } from './startupScheduler'
 // Dev-only benchmarking / sandbox machinery. Every call below is behind
 // `import.meta.env.DEV`, so this module is tree-shaken out of packaged main.
 import * as devBench from './dev/bench'
@@ -1220,16 +1221,6 @@ app.whenReady().then(async () => {
         // auto-capture via the capture window. No-op off-Windows; 'off' mode keeps
         // the machine latched silent.
         { name: 'meetingMonitor', run: () => startMeetingMonitor({ getCaptureWc }) },
-        // Track 3 (Focus assistant): register it with the coordinator, which brings
-        // up the shared screen-analysis loop (gated on screenAnalysisEnabled). The
-        // loop only polls frames once an assistant is registered, so this is the call
-        // that turns the proactive stack on. The glow window above is pre-created; the
-        // renderer relays a session that Focus (and the AI profile reader) use.
-        { name: 'focusAssistant', run: () => registerFocusAssistant() },
-        // Track 3 (Memory assistant): Mac's interval-based single-shot memory
-        // extractor. A coordinator peer to Focus/Insight (same shared loop); no glow,
-        // no notification — it records durable facts silently.
-        { name: 'memoryAssistant', run: () => registerMemoryAssistant() },
         // Track 3 (Task assistant): Mac's screen→task extractor. A coordinator peer to
         // Focus/Insight/Memory (same shared loop) that stages tasks silently, gated on
         // the `taskEnabled` setting (default ON, under the screenAnalysisEnabled master).
@@ -1242,16 +1233,24 @@ app.whenReady().then(async () => {
         // tasks the inline post-extraction promote leaves behind (a frame stages N tasks
         // but the 30s debounce only promotes task 1) and promotes app-closed backlog on
         // sign-in. Unconditional (not taskEnabled-gated), matching Mac.
-        { name: 'taskPromotion', run: () => startTaskPromotionService() },
-        // Track 3 (Goals, Wave C): client-side goal auto-generation. NOT a coordinator
-        // peer — it's a time-triggered job (no screen frames). Registers the manual
-        // Suggest IPC and starts the periodic scheduler; both no-op until a session is
-        // relayed and the goalAutoGenerationEnabled toggle is on (default OFF).
-        { name: 'goalGeneration', run: () => registerGoalGeneration() },
+        { name: 'taskPromotion', run: () => startTaskPromotionService() }
       ],
       undefined,
       undefined,
       isQuitting
+    )
+    // Inference-heavy background assistants get their own startup slots, with
+    // time for the user's first request between them. Skip a slot if its previous
+    // assistant is still running.
+    scheduleStartupAssistants(
+      [
+        { name: 'focusAssistant', run: () => registerFocusAssistant() },
+        { name: 'memoryAssistant', run: () => registerMemoryAssistant() },
+        { name: 'goalGeneration', run: () => registerGoalGeneration() }
+      ],
+      undefined,
+      isQuitting,
+      () => isFocusAnalysisRunning() || isMemoryAnalysisRunning() || isGoalGenerationRunning()
     )
     // Warm the (slow) screen-source-id cache a few seconds later, off the critical
     // path, so enabling capture later is an instant cache hit.

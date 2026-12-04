@@ -19,13 +19,16 @@ import { timedStep } from './dev/startupProfiler'
 export interface StartupStep {
   /** Stable label (also used for per-step startup-profiler attribution). */
   name: string
-  run: () => void
+  run: () => void | Promise<unknown>
 }
 
 /** Default spacing between steps: ~1.5 display frames at 60Hz — enough for the
  *  compositor/input to be serviced between steps without stretching the whole
  *  schedule out noticeably. */
 export const DEFAULT_STEP_GAP_MS = 24
+
+/** Delays between the three inference-heavy startup assistants. */
+export const ASSISTANT_STARTUP_DELAYS_MS = [0, 20_000, 40_000] as const
 
 export type TimerFn = (cb: () => void, ms: number) => unknown
 
@@ -57,5 +60,43 @@ export function scheduleStartupSteps(
         console.warn(`[startup] step "${step.name}" failed: ${(e as Error).message}`)
       }
     }, i * gapMs)
+  })
+}
+
+/** Start heavy assistants only after earlier starts have finished. A start that
+ *  is still running at its slot is skipped, preserving time for interactive work. */
+export function scheduleStartupAssistants(
+  steps: StartupStep[],
+  setTimerFn: TimerFn = setTimeout,
+  shouldStop?: () => boolean,
+  isPreviousRunning?: () => boolean
+): void {
+  let previousRunning = false
+  steps.forEach((step, i) => {
+    setTimerFn(
+      () => {
+        if (shouldStop?.() || previousRunning || isPreviousRunning?.()) return
+        previousRunning = true
+        const finish = (): void => {
+          previousRunning = false
+        }
+        try {
+          timedStep(step.name, () => {
+            const result = step.run() as unknown
+            if (result && typeof (result as Promise<unknown>).then === 'function') {
+              void (result as Promise<unknown>)
+                .catch((e) => {
+                  console.warn(`[startup] step "${step.name}" failed: ${(e as Error).message}`)
+                })
+                .finally(finish)
+            } else finish()
+          })
+        } catch (e) {
+          console.warn(`[startup] step "${step.name}" failed: ${(e as Error).message}`)
+          finish()
+        }
+      },
+      ASSISTANT_STARTUP_DELAYS_MS[i] ?? i * 20_000
+    )
   })
 }
