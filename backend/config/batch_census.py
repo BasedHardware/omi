@@ -432,6 +432,11 @@ JOB_ENTRIES = (
         note='dwell since admission; the 7-day held deadline stays in custody metadata',
     ),
     _job(
+        'quarantine_parked',
+        alarm=Alarm(),
+        note='custody only; excluded from deep backlog and merge-pending census; operator requeue within staged retention',
+    ),
+    _job(
         'privacy_blocked',
         ceiling=10_000,
         reason_field='privacy_blocked_reason',
