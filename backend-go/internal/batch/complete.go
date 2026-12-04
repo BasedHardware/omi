@@ -87,6 +87,8 @@ func (c CompletionWorker) prepare(ctx context.Context, g queue.Guarded, snapshot
 	usage.SpeechSeconds = decision.SpeechSeconds
 	usage.PriorCharge = snapshot.Settlement.PriorCharge
 	usage.PartialLedger = snapshot.Settlement.PartialLedger
+	usage.Completed = snapshot.Settlement.Existing != nil && !usage.PartialLedger
+	usage.ReplayPartial = decision.ReplayPartial
 	usage.SourceDeleted = decision.Result.Reason == rules.ReasonSourceDeleted
 	receipt, err := c.Ledger.PrepareCompletion(ctx, g, CompletionWrite{
 		Snapshot: snapshot, Decision: decision, Usage: rules.SettleUsage(usage), Status: status,
