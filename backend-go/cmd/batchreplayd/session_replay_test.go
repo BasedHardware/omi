@@ -19,7 +19,7 @@ func TestSessionReplayPublishesQuietTranscript(t *testing.T) {
 	ctx := t.Context()
 	timeline := readReplayFixture(t, "fixtures/public-libri-v1.json")
 	raw := readReplayFixture(t, "corpus/S/s01-three-units.json")
-	pcm := []byte{1, 2, 3, 4}
+	pcm := make([]byte, 105*16000*2)
 	digest := sha256.Sum256(pcm)
 	pin := hex.EncodeToString(digest[:])
 	raw = bytes.ReplaceAll(raw, []byte("1bb47081d027873a8680fd3a49d1aa8251d802b40e1617465cf3e5bf489c2b81"), []byte(pin))
@@ -47,7 +47,7 @@ func TestSessionReplayPublishesQuietTranscript(t *testing.T) {
 	replayOK(t, replay.finish(ctx))
 	state, settled, input, err := replay.snapshot(ctx)
 	replayOK(t, err)
-	if settled != 1 || input != 3 || len(state.Uploads) != 1 || len(state.Conversations) != 1 {
+	if settled != 3 || input != 3 || len(state.Uploads) != 1 || len(state.Conversations) != 1 {
 		t.Fatalf("settled=%d input=%d uploads=%d conversations=%d", settled, input, len(state.Uploads), len(state.Conversations))
 	}
 	u, conv := state.Uploads[0], state.Conversations[0]

@@ -2,16 +2,16 @@ package batchstub
 
 import (
 	"encoding/json"
-	"math"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batchcompare"
 )
 
 const SessionDigestSecret = "omi-batch-replay-v1-synthetic"
 
-// SessionInput is one upload. Captures identify the reference's unit-sized
-// evidence intervals inside it. The session log still ingests one chunk.
+// SessionInput is one upload or a prepared PCM chunk from that upload.
+// Captures identify the pinned unit intervals used by the reference.
 type SessionInput struct {
 	Ref, Owner, ContentDigest, Target, Device string
 	PrivacyGeneration                         int64
@@ -61,8 +61,6 @@ func (c KernelCorpus) SessionInput(ref string) (SessionInput, error) {
 	return input, nil
 }
 
-func (c KernelCorpus) FixtureTime() time.Time { return c.view.now }
-
 // SessionSpeech reads the recorded VAD without consuming a compute fault.
 func (c KernelCorpus) SessionSpeech(input SessionInput) bool {
 	probe := recognizer{timeline: c.view.recognizer.timeline}
@@ -81,41 +79,13 @@ type SessionResult struct {
 }
 
 func (c KernelCorpus) SessionResult(input SessionInput) (SessionResult, error) {
-	var result SessionResult
-	words := make([]map[string]any, 0)
-	spans, turns := make([]span, 0), make([]span, 0)
-	for _, capture := range input.Captures {
-		p := c.view.pieces[capture.ID]
-		out := c.view.recognizer.read(p)
-		if out.fault != "" {
-			result.Fault = out.fault
-		}
-		for _, word := range out.words {
-			words = append(words, map[string]any{
-				"word": word.Text, "timestamp": []float64{p.start() + word.Start, p.start() + word.End},
-				"speaker": word.Speaker,
-			})
-		}
-		for _, vad := range out.vad {
-			left := math.Round((p.start()+vad.Start)*16000) / 16000
-			right := math.Round((p.start()+vad.End)*16000) / 16000
-			if right > left {
-				spans = append(spans, span{Start: left, End: right})
-				result.Speech += right - left
-			}
-		}
-		for _, turn := range out.turns {
-			turn.Start, turn.End = turn.Start+p.start(), turn.End+p.start()
-			turns = append(turns, turn)
-		}
+	p := c.view.pieces[input.Captures[0].ID]
+	unit := batch.Unit{Key: batch.UnitKey{SegmentID: p.id}, DurationSeconds: p.end() - p.start()}
+	recorded, err := c.Recognize(batch.ComputeLease{Unit: unit})
+	if err != nil {
+		return SessionResult{}, err
 	}
-	payload, err := json.Marshal(map[string]any{
-		"words": words, "speech_spans": spans, "diarization": map[string]any{"turns": turns},
-		"audio_seconds": input.End - input.Start, "speech_seconds": result.Speech,
-		"language": c.view.recognizer.timeline.Language,
-	})
-	result.Payload = payload
-	return result, err
+	return SessionResult{Payload: recorded.Payload, Speech: *recorded.Receipt.SpeechSeconds, Fault: recorded.Fault}, nil
 }
 
 // SpeechCaptures maps a published upload to the reference's speech-bearing

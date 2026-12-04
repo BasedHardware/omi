@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
@@ -33,7 +34,7 @@ type sessionReplay struct {
 
 type sessionUpload struct {
 	input batchstub.SessionInput
-	key   session.IdempotencyKey
+	keys  []session.IdempotencyKey
 }
 
 func openSessionReplay(ctx context.Context, k *kernel, name, sha string) (*sessionReplay, error) {
@@ -105,16 +106,47 @@ func (r *sessionReplay) admit(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
-	chunk, _, err := r.intake.Admit(ctx, input.Owner, session.Audio{
-		Bytes: pcm, CaptureStart: input.Start, Duration: input.End - input.Start,
-		Route: session.GPU, Silent: !r.SessionSpeech(input), Metadata: metadata,
-	})
+	audio, inputs, err := r.preparedAudio(input, pcm, metadata)
 	if err != nil {
 		return err
 	}
-	r.uploads[ref] = sessionUpload{input: input, key: chunk.Key}
-	if _, found := r.chunks[chunk.Key]; !found {
-		r.chunks[chunk.Key] = input
+	receipt, err := r.intake.AdmitUpload(ctx, input.Owner, audio, session.UploadDetails{Files: 1, Lane: "fresh"})
+	if err != nil {
+		return err
 	}
+	known := sessionUpload{input: input}
+	if len(receipt.Chunks) != len(inputs) {
+		return errors.New("session upload lost a prepared chunk")
+	}
+	for i, chunk := range receipt.Chunks {
+		known.keys = append(known.keys, chunk.Key)
+		if _, found := r.chunks[chunk.Key]; !found {
+			r.chunks[chunk.Key] = inputs[i]
+		}
+	}
+	r.uploads[ref] = known
 	return nil
+}
+
+func (r *sessionReplay) preparedAudio(input batchstub.SessionInput, pcm []byte, metadata []byte) ([]session.Audio, []batchstub.SessionInput, error) {
+	audio := make([]session.Audio, 0, len(input.Captures))
+	inputs := make([]batchstub.SessionInput, 0, len(input.Captures))
+	const sampleRate, bytesPerSample = 16000, 2
+	origin := input.Captures[0].StartUS
+	for i, capture := range input.Captures {
+		chunk := input
+		chunk.Captures = input.Captures[i : i+1]
+		chunk.Start, chunk.End = float64(capture.StartUS)/1e6, float64(capture.EndUS)/1e6
+		left := int(math.Round(float64(capture.StartUS-origin)*sampleRate/1e6)) * bytesPerSample
+		right := int(math.Round(float64(capture.EndUS-origin)*sampleRate/1e6)) * bytesPerSample
+		if left < 0 || right > len(pcm) || left >= right {
+			return nil, nil, errors.New("prepared chunk exceeds recorded PCM")
+		}
+		audio = append(audio, session.Audio{
+			Bytes: pcm[left:right], CaptureStart: chunk.Start, Duration: chunk.End - chunk.Start,
+			Route: session.GPU, Silent: !r.SessionSpeech(chunk), Metadata: metadata,
+		})
+		inputs = append(inputs, chunk)
+	}
+	return audio, inputs, nil
 }

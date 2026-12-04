@@ -23,7 +23,7 @@ type settledChunk struct {
 	conversation   string
 	state          session.State
 	route          session.Route
-	ms             int64
+	speech         float64
 	paid, deleted  bool
 }
 
@@ -39,11 +39,9 @@ func (r *sessionReplay) settled(ctx context.Context) ([]settledChunk, error) {
 	var chunks []settledChunk
 	for rows.Next() {
 		var chunk settledChunk
-		var seconds float64
-		if err := rows.Scan(&chunk.key, &chunk.owner, &chunk.session, &chunk.conversation, &chunk.state, &chunk.route, &seconds, &chunk.paid, &chunk.deleted); err != nil {
+		if err := rows.Scan(&chunk.key, &chunk.owner, &chunk.session, &chunk.conversation, &chunk.state, &chunk.route, &chunk.speech, &chunk.paid, &chunk.deleted); err != nil {
 			return nil, err
 		}
-		chunk.ms = int64(math.RoundToEven(seconds * 1000))
 		chunks = append(chunks, chunk)
 	}
 	return chunks, rows.Err()
@@ -88,18 +86,26 @@ func (r *sessionReplay) snapshot(ctx context.Context) (batchcompare.FinalState, 
 	units := 0
 	for ref, upload := range r.uploads {
 		units += len(upload.input.Captures)
-		metrics := batchcompare.FinalMetrics{Text: batchcompare.FinalText(
-			[]byte(batchstub.SessionDigestSecret), upload.input.Owner, uploadText[upload.key])}
-		if chunk, found := chunks[upload.key]; found {
-			addChunk(&metrics, chunk)
+		var text []string
+		var speech float64
+		metrics := batchcompare.FinalMetrics{}
+		for _, key := range upload.keys {
+			text = append(text, uploadText[key]...)
+			if chunk, found := chunks[key]; found {
+				speech += chunk.speech
+				addPaid(&metrics, chunk)
+			}
 		}
+		metrics.Text = batchcompare.FinalText([]byte(batchstub.SessionDigestSecret), upload.input.Owner, text)
+		metrics.SpeechMS = speechMillis(speech)
 		state.Uploads = append(state.Uploads, batchcompare.FinalUpload{Owner: upload.input.Owner, ID: ref, FinalMetrics: metrics})
 	}
 	return state, committed, units, nil
 }
 
-func addChunk(metrics *batchcompare.FinalMetrics, chunk settledChunk) {
-	metrics.SpeechMS += chunk.ms
+func speechMillis(speech float64) int64 { return int64(math.RoundToEven(speech * 1000)) }
+
+func addPaid(metrics *batchcompare.FinalMetrics, chunk settledChunk) {
 	if chunk.paid && chunk.route != session.GPU {
 		if metrics.Paid == nil {
 			metrics.Paid = make(map[string]int64)
@@ -133,6 +139,7 @@ func (r *sessionReplay) finalConversation(ctx context.Context, id [2]string, mem
 		uploadText[key] = append(uploadText[key], segment.Text)
 		transcript = append(transcript, segment.Text)
 	}
+	var speech float64
 	for _, chunk := range members {
 		if visible[chunk.key] || len(segments) == 0 {
 			captures := r.SpeechCaptures(r.chunks[chunk.key])
@@ -140,9 +147,11 @@ func (r *sessionReplay) finalConversation(ctx context.Context, id [2]string, mem
 				captures = r.chunks[chunk.key].Captures
 			}
 			conversation.Captures = append(conversation.Captures, captures...)
-			addChunk(&conversation.FinalMetrics, chunk)
+			speech += chunk.speech
+			addPaid(&conversation.FinalMetrics, chunk)
 		}
 	}
+	conversation.SpeechMS = speechMillis(speech)
 	conversation.Text = batchcompare.FinalText([]byte(batchstub.SessionDigestSecret), id[0], transcript)
 	return conversation, nil
 }

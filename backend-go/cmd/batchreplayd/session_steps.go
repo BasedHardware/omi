@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
@@ -108,7 +109,7 @@ func (r *sessionReplay) privacyStep(ctx context.Context, step batchstub.Step) er
 			return err
 		}
 		for _, chunk := range chunks {
-			if chunk.key == upload.key && chunk.conversation != "" {
+			if slices.Contains(upload.keys, chunk.key) && chunk.conversation != "" {
 				ref, err := docstore.Doc("users", chunk.owner, "conversations", chunk.conversation)
 				if err != nil {
 					return err
