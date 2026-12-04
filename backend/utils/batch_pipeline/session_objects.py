@@ -1,6 +1,7 @@
 """Generation-pinned artifacts for session-log GPU leases."""
 
 import base64
+import hashlib
 import json
 import re
 from uuid import uuid4
@@ -13,7 +14,8 @@ _MAX_AUDIO = 256 << 20
 
 
 def _prefix(artifacts, item):
-    return f'{artifacts.owner_prefix(item.owner_id)}sessions/{item.segment_id}/'
+    owner = hashlib.sha256(item.owner_id.encode()).hexdigest()
+    return f'batch-pipeline/{artifacts.namespace}/session-staging/owners/{owner}/{item.segment_id}/'
 
 
 def is_session_item(artifacts, item):

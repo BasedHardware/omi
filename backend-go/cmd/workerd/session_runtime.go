@@ -136,7 +136,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		caller: authorizeBatchCompute(validator.Validate, audience, privacySubject),
 	}, privacy)
 	purger := sessionPurger{store: privacy, queue: q, docs: docs,
-		objects: sessionprivacy.Staging{Objects: storage.Objects, Bucket: bucket, Namespace: namespace},
+		objects: objects,
 		age: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "omi_session_privacy_oldest_pending_purge_age_seconds",
 			Help: "Age of the oldest pending Go session privacy purge, zero when none is pending.",

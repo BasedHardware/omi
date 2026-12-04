@@ -26,7 +26,11 @@ type SessionObjects struct {
 var _ session.ObjectStore = SessionObjects{}
 
 func (s SessionObjects) prefix(uid string, key session.IdempotencyKey) string {
-	return s.ownerRoot(uid) + "sessions/" + string(key) + "/"
+	return s.sessionOwnerRoot(uid) + string(key) + "/"
+}
+
+func (s SessionObjects) sessionOwnerRoot(uid string) string {
+	return "batch-pipeline/" + s.Namespace + "/session-staging/owners/" + hashID(uid) + "/"
 }
 
 func (s SessionObjects) Stage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte) (session.ObjectRef, error) {

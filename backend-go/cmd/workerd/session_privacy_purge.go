@@ -6,6 +6,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -13,7 +14,7 @@ import (
 
 type sessionPurger struct {
 	store   sessionprivacy.Store
-	objects sessionprivacy.Staging
+	objects batchobjects.SessionObjects
 	queue   *queue.Store
 	docs    *docstore.Store
 	age     prometheus.Gauge
@@ -28,7 +29,7 @@ func (p sessionPurger) pass(ctx context.Context) error {
 	}
 	p.age.Set(age.Seconds())
 	for range 32 {
-		worked, err := p.store.Purge(pass, p.objects.Remove, p.verifyDeleted)
+		worked, err := p.store.Purge(pass, p.objects.RemoveStaged, p.verifyDeleted)
 		if err != nil || !worked {
 			return err
 		}

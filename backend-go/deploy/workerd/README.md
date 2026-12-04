@@ -21,15 +21,14 @@ alert when the oldest pending purge reaches 24 hours:
 max(omi_session_privacy_oldest_pending_purge_age_seconds) >= 86400
 ```
 
-Use a dedicated bucket for `GO_BATCH_SESSION_BUCKET`. In that bucket, set a
-GCS lifecycle **Delete** rule with **Age = 7 days** and
-`matchesPrefix = ["batch-pipeline/<GO_BATCH_SESSION_NAMESPACE>/owners/"]`.
-Owner hashes precede the `sessions/` directory, so the bucket must contain
-only session staging under that namespace and prefix. Apply the rule to all
-object versions. Disable soft delete and remove retention holds that would
-extend that limit on the dedicated staging bucket. Check the effective lifecycle
-configuration before enabling intake. This rule is the hard stop for staged
-audio and results, including objects written by a late external worker.
+In `GO_BATCH_SESSION_BUCKET`, set a GCS lifecycle **Delete** rule with
+**Age = 7 days** and
+`matchesPrefix = ["batch-pipeline/<GO_BATCH_SESSION_NAMESPACE>/session-staging/"]`.
+This prefix contains only session audio and results. Apply the rule to all
+object versions. Verify bucket soft delete and retention settings with the
+storage owner so they do not extend the staging deletion deadline. Check the
+effective lifecycle configuration before enabling intake. This rule is the hard
+stop for staged objects, including results written by a late external worker.
 
 ## Development
 

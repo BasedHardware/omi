@@ -1,4 +1,4 @@
-package sessionprivacy
+package batchobjects
 
 import (
 	"crypto/sha256"
@@ -15,7 +15,7 @@ import (
 
 func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	key := strings.Repeat("a", 64)
-	prefix := fmt.Sprintf("batch-pipeline/batch_pipeline_dev/owners/%x/sessions/%s/", sha256.Sum256([]byte("owner")), key)
+	prefix := fmt.Sprintf("batch-pipeline/batch_pipeline_dev/session-staging/owners/%x/%s/", sha256.Sum256([]byte("owner")), key)
 	var deleted atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -49,8 +49,8 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	staging := Staging{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
-	if err := staging.Remove(t.Context(), "owner", key); err != nil || !deleted.Load() {
+	staging := SessionObjects{Store: Store{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}}
+	if err := staging.RemoveStaged(t.Context(), "owner", key); err != nil || !deleted.Load() {
 		t.Fatalf("object was not deleted: %v", err)
 	}
 }

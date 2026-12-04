@@ -1,30 +1,22 @@
-package sessionprivacy
+package batchobjects
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
 	"google.golang.org/api/googleapi"
-	gcs "google.golang.org/api/storage/v1"
 )
 
-type Staging struct {
-	Objects           *gcs.ObjectsService
-	Bucket, Namespace string
-}
-
-// Remove addresses only the session staging subtree. A chunk key comes from the
+// RemoveStaged addresses only the session staging subtree. A chunk key comes from the
 // owner's SQL rows and narrows a conversation purge to that chunk's versions.
-func (s Staging) Remove(ctx context.Context, uid, chunk string) error {
-	if !ValidID(uid) || s.Objects == nil || !ValidID(s.Bucket) ||
-		!ValidID(s.Namespace) || !strings.HasPrefix(s.Namespace, "batch_pipeline_") {
+func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string) error {
+	if uid == "" || s.Objects == nil || s.Bucket == "" || strings.Contains(s.Bucket, "/") ||
+		!strings.HasPrefix(s.Namespace, "batch_pipeline_") || strings.Contains(s.Namespace, "/") {
 		return errors.New("invalid session staging scope")
 	}
-	prefix := fmt.Sprintf("batch-pipeline/%s/owners/%x/sessions/", s.Namespace, sha256.Sum256([]byte(uid)))
+	prefix := s.sessionOwnerRoot(uid)
 	if chunk != "" {
 		if len(chunk) != 64 || strings.Trim(chunk, "0123456789abcdef") != "" {
 			return errors.New("invalid session staging chunk")
@@ -39,7 +31,7 @@ func (s Staging) Remove(ctx context.Context, uid, chunk string) error {
 	}
 }
 
-func (s Staging) deletePage(ctx context.Context, prefix string) (bool, error) {
+func (s SessionObjects) deletePage(ctx context.Context, prefix string) (bool, error) {
 	token := ""
 	for {
 		page, err := s.Objects.List(s.Bucket).Prefix(prefix).Versions(true).PageToken(token).

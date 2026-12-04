@@ -9,6 +9,7 @@ from google.cloud import firestore
 
 from database import _client, account_deletion_grace, batch_go_privacy, batch_pipeline_privacy, users
 from database import batch_pipeline_purge, speaker_auto_enroll
+from utils.batch_pipeline import session_objects
 
 
 @pytest.fixture
@@ -147,3 +148,17 @@ def test_grace_and_restore_push_after_commit(monkeypatch):
         'go_deletion_refused': True,
         'go_deleting': False,
     }
+
+
+def test_gpu_session_artifacts_use_the_lifecycle_prefix():
+    import hashlib
+
+    bucket = 'synthetic'
+    namespace = 'batch_pipeline_dev'
+    uid = 'fixture'
+    owner = hashlib.sha256(uid.encode()).hexdigest()
+    key = 'a' * 64
+    artifacts = SimpleNamespace(bucket_name=bucket, namespace=namespace)
+    uri = f'gs://{bucket}/batch-pipeline/{namespace}/session-staging/owners/{owner}/{key}/audio#42'
+    item = SimpleNamespace(owner_id=uid, segment_id=key, engine_epoch=1, audio_uri=uri)
+    assert session_objects.is_session_item(artifacts, item)
