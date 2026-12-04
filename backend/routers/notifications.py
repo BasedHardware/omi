@@ -68,7 +68,10 @@ def sync_user_time_zone(
     uid: str = Depends(auth.get_current_user_uid),
 ) -> FcmTokenResponse:
     """Persist the device's IANA timezone without requiring push notification registration."""
-    notification_db.sync_user_time_zone_from_client(uid, data.time_zone)
+    try:
+        notification_db.sync_user_time_zone_from_client(uid, data.time_zone, strict=True)
+    except Exception:
+        raise HTTPException(status_code=503, detail='Time zone could not be saved; retry later') from None
     return FcmTokenResponse(status='Ok')
 
 

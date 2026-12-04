@@ -12504,5 +12504,11 @@
     "pairingDeviceStillConnecting": "ಇನ್ನೂ ಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ · ಅದನ್ನು ನಿಮ್ಮ ಫೋನ್ ಬಳಿ ಇರಿಸಿ",
     "pairingDeviceTapToRetry": "ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಲು ಟ್ಯಾಪ್ ಮಾಡಿ",
     "pairingStopConnecting": "ಸಂಪರ್ಕಿಸುವುದನ್ನು ನಿಲ್ಲಿಸಿ",
-    "pairingNotNearbyCount": "ಹತ್ತಿರದಲ್ಲಿಲ್ಲ ({count})"
+    "pairingNotNearbyCount": "ಹತ್ತಿರದಲ್ಲಿಲ್ಲ ({count})",
+    "recapRecordedTitle": "ರೆಕಾರ್ಡಿಂಗ್ ಸಮಯ",
+    "recapRecordedExplainer": "ಈ ರಿಕ್ಯಾಪ್‌ನ ಸಂವಾದಗಳಲ್ಲಿ ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಭಾಷಣ.",
+    "recapScreenTimeTitle": "ಸ್ಕ್ರೀನ್ ಸಮಯ",
+    "recapScreenTimeExplainer": "Omi for Mac ನಿಂದ. 5 ನಿಮಿಷಗಳಿಗಿಂತ ಹೆಚ್ಚಿನ ವಿರಾಮಗಳನ್ನು ಎಣಿಸಲಾಗುವುದಿಲ್ಲ.",
+    "recapNoMemories": "ಈ ರಿಕ್ಯಾಪ್‌ನಲ್ಲಿ ಹೊಸ ಸ್ಮೃತಿಗಳಿಲ್ಲ.",
+    "recapNoTasks": "ಈ ರಿಕ್ಯಾಪ್‌ನಲ್ಲಿ ಹೊಸ ಕಾರ್ಯಗಳಿಲ್ಲ."
 }

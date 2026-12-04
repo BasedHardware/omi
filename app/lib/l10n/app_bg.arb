@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Все още се свързва · дръжте го до телефона ви",
     "pairingDeviceTapToRetry": "Докоснете, за да опитате отново",
     "pairingStopConnecting": "Спрете свързването",
-    "pairingNotNearbyCount": "Извън обхват ({count})"
+    "pairingNotNearbyCount": "Извън обхват ({count})",
+    "recapRecordedTitle": "Записано",
+    "recapRecordedExplainer": "Реч, записана в разговорите от това обобщение.",
+    "recapScreenTimeTitle": "Екранно време",
+    "recapScreenTimeExplainer": "От Omi за Mac. Почивки над 5 минути не се броят.",
+    "recapNoMemories": "Няма нови спомени в това обобщение.",
+    "recapNoTasks": "Няма нови задачи в това обобщение."
 }

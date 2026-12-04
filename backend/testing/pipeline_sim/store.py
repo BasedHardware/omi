@@ -595,13 +595,16 @@ class SimStore:
         scope.pop('snapshots', None)
         return self._projection_page(include_outbox=True, **scope)
 
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]:
         due = (
             obligation
             for (table, key), row in self.rows.items()
             if table == 'results'
             and (obligation := outbox.due_obligation(key, row)) is not None
             and obligation.due_at <= now
+            and (due_after is None or obligation.due_at > due_after)
         )
         return sorted(due, key=lambda row: (row.due_at, row.key.segment_id))[: max(1, min(limit, 200))]
 

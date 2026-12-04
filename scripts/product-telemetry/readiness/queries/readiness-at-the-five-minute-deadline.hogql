@@ -1,0 +1,9 @@
+SELECT multiIf(period_kind = 'last3h', 'Last 3 hours', period_kind = 'today', 'Today', 'Trailing 7 days') AS period,
+    round(multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', 100.0 * transcript_count / nullIf(eligible, 0), 100.0 * combined_count / nullIf(eligible, 0)), 2) AS b_le_5m,
+    if({variables.conversation_readiness} = 'Transcript ready', 100.0 * text_5_30 / eligible, NULL) AS b_5_30m,
+    if({variables.conversation_readiness} = 'Transcript ready', 100.0 * text_30_120 / eligible, NULL) AS b_30m_2h,
+    if({variables.conversation_readiness} = 'Transcript ready', 100.0 * (eligible - transcript_count - text_5_30 - text_30_120) / eligible, NULL) AS b_late,
+    if({variables.conversation_readiness} = 'Transcript ready', NULL, 100 - multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', 100.0 * transcript_count / nullIf(eligible, 0), 100.0 * combined_count / nullIf(eligible, 0))) AS outside
+FROM conversation_readiness_periods
+WHERE period_kind IN ('last3h', 'today', 'last7d') AND cohort_name = 'all' AND audio_kind = 'all'
+ORDER BY start_epoch DESC LIMIT 3

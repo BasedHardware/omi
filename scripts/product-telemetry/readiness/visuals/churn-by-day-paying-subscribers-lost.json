@@ -1,0 +1,53 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "day"
+    },
+    "yAxis": [
+      {
+        "column": "churn_7d_avg",
+        "settings": {
+          "display": {
+            "color": "#2a78d6",
+            "label": "7-day average",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "churn_pct",
+        "settings": {
+          "display": {
+            "color": "#b4b2a9",
+            "label": "Each day",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 2
+          }
+        }
+      }
+    ],
+    "goalLines": [
+      {
+        "label": "Target: 0.28% a day (8% a month)",
+        "value": 0.278
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "showAnnotations": true,
+    "leftYAxisSettings": {
+      "label": "% of paying subscribers",
+      "startAtZero": true
+    }
+  }
+}

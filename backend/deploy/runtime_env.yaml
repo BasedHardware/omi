@@ -5620,6 +5620,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            CONVERSATIONS_V3_FAST_FINISH:
+              value: 'on'
+              category: ops_kill
             OBJECT_LAKE_WRITE_PERCENT: {value: '0', category: rollout}
             OBJECT_LAKE_WRITE_ENABLED: {value: 'false', category: rollout}
             OBJECT_LAKE_READ_ENABLED: {value: 'true', category: rollout}

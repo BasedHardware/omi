@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "لا يزال جارٍ التوصيل · أبقِه بجوار هاتفك",
     "pairingDeviceTapToRetry": "اضغط للمحاولة مرة أخرى",
     "pairingStopConnecting": "إيقاف التوصيل",
-    "pairingNotNearbyCount": "ليست في الجوار ({count})"
+    "pairingNotNearbyCount": "ليست في الجوار ({count})",
+    "recapRecordedTitle": "مدة التسجيل",
+    "recapRecordedExplainer": "الكلام المسجّل في محادثات هذا الملخص.",
+    "recapScreenTimeTitle": "وقت الشاشة",
+    "recapScreenTimeExplainer": "من تطبيق Omi لأجهزة Mac. الاستراحات التي تتجاوز 5 دقائق لا تُحتسب.",
+    "recapNoMemories": "لا توجد ذكريات جديدة في هذا الملخص.",
+    "recapNoTasks": "لا توجد مهام جديدة في هذا الملخص."
 }

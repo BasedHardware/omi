@@ -47,8 +47,30 @@ fair-use call. In-flight external calls rely on the existing idempotency keys.
 Binding, ordering, privacy, receipt and ledger checks still govern canonical
 mutations and replays.
 
+When three consecutive oldest-first polls fill every available slot with work more than
+60 seconds overdue, the leader spends its fourth poll on recently due obligations.
+It uses the available page budget on the same due index in ascending order,
+starting after both the last old page and the five-minute lookback. The next poll
+returns to oldest work even if the recent page was empty or its read failed.
+This also applies with one free slot. A new lease starts with oldest work.
+The recent poll cannot certify coverage for legacy readers.
+
+There is still one due-page query per poll, within its existing row limit. While
+old pages stay saturated, the reader spends three polls on the oldest work and
+one on the recent range. Healthy and partially filled oldest pages keep their usual cadence.
+The five-minute lookback covers ordinary scan-lease failover. This is a share
+of scan capacity. At 200 free slots and a five-second poll interval, its nominal
+cold-mode ceilings are 30 oldest candidates/s and 10 recent candidates/s before
+query time. A full worker queue delays scans, restamped obligations can return,
+and older debt remains on the oldest path.
+Rows from writers without an indexed obligation still need legacy discovery.
+
 ## Compatibility and release
 
+- Check the number and age of due rows before starting the first reader. A
+  single replica can win the shared lease and process work for every owner in
+  the namespace. To measure recovery on its own, use an isolated namespace
+  with representative backlog and keep the normal scan interval for the comparison.
 - A live lease and a due query that succeeded recently and is keeping up
   certify the backstop. The mark expires within 30 seconds of a stalled scan.
   A row needs its own valid obligation before a compatibility page skips
@@ -76,6 +98,9 @@ mutations and replays.
 Result-row stamps add zero document writes to a merge transaction. A delivered
 row normally adds one claim and one scheduling settlement, inferred at about
 3.03 million writes per day at the design record's 1.516 million daily commits.
+When a direct wake or compatibility worker completes an unclaimed result first,
+the normal completion transaction also clears its due marker. This avoids a
+later cleanup write. A dispatcher that already holds a token still settles it.
 Retries, index-entry maintenance, scan leases and coverage reads add cost. Earlier binaries'
 compatibility pages still return stamped documents, and new readers also pay
 for raw pages. The avoided work is the downstream policy, assignment and

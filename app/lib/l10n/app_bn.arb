@@ -12504,5 +12504,11 @@
     "pairingDeviceStillConnecting": "সংযোগ এখনও চলছে · এটি ফোনের পাশে রাখুন",
     "pairingDeviceTapToRetry": "আবার চেষ্টা করতে ট্যাপ করুন",
     "pairingStopConnecting": "সংযোগ বন্ধ করুন",
-    "pairingNotNearbyCount": "কাছাকাছি নেই ({count})"
+    "pairingNotNearbyCount": "কাছাকাছি নেই ({count})",
+    "recapRecordedTitle": "রেকর্ডিং",
+    "recapRecordedExplainer": "এই রিক্যাপের কথোপকথনগুলিতে রেকর্ড করা কথা।",
+    "recapScreenTimeTitle": "স্ক্রিন টাইম",
+    "recapScreenTimeExplainer": "Mac-এর জন্য Omi থেকে। 5 মিনিটের বেশি বিরতি গণনা করা হয় না।",
+    "recapNoMemories": "এই রিক্যাপে কোনো নতুন স্মৃতি নেই।",
+    "recapNoTasks": "এই রিক্যাপে কোনো নতুন কাজ নেই।"
 }
