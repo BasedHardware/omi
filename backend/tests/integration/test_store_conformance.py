@@ -800,6 +800,11 @@ def test_pl666_projection_due_page_filters_before_limiting(h, monkeypatch):
     b_tie = outbox.DueObligation(outbox.Obligation('b-tie', 1), 10)
 
     assert h.store.projection_outbox_page(10, 2) == [first, a_tie]
+    # Both range bounds apply in the due index before the page cap, preserving
+    # document-name order for equal times without admitting other writers or future work.
+    assert h.store.projection_outbox_page(10, 2, due_after=8) == [a_tie, b_tie]
+    assert h.store.projection_outbox_page(10, 1, due_after=8) == [a_tie]
+    assert not h.store.projection_outbox_page(10, 2, due_after=10)
     assert outbox.claim(h.store, first.key, lambda: 10)
     assert h.store.projection_outbox_page(10, 2) == [a_tie, b_tie]
     assert outbox.claim(h.store, a_tie.key, lambda: 10)
@@ -1166,6 +1171,17 @@ def test_ready_for_capacity_counts_only_due_admissible_ready_work(h):
     assert h.store.ready_for_capacity(2, 100.0) == 1
     empty = h.store.ready_for_capacity(0, 100.0)
     assert empty == 0 and type(empty) is int
+
+
+@pytest.mark.parametrize('cap,expected', [(None, 5), (1, 1), (4, 4), (5, 5), (6, 5), (1000, 5)])
+def test_ready_for_capacity_cap_limits_the_aggregation(h, monkeypatch, cap, expected):
+    # SCA-6363: Firestore must honour limit() under count(); every backend answers min(true count, cap).
+    monkeypatch.delenv('BATCH_READY_COUNT_CAP_ENABLED', raising=False)
+    put_all(h, [_pending(h, f's{i}', available_at=10.0, compute_decision={'outcome': 'unattempted'}) for i in range(5)])
+    count = h.store.ready_for_capacity(1, 100.0, cap=cap)
+    assert count == expected and type(count) is int
+    monkeypatch.setenv('BATCH_READY_COUNT_CAP_ENABLED', 'false')
+    assert h.store.ready_for_capacity(1, 100.0, cap=cap) == 5  # the kill switch restores the full count
 
 
 def test_oldest_uncommitted_age_skips_allowance_holds(h):

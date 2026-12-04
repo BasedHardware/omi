@@ -9,6 +9,13 @@ class AppLocalizationsCs extends AppLocalizations {
   AppLocalizationsCs([String locale = 'cs']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Sdílet zprávy o spolehlivosti nahrávání';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Přibližně každých 12 hodin odešlete podpoře Omi přesné časy nahrávání jednotlivých úseků, stav nahrání a potvrzení a stav zařízení. Zprávy jsou propojené s vaším účtem, uchovávají se 30 dní a neobsahují zvuk ani text rozhovorů. Zpráva se odešle také při otevření této obrazovky, nejvýše jednou za minutu.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Platnost relace vypršela — přihlaste se znovu.';
 
   @override
@@ -16620,5 +16627,63 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String pairingNotNearbyCount(int count) {
     return 'Mimo dosah ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Nahráno';
+
+  @override
+  String get recapRecordedExplainer => 'Řeč nahraná v konverzacích tohoto souhrnu.';
+
+  @override
+  String get recapScreenTimeTitle => 'Čas u obrazovky';
+
+  @override
+  String get recapScreenTimeExplainer => 'Z Omi pro Mac. Přestávky delší než 5 minut se nezapočítávají.';
+
+  @override
+  String get recapNoMemories => 'Žádné nové vzpomínky v tomto souhrnu.';
+
+  @override
+  String get recapNoTasks => 'Žádné nové úkoly v tomto souhrnu.';
+
+  @override
+  String get newOwnerOfferTitle => 'Než odejdete';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Získejte první rok Omi Pro za jednorázovou cenu pro nové majitele.';
+
+  @override
+  String get newOwnerOfferPeriod => 'za první rok';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Poté $regular/rok. Zrušte kdykoli.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Nabídka končí $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Využít nabídku';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Dnes bude strženo $price. Předplatné se obnoví za $regular/rok, pokud ho nezrušíte v „Nastavení > Plán a využití“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'První rok Pro za $price do $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Poslední den ceny pro nové majitele';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Cena $price za první rok Pro končí $date';
   }
 }

@@ -164,6 +164,11 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.conversation_list_bookmarks._fill_in_snapshot': '2ce5b2dd12637a72dff4b80dee2e7b7b4e2b41f9f40bc6374b1e2f8ba2ced49e',
+    'database.conversation_list_bookmarks.fill_offset_page': '5d4565519006b6778a13da3378e5ab85d4452025349e9c88232c1eab70e9006a',
+    'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
+    'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
+    'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
     'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
@@ -185,7 +190,7 @@ BODY_DIGEST = {
     'database.batch_census_export._scope': '239ed05dc6fef88f4ed8a88b870867f37623329cb96d8b1131278a52a3652dc8',
     'database.batch_pipeline_allowance_migration.candidates': '04c9beae56ec6091544a2ec69a8ba170032dbe3670697b704db2f88d513bc5cb',
     'database.conversation_batch_purge_jobs.RunProgress.pending_segments': '86b3d882fe3c575b3a540bb00d1845c941c5256d99848c4dc89917eb707ff3cc',
-    'database.conversations._PageFill._run_lean': 'ce3f5086213a795ae6cd49bee70e7dd62587aa4fe61a0375fa65fece8c048c5c',
+    'database.conversations._PageFill._run_lean': '772433aaab54cf200cccd36c08e18e260c385283e5c93ebee74b0775df961459',
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
@@ -207,7 +212,7 @@ BODY_DIGEST = {
     'database.workstreams.FirestoreWorkstreams.list_for_goal': 'bd79c36663771be0de8291ef0e13a3b72f1c765a995427f3e56be3ebea1e66b3',
     'database.workstreams.FirestoreWorkstreams.list_open': 'd8ccef4a6a4fafbf57a4905c0b96e0640df502ef136d1d209b8af0c3176516dc',
     'database.lifecycle_metrics_queries._where': '51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
-    'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': '975eabd92f43ba5da3d847439f4d8e3592525ccd31c11dcac6463365535eac10',
+    'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': '4f2c98eae70c58a7556d13627d4c8186737d6a12b2d5f62538bdc2b3b53ea640',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
     'database.batch_pipeline_store.FirestoreStore.aged_ready': '62a1a3b344081e4969960ac69a34824d9e1c78a6082d51ee488474f1aac94665',
     'database.batch_pipeline_projection_release.release_page': '15ce4bf78a33ea401c5eeb56e895c088a75ffc45471d268784f7f174e6474f30',
@@ -225,7 +230,8 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.projection_pending': 'f29f4cb63365f045480c42e81c86a59f7f4aef335442835039d801b6e58fe7de',
     'database.batch_pipeline_store.FirestoreStore.projection_page': '8d8e799134cfbd6471a820d0a4eb6fdf76162f6c8b93457756a1496aeec45e7d',
     'database.batch_pipeline_store.FirestoreStore.projection_page_with_outbox': 'f13299101963feeb96452b98bd9efa5df4d171133ecbf8179ea00ef2fee69140',
-    'database.batch_pipeline_store.FirestoreStore.projection_outbox_page': 'd14bfb2b36919dacd8c818eeaadb5c21120d7de1cd77c7a082b73e09ad0242c5',
+    'database.batch_pipeline_projection_outbox.due_query': '093cc4ed40804c3a6ba19cfa4daf25e98d3751b0205abad00eecf9bd35a06917',
+    'database.batch_pipeline_store.FirestoreStore.projection_outbox_page': '939b87e8f80f0643f1c90384f175b04e65e97a8f33c9c86d92d5500b572ef091',
     'database.batch_pipeline_store.FirestoreStore.projection_successor': '96adabf372104327c5a8065ef2ff06621648ee242b3415d04b047d50ded9e6b1',
     'database.batch_pipeline_store.FirestoreTransaction.service_frontier': '56b1e013fd6925c981be2186d76458211b724187b771ddc5ebb0eaa47820c44b',
     'database.batch_pipeline_store.reseed_hinted_activation': 'b962f088769367e4902876ef9dd91de299238b945f13610829e5f1f1acd8d449',
@@ -491,6 +497,14 @@ _add(
         body_digest=BODY_DIGEST['database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps'],
     )
 )
+# New-owner last call: one single-field ``expires_at`` range, soonest first.
+_add(
+    DriverEntry(
+        'database.new_owner_offers.closing_between',
+        base={'after': T0, 'until': T0 + timedelta(hours=24)},
+        neutrals={'limit': _LIMIT},
+    )
+)
 # Play billing reconcile: one single-field ``next_check_at`` range, oldest first.
 _add(DriverEntry('database.play_subscriptions.due_for_reconcile', neutrals={'now': _NOW, 'limit': _LIMIT}))
 # Account deletion: single-field uid equality on the purchase and account-map collections.
@@ -613,6 +627,13 @@ _add(
 )
 
 # Authenticated pending-work projections use bounded, single-field owner queries.
+_add(
+    DriverEntry(
+        'database.chunk_diagnostics.read_page',
+        base={'uid': UID, 'window': 1000, 'now': T0},
+        domains={'after': [None, 'a' * 64]},
+    )
+)
 _add(
     DriverEntry(
         'database.processing_attention.list_items',
@@ -1435,6 +1456,22 @@ _add(
         reason='page collector observed inside both listed consumers',
     )
 )
+_BOOKMARK_PROOF_REASON = (
+    'SCA-6364 bookmark proof over the consumer list query itself: the same filters and created_at DESC order with '
+    '__name__ DESC made explicit, positioned by end_at/start_after and counted with count(), so the same composite '
+    'index as the offset and cursor pages. It runs only with a bookmark lever on, offset > 0 and a list_route, all '
+    'held neutral by the list drivers; emulator coverage: tests/integration/test_conversation_list_bookmark_emulator.py'
+)
+for _bookmark_fn in ('fill_offset_page', '_fill_in_snapshot', '_shadow', 'count_through', 'ids_through'):
+    _add(
+        CoveredByEntry(
+            f'database.conversation_list_bookmarks.{_bookmark_fn}',
+            covered_by=('database.conversations.get_conversations_without_photos',),
+            reason=_BOOKMARK_PROOF_REASON,
+            expect_observed=False,
+            body_digest=BODY_DIGEST[f'database.conversation_list_bookmarks.{_bookmark_fn}'],
+        )
+    )
 _add(
     CoveredByEntry(
         'database.conversations._PageFill._run',
@@ -1495,11 +1532,6 @@ _add(
     DriverEntry(
         'database.sync_capture_clock.retained_offsets',
         base={'uid': UID, 'scopes': ['a' * 64, 'b' * 64]},
-        patchers=(
-            # The probe is off by default (SCA-6365 custody gate); the BatchGet
-            # path records no query shape, so drive the enabled prefix query.
-            lambda client: unittest.mock.patch.dict(os.environ, {'CAPTURE_CLOCK_PREFIX_PROBE_ENABLED': 'true'}),
-        ),
     )
 )
 _add(
@@ -1589,6 +1621,10 @@ _add(
             'cursor': _CURSOR,
             'page_envelope': _PAGE_ENVELOPE,
             'cursor_page': _CURSOR_PAGE,
+            'list_route': (
+                None,
+                'offset-page bookmark opt-in (SCA-6364); repositions the same query, no filter effect',
+            ),
         },
     )
 )

@@ -9,6 +9,13 @@ class AppLocalizationsLv extends AppLocalizations {
   AppLocalizationsLv([String locale = 'lv']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Kopīgot ierakstīšanas uzticamības pārskatus';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Aptuveni ik pēc 12 stundām nosūtiet Omi atbalsta dienestam precīzus segmentu ierakstīšanas laikus, augšupielādes un apstiprināšanas statusu un ierīces stāvokli. Pārskati ir saistīti ar jūsu kontu, tiek glabāti 30 dienas un nesatur audio vai sarunu tekstu. Pārskats tiek nosūtīts arī tad, kad atverat šo ekrānu, ne biežāk kā reizi minūtē.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesija ir beigusies — pierakstieties vēlreiz.';
 
   @override
@@ -16660,5 +16667,63 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String pairingNotNearbyCount(int count) {
     return 'Nav tuvumā ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Ierakstīts';
+
+  @override
+  String get recapRecordedExplainer => 'Šī kopsavilkuma sarunās ierakstītā runa.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekrāna laiks';
+
+  @override
+  String get recapScreenTimeExplainer => 'No „Omi for Mac“. Pauzes, kas pārsniedz 5 minūtes, netiek ieskaitītas.';
+
+  @override
+  String get recapNoMemories => 'Šajā kopsavilkumā nav jaunu atmiņu.';
+
+  @override
+  String get recapNoTasks => 'Šajā kopsavilkumā nav jaunu uzdevumu.';
+
+  @override
+  String get newOwnerOfferTitle => 'Pirms dodaties prom';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Saņemiet Omi Pro pirmo gadu par vienreizēju cenu jaunajiem īpašniekiem.';
+
+  @override
+  String get newOwnerOfferPeriod => 'pirmajā gadā';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Pēc tam $regular/gadā. Atcelt jebkurā laikā.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Piedāvājums beidzas $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Izmantot piedāvājumu';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Šodien tiek iekasēts maksājums $price. Atjaunojas par $regular/gadā, ja vien neatcelsiet sadaļā “Iestatījumi > Plāns un lietojums”.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro pirmais gads par $price līdz $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Jauno īpašnieku cenas pēdējā diena';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro pirmā gada cena $price ir spēkā līdz $date';
   }
 }

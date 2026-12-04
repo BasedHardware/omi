@@ -9,6 +9,13 @@ class AppLocalizationsFa extends AppLocalizations {
   AppLocalizationsFa([String locale = 'fa']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'اشتراک‌گذاری گزارش‌های قابلیت اطمینان ضبط';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'تقریباً هر ۱۲ ساعت، زمان دقیق ضبط هر بخش، وضعیت بارگذاری و تأیید و وضعیت دستگاه را با پشتیبانی Omi به اشتراک بگذارید. گزارش‌ها به حساب شما مرتبط می‌شوند و ۳۰ روز نگهداری می‌شوند. صدا یا متن مکالمه در آن‌ها نیست. با باز کردن این صفحه نیز گزارش ارسال می‌شود، حداکثر یک‌بار در دقیقه.';
+
+  @override
   String get sessionExpiredSignInAgain => 'جلسه منقضی شد — دوباره وارد شوید.';
 
   @override
@@ -16619,5 +16626,63 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String pairingNotNearbyCount(int count) {
     return 'نزدیک نیست ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'ضبط‌شده';
+
+  @override
+  String get recapRecordedExplainer => 'صدای ضبط‌شده در گفتگوهای این خلاصه.';
+
+  @override
+  String get recapScreenTimeTitle => 'زمان استفاده از صفحه‌نمایش';
+
+  @override
+  String get recapScreenTimeExplainer => 'از Omi برای Mac. وقفه‌های بیش از ۵ دقیقه محاسبه نمی‌شوند.';
+
+  @override
+  String get recapNoMemories => 'در این خلاصه خاطرهٔ جدیدی وجود ندارد.';
+
+  @override
+  String get recapNoTasks => 'وظیفه جدیدی در این خلاصه وجود ندارد.';
+
+  @override
+  String get newOwnerOfferTitle => 'پیش از رفتن';
+
+  @override
+  String get newOwnerOfferSubtitle => 'سال اول Omi Pro را با قیمت ویژه و یک‌باره مالکان جدید بگیرید.';
+
+  @override
+  String get newOwnerOfferPeriod => 'برای سال اول';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'سپس $regular/سال. هر زمان که بخواهید لغو کنید.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'پیشنهاد در $date تمام می‌شود';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'دریافت پیشنهاد';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'امروز $price پرداخت می‌شود. با قیمت $regular/سال تمدید می‌شود، مگر اینکه از تنظیمات، سپس طرح و استفاده لغو کنید.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'سال اول Pro با $price تا $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'آخرین روز قیمت ویژه مالکان جدید';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'قیمت $price برای سال اول Pro در $date تمام می‌شود';
   }
 }

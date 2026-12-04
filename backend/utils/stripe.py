@@ -220,8 +220,12 @@ def create_subscription_checkout_session(
     trial_period_days: Optional[int] = None,
     promotion_attribution: Optional[Mapping[str, str]] = None,
     local_currency_code: Optional[str] = None,
+    coupon_id: Optional[str] = None,
 ):
     """Create a Stripe Checkout session for a subscription.
+
+    `coupon_id` applies a server-chosen coupon (the new-owner price) and, like a promotion code,
+    hides Checkout's promotion-code field.
 
     `trial_period_days` starts the subscription with a free trial; Checkout still collects the
     card, and Stripe charges the first period when the trial ends unless the subscriber cancels.
@@ -306,7 +310,9 @@ def create_subscription_checkout_session(
         if submit_lines:
             session_params['custom_text'] = {'submit': {'message': ' '.join(submit_lines)}}
 
-        if promotion_code_id:
+        if coupon_id:
+            session_params['discounts'] = [{'coupon': coupon_id}]
+        elif promotion_code_id:
             session_params['discounts'] = [{'promotion_code': promotion_code_id}]
         else:
             session_params['allow_promotion_codes'] = True

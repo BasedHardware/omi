@@ -9,6 +9,13 @@ class AppLocalizationsTe extends AppLocalizations {
   AppLocalizationsTe([String locale = 'te']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'రికార్డింగ్ విశ్వసనీయత నివేదికలను పంచుకోండి';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'దాదాపు ప్రతి 12 గంటలకు ప్రతి భాగం రికార్డ్ అయిన ఖచ్చితమైన సమయాలు, అప్‌లోడ్ మరియు నిర్ధారణ స్థితి, పరికర స్థితిని Omi సహాయ బృందంతో పంచుకోండి. నివేదికలు మీ ఖాతాకు అనుసంధానించి 30 రోజులు నిల్వ చేస్తారు. వాటిలో ఆడియో లేదా సంభాషణ పాఠ్యం ఉండదు. ఈ స్క్రీన్ తెరిచినప్పుడు కూడా నివేదిక పంపబడుతుంది, నిమిషానికి గరిష్ఠంగా ఒక్కసారి.';
+
+  @override
   String get sessionExpiredSignInAgain => 'సెషన్ గడువు ముగిసింది — మళ్లీ సైన్ ఇన్ చేయండి.';
 
   @override
@@ -16688,5 +16695,63 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String pairingNotNearbyCount(int count) {
     return 'సమీపంలో లేదు ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'రికార్డ్ చేసినది';
+
+  @override
+  String get recapRecordedExplainer => 'ఈ సారాంశంలోని సంభాషణల్లో రికార్డ్ చేసిన ప్రసంగం.';
+
+  @override
+  String get recapScreenTimeTitle => 'స్క్రీన్ టైమ్';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac కోసం Omi నుండి. 5 నిమిషాల కంటే ఎక్కువ విరామాలు లెక్కించబడవు.';
+
+  @override
+  String get recapNoMemories => 'ఈ సారాంశంలో కొత్త జ్ఞాపకాలు లేవు.';
+
+  @override
+  String get recapNoTasks => 'ఈ సారాంశంలో కొత్త పనులు లేవు.';
+
+  @override
+  String get newOwnerOfferTitle => 'వెళ్లే ముందు';
+
+  @override
+  String get newOwnerOfferSubtitle => 'కొత్త యజమానుల కోసం ఒక్కసారి మాత్రమే లభించే ధరకు Omi Pro మొదటి సంవత్సరం పొందండి.';
+
+  @override
+  String get newOwnerOfferPeriod => 'మొదటి సంవత్సరానికి';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'ఆ తర్వాత $regular/సంవత్సరం. ఎప్పుడైనా రద్దు చేసుకోవచ్చు.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ఆఫర్ $dateన ముగుస్తుంది';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'ఆఫర్ పొందండి';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'ఈరోజు $price ఛార్జ్ చేయబడుతుంది. సెట్టింగ్‌లు > ప్లాన్ & ఉపయోగం లో రద్దు చేయకపోతే $regular/సంవత్సరం ధరకు పునరుద్ధరించబడుతుంది.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro మొదటి సంవత్సరం $priceకి, $date వరకు';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'కొత్త యజమాని ధరకు చివరి రోజు';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$priceకి Pro మొదటి సంవత్సరం ఆఫర్ $dateన ముగుస్తుంది';
   }
 }
