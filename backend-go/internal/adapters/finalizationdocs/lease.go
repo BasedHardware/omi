@@ -59,7 +59,7 @@ func (s Store) beginJob(ctx context.Context, g queue.Guarded, claim finalization
 			reconcile = true
 			return nil
 		}
-		if s.SyncOnly && !reconcile {
+		if claim.Intent.FoldedSync() && !reconcile {
 			match, _, err := syncPinAuthority(tx, claim.Intent.Ref.Owner, bound().row)
 			if err != nil {
 				return err

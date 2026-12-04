@@ -59,8 +59,10 @@ func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim f
 			return queue.ErrLease
 		}
 		row := bound().row // withJob already checked the exact bound source.
-		if authorityErr := checkSyncSettlementAuthority(tx, claim.Intent.Ref.Owner, row); authorityErr != nil {
-			return authorityErr
+		if claim.Intent.FoldedSync() {
+			if authorityErr := checkSyncSettlementAuthority(tx, claim.Intent.Ref.Owner, row); authorityErr != nil {
+				return authorityErr
+			}
 		}
 		var applyErr error
 		homeReady, applyErr = apply(tx, row)
