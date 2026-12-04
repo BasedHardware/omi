@@ -2334,8 +2334,77 @@ def get_sync_job_status(
     return _read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol)
 
 
+# Go admission uses an opaque handle in this namespace. Python and legacy
+# handles keep their existing poll path, including when the Go cohort is empty.
+GO_BATCH_STATUS_PREFIX = 'bp_go_'
+
+
+def _go_status_ledger_row(job_id: str, uid: str) -> dict:
+    from database._client import get_data_plane_firestore_client
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    # The authenticated owner's content ledger is the only store consulted.
+    rows = (
+        get_data_plane_firestore_client()
+        .collection('users')
+        .document(uid)
+        .collection(sync_stage.collection_name('sync_content_ledger'))
+        .where(filter=FieldFilter('job_id', '==', job_id))
+        .limit(2)
+        .get(timeout=5.0)
+    )
+    if len(rows) != 1:
+        raise HTTPException(status_code=404, detail='Sync job not found')
+    return rows[0].to_dict() or {}
+
+
+def _read_go_sync_job_status(job_id: str, uid: str, *, artifact_retry: bool) -> dict | JSONResponse:
+    if len(job_id) > 128 or '/' in job_id:
+        raise HTTPException(status_code=404, detail='Sync job not found')
+    row = _go_status_ledger_row(job_id, uid)
+    epoch = row.get('engine_epoch')
+    if row.get('engine') != 'go' or type(epoch) is not int or epoch < 1 or row.get('job_id') != job_id:
+        raise HTTPException(status_code=404, detail='Sync job not found')
+
+    # The materialized view carries the same public fields as intake.py:285-499.
+    # Erasure stamps its disposition on this row before any stale view can be served.
+    batch_go = row.get('batch_go') or {}
+    status = batch_go.get('status')
+    cancelled = row.get('status') == 'owner_cancelled'
+    if not cancelled and (batch_go.get('privacy_blocked') or (status and status.get('privacy_blocked'))):
+        return privacy_blocked_response()
+    if not status or not status.get('status'):
+        raise sync_finalization_retrying()
+    status = {**status, 'job_id': job_id}
+    if cancelled:
+        total = status['total_segments']
+        status.update(
+            status='failed',
+            reason_code='owner_cancelled',
+            result=None,
+            poll_after_ms=0,
+            processed_segments=0,
+            successful_segments=0,
+            failed_segments=total,
+            errors=[],
+        )
+        status.pop('retry_after', None)
+        status.pop('retry_at', None)
+
+    result = status.get('result')
+    if result and 'frame_outcomes_v1' in result and not experiment('batch_frame_outcomes', uid):
+        status['result'] = {key: value for key, value in result.items() if key != 'frame_outcomes_v1'}
+    if status.get('retry_at') is not None:
+        status['retry_after'] = max(0, int(status['retry_at']) - int(time.time()))
+    if status.get('reason_code') == 'batch_artifact_missing' and not artifact_retry:
+        status.update(status='processing', poll_after_ms=300000)
+    return with_custody_hold_poll_hint(status)
+
+
 def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str]):
     try:
+        if job_id.startswith(GO_BATCH_STATUS_PREFIX):
+            return _read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
         durable = (
             get_durable_job_status(job_id, uid, artifact_retry=True)
             if x_omi_custody_repair_protocol == '1'
