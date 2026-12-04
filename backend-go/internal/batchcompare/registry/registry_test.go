@@ -56,11 +56,15 @@ func TestRegistryCompleteness(t *testing.T) {
 	for _, rule := range rules {
 		t.Run(rule.ID, func(t *testing.T) {
 			t.Parallel()
-			if rule.Approval != (Approval{Status: Proposed}) || len(rule.Tests.Negative) < 2 ||
+			if len(rule.Tests.Negative) < 2 ||
 				len(rule.Tests.Corpus) == 0 || len(rule.Python) == 0 || rule.Go == "" {
 				t.Fatalf("incomplete proposed rule %s", rule.ID)
 			}
-			registry, err := Load(rules, true)
+			candidates := ProposedRules()
+			for i := range candidates {
+				candidates[i].Approval = Approval{Status: Proposed}
+			}
+			registry, err := Load(candidates, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,6 +105,9 @@ func TestApprovedRuleDigests(t *testing.T) {
 			digest, err := Digest(rule)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if rule.Approval.Status == Approved && digest != rule.Approval.Digest {
+				t.Fatalf("configured approval digest drifted for %s", rule.ID)
 			}
 			rule.Approval = Approval{Status: Approved, By: "David Zhang", At: "2026-01-02T00:00:00Z",
 				Evidence: "ev-fixture", Digest: digest, Ruling: "R-20260102-01"}

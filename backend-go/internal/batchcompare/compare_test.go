@@ -161,6 +161,14 @@ func TestTokenRelationships(t *testing.T) {
 			r[9].Key.Subject.ID = "different"
 			r[9].Issued["lease"] = r[7].Issued["lease"]
 		}, true},
+		{"same lease reissued", func(r []Record) {
+			r[9].Issued["lease"] = r[7].Issued["lease"]
+		}, true},
+		{"overlapping leases", func(r []Record) {
+			delete(r[8].Issued, "lease")
+			r[9].Instant["issued_at"] = "2026-01-02T12:01:00Z"
+			r[9].Instant["expires_at"] = "2026-01-02T12:03:00Z"
+		}, true},
 		{"owner scope resets", func(r []Record) {
 			r[9].Key.Owner = "different"
 			r[9].Issued["lease"] = r[7].Issued["lease"]

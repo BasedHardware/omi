@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 )
@@ -38,12 +39,12 @@ func Compare(python, goRecords []Record, rules RuleSet) Report {
 	}
 	for _, diff := range report.Diffs {
 		if diff.Class != "internal" || diff.Label == "go_gap" || diff.Label == "" {
-			report.GateCount += max(1, diff.Count)
+			report.GateCount = addCount(report.GateCount, diff.Count)
 		}
 	}
 	for _, entry := range report.Findings {
 		if entry.Label != "insufficient_evidence" {
-			report.GateCount += max(1, entry.Count)
+			report.GateCount = addCount(report.GateCount, entry.Count)
 		}
 	}
 	return report
@@ -67,6 +68,7 @@ func cleanPair(python, goRecords []Record, report *Report) Pair {
 	report.Findings = append(report.Findings, rightFindings...)
 	report.Findings = append(report.Findings, writeFindings(left)...)
 	report.Findings = append(report.Findings, writeFindings(right)...)
+	report.Findings = append(report.Findings, liveCoverage(left, right)...)
 	return Pair{left, right}
 }
 
@@ -90,7 +92,13 @@ func cleanStream(records []Record, side string, policies map[string]string) ([]R
 	return result, true
 }
 
-const maxAttribution = 1_000_000
+func addCount(total, count int) int {
+	count = max(1, count)
+	if total > math.MaxInt-count {
+		return math.MaxInt
+	}
+	return total + count
+}
 
 func writeFindings(records []Record) []Finding {
 	findings := []Finding{}
@@ -99,7 +107,7 @@ func writeFindings(records []Record) []Finding {
 			count, err := strconv.Atoi(number.String())
 			if err != nil || count > 0 {
 				entry := finding(record, "/evidence/unattributed_writes", "unattributed_write")
-				entry.Count = max(1, min(count, maxAttribution))
+				entry.Count = max(1, count)
 				findings = append(findings, entry)
 			}
 		}
@@ -173,6 +181,9 @@ func compareRecord(address recordAddress, left, right map[string]any) []Diff {
 
 func missingRecord(address recordAddress, record map[string]any, kind string) []Diff {
 	diffs := []Diff{recordDiff(address, "", kind)}
+	if diffs[0].Class != "internal" {
+		return diffs
+	}
 	fields := []fieldDifference{}
 	compareObject(&fields, "", record, nil)
 	for i := range fields {

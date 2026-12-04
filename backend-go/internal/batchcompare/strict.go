@@ -142,3 +142,34 @@ func compareDiffOrder(a, b Diff) int {
 	}
 	return cmp.Compare(a.Count, b.Count)
 }
+
+// Live observations can legitimately omit the edit or speech evidence that
+// requires projection. Keep that coverage separate from agreement.
+func liveCoverage(left, right []Record) []Finding {
+	a, b := streamCoverage(left), streamCoverage(right)
+	findings := []Finding{}
+	if a.present || b.present {
+		if !a.edit || !b.edit {
+			findings = append(findings, Finding{Path: "/edit", Label: "insufficient_evidence"})
+		}
+		if !a.speech || !b.speech {
+			findings = append(findings, Finding{Path: "/shared/measured_s", Label: "insufficient_evidence"})
+		}
+	}
+	return findings
+}
+
+type coverage struct{ present, edit, speech bool }
+
+func streamCoverage(records []Record) coverage {
+	var seen coverage
+	for _, record := range records {
+		if record.Envelope.Case == "live" {
+			seen.present = true
+			seen.edit = seen.edit || record.Edit != nil
+			seen.speech = seen.speech || record.Edit != nil ||
+				record.Shared["measured_s"] != nil || record.Shared["charged_s"] != nil
+		}
+	}
+	return seen
+}

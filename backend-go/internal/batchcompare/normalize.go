@@ -195,6 +195,7 @@ type tokenTimeline struct {
 	issued map[tokenIdentity]bool
 	latest map[tokenScope]string
 	first  map[recordAddress]string
+	expiry map[tokenScope]time.Time
 }
 
 func (issuer tokenIssuer) checkUses(ordered []Record) {
@@ -205,7 +206,10 @@ func (issuer tokenIssuer) checkUses(ordered []Record) {
 		}
 		return sequenceOrder(left, right)
 	})
-	timeline := tokenTimeline{make(map[tokenIdentity]bool), make(map[tokenScope]string), make(map[recordAddress]string)}
+	timeline := tokenTimeline{
+		issued: make(map[tokenIdentity]bool), latest: make(map[tokenScope]string),
+		first: make(map[recordAddress]string), expiry: make(map[tokenScope]time.Time),
+	}
 	for _, record := range logical {
 		for kind, token := range record.Issued {
 			key, ok := issuedIdentity(record, kind, token)
@@ -220,6 +224,9 @@ func (timeline tokenTimeline) check(record Record, key tokenIdentity, kind strin
 	if !timeline.checkJob(record, key, kind) {
 		return false
 	}
+	if kind == "lease" && !timeline.checkLease(record, key) {
+		return false
+	}
 	if canIssue(record, kind) {
 		timeline.issued[key] = true
 		timeline.latest[key.scope] = key.raw
@@ -230,6 +237,30 @@ func (timeline tokenTimeline) check(record Record, key tokenIdentity, kind strin
 	}
 	if kind == "lease" || kind == "intent" || kind == "result" {
 		return timeline.checkCurrent(record, key)
+	}
+	return true
+}
+
+func (timeline tokenTimeline) checkLease(record Record, key tokenIdentity) bool {
+	if canIssue(record, "lease") {
+		issued := instantValue(record.Instant, "issued_at")
+		priorExpiry := timeline.expiry[key.scope]
+		if timeline.issued[key] || (!issued.IsZero() && issued.Before(priorExpiry)) {
+			return false
+		}
+		timeline.expiry[key.scope] = instantValue(record.Instant, "expires_at")
+		return true
+	}
+	if key.raw != timeline.latest[key.scope] || record.Disposition == "refused_stale" {
+		return true
+	}
+	switch record.Key.Boundary {
+	case "complete", "retry", "quarantine", "dead_letter":
+		delete(timeline.expiry, key.scope)
+	case "lease":
+		if record.Disposition == "renewed" {
+			timeline.expiry[key.scope] = instantValue(record.Instant, "expires_at")
+		}
 	}
 	return true
 }

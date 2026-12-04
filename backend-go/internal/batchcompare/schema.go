@@ -373,7 +373,9 @@ func validEvidenceLeaf(name string, value any) bool {
 		text, ok := value.(string)
 		return ok && oneOf("virtual relational", text)
 	case "unattributed_writes":
-		return validLeaf("n", value)
+		number, ok := value.(json.Number)
+		_, err := strconv.Atoi(number.String())
+		return ok && err == nil && decimalInteger(number.String())
 	case "provenance":
 		return shape(value, "engine handoff complete") && validProvenance(value)
 	default:
