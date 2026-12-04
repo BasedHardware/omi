@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Condividi i report sull’affidabilità delle registrazioni",
-    "chunkTimelineSharingDescription": "Circa ogni 12 ore, invia all’assistenza Omi gli orari esatti di registrazione dei segmenti, lo stato del caricamento e della conferma e lo stato del dispositivo. I report sono collegati al tuo account, vengono conservati per 30 giorni e non includono audio né testo delle conversazioni. Viene inviato un report anche quando apri questa schermata, al massimo una volta al minuto.",
+    "chunkTimelineSharingDescription": "Invia gli orari di registrazione, lo stato dei caricamenti e del dispositivo all’assistenza Omi per verificare le registrazioni mancanti. I rapporti non includono audio né trascrizioni.",
     "@@locale": "it",
     "sessionExpiredSignInAgain": "La sessione è scaduta — accedi di nuovo.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Tempo di utilizzo",
     "recapScreenTimeExplainer": "Da Omi per Mac. Le pause di oltre 5 minuti non vengono conteggiate.",
     "recapNoMemories": "Nessun nuovo ricordo in questo riepilogo.",
-    "recapNoTasks": "Nessuna nuova attività in questo riepilogo."
+    "recapNoTasks": "Nessuna nuova attività in questo riepilogo.",
+    "newOwnerOfferTitle": "Prima di andare",
+    "newOwnerOfferSubtitle": "Ottieni il tuo primo anno di Omi Pro a un prezzo esclusivo per i nuovi proprietari, solo una volta.",
+    "newOwnerOfferPeriod": "il primo anno",
+    "newOwnerOfferThen": "Poi {regular}/anno. Disdici quando vuoi.",
+    "newOwnerOfferEnds": "L'offerta scade il {date}",
+    "newOwnerOfferCta": "Approfitta dell'offerta",
+    "newOwnerOfferFinePrint": "Oggi viene addebitato {price}. Si rinnova a {regular}/anno, a meno che tu non annulli in Impostazioni > Piano e Utilizzo.",
+    "newOwnerOfferRowMinutesMeta": "Primo anno di Pro a {price} fino al {date}",
+    "newOwnerOfferLastDayTitle": "Ultimo giorno per il tuo prezzo da nuovo proprietario",
+    "newOwnerOfferLastDayMeta": "L'offerta di {price} per il primo anno di Pro scade il {date}"
 }

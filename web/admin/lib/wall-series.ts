@@ -29,7 +29,7 @@ import {
   deviceFunnelQuery,
   CHURNED_ROW,
   cohortQuery,
-  DAYS_ROW_PREFIX,
+  FG_DAYS_ROW_PREFIX,
   establishedQuery,
   mauOffsetsQuery,
   periodQueries,
@@ -638,12 +638,12 @@ export function growthFrames(
     );
     const unsampled =
       isoDay(shiftDay(end, -7 * p)) <= PRODUCT_SAMPLING_FIRST_DAY;
-    if (unsampled) {
-      lcurve[p] = {};
-      for (const r of rows)
-        if (Number(r[0]) === p && String(r[1]).startsWith(DAYS_ROW_PREFIX))
-          lcurve[p][String(r[1]).slice(DAYS_ROW_PREFIX.length)] = Number(r[2]);
-    }
+    // Days active counts foreground app and MCP days only: saved captures are
+    // sampled from 2026-11-23, so a capture-only day is mostly unseen after it.
+    for (const r of rows)
+      if (Number(r[0]) === p && String(r[1]).startsWith(FG_DAYS_ROW_PREFIX))
+        (lcurve[p] ||= {})[String(r[1]).slice(FG_DAYS_ROW_PREFIX.length)] =
+          Number(r[2]);
     // Growth accounting compares against the prior period. When that period
     // starts before full telemetry, its users are undercounted: "lost" shrinks
     // and "back after a break" swells (the 2026-05-14 quick ratio read 3.9).
@@ -1831,8 +1831,14 @@ interface LegEntry {
   retryAt: number;
   /** Consecutive incomplete refreshes; drives exponential backoff. */
   failures: number;
+  /** LEG_VERSIONS value the rows were read under (absent = 1). */
+  version?: number;
 }
 type Doc = LegDoc<LegEntry>;
+/** Bump a leg's version when its rows change shape, so a deploy refills it
+ * that day instead of serving the old rows until the next UTC day.
+ * growth 2: FG_DAYS_ROW_PREFIX rows for Power users. */
+const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2 };
 interface LocalLeg {
   doc: Doc | null;
   readAt: number;
@@ -1939,7 +1945,8 @@ function nextEntry(
   previous: LegEntry | null,
   result: { value: unknown; complete: boolean; reason?: string },
   day: string,
-  now: number
+  now: number,
+  version: number
 ): LegEntry {
   const { value, complete, reason } = result;
   // A partial read with nothing in it is a failure, not an empty chart.
@@ -1963,6 +1970,7 @@ function nextEntry(
     complete: complete && !failed,
     reason,
     failures: complete && !failed ? 0 : failures + 1,
+    version: keep ? previous!.version : version,
     retryAt:
       now +
       Math.min(
@@ -1983,6 +1991,7 @@ function legSettled(
   now: number
 ) {
   if (!(entry?.day === day && entry.complete)) return false;
+  if ((entry.version ?? 1) !== (LEG_VERSIONS[name] ?? 1)) return false;
   if (name !== "ledger") return true;
   return now - entry.at < LEDGER_REFRESH_MS;
 }
@@ -2159,7 +2168,13 @@ async function startLeg(
     .then(async (result) => {
       clearInterval(renew);
       await saving;
-      const next = nextEntry(previous, result, day, now);
+      const next = nextEntry(
+        previous,
+        result,
+        day,
+        now,
+        LEG_VERSIONS[name] ?? 1
+      );
       // The final write is awaited (off the request path, inside after())
       // before the lease is released, and only lands while my token holds.
       let outcome: WriteResult | "lease_lost" = "lease_lost";

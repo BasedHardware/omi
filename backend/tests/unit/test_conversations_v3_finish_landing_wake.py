@@ -1,11 +1,11 @@
 """The landing hint is a post-commit, one-task acceleration of a held End."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
 
 import fakeredis
 import pytest
-from fastapi import HTTPException
 
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config import reliability_experiments
@@ -117,9 +117,9 @@ async def test_landing_task_retries_busy_builder_on_shared_queue(monkeypatch):
     body = route.ReconcileRequest(uid=UID, finish_landed_at=now)
     builder = AsyncMock(side_effect=['busy', 'committed'])
     monkeypatch.setattr(route.service, 'reconcile', builder)
-    with pytest.raises(HTTPException) as busy:
-        await route._builder_task(body)
-    assert busy.value.status_code == 503
+    busy = await route._builder_task(body)
+    assert busy.status_code == 409
+    assert json.loads(busy.body) == {'status': 'retry', 'reason': 'locked'}
     assert await route._builder_task(body) == {'outcome': 'committed'}
     builder.assert_awaited_with(UID, lane='background', finish_landed_at=now)
 

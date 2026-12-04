@@ -649,6 +649,10 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # SCA-3846 1% step (David 2026-12-04, anx ev-3a751acf; 1->10->100 pre-authorized). Rollback: MODE off.
+          # omi-deployer latches it off on an sca3846-trip/v1 TRIP (infra/rollout/from_segments_guard).
+          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: 'shadow', category: rollout}
+          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
           OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: 'agentic-chat-main', category: rollout}
@@ -999,6 +1003,12 @@ overlay:
             value: price_1TuIa81F8wnoWYvw0iX0j5M8
           STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID:
             value: price_1TuIap1F8wnoWYvwHWq0EvNU
+          # New-owner price (backend/utils/new_owner_offer.py): US$70.91 off the first Omi Pro year, applied by
+          # the server inside a reader's 7-day window; the coupon has no promotion code. Turn on after the app
+          # release that shows the offer is live.
+          NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
+          NEW_OWNER_OFFER_COUPON_ID:
+            value: omi-new-owner-first-year-199
           # No-card prepaid Pro code redemption: cohort = only members of the prepaid-code-redeem rollout
           # cohort (one internal test account). Rollback: set 'off' and deploy.
           PREPAID_CODE_REDEEM: {value: 'cohort', category: rollout}
@@ -1089,6 +1099,20 @@ overlay:
           --timeout: 3600s
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
+        # The legacy fresh Sync rollout was retired without a replacement.
+        - SYNC_LEGACY_FRESH_ENABLED
+        # The legacy fresh Sync rollout percentage was retired.
+        - SYNC_LEGACY_FRESH_PERCENT
+        # The legacy fresh Sync burst token budget was retired.
+        - SYNC_LEGACY_FRESH_BURST_TOKENS
+        # The legacy fresh Sync hourly token budget was retired.
+        - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+        # The Sync poll-backoff rollout was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_ENABLED
+        # The Sync poll-backoff rollout percentage was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_PERCENT
+        # Speaker-span resolution graduated in PR #22846, retiring its rollout flag.
+        - LIVE_SPEAKER_SPAN_RESOLUTION
         - SONIOX_ORDERED_FINALIZE
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -1588,6 +1612,20 @@ overlay:
             version: latest
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
+        # The legacy fresh Sync rollout was retired without a replacement.
+        - SYNC_LEGACY_FRESH_ENABLED
+        # The legacy fresh Sync rollout percentage was retired.
+        - SYNC_LEGACY_FRESH_PERCENT
+        # The legacy fresh Sync burst token budget was retired.
+        - SYNC_LEGACY_FRESH_BURST_TOKENS
+        # The legacy fresh Sync hourly token budget was retired.
+        - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+        # The Sync poll-backoff rollout was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_ENABLED
+        # The Sync poll-backoff rollout percentage was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_PERCENT
+        # Speaker-span resolution graduated in PR #22846, retiring its rollout flag.
+        - LIVE_SPEAKER_SPAN_RESOLUTION
         - SONIOX_ORDERED_FINALIZE
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED

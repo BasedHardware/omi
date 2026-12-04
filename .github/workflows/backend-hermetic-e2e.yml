@@ -54,103 +54,43 @@ jobs:
     # name-only scope diffs against the live base. Fetching every branch and
     # tag made the old all-refs checkout exceed its five-minute step cap.
     # The job cap bounds checkout plus the targeted base fetch below.
+    # This job reads only .github/ (the local ci-tier action) and Git object
+    # metadata, never a product file, so its checkout materializes .github/
+    # alone in a cone-mode sparse tree. See the step comment for the incident.
+    if: github.event_name != 'merge_group'
     timeout-minutes: 10
     outputs:
-      applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies) }}
-      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.full_ci) }}
-      run_listen: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.run_listen) }}
-      run_sync: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.run_sync) }}
+      applies: ${{ steps.scope.outputs.applies }}
+      full_ci: ${{ steps.scope.outputs.full_ci }}
+      run_listen: ${{ steps.scope.outputs.run_listen }}
+      run_sync: ${{ steps.scope.outputs.run_sync }}
+      diff_base: ${{ steps.scope.outputs.diff_base }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         timeout-minutes: 5
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # blob:none keeps history and trees cheap while still enabling
+          # name-only diffs against the live base SHA. A blobless full-tree
+          # checkout, though, defers the ~1 GB product blob download to
+          # `git checkout`, inside this 5-minute step, where actions/checkout
+          # has no retry: run 46948021226 attempt 1 (job 143701535319) fetched
+          # commit metadata in 2 s, then spent the full cap lazily fetching
+          # blobs and failed the merge gate on a commit that passed on attempt 2
+          # (checkout 46 s). Cone-mode sparse checkout keeps the working tree at
+          # .github, the only path this job opens, so the transfer is a few MB
+          # and the cap trips only on a real hang.
           filter: blob:none
+          sparse-checkout: |
+            .github
 
-      - name: Fetch hermetic scope base history
-        if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
-        timeout-minutes: 3
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_REF: ${{ github.base_ref }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: |
-          # Clear HEAD's shallow boundary so three-dot diffs can find a merge base.
-          case "$EVENT_NAME" in
-            pull_request) git fetch --unshallow --filter=blob:none --no-tags --prune origin \
-                "+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}" ;;
-            merge_group)  git fetch --unshallow --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA" ;;
-            push)         git fetch --unshallow --filter=blob:none --no-tags origin "${PUSH_BEFORE:-HEAD^}" ;;
-          esac
-
-      - name: Resolve current CI tier
-        id: tier
-        uses: ./.github/actions/ci-tier
-
-      - name: Decide whether hermetic backend coverage applies
+      - name: Resolve hermetic backend scope
         id: scope
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          FULL_CI: ${{ steps.tier.outputs.full_ci }}
-          # Resolve the PR base live against the checkout (matching
-          # detect-changes) rather than the event-payload base.sha, which can be
-          # stale for a queued run (FC-stale-event-payload-diff-base, #10785).
-          PR_BASE_REF: origin/${{ github.base_ref }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: |
-          set -euo pipefail
-          echo "full_ci=$FULL_CI" >> "$GITHUB_OUTPUT"
-
-          case "$EVENT_NAME" in
-            pull_request) base_sha="$PR_BASE_REF" ;;
-            merge_group) base_sha="$MERGE_GROUP_BASE_SHA" ;;
-            push) base_sha="${PUSH_BEFORE:-HEAD^}" ;;
-            schedule|workflow_dispatch)
-              echo "applies=true" >> "$GITHUB_OUTPUT"
-              echo "run_listen=true" >> "$GITHUB_OUTPUT"
-              echo "run_sync=true" >> "$GITHUB_OUTPUT"
-              exit 0
-              ;;
-            *)
-              echo "Unsupported event for hermetic backend scope: $EVENT_NAME" >&2
-              exit 1
-              ;;
-          esac
-
-          # Fail closed: if the scope base cannot be resolved (missing event sha,
-          # shallow/failed no-blob history fetch, or on-demand missing object),
-          # fail the job rather than silently treating the repo as out of scope.
-          # A silent `applies=false` would skip the hermetic backend gate.
-          if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}"; then
-            echo "Cannot resolve hermetic backend scope base: ${base_sha:-<empty>}" >&2
-            exit 1
-          fi
-
-          # set -euo pipefail aborts here if the (partial-clone) history fetch
-          # fails mid-diff; a failed diff must never yield empty -> applies=false.
-          changed_files="$(git diff --name-only "$base_sha"...HEAD)"
-          printf '%s\n' "$changed_files"
-          hermetic_applies=false
-          if grep -Eq '^(backend/|package\.json$|package-lock\.json$|\.github/workflows/backend-hermetic-e2e\.yml$)' <<<"$changed_files"; then
-            hermetic_applies=true
-            echo "applies=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "applies=false" >> "$GITHUB_OUTPUT"
-          fi
-          # Both contract gauntlets follow the full hermetic scope: every PR the
-          # scope admits runs both suites. The previous per-suite path filters
-          # matched only selected integration owners, so #23919 (sync
-          # processing under backend/utils/sync/**, backend/database/) skipped
-          # the Sync Cloud Tasks gauntlet and the break reached main unseen
-          # behind a green "skipped" verdict in the merge gate. Cost: the two
-          # gauntlets add ~8.3 + ~7.0 runner-minutes to a backend PR that
-          # previously matched neither (see .github/ci-budget.yaml).
-          echo "run_listen=$hermetic_applies" >> "$GITHUB_OUTPUT"
-          echo "run_sync=$hermetic_applies" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/detect-changes
+        with:
+          backend_hermetic: 'true'
+          nightly_main_sha: ${{ inputs.nightly_main_sha }}
 
   hermetic-e2e:
     name: Hermetic Backend E2E
@@ -159,9 +99,9 @@ jobs:
     # so a slow-but-recovering checkout no longer eats the test budget.
     timeout-minutes: 20
     needs: scope
-    if: needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'
+    if: github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true')
 
-    steps:
+    steps: &merge_group_hermetic_e2e_steps
       - name: Checkout code
         uses: actions/checkout@v7
         with:
@@ -171,12 +111,22 @@ jobs:
         # longer than five minutes (498s observed). Bound it at ten minutes.
         timeout-minutes: 10
 
+      - name: Resolve merge-group backend scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          backend_hermetic: 'true'
+          nightly_main_sha: ${{ inputs.nightly_main_sha }}
       - name: Set up Python
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true') }}
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
 
       - name: Set up uv
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true') }}
         # astral-sh/setup-uv v7.4, pinned to an immutable commit for CI supply-chain stability.
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
@@ -188,21 +138,25 @@ jobs:
           cache-dependency-glob: backend/pylock*.toml
 
       - name: Install backend and e2e dependencies
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true') }}
         working-directory: backend
         run: uv pip sync pylock.toml --system
 
       - name: Restore tokenizer cache
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true') }}
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/tiktoken-cache
           key: tiktoken-${{ runner.os }}-${{ hashFiles('backend/pylock.toml') }}
 
       - name: Prewarm tokenizer cache
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true') }}
         env:
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
         run: python backend/scripts/prewarm_tiktoken_cache.py
 
       - name: Run hermetic backend e2e harness
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true') }}
         env:
           E2E_PYTEST_TIMEOUT: 120s
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
@@ -213,21 +167,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true'
+    if: github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true')
 
-    steps:
+    steps: &merge_group_listen_pusher_stack_gauntlet_steps
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
         timeout-minutes: 10
 
+      - name: Resolve merge-group backend scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          backend_hermetic: 'true'
+          nightly_main_sha: ${{ inputs.nightly_main_sha }}
       - name: Set up Python
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
 
       - name: Set up uv
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
           # v7.4 resolves an exact version offline; 7.5 and later fetch the
@@ -238,12 +202,14 @@ jobs:
           cache-dependency-glob: backend/pylock*.toml
 
       - name: Install backend dependencies in the gauntlet virtualenv
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
         working-directory: backend
         run: |
           uv venv .venv
           uv pip sync pylock.toml --python .venv/bin/python
 
       - name: Set up Node.js for the Firestore emulator
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
         uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -251,6 +217,7 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: Install pinned Firebase CLI dependencies
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
         run: |
           for attempt in 1 2 3; do
             if npm ci --ignore-scripts --prefer-offline --no-audit --fund=false; then
@@ -267,12 +234,14 @@ jobs:
           done
 
       - name: Set up Java for the Firestore emulator
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Install Redis server
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
         # The harness spawns its own `redis-server` binary per test on an
         # ephemeral port (see backend/testing/*/run.py), so this needs the
         # actual package installed, not a `services:` container.
@@ -290,10 +259,11 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
 
       - name: Run listen to pusher stack gauntlet
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
         run: npm run test:listen-pusher-stack:emulator -- --state-dir "$RUNNER_TEMP/listen-pusher-stack"
 
       - name: Show listen gauntlet process diagnostics on failure
-        if: failure()
+        if: ${{ (failure()) && (github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false')) }}
         run: |
           state_dir="$RUNNER_TEMP/listen-pusher-stack"
           if [[ -d "$state_dir" ]]; then
@@ -307,21 +277,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true'
+    if: github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true')
 
-    steps:
+    steps: &merge_group_sync_cloud_tasks_stack_gauntlet_steps
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
         timeout-minutes: 10
 
+      - name: Resolve merge-group backend scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          backend_hermetic: 'true'
+          nightly_main_sha: ${{ inputs.nightly_main_sha }}
       - name: Set up Python
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
 
       - name: Set up uv
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
           # v7.4 resolves an exact version offline; 7.5 and later fetch the
@@ -332,12 +312,14 @@ jobs:
           cache-dependency-glob: backend/pylock*.toml
 
       - name: Install backend dependencies in the gauntlet virtualenv
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
         working-directory: backend
         run: |
           uv venv .venv
           uv pip sync pylock.toml --python .venv/bin/python
 
       - name: Set up Node.js for the Firestore emulator
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
         uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -345,6 +327,7 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: Install pinned Firebase CLI dependencies
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
         run: |
           for attempt in 1 2 3; do
             if npm ci --ignore-scripts --prefer-offline --no-audit --fund=false; then
@@ -361,12 +344,14 @@ jobs:
           done
 
       - name: Set up Java for the Firestore emulator
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Install Redis server
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
         # The harness spawns its own `redis-server` binary per test on an
         # ephemeral port (see backend/testing/*/run.py), so this needs the
         # actual package installed, not a `services:` container.
@@ -384,6 +369,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
 
       - name: Run Sync Cloud Tasks stack gauntlet
+        if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
         run: npm run test:sync-cloud-tasks-stack:emulator
 
   # Advisory (not in the merge gate, branch protection or any ruleset): the pipeline lab's committed
@@ -391,10 +377,11 @@ jobs:
   # cassettes (--stt replay), LLM answers from the lab's fake gateway; no secrets, no network peers
   # beyond loopback.
   # Runs on every pull request and merge-queue run and always reports, failing closed:
-  # - it skips the scenarios only when the scope job succeeded and said exactly applies=false (no change
-  #   under backend/, package.json, package-lock.json or this workflow); the summary and a notice say so
-  #   ("not run", never "passed"). A failed, cancelled or skipped scope job, or an empty or unexpected
-  #   output, runs the full suite and warns.
+  # - on PRs, it skips the scenarios only when the scope job succeeded and said exactly applies=false
+  #   (no change under backend/, package.json, package-lock.json or this workflow); the summary and a
+  #   notice say so ("not run", never "passed"). A failed, cancelled or skipped scope job, or an empty
+  #   or unexpected output, runs the full suite and warns. Merge groups resolve the same scope locally
+  #   in this job because the shared scope job is intentionally skipped to save a runner hop.
   # - a run passes only when every committed scenario (every scenario/scenarios/*.json, found at run
   #   time, so a new file is covered without editing this job) ran twice and evaluated its checks
   #   (`scenario summary --require-committed`); a run that executed nothing is a failure.
@@ -420,11 +407,27 @@ jobs:
           --health-retries 15
 
     steps:
+      - name: Checkout merge-group head for scope
+        if: github.event_name == 'merge_group'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          fetch-depth: 1
+
+      - name: Resolve merge-group backend scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          backend_hermetic: 'true'
+          nightly_main_sha: ${{ inputs.nightly_main_sha }}
+
       - name: Decide whether scenarios apply
         id: applies
         env:
-          SCOPE_RESULT: ${{ needs.scope.result }}
-          SCOPE_APPLIES: ${{ needs.scope.outputs.applies }}
+          SCOPE_RESULT: ${{ github.event_name == 'merge_group' && steps.merge_group_scope.outcome || needs.scope.result }}
+          SCOPE_APPLIES: ${{ github.event_name == 'merge_group' && steps.merge_group_scope.outputs.applies || needs.scope.outputs.applies }}
         run: |
           # Fail closed: only a successful scope that answered exactly "false" skips the scenarios.
           if [[ "$SCOPE_RESULT" == 'success' && "$SCOPE_APPLIES" == 'false' ]]; then
@@ -443,7 +446,7 @@ jobs:
           fi
 
       - name: Checkout code
-        if: steps.applies.outputs.run == 'true'
+        if: steps.applies.outputs.run == 'true' && github.event_name != 'merge_group'
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
@@ -655,6 +658,36 @@ jobs:
             echo "Replay harness state directory was not retained."
           fi
 
+  hermetic-e2e-merge-group:
+    name: Hermetic Backend E2E (merge group)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'merge_group'
+    outputs:
+      scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.applies == 'true' || steps.merge_group_scope.outputs.applies == 'false') && (steps.merge_group_scope.outputs.full_ci == 'true' || steps.merge_group_scope.outputs.full_ci == 'false') && 'true' || 'false' }}
+      selected: ${{ steps.merge_group_scope.outputs.applies == 'false' && steps.merge_group_scope.outputs.full_ci == 'true' && 'false' || 'true' }}
+    steps: *merge_group_hermetic_e2e_steps
+
+  listen-pusher-stack-gauntlet-merge-group:
+    name: Listen Pusher Stack Gauntlet (merge group)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: github.event_name == 'merge_group'
+    outputs:
+      scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.applies == 'true' || steps.merge_group_scope.outputs.applies == 'false') && (steps.merge_group_scope.outputs.full_ci == 'true' || steps.merge_group_scope.outputs.full_ci == 'false') && (steps.merge_group_scope.outputs.run_listen == 'true' || steps.merge_group_scope.outputs.run_listen == 'false') && 'true' || 'false' }}
+      selected: ${{ steps.merge_group_scope.outputs.applies == 'false' && steps.merge_group_scope.outputs.full_ci == 'true' && steps.merge_group_scope.outputs.run_listen == 'false' && 'false' || 'true' }}
+    steps: *merge_group_listen_pusher_stack_gauntlet_steps
+
+  sync-cloud-tasks-stack-gauntlet-merge-group:
+    name: Sync Cloud Tasks Stack Gauntlet (merge group)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: github.event_name == 'merge_group'
+    outputs:
+      scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.applies == 'true' || steps.merge_group_scope.outputs.applies == 'false') && (steps.merge_group_scope.outputs.full_ci == 'true' || steps.merge_group_scope.outputs.full_ci == 'false') && (steps.merge_group_scope.outputs.run_sync == 'true' || steps.merge_group_scope.outputs.run_sync == 'false') && 'true' || 'false' }}
+      selected: ${{ steps.merge_group_scope.outputs.applies == 'false' && steps.merge_group_scope.outputs.full_ci == 'true' && steps.merge_group_scope.outputs.run_sync == 'false' && 'false' || 'true' }}
+    steps: *merge_group_sync_cloud_tasks_stack_gauntlet_steps
+
   merge-gate:
     name: Backend Hermetic Merge Gate
     runs-on: ubuntu-latest
@@ -666,10 +699,11 @@ jobs:
     # this workflow were exactly that). A cancelled run's verdict belongs to
     # the superseding run, so the gate must go neutral, not red.
     if: ${{ !cancelled() }}
-    needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet]
+    needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet, hermetic-e2e-merge-group, listen-pusher-stack-gauntlet-merge-group, sync-cloud-tasks-stack-gauntlet-merge-group]
     steps:
       - name: Fail closed on selected hermetic checks
         env:
+          EVENT_NAME: ${{ github.event_name }}
           SCOPE_RESULT: ${{ needs.scope.result }}
           SCOPE_APPLIES: ${{ needs.scope.outputs.applies }}
           FULL_CI: ${{ needs.scope.outputs.full_ci }}
@@ -678,7 +712,45 @@ jobs:
           HERMETIC_E2E_RESULT: ${{ needs.hermetic-e2e.result }}
           LISTEN_PUSHER_RESULT: ${{ needs.listen-pusher-stack-gauntlet.result }}
           SYNC_CLOUD_TASKS_RESULT: ${{ needs.sync-cloud-tasks-stack-gauntlet.result }}
+          MG_HERMETIC_RESULT: ${{ needs.hermetic-e2e-merge-group.result }}
+          MG_HERMETIC_SCOPE_READY: ${{ needs.hermetic-e2e-merge-group.outputs.scope_ready }}
+          MG_HERMETIC_SELECTED: ${{ needs.hermetic-e2e-merge-group.outputs.selected }}
+          MG_LISTEN_RESULT: ${{ needs.listen-pusher-stack-gauntlet-merge-group.result }}
+          MG_LISTEN_SCOPE_READY: ${{ needs.listen-pusher-stack-gauntlet-merge-group.outputs.scope_ready }}
+          MG_LISTEN_SELECTED: ${{ needs.listen-pusher-stack-gauntlet-merge-group.outputs.selected }}
+          MG_SYNC_RESULT: ${{ needs.sync-cloud-tasks-stack-gauntlet-merge-group.result }}
+          MG_SYNC_SCOPE_READY: ${{ needs.sync-cloud-tasks-stack-gauntlet-merge-group.outputs.scope_ready }}
+          MG_SYNC_SELECTED: ${{ needs.sync-cloud-tasks-stack-gauntlet-merge-group.outputs.selected }}
         run: |
+          if [[ "$EVENT_NAME" == 'merge_group' ]]; then
+            if [[ "$SCOPE_RESULT" != 'skipped' ]]; then
+              echo "Shared backend scope should be skipped on merge_group; got $SCOPE_RESULT" >&2
+              exit 1
+            fi
+            specs=(
+              "$MG_HERMETIC_SCOPE_READY:$MG_HERMETIC_SELECTED:$MG_HERMETIC_RESULT:Hermetic Backend E2E"
+              "$MG_LISTEN_SCOPE_READY:$MG_LISTEN_SELECTED:$MG_LISTEN_RESULT:Listen Pusher Stack Gauntlet"
+              "$MG_SYNC_SCOPE_READY:$MG_SYNC_SELECTED:$MG_SYNC_RESULT:Sync Cloud Tasks Stack Gauntlet"
+            )
+            for spec in "${specs[@]}"; do
+              IFS=: read -r scope_ready selected result job_name <<< "$spec"
+              if [[ "$scope_ready" != true ]]; then
+                echo "$job_name merge-group scope did not complete successfully" >&2
+                exit 1
+              fi
+              if [[ "$selected" != true && "$selected" != false ]]; then
+                echo "$job_name merge-group scope returned an invalid selection: ${selected:-<empty>}" >&2
+                exit 1
+              fi
+              if [[ "$result" != success ]]; then
+                echo "$job_name did not pass on the merge-group head: $result" >&2
+                exit 1
+              fi
+            done
+            echo "Backend Hermetic Merge Gate: merge-group work and scope passed"
+            exit 0
+          fi
+
           # Belt to the `!cancelled()` suspenders: a partially-cancelled run
           # (one upstream job cancelled without the gate itself being
           # cancelled) is still superseded work, not a failure.

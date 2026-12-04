@@ -12,8 +12,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chunkTimelineSharing => '分享录音可靠性报告';
 
   @override
-  String get chunkTimelineSharingDescription =>
-      '约每 12 小时向 Omi 支持团队发送各片段的准确录音时间、上传和确认状态以及设备运行状况。报告与你的账号关联，保留 30 天，不含音频或对话文本。打开此页面时也会发送报告，每分钟最多一次。';
+  String get chunkTimelineSharingDescription => '向 Omi 支持团队发送录音时间、上传状态和设备运行状况，帮助排查录音缺失问题。报告不包含音频或转录文本。';
 
   @override
   String get sessionExpiredSignInAgain => '会话已过期，请重新登录。';
@@ -16366,4 +16365,44 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get recapNoTasks => '本总结中没有新的任务。';
+
+  @override
+  String get newOwnerOfferTitle => '先别走';
+
+  @override
+  String get newOwnerOfferSubtitle => '以新机主专享的一次性价格，开启 Omi Pro 首年。';
+
+  @override
+  String get newOwnerOfferPeriod => '首年';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return '之后 $regular/年。随时取消。';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return '优惠 $date 截止';
+  }
+
+  @override
+  String get newOwnerOfferCta => '领取优惠';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '今天将扣费 $price。除非你在“设置 > 套餐与用量”中取消，否则将按 $regular/年 自动续订。';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro 首年仅需 $price，$date截止';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => '新机主价格最后一天';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro 首年 $price 优惠于 $date 截止';
+  }
 }

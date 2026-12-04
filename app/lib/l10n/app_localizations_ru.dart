@@ -13,7 +13,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Примерно каждые 12 часов отправляйте в поддержку Omi точное время записи фрагментов, статус загрузки и подтверждения, а также состояние устройства. Отчёты привязаны к вашему аккаунту и хранятся 30 дней. В них нет аудио и текста разговоров. При открытии этого экрана также отправляется отчёт, не чаще одного раза в минуту.';
+      'Отправляйте время записи, статус загрузки и состояние устройства в поддержку Omi, чтобы разобраться с пропавшими записями. Отчёты не содержат аудио и расшифровок.';
 
   @override
   String get sessionExpiredSignInAgain => 'Сеанс истёк — войдите снова.';
@@ -16704,4 +16704,44 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'В этом дайджесте нет новых задач.';
+
+  @override
+  String get newOwnerOfferTitle => 'Прежде чем уйти';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Получите первый год Omi Pro по разовой цене для новых владельцев.';
+
+  @override
+  String get newOwnerOfferPeriod => 'за первый год';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Затем $regular/год. Отмена в любой момент.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Предложение заканчивается $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Получить предложение';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Сегодня списывается $price. Подписка продлевается по цене $regular/год, если вы не отмените её в «Настройки > Тариф и использование».';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Первый год Pro за $price до $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Последний день цены для новых владельцев';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Предложение $price за первый год Pro заканчивается $date';
+  }
 }

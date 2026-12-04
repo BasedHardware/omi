@@ -185,7 +185,8 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.ready_for_capacity',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            # cap=None is the kill-switch-off (uncapped) shape; an int adds only a limit (SCA-6363).
+            domains={'namespace': namespaces, 'priority': [0, 1, 2], 'cap': [None, 1968]},
             neutrals={'now': (1.0, 'availability cutoff only')},
         ),
         DriverEntry(
@@ -197,9 +198,9 @@ def entries():
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.ready_for_capacity',
             covered_by=('database.batch_pipeline_store.ready_for_capacity',),
-            reason='thin adapter forwards the client, namespace, priority and availability cutoff',
+            reason='thin adapter forwards the client, namespace, priority, availability cutoff and count cap',
             expect_observed=False,
-            body_digest='975eabd92f43ba5da3d847439f4d8e3592525ccd31c11dcac6463365535eac10',
+            body_digest='4f2c98eae70c58a7556d13627d4c8186737d6a12b2d5f62538bdc2b3b53ea640',
         ),
         DriverEntry(
             'database.batch_pipeline_store.oldest_admissible_ready',

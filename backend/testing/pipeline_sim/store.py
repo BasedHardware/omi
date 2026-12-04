@@ -31,6 +31,7 @@ from typing import Any, Callable, TypeVar
 
 from config import batch_pipeline_packing as batch_packing
 from config import batch_pipeline_protected_share as protected_share
+from config.batch_ready_count_cap import effective as ready_count_cap
 from database import batch_pipeline_projection_outbox as outbox
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
 from database.batch_pipeline_projection_followup_backfill import (
@@ -327,9 +328,10 @@ class SimStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
         """Mirrors database.batch_pipeline_store.ready_for_capacity."""
-        return sum(
+        limit = ready_count_cap(cap)
+        count = sum(
             1
             for segment_id in self._by_state.get('ready', ())
             if (row := self.rows[('jobs', segment_id)]).get('priority') == priority
@@ -337,6 +339,7 @@ class SimStore:
             and (row.get('compute_decision') or {}).get('outcome') in {'unattempted', 'allowed'}
             and row.get('available_at', float('inf')) <= now
         )
+        return count if limit is None else min(count, limit)
 
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         """Mirrors database.batch_pipeline_store.oldest_admissible_ready."""

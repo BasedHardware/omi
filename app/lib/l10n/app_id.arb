@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Bagikan laporan keandalan perekaman",
-    "chunkTimelineSharingDescription": "Sekitar setiap 12 jam, bagikan waktu perekaman yang tepat untuk tiap segmen, status unggahan dan konfirmasi, serta kondisi perangkat kepada dukungan Omi. Laporan dikaitkan dengan akun Anda dan disimpan selama 30 hari, tanpa audio atau teks percakapan. Membuka layar ini juga mengirim laporan, paling sering sekali per menit.",
+    "chunkTimelineSharingDescription": "Kirim waktu perekaman, status unggahan, dan kondisi perangkat ke dukungan Omi untuk membantu menyelidiki rekaman yang hilang. Laporan tidak berisi audio atau transkrip.",
     "@@locale": "id",
     "sessionExpiredSignInAgain": "Sesi berakhir — masuk lagi.",
     "appTitle": "Omi",
@@ -5039,5 +5039,15 @@
     "recapScreenTimeTitle": "Waktu layar",
     "recapScreenTimeExplainer": "Dari Omi untuk Mac. Jeda lebih dari 5 menit tidak dihitung.",
     "recapNoMemories": "Tidak ada kenangan baru di rekap ini.",
-    "recapNoTasks": "Tidak ada tugas baru di rekap ini."
+    "recapNoTasks": "Tidak ada tugas baru di rekap ini.",
+    "newOwnerOfferTitle": "Sebelum kamu pergi",
+    "newOwnerOfferSubtitle": "Dapatkan tahun pertama Omi Pro dengan harga khusus pemilik baru, hanya sekali.",
+    "newOwnerOfferPeriod": "untuk tahun pertama",
+    "newOwnerOfferThen": "Lalu {regular}/tahun. Batalkan kapan saja.",
+    "newOwnerOfferEnds": "Penawaran berakhir {date}",
+    "newOwnerOfferCta": "Ambil penawaran",
+    "newOwnerOfferFinePrint": "{price} ditagih hari ini. Diperpanjang dengan {regular}/tahun kecuali kamu batalkan di Pengaturan > Paket & Penggunaan.",
+    "newOwnerOfferRowMinutesMeta": "Tahun pertama Pro seharga {price} sampai {date}",
+    "newOwnerOfferLastDayTitle": "Hari terakhir harga pemilik baru",
+    "newOwnerOfferLastDayMeta": "Harga {price} untuk tahun pertama Pro berakhir {date}"
 }

@@ -13,7 +13,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'साधारण दर १२ तासांनी प्रत्येक भागाच्या रेकॉर्डिंगच्या अचूक वेळा, अपलोड आणि पुष्टीची स्थिती तसेच डिव्हाइसची स्थिती Omi सहाय्य टीमसोबत शेअर करा. अहवाल तुमच्या खात्याशी जोडलेले असतात आणि ३० दिवस ठेवले जातात. त्यात ऑडिओ किंवा संभाषणाचा मजकूर नसतो. ही स्क्रीन उघडल्यावरही अहवाल पाठवला जातो, दर मिनिटाला जास्तीत जास्त एकदा.';
+      'गहाळ रेकॉर्डिंगची तपासणी करण्यासाठी रेकॉर्डिंगची वेळ, अपलोडची स्थिती आणि डिव्हाइसची स्थिती Omi सपोर्टला पाठवा. अहवालांमध्ये ऑडिओ किंवा प्रतिलेख नसतात.';
 
   @override
   String get sessionExpiredSignInAgain => 'सत्राची मुदत संपली — पुन्हा साइन इन करा.';
@@ -16655,4 +16655,44 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'या रिकॅपमध्ये नवीन कार्ये नाहीत.';
+
+  @override
+  String get newOwnerOfferTitle => 'जाण्यापूर्वी';
+
+  @override
+  String get newOwnerOfferSubtitle => 'नवीन मालकांसाठी एकदाच मिळणाऱ्या किमतीत Omi Pro चे पहिले वर्ष मिळवा.';
+
+  @override
+  String get newOwnerOfferPeriod => 'पहिल्या वर्षासाठी';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'नंतर $regular/वर्ष. कधीही रद्द करा.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ऑफर $date रोजी संपेल';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'ऑफर घ्या';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'आज $price आकारले जातील. सेटिंग्ज > योजना आणि वापर मध्ये रद्द न केल्यास $regular/वर्ष दराने नूतनीकरण होईल.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro चे पहिले वर्ष $price मध्ये, $date पर्यंत';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'नवीन मालक किमतीचा शेवटचा दिवस';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$price मध्ये Pro चे पहिले वर्ष ही ऑफर $date रोजी संपेल';
+  }
 }

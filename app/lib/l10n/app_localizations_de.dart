@@ -13,7 +13,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Teile etwa alle 12 Stunden die genauen Aufnahmezeiten einzelner Abschnitte, den Upload- und Bestätigungsstatus sowie den Gerätezustand mit dem Omi-Support. Die Berichte sind mit deinem Konto verknüpft, werden 30 Tage gespeichert und enthalten weder Audio noch Gesprächstexte. Auch beim Öffnen dieses Bildschirms wird ein Bericht gesendet, höchstens einmal pro Minute.';
+      'Sende Aufnahmezeiten, Uploadstatus und Gerätezustand an den Omi-Support, damit er fehlende Aufnahmen untersuchen kann. Die Berichte enthalten weder Audio noch Transkripte.';
 
   @override
   String get sessionExpiredSignInAgain => 'Deine Sitzung ist abgelaufen — melde dich erneut an.';
@@ -16779,4 +16779,44 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Keine neuen Aufgaben in diesem Recap.';
+
+  @override
+  String get newOwnerOfferTitle => 'Bevor du gehst';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Hol dir dein erstes Jahr Omi Pro zum einmaligen Neukundenpreis.';
+
+  @override
+  String get newOwnerOfferPeriod => 'im ersten Jahr';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Danach $regular/Jahr. Jederzeit kündbar.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Angebot endet am $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Angebot sichern';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Heute werden $price abgebucht. Verlängert sich zu $regular/Jahr, außer du kündigst unter Einstellungen > Abonnement & Nutzung.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Erstes Jahr Pro für $price bis zum $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Letzter Tag für deinen Neukundenpreis';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Erstes Jahr Pro für $price nur bis zum $date';
+  }
 }

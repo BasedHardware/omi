@@ -35,6 +35,13 @@ environments:
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST:
+            value: 'true'
+            category: ops_kill
+          BATCH_READY_COUNT_CAP_ENABLED:
+            value: 'true'
+            category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -500,6 +507,13 @@ environments:
             value: 'on'
             category: ops_kill
           BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST:
+            value: 'true'
+            category: ops_kill
+          BATCH_READY_COUNT_CAP_ENABLED:
             value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -1021,8 +1035,17 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
             BPP_CERT_MODE: {value: shadow, category: rollout}
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1438,8 +1461,17 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
             BPP_CERT_MODE: {value: shadow, category: rollout}
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1844,8 +1876,17 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
             BPP_CERT_MODE: {value: shadow, category: rollout}
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2240,8 +2281,17 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
             BPP_CERT_MODE: {value: shadow, category: rollout}
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2902,6 +2952,13 @@ environments:
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST:
+            value: 'true'
+            category: ops_kill
+          BATCH_READY_COUNT_CAP_ENABLED:
+            value: 'true'
+            category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -3493,6 +3550,13 @@ environments:
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST:
+            value: 'true'
+            category: ops_kill
+          BATCH_READY_COUNT_CAP_ENABLED:
+            value: 'true'
+            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -4075,8 +4139,17 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
             BPP_CERT_MODE: {value: shadow, category: rollout}
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4365,6 +4438,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: shadow, category: rollout}
+            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
             OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: agentic-chat-main, category: rollout}
@@ -4640,6 +4715,9 @@ environments:
               value: price_1TuIa81F8wnoWYvw0iX0j5M8
             STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID:
               value: price_1TuIap1F8wnoWYvwHWq0EvNU
+            NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
+            NEW_OWNER_OFFER_COUPON_ID:
+              value: omi-new-owner-first-year-199
             PREPAID_CODE_REDEEM: {value: cohort, category: rollout}
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             MCP_OAUTH_CLAUDE_CLIENT_ID:
@@ -4719,8 +4797,17 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
             BPP_CERT_MODE: {value: shadow, category: rollout}
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5302,6 +5389,13 @@ environments:
           flags:
             --timeout: 3600s
           forbidden_env:
+          - SYNC_LEGACY_FRESH_ENABLED
+          - SYNC_LEGACY_FRESH_PERCENT
+          - SYNC_LEGACY_FRESH_BURST_TOKENS
+          - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+          - SYNC_POLL_BACKOFF_ENABLED
+          - SYNC_POLL_BACKOFF_PERCENT
+          - LIVE_SPEAKER_SPAN_RESOLUTION
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -5352,8 +5446,17 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
             BPP_CERT_MODE: {value: shadow, category: rollout}
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5912,6 +6015,13 @@ environments:
               category: reliability
           provisional: true
           forbidden_env:
+          - SYNC_LEGACY_FRESH_ENABLED
+          - SYNC_LEGACY_FRESH_PERCENT
+          - SYNC_LEGACY_FRESH_BURST_TOKENS
+          - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+          - SYNC_POLL_BACKOFF_ENABLED
+          - SYNC_POLL_BACKOFF_PERCENT
+          - LIVE_SPEAKER_SPAN_RESOLUTION
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -5967,8 +6077,17 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
             BPP_CERT_MODE: {value: shadow, category: rollout}
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6525,7 +6644,16 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill

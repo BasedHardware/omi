@@ -40,8 +40,10 @@ def periods(data):
             continue
         if r["period"] == "hour" and (r["start"] < data["cutoff"] - 48 * 3600 or r["group"] != "all"):
             continue
-        if not (0 <= r["both"] <= min(r["text"], r["row"]) <= r["n"]):
+        if not (0 <= r["both"] <= min(r["text"], r["row"]) and max(r["text"], r["row"]) <= r["n"]):
             raise ValueError("Readiness counts exceed the eligible population")
+        if r["period"] in ("week", "month"):
+            continue  # Published by calendar_view with the pooled distributions.
         rows.append(
             [
                 r["period"],

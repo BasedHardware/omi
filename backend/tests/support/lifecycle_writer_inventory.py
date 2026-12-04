@@ -236,6 +236,7 @@ FIELD_SITES = {
                 'v3_refined',
             ),
         ),
+        ('commit_projection.commit', 'summary_due_at', 'None', ('summary_due_at',)),
     ],
     # Reviewed live re-derive: an in-memory planning copy of a protected row, offered as a published
     # finished window so it keeps its lines; it is never written.
@@ -734,13 +735,14 @@ FIELD_SITES = {
         )
     ],
     'database/apps.py': [
-        ('change_app_approval_status', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),
+        ('_oauth_completion_status', 'status', "'under-review'", ('approved', 'status')),
         (
-            'complete_mcp_oauth_authorization._complete',
+            '_oauth_completion_status',
             'status',
-            "'approved'",
-            ('chat_tools', 'external_integration', 'status'),
+            "'under-review' if current.get('private') is False and (not current.get('approved')) else 'approved'",
+            ('status',),
         ),
+        ('change_app_approval_status', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),
     ],
     'database/batch_pipeline_artifact_missing.py': [
         (
@@ -856,7 +858,7 @@ FIELD_SITES = {
         (
             'ProjectionSession.persist',
             'projection_state',
-            "'quarantine_held' if quarantined else receipt['state']",
+            "state; literal aliases=[('state', ('quarantine_held',))]",
             ('projection', 'projection_state'),
         ),
         (
@@ -920,6 +922,7 @@ FIELD_SITES = {
             "'privacy_blocked'",
             ('audio_erased_at', 'compute_admission_token', 'lease_until', 'merge_pending', 'next', 'state', 'token'),
         ),
+        ('retire_recording_audio_job', 'state', "'privacy_blocked'", ('state',)),
     ],
     'database/batch_pipeline_record_dead_letter.py': [
         (
@@ -1280,6 +1283,7 @@ FIELD_SITES = {
             'status',
             "'dead_letter'",
             (
+                'expires_at',
                 'fanout_fenced_at',
                 'fanout_status',
                 'finalization_outcome',
@@ -1418,6 +1422,7 @@ FIELD_SITES = {
             "'completed'",
             (
                 'completed_at',
+                'expires_at',
                 'fanout_completed_at',
                 'fanout_key',
                 'fanout_lease_epoch',
@@ -1520,6 +1525,7 @@ FIELD_SITES = {
             "'dead_letter'",
             (
                 'attempt_count',
+                'expires_at',
                 'last_failure_code',
                 'lease_expires_at',
                 'reconcile_after_at',
@@ -1563,6 +1569,7 @@ FIELD_SITES = {
             "'completed'",
             (
                 'completed_at',
+                'expires_at',
                 'fanout_fenced_at',
                 'fanout_status',
                 'finalization_outcome',
@@ -1610,6 +1617,7 @@ FIELD_SITES = {
             "'completed'",
             (
                 'completed_at',
+                'expires_at',
                 'last_failure_code',
                 'lease_expires_at',
                 'reconcile_after_at',
@@ -1664,6 +1672,7 @@ FIELD_SITES = {
                 'conversation_id',
                 'created_at',
                 'dispatch_generation',
+                'expires_at',
                 'fanout_completed_at',
                 'fanout_key',
                 'fanout_status',
@@ -1718,6 +1727,7 @@ FIELD_SITES = {
             'status',
             "'dead_letter'",
             (
+                'expires_at',
                 'last_failure_code',
                 'lease_expires_at',
                 'reconcile_after_at',
@@ -1788,12 +1798,7 @@ FIELD_SITES = {
             'begin_recovery.commit',
             'status',
             "'dead_letter'",
-            (
-                'failure_code',
-                'reconcile_after_at',
-                'status',
-                'updated_at',
-            ),
+            ('expires_at', 'failure_code', 'reconcile_after_at', 'status', 'updated_at'),
         ),
         (
             'begin_recovery.commit',
@@ -1833,20 +1838,14 @@ FIELD_SITES = {
                 'updated_at',
             ),
         ),
-        ('finish.commit', 'status', "'completed'", ('reconcile_after_at', 'status', 'updated_at')),
+        ('finish.commit', 'status', "'completed'", ('expires_at', 'reconcile_after_at', 'status', 'updated_at')),
         ('finish_recovery.commit', 'status', "'completed'", ('merge_job_id', 'relevance_decision', 'status')),
         ('finish_recovery.commit', 'status', "'completed'", ('status',)),
         (
             'finish_recovery.commit',
             'status',
             "'dead_letter'",
-            (
-                'failure_code',
-                'phase',
-                'reconcile_after_at',
-                'status',
-                'updated_at',
-            ),
+            ('expires_at', 'failure_code', 'phase', 'reconcile_after_at', 'status', 'updated_at'),
         ),
     ],
     # Transport acknowledgements use the same reviewed inventory as conversation mutations.
@@ -1913,15 +1912,6 @@ FIELD_SITES = {
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('status',)),
-        (
-            '_evaluate_quiet_check.evaluate',
-            'status',
-            "'quiet_done'",
-            ('last_failure_code', 'reconcile_after_at', 'status', 'updated_at'),
-        ),
-        ('_evaluate_quiet_check.evaluate', 'status', "'quiet_done'", ('reconcile_after_at', 'status', 'updated_at')),
-        ('_evaluate_quiet_check.evaluate', 'status', "'quiet_done'", ('reconcile_after_at', 'status', 'updated_at')),
-        ('_evaluate_quiet_check.evaluate', 'status', "'quiet_done'", ('reconcile_after_at', 'status', 'updated_at')),
         ('_evaluate_quiet_check.evaluate', 'status', "'stale'", ('status',)),
         ('_evaluate_quiet_check.evaluate', 'status', "'stale'", ('status',)),
         (
@@ -1947,7 +1937,6 @@ FIELD_SITES = {
                 'updated_at',
             ),
         ),
-        ('ensure_quiet_check_progress.repair', 'status', "'quiet_done'", ('reconcile_after_at', 'status')),
     ],
     'database/conversation_tombstones.py': [
         ('accept_deletion.body', 'status', "'completed'", ('status',)),
@@ -2345,6 +2334,7 @@ FIELD_SITES = {
             'MemoryOutboxStatus.delivered.value',
             (
                 'delivered_at',
+                'expires_at',
                 'last_error',
                 'last_error_code',
                 'lease_expires_at',
@@ -2513,12 +2503,12 @@ FIELD_SITES = {
         ('publish_item.transact', 'status', "'active'", ('completed', 'deleted', 'is_deleted', 'status'))
     ],
     'database/quiet_check_retirement.py': [
-        ('_retire', 'status', "'quiet_done'", ('reconcile_after_at', 'status', 'updated_at')),
+        ('quiet_done_fields', 'status', "'quiet_done'", ('reconcile_after_at', 'status', 'updated_at')),
         (
             'restore_quiet_check_in_transaction',
             'status',
             "'waiting_quiet'",
-            ('dispatch_generation', 'due_at', 'reconcile_after_at', 'status', 'updated_at'),
+            ('dispatch_generation', 'due_at', 'expires_at', 'reconcile_after_at', 'status', 'updated_at'),
         ),
     ],
     'database/record_custody_append.py': [
@@ -3595,6 +3585,13 @@ FIELD_SITES = {
             ('home_transcription_deadline_at', 'home_transcription_pending_at', 'relevance_decision', 'status'),
         ),
         ('complete_orphan_batch_capture', 'status', "'completed'", ('status',)),
+        # The authenticated Go status overlays the Python response in memory.
+        (
+            'get_finalization_status',
+            'status',
+            "projection['status']",
+            ('attempt_count', 'status', 'terminal_outcome'),
+        ),
         (
             'get_finalization_status',
             'status',

@@ -58,6 +58,7 @@
     "lake_forward": "storage-lifecycle/lake-forward.json: versioning disabled and soft delete 0 at creation; data-access audit logs required.",
     "canonical_forward": "storage-lifecycle/FORWARD.md: versioning disabled and soft delete 0 at creation",
     "declared_caches": "storage-lifecycle/prod.json: merged/ Delete 3 d, playback/ Delete 30 d, noncurrent merged/ and playback/ Delete 7 d",
+    "derived_soft_delete_kept": "David 2026-12-03 (SCA-6215): keep the live 7-day soft delete on the regional derived bucket instead of 0. Erasure there leaves up to 7 days of recoverable soft-deleted residue; voice evidence is staged in the batch staging bucket, not here.",
     "user_controlled_voice": "David 2026-11-12: raw voice for accounts that stay is retained until the user deletes it; automatic expiry of live source audio is forbidden. Explicit user/account privacy deletion remains allowed."
   },
   "buckets": {
@@ -75,7 +76,7 @@
       "project": "based-hardware",
       "protected_prefixes": ["syncing/"],
       "holds": ["staging_custody"],
-      "ceiling": {"soft_delete_seconds_max": 0, "source": ["erasure_immediate", "voice_evidence"]}
+      "ceiling": {"soft_delete_seconds_max": 604800, "source": ["derived_soft_delete_kept"]}
     },
     "based-hardware-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",

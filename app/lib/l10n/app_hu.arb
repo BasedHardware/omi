@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Felvételmegbízhatósági jelentések megosztása",
-    "chunkTimelineSharingDescription": "Körülbelül 12 óránként megosztja az Omi ügyfélszolgálatával a szakaszok pontos rögzítési idejét, a feltöltés és a visszaigazolás állapotát, valamint az eszköz állapotát. A fiókjához kapcsolt jelentéseket 30 napig tároljuk. Hangot és beszélgetésszöveget nem tartalmaznak. A képernyő megnyitásakor is küldünk jelentést, percenként legfeljebb egyszer.",
+    "chunkTimelineSharingDescription": "A hiányzó felvételek kivizsgálásához küldje el a rögzítés idejét, a feltöltés és a készülék állapotát az Omi ügyfélszolgálatának. A jelentések nem tartalmaznak hangot vagy átiratot.",
     "@@locale": "hu",
     "sessionExpiredSignInAgain": "A munkamenet lejárt — jelentkezz be újra.",
     "appTitle": "Omi",
@@ -5100,5 +5100,15 @@
     "recapScreenTimeTitle": "Képernyőidő",
     "recapScreenTimeExplainer": "Az Omi for Macből. Az 5 percnél hosszabb szünetek nem számítanak bele.",
     "recapNoMemories": "Nincsenek új emlékek ebben az összefoglalóban.",
-    "recapNoTasks": "Nincsenek új feladatok ebben az összefoglalóban."
+    "recapNoTasks": "Nincsenek új feladatok ebben az összefoglalóban.",
+    "newOwnerOfferTitle": "Mielőtt elmész",
+    "newOwnerOfferSubtitle": "Szerezd meg az Omi Pro első évét egyszeri, új tulajdonosoknak szóló áron.",
+    "newOwnerOfferPeriod": "az első évre",
+    "newOwnerOfferThen": "Utána {regular}/év. Bármikor lemondható.",
+    "newOwnerOfferEnds": "Az ajánlat vége: {date}",
+    "newOwnerOfferCta": "Kérem az ajánlatot",
+    "newOwnerOfferFinePrint": "Ma {price} kerül terhelésre. Megújul {regular}/év áron, hacsak nem mondod le: Beállítások > Előfizetés és használat.",
+    "newOwnerOfferRowMinutesMeta": "A Pro első éve {price} áron, eddig: {date}",
+    "newOwnerOfferLastDayTitle": "Utolsó nap az új tulajdonosi áron",
+    "newOwnerOfferLastDayMeta": "A Pro első éve {price} áron, az ajánlat vége: {date}"
 }

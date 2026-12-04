@@ -13,7 +13,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Del de præcise optagelsestider for hvert segment, status for upload og bekræftelse samt enhedens tilstand med Omi-support cirka hver 12. time. Rapporterne knyttes til din konto, gemmes i 30 dage og indeholder hverken lyd eller samtaletekst. Der sendes også en rapport, når du åbner denne skærm, højst én gang i minuttet.';
+      'Send optagelsestider, uploadstatus og enhedens tilstand til Omi-support for at hjælpe med at undersøge manglende optagelser. Rapporterne indeholder hverken lyd eller udskrifter.';
 
   @override
   String get sessionExpiredSignInAgain => 'Sessionen er udløbet — log ind igen.';
@@ -16641,4 +16641,44 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Ingen nye opgaver i dette recap.';
+
+  @override
+  String get newOwnerOfferTitle => 'Inden du går';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Få dit første år med Omi Pro til en engangspris for nye ejere.';
+
+  @override
+  String get newOwnerOfferPeriod => 'det første år';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Derefter $regular/år. Opsig når som helst.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Tilbuddet udløber $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Få tilbuddet';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price trækkes i dag. Fornyes til $regular/år, medmindre du opsiger under Indstillinger > Plan og forbrug.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Første år med Pro for $price indtil $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Sidste dag med prisen for nye ejere';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Tilbuddet på $price for første år med Pro udløber $date';
+  }
 }

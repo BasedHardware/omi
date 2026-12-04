@@ -94,6 +94,7 @@ class Conversation:
     finished_at: float
     recordings: tuple[str, ...]
     text_landed_at: float | None = None  # the row's own "speech last landed" stamp
+    document_created_at: float | None = None
 
 
 @dataclass(frozen=True)

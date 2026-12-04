@@ -25,6 +25,47 @@ APP_REDUCE_EXCLUDE_FIELDS = {
 }
 
 
+_APP_CREDENTIAL_FIELDS = {
+    'mcp_oauth_tokens',
+    'oauth_tokens',
+    'client_secret',
+    'oauth_client_secret',
+    'mcp_oauth_client_secret',
+    'access_token',
+    'oauth_access_token',
+    'refresh_token',
+    'oauth_refresh_token',
+    'code_verifier',
+    'pkce_verifier',
+    'pkce_code_verifier',
+}
+
+
+def redact_app_credentials(app: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy an app projection without server-side OAuth credentials."""
+    projection = {key: value for key, value in app.items() if key not in _APP_CREDENTIAL_FIELDS}
+    if 'external_integration' in projection:
+        projection['external_integration'] = _redact_integration_credentials(projection['external_integration'])
+    return projection
+
+
+def _redact_integration_credentials(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            key: _redact_integration_credentials(item)
+            for key, item in value.items()
+            if key not in _APP_CREDENTIAL_FIELDS
+        }
+    if isinstance(value, list):
+        return [_redact_integration_credentials(item) for item in value]
+    return value
+
+
+def has_mcp_integration(app: Mapping[str, Any]) -> bool:
+    integration = app.get('external_integration')
+    return isinstance(integration, Mapping) and bool(integration.get('mcp_server_url'))
+
+
 class AppReview(BaseModel):
     uid: str
     rated_at: datetime
@@ -80,10 +121,8 @@ class ExternalIntegration(BaseModel):
     chat_messages_enabled: bool = False
     chat_messages_target: Literal['main', 'app'] = 'app'
     chat_messages_notify: bool = False
-    # MCP server URL (e.g., https://mcp.example.com/mcp)
+    # The MCP endpoint is display data. Its OAuth credentials stay on the stored document.
     mcp_server_url: Optional[str] = None
-    # OAuth tokens for MCP server authentication
-    mcp_oauth_tokens: Optional[dict[str, Any]] = None
 
 
 class ProactiveNotification(BaseModel):
@@ -266,7 +305,7 @@ class App(AppBaseModel):
         Excludes large/redundant fields that are not needed in app list displays.
         Uses APP_REDUCE_EXCLUDE_FIELDS constant for consistency with cache reduction.
         """
-        return self.model_dump(mode='json', exclude=APP_REDUCE_EXCLUDE_FIELDS)
+        return redact_app_credentials(self.model_dump(mode='json', exclude=APP_REDUCE_EXCLUDE_FIELDS))
 
     @staticmethod
     def reduce_dict(app_dict: Mapping[str, Any]) -> dict[str, Any]:
@@ -274,7 +313,7 @@ class App(AppBaseModel):
 
         Use this for reducing dicts before caching. For App instances, use to_reduced_dict().
         """
-        return {k: v for k, v in app_dict.items() if k not in APP_REDUCE_EXCLUDE_FIELDS}
+        return redact_app_credentials({k: v for k, v in app_dict.items() if k not in APP_REDUCE_EXCLUDE_FIELDS})
 
     @classmethod
     def deserialize_safe(cls, data: Any) -> Optional['App']:
