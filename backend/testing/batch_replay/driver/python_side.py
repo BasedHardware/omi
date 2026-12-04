@@ -404,6 +404,10 @@ class PythonReplay:
         flags = {
             **DEFAULT_FLAGS,
             'OMI_ENV_STAGE': 'offline',
+            # Transcript parity does not need subscription-driven summary
+            # bookkeeping. The production encoder would otherwise use its
+            # separate Firestore client for the subscription lookup.
+            'FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED': 'false',
             'BATCH_ALLOWANCE_PARK_ENABLED': 'true',
             'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED': 'true',
             **{
