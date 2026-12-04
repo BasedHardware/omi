@@ -134,6 +134,8 @@ class Cloud:
         snapshot = compute(MAP)
         incumbent = active_backend(snapshot)
         candidate = SECOND_SLOT if incumbent == INCUMBENT else INCUMBENT
+        if self.helm_argv[5] != RELEASES[candidate]:
+            raise RolloutError('active Listen slot changed after Helm target selection')
         existing = self.deployment(candidate, optional=True)
         if (existing and existing['spec']['replicas']) or self.pods(candidate):
             raise RolloutError('inactive slot has pods from an unresolved operation')
@@ -321,7 +323,9 @@ class Cloud:
             if monotonic() >= deadline:
                 raise RolloutError(f'{SLOT[backend]} drain incomplete')
             active = self._metric(f'{SOCKETS}{{{self._selector(pods)}}}', datetime.now(timezone.utc))
-            if len(active) == len(pods) and all(float(row['value'][1]) == 0 for row in active):
+            if {row['metric']['pod'] for row in active} == {pod['metadata']['name'] for pod in pods} and all(
+                float(row['value'][1]) == 0 for row in active
+            ):
                 desired = self.deployment(backend)['spec']['replicas']
                 if desired:
                     kube('scale', f'deployment/{RELEASES[backend]}', f'--current-replicas={desired}', f'--replicas={desired - 1}')

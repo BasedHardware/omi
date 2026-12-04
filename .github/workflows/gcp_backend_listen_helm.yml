@@ -441,6 +441,8 @@ jobs:
 
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+        with:
+          install_components: ${{ inputs.mode == 'weighted' && 'gke-gcloud-auth-plugin' || '' }}
 
       - name: Get GKE credentials
         uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
@@ -448,6 +450,7 @@ jobs:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ env.REGION }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
+          use_auth_provider: ${{ inputs.mode == 'weighted' }}
 
       - name: Check weighted Listen route permissions
         if: inputs.mode == 'weighted'
