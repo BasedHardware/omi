@@ -22,6 +22,7 @@ func testAdmissionUpload() Upload {
 	}
 }
 
+// Cases follow the R7 B04 boundary and untrusted-target corpus scenarios.
 func TestB04AdmissionEnvelopeBounds(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -44,6 +45,7 @@ func TestB04AdmissionEnvelopeBounds(t *testing.T) {
 		{"capture source is privacy only", func(u *Upload) {
 			u.Units[1].Kind = CaptureSpan
 			u.Units[1].CaptureSourceID = "source"
+			u.Units[1].UntrustedCapture = true
 		}, true},
 	}
 	for _, tt := range tests {
@@ -73,7 +75,10 @@ func TestB03AdmissionIdentityAndB08Funding(t *testing.T) {
 	}{
 		{"funded legacy generation", func(*AdmissionInput) {}, Accepted, Pending},
 		{"unversioned exhausted", func(in *AdmissionInput) { in.Exhausted = true }, Retry503, ""},
-		{"versioned exhausted", func(in *AdmissionInput) { in.Exhausted = true; in.EntitlementGeneration = 2 }, Accepted, Held},
+		{"versioned exhaustion holds GPU and provider siblings", func(in *AdmissionInput) {
+			in.Exhausted, in.EntitlementGeneration = true, 3
+			in.Upload.Units[1].Route, in.Upload.Units[1].Recognizer = Provider, "soniox"
+		}, Accepted, Held},
 		{"BYOK stays on Python", func(in *AdmissionInput) { in.OwnKey = true }, Retry503, ""},
 		{"unproven paid exemption", func(in *AdmissionInput) { in.Upload.Units[0].Funding = AlreadyPaid }, Retry503, ""},
 		{"verified exemption", func(in *AdmissionInput) {
@@ -97,8 +102,15 @@ func TestB03AdmissionIdentityAndB08Funding(t *testing.T) {
 			if got.Disposition != tt.disposition || (in.Existing != nil && got.UploadID != "first") {
 				t.Fatalf("admission = %+v", got)
 			}
-			if tt.state != "" && (len(got.Units) != len(in.Upload.Units) || got.Units[0].State != tt.state) {
-				t.Fatalf("units = %+v, want %s", got.Units, tt.state)
+			if tt.state != "" {
+				if len(got.Units) != len(in.Upload.Units) {
+					t.Fatalf("got %d siblings, want %d", len(got.Units), len(in.Upload.Units))
+				}
+				for _, unit := range got.Units {
+					if unit.State != tt.state {
+						t.Fatalf("state = %s, want %s", unit.State, tt.state)
+					}
+				}
 			}
 		})
 	}
