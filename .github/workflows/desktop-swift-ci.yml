@@ -591,12 +591,14 @@ jobs:
     # planner reporting "missing" instead of the truth.
     name: Desktop Swift Build & Tests
     needs: [changes, desktop-swift-verify, desktop-swift-release-compile]
-    if: ${{ always() && needs.changes.outputs.should_run == 'true' }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require static contracts and Swift tests
         env:
           FULL_CI: ${{ needs.changes.outputs.full_ci }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SHOULD_RUN: ${{ needs.changes.outputs.should_run }}
           VERIFY_RESULT: ${{ needs.desktop-swift-verify.result }}
           RELEASE_RESULT: ${{ needs.desktop-swift-release-compile.result }}
           STATIC_REQUIRED: ${{ needs.changes.outputs.should_run_static }}
@@ -604,6 +606,18 @@ jobs:
           COMPILE_REQUIRED: ${{ needs.changes.outputs.should_test_compile }}
           RELEASE_REQUIRED: ${{ needs.changes.outputs.should_release_compile }}
         run: |
+          if [ "$CHANGES_RESULT" != success ]; then
+            echo "Detect Desktop Swift Changes did not complete: $CHANGES_RESULT" >&2
+            exit 1
+          fi
+          if [ "$SHOULD_RUN" != true ] && [ "$SHOULD_RUN" != false ]; then
+            echo "Detect Desktop Swift Changes returned invalid should_run: '$SHOULD_RUN'" >&2
+            exit 1
+          fi
+          if [ "$SHOULD_RUN" = false ]; then
+            echo 'Desktop Swift Build & Tests: no desktop paths selected' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$FULL_CI" != true ]; then
             if [ "$STATIC_REQUIRED" = true ] || [ "$TESTS_REQUIRED" = true ] || [ "$COMPILE_REQUIRED" = true ] || [ "$RELEASE_REQUIRED" = true ]; then
               notice='fork PR — a maintainer adds label ci:full, then Re-run all jobs'
