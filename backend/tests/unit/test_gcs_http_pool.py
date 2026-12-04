@@ -1,10 +1,16 @@
 """The shared GCS client's pool matches executor concurrency; the drain cap is bounded."""
 
+import inspect
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import storage
+from requests import Response
 
 from utils.other import local_storage
+from utils.other import private_sync_get_metrics as usage
 
 
 @pytest.mark.parametrize('raw,expected', [(None, 128), ('64', 64), ('3', 10), ('9999', 512), ('bad', 128)])
@@ -145,11 +151,6 @@ def test_private_sync_counter_failure_does_not_mask_storage_result(monkeypatch):
 
 
 def test_private_sync_calls_count_gets_and_lists_by_first_party_caller(monkeypatch):
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-
-    from utils.other import private_sync_get_metrics as usage
-
     calls = Mock()
     monkeypatch.setattr(usage, 'CALLS', calls)
     monkeypatch.setattr(usage, 'OBJECT_GETS', Mock())
@@ -178,10 +179,6 @@ def test_private_sync_calls_count_gets_and_lists_by_first_party_caller(monkeypat
 
 
 def test_private_sync_caller_label_is_bounded(monkeypatch):
-    import inspect
-
-    from utils.other import private_sync_get_metrics as usage
-
     monkeypatch.setattr(usage, '_callers', {f'c{i}' for i in range(usage._MAX_CALLERS)})
     assert usage._first_party_caller(inspect.currentframe()) == 'overflow'
     monkeypatch.setattr(usage, '_callers', set())
@@ -189,12 +186,6 @@ def test_private_sync_caller_label_is_bounded(monkeypatch):
 
 
 def test_private_sync_caller_skips_sdk_frames_through_a_real_client(monkeypatch):
-    from unittest.mock import Mock
-
-    from requests import Response
-
-    from utils.other import private_sync_get_metrics as usage
-
     calls = Mock()
     monkeypatch.setattr(usage, 'CALLS', calls)
     monkeypatch.setattr(usage, '_callers', set())
