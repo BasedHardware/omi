@@ -11,37 +11,37 @@ import 'package:omi/models/new_owner_offer.dart';
 
 typedef PlanRecoveryResponse = ({String status, String? message, String? offerKey});
 
+enum PlanRecoveryAction { discover, enrollEmail, confirmEmail, link }
+
 Future<PlanRecoveryResponse?> requestPlanRecovery({
-  String action = '',
+  PlanRecoveryAction action = PlanRecoveryAction.discover,
   Map<String, Object?>? data,
   bool Function()? canSend,
 }) async {
   try {
-    final url = '${Env.apiBaseUrl}v1/payments/recovery$action';
+    final url = switch (action) {
+      PlanRecoveryAction.discover => '${Env.apiBaseUrl}v1/payments/recovery',
+      PlanRecoveryAction.enrollEmail => '${Env.apiBaseUrl}v1/payments/recovery/email',
+      PlanRecoveryAction.confirmEmail => '${Env.apiBaseUrl}v1/payments/recovery/email/confirm',
+      PlanRecoveryAction.link => '${Env.apiBaseUrl}v1/payments/recovery/link',
+    };
     // A link body carries a second account's proof. Apply the same origin
     // boundary as the main account's Authorization header before building it.
     if (!shouldAttachOmiCredentials(url)) return null;
     final response = await makeApiCall(
       url: url,
       headers: {},
-      method: action.isEmpty ? 'GET' : 'POST',
+      method: action == PlanRecoveryAction.discover ? 'GET' : 'POST',
       body: data == null ? '' : jsonEncode(data),
       retryServerErrors: false,
       canSend: canSend,
     );
     if (response == null || response.statusCode != 200) return null;
-    final decoded = jsonDecode(response.body);
-    if (decoded is Map && decoded['status'] is String) {
-      return (
-        status: decoded['status'] as String,
-        message: decoded['message'] as String?,
-        offerKey: decoded['offer_key'] as String?
-      );
-    }
+    final decoded = wire.GeneratedPaidPlanRecoveryStatus.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    return (status: decoded.status, message: decoded.message, offerKey: decoded.offerKey);
   } catch (_) {
     return null;
   }
-  return null;
 }
 
 Future<Map<String, dynamic>?> createCheckoutSession({

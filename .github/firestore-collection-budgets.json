@@ -263,6 +263,18 @@
   ],
   "dynamic": [
     {
+      "site": "backend/database/billing_recovery_owners.py",
+      "expression": "collection_name",
+      "collection_pattern": "billing_recovery_*",
+      "owner": "Goal: Churn / SCA-6568",
+      "unit": "one account-deletion recovery query page",
+      "reads_per_unit_budget": 450,
+      "reads_per_day_budget": 45000,
+      "basis": "planning-bound",
+      "source": "Each wipe pages UID-indexed owner, checkout and challenge records. The query caps each page at 450 records. The daily budget allows 100 full-page equivalents including minimum reads for empty queries and retry traffic.",
+      "reviewed": "2026-12-04"
+    },
+    {
       "site": "backend/scripts/batch_provider_stt_wait_sample.py",
       "expression": "f'batch_pipeline_{stage}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",

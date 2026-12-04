@@ -634,6 +634,34 @@ class GeneratedAppSubscriptionCancelResponse {
   }
 }
 
+class GeneratedPaidPlanRecoveryStatus {
+  final String? message;
+  final String? offerKey;
+  final String status;
+
+  const GeneratedPaidPlanRecoveryStatus({
+    this.message,
+    this.offerKey,
+    required this.status,
+  });
+
+  factory GeneratedPaidPlanRecoveryStatus.fromJson(Map<String, dynamic> json) {
+    return GeneratedPaidPlanRecoveryStatus(
+      message: _readFieldValue<String>(_readField(json, const ["message"]), "message", _readString, requiredField: false, nullable: true),
+      offerKey: _readFieldValue<String>(_readField(json, const ["offer_key"]), "offer_key", _readString, requiredField: false, nullable: true),
+      status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: true, nullable: false), "status"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'message': message,
+      'offer_key': offerKey,
+      'status': status,
+    };
+  }
+}
+
 class _WireField {
   final bool present;
   final dynamic value;

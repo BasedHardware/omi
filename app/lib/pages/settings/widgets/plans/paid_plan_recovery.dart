@@ -70,14 +70,15 @@ Future<void> showPaidPlanRecovery(BuildContext context, PlanRecoveryResponse off
     if (!context.mounted || !canSend()) return;
     if (proof == null) throw StateError('Missing current account proof');
     if (offer.status == 'enrollment_available') {
-      final challenge = await requestPlanRecovery(action: '/email', canSend: canSend);
+      final challenge = await requestPlanRecovery(action: PlanRecoveryAction.enrollEmail, canSend: canSend);
       if (!context.mounted || !canSend()) return;
       if (challenge?.status != 'challenge_sent' || challenge?.message == null) {
         throw StateError('Missing mailbox challenge');
       }
       final code = await _readCode(context, challenge!.message!);
       if (!canSend() || code == null) return;
-      final result = await requestPlanRecovery(action: '/email/confirm', data: {'challenge': code}, canSend: canSend);
+      final result = await requestPlanRecovery(
+          action: PlanRecoveryAction.confirmEmail, data: {'challenge': code}, canSend: canSend);
       if (!context.mounted || !canSend()) return;
       if (result?.status != 'verified') throw StateError('Mailbox proof refused');
       OmiFeedback.confirm(context, l10n.done);
@@ -97,7 +98,7 @@ Future<void> showPaidPlanRecovery(BuildContext context, PlanRecoveryResponse off
     );
     if (!consent || offer.offerKey == null || !canSend()) return;
     await requestPlanRecovery(
-      action: '/link',
+      action: PlanRecoveryAction.link,
       data: {'source_token': sourceToken, 'consent': true, 'offer_key': offer.offerKey},
       canSend: canSend,
     );
