@@ -1,7 +1,7 @@
 # Dedicated batch worker process
 
 `python -m diarizer.batch_pipeline_runtime` is the sole GPU chain owner. It
-constructs A's `Pump` with `Scheduler(pool='batch')`, one `PipelineWorker`, a
+constructs A's `Pump` with `Scheduler()`, one `PipelineWorker`, a
 fresh per-pull `PoolCapacity`, and the configured conversation-unit ceiling.
 The model microbatch size is distinct from the admitted conversation duration.
 No live Parakeet endpoint or shared-live arbiter is used.
@@ -105,10 +105,34 @@ and the supervisor waits for each drain. Any child that exits unrequested,
 including a fatal-CUDA quarantine, drains its siblings and the supervisor exits
 non-zero so Kubernetes replaces the pod and its GPU state.
 
+With more than one process the supervisor also starts an NVIDIA MPS control
+daemon (`nvidia-cuda-mps-control -d`, from the GKE driver mount
+`/usr/local/nvidia/bin`) in a private pipe directory before it spawns the
+children, which inherit `CUDA_MPS_PIPE_DIRECTORY` and become MPS clients.
+Without MPS the children time-slice the GPU one context at a time; with it their
+kernels run concurrently. On the dev L4 (public corpus, depth 4, 2026-12-01) MPS
+gave 193.5 against 182.3 audio-h/GPU-h at two processes and 240.5 against 205.5
+at three (+17% against three plain workers, +32% against two plain workers),
+with bit-identical words, clocks and turns
+(`data/run-2026-11-30-gpu-efficiency/sweepA-result.md` in omi-workspace). A
+missing binary or a failed start logs `event=batch_worker_mps outcome=unavailable`
+for two workers and leaves them time-slicing. This supervisor fallback is
+observable in startup logs. `BATCH_PIPELINE_MPS_ENABLED=false` is the kill switch.
+A fatal GPU fault in one MPS client can end its siblings' contexts, which the
+supervisor already answers by replacing the pod. After the children drain, the
+supervisor sends the daemon `quit`. `BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT`
+(for example `7G`, unset by default) caps each client's device memory through
+MPS `set_default_device_pinned_mem_limit`. With MPS enabled and three processes,
+the pod fails startup unless a valid cap is confirmed before spawning clients (long-unit dev bench: 4.73 GiB allocated per
+process, 16.5 GB device peak with three capped clients).
+
 Host memory scales with the count: the chart takes pod resources from
 `processResources.<count>` and refuses a count without an entry. Two processes
 double the one-process sizing (24Gi request / 26Gi limit, 6 / 8 CPU; the limit stays under node allocatable minus daemons) inside
-`g2-standard-8` allocatable; three do not fit that machine shape.
+`g2-standard-8` allocatable. Three processes share the same envelope and run as
+MPS clients with `worker.mpsClientMemoryLimit` (for example `7G`): on the dev
+L4 they peaked at 24.0 GiB host on units up to 3600 s, including the bench's
+in-memory corpus copies, and 16.5 GB device with the cap (SCA-5987).
 
 ## Encrypted staging and results
 

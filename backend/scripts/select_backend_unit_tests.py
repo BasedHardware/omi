@@ -897,7 +897,7 @@ def tests_for_changed_paths(
     # producer/deploy edit as narrow: retain its existing full-suite fallback.
     if any(
         path.startswith(('backend/utils/batch_pipeline/', 'backend/database/batch_pipeline_'))
-        or path == 'backend/deploy/cloud_run_gmp_sync.yaml'
+        or path in {'backend/deploy/cloud_run_gmp_sync.yaml', 'backend/deploy/cloud_run_gmp_backend_sync.yaml'}
         for path in changed_paths
     ):
         selected.update(

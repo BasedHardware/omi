@@ -352,8 +352,9 @@ rules cover what happens after it is tapped. Guards: `silent-catch`, `generic-er
 primary action (Finish: `test/widgets/finish_outcome_test.dart`).
 
 1. **A finishing action lands on its result.** Finish, Save, Submit and Import open the thing they
-   made, in a processing state until it is ready. On Home v3, the Processing row under Today
-   is the visible result of a manual finish until the conversation card takes its place. For
+   made, in a processing state until it is ready. On Home, the Finishing up… row under Today
+   (after the live row) is the visible result of a manual finish until the conversation's own row
+   takes its place; tapping it opens that conversation once it exists. For
    other finishing actions, opening Home is the reader's choice. Finish from the live page,
    Home's Wrap Up or the record button returns one typed `FinishOutcome` (`lib/services/capture/finish_outcome.dart`)
    and is presented by `presentFinishOutcome`, so no caller can receive a bare null.
@@ -373,7 +374,13 @@ primary action (Finish: `test/widgets/finish_outcome_test.dart`).
    persistent status where the thing lives (the row, the header) and no toast. The app interrupts
    only when the reader has to do something or data is at risk.
 7. **One job, one path.** Two controls that do the same thing call the same function and give the
-   same feedback (Finish and Wrap Up; Share and the visibility menu).
+   same feedback (Finish and Wrap Up; Share and the visibility menu). The phone mic has one Start
+   (Record with Phone Mic in the sheet behind a disconnected or unpaired device pill, offered while
+   the capture layer says it may start; while it records the pill reads Phone and its running length)
+   and no Stop of its own: Finish on its Listening page, or End on its conversation, is one Finish request that
+   stops the phone, seals its audio and processes it, sent even when nothing was heard
+   (`finishLiveCapture`, `finishPhoneCapture`). A failed Finish reports failed; it never offers to
+   record again. A denied microphone says `micBlockedCannotRecord` with Open Settings.
 8. **The message names the cause.** `somethingWentWrong` is the last resort for a cause the app
    does not know, and then it carries Try Again (`generic-error`). A known cause has its own
    sentence and its own next step: offline, mic blocked (Open Settings), locked, timed out, and a
@@ -390,4 +397,6 @@ Changing a rule here is a product decision: update the primitive, migrate its ca
 and add or tighten a rule in `check_mobile_ux_contract.py` (with a failing case in
 `test_check_mobile_ux_contract.py`) so the old pattern cannot come back.
 
-Closed episode headers use `OmiDateFormat.weekdayDate` with `timeRange` and `OmiDuration.compact`; their Home rows reuse `ConversationListItem`.
+Closed episode headers use `OmiDateFormat.weekdayDate` with `timeRange` and `OmiDuration.compact`.
+
+Home's rows follow [home.md](home.md): one model (`buildHome`), one row shape (`HomeRowShell`), one swipe-delete.

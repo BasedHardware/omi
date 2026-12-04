@@ -25,19 +25,24 @@ on:
         required: false
         default: ''
       mode:
-        description: 'Full deploy, or prod image-only validate/apply/rollback'
+        description: 'Full deploy, prod image-only validate/apply/rollback, or prod env-only validate/apply'
         type: choice
         default: full
-        options: [full, image-only-validate, image-only-apply, image-only-rollback]
+        options: [full, image-only-validate, image-only-apply, image-only-rollback, env-only-validate, env-only-apply]
       release_sha:
         description: 'Image-only source SHA with main Release Eligibility proof'
         type: string
       expected_generation:
-        description: 'Live Cloud Run Job generation approved for this image-only operation'
+        description: 'Live Cloud Run Job generation approved for this image-only or env-only operation'
         type: string
       validation_run:
-        description: 'Successful image-only validation run ID (required for apply and rollback)'
+        description: 'Successful image-only or env-only validation run ID (required for apply and rollback)'
         type: string
+      direction:
+        description: 'Env-only direction: forward sets NOTES_PACKET_V2_MODE and CALLS_RECAP_MODE to off; inverse removes them'
+        type: choice
+        default: forward
+        options: [forward, inverse]
 
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
@@ -511,7 +516,7 @@ jobs:
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
 
   image-only:
-    if: inputs.mode != 'full'
+    if: startsWith(inputs.mode, 'image-only-')
     environment: prod
     permissions:
       actions: read
@@ -706,4 +711,79 @@ jobs:
         with:
           name: notifications-image-validation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/notifications-image-receipt.json
+          if-no-files-found: error
+
+  # SCA-5350: set or remove exactly the two notes/recap mode keys on the prod job, with
+  # server-side validateOnly, an etag fence and no image or other configuration change.
+  env-only:
+    if: startsWith(inputs.mode, 'env-only-')
+    environment: prod
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MODE: ${{ inputs.mode }}
+      DIRECTION: ${{ inputs.direction }}
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      EXPECTED_GENERATION: ${{ inputs.expected_generation }}
+      VALIDATION_RUN: ${{ inputs.validation_run }}
+      GCP_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+    steps:
+      - name: Admit env-only inputs
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$TARGET_ENVIRONMENT" = prod
+          test "$GCP_PROJECT" = based-hardware
+          [[ "$EXPECTED_GENERATION" =~ ^[1-9][0-9]*$ ]]
+          case "$DIRECTION" in forward|inverse) ;; *) exit 1 ;; esac
+          case "$MODE" in
+            env-only-validate) test -z "$VALIDATION_RUN" ;;
+            env-only-apply) [[ "$VALIDATION_RUN" =~ ^[1-9][0-9]*$ ]] ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Checkout immutable workflow controls
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Read the successful env-only validation receipt
+        if: inputs.mode == 'env-only-apply'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          workflow="repos/$GITHUB_REPOSITORY/actions/workflows/gcp_notifications_job.yml"
+          workflow_id="$(gh api "$workflow" --jq .id)"
+          attempt="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATION_RUN" |
+            jq -er --arg workflow_id "$workflow_id" --arg repository "$GITHUB_REPOSITORY" '
+              select((.workflow_id | tostring) == $workflow_id and .head_repository.full_name == $repository
+                     and .head_branch == "main" and .event == "workflow_dispatch"
+                     and .status == "completed" and .conclusion == "success") | .run_attempt
+            ')"
+          gh run download "$VALIDATION_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "notifications-env-validation-$DIRECTION-$attempt" --dir "$RUNNER_TEMP/notifications-env-validation"
+
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-notif-prod/providers/github
+          service_account: omi-gha-notif-job-prod@based-hardware.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Validate or apply only the two notes/recap mode keys
+        run: python3 backend/scripts/notifications_job_env_only.py
+
+      - name: Publish env-only validation receipt
+        if: inputs.mode == 'env-only-validate'
+        uses: actions/upload-artifact@v7
+        with:
+          name: notifications-env-validation-${{ inputs.direction }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/notifications-env-receipt.json
           if-no-files-found: error

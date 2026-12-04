@@ -48,8 +48,6 @@ overlay:
           value: ''
         AUDIO_ARCHIVE_PERCENT:
           value: '0'
-        AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-          value: '0'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
           value: '0'
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -141,8 +139,6 @@ overlay:
         # changed-source and duplicate-task checks before prod.
         PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
         AUDIO_ARCHIVE_PERCENT:
-          value: '0'
-        AUDIO_ARCHIVE_STOP_PCM_PERCENT:
           value: '0'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
           value: '0'
@@ -412,8 +408,6 @@ overlay:
             value: syncing-local-development
           AUDIO_ARCHIVE_PERCENT:
             value: '0'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-            value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '0'
           HOSTED_PARAKEET_API_URL:
@@ -506,8 +500,6 @@ overlay:
           BUCKET_BATCH_PIPELINE:
             value: ''
           AUDIO_ARCHIVE_PERCENT:
-            value: '0'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
             value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '0'
@@ -609,8 +601,6 @@ overlay:
             value: ''
           AUDIO_ARCHIVE_PERCENT:
             value: '0'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-            value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '0'
           SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM:
@@ -701,8 +691,6 @@ overlay:
           BUCKET_BATCH_PIPELINE:
             value: ''
           AUDIO_ARCHIVE_PERCENT:
-            value: '0'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
             value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '0'

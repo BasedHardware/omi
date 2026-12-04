@@ -162,6 +162,15 @@ _WRITE_PLUMBING_FUNCTIONS = frozenset(
         # ProjectionStore's transaction runner: name the store method (ready, complete,
         # acknowledge, ...) instead of `run` (~32M writes/day on 2026-11-25).
         ('database.batch_pipeline_projection', 'run'),
+        # Transcript-pointer transaction runners and their read-deadline decorator:
+        # name the conversation writer that called them. About 45 callers shared the
+        # `transcript_pointer:run_preloaded_operation` label (1.52M privacy-token
+        # rotations/day on 2026-12-02, SCA-3508).
+        ('database.transcript_pointer', 'run_preloaded_operation'),
+        ('database.transcript_pointer', 'run_preloaded_transactional'),
+        ('database.transcript_pointer', 'run_preloaded_transaction_with_contention_retry'),
+        ('database.transcript_pointer', 'run'),
+        ('database.transcript_multipart', 'read'),
     }
 )
 _OTHER = 'other'

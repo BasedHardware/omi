@@ -173,11 +173,14 @@ def test_partial_projection_counts_include_only_finished_markers(monkeypatch):
         return True
 
     monkeypatch.setattr(projection, 'rebuild', rebuild)
+    woken = []
+    monkeypatch.setattr(projection, '_wake_v3', lambda uid, cid: woken.append(cid))
     report = projection.run_job(seconds=60)
     assert report['outcome'] == 'budget_exhausted'
     assert report['dispositions'] == {'rebuilt': 1}
     assert report['attempted'] == 2 and report['interrupted'] == report['unattempted'] == 1
     docs[0].reference.delete.assert_called_once()
+    assert woken == ['a']
     docs[1].reference.delete.assert_not_called()
     docs[2].reference.update.assert_not_called()
 

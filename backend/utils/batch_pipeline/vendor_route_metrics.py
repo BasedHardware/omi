@@ -75,6 +75,14 @@ SHORT_SPEECH_SKIPPED_AUDIO = Counter(
     'Unit audio seconds not sent to a vendor because measured speech was under the minimum',
     ['provider'],
 )
+OVERFLOW_DIVERTED = Counter(
+    contracts.METRIC_OVERFLOW_DIVERTED,
+    'GPU-ring units moved to a vendor slot after waiting past the overflow threshold',
+    ['provider', 'priority'],
+)
+SLOT_WAITS = Counter(
+    contracts.METRIC_SLOT_WAITS, 'Provider-stage deliveries that waited for a vendor in-flight slot', ['provider']
+)
 COLLECTORS = (
     ROUTE_DECISIONS,
     TABLE_LOADS,
@@ -95,6 +103,8 @@ COLLECTORS = (
     CAP_HITS,
     OVERFLOW_AUDIO,
     SHORT_SPEECH_SKIPPED_AUDIO,
+    OVERFLOW_DIVERTED,
+    SLOT_WAITS,
 )
 
 
@@ -146,6 +156,20 @@ def gpu_overflow(active: bool, backlog_age_seconds: float, priority: int = Prior
         label = Priority(priority).name.lower()  # exactly fresh, recent, deep; reject unknown priorities
         GPU_OVERFLOW_ACTIVE.labels(priority=label).set(1 if active else 0)
         GPU_BACKLOG_AGE.labels(priority=label).set(max(0.0, backlog_age_seconds))
+    except Exception:
+        pass
+
+
+def overflow_diverted(provider: str, priority: int) -> None:
+    try:
+        OVERFLOW_DIVERTED.labels(provider=_vendor(provider), priority=Priority(priority).name.lower()).inc()
+    except Exception:
+        pass
+
+
+def slot_wait(provider: str) -> None:
+    try:
+        SLOT_WAITS.labels(provider=_vendor(provider)).inc()
     except Exception:
         pass
 

@@ -64,7 +64,7 @@ synthetic uid `local-dev-user`.
 | `day/`, `baseline/` | Day-level outputs; production normalization, pairing and status (the one implementation). |
 | `timeline/`, `cassette/`, `lanes/` | Day timeline and lanes; STT cassettes (vendor prerecorded and Parakeet batch adapters); record/batch and sync replay; `lanes/plugin.py`. |
 | `inspector/` | Stdlib server and static UI; `sample_run.py` (synthetic Lumen Bay day). |
-| `v3/` | Conversations v3 replay: `feed.py` (recordings, arrival instants), `tasks.py` (loopback Cloud Tasks), `driver.py` (event loop), `product.py` + `run.py` + `entry.py` (real v3 code), `export.py` (contract rows, pairing by recording), `corpus.py` (add-day ingest), `select.py` (pipeline choice), `fake.py`, `smoke.py`, `prod_export.py` (read-only v3 exporter). |
+| `v3/` | Conversations v3 replay: `feed.py` (recordings, arrival instants), `tasks.py` (loopback Cloud Tasks and its queue model: slots, retries, filler, missing queues), `driver.py` (event loop), `product.py` + `run.py` + `entry.py` (real v3 code), `export.py` (contract rows, pairing by recording), `corpus.py` (add-day ingest), `select.py` (pipeline choice), `fake.py`, `smoke.py`, `prod_export.py` (read-only v3 exporter), `compare_metrics.py` (metric `stages`). |
 | `scenario/` | Scripted capture -> Finish -> Home stories (see [Scenarios](#scenarios)): `spec.py` (file format, event plan), `checks.py` (expectations, outcomes), `ops.py` (events as product calls), `run.py` (one scenario in process), `budget.py` (operation counts, no-op writes, budgets), `home.py` (the Home routes, paging), `stack.py` (command, emulator bring-up, report), `compare.py` (arms against a baseline), `metrics.py` (per-arm metric extractors), `scenarios/` (committed synthetic scenarios), `IMPORTER.md` (slice 2 design). |
 | `ideal/` | Ideal days: `packet.py` (numbered lines), `schema.py` (validator), `score.py` (structure scoring), `runs.py` (score table and per-card diff across runs, no text), drafting passes. |
 | `speakers/` | Speaker identity: `peer.py` (loopback stand-in for the hosted diarizer, speaker cassettes), `scenario.py` (speakers in scenarios: peer, gallery, staged units, scorecard), `score.py` (scorecards on truth), `corpus.py` + `fixtures/` (committed public corpus, cassettes), `bench.py`, `silver.py`, `owner_export.py`, `compare_metrics.py` (metric `speakers`). |
@@ -188,13 +188,36 @@ taps of the same button with `again_at`), real voices and an enrolled gallery (`
 floor, media, raw recording and discarded rows, in runs), an `env` overlay on top of this checkout's
 production `backend-sync` profile, an operation `budget`, and `expect` rows. A row targets
 `conversation_of` a label or `@finish` (`recordings`, `recordings_include`, `visible`, `on_home`,
-`manual_end`, `hidden_reason`, `min_words`, `kind`, `titled`, `has_notes`, `home_titled`, `home_has_notes`,
-`holders`, `speakers`: see [Speakers in scenarios](#speakers-in-scenarios)), `no_hidden_with`, `recording` (its `fast_finish` outcome), `finish_response` (what tap N
-answered: `outcome`, `titled`, `has_notes`, `discarded`, `recordings`) or `home_paging` (`visible_once`:
+`manual_end`, `hidden_reason`, `min_words`, `max_words`, `lines` (transcript lines with text: a repeated capture shows as extra lines), `kind`, `titled`, `has_notes`, `home_titled`, `home_has_notes`,
+`holders`, `summary_owed`, `memory_runs`, `memory_final`, `speakers`: see [Speakers in scenarios](#speakers-in-scenarios)), `no_hidden_with`, `recording` (its `fast_finish` outcome), `finish_response` (what tap N
+answered: `outcome`, `titled`, `has_notes`, `discarded`, `recordings`), `queue` (a Cloud Tasks queue's
+loopback counts: `created`, `ran`, `retries`, `refused`, `dropped`) or `home_paging` (`visible_once`:
 Home paged to its end shows every visible conversation once). Each row is optionally checked at an instant
 (`at`; its verdict evidence is what that instant saw: `result.json` `checkpoints` keep each one's facts) and
-named (`label`). Every field of one row must hold for the same conversation.
+named (`label`). Use `holders: 0` to check that no conversation owns the recording at that instant.
+Use an empty `speech` list to script audio that resolves without words.
 `expected_failure: {"reason", "checks": [labels], "strict": true}` marks a known bug; the fix PR deletes it.
+
+**Queues, switches and failures.** By default a loopback queue has no limit, a task takes no time and a failed
+task is not delivered again. A scenario's `queues` block turns on the queue model (`v3/tasks.py`): `limits` gives
+a queue `slots` (tasks run at once), `min_backoff` / `max_backoff` and `max_attempts`; `missing` names queues
+that do not exist (creating a task there fails as Cloud Tasks' `NotFound`); `cost` is how long a task holds its
+slot (`task` seconds plus `llm_call` seconds per request it made to the fake gateway); `filler` puts synthetic
+tasks into a queue that only hold a slot, standing in for other owners' work, so a backlog can be scripted. With
+the model on, a task whose handler failed or answered "retry" is delivered again after the queue's backoff
+(timeline outcome `retry`), and one that runs out of deliveries is an error. A task's writes land when it starts
+(the lab clock does not move inside one event): the model reproduces waiting for a slot, not a slow task's
+partial state. `switches` changes the product's environment at an instant (`[{"at", "env"}]`), which is how a
+scenario flips a rollout switch with work in flight. `llm.fail` scripts gateway failures (the next `times`
+requests whose model name contains `model` get `status`); `faults.memory_extraction: N` makes the first N runs
+of the product's memory extraction raise (a labelled stand-in: the product absorbs a failed model call there).
+Tasks of a split builder stage (a reconcile payload with `stage` or `lane`, and `POST
+/v1/conversations-v3/memory`) run through the product's own route handlers, so their dispatch and retry answers
+are the product's. `result.json` carries `queues` (the counts per queue) and `llm_models` (requests per model
+name). The committed `stage_queues_*` scenarios use all of this for the builder queue split
+(`utils/conversations/v3/handoff.py`); `scenario compare --arms scenario/fixtures/arms/stage_queues.json` runs
+any scenario with that switch on against off and reports metric `stages` (conversations, a digest of every
+title and overview, memory runs, stage tasks).
 
 **Operation counts and budgets** (`scenario/budget.py`). Every run counts, from the first event to the end:
 Firestore document reads (a query's `offset`-skipped documents included: `RunQueryResponse.skipped_results`
@@ -207,7 +230,12 @@ site. The lab's own reads (snapshots, flags, the driver's pending check) are sho
 never budgeted; Home route calls count under `home`. Reads through a real-time TTL cache (`dream_control`, a ten-second `time.monotonic` cache) depend on
 host speed, so they are kept apart in `wall_clock_reads`: shown, never totalled, budgeted or compared. So are the account-document reads and writes of the detached AI
 profile refresh (`utils/ai_profile_refresh.py`, `racy_ops`): its write is fenced against concurrent effects on
-its source conversation, and whether it lands depends on thread timing inside one event. To find where a count comes from, run with `OMI_PIPELINE_LAB_WRITE_SITES=1`: `ops.write_sites` then names the
+its source conversation, and whether it lands depends on thread timing inside one event. A scenario run does not leave that refresh detached: it runs where
+the product schedules it, on the calling thread (`scenario/run.py` `run_profile_refresh_at_trigger`), because the
+race also moved counted results: the conversation and tombstone reads of the refresh and, through the profile text
+in the outline context, the number of outline calls. Those are what the fixed order makes repeatable. The refresh's
+account-document reads and writes stay in `racy_ops` all the same: still shown, still left out of totals, budgets
+and the comparison between repeats. To find where a count comes from, run with `OMI_PIPELINE_LAB_WRITE_SITES=1`: `ops.write_sites` then names the
 call site of every write (it walks the stack on each commit, so it is off by default). The counts are in `result.json` and the verdict row
 (`ops`), a column of `scenario summary`, a line of the text report and a table under the verdict in the web
 view, and they are compared between `--repeat` runs like every other result field. A scenario's `budget`
@@ -262,10 +290,11 @@ hash is not a committed public corpus file). To commit one, record it with `--st
 | Capture admission, recording rows | `triggers.mark_new`, `upsert_conversation_with_lifecycle` | none |
 | Finish tap | `retrieve_in_progress_conversation` picks the branch; with nothing in progress, `finish.finish_live_window` | Capture in progress: the finalization job's capture close is written as its outcome at the seal; the job does not run. |
 | Record admission, fast finish | `batch_pipeline.live._manual_finish_admitted` -> `promote_manual_end` -> `fast_finish.run` | `admit_recording` does not run; one unit over the whole recording (one retained reference, read as silence), a privacy check that allows, funding open. STT returns the recording's lines: scripted, or the cassette words of an audio recording; per chunk (`_transcribe_words`, the lines inside the chunk's window, no language probe) on the chunked path that ships, per unit (`_transcribe`) on the kill-switch path. |
-| Batch transcript landing | `update_conversation_segments`, `triggers.committed_sync_assignment` | The projection transaction (`replace_record`, its manual-end promotion, receipts) does not run, nor does the native completion that writes the sync-content ledger and consumes a recording-scoped Finish intent. So a Finish after a batch transcript landed is answered `requested` in the lab (`_native_projection_state` reads no ledger: `pending`) where production cuts, and a recording-scoped intent (#26288 fallback) is never consumed: scenarios do not judge `manual_end` in those two shapes. |
+| Batch transcript landing | `update_conversation_segments`, `triggers.committed_sync_assignment` | The landing stamps `record_projection_revision` and the sibling completion's seal proof (`record_units_landed_seal_at`). The projection transaction (`replace_record`, its manual-end promotion, receipts) does not run, nor does the native completion that writes the sync-content ledger and consumes a recording-scoped Finish intent. So a Finish after a batch transcript landed is answered `requested` in the lab (`_native_projection_state` reads no ledger: `pending`) where production cuts, and a recording-scoped intent (#26288 fallback) is never consumed: scenarios do not judge `manual_end` in those two shapes. |
 | Account settings | `users.set_user_private_cloud_sync_enabled` (start, `sync_off_at`) | The fast-finish privacy check reads that setting through `users.get_user_private_cloud_sync_enabled` instead of the batch privacy fence's generation read; the in-transaction fence of the write is the product's. |
-| Device-sync fragment | `mark_new`, `upsert_conversation_with_lifecycle`, `committed_sync_assignment` | `/v2/sync-local-files` intake and its job do not run. |
+| Device-sync fragment | `mark_new`, `upsert_conversation_with_lifecycle`, `committed_sync_assignment` | `/v2/sync-local-files` intake and its job do not run, so a fragment is its own recording unless it gives `appends_to` (a scripted fragment of the same origin that arrives strictly earlier and appends to nothing itself): then its lines land on that fragment's recording after every file appended before it, as sync appends the next file of a talk, the recording's end never moves back, and checks name the fragment that made the recording (production can also append it to the live recording it overlaps; that shape is covered by `tests/unit/test_sync_live_repeat_lines.py`). Its lines carry the `sync:` speaker scope the sync pipeline stamps. |
 | Reconcile, planner, notes, Home | `service.reconcile`, `service.sweep`, loopback named Cloud Tasks, the Home routes | Every LLM answer is the lab's fake gateway: one conversation per stretch, a new one at a line containing `switching topics`. |
+| Split builder stages | the task routes themselves (`routers/conversations_v3_tasks.py` `reconcile` with `stage` / `lane`, `extract_memory`), so `service.run_summary_task`, the user-lane pass and `memory.extract` run as the queue would call them | Cloud Tasks is the loopback queue; with a `queues` block its slots, backoff and missing queues are the scenario's numbers, not production's, and filler tasks stand in for other owners' work. The OIDC check of the routes does not run. |
 
 ### Speakers in scenarios
 
@@ -421,15 +450,19 @@ about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.
 | `finish_after_reconnect_late_transcript`, `finish_after_long_reconnect_gap`, `finish_transcript_never_lands` | Finish after a reconnect; a predecessor transcript late or never | SCA-4385, #26304 |
 | `finish_next_opens_before_close` | a pendant pause: the next recording opens before the current one closes, then Finish | SCA-4385 class |
 | `finish_after_second_close` | A closes, B closes two minutes later, then Finish must finish B, not A's still-live window | #26288, SCA-4434 |
+| `reconnect_successor_lands_late` | a reconnect mid-speech: the next recording's transcript lands 11 minutes later and joins the open conversation, with no notes before it lands | #26749 |
+| `sync_files_after_newer_speech` | device sync uploads an older talk as two files. The newer card locks between arrivals, and the older talk stays off Home until its extended deadline | v3 device-sync split |
 | `finish_on_visible_conversation` | Finish on a closed conversation already on Home: a 404, and Home keeps its title and notes | #26241, #26242 |
 | `finish_double_tap` | two Finish taps: one conversation, one fast-finish STT call | #26208 |
 | `finish_no_closed_recording` | Finish with nothing to finish does not cut the next recording | #26288 |
 | `finish_cloud_audio_off` | cloud audio off (live lane): Finish finishes the recording with no STT call | #26296 |
 | `finish_privacy_refused_fast_finish` | the owner turns sync off before fast finish: `privacy_blocked`, zero STT calls | #26344 |
+| `late_sync_joins_published_card` | a device sync lands after the card it continues was published: it joins that card instead of becoming a second one | SCA-4537 |
 | `home_paging_past_hidden_runs` | Home paged past runs of hidden rows shows every visible conversation once | #25721, #25725, #26193 |
 | `speaker_owner_and_person_finish` | real voices (public LibriSpeech): the owner and an enrolled person, Finish while capturing; owner and person named, attribution high (`receipts: processed`) | speaker scenarios |
 | `speaker_owner_absent` | an enrolled person and a stranger, the owner silent: no word labelled as the owner, the person named, the stranger unnamed (`receipts: processed`) | speaker scenarios |
 | `speaker_partial_final_pass_keeps_voices` | three voices with short turns; the final pass ends partial (diarizer-gap words) and the conversation stays `resolved` on the resolver's voice ids | `BATCH_FINAL_PASS_KEEP_RESOLVED_ON_PARTIAL_ENABLED` |
+| `stt_route_declared_unsupported_language_vendor`, `stt_route_declared_unsupported_language_gpu_refused` | STT routing for an owner without legacy sync: a multilingual-profile user who declares Japanese. Rule on: the vendor has the upload from admission, no probe. Rule off: one probe, refused on the GPU (the lab pins the route, not the recovery wait). Synthetic audio, inputs and language answer | `declared_unsupported_language_route` |
 
 Turning a production incident into a scenario: [scenario/IMPORTER.md](scenario/IMPORTER.md).
 
@@ -440,11 +473,26 @@ differently transcribe identically. With `OMI_PIPELINE_LAB_STT_ROUTING=product` 
 `stt_routing/routing.py` routes each recording with production's own decisions under that arm's env
 (production profile, then scenario env, then arm env): `batch_admission_language`, the sampled LID
 (`probe_wav` + `LanguageDecision.parakeet_safe`) and `get_prerecorded_service` for the legacy path. The
-recording then plays the cassette of the engine chosen. Capacity fallback and legacy modes other than `on`
-are not modelled (see the module's table).
+recording then plays the cassette of the engine chosen. Capacity fallback is not modelled (see the module's
+table).
 
-- `OMI_PIPELINE_LAB_STT_ROUTING_INPUTS`: a private JSON file with the user fields routing reads and each
-  label's conversation fields (`{"user", "conversations", "default_conversation"}`).
+- `OMI_PIPELINE_LAB_STT_ROUTING_INPUTS`: a JSON file with the user fields routing reads, each label's
+  conversation fields and the owner's legacy sync mode (`{"user", "conversations", "default_conversation",
+  "legacy_sync"}`). Real inputs are private (a path outside Git); a committed scenario names a synthetic file
+  under `scenario/fixtures/stt_routing/`, relative to `backend/`.
+- `legacy_sync` is `on` by default. With `draining` or `dark` nothing is refused to legacy: the upload is
+  admitted and routed once from its declared language, as intake does. A known language Parakeet cannot serve
+  goes to the vendor when it is admitted (`route_reason` `vendor:unsupported_language`, no probe). Anything
+  else goes to the GPU; a `multi` upload there is probed once and, when the frozen verdict is not Parakeet's,
+  the worker refuses it and a vendor transcribes it only after recovery (`gpu_refused:unsupported_language`).
+  The refusal and the recovery are a label on the route: the lab does not model how long they take, so the
+  words still land at the scripted `transcript_at`. The experiment `declared_unsupported_language_route` is
+  read from the arm's `OMI_RELIABILITY_EXPERIMENTS`.
+- A `recording` expectation can pin what routing decided: `route`, `route_reason`, `lid_probes`,
+  `gpu_refused` (see `scenario/spec.py`). Scenarios `stt_route_declared_unsupported_language_vendor` and
+  `stt_route_declared_unsupported_language_gpu_refused` are the experiment on and off for one upload.
+- A committed synthetic LID answer for committed synthetic audio lives under `scenario/fixtures/lid/`
+  (`<sha256 of the probe WAV>.json`); it is read when the lab root has no recorded answer for that probe.
 - `OMI_PIPELINE_LAB_STT_ROUTE_CASSETTES`: JSON mapping a route (`parakeet`, `multilingual`) to the cassette pin
   that stands in for it, e.g. `parakeet_local` for production's GPU Parakeet.
 - Legacy uploads keep each fixed piece's selected provider, model, and language. A route mapping supplies the
@@ -458,7 +506,8 @@ are not modelled (see the module's table).
   in production) are classified locally by `stt_routing/self_lid.py` under `OMI_PIPELINE_LAB_MLX_PYTHON` (a
   venv with `mlx-whisper`) and cached under `<lab root>/self_lid/`. Every engine's cassettes are recorded
   beforehand, one pinned `record-*` pass per engine.
-- Metric `stt_routing` (`stt_routing/compare_metrics.py`): recordings and audio per route, LID probes, and with
+- Metric `stt_routing` (`stt_routing/compare_metrics.py`): recordings and audio per route, LID probes,
+  recordings a GPU worker refuses and recordings sent to the vendor at admission, and with
   `OMI_PIPELINE_LAB_STT_REFERENCE` (a private per-audio reference, never an arm's own detector) the
   unsupported-language speech each arm sent to Parakeet.
 
@@ -627,6 +676,15 @@ FS_PORT=8296 REDIS_PORT=6392 SMOKE_MODULE=testing.pipeline_lab.v3.smoke \
 
 `test_pipeline_lab_integration_e2e.py` drives the CLI end to end on a synthetic snapshot with
 the fake engine; the smoke runs the real product chain against a Firestore emulator.
+
+For concurrent day replays on one emulator stack, export a different
+`OMI_PIPELINE_LAB_PROJECT_ID` (beginning with `demo-`) and
+`OMI_PIPELINE_LAB_REDIS_DB` in each replay process. Both processes can use the
+same Firestore and Redis ports. Each replay resets its lab user's state before
+seeding the day, so reserve each project and database until its replay exits.
+For a base/head timing comparison, launch each command from its own revision's
+`backend/`: the launcher supplies the lab harness and `--ref` selects the
+product code.
 
 ## Runbook: replay a real day (lead, on the lab host)
 

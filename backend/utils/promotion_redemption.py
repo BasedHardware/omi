@@ -16,6 +16,7 @@ import stripe
 from config import prepaid_code_redeem
 from database import promotion_redemptions as redemptions_db
 from database import users as users_db
+from utils import local_currency
 from utils import stripe as stripe_utils
 from utils.log_sanitizer import sanitize
 
@@ -71,17 +72,54 @@ def _check_eligible(promo: dict, coupon: dict, subscription: dict) -> None:
         raise RedemptionError(400, 'This code is for a different plan.')
 
     restrictions = promo.get('restrictions') or {}
-    minimum = restrictions.get('minimum_amount')
-    if minimum:
-        if (
-            restrictions.get('minimum_amount_currency') != price['currency']
-            or (price.get('unit_amount') or 0) < minimum
-        ):
-            raise RedemptionError(400, 'This code is for a different plan.')
+    currency = subscription.get('currency')
+    try:
+        option = local_currency.billed_option_amount(price, currency)
+    except local_currency.OptionLookupFailed as error:
+        raise RedemptionError(503, 'Could not verify your plan. Please try again.') from error
+    if option is not None and isinstance(currency, str):
+        _check_local_currency_eligible(restrictions, coupon, price, currency, option)
+    else:
+        minimum = restrictions.get('minimum_amount')
+        if minimum:
+            if (
+                restrictions.get('minimum_amount_currency') != price['currency']
+                or (price.get('unit_amount') or 0) < minimum
+            ):
+                raise RedemptionError(400, 'This code is for a different plan.')
     if promo.get('customer') and promo['customer'] != subscription['customer']:
         raise _invalid()
     if restrictions.get('first_time_transaction') and subscription['status'] != 'trialing':
         raise RedemptionError(400, 'This code is only for new subscriptions.')
+
+
+def _check_local_currency_eligible(restrictions: dict, coupon: dict, price: dict, currency: str, amount: int) -> None:
+    """A subscription billed through a currency option of its Price (``amount`` in ``currency``).
+
+    Minimum: stated in the subscription currency (directly or in the restriction's
+    currency_options) it is compared with ``amount``. A minimum stated only in the Price's
+    own currency (the USD-only bundle and prepaid codes) is compared with the same Price's
+    base amount: it is the same plan, so a code that qualifies for it in USD qualifies here
+    and the buyer is not charged at trial end because the code was refused. A minimum in any
+    other currency is refused. A fixed amount-off coupon needs an amount in ``currency``
+    (Stripe cannot apply a USD amount to this subscription); percent-off codes always apply.
+    """
+    minimum = restrictions.get('minimum_amount')
+    if minimum:
+        local = ((restrictions.get('currency_options') or {}).get(currency) or {}).get('minimum_amount')
+        if restrictions.get('minimum_amount_currency') == currency:
+            qualifies = amount >= minimum
+        elif isinstance(local, int):
+            qualifies = amount >= local
+        elif restrictions.get('minimum_amount_currency') == price.get('currency'):
+            qualifies = (price.get('unit_amount') or 0) >= minimum
+        else:
+            qualifies = False
+        if not qualifies:
+            raise RedemptionError(400, 'This code is for a different plan.')
+    if coupon.get('amount_off') and coupon.get('currency') != currency:
+        if not ((coupon.get('currency_options') or {}).get(currency) or {}).get('amount_off'):
+            raise RedemptionError(400, 'This code is for a different plan.')
 
 
 def redeem_promotion_code(uid: str, code: str) -> dict:

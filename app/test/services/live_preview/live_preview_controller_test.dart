@@ -47,6 +47,28 @@ void main() {
     });
   });
 
+  test('an iOS batch grant starts auto preview after the foreground vendor path skipped it', () async {
+    final engine = FakeLivePreviewEngine();
+    final preview = LivePreviewController(
+      engine: engine,
+      telemetry: LivePreviewTelemetry(emit: (_) {}),
+      platform: LivePreviewPlatform.ios,
+      osMajor: 26,
+      decodeOpus: (_) => Int16List(0),
+      cascade: () => true,
+    );
+    addTearDown(preview.dispose);
+    preview.setFrontCapture(true, language: ' AUTO ');
+    await pumpEventQueue();
+    expect(preview.phase, LivePreviewPhase.unavailable);
+    expect(engine.startedLanguages, isEmpty);
+
+    preview.admit(language: ' AUTO ');
+    await pumpEventQueue();
+    expect(preview.phase, LivePreviewPhase.streaming);
+    expect(engine.startedLanguages, [' AUTO ']);
+  });
+
   group('engine selection and reason codes', () {
     late FakeLivePreviewEngine engine;
     late List<RegisteredEvent> events;

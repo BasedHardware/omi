@@ -772,6 +772,7 @@ async def test_run_pins_missing_mode_from_receiver_and_resets(pin_stt_recovery, 
     pin_stt_recovery(not pinned)
     runtime = object.__new__(ListenSessionRuntime)
     runtime.receiver = SimpleNamespace(recovery_enabled=pinned)
+    runtime.request = SimpleNamespace(uid='uid')  # run() unregisters the session on every exit.
     seen: list[bool | None] = []
 
     async def stub(self):

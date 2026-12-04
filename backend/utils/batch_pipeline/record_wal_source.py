@@ -1,6 +1,6 @@
 """Bind duplicate proof to the precise slices admitted by the native writer."""
 
-from config.record_wal_duplicate import MAX_JOBS
+from config.record_wal_duplicate import MAX_JOBS, positions_enabled
 from utils.other.raw_audio import WAL_FORMAT
 
 MAX_SLICES = 128
@@ -26,7 +26,12 @@ def attest(bucket, uid, cid, row, barrier, units, items):
                 ref['bucket'] != bucket
                 or not path.startswith(prefix)
                 or len(path) > 512
-                or metadata.get('format') != WAL_FORMAT
+                or not (
+                    metadata.get('format') == WAL_FORMAT
+                    or (
+                        positions_enabled() and metadata.get('format') == 'pcm16le' and metadata.get('codec') == 'pcm16'
+                    )
+                )
                 or metadata.get('custody_schema') != 'audio_custody_v1'
                 or metadata.get('clock_source') != 'server_projected'
                 or metadata.get('source_layout') != 'mono'

@@ -2,6 +2,8 @@
 
 from datetime import datetime, timezone
 from copy import deepcopy
+import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -96,6 +98,37 @@ def discovery(monkeypatch):
 def discover(fixture, at, previous=None):
     fixture.clock[0] = at
     return allowance_hold.entitlement('synthetic-owner', at, previous)
+
+
+def test_tick_checks_a_full_due_owner_batch_with_bounded_concurrency(monkeypatch):
+    monkeypatch.setattr(allowance_hold, 'enabled', lambda: True)
+
+    class Store:
+        def allowance_owners(self, now, limit):
+            assert limit == allowance_hold.OWNER_BATCH_SIZE
+            return [f'owner-{index}' for index in range(limit)]
+
+    lock = threading.Lock()
+    active = peak = 0
+    checked = []
+
+    def check_owner(key, now, page_size):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.01)
+        with lock:
+            active -= 1
+            checked.append(key)
+        return 1
+
+    controller = allowance_hold.AllowanceHolds(Store(), Mock())
+    controller._owner = check_owner
+
+    assert controller.tick(1000) == allowance_hold.OWNER_BATCH_SIZE
+    assert len(checked) == allowance_hold.OWNER_BATCH_SIZE
+    assert 1 < peak <= allowance_hold.OWNER_CHECK_CONCURRENCY
 
 
 @pytest.mark.parametrize('reason', ['usage_invalid', 'allowance_unavailable'])

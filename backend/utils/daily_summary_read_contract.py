@@ -1,6 +1,6 @@
 """Deterministic daily-summary metrics and explicit legacy coverage."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from utils.mcp_data import action_item_source
 
@@ -16,11 +16,11 @@ def union_interval_minutes(intervals: list[tuple[datetime, datetime]], start: da
         elif b > tail:
             seconds += (b - tail).total_seconds()
         tail = max(tail, b) if tail is not None else b
-    return min(1440, max(0, int(round(seconds / 60))))
+    # Never more than the window itself: 1440 for a day, longer for a multi-day recap window.
+    return min(int(round((end - start).total_seconds() / 60)), max(0, int(round(seconds / 60))))
 
 
-def screen_observation_minutes(rows: list[dict], start: datetime, end: datetime) -> int:
-    """Union bounded gaps between captures per device, not inferred screen usage."""
+def _screen_intervals(rows: list[dict]) -> list[tuple[datetime, datetime]]:
     previous = {}
     intervals = []
     for row in rows:
@@ -35,7 +35,28 @@ def screen_observation_minutes(rows: list[dict], start: datetime, end: datetime)
         if last is not None and 0 <= (stamp - last).total_seconds() <= 300:
             intervals.append((last, stamp))
         previous[device] = stamp
-    return union_interval_minutes(intervals, start, end)
+    return intervals
+
+
+def screen_observation_minutes(rows: list[dict], start: datetime, end: datetime) -> int:
+    """Union bounded gaps between captures per device, not inferred screen usage."""
+    return union_interval_minutes(_screen_intervals(rows), start, end)
+
+
+def screen_observation_by_hour(rows: list[dict], start: datetime, end: datetime) -> list[dict]:
+    """The same estimate per clock hour of the window, for the recap's screen-time page."""
+    intervals = _screen_intervals(rows)
+    if not intervals:
+        return []
+    hour = start.replace(minute=0, second=0, microsecond=0)
+    buckets = []
+    while hour < end:
+        nxt = hour + timedelta(hours=1)
+        buckets.append(
+            {'hour': hour.isoformat(), 'minutes': union_interval_minutes(intervals, max(hour, start), min(nxt, end))}
+        )
+        hour = nxt
+    return buckets
 
 
 def summary_read_payload(row: dict) -> dict:

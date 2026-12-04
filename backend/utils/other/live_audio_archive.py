@@ -12,6 +12,7 @@ from config.audio_outbox import enabled as audio_outbox_enabled
 from config.audio_custody import framed_pack
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 from database import record_projection_rebuild
+from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_frame_table import FRAME_SCHEMA
 from database.server_batch_audio import note_server_batch_audio, note_server_batch_audio_received
 from models.capture_coverage import CaptureCommittedEvent
@@ -23,6 +24,13 @@ from utils.other.audio_outbox import commit_capture
 from utils.other.audio_outbox_metrics import BACKPRESSURE, record_failure, record_would_drop
 from utils.observability.fallback import record_fallback
 from utils.other.relay_recovery_metrics import SAMPLES
+
+
+def _receipt_frame(row):
+    source = row.get('source')
+    if source and ('ring_mark' in source or 'mic_sample' in source):
+        return {**row, 'source': {key: source[key] for key in ('capture_root', 'clock_epoch', 'source_frame')}}
+    return row
 
 
 class LiveAudioArchive:
@@ -55,6 +63,13 @@ class LiveAudioArchive:
         # Retired recording -> successor. A frame still addressed to a retired recording
         # (bound before the switch, appended after) joins the successor, never the sealed row.
         self.retargets: dict[str, str] = {}
+
+    def _privacy_lease(self, uid: str) -> SocketLease:
+        # One allow-only lease per socket and owner (SCA-3508 L1); never shared across sockets.
+        lease = getattr(self, '_live_privacy_lease', None)
+        if lease is None or lease.uid != uid:
+            lease = self._live_privacy_lease = SocketLease(uid)
+        return lease
 
     def _admitted(self, uid: str, phase: str) -> bool:
         if phase not in self._admitted_snapshot:
@@ -149,13 +164,8 @@ class LiveAudioArchive:
                 raise RuntimeError('server batch capture owner unavailable before first audio')
             self._server_audio_marked.add(conversation_id)
         # Queue bounded commits ahead of pusher's batched upload without
-        # stalling capture/STT clocks. Uncommitted data never retires PCM.
-        if (
-            (self.durable or (self._admitted(request.uid, 'STOP_PCM') and self._admitted(request.uid, 'READ')))
-            and pack.start is not None
-            and pack.end is not None
-            and pack.end - pack.start >= 60 - 0.0001
-        ):
+        # stalling capture/STT clocks.
+        if self.durable and pack.start is not None and pack.end is not None and pack.end - pack.start >= 60 - 0.0001:
             await self.flush(channel)
 
     def _disable(self, reason: str):
@@ -344,15 +354,16 @@ class LiveAudioArchive:
         if self.durable:
             frames = self.frames.get(id(pack), [])
             first = frames[0]['sequence'] if frames else 0
-            receipt = await run_blocking(
-                storage_executor,
-                commit_capture,
-                request.uid,
-                raw,
-                f'{owner}/{hour}/{channel}/{self.capture_session_id}/{first}',
-                metadata,
-                frames,
-            )
+            with self._privacy_lease(request.uid).operation('listen_archive_pack'):
+                receipt = await run_blocking(
+                    storage_executor,
+                    commit_capture,
+                    request.uid,
+                    raw,
+                    f'{owner}/{hour}/{channel}/{self.capture_session_id}/{first}',
+                    metadata,
+                    frames,
+                )
             if pack.conversation_id and not getattr(self.host, 'is_multi_channel', False) and projection_debt_enabled():
                 # A successful relay send is not proof that pusher consumed it.
                 # Persist socket-independent, coalesced recovery work before
@@ -392,7 +403,8 @@ class LiveAudioArchive:
                     receipt=receipt.to_dict(),
                     capture_root=self.capture_session_id,
                     channel=str(channel),
-                    frames=frames,
+                    # Released clients validate a closed schema for receipt source triples.
+                    frames=[_receipt_frame(row) for row in frames],
                 )
                 if (
                     channel == 0
@@ -404,15 +416,16 @@ class LiveAudioArchive:
                         self._custody_windows.append(event.model_copy(update={'frames': mapped}))
                 self.host.send_event(event)
             return
-        await run_blocking(
-            storage_executor,
-            archive_capture_bytes,
-            request.uid,
-            raw,
-            'raw-live',
-            f'{owner}/{hour}/{channel}/{pack.start:.6f}',
-            metadata,
-        )
+        with self._privacy_lease(request.uid).operation('listen_archive_pack'):
+            await run_blocking(
+                storage_executor,
+                archive_capture_bytes,
+                request.uid,
+                raw,
+                'raw-live',
+                f'{owner}/{hour}/{channel}/{pack.start:.6f}',
+                metadata,
+            )
 
     async def ensure_durable(self):
         """Await already scheduled window commits without flushing active packs.

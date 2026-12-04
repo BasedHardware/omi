@@ -20,7 +20,7 @@ from database import conversations_v3 as store, conversations_v3_leases as lease
 from database import conversations_v3_processing as writers
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations import lifecycle, process_conversation as process
-from utils.conversations.v3 import manual_cuts, service, summary_wake
+from utils.conversations.v3 import manual_cuts, metrics, service, summary_wake
 
 EXPERIMENT = 'fast_end_feedback'
 AT = datetime(2026, 11, 16, 12, tzinfo=timezone.utc)
@@ -381,9 +381,12 @@ async def test_wait_path_is_a_plain_404_for_an_account_the_experiment_is_off_for
     monkeypatch.setattr(
         conversations.v3_summary_wake, 'wait', lambda *a, **kw: pytest.fail('no wait for an account that is off')
     )
+    counter = metrics.SUMMARY_WAIT.labels('summary', 'off')
+    before = counter._value.get()
     with pytest.raises(HTTPException) as refused:
         await conversations.wait_for_conversation_summary('c', SimpleNamespace(), Response(), 'summary', 'out')
     assert refused.value.status_code == 404 and refused.value.detail == 'Not Found'
+    assert counter._value.get() == before + 1
     assert summary_wake.enabled('in') is True and summary_wake.enabled('out') is False
     path = '/v1/conversations/{conversation_id}/summary/wait'
     route = next(r for r in conversations.router.routes if getattr(r, 'path', '') == path)
@@ -391,8 +394,16 @@ async def test_wait_path_is_a_plain_404_for_an_account_the_experiment_is_off_for
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('until, state', [('summary', 'ready'), ('outline', 'outline'), ('summary', 'timeout')])
-async def test_wait_route_answers_with_the_detail_read_and_says_where_the_row_stands(monkeypatch, until, state):
+@pytest.mark.parametrize(
+    'until,state,result',
+    [
+        ('summary', 'ready', 'ready'),
+        ('outline', 'outline', 'outline'),
+        ('summary', 'timeout', 'timeout'),
+        ('summary', 'outline', 'timeout'),
+    ],
+)
+async def test_wait_route_answers_with_the_detail_read_and_says_where_the_row_stands(monkeypatch, until, state, result):
     from fastapi import Response
     from routers import conversations
 
@@ -413,10 +424,13 @@ async def test_wait_route_answers_with_the_detail_read_and_says_where_the_row_st
     monkeypatch.setattr(conversations, 'get_conversation_by_id', detail)
     monkeypatch.setattr(conversations, 'run_blocking', run)
     response = Response()
+    counter = metrics.SUMMARY_WAIT.labels(until, result)
+    before = counter._value.get()
     body = await conversations.wait_for_conversation_summary('c', SimpleNamespace(), response, until, 'owner')
     assert asked == [('owner', 'c', until)]
     assert body == {'id': 'c', 'uid': 'owner', 'read': 'detail'}
     assert response.headers['X-Omi-Summary-Wait'] == state
+    assert counter._value.get() == before + 1
 
 
 # --- The first of the two updates: the ended conversation committed with its outline ---
@@ -491,6 +505,30 @@ async def test_outline_wait_that_runs_out_on_a_live_row_says_timeout(waiter):
     assert state == 'timeout' and found['tile_state'] == 'live'
 
 
+@pytest.mark.asyncio
+async def test_pending_summary_wait_returns_a_new_title_then_continues_waiting(waiter):
+    task = asyncio.create_task(summary_wake.wait('u', 'c', waiter.read, waiter.connected, recheck=60))
+    await asyncio.wait_for(waiter.sub.listening.wait(), 2)
+    waiter.state['row'] = stored(v3_derived=True, tile_state='writing', structured={'title': 'Trip planning'})
+    waiter.sub.messages.put_nowait({'type': 'message', 'data': 'c'})
+    found, state = await asyncio.wait_for(task, 2)
+    assert state == 'outline' and found['structured']['title'] == 'Trip planning'
+    # The already displayed title must not turn the next notes wait into a busy loop.
+    _, state = await summary_wake.wait('u', 'c', waiter.read, waiter.connected, seconds=0.05)
+    assert state == 'outline'
+
+
+def test_commit_wakes_waiters_when_title_arrives_on_an_already_writing_row(monkeypatch):
+    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
+    woken = []
+    monkeypatch.setattr(summary_wake, 'publish', lambda uid, cid: woken.append(cid))
+    row = {'id': 'c', 'tile_state': 'writing', 'structured': {'title': 'Trip planning'}}
+    summary_wake.publish_committed('u', [row], {'c': {'tile_state': 'writing'}})
+    assert woken == ['c']
+    summary_wake.publish_committed('u', [row], {'c': row})
+    assert woken == ['c']
+
+
 def test_builder_publishes_the_commit_wake_from_the_live_pass_only():
     import inspect
 
@@ -500,3 +538,26 @@ def test_builder_publishes_the_commit_wake_from_the_live_pass_only():
     # Inside the branch that excludes backfill (derive) and on-open passes, after the commit.
     assert source.index('moved = await run_blocking(') < source.index(call)
     assert 'if not derive and not on_open:' in source[: source.index(call)].splitlines()[-4]
+
+
+@pytest.mark.parametrize('early', [False, True])
+def test_first_done_is_observed_only_once_across_a_retry_and_settle(strict, monkeypatch, early):
+    strict.rows[CID] = stored(
+        v3_derived=True, manual_end=True, finished_at=AT, **{metrics.FIRST_SUMMARY_STORED_FIELD: True}
+    )
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    paths = []
+
+    def observe(_row, path):
+        assert strict.rows[CID]['tile_state'] == 'done'
+        paths.append(path)
+
+    monkeypatch.setattr(metrics, 'observe_end_to_done', observe)
+    if early:
+        assert writers.show_summary_stored('synthetic', 'c', token, firestore_client=strict)
+        assert strict.rows[CID][metrics.EARLY_DONE_FIELD] is True
+        # A failed derived effect retries the pass and brings the tile back into writing.
+        strict.rows[CID]['tile_state'] = 'writing'
+        assert writers.show_summary_stored('synthetic', 'c', token, firestore_client=strict)
+    writers.settle_processing('synthetic', 'c', token, None, AT, notes=True, firestore_client=strict)
+    assert paths == ['early' if early else 'settle']

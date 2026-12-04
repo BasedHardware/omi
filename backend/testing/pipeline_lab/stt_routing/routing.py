@@ -16,13 +16,18 @@ product's own decisions, under the arm's env, and its words come from the casset
 | Engine for an admitted upload | the batch GPU worker: Parakeet (``PARAKEET_MODEL_BY_SURFACE[PRERECORDED]``) | yes (by construction) |
 | Engine for a legacy upload | per file (``resolve_file``): guard off -> ``multi``; on -> vendor LID, then ``get_prerecorded_service`` | yes; files simulated as fixed pieces with each file's selected language; the self gate's confident skip is not modelled (vendor answer used) |
 | Capacity fallback (GPU ring saturated) | not run: the batch lane is assumed unsaturated | simulated |
-| Legacy mode | assumed ``on`` (today's production) | simulated |
+| Legacy mode | the inputs' ``legacy_sync``: ``on`` (the default) or ``draining`` / ``dark`` | simulated |
+| Without legacy: the declaration | ``pin_untrusted``, ``declared_unsupported_language``, ``declared_language``, ``profile_inherited_language`` and the experiment ``declared_unsupported_language_route`` | yes; intake's few lines that join them are copied here |
+| Without legacy: the route | ``provider_stt_admission.resolve_route`` for that language: the vendor at admission, or the GPU | yes; the vendor-routing table and its cohort are not modelled (today's builtin routing) |
+| Without legacy: a ``multi`` upload on the GPU | one vendor LID probe for the recording, frozen like intake's ``_frozen_language_proof``; a frozen language that is not Parakeet's is refused by the worker and transcribed by a vendor after recovery | probe and freezing yes; the refusal and the recovery are a label on the route (``gpu_refused``), their wait is not modelled, and intake's one probe per unit is one per recording here |
 | Admission exclusion off | the pinned language to Parakeet; production's resolve_route sends an unsupported pin to the provider instead, and the worker's per-window refusal is not modelled | simulated |
 
 Inputs are private: ``$OMI_PIPELINE_LAB_STT_ROUTING_INPUTS`` names a JSON file outside Git,
-``{"user": {...}, "conversations": {"<label>": {...}}, "default_conversation": {...}}``: the owner's user
-document fields routing reads (``language``, ``transcription_preferences``, ``live_stt_language_sessions``)
-and each recording's conversation fields (``language``). Enable with ``OMI_PIPELINE_LAB_STT_ROUTING=product``
+``{"user": {...}, "conversations": {"<label>": {...}}, "default_conversation": {...}, "legacy_sync": "on"}``:
+the owner's user document fields routing reads (``language``, ``transcription_preferences``,
+``live_stt_language_sessions``), each recording's conversation fields (``language``) and the owner's legacy
+sync mode. A committed scenario names a synthetic inputs file under ``scenario/fixtures/stt_routing/`` (path
+relative to ``backend/``). Enable with ``OMI_PIPELINE_LAB_STT_ROUTING=product``
 in the scenario or arm env. ``$OMI_PIPELINE_LAB_STT_ROUTE_CASSETTES`` (JSON) maps each route to the cassette
 pin that stands in for it, e.g. ``{"parakeet": {"provider": "local", "model": "..."}}``; a route without a
 mapping uses the provider and model production selected.
@@ -55,6 +60,8 @@ ROUTING_SWITCHES = (
     'STT_PRERECORDED_MODEL',
     'STT_GPU_FLEET_OFF',  # get_prerecorded_service -> provider_is_enabled reads it at call time
     'STT_PRERECORDED_SHORT_LID_GUARD_ENABLED',  # LanguageDecision.parakeet_safe's confidence floor
+    'BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED',  # without legacy: the declaration is inherited or not
+    'OMI_RELIABILITY_EXPERIMENTS',  # without legacy: declared_unsupported_language_route, on in an arm's env
 )
 LAB_ENV_KEYS = (
     ROUTING_ENV,
@@ -68,6 +75,10 @@ LAB_ENV_KEYS = (
 PARAKEET = 'parakeet'
 MULTILINGUAL = 'multilingual'
 MIXED = 'mixed'  # a legacy upload whose files went to different engines
+LEGACY_SYNC_MODES = ('on', 'draining', 'dark')
+LAB_UID = 'local-dev-user'  # the synthetic account every lab run uses; an arm's env admits it to an experiment
+# Committed synthetic LID answers for committed synthetic audio (a real answer is private: the lab root's).
+FIXTURE_LID = Path(__file__).resolve().parents[1] / 'scenario' / 'fixtures' / 'lid'
 
 
 class RoutingError(RuntimeError):
@@ -89,7 +100,9 @@ UNSENT_OUTCOMES = frozenset({'no_key', 'unsupported_format', 'skipped', 'breaker
 @dataclass(frozen=True)
 class Route:
     route: str  # parakeet | multilingual | mixed
-    reason: str  # admitted_pinned | sampled:admitted | sampled:<refusal> -> legacy | legacy:<reason> | exclusion_off
+    # admitted_pinned | sampled:admitted | sampled:<refusal> -> legacy | legacy:<reason> | exclusion_off; without
+    # legacy: vendor:<provider reason> | gpu:pinned | gpu:probed | gpu_refused:unsupported_language
+    reason: str
     provider: str
     model: str
     language: str  # the cassette key language: what production sends the engine
@@ -99,6 +112,9 @@ class Route:
     lid_seconds: Optional[float] = None
     self_lid_windows: Optional[int] = None
     lid_probes: Optional[int] = None  # vendor LID probes production pays for this upload (sample and legacy files)
+    # Without legacy: True when the upload went to a GPU worker that refuses it (its frozen language is not
+    # Parakeet's), so a vendor transcribes it only after the recovery sweep; False when no worker refuses it.
+    gpu_refused: Optional[bool] = None
     pieces: Optional[tuple[tuple[float, float, str], ...]] = None  # legacy: (start, end, route) per file
     # (start, end, route, provider, model, language) per legacy file. Keep the
     # selection for every file: one upload can use the same engine in different languages.
@@ -154,6 +170,7 @@ class Inputs:
     user: Mapping[str, Any]
     conversations: Mapping[str, Mapping[str, Any]]
     default_conversation: Mapping[str, Any]
+    legacy_sync: str = 'on'  # the owner's legacy sync mode; draining and dark are where the vendor route exists
 
     def conversation(self, label: str) -> Mapping[str, Any]:
         return self.conversations.get(label) or self.default_conversation
@@ -163,10 +180,16 @@ class Inputs:
         path = env.get(INPUTS_ENV)
         if not path:
             raise RoutingError(f'{ROUTING_ENV}=product needs {INPUTS_ENV}: a private JSON file of routing inputs')
-        raw = json.loads(Path(path).expanduser().read_text(encoding='utf-8'))
+        file = Path(path).expanduser()
+        if not file.is_absolute():
+            file = Path(__file__).resolve().parents[3] / file  # a committed synthetic fixture, from backend/
+        raw = json.loads(file.read_text(encoding='utf-8'))
         if not isinstance(raw, dict) or not isinstance(raw.get('user'), dict):
             raise RoutingError(f'{INPUTS_ENV}: {{"user": {{...}}, "conversations": {{...}}}}')
-        return cls(raw['user'], raw.get('conversations') or {}, raw.get('default_conversation') or {})
+        legacy_sync = raw.get('legacy_sync', 'on')
+        if legacy_sync not in LEGACY_SYNC_MODES:
+            raise RoutingError(f'{INPUTS_ENV}: "legacy_sync" is one of {", ".join(LEGACY_SYNC_MODES)}')
+        return cls(raw['user'], raw.get('conversations') or {}, raw.get('default_conversation') or {}, legacy_sync)
 
 
 def route_cassettes(env: Mapping[str, str]) -> dict[str, dict[str, str]]:
@@ -200,8 +223,17 @@ def lid_probe_usd(seconds: float) -> float:
 class LidCache:
     """``<root>/lid/<sha256 of the probe WAV>.json``: the vendor's answer for one 30 s probe (owner-only)."""
 
-    def __init__(self, root: Path, *, record: bool, secret_file: Optional[str] = None, ledger: Any = None):
+    def __init__(
+        self,
+        root: Path,
+        *,
+        record: bool,
+        secret_file: Optional[str] = None,
+        ledger: Any = None,
+        fixtures: Optional[Path] = FIXTURE_LID,
+    ):
         self.directory = Path(root) / 'lid'
+        self.fixtures = fixtures
         self.record = record
         self.secret_file = secret_file
         self.ledger = ledger  # a SpendGuard: every recorded probe reserves and settles its list price
@@ -213,8 +245,11 @@ class LidCache:
         body, seconds = _probe(pcm16)
         digest = hashlib.sha256(body).hexdigest()
         path = self.directory / f'{digest}.json'
+        committed = self.fixtures / f'{digest}.json' if self.fixtures is not None else None
         if path.exists():
             row = json.loads(path.read_text(encoding='utf-8'))
+        elif committed is not None and committed.exists():
+            row = json.loads(committed.read_text(encoding='utf-8'))  # a synthetic answer for synthetic audio
         elif not self.record:
             raise RoutingError(
                 f'no recorded LID answer for probe {digest[:12]}; record it with --stt record-vendor '
@@ -360,6 +395,12 @@ def _batch(language: str) -> tuple[str, str, str]:
     return PARAKEET, PARAKEET_MODEL_BY_SURFACE[STTServingSurface.PRERECORDED], language
 
 
+def _vendor(service: str, language: str) -> tuple[str, str, str]:
+    """The batch vendor stage's first recogniser for a provider route (``resolve_route``'s provider service;
+    recovery starts with the same one). The model is the cassette key's name for it, not a product setting."""
+    return service, {'modulate': 'velma-2'}.get(service, service), language
+
+
 def _service(language: str) -> tuple[str, str, str]:
     from utils.stt.pre_recorded import get_prerecorded_service
 
@@ -482,12 +523,15 @@ def decide(
     lid: Callable[[bytes], Any],
     self_lid: Optional[Callable[[bytes], str]] = None,
     legacy_file_seconds: float = LEGACY_FILE_SECONDS,
+    legacy_sync: str = 'on',
 ) -> Route:
-    """Production's batch route for one upload (intake route selection with legacy ``on``).
+    """Production's batch route for one upload (intake route selection).
 
-    Admitted (a supported pin) -> the Parakeet batch worker. ``unknown_multilingual_conversation`` with
-    sampling on -> intake's sampled classification of the whole upload; admitted -> Parakeet, refused ->
-    legacy. Any other exclusion, or a refused sample -> legacy sync, which classifies each file."""
+    Legacy ``on``: admitted (a supported pin) -> the Parakeet batch worker. ``unknown_multilingual_conversation``
+    with sampling on -> intake's sampled classification of the whole upload; admitted -> Parakeet, refused ->
+    legacy. Any other exclusion, or a refused sample -> legacy sync, which classifies each file.
+
+    Legacy ``draining`` or ``dark``: nothing is refused to legacy (:func:`_without_legacy`)."""
     from config.batch_pipeline_language import (
         MULTILINGUAL_PROFILE,
         admission_language_exclusion_enabled,
@@ -495,6 +539,8 @@ def decide(
         batch_admission_language,
     )
 
+    if legacy_sync != 'on':
+        return _without_legacy(user, conversation, pcm16, lid=lid)
     if not admission_language_exclusion_enabled():
         language = str(conversation.get('language') or user.get('language') or 'multi')
         service, model, sent = _batch(language)
@@ -521,6 +567,111 @@ def decide(
         lid_fields['lid_probes'] += legacy.lid_probes or 0
         return replace(legacy, **lid_fields)
     return _legacy(pcm16, reason, lid=lid, file_seconds=legacy_file_seconds, language=_legacy_language(user))
+
+
+def _without_legacy(
+    user: Mapping[str, Any], conversation: Mapping[str, Any], pcm16: bytes, *, lid: Callable[[bytes], Any]
+) -> Route:
+    """Intake's route for an owner whose legacy sync is draining or dark (``accept_upload`` after its exclusions).
+
+    The upload is always admitted. The route is chosen once from the declared language: a known language
+    Parakeet cannot serve goes to the vendor at admission, with no probe; anything else goes to the GPU. A
+    ``multi`` upload on the GPU is probed and its verdict frozen with it; a frozen language that is not
+    Parakeet's is refused by the worker and reaches a vendor only through the recovery sweep.
+
+    The product decides each step (the declaration helpers, the experiment, ``resolve_route``, the language
+    classes); the lines of ``accept_upload`` that join them are copied, for a new conversation owner."""
+    from config import reliability_experiments
+    from config.batch_pipeline import language_inheritance_enabled
+    from config.batch_pipeline_language import (
+        MULTILINGUAL_PROFILE,
+        admission_language_exclusion_enabled,
+        batch_admission_language,
+        declared_language,
+        declared_unsupported_language,
+        pin_untrusted,
+        profile_inherited_language,
+    )
+    from config.prerecorded_language import language_class
+    from config.stt_provider_policy import normalized_stt_language
+    from utils.batch_pipeline.provider_stt_admission import resolve_route
+
+    user, conversation = dict(user), dict(conversation)
+    # config.batch_pipeline_language.unsupported_declaration_kept, without its event-loop warm-up.
+    keep = (
+        pin_untrusted(user)
+        and declared_unsupported_language(conversation, user) is not None
+        and reliability_experiments.enabled(
+            reliability_experiments.DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY, LAB_UID
+        )
+    )
+    admission = None
+    if admission_language_exclusion_enabled():
+        admission, reason = batch_admission_language(user, conversation)
+        if reason == MULTILINGUAL_PROFILE:
+            admission = 'multi'  # intake._batch_admission: classified on audio, never the supported pin
+    language = declared_language(conversation, user, keep)
+    prefs = user.get('transcription_preferences') or {}
+    input_language = normalized_stt_language(user.get('language')) if prefs.get('single_language_mode') else 'multi'
+    inherit = language_inheritance_enabled()
+    inherited = profile_inherited_language(conversation, user, inherit, keep)
+    if inherited:
+        language = inherited
+        if language_class(inherited) == 'supported':
+            input_language = inherited
+    elif inherit:
+        language = input_language = 'multi'
+    if admission is not None:
+        language = input_language = admission
+    if admission == 'multi':
+        inherited = None
+    if inherited:
+        input_language = inherited
+    route = resolve_route(language)
+    if route.stt_route == 'provider':
+        service, model, sent = _vendor(route.provider_service, route.language)
+        return Route(
+            MULTILINGUAL,
+            f'vendor:{route.provider_reason}',
+            service,
+            model,
+            sent,
+            admission_language=route.language,
+            lid_probes=0,
+            gpu_refused=False,
+        )
+    if language_class(input_language) != 'unknown':
+        service, model, sent = _batch(input_language)
+        return Route(
+            PARAKEET,
+            'gpu:pinned',
+            service,
+            model,
+            sent,
+            admission_language=input_language,
+            lid_probes=0,
+            gpu_refused=language_class(input_language) != 'supported',
+        )
+    decision = lid(pcm16)
+    frozen = (
+        decision.language
+        if decision.parakeet_safe or language_class(decision.language) == 'unsupported'
+        else 'und'  # intake._frozen_language_proof with the prerecorded language guard on
+    )
+    lid_fields = {
+        'admission_language': 'multi',
+        'lid_language': decision.language,
+        'lid_confidence': round(float(decision.confidence), 4),
+        'lid_seconds': round(float(decision.probe_seconds or 0.0), 3),
+        'lid_probes': 1,
+    }
+    if language_class(frozen) == 'supported':
+        service, model, sent = _batch(frozen)
+        return Route(PARAKEET, 'gpu:probed', service, model, sent, gpu_refused=False, **lid_fields)
+    # diarizer/batch_pipeline.py: a unit whose frozen language is not class supported is kept out of the
+    # packed pass and its speech is refused (unsupported_language); recovery hands it to a vendor later.
+    service, model, sent = _vendor('modulate', frozen if language_class(frozen) == 'unsupported' else 'multi')
+    return Route(MULTILINGUAL, 'gpu_refused:unsupported_language', service, model, sent, gpu_refused=True, **lid_fields)
 
 
 def _legacy_language(user: Mapping[str, Any]) -> str:

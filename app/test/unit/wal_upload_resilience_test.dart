@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/sync_upload_refusal.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -17,6 +20,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import '../support/faulting_wal_writer.dart';
 
@@ -701,6 +705,60 @@ void main() {
       expect(sync.testWals.first.isSyncing, isFalse);
     });
 
+    Future<void> persistCoverageWait(String name, {required bool recoveryDue}) async {
+      final prefs = SharedPreferencesUtil();
+      await prefs.saveString('uid', 'coverage-test-owner');
+      final waits = WalCoverageWaits(
+        () => DateTime.now().subtract(recoveryDue ? const Duration(days: 2) : Duration.zero),
+        (key) => prefs.getString(key),
+        prefs.saveString,
+      );
+      await waits.remember(
+          prefs.uid,
+          [
+            {'name': name, 'sha256': 'a' * 64}
+          ],
+          'test-bundle',
+          null,
+          1800);
+    }
+
+    test('an unresolved coverage WAL survives an exact single lookback refusal', () async {
+      const name = 'coverage_8000.bin';
+      final file = await writeAudio(name);
+      await persistCoverageWait(name, recoveryDue: true);
+      final wal = _makeWal(timerStart: 8000, filePath: name);
+      sync.testWals = [wal];
+
+      await sync.syncWal(wal: wal);
+
+      expect(uploadAttempts, [
+        [name]
+      ]);
+      expect(wal.status, WalStatus.miss);
+      expect(wal.isSyncing, isFalse);
+      expect(file.existsSync(), isTrue);
+    });
+
+    test('a bulk lookback refusal leaves an older unresolved coverage WAL pending', () async {
+      const name = 'coverage_8000.bin';
+      final file = await writeAudio(name);
+      await persistCoverageWait(name, recoveryDue: false);
+      await writeAudio('outside_8100.bin');
+      final protected = _makeWal(timerStart: 8000, filePath: name);
+      final rejected = _makeWal(timerStart: 8100, filePath: 'outside_8100.bin');
+      sync.testWals = [protected, rejected];
+
+      await sync.syncAll();
+
+      expect(uploadAttempts, [
+        ['outside_8100.bin']
+      ]);
+      expect(rejected.status, WalStatus.outsideRecoveryWindow);
+      expect(protected.status, WalStatus.miss);
+      expect(file.existsSync(), isTrue);
+    });
+
     test('a mixed-age batch retires only what the rejection proves is too old', () async {
       // The backend measures the lookback from the OLDEST capture in the
       // upload, so a rejected batch says nothing about its newer members.
@@ -1152,6 +1210,48 @@ void main() {
       expect(pauses, isEmpty, reason: 'the server already scoped the pause; no local backoff on top');
       expect(sync.testWals.every((wal) => wal.status == WalStatus.miss), isTrue,
           reason: 'a 503 consumes no retry budget');
+    });
+
+    test('a 503 failure line in the shared debug log carries the server reason and pacing', () async {
+      // Customer logs showed only "Server is temporarily unavailable": the reason the app
+      // already parsed from the response was never written, so support could not tell an
+      // Omi refusal from platform shedding without server-side logs.
+      await DebugLogManager.setEnabled(true);
+      addTearDown(() => DebugLogManager.setEnabled(false));
+
+      Future<Map<String, dynamic>> failureLine(SyncUploadHttpException failure) async {
+        await DebugLogManager.clear();
+        final sync = await buildDrain(failure: () => failure, pauses: <Duration>[], attempts: <List<String>>[]);
+        await sync.syncAll();
+        Map<String, dynamic>? extra;
+        for (var attempt = 0; attempt < 100 && extra == null; attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          final lines = await (await DebugLogManager.getLogFile())!.readAsLines();
+          for (final line in lines) {
+            final entry = jsonDecode(line) as Map<String, dynamic>;
+            if (entry['message'] case final String message when message.startsWith('Local upload HTTP failure')) {
+              extra = entry['extra'] as Map<String, dynamic>;
+            }
+          }
+        }
+        expect(extra, isNotNull, reason: 'the refused batch must reach the shared debug log');
+        return extra!;
+      }
+
+      // The recording-scoped wait the server answers while live-record coverage is unproven.
+      final scoped = await failureLine(const SyncUploadHttpException(503, 'Server is temporarily unavailable',
+          reasonCode: recordCapturePending, retryAfterSeconds: 30, recordingWaitSeconds: 1800));
+      expect(scoped['statusCode'], 503);
+      expect(scoped['reasonCode'], recordCapturePending);
+      expect(scoped['retryAfterSeconds'], 30);
+      expect(scoped['recordingWaitSeconds'], 1800);
+
+      // A platform 5xx carries no Omi reason; its line must say so by omission.
+      final platform = await failureLine(const SyncUploadHttpException(503, 'Server is temporarily unavailable'));
+      expect(platform['statusCode'], 503);
+      expect(platform.keys, isNot(contains('reasonCode')));
+      expect(platform.keys, isNot(contains('retryAfterSeconds')));
+      expect(platform.keys, isNot(contains('recordingWaitSeconds')));
     });
 
     test('a 503 without Retry-After pauses between batches with a growing backoff', () async {

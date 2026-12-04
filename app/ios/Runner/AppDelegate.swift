@@ -114,9 +114,10 @@ final class QuickActionsIconPatcher: NSObject {
   private var deviceToolsChannel: FlutterMethodChannel?
   private var chatVideoSampler: ChatVideoSampler?
   private var livePreviewPlugin: LivePreviewPlugin?
+  private var livePreviewSetupPlugin: LivePreviewSetupPlugin?
+  private var accessorySetupPlugin: OmiAccessorySetupPlugin?
   private var livePreviewNotesPlugin: LivePreviewNotesPlugin?
   private let deviceToolsService = DeviceToolsService()
-  private var phoneMicController: PhoneMicController?
   private var notificationTitleOnKill: String?
   private var notificationBodyOnKill: String?
 
@@ -174,6 +175,9 @@ final class QuickActionsIconPatcher: NSObject {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // iOS 18+: Apple's accessory session must be active before any CBCentralManager (OmiBleManager
+    // creates its central through this session's gate). A no-op on iOS 17 and older.
+    OmiAccessorySession.shared.activate()
     OmiBluetoothLaunchDiagnostics.start()
     NotificationCenter.default.addObserver(
       self, selector: #selector(recordMemoryWarning),
@@ -354,6 +358,9 @@ final class QuickActionsIconPatcher: NSObject {
           NSLog("[OmiBle] BLE Pigeon APIs registered successfully")
       }
 
+      // Apple's accessory picker, migration and removal (iOS 18+; reports unsupported elsewhere).
+      accessorySetupPlugin = OmiAccessorySetupPlugin(messenger: messenger)
+
       // Ray-Ban Meta (Meta Wearables DAT camera + Bluetooth HFP mic) — Pigeon APIs.
       // Registered unconditionally; the impl reports availability mode based on
       // whether the DAT SDK is linked into this build.
@@ -363,18 +370,6 @@ final class QuickActionsIconPatcher: NSObject {
           let rayBanApi = RayBanMetaHostApiImpl(flutterAPI: rayBanFlutterApi)
           rayBanMetaHostApi = rayBanApi
           RayBanMetaHostAPISetup.setUp(binaryMessenger: messenger, api: rayBanApi)
-      }
-
-      // Native phone-mic capture (conversation recording) — Pigeon APIs.
-      // Self-healing AVAudioEngine capture; interruption/route recovery is
-      // handled natively, Dart only mirrors the state.
-      do {
-          let messenger = messenger
-          let phoneMicFlutterApi = PhoneMicFlutterApi(binaryMessenger: messenger)
-          let micController = PhoneMicController(
-              environment: PhoneMicLiveEnvironment.make(sink: phoneMicFlutterApi))
-          phoneMicController = micController
-          PhoneMicHostApiSetup.setUp(binaryMessenger: messenger, api: PhoneMicHostApiImpl(controller: micController))
       }
 
       // Native capture admission latch. Mute is applied before Dart persists
@@ -484,6 +479,7 @@ final class QuickActionsIconPatcher: NSObject {
     _ = OnDeviceOverflowPlugin(messenger: messenger)
     // On-device live preview for local-preview listen sessions (display only).
     livePreviewPlugin = LivePreviewPlugin(messenger: messenger)
+    livePreviewSetupPlugin = LivePreviewSetupPlugin(messenger: messenger)
     // On-device live notes for those sessions (Apple Foundation Models, display only).
     livePreviewNotesPlugin = LivePreviewNotesPlugin(messenger: messenger)
     let speechChannel = FlutterMethodChannel(name: "com.omi.ios/speech", binaryMessenger: messenger)
@@ -496,6 +492,14 @@ final class QuickActionsIconPatcher: NSObject {
     // so this telemetry read cannot leave UIDevice battery monitoring enabled.
     let phoneBatteryChannel = FlutterMethodChannel(name: "com.omi/phone_battery", binaryMessenger: messenger)
     phoneBatteryChannel.setMethodCallHandler { call, result in
+        if call.method == "cpuMillis" {
+            var usage = rusage()
+            guard getrusage(RUSAGE_SELF, &usage) == 0 else { result(nil); return }
+            let seconds = Int64(usage.ru_utime.tv_sec) + Int64(usage.ru_stime.tv_sec)
+            let micros = Int64(usage.ru_utime.tv_usec) + Int64(usage.ru_stime.tv_usec)
+            result(seconds * 1000 + micros / 1000)
+            return
+        }
         guard call.method == "read" else {
             result(FlutterMethodNotImplemented)
             return
@@ -1210,6 +1214,12 @@ private enum SpeechRecognitionFailure: Error {
 }
 
 class SpeechRecognitionHandler: NSObject {
+    static func requestAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
+    }
+
     
     func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         let args = call.arguments as? [String: Any] ?? [:]
@@ -1221,9 +1231,7 @@ class SpeechRecognitionHandler: NSObject {
             case "onDeviceAvailable", "readiness", "prepareSpeech":
                 var readiness = await coordinator.readiness(preferAnalyzer: preferAnalyzer)
                 if call.method == "prepareSpeech", readiness.status == "permission_required" {
-                    _ = await withCheckedContinuation { continuation in
-                        SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-                    }
+                    _ = await Self.requestAuthorization()
                     readiness = await coordinator.readiness(preferAnalyzer: preferAnalyzer)
                 }
                 result(call.method == "onDeviceAvailable" ? readiness.ready : readiness.wire)
@@ -1522,6 +1530,11 @@ enum OmiBluetoothLaunchDiagnostics {
 
   private static func log(_ message: String) {
     NSLog("[OmiLifecycle] %@", message)
+    appendToSharedLog(type: "ios_lifecycle", message: message)
+  }
+
+  // Also available before Flutter has registered its method channel.
+  static func appendToSharedLog(type: String, message: String) {
     guard UserDefaults.standard.bool(forKey: "flutter.devLogsToFileEnabled") else { return }
     let timestamp = ISO8601DateFormatter().string(from: Date())
     let day = timestamp.prefix(10).replacingOccurrences(of: "-", with: "")
@@ -1529,7 +1542,7 @@ enum OmiBluetoothLaunchDiagnostics {
       .appendingPathComponent("omi_debug_\(day)_ios_lifecycle.log")
     let previous = (try? Data(contentsOf: url)) ?? Data()
     guard var line = try? SafeJSON.data(withJSONObject: [
-      "timestamp": timestamp, "level": "EVENT", "type": "ios_lifecycle", "message": message,
+      "timestamp": timestamp, "level": "EVENT", "type": type, "message": message,
     ]) else { return }
     line.append(0x0A)
     // This stream has one native writer and its own rotation boundary.

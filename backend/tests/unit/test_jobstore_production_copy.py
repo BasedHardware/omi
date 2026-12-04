@@ -47,9 +47,9 @@ class Conn:
         self.result = []
         # Only owner-census SQL needs results; normal copy reads/writes use
         # Shadow's document seam. Match the current SQL's owner predicates.
-        if text.startswith('SELECT key, doc->'):
+        if text.startswith('SELECT key FROM jobs'):
             self.result = [
-                (key, doc.get('shared_gpu_key'))
+                (key,)
                 for (table, key), doc in self.shadow.rows.items()
                 if table == 'jobs' and (doc.get('owner_key') == params[1] or doc.get('owner_id') == params[2])
             ]
@@ -272,6 +272,9 @@ def test_privacy_purge_reaches_retained_target_with_all_mirror_controls_off(prod
     primary, shadow, mirror = production
     uid, key = owner()
     shadow.rows[('jobs', 'erased')] = {'owner_key': key, 'owner_id': uid}
+    reservation = {'segment_id': 'legacy-segment', 'token': 'legacy-token', 'lease_until': 123}
+    primary.rows[('gpus', 'legacy')] = reservation.copy()
+    shadow.rows[('gpus', 'legacy')] = reservation.copy()
     monkeypatch.setenv('BATCH_JOBSTORE_MODE', 'firestore')
     monkeypatch.setenv('JOBSTORE_SHADOW_WRITES', 'off')
     monkeypatch.setenv('JOBSTORE_PRODUCTION_MIRROR', 'off')
@@ -290,6 +293,8 @@ def test_privacy_purge_reaches_retained_target_with_all_mirror_controls_off(prod
     assert not jobstore_mirror_factory_admits(NAMESPACE)
     assert hook.purge_owner(NAMESPACE, uid) >= 1
     assert ('jobs', 'erased') not in shadow.rows and shadow.upserts == []
+    assert ('gpus', 'legacy') not in shadow.rows
+    assert primary.rows[('gpus', 'legacy')] == reservation
     assert built == ([] if cached else [NAMESPACE])
     assert not shadow.pool.closed  # cold and cached handles now borrow process-owned pools
     assert any('pg_advisory_xact_lock(hashtextextended' in query for query, _ in shadow.statements)

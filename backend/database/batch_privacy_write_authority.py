@@ -87,7 +87,7 @@ def _read_and_cache_tokenless(
             try:
                 cache.compare_tokenless(site, lookup.decision, snapshot, version, generation)
             except Exception:
-                cache.TOKENLESS_SHADOW.labels(site, 'unavailable').inc()
+                cache.tokenless_shadow_counter(site, 'unavailable').inc()
 
     try:
         reference = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
@@ -126,7 +126,7 @@ def _read_and_cache_tokenless(
     except Exception:
         metrics.decision('batch', 'authority_unavailable')
         if shadow and lookup.decision is not None:
-            cache.TOKENLESS_SHADOW.labels(site, 'unavailable').inc()
+            cache.tokenless_shadow_counter(site, 'unavailable').inc()
         raise
     metrics.decision('batch')
     compare(generation)

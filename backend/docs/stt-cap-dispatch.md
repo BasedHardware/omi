@@ -420,7 +420,28 @@ exhausted acknowledgment; v2 adds `held_audio` to its durable result.
 
 Batch compute authorization checks current funded allowance. The worker calls
 that authority again after decode/VAD, before each ASR microbatch and immediately
-before the full-capture empty-ASR recovery dispatch. With enforcement on,
+before the full-capture empty-ASR recovery dispatch. With
+`worker.dispatchOverlapEnabled=true` in the worker chart (`BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED=true`) and
+`BATCH_ADMISSION_PARALLEL_CALLS=true`, a recheck spanning multiple capped
+calls can check independent owners together on the shared admission executor.
+A worker with multiple pump lanes and serial VAD can use a pending dispatch
+check to run voice detection for one already-admitted waiting unit. The unit
+must have a ready decode within the existing memory budget, be at most 30
+seconds long and still own its prepared attempt. The same model thread runs
+the VAD and synchronizes CUDA. The waiting flight reuses only its own VAD
+spans and still undergoes its own fresh dispatch check before ASR. Workers
+using packed segmentation skip the VAD overlap.
+
+The current microbatch waits for the actual decision. If any grant arrived
+during the borrowed VAD, a new policy request checks those leases after CUDA
+synchronizes. An earlier denial remains held. Each request uses the existing
+lease and segment reservation. Refreshes share the original dispatch deadline.
+Timeout holds the unapproved work and suppresses
+new dispatch requests until any expired in-flight wave drains. Observe the
+`dispatch_vad`, `dispatch_refresh` and `dispatch_admission` worker stages
+alongside completions per pod-minute, policy service latency and request rate,
+and allowance holds. The chart value defaults to false. Restoring it to false
+returns dispatch checks to their original serial behavior. With enforcement on,
 oversized recovery returns held work without spending a provider-failure attempt;
 the unflagged path retains main's empty-result/failure behavior. Oversized recovery
 does not reauthorize or record audio it never submits; accepted recovery counts actual
@@ -626,9 +647,12 @@ cross-process admission race.
   off unless the user opts in. The on-device runner does not transcribe those
   synced copies. Transcribing the waiting backlog on the phone is a follow-up.
   At cap the UI says processing is paused. After reset the server returns a
-  waiting choice with estimated allowance hours/percent. Process waiting recordings
-  requires explicit confirmation; Not now leaves them waiting. When the estimate
-  exceeds remaining allowance, the worker processes newest-first up to what fits
+  waiting choice with estimated allowance hours/percent. Activity offers Process waiting
+  recordings only for this state. The action requires explicit confirmation, and
+  Not now leaves the recordings waiting and keeps the action available. A
+  refresh with the same estimate preserves confirmation. A changed estimate
+  opens a fresh confirmation. When the estimate exceeds remaining allowance,
+  the worker processes newest-first up to what fits
   and leaves the rest waiting. Reset remains 00:00 UTC on the 1st, including legacy Plus. Live capture
   keeps recording while cloud transcription pauses. The first suppressed live
   packet emits a session-scoped `stt_cap_live_held` UI receipt. Its `session_id`,

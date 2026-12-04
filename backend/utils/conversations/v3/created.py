@@ -14,7 +14,7 @@ from database import conversations as conversations_db, conversations_v3_process
 from models.finalization_owner import python_owns_finalization
 from utils.app_integrations import ExternalIntegrationFanoutError, trigger_external_integrations
 from utils.conversations.factory import deserialize_conversation
-from utils.conversations.v3 import metrics, policy
+from utils.conversations.v3 import metrics, pass_budget, policy
 from utils.conversations.v3.triggers import enqueue
 from utils.executors import db_executor, run_blocking
 
@@ -29,9 +29,11 @@ def idempotency_key(cid):
 
 async def deliver(uid):
     """Deliver every owed conversation-created fanout for one owner; returns the count delivered."""
+    pass_budget.checkpoint()
     ids = await run_blocking(db_executor, writers.pending_created, uid)
     delivered, retry = 0, False
     for cid in ids:
+        pass_budget.checkpoint()
         attempt = await run_blocking(db_executor, writers.claim_created, uid, cid)
         if not attempt:
             continue

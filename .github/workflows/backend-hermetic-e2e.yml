@@ -54,6 +54,9 @@ jobs:
     # name-only scope diffs against the live base. Fetching every branch and
     # tag made the old all-refs checkout exceed its five-minute step cap.
     # The job cap bounds checkout plus the targeted base fetch below.
+    # This job reads only .github/ (the local ci-tier action) and Git object
+    # metadata, never a product file, so its checkout materializes .github/
+    # alone in a cone-mode sparse tree. See the step comment for the incident.
     timeout-minutes: 10
     outputs:
       applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies) }}
@@ -66,7 +69,19 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # blob:none keeps history and trees cheap while still enabling
+          # name-only diffs against the live base SHA. A blobless full-tree
+          # checkout, though, defers the ~1 GB product blob download to
+          # `git checkout`, inside this 5-minute step, where actions/checkout
+          # has no retry: run 46948021226 attempt 1 (job 143701535319) fetched
+          # commit metadata in 2 s, then spent the full cap lazily fetching
+          # blobs and failed the merge gate on a commit that passed on attempt 2
+          # (checkout 46 s). Cone-mode sparse checkout keeps the working tree at
+          # .github, the only path this job opens, so the transfer is a few MB
+          # and the cap trips only on a real hang.
           filter: blob:none
+          sparse-checkout: |
+            .github
 
       - name: Fetch hermetic scope base history
         if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
@@ -177,12 +192,12 @@ jobs:
           python-version-file: backend/.python-version
 
       - name: Set up uv
-        # astral-sh/setup-uv v7, pinned to an immutable commit for CI supply-chain stability.
-        uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+        # astral-sh/setup-uv v7.4, pinned to an immutable commit for CI supply-chain stability.
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
-          # Exact version resolves locally; an unset version means "latest",
-          # which fetches the astral-sh/versions manifest and has hard-failed
-          # CI on that network call. Matches backend/Dockerfile UV_VERSION.
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml
@@ -228,11 +243,11 @@ jobs:
           python-version-file: backend/.python-version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
-          # Exact version resolves locally; an unset version means "latest",
-          # which fetches the astral-sh/versions manifest and has hard-failed
-          # CI on that network call. Matches backend/Dockerfile UV_VERSION.
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml
@@ -322,11 +337,11 @@ jobs:
           python-version-file: backend/.python-version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
-          # Exact version resolves locally; an unset version means "latest",
-          # which fetches the astral-sh/versions manifest and has hard-failed
-          # CI on that network call. Matches backend/Dockerfile UV_VERSION.
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml
@@ -457,7 +472,7 @@ jobs:
 
       - name: Set up uv
         if: steps.applies.outputs.run == 'true'
-        uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
           version: "0.11.13"
           enable-cache: true
@@ -590,11 +605,11 @@ jobs:
           python-version-file: backend/.python-version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
-          # Exact version resolves locally; an unset version means "latest",
-          # which fetches the astral-sh/versions manifest and has hard-failed
-          # CI on that network call. Matches backend/Dockerfile UV_VERSION.
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml

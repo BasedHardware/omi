@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -23,8 +24,9 @@ import 'package:omi/ui/ui.dart';
 import '../helpers/transcription_hold_wire.dart';
 
 /// #25918: a recording held by the free plan's monthly allowance is not a failure. Activity says it
-/// is waiting for minutes and offers Upgrade, never "Couldn't transcribe" with a Try Again that the
-/// server can only refuse.
+/// is waiting and offers Upgrade (or Process Now while minutes remain, SCA-6157 C), never "Couldn't
+/// transcribe" with a Try Again that the server can only refuse. The fixture was captured Nov 16, and
+/// the clock reads Nov 20: it processes free after the minutes renew on Dec 1 (contract v5).
 
 const _spent =
     TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
@@ -114,7 +116,7 @@ void main() {
   });
 
   Future<int Function()> pump(WidgetTester tester, UsageProvider usage, ServerConversation row,
-      {double textScale = 1, Future<ReprocessResult> Function(String)? reprocess}) async {
+      {double textScale = 1, Future<ReprocessResult> Function(String)? reprocess, DateTime? at}) async {
     final store = PendingWorkStore(
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0)),
       loadAttention: () async => const ApiSuccess(AttentionItemsPage(enabled: true, items: [], unseenCount: 0)),
@@ -129,31 +131,33 @@ void main() {
     addTearDown(store.dispose);
     addTearDown(monitor.dispose);
     var attempts = 0;
-    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
-      value: usage,
-      child: MaterialApp(
-        builder: (context, child) =>
-            MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)), child: child!),
-        theme: buildOmiTheme(brightness: Brightness.light),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: SingleChildScrollView(
-              child: NeedsAttentionSection(
-            store: store,
-            captureMonitor: monitor,
-            failedConversations: [row],
-            openConversation: (_, __) async {},
-            reprocess: (id) async {
-              attempts++;
-              if (reprocess != null) return reprocess(id);
-              return reProcessConversationServer(id, send: (_) async => heldJsonResponse(409, heldReprocess409Body));
-            },
-          )),
+    await withClock(Clock.fixed(at ?? DateTime.utc(2026, 11, 20)), () async {
+      await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+        value: usage,
+        child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)), child: child!),
+          theme: buildOmiTheme(brightness: Brightness.light),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SingleChildScrollView(
+                child: NeedsAttentionSection(
+              store: store,
+              captureMonitor: monitor,
+              failedConversations: [row],
+              openConversation: (_, __) async {},
+              reprocess: (id) async {
+                attempts++;
+                if (reprocess != null) return reprocess(id);
+                return reProcessConversationServer(id, send: (_) async => heldJsonResponse(409, heldReprocess409Body));
+              },
+            )),
+          ),
         ),
-      ),
-    ));
-    await tester.pumpAndSettle();
+      ));
+      await tester.pumpAndSettle();
+    });
     return () => attempts;
   }
 
@@ -161,7 +165,7 @@ void main() {
     final attempts = await pump(tester, _usage(PlanType.basic), _recording());
     expect(find.byKey(const Key('activity_held_$heldConversationId')), findsOneWidget);
     expect(find.text('Not transcribed yet'), findsOneWidget);
-    expect(find.textContaining("You've used this month's 300 minutes"), findsOneWidget);
+    expect(find.textContaining('Processes free after Dec 1'), findsOneWidget);
     expect(find.text('Upgrade'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     expect(find.byIcon(Icons.hourglass_empty), findsOneWidget);
@@ -175,11 +179,12 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a replenished allowance leaves the held row waiting with no action', (tester) async {
+  testWidgets('a replenished allowance offers Process Now for the held row', (tester) async {
     await pump(
         tester, _usage(PlanType.basic, allowance: _left), _recording(homeStep: 'transcribing', title: 'Transcribing…'));
     expect(find.text('Not transcribed yet'), findsOneWidget);
-    expect(find.textContaining('Waiting for transcription allowance'), findsOneWidget);
+    expect(find.textContaining('Processes free after Dec 1'), findsOneWidget);
+    expect(find.text('Process Now'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     expect(find.text('Upgrade'), findsNothing);
     expect(find.text('Transcribing…'), findsNothing);
@@ -192,6 +197,15 @@ void main() {
     expect(find.text('Try Again'), findsOneWidget);
     expect(find.text('Upgrade'), findsNothing);
     expect(find.textContaining('300 minutes'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('once its capture month has closed the held row is processing free, with no action', (tester) async {
+    await pump(tester, _usage(PlanType.basic, allowance: _left), _recording(), at: DateTime.utc(2026, 12, 3));
+    expect(find.textContaining('Processing'), findsOneWidget);
+    expect(find.text('Process Now'), findsNothing);
+    expect(find.text('Upgrade'), findsNothing);
+    expect(find.text('Try Again'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

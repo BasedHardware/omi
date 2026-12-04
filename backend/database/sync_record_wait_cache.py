@@ -17,6 +17,9 @@ identity. Only a closed set of uploaded-bytes faults writes it, and the answer
 stays the existing retryable 503, so no client-visible behaviour changes.
 """
 
+import hashlib
+import json
+
 from typing import Optional
 
 from config.batch_pipeline_coverage_wait import coverage_wait_ttl_seconds
@@ -99,6 +102,21 @@ def cached_coverage_wait(key: str) -> bool:
         return False
 
 
+def coverage_wait_remaining_seconds(key: str) -> int:
+    """One Redis read. A missing, unbounded or unavailable marker cannot defer audio."""
+    try:
+        return max(0, _marker_client().pttl(_COVERAGE_WAIT_PREFIX + key) // 1000)
+    except Exception:
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='coverage_wait_memo',
+            to_mode='coverage_check',
+            reason='unavailable',
+            outcome='degraded',
+        )
+        return 0
+
+
 def remember_coverage_wait(key: str) -> None:
     """Write at most once per TTL, including concurrent checks; never slide expiry."""
     try:
@@ -140,3 +158,46 @@ def remember_decode_failure(key: str) -> None:
             reason='unavailable',
             outcome='degraded',
         )
+
+
+# Short-lived admission evidence, independent of the negative comparison memo.
+# Keep the first server observation across rebundling, retries and rollout pauses.
+_RECOVERY_EVIDENCE_SECONDS = 35 * 24 * 60 * 60
+
+
+def _recovery_wait_key(device: str, target: str, content_id: str) -> str:
+    scope = json.dumps([device, target, content_id], separators=(',', ':'))
+    return 'sync:record_recovery_wait:v1:' + hashlib.sha256(scope.encode()).hexdigest()
+
+
+def remember_recovery_waits(device: str, target: str, content_ids: list[str], seen_at: int) -> None:
+    try:
+        with _marker_client().pipeline(transaction=False) as pipe:
+            for content_id in content_ids:
+                pipe.set(
+                    _recovery_wait_key(device, target, content_id), seen_at, ex=_RECOVERY_EVIDENCE_SECONDS, nx=True
+                )
+            pipe.execute()
+    except Exception:
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='coverage_recovery_evidence',
+            to_mode='coverage_wait',
+            reason='unavailable',
+            outcome='degraded',
+        )
+
+
+def first_recovery_wait(device: str, target: str, content_id: str) -> int | None:
+    try:
+        first_wait = _marker_client().get(_recovery_wait_key(device, target, content_id))
+        return int(first_wait) if first_wait is not None else None
+    except Exception:
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='coverage_recovery_evidence',
+            to_mode='coverage_wait',
+            reason='unavailable',
+            outcome='degraded',
+        )
+        return None

@@ -94,7 +94,7 @@ Future<void> _loadFonts() async {
 void main() {
   setUpAll(_loadFonts);
 
-  testWidgets('allowance-held uploads: when and how, with the upgrade row', (tester) async {
+  testWidgets('allowance-held uploads: waiting for minutes, with the way out', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
@@ -125,8 +125,9 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Will process on Dec 1 when your minutes renew'), findsOneWidget);
-    expect(find.text('Processes Dec 1'), findsNWidgets(2));
+    // SCA-6157 C (contract v5): held audio processes free after the minutes renew on the 1st.
+    expect(find.text('Waiting for your minutes to renew'), findsOneWidget);
+    expect(find.text('Processes free after Dec 1'), findsNWidgets(2));
     if (_evidence.isNotEmpty) {
       await tester.runAsync(() async {
         final render = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -138,5 +139,35 @@ void main() {
       });
     }
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('a hold that has ended reads Processing, not Transcribing (contract §5)', (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+    final after = DateTime(2026, 12, 2, 9);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        // Uploaded a minute ago; its hold ended on Dec 1.
+        ChangeNotifierProvider<SyncProvider>.value(
+            value: _FakeSync([
+          _held(DateTime(2026, 11, 19, 15, 10), 3 * 3600)
+            ..uploadedAt = after.subtract(const Duration(minutes: 1)).millisecondsSinceEpoch ~/ 1000,
+        ])),
+        ChangeNotifierProvider<ConnectivityProvider>.value(value: _Connectivity()),
+      ],
+      child: MaterialApp(
+        locale: const Locale('en'),
+        theme: buildOmiTheme(brightness: Brightness.dark),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: OnTheWayPage(multiFileSync: true, clock: () => after),
+      ),
+    ));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Processing'), findsOneWidget);
+    expect(find.text('Transcribing'), findsNothing);
   });
 }

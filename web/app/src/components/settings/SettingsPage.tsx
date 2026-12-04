@@ -84,6 +84,7 @@ import type {
 } from '@/types/user';
 import {
   trackPaywallOpened,
+  trackCheckoutOpened,
   trackUpgradePlanSelected,
   trackUpgradeSucceeded,
 } from '@/lib/analytics/subscriptionFunnel';
@@ -999,6 +1000,7 @@ export function UsageSectionContent({
             setError(CHECKOUT_POPUP_BLOCKED);
             return;
           }
+          trackCheckoutOpened(tier, interval, 'usage_page');
           const handleFocus = () => {
             onSubscriptionUpdate();
             window.removeEventListener('focus', handleFocus);
@@ -1053,7 +1055,8 @@ export function UsageSectionContent({
     setIsCanceling(true);
     try {
       const result = await cancelSubscription();
-      if (result?.status === 'success' || result?.cancel_at_period_end) {
+      // The endpoint answers a recorded cancellation with status "ok".
+      if (result?.status === 'ok') {
         onSubscriptionUpdate();
         setShowCancelConfirm(false);
       } else {

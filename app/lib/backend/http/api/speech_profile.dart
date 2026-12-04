@@ -16,20 +16,25 @@ class SpeechProfileUploadException implements Exception {
 }
 
 Future<bool> userHasSpeakerProfile() async {
+  // True when the read fails, to avoid showing the banner if the request fails or there's no internet.
+  return await userSpeakerProfileStatus() ?? true;
+}
+
+/// Whether the account has a voice profile, or null when the read failed (no answer, an error
+/// status, or an unreadable body). Voice setup needs to tell "no profile" from "could not tell".
+Future<bool?> userSpeakerProfileStatus() async {
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v3/speech-profile', headers: {}, method: 'GET', body: '');
-  if (response == null) return true;
-  Logger.debug('userHasSpeakerProfile: ${response.body}');
-  if (response.statusCode == 200) {
-    try {
-      return wire.GeneratedHasSpeechProfileResponse.fromJson(
-        jsonDecode(response.body) as Map<String, dynamic>,
-      ).hasProfile;
-    } catch (e) {
-      Logger.debug('Failed to parse userHasSpeakerProfile response: $e');
-      return true;
-    }
+  if (response == null) return null;
+  Logger.debug('userSpeakerProfileStatus: ${response.statusCode}');
+  if (response.statusCode != 200) return null;
+  try {
+    return wire.GeneratedHasSpeechProfileResponse.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    ).hasProfile;
+  } catch (e) {
+    Logger.debug('Failed to parse speech profile status: ${e.runtimeType}');
+    return null;
   }
-  return true; // to avoid showing the banner if the request fails or there's no internet.
 }
 
 /// Pre-flight check before entering the recording UI, so a known-down
@@ -52,7 +57,7 @@ Future<bool> isSttAvailable() async {
         jsonDecode(response.body) as Map<String, dynamic>,
       ).available;
     } catch (e) {
-      Logger.debug('Failed to parse isSttAvailable response: $e');
+      Logger.debug('Failed to parse speech profile availability: ${e.runtimeType}');
       return true;
     }
   }
@@ -62,7 +67,7 @@ Future<bool> isSttAvailable() async {
 Future<String?> getUserSpeechProfile() async {
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v4/speech-profile', headers: {}, method: 'GET', body: '');
   if (response == null) return null;
-  Logger.debug('userHasSpeakerProfile: ${response.body}');
+  Logger.debug('getUserSpeechProfile: ${response.statusCode}');
   if (response.statusCode == 200) {
     return wire.GeneratedSpeechProfileResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>).url;
   }
@@ -85,19 +90,17 @@ Future<bool> uploadProfile(File file) async {
       files: [file],
       fileFieldName: 'file',
     );
+    Logger.debug('uploadProfile: ${response.statusCode}');
 
     if (response.statusCode == 200) {
-      final data = wire.GeneratedSpeechProfileUploadResponse.fromJson(
+      wire.GeneratedSpeechProfileUploadResponse.fromJson(
         jsonDecode(response.body) as Map<String, dynamic>,
       );
-      Logger.debug('uploadProfile Response url: ${data.url}');
       return true;
-    } else {
-      Logger.debug('Failed to upload sample. Status code: ${response.statusCode} body: ${response.body}');
-      throw SpeechProfileUploadException(response.statusCode, detail: _errorDetail(response.body));
     }
+    throw SpeechProfileUploadException(response.statusCode, detail: _errorDetail(response.body));
   } catch (e) {
-    Logger.debug('An error occurred uploadSample: $e');
+    Logger.debug('Voice sample upload did not finish: ${e.runtimeType}');
     rethrow;
   }
 }
@@ -110,14 +113,14 @@ Future<List<String>> getExpandedProfileSamples() async {
     body: '',
   );
   if (response == null) return [];
-  Logger.debug('getExpandedProfileSamples: ${response.body}');
+  Logger.debug('getExpandedProfileSamples: ${response.statusCode}');
   if (response.statusCode == 200) {
     try {
       final decoded = jsonDecode(response.body);
       if (decoded is! List<dynamic>) return [];
       return wire.GeneratedExpandedSpeechProfileSamplesResponse.fromJsonList(decoded).items;
     } catch (e) {
-      Logger.debug('Failed to parse getExpandedProfileSamples response: $e');
+      Logger.debug('Failed to parse voice samples: ${e.runtimeType}');
       return [];
     }
   }
@@ -133,7 +136,7 @@ Future<bool> deleteProfileSample(String conversationId, int segmentIdx, {String?
     body: '',
   );
   if (response == null) return false;
-  Logger.debug('deleteProfileSample: ${response.body}');
+  Logger.debug('deleteProfileSample: ${response.statusCode}');
   if (response.statusCode == 200) {
     try {
       final data = wire.GeneratedSpeechProfileMutationResponse.fromJson(
@@ -141,7 +144,7 @@ Future<bool> deleteProfileSample(String conversationId, int segmentIdx, {String?
       );
       return data.status == 'ok';
     } catch (e) {
-      Logger.debug('Failed to parse deleteProfileSample response: $e');
+      Logger.debug('Failed to parse voice sample removal: ${e.runtimeType}');
       return false;
     }
   }

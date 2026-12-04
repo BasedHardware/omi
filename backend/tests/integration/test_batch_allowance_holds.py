@@ -535,3 +535,86 @@ def test_migration_rpc_envelope_keeps_fences_and_batches_only_job_owner(h, monke
     assert calls['batch_get_documents'].call_count == row_reads + 2
     assert calls['commit'].call_count == 2
     assert calls['run_query'].call_count == 1
+
+
+def test_release_allowance_input_rpc_envelope_keeps_fences(h, monkeypatch):
+    from database.batch_pipeline_quarantine_recovery import RecoveryStore
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    now = time.time()
+    monkeypatch.setenv(
+        'FIRESTORE_READ_LEVERS', '{"bpp_generation_memo":0,"privacy_negative_lookup_cache":0,"bpp_owner_memo":0}'
+    )
+    uid = h.uid('owner')
+    key = owner_key(uid)
+    admit(
+        h.store,
+        [
+            WorkItem(
+                'z',
+                uid,
+                now - 600,
+                f'gs://{STAGING_BUCKET}/z#1',
+                30,
+                Priority.DEEP,
+                privacy_generation=0,
+                requires_compute_admission=True,
+            )
+        ],
+        ProjectionBinding(uid, 'bp_intake', 'content', ('z',)),
+        now,
+        namespace=h.namespace,
+        policy=BatchUnitPolicy(batch_enabled=True),
+        intake={'owner_id': uid, 'lane': 'backfill', 'segment_ids': ['z']},
+        intake_refusal=IntakeRefusal(now, (None, None)),
+    )
+    snapshot = get(h, 'z')
+    recovery = RecoveryStore(h.store)
+
+    tx_runs = 0
+    writes_by_table = []
+    original_run = h.store.run
+
+    def tracked_run(body, **options):
+        nonlocal tx_runs
+        tx_runs += 1
+
+        def wrapped(tx):
+            orig_put = tx.put
+
+            def put(table, doc_key, value):
+                writes_by_table.append((table, doc_key))
+                return orig_put(table, doc_key, value)
+
+            tx.put = put
+            return body(tx)
+
+        return original_run(wrapped, **options)
+
+    monkeypatch.setattr(h.store, 'run', tracked_run)
+    rpc_calls = {}
+    if h.name == 'emulator':
+        api = h.store.client._firestore_api
+        for name in ('begin_transaction', 'batch_get_documents', 'commit', 'run_query'):
+            rpc_calls[name] = Mock(wraps=getattr(api, name))
+            monkeypatch.setattr(api, name, rpc_calls[name])
+
+    # Unentitled release fails closed before opening any store transaction or Firestore RPC.
+    assert not recovery.release_allowance_input('z', now + 10, expected_job=snapshot, entitled=lambda _u: False)
+    assert tx_runs == 0 and not writes_by_table
+    if h.name == 'emulator':
+        assert sum(call.call_count for call in rpc_calls.values()) == 0
+
+    # Entitled release runs one transaction touching only allowance hold, queue, control, and job rows.
+    assert recovery.release_allowance_input('z', now + 10, expected_job=snapshot, entitled=lambda _u: True)
+    assert tx_runs == 1
+    assert {table for table, _ in writes_by_table} == {'allowance_holds', 'queues', 'control', 'jobs'}
+    released = get(h, 'z')
+    assert released['state'] == 'ready' and released['compute_decision'] == {'outcome': 'unattempted'}
+    hold_row = original_run(lambda tx: tx.get(OWNERS, key))
+    assert hold_row['held_count'] == 0 and not hold_row['active']
+    if h.name == 'emulator':
+        assert rpc_calls['begin_transaction'].call_count == 1
+        assert rpc_calls['commit'].call_count == 1
+        assert rpc_calls['run_query'].call_count <= 1
+        assert rpc_calls['batch_get_documents'].call_count <= 16

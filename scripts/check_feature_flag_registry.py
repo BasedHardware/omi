@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -9,6 +11,7 @@ import sys
 import tempfile
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +20,7 @@ from feature_flag_registry import (
     REVIEW_GRACE_DAYS,
     RAMP_REQUIRED_FROM,
     ROOT,
+    Read,
     SHADOW_EXPIRY_PATH,
     _ramp_applies_to,
     duplicate_declaration_sources,
@@ -24,10 +28,13 @@ from feature_flag_registry import (
     extract_action_declarations,
     extract_code_reads,
     extract_deploy_declarations,
+    extract_file_reads,
     load_registry,
     ramp_due,
+    relevant_code,
     render_shadow_expiry,
     shadow_expiry,
+    source_text,
     validate_registry,
 )
 
@@ -38,6 +45,17 @@ MAX_UNRAMPED_PER_OWNER = 5
 ACCOUNT_OWNERS = {"dazheng"}
 # Keys use owner_tokens(); exceptions require an ISO expires date and reason.
 OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {}
+
+REGISTRY_PATH = "config/feature-flags.yaml"
+BASELINE_PATH = "config/feature-flag-registry-baseline.json"
+RULINGS_PATH = "config/feature-flag-registry-rulings.json"
+# Pipeline flag budget (backend/docs/adr/0009-flag-budget-review-dates-reported.md): owned exceptions carry a
+# review_by date.
+BUDGET_PATH = "backend/config/flag_budget.json"
+# Allow the reviewed seed once, when the merge-base predates the baseline file.
+BASELINE_SEED_SHA256 = "7758f495bb0461a7060bf90cb091b260332d609ceda5ced922975ce7afcf1ea0"
+RETIRE_DECISIONS = {"graduate", "ship", "kill", "kill_after_readout"}
+GRACE = timedelta(days=REVIEW_GRACE_DAYS + 1)
 
 
 def normalize_owner(owner: str) -> str:
@@ -70,31 +88,146 @@ def owner_backlog(registry: dict[str, Any], as_of: date | None = None) -> Counte
     )
 
 
-def load_base_registry(root: Path) -> dict[str, Any]:
+def git(root: Path, *args: str) -> str:
     # Hooks can export a different repository selection to child Git commands.
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    base = subprocess.run(
-        ["git", "merge-base", "HEAD", "origin/main"],
-        cwd=root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    ).stdout.strip()
-    content = subprocess.run(
-        ["git", "show", f"{base}:config/feature-flags.yaml"],
-        cwd=root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
+    return subprocess.run(
+        ["git", *args], cwd=root, env=env, capture_output=True, text=True, check=True, timeout=30
     ).stdout
+
+
+def base_file(root: Path, base: str, path: str) -> str | None:
+    if not git(root, "ls-tree", "--name-only", base, "--", path):
+        return None
+    return git(root, "show", f"{base}:{path}")
+
+
+def load_base_registry(content: str) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="omi-flag-base-") as directory:
         path = Path(directory) / "feature-flags.yaml"
         path.write_text(content, encoding="utf-8")
         return load_registry(path)
+
+
+def added_read_keys(root: Path, base: str, reads: list[Read], known: set[str]) -> set[str]:
+    changes = iter(git(root, "diff", "--name-status", "--find-renames", "-z", base, "--").split("\0"))
+    previous_paths: dict[str, str | None] = {}
+    for status in changes:
+        if not status:
+            break
+        path = next(changes)
+        if status.startswith("R"):
+            previous_paths[next(changes)] = path
+        else:
+            previous_paths[path] = None if status == "A" else path
+    for path in git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+        if path:
+            previous_paths[path] = None
+    by_path: dict[str, list[Read]] = {}
+    for read in reads:
+        if read.path in previous_paths:
+            by_path.setdefault(read.path, []).append(read)
+    added = set()
+    for path, current_reads in by_path.items():
+        old_path = previous_paths[path]
+        if old_path is None or not relevant_code(old_path):
+            added.update(read.key for read in current_reads)
+            continue
+        previous = git(root, "show", f"{base}:{old_path}")
+        current = source_text(root, path)
+        assert current is not None  # The global scan just read this file.
+        # Align unchanged lines so adding lines above an existing reader does
+        # not count as a new read. Compare extracted keys too, since a changed
+        # constant can change the key read by an otherwise unchanged line.
+        matching_lines = {
+            new + offset + 1: old + offset + 1
+            for old, new, count in SequenceMatcher(
+                None, previous.splitlines(), current.splitlines(), autojunk=False
+            ).get_matching_blocks()
+            for offset in range(count)
+        }
+        existing = Counter((read.key, read.line) for read in extract_file_reads(old_path, previous, known, scan_all=True))
+        for read in current_reads:
+            identity = (read.key, matching_lines.get(read.line))
+            if existing[identity]:
+                existing[identity] -= 1
+            else:
+                added.add(read.key)
+    return added
+
+
+def parse_records(content: str, path: str, fields: set[str]) -> list[dict[str, Any]]:
+    records = json.loads(content)
+    if not isinstance(records, list) or any(
+        not isinstance(record, dict) or record.keys() != fields for record in records
+    ):
+        raise ValueError(f"{path}: expected a list of records with fields {', '.join(sorted(fields))}")
+    return records
+
+
+def parse_baseline(content: str) -> dict[str, dict[str, str]]:
+    baseline = {}
+    for record in parse_records(content, BASELINE_PATH, {"key", "owner", "class", "due", "required_action"}):
+        if any(not isinstance(value, str) or not value.strip() for value in record.values()):
+            raise ValueError(f"{BASELINE_PATH}: expected nonempty text for each field")
+        key = record["key"]
+        if key in baseline or record["class"] not in {"deadline", "decided-read"}:
+            raise ValueError(f"{BASELINE_PATH}: duplicate key or unknown class for {key}")
+        date.fromisoformat(record["due"])
+        baseline[key] = record
+    return baseline
+
+
+def parse_rulings(content: str) -> dict[str, tuple[str, date]]:
+    rulings = {}
+    for record in parse_records(content, RULINGS_PATH, {"keys", "decision_ref", "done_by"}):
+        keys, reference, done_by = (record[field] for field in ("keys", "decision_ref", "done_by"))
+        if (
+            not isinstance(keys, list)
+            or not keys
+            or any(not isinstance(key, str) or not key.strip() for key in keys)
+            or not isinstance(reference, str)
+            or not reference.strip()
+            or not isinstance(done_by, str)
+        ):
+            raise ValueError(f"{RULINGS_PATH}: require approved keys, a decision reference and an ISO done_by date")
+        for key in keys:
+            if key in rulings:
+                raise ValueError(f"{RULINGS_PATH}: duplicate ruling for {key}")
+            rulings[key] = (reference, date.fromisoformat(done_by))
+    return rulings
+
+
+def check_baseline(
+    baseline: dict[str, dict[str, str]],
+    previous_content: str | None,
+    flags: dict[str, Any],
+    base_flags: dict[str, Any],
+    present: set[str],
+    current_date: date,
+    errors: list[str],
+) -> None:
+    if previous_content is None:
+        canonical = json.dumps(baseline, sort_keys=True).encode()
+        if hashlib.sha256(canonical).hexdigest() != BASELINE_SEED_SHA256:
+            errors.append(
+                f"{BASELINE_PATH}: baseline growth is forbidden and the initial snapshot must match the reviewed seed"
+            )
+        return
+    previous = parse_baseline(previous_content)
+    for key, record in baseline.items():
+        if key not in previous:
+            errors.append(f"{BASELINE_PATH}: baseline growth is forbidden ({key})")
+        elif record != previous[key]:
+            errors.append(f"{BASELINE_PATH}: retained baseline record must stay unchanged ({key})")
+    for key in previous.keys() - baseline.keys():
+        as_of = max(current_date, date.fromisoformat(previous[key]["due"]) + GRACE)
+        if key in flags:
+            still_broken = any(due + GRACE <= as_of for _, due in due_dates(flags[key]))
+        else:
+            still_broken = bool(present.intersection([key, *base_flags.get(key, {}).get("aliases", [])]))
+        if still_broken:
+            errors.append(f"{BASELINE_PATH}: cannot remove still-broken key {key}")
 
 
 def check_diff_rules(base: dict[str, Any], registry: dict[str, Any], errors: list[str]) -> None:
@@ -159,9 +292,37 @@ def check_owner_backlog(
                 warnings.append(f"WARNING: owner backlog exception expires {expires}: {message} ({reason})")
 
 
+def budget_deadlines(root: Path, current_date: date) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Owned flag budget rows whose ``review_by`` is at most three days ahead, and those already past it.
+
+    Reported only (``FLAG_BUDGET_DUE_SOON`` / ``FLAG_BUDGET_PAST_DUE``), never an error: the date lapses at
+    midnight UTC on every branch at once, so failing on it turned main and all open PRs red for changes that did
+    not touch the row. ``backend/tests/unit/test_flag_budget.py`` owns the schema and the budget arithmetic.
+    """
+    path = root / BUDGET_PATH
+    if not path.is_file():
+        return [], []
+    names = json.loads(path.read_text(encoding="utf-8")).get("names", {})
+    soon: list[dict[str, str]] = []
+    past: list[dict[str, str]] = []
+    for name, entry in sorted(names.items()):
+        if "seeded" in entry or "replaces" in entry:
+            continue  # a budget slot, not a dated exception
+        try:
+            review_by = date.fromisoformat(entry.get("review_by", ""))
+        except (TypeError, ValueError):
+            continue
+        row = {"name": name, "owner": str(entry.get("owner", "")).strip(), "review_by": str(review_by)}
+        if review_by < current_date:
+            past.append(row)
+        elif review_by <= current_date + timedelta(days=3):
+            soon.append(row)
+    return soon, past
+
+
 def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -> tuple[list[str], list[str]]:
     current_date = as_of or datetime.now(timezone.utc).date()
-    registry_path = root / "config/feature-flags.yaml"
+    registry_path = root / REGISTRY_PATH
     registry = load_registry(registry_path)
     errors = validate_registry(registry, root=root, as_of=current_date)
     if errors:
@@ -169,20 +330,12 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     for owner, count in sorted(owner_backlog(registry, current_date).items()):
         print(f"FLAG_OWNER_BACKLOG owner={owner} unramped={count}")
     warnings: list[str] = []
-    diff_errors: list[str] = []
-    diff_warnings: list[str] = []
-    try:
-        base = load_base_registry(root)
-        check_diff_rules(base, registry, diff_errors)
-        check_owner_backlog(base, registry, current_date, diff_errors, diff_warnings)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
-        warnings.append(
-            "WARNING: registry diff rules and owner backlog gate skipped: "
-            f"cannot load registry at merge-base with origin/main: {error}"
-        )
-    else:
-        errors.extend(diff_errors)
-        warnings.extend(diff_warnings)
+    baseline_path = root / BASELINE_PATH
+    baseline = parse_baseline(baseline_path.read_text(encoding="utf-8")) if baseline_path.is_file() else {}
+    rulings_path = root / RULINGS_PATH
+    rulings = parse_rulings(rulings_path.read_text(encoding="utf-8")) if rulings_path.is_file() else {}
+    if root == ROOT.resolve() and not baseline_path.is_file():
+        errors.append(f"{BASELINE_PATH}: missing committed baseline")
     expiry_path = root / SHADOW_EXPIRY_PATH
     if expiry_path.is_file() or shadow_expiry(registry):
         current = expiry_path.read_text(encoding="utf-8") if expiry_path.is_file() else ""
@@ -210,6 +363,45 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     known = set(flags) | set(alias_to_key) | ignored | retired
     reads = extract_code_reads(root, known)
     present = {read.key for read in reads}
+    # With no comparison available, enforce deadlines on all rows. The
+    # committed baseline requires a merge-base for its shrink-only contract.
+    touched = set(flags)
+    removed_baseline_rows: dict[str, Any] = {}
+    try:
+        base_sha = git(root, "merge-base", "HEAD", "origin/main").strip()
+        base_content = base_file(root, base_sha, REGISTRY_PATH)
+        if base_content is None:
+            raise ValueError(f"{REGISTRY_PATH} is absent at {base_sha}")
+        base = load_base_registry(base_content)
+        base_flags = {entry["key"]: entry for entry in base["flags"]}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+        message = f"cannot load registry at merge-base with origin/main: {error}"
+        if baseline_path.is_file() or root == ROOT.resolve():
+            errors.append(message)
+        else:
+            warnings.append(f"WARNING: registry diff rules and owner backlog gate skipped: {message}")
+    else:
+        check_diff_rules(base, registry, errors)
+        check_owner_backlog(base, registry, current_date, errors, warnings)
+        old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
+        old_baseline = base_file(root, base_sha, BASELINE_PATH)
+        if old_baseline is not None or baseline_path.is_file():
+            check_baseline(baseline, old_baseline, flags, base_flags, present, current_date, errors)
+        touched = {
+            key
+            for key, entry in flags.items()
+            if entry != base_flags.get(key) or rulings.get(key) != old_rulings.get(key)
+        }
+        touched.update(alias_to_key.get(key, key) for key in added_read_keys(root, base_sha, reads, known))
+        # Retain the prior deadlines in the report when a still-read baseline row is removed.
+        for key in baseline.keys() & (base_flags.keys() - flags.keys()):
+            entry = base_flags[key]
+            if present.intersection([key, *entry.get("aliases", [])]):
+                errors.append(f"{BASELINE_PATH}: cannot remove the registry row for still-read baseline key {key}")
+                removed_baseline_rows[key] = entry
+                touched.add(key)
+    for key in rulings.keys() - flags.keys():
+        errors.append(f"{RULINGS_PATH}: unknown flag key {key}")
     for read in reads:
         if read.key in retired:
             errors.append(f"{read.path}:{read.line}: retired name reintroduced: {read.key}")
@@ -252,7 +444,8 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     in_grace_rows: set[str] = set()
     beyond_grace_rows: set[str] = set()
     dark_over_14d = 0
-    for key, entry in sorted(flags.items()):
+    baseline_overdue = set()
+    for key, entry in sorted((flags | removed_baseline_rows).items()):
         owner = entry["owner"]
         if entry["lifecycle"] == "rollout" and entry["decision"] in {"keep", "with_legacy"}:
             warnings.append(f"{key}: rollout row decided keep; relabel config_switch or ops_kill")
@@ -262,8 +455,14 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
             and date.fromisoformat(entry["created"]) + timedelta(days=14) < current_date
         ):
             dark_over_14d += 1
+        ruling = rulings.get(key)
+        decided_read = entry["decision"] in RETIRE_DECISIONS and (
+            key in present or any(alias in present for alias in entry.get("aliases", []))
+        )
         for kind, due in due_dates(entry):
-            breaks = due + timedelta(days=REVIEW_GRACE_DAYS + 1)
+            if ruling and due < ruling[1] and current_date < ruling[1] + GRACE:
+                due = ruling[1]
+            breaks = due + GRACE
             if current_date < breaks <= current_date + timedelta(days=3):
                 print(f"FLAG_DUE_SOON key={key} owner={owner} kind={kind} due={due} breaks={breaks}")
             if due < current_date < breaks:
@@ -274,18 +473,42 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
                 )
             elif current_date >= breaks:
                 beyond_grace_rows.add(key)
-                if entry["decision"] in {"graduate", "ship", "kill", "kill_after_readout"} and (
-                    key in present or any(alias in present for alias in entry.get("aliases", []))
-                ):
-                    errors.append(
-                        f"{key} decided {entry['decision']} but code still reads it (due {due}): retire the code path"
-                    )
+                if decided_read:
+                    action = "retire the code path"
+                    message = f"{key} decided {entry['decision']} but code still reads it (due {due}): {action}"
                 else:
+                    action = "ramp or retire" if "extension" in entry else "ramp, retire, or add one extension"
                     field = "due" if kind == "review" else "done_by"
-                    errors.append(
+                    message = (
                         f"{kind} overdue beyond the {REVIEW_GRACE_DAYS}-day grace: {key} "
                         f"({field} {due}, owner {owner}): ramp, retire, or add one extension"
                     )
+                if key in touched:
+                    errors.append(message)
+                if key in baseline:
+                    baseline_overdue.add(key)
+                print(
+                    "FLAG_PAST_DUE "
+                    + json.dumps(
+                        {
+                            "key": key,
+                            "owner": owner,
+                            "kind": kind,
+                            "due": str(due),
+                            "breaks": str(breaks),
+                            "class": "decided-read" if decided_read else "deadline",
+                            "required_action": action,
+                            "baseline": key in baseline,
+                        }
+                    )
+                )
+    budget_soon, budget_past = budget_deadlines(root, current_date)
+    for row in budget_soon:
+        print("FLAG_BUDGET_DUE_SOON " + json.dumps(row))
+    for row in budget_past:
+        print("FLAG_BUDGET_PAST_DUE " + json.dumps(row))
+    if baseline_path.is_file():
+        print(f"FLAG_BASELINE_DEBT n={len(baseline)} past_due={len(baseline_overdue)}")
     print(f"FLAG_OVERDUE_COUNT n={len(in_grace_rows - beyond_grace_rows)}")
     print(f"FLAG_DARK_OVER_14D n={dark_over_14d}")
     return sorted(set(errors)), warnings
@@ -300,7 +523,7 @@ def main() -> int:
     try:
         errors, warnings = check(args.root.resolve(), check_render=not args.skip_render, as_of=args.as_of)
         sys.stdout.flush()
-    except (OSError, ValueError, SyntaxError) as error:
+    except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as error:
         print(f"feature-flag registry: {error}", file=sys.stderr)
         return 1
     for warning in warnings:

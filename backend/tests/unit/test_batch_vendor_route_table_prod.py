@@ -8,12 +8,15 @@ cap: a paging alert on its daily audio hours replaces it, so growth never holds 
 selection over the file the runtime overlay serves as BATCH_VENDOR_ROUTE_TABLE. Hermetic.
 """
 
+import functools
 import json
 from pathlib import Path
 
 import pytest
 import yaml
 
+from config import batch_pipeline_vendor_health as health_config
+from config import batch_pipeline_vendor_overflow as overflow_config
 from utils.batch_pipeline import route_selection as rs
 from utils.batch_pipeline import vendor_route_contracts as c
 from utils.batch_pipeline.provider_stt_admission import resolve_route
@@ -23,6 +26,23 @@ BACKEND = Path(__file__).resolve().parents[2]
 TABLE_PATH = BACKEND / 'deploy' / 'batch-pipeline' / 'vendor_route_table.prod.json'
 OVERLAY_PATH = BACKEND / 'deploy' / 'runtime_env' / 'prod.overlay.yaml'
 SYNC_SERVICES = ('backend-sync', 'backend-sync-backfill', 'backend-integration')
+MANIFEST_PATH = BACKEND / 'deploy' / 'runtime_env.yaml'
+OVERFLOW_SETTINGS = ('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', 'BATCH_VENDOR_HEALTH_THRESHOLDS')
+# Concurrent requests each vendor allows our account (their consoles, read 2026-12-01): Modulate's batch
+# model 500, Soniox 50 transcriptions. A slot bound at or above these is refused by the vendor, not by us.
+VENDOR_CONCURRENCY_CAPS = {'modulate': 500, 'soniox': 50}
+# The overlay may use at most this share of a vendor's own concurrency cap, so a burst or a slow hour on
+# the vendor's side has room before the vendor refuses us.
+VENDOR_CAP_HEADROOM_SHARE = 0.5
+# Why 64 and 20 are pinned although config/batch_pipeline_vendor_health.py records trouble on 2026-11-30
+# near 35-45 calls in flight (Modulate) and near 7 (Soniox). Those points were read during an unbounded
+# admission-time ramp: Modulate's breaker then used a flat 30 s latency bound (it now grows with audio
+# length), and Soniox's refusals came in three one-minute bursts of 244-284 new jobs, i.e. at its
+# requests-a-minute limit, not at 7 in flight. A slot is held from mint to settle (about 14 s), so 64 and
+# 20 slots are about 285 Modulate calls and 80 Soniox jobs a minute; production served 243-283 Modulate
+# calls a minute (25 and 30 Nov) and 100-140 Soniox jobs a minute (24 and 25 Nov) without a refusal. The
+# real vendors were not exercised at 64 and 20 in flight; a change of either number must restate this.
+OVERLAY_SLOT_BOUNDS = {'modulate': 64, 'soniox': 20}
 SUPPORTED = 'en'  # deployed Parakeet serves it, and it is the one overflow language
 OTHER_SUPPORTED = 'de'  # Parakeet serves it; English-only overflow keeps it on GPU
 UNSUPPORTED = 'ja'  # deployed Parakeet cannot; Modulate can
@@ -53,9 +73,15 @@ def table():
     return c.RouteTable.from_dict(json.loads(TABLE_PATH.read_text()))
 
 
-def _decide(table, language, *, down=(), saturated=False):
+def _decide(table, language, *, down=()):
     rs.configure_health(Health(down=down))
-    return rs.decide(table, language, byok=False, uid=UID, gpu_saturated=lambda: saturated)
+    return rs.decide(table, language, byok=False, uid=UID)
+
+
+def _serve(monkeypatch, *, down=()):
+    """Serve the file as the configured table (the overflow helpers read the served table)."""
+    monkeypatch.setenv('BATCH_VENDOR_ROUTE_TABLE', TABLE_PATH.read_text())
+    rs.configure_health(Health(down=down))
 
 
 def test_the_file_is_the_standing_english_overflow_table(table):
@@ -99,30 +125,29 @@ def test_healthy_and_unsaturated_only_unsupported_languages_move(table, language
         assert decision.route == today
 
 
-def test_english_stays_on_gpu_until_the_ring_is_saturated(table):
+def test_english_starts_on_gpu_and_may_overflow_later(table, monkeypatch):
+    _serve(monkeypatch)
     decision = _decide(table, SUPPORTED)
     assert (decision.selected, decision.reason) == ('gpu', Reason.ORDERED)
     assert decision.route.stt_route == 'parakeet'
-
-
-def test_a_saturated_ring_overflows_fresh_english_to_modulate(table):
-    decision = _decide(table, SUPPORTED, saturated=True)
-    assert (decision.selected, decision.reason) == ('modulate', Reason.GPU_OVERFLOW)
-    assert decision.route.stt_route == 'provider'
+    assert rs.overflow_language(decision, SUPPORTED) == 'en'
 
 
 @pytest.mark.parametrize('language', [OTHER_SUPPORTED, 'pt-BR', 'multi'])
-def test_a_saturated_ring_keeps_other_gpu_languages_on_gpu(table, language):
-    decision = _decide(table, language, saturated=True)
+def test_other_gpu_languages_stay_on_gpu_and_never_overflow(table, monkeypatch, language):
+    _serve(monkeypatch)
+    decision = _decide(table, language)
     assert decision.selected == 'gpu'
     assert decision.route == resolve_route(language, byok=False)
+    assert rs.overflow_language(decision, language) is None
 
 
-def test_overflow_takes_soniox_when_modulate_is_down(table):
-    # Soniox is now a primary in the English row too, so a saturated ring with Modulate down keeps fresh
-    # English moving on Soniox instead of waiting (needs both outages at once; the Soniox alert bounds it).
-    decision = _decide(table, SUPPORTED, down={'modulate'}, saturated=True)
-    assert (decision.selected, decision.reason) == ('soniox', Reason.GPU_OVERFLOW)
+def test_overflow_takes_soniox_when_modulate_is_down(table, monkeypatch):
+    # Soniox is a primary in the English row too, so a waiting English unit with Modulate down moves
+    # to Soniox instead of waiting (needs both outages at once; Soniox's in-flight slots bound it).
+    _soniox_admitted(monkeypatch)
+    _serve(monkeypatch, down={'modulate'})
+    assert rs.overflow_vendors(SUPPORTED) == ('soniox',)
 
 
 @pytest.mark.parametrize('language', [UNSUPPORTED, 'ca', 'gl', 'eu', 'cy', 'af', 'sq', 'bs', 'sw'])
@@ -147,9 +172,8 @@ def test_soniox_down_starts_unsupported_languages_on_modulate(table, monkeypatch
 
 def test_overflow_prefers_modulate_over_soniox(table, monkeypatch):
     _soniox_admitted(monkeypatch)
-    decision = _decide(table, SUPPORTED, saturated=True)
-    assert (decision.selected, decision.reason) == ('modulate', Reason.GPU_OVERFLOW)
-    assert decision.failover == ('soniox',)
+    _serve(monkeypatch)
+    assert rs.overflow_vendors(SUPPORTED) == ('modulate', 'soniox')
 
 
 def test_all_vendors_down_starts_on_soniox_so_the_stage_holds_the_audio(table, monkeypatch):
@@ -174,3 +198,62 @@ def test_the_runtime_overlay_serves_this_file_on_every_sync_service(service):
     env = overlay['overlay']['cloud_run']['services'][service]['env']
     served = json.loads(env['BATCH_VENDOR_ROUTE_TABLE']['value'])
     assert served == json.loads(TABLE_PATH.read_text())
+
+
+# --- overflow wait and vendor slots served in production (2026-12-01) -------------------------------
+
+
+@functools.lru_cache(maxsize=None)
+def _load_yaml(path):
+    # One parse per file per run, with libyaml when PyYAML has it: the composed manifest is about
+    # 360 KB and the pure-Python loader took over a second of CPU on it in CI.
+    return yaml.load(path.read_text(), Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
+
+
+def _overlay_env(service):
+    return _load_yaml(OVERLAY_PATH)['overlay']['cloud_run']['services'][service]['env']
+
+
+@pytest.mark.parametrize('service', SYNC_SERVICES)
+def test_the_overlay_serves_a_ten_minute_wait_the_reader_accepts(service, monkeypatch):
+    # The reader keeps its 1200 s default for anything malformed or outside 60..21600, so pin the value
+    # through the reader: admission stamps the due time with it and the pump moves by it.
+    value = _overlay_env(service)['BATCH_VENDOR_OVERFLOW_ENTER_SECONDS']['value']
+    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', value)
+    assert overflow_config.thresholds() == (600.0, 300.0)
+    assert overflow_config.SECONDS_MIN <= float(value) <= overflow_config.SECONDS_MAX
+
+
+@pytest.mark.parametrize('service', SYNC_SERVICES)
+def test_the_overlay_slot_bounds_parse_and_keep_half_of_each_vendor_cap_free(service):
+    value = _overlay_env(service)['BATCH_VENDOR_HEALTH_THRESHOLDS']['value']
+    settings = health_config.parse_settings(json.loads(value))  # raises ThresholdsInvalid when unusable
+    # The serving ladder returns the same settings; a fresh ladder, so no other test sees this text.
+    assert health_config._Ladder().resolve(value) == settings
+    limits = {v: health_config.in_flight_limit(v, settings.for_vendor(v)) for v in VENDOR_CONCURRENCY_CAPS}
+    assert limits == OVERLAY_SLOT_BOUNDS
+    for vendor, cap in VENDOR_CONCURRENCY_CAPS.items():
+        assert health_config.DEFAULT_MAX_IN_FLIGHT[vendor] <= limits[vendor] <= cap * VENDOR_CAP_HEADROOM_SHARE, vendor
+    # Slots only: every breaker threshold stays at its default and no runway balance is entered.
+    assert settings.default == health_config.Thresholds() and not settings.runway
+    for vendor in VENDOR_CONCURRENCY_CAPS:
+        assert json.loads(value)['vendors'][vendor] == {'max_in_flight': limits[vendor]}
+
+
+def test_every_reader_serves_the_same_overflow_values_and_no_other_service_carries_them():
+    # Admission (backend-sync, backend-sync-backfill) stamps the due time; the pump and the vendor
+    # calls run on backend-integration; backend-projection-pump inherits integration's env. A split
+    # would stamp with one wait and move with another, or show two slot limits on one gauge.
+    envs = [_overlay_env(service) for service in SYNC_SERVICES]
+    for name in OVERFLOW_SETTINGS:
+        assert len({json.dumps(env[name], sort_keys=True) for env in envs}) == 1, name
+        assert envs[0][name]['category'] == 'config'
+    prod = _load_yaml(MANIFEST_PATH)['environments']['prod']
+    carriers = {
+        f'{platform}/{service}'
+        for platform in ('cloud_run', 'gke')
+        for group in ('services', 'jobs')
+        for service, spec in ((prod[platform].get(group) or {}) if platform == 'cloud_run' else prod[platform]).items()
+        if isinstance(spec, dict) and set(OVERFLOW_SETTINGS) & set(spec.get('env') or {})
+    }
+    assert carriers == {f'cloud_run/{service}' for service in (*SYNC_SERVICES, 'backend-projection-pump')}

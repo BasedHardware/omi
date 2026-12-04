@@ -5,12 +5,16 @@ scoped to each test rather than replacing package search paths at collection.
 """
 
 import unittest
+
+import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from utils.retrieval.tools import app_tools as app_mod
 from utils.retrieval.tools import graph_tools as graph_mod
 from utils.retrieval.tools import perplexity_tools as perplexity_mod
 from utils.retrieval.tools import web_tools as web_mod
+
+pytestmark = pytest.mark.usefixtures('public_dns')
 
 
 class TestExternalToolsSanitization(unittest.IsolatedAsyncioTestCase):

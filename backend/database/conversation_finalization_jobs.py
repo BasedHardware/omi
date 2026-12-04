@@ -26,6 +26,7 @@ from config.listen_quiet_finalization import enabled as quiet_finalization_enabl
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
 from config.refactor_modes import cohort_configured
 from database import conversations as conversations_db
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import account_cutover as account_cutover_db
 from database.read_boundary import MalformedDocError
 from database.conversation_finalization_values import parse_timestamp, uid_from_conversation_path
@@ -62,6 +63,12 @@ from database.people_stats_cache import invalidate_people_stats_cache
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.conversation_continuity import continuation_timeout
+from database.conversation_effect_fence import (
+    ConversationEffectSourceChanged,
+    require_conversation_not_tombstoned,
+)
+from database.interrupted_notes_handback import interrupted_notes_resume
+from utils.llm.finalization_notes_operation import INTERRUPTED_RECEIPT_FIELD, InterruptedNotesReceipt, admit_v2_notes
 from utils.conversations.backfill_stats import same_timestamp_revision
 from utils.account_cutover.fence import background_job_should_skip_account
 from utils.conversations.terminal_relevance import stamp_terminal_decision
@@ -83,6 +90,7 @@ from utils.conversations.recovery import (
 )
 
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
+from database import native_finish_transcript
 
 CONVERSATIONS_COLLECTION = 'conversations'
 # This projection starts at the first release that writes terminal outcomes.
@@ -179,6 +187,8 @@ class FinalizationClaim(TypedDict):
     lease_epoch: int | None
     attempt_count: int
     created_at: datetime | None
+    notes_gateway_protocol: NotRequired[int]
+    interrupted_notes_receipt: NotRequired[InterruptedNotesReceipt]
 
 
 def _candidate_queries_enabled() -> bool:
@@ -762,6 +772,7 @@ def _create_or_get_finalization_intent_txn(
             'finalization_revision': revision,
             'status': status,
             'requires_byok': requires_byok,
+            **({'notes_gateway_protocol': 2} if not requires_byok and admit_v2_notes() else {}),
             'client_platform': loaded.get('client_platform'),
             # Persist why this generation is processed with the immutable
             # finalization generation so a replay cannot change it.
@@ -896,12 +907,13 @@ def create_or_get_finalization_intent(
             require_expired_recording_lease=require_expired_recording_lease,
         )
 
-    intent = transcript_pointer.run_preloaded_operation(
-        run_with_transaction_contention_retry,
-        client.transaction,
-        create_intent_in_transaction,
-        operation_name='conversation_finalization_intent',
-    )
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.FINALIZATION_ADMISSION):
+        intent = transcript_pointer.run_preloaded_operation(
+            run_with_transaction_contention_retry,
+            client.transaction,
+            create_intent_in_transaction,
+            operation_name='conversation_finalization_intent',
+        )
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
     if intent['created']:
         invalidate_people_stats_cache(uid)
@@ -965,6 +977,7 @@ def _claim_finalization_job_txn(
     projection_collection: Any | None = None,
     count_worker_claim: bool = False,
     account_deletion_collection: Any | None = None,
+    firestore_client: Any = None,
 ) -> FinalizationClaim:
     snapshot = job_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
@@ -994,6 +1007,9 @@ def _claim_finalization_job_txn(
         return _claim_result('blocked_byok')
     if int(job.get('dispatch_generation') or 1) != dispatch_generation:
         return _claim_result('stale_generation')
+    if allow_byok and job.get('notes_gateway_protocol') == 2:
+        # The durable managed pin must wait for a credential-free delivery.
+        return _claim_result('not_actionable')
     if job.get('finalization_waiting_on_owner'):
         return _claim_result('not_actionable')
     if job.get('sync_revision_waiting') and not (
@@ -1010,6 +1026,24 @@ def _claim_finalization_job_txn(
             return _claim_result('leased')
     if status not in ('queued', 'leased'):
         return _claim_result('not_actionable')
+
+    handback = None
+    if INTERRUPTED_RECEIPT_FIELD in job:
+        # The continuation is managed work for the Cloud Tasks worker. A
+        # live pusher claim may carry a different provider credential scope.
+        if not count_worker_claim:
+            return _claim_result('not_actionable')
+        uid, conversation_id = job.get('uid'), job.get('conversation_id')
+        if firestore_client is None or not isinstance(uid, str) or not isinstance(conversation_id, str):
+            return _claim_result(FINALIZATION_OWNER_REFUSAL)
+        try:
+            require_conversation_not_tombstoned(transaction, firestore_client, uid, conversation_id)
+        except ConversationEffectSourceChanged:
+            return _claim_result(FINALIZATION_OWNER_REFUSAL)
+        row = _conversation_ref(firestore_client, uid, conversation_id).get(transaction=transaction).to_dict() or {}
+        handback = interrupted_notes_resume(job_ref.id, job, row)
+        if handback is None:
+            return _claim_result(FINALIZATION_OWNER_REFUSAL)
 
     lease_epoch = int(job.get('lease_epoch') or 0) + 1
     lease_expires_at = now + timedelta(seconds=lease_seconds)
@@ -1041,12 +1075,17 @@ def _claim_finalization_job_txn(
     if status == 'queued':
         _record_projection_delta(transaction, projection_collection, job, queued=-1, leased=1)
     created_at = job.get('created_at')
-    return _claim_result(
+    claim = _claim_result(
         'claimed',
         lease_epoch,
         attempt_count,
         created_at if isinstance(created_at, datetime) else None,
     )
+    if 'notes_gateway_protocol' in job:
+        claim['notes_gateway_protocol'] = job['notes_gateway_protocol']
+    if handback is not None:
+        claim['interrupted_notes_receipt'] = handback
+    return claim
 
 
 def claim_finalization_job(
@@ -1075,6 +1114,7 @@ def claim_finalization_job(
         client.collection(FINALIZATION_PROJECTION_COLLECTION),
         count_worker_claim,
         client.collection('account_deletions'),
+        client,
     )
 
 
@@ -1212,13 +1252,23 @@ def _complete_server_batch_capture_txn(
         stamp = finalization_finish_stamp(job.get('created_at'), now)
         if stamp is not None:
             manual_end_update[FINISH_STAMP_FIELD] = stamp
+    native_stop = manual_stop_patch(current, job, job_ref.id, revision)
+    finish_coverage = (
+        {
+            native_finish_transcript.FIELD: native_finish_transcript.pending(
+                manual_end_update.get(FINISH_STAMP_FIELD, current.get(FINISH_STAMP_FIELD)), now
+            )
+        }
+        if native_stop
+        else {}
+    )
     # Capture close settles the row before transcription or notes: the stamp means settled, not summarized.
     transaction.update(
         conversation_ref,
         {
             'status': 'completed',
             'finalization_status': 'completed',
-            **manual_stop_patch(current, job, job_ref.id, revision),
+            **native_stop,
             'relevance_decision': terminal['relevance_decision'],
             'home_transcription_pending_at': now,
             'home_transcription_deadline_at': now + timedelta(seconds=home_transcription_deadline_seconds()),
@@ -1233,6 +1283,7 @@ def _complete_server_batch_capture_txn(
             'completed_at': now,
             'terminal_outcome': 'success',
             'finalization_outcome': 'server_batch_capture',
+            **finish_coverage,
             'fanout_key': _fanout_key(job),
             'fanout_status': 'completed',
             'fanout_lease_epoch': lease_epoch,
@@ -1493,7 +1544,11 @@ def _claim_finalization_fanout_txn(
     conversation_ref = conversation_ref_for_job(uid, conversation_id)
     conversation_snapshot = conversation_ref.get(transaction=transaction)
     conversation = conversation_snapshot.to_dict() if getattr(conversation_snapshot, 'exists', False) else None
-    if not isinstance(conversation, Mapping) or not _conversation_admits_fanout(conversation, job, job_ref.id):
+    if (
+        not isinstance(conversation, Mapping)
+        or not _conversation_admits_fanout(conversation, job, job_ref.id)
+        or (INTERRUPTED_RECEIPT_FIELD in job and interrupted_notes_resume(job_ref.id, job, conversation) is None)
+    ):
         transaction.update(job_ref, _fenced_finalization_update(now))
         _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, stale=1)
         return _fanout_claim('fenced', fanout_key)

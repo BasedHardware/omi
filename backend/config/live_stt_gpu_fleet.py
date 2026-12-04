@@ -14,6 +14,14 @@ def gpu_fleet_off(env: Mapping[str, str] | None = None) -> bool:
     return raw.strip().lower() in {'true', '1', 'on', 'yes'}
 
 
+def parakeet_window_endpoint() -> str:
+    """Base URL the live Parakeet window posts to; empty while the GPU fleet is retired."""
+    if gpu_fleet_off():
+        return ''
+    # Unchanged value: replica routing compares it to the family URL verbatim.
+    return os.getenv('HOSTED_PARAKEET_API_URL', '')
+
+
 def streaming_parakeet_slot_enabled() -> bool:
     """Rollback only the plain streaming slot; window and PTT policies are separate."""
     return os.getenv('STT_STREAMING_PARAKEET_SLOT_ENABLED', 'false').strip().lower() in {'true', '1', 'on', 'yes'}

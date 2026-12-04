@@ -415,8 +415,8 @@ def _calls(path, name):
     ]
 
 
-def test_the_notes_prompt_is_the_only_reader_and_the_transcript_is_never_given_the_tail():
-    """The plumbing, read from the source: one prompt-only use, and nothing that stores the words."""
+def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_receives_it():
+    """The tail reaches notes and the bounded transient title, never canonical transcript writes."""
     tree = ast.parse((BACKEND / 'utils/conversations/process_conversation.py').read_text())
     readers = _calls('utils/conversations/process_conversation.py', 'in_prompt')
     assert len(readers) == 1
@@ -424,13 +424,21 @@ def test_the_notes_prompt_is_the_only_reader_and_the_transcript_is_never_given_t
     builders = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'build_conversation_prompt_prefix'
+        if isinstance(node, ast.Call)
+        and (
+            getattr(node.func, 'id', None) == 'build_conversation_prompt_prefix'
+            or (
+                getattr(node.func, 'id', None) == 'call_from_segments_enrichment'
+                and node.args
+                and getattr(node.args[0], 'id', None) == 'build_conversation_prompt_prefix'
+            )
+        )
     ]
     prompt_arguments = [keyword.value for call in builders for keyword in call.keywords if keyword.arg == 'transcript']
     assert any(
         isinstance(value, ast.Call) and getattr(value.func, 'attr', None) == 'in_prompt' for value in prompt_arguments
     )
-    # Nothing outside the tail's own module, the stored End and the summary pass names the stored words.
+    # Only the existing notes path and the transient End-title path may read these draft words.
     holders = set()
     for folder in ('config', 'database', 'models', 'routers', 'utils'):
         for path in (BACKEND / folder).rglob('*.py'):
@@ -443,10 +451,39 @@ def test_the_notes_prompt_is_the_only_reader_and_the_transcript_is_never_given_t
         'models/conversation.py',
         'routers/conversations.py',
         'utils/conversations/process_conversation.py',
+        # end_open_conversation's record: counts the words and reads their times to write the ended
+        # conversation's row; the words themselves go nowhere from there
+        # (tests/unit/test_reliability_experiment_end_record.py).
+        'utils/conversations/v3/end_record.py',
+        'utils/conversations/v3/end_title.py',
         'utils/conversations/v3/live_tail.py',
         'utils/conversations/v3/manual_cuts.py',
         'utils/conversations/v3/service.py',
     }
+    title_tree = ast.parse((BACKEND / 'utils/conversations/v3/end_title.py').read_text())
+    title_tail_calls = {
+        node.func.attr
+        for node in ast.walk(title_tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == 'live_tail'
+    }
+    assert title_tail_calls == {'enabled', 'accept', 'uncovered', 'text'}
+    for node in ast.walk(title_tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr not in {'set', 'update', 'put', 'add', 'create'}:
+            continue
+        assert isinstance(node.func.value, ast.Name) and node.func.value.id == 'r' and node.func.attr == 'set'
+        value = node.args[1]
+        assert (isinstance(value, ast.Name) and value.id == 'claim') or (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Attribute)
+            and value.func.attr == 'encrypt'
+            and isinstance(value.args[0], ast.Name)
+            and value.args[0].id == 'title'
+        ), 'only a claim or encrypted generated title may enter the cache, never draft words'
     # The transcript writer of the grouping pass (planner.build) never sees the tail.
     assert 'live_tail' not in (BACKEND / 'utils/conversations/v3/planner.py').read_text()
 

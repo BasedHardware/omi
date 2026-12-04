@@ -2,9 +2,25 @@
 
 import os
 
+_OFF = {'false', '0', 'off', 'no'}
+
 
 def handoff_enabled():
-    return os.getenv('RECORD_WAL_HANDOFF_ENABLED', 'false').strip().lower() in {'true', '1', 'on', 'yes'}
+    """Admission of exact originals. ``ops_kill``: on unless false/0/off/no (SCA-5807).
+
+    Off keeps phone custody (the strict 503) for new uploads; accepted receipts,
+    status readers and erasure stay live.
+    """
+    return os.getenv('RECORD_WAL_HANDOFF_ENABLED', 'true').strip().lower() not in _OFF
+
+
+def settle_enabled():
+    """Phase 2 settlement of held originals the record already heard. ``ops_kill``.
+
+    Off holds every admitted original exactly as phase 1 did; nothing already
+    settled changes.
+    """
+    return os.getenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true').strip().lower() not in _OFF
 
 
 def pending_limits():

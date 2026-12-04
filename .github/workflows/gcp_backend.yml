@@ -14,6 +14,10 @@
 #   workerd-install     Migrate and helm-install prod workerd at workerd_digest from the admitted
 #                       SHA. Refuses unless release-identity.sh prints exactly workerd_identity.
 #   workerd-rollback    helm rollback prod workerd to workerd_helm_revision.
+#   workerd-install-batchshadow / workerd-rollback-batchshadow
+#                       The same job for release prod-omi-batchshadow (chart backend-go/deploy/batchshadowd,
+#                       same workerd image, same CI identity). Install renders an activation values
+#                       file (enabled: true) that release-identity.sh also receives.
 #   repair-traffic-only  Restore Cloud Run traffic to the serving revisions.
 #   recover-pump-cap    SCA-3318 one-time service-level cap correction on the dark pump.
 #   recover-split       Restore the admitted inverse of a failed bound promotion.
@@ -21,6 +25,8 @@
 
 name: Deploy Backend to Cloud RUN
 
+# The immutable Select title records the dispatch input before jobs run. Deploy
+# and rollback use only the validated boundary outputs.
 run-name: >-
   ${{ inputs.mode == 'recover-split' && format('Recover split from run {0}/1 by {1}', inputs.split_recovery_run_id, inputs.requested_by) ||
     inputs.mode == 'probe-app-icon' && format('Probe Backend app icon revision={0} sha={1} by {2}',
@@ -38,7 +44,8 @@ run-name: >-
       inputs.mode || github.event_name,
       inputs.cloud_run_service || 'all',
       inputs.release_sha || '',
-      github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
+      inputs.environment == 'prod' && inputs.mode == 'build-only' && 'build' ||
+        github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
       inputs.service_images == '' && 'default' || 'override',
       github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
       inputs.requested_by || github.actor) }}
@@ -81,6 +88,8 @@ on:
           - workerd-image-only
           - workerd-install
           - workerd-rollback
+          - workerd-install-batchshadow
+          - workerd-rollback-batchshadow
           - repair-traffic-only
           - operator-qualify-publish
           - recover-pump-cap
@@ -100,6 +109,7 @@ on:
         default: 'all'
         type: choice
         options: [all, backend, backend-sync, backend-sync-backfill, backend-integration, backend-projection-pump]
+      # Named standard Integration and Sync dispatches may append ` max=<n>` to the revision.
       selected_rollback_revision:
         description: 'Named standard deploy only. Exact revision admitted at 100% serving before dispatch.'
         required: false
@@ -192,8 +202,12 @@ on:
 # prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
 # ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
 # Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Build-only writes no prod surface (it only pushes an immutable <sha7> image), so it takes
+# no deploy lock: one group per source commit, which serializes only duplicate builds of
+# that commit (David, 2026-12-01 release delay audit: build-only runs held prod-train and
+# closed Listen slots). break_glass_lock therefore does not apply to prod build-only.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -242,12 +256,15 @@ jobs:
       integration_image: ${{ steps.boundary.outputs.integration_image }}
       post_wrap_guard: ${{ steps.boundary.outputs.post_wrap_guard }}
       rollback_revision: ${{ steps.boundary.outputs.rollback_revision }}
+      registered_max_instances: ${{ steps.boundary.outputs.registered_max_instances }}
     if: >-
       github.event.inputs.mode == 'deploy' ||
       github.event.inputs.mode == 'build-only' ||
       github.event.inputs.mode == 'workerd-image-only' ||
       github.event.inputs.mode == 'workerd-install' ||
       github.event.inputs.mode == 'workerd-rollback' ||
+      github.event.inputs.mode == 'workerd-install-batchshadow' ||
+      github.event.inputs.mode == 'workerd-rollback-batchshadow' ||
       github.event.inputs.mode == 'recover-pump-cap'
     runs-on: ubuntu-latest
     steps:
@@ -290,7 +307,7 @@ jobs:
             fi
             if [[ "$DEPLOY_ENVIRONMENT" != prod || "$DEPLOY_TARGETS" != cloud-run-only ||
                   "$CLOUD_RUN_SERVICE" != all || "$SERVICE" != backend || "$DEPLOY_GATEWAY" != false ||
-                  -n "$SERVICE_IMAGES" || -n "$SELECTED_ROLLBACK_REVISION" ||
+                  -n "$SERVICE_IMAGES" || -n "${SELECTED_ROLLBACK_REVISION:-}" ||
                   "$SKIP_ELIGIBILITY" != false || "$BREAK_GLASS_LOCK" != false ]]; then
               echo '::error::Digest promotion requires the four-service Cloud Run scope and normal admission.' >&2
               exit 1
@@ -339,6 +356,7 @@ jobs:
           INTEGRATION_IMAGE=''
           POST_WRAP_GUARD=internal
           ROLLBACK_REVISION=backend-integration-provfix-off1114
+          REGISTERED_MAX_INSTANCES=''
           if [[ "$SERVICE_IMAGES" == integration-canary=* ]]; then
             INTEGRATION_IMAGE="${SERVICE_IMAGES#integration-canary=}"
             if [[ "$INTEGRATION_IMAGE" == *,rollback_revision=* ]]; then
@@ -380,17 +398,40 @@ jobs:
             fi
             ROLLBACK_REVISION="$donor"
           elif [[ "$CLOUD_RUN_SERVICE" != all && "$CLOUD_RUN_SERVICE" != backend-projection-pump && "$INTEGRATION_ONLY" != true ]]; then
-            if [[ ! "$SELECTED_ROLLBACK_REVISION" =~ ^${CLOUD_RUN_SERVICE}-[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ||
-                  ${#SELECTED_ROLLBACK_REVISION} -gt 63 ]]; then
+            selected_revision="$SELECTED_ROLLBACK_REVISION"
+            if [[ "$SELECTED_ROLLBACK_REVISION" == *$'\n'* || "$SELECTED_ROLLBACK_REVISION" == *$'\r'* ]]; then
+              echo 'selected_rollback_revision must be on one line.' >&2
+              exit 1
+            fi
+            if [[ "$SELECTED_ROLLBACK_REVISION" == *' '* ]]; then
+              cap_pattern='^([^ ]+) +max=([1-9][0-9]{0,2})$'
+              if [[ ! "$SELECTED_ROLLBACK_REVISION" =~ $cap_pattern ]]; then
+                echo 'selected_rollback_revision must be a revision followed by an optional max=<n> token.' >&2
+                exit 1
+              fi
+              selected_revision="${BASH_REMATCH[1]}"
+              REGISTERED_MAX_INSTANCES="${BASH_REMATCH[2]}"
+              if (( REGISTERED_MAX_INSTANCES > 500 )); then
+                echo 'The registered max instances must be between 1 and 500.' >&2
+                exit 1
+              fi
+              # Source admission binds this same release_sha as admitted_sha for the composite.
+              if [[ ( "$CLOUD_RUN_SERVICE" != backend-integration && "$CLOUD_RUN_SERVICE" != backend-sync ) ||
+                    "$RELEASE_SHA" == 0714c5198be8f0183c8fd7dd3810d53c91af17a4 ]]; then
+                echo 'max=<n> applies only to named standard Integration and Sync deploys.' >&2
+                exit 1
+              fi
+            fi
+            if [[ ! "$selected_revision" =~ ^${CLOUD_RUN_SERVICE}-[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ||
+                  ${#selected_revision} -gt 63 ]]; then
               echo 'Named deploy requires the admitted selected_rollback_revision.' >&2
               exit 1
             fi
-            ROLLBACK_REVISION="$SELECTED_ROLLBACK_REVISION"
+            ROLLBACK_REVISION="$selected_revision"
           elif [[ -n "$SELECTED_ROLLBACK_REVISION" ]]; then
             echo 'selected_rollback_revision applies only to a named standard deploy.' >&2
             exit 1
           fi
-          printf 'integration_only=%s\nintegration_image=%s\npost_wrap_guard=%s\nrollback_revision=%s\n' "$INTEGRATION_ONLY" "$INTEGRATION_IMAGE" "$POST_WRAP_GUARD" "$ROLLBACK_REVISION" >> "$GITHUB_OUTPUT"
           if [[ "$DEPLOY_ENVIRONMENT" == prod && "$WORKFLOW_MODE" == deploy &&
                 "$RELEASE_SHA" == 0714c5198be8f0183c8fd7dd3810d53c91af17a4 ]]; then
             [[ "$DEPLOY_TARGETS" == cloud-run-only && "$SKIP_ELIGIBILITY" != true &&
@@ -434,6 +475,8 @@ jobs:
             echo "service_images applies only to mode=deploy." >&2
             exit 1
           fi
+          printf 'integration_only=%s\nintegration_image=%s\npost_wrap_guard=%s\nrollback_revision=%s\nregistered_max_instances=%s\n' \
+            "$INTEGRATION_ONLY" "$INTEGRATION_IMAGE" "$POST_WRAP_GUARD" "$ROLLBACK_REVISION" "$REGISTERED_MAX_INSTANCES" >> "$GITHUB_OUTPUT"
 
       - name: Bind SCA-3318 recovery approval inputs
         if: inputs.mode == 'recover-pump-cap'
@@ -554,7 +597,7 @@ jobs:
     needs: validate-production-boundary
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback')
+      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       actions: 'read'
@@ -1076,11 +1119,12 @@ jobs:
   # exactly workerd_identity. It migrates first, then installs, then checks rollout and
   # /ready, and helm-rolls back to the prior revision if any post-install check fails.
   workerd-helm:
-    name: Install or roll back prod workerd
+    name: Install or roll back prod workerd or batchshadow
     needs: [validate-production-boundary, firestore_readiness]
     if: >-
       github.ref == 'refs/heads/main' &&
-      (inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback') &&
+      (inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback' ||
+      inputs.mode == 'workerd-install-batchshadow' || inputs.mode == 'workerd-rollback-batchshadow') &&
       inputs.environment == 'prod' &&
       needs.firestore_readiness.outputs.break_glass == 'false'
     environment: prod
@@ -1091,7 +1135,10 @@ jobs:
     timeout-minutes: 30
     env:
       NAMESPACE: prod-omi-backend
-      RELEASE: prod-omi-workerd
+      # The mode allowlists the release; no other release can be named.
+      RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}
+      CHART: ${{ endsWith(inputs.mode, '-batchshadow') && 'backend-go/deploy/batchshadowd' || 'backend-go/deploy/workerd' }}
+      ACTION: ${{ startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}
       REPOSITORY: gcr.io/based-hardware/workerd
     steps:
       - name: Checkout admitted workerd source
@@ -1099,6 +1146,19 @@ jobs:
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
           persist-credentials: false
+
+      - name: Release values
+        run: |
+          set -euo pipefail
+          # workerd installs values-prod.yaml only. The batchshadow chart defaults to disabled,
+          # so its install adds one fixed activation file that the identity check also renders.
+          if [[ "$RELEASE" == prod-omi-batchshadow ]]; then
+            printf 'enabled: true\n' > "$RUNNER_TEMP/release-values.yaml"
+            echo "RELEASE_VALUES=$RUNNER_TEMP/release-values.yaml" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_VALUES=" >> "$GITHUB_ENV"
+          fi
+          echo "### Release \`$RELEASE\` ($ACTION), chart \`$CHART\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install Helm
         uses: azure/setup-helm@v5
@@ -1129,11 +1189,13 @@ jobs:
 
       - name: Record current release
         id: before
+        env:
+          REQUESTED_REVISION: ${{ inputs.workerd_helm_revision }}
         run: |
           set -euo pipefail
           if ! status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)"; then
             # A first install has nothing to restore; any other read failure refuses.
-            if [[ "$status_err" == *"release: not found"* && "${{ inputs.mode }}" == workerd-install ]]; then
+            if [[ "$status_err" == *"release: not found"* && "$ACTION" == install ]]; then
               echo "revision=0" >> "$GITHUB_OUTPUT"
               { echo "### Prod workerd before"; echo "- No Helm release: first install"; } >> "$GITHUB_STEP_SUMMARY"
               exit 0
@@ -1143,7 +1205,13 @@ jobs:
           fi
           revision="$(helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json | jq -r '.[-1].revision')"
           [[ "$revision" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Cannot read the current $RELEASE revision." >&2; exit 1; }
-          image="$(kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          # A first batchshadow install can leave a Helm release without its Deployment; the revision-0
+          # uninstall must still reach that release, so only that path tolerates a missing Deployment.
+          if ! image="$(kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>&1)"; then
+            [[ "$RELEASE" == prod-omi-batchshadow && "$REQUESTED_REVISION" == 0 && "$ACTION" == rollback ]] ||
+              { echo "::error::Cannot read deployment/$RELEASE: $image" >&2; exit 1; }
+            image="(no Deployment)"
+          fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           { echo "### Prod workerd before"; echo "- Helm revision: \`$revision\`"; echo "- Image: \`$image\`"; } >> "$GITHUB_STEP_SUMMARY"
           helm -n "$NAMESPACE" history "$RELEASE" --max 5
@@ -1152,12 +1220,12 @@ jobs:
           # still points at it. Intake changes follow the README's ordered procedure instead.
           live_intake="$(helm -n "$NAMESPACE" get values "$RELEASE" --all -o json | jq -r '.intake.enabled // false')"
           if [[ "$live_intake" != false ]]; then
-            echo "::error::$RELEASE has intake.enabled=$live_intake; refusing ${{ inputs.mode }} while private intake is live." >&2
+            echo "::error::$RELEASE has intake.enabled=$live_intake; refusing $ACTION while private intake is live." >&2
             exit 1
           fi
 
       - name: Verify release identity
-        if: inputs.mode == 'workerd-install'
+        if: env.ACTION == 'install'
         env:
           ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
@@ -1165,8 +1233,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$WORKERD_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::workerd_digest must be sha256:<64 hex>.' >&2; exit 1; }
+          values=()
+          [[ -z "$RELEASE_VALUES" ]] || values=(-f "$RELEASE_VALUES")
           identity="$(bash backend-go/deploy/workerd/release-identity.sh --digest "$WORKERD_DIGEST" \
-            --ref "$ADMITTED_SHA" --verify-image "$REPOSITORY" --check-worktree)"
+            --ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \
+            --verify-image "$REPOSITORY" --check-worktree)"
           { echo "### Workerd release identity"; echo '```'; echo "$identity"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then
             echo "::error::Release identity differs from workerd_identity; refusing to install." >&2
@@ -1175,45 +1246,71 @@ jobs:
           fi
 
       - name: Run migration Job
-        if: inputs.mode == 'workerd-install'
+        if: env.ACTION == 'install'
         env:
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
         run: |
           set -euo pipefail
-          chart=backend-go/deploy/workerd
-          job="$RELEASE-migrate"
+          values=(-f "$CHART/values-prod.yaml")
+          [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
+          render() {
+            helm template "$RELEASE" "$CHART" --namespace "$NAMESPACE" "${values[@]}" \
+              --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=true --show-only "$1"
+          }
+          # A chart with a dedicated migration account (batchshadowd) applies it first.
+          if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then
+            render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -
+          fi
+          render templates/migration.yaml > "$RUNNER_TEMP/migration.yaml"
+          job="$(kubectl create --dry-run=client -f "$RUNNER_TEMP/migration.yaml" -o jsonpath='{.metadata.name}')"
+          [[ "$job" == "$RELEASE"-migrate* ]] || { echo "::error::Unexpected migration Job name: $job" >&2; exit 1; }
           if kubectl -n "$NAMESPACE" get "job/$job" >/dev/null 2>&1; then
             kubectl -n "$NAMESPACE" delete "job/$job" --wait=true
           fi
-          helm template "$RELEASE" "$chart" --namespace "$NAMESPACE" -f "$chart/values-prod.yaml" \
-            --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=true \
-            --show-only templates/migration.yaml | kubectl -n "$NAMESPACE" create -f -
+          kubectl -n "$NAMESPACE" create -f "$RUNNER_TEMP/migration.yaml"
           if ! kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s; then
             kubectl -n "$NAMESPACE" describe "job/$job" || true
             kubectl -n "$NAMESPACE" logs "job/$job" --tail=50 || true
-            echo "::error::Workerd migration did not complete; the Deployment is unchanged." >&2
+            echo "::error::$RELEASE migration did not complete; the Deployment is unchanged." >&2
             exit 1
           fi
           echo "- Migration: \`job/$job\` complete" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install chart
         id: install
-        if: inputs.mode == 'workerd-install'
+        if: env.ACTION == 'install'
         env:
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
         run: |
           set -euo pipefail
-          chart=backend-go/deploy/workerd
-          helm upgrade --install "$RELEASE" "$chart" --namespace "$NAMESPACE" \
-            -f "$chart/values-prod.yaml" --set-string "image.digest=$WORKERD_DIGEST"
+          values=(-f "$CHART/values-prod.yaml")
+          [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
+          helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" \
+            "${values[@]}" --set-string "image.digest=$WORKERD_DIGEST"
 
       - name: Roll back to requested revision
         id: rollback
-        if: inputs.mode == 'workerd-rollback'
+        if: env.ACTION == 'rollback'
         env:
           REVISION: ${{ inputs.workerd_helm_revision }}
         run: |
           set -euo pipefail
+          # Emergency stop for the shadow only: revision 0 uninstalls prod-omi-batchshadow. The
+          # batch_shadow database and its Secrets are not Helm-owned and stay; no migration reverts.
+          if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then
+            helm -n "$NAMESPACE" uninstall "$RELEASE" --wait --timeout 5m
+            kubectl -n "$NAMESPACE" wait --for=delete pod -l "app.kubernetes.io/instance=$RELEASE" --timeout=3m || true
+            left="$(kubectl -n "$NAMESPACE" get pods -l "app.kubernetes.io/instance=$RELEASE" -o name)"
+            [[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }
+            # Gone means Helm says "release: not found"; any other status failure refuses.
+            if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then
+              echo "::error::Cannot confirm $RELEASE is uninstalled: ${status_err:-release still present}" >&2
+              exit 1
+            fi
+            echo "uninstalled=true" >> "$GITHUB_OUTPUT"
+            { echo "### Prod $RELEASE uninstalled"; echo "- No pods remain; the batch_shadow database and Secrets are kept."; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || { echo '::error::workerd_helm_revision must be a Helm revision number.' >&2; exit 1; }
           # Rollback restores the worker only. Private intake has its own approval and must
           # never come back through a rollback, so refuse a target revision with it enabled.
@@ -1226,6 +1323,7 @@ jobs:
 
       - name: Verify rollout and readiness
         id: verify
+        if: steps.rollback.outputs.uninstalled != 'true'
         env:
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
         run: |
@@ -1238,21 +1336,21 @@ jobs:
           curl -fsS -m 5 http://127.0.0.1:18080/ready
           image="$(kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}')"
           ready="$(kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o jsonpath='{.status.readyReplicas}/{.spec.replicas}')"
-          if [[ "${{ inputs.mode }}" == workerd-install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then
+          if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then
             echo "::error::Deployment serves $image, not $REPOSITORY@$WORKERD_DIGEST." >&2
             exit 1
           fi
           [[ "${ready%/*}" == "${ready#*/}" ]] || { echo "::error::Only $ready workerd replicas are ready." >&2; exit 1; }
           revision="$(helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json | jq -r '.[-1].revision')"
           {
-            echo "### Prod workerd after (${{ inputs.mode }})"
+            echo "### Prod $RELEASE after (${{ inputs.mode }})"
             echo "- Helm revision: \`$revision\` (before: \`${{ steps.before.outputs.revision }}\`)"
             echo "- Image: \`$image\`"
             echo "- Ready: \`$ready\`, \`/ready\` 200"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Restore prior revision after a failed install
-        if: failure() && inputs.mode == 'workerd-install' && steps.install.outcome != 'skipped'
+        if: failure() && env.ACTION == 'install' && steps.install.outcome != 'skipped'
         env:
           REVISION: ${{ steps.before.outputs.revision }}
         run: |
@@ -1394,6 +1492,10 @@ jobs:
         timeout-minutes: ${{ needs.firestore_readiness.outputs.admitted_sha == '0714c5198be8f0183c8fd7dd3810d53c91af17a4' && 90 || 360 }}
         uses: ./.github/actions/deploy-backend-stack
         env:
+          # SCA-4463: set these only in the prod environment. Unset both to
+          # restore the baseline. Shared lease inputs below still feed GKE.
+          BACKEND_SYNC_RECORD_TOKEN_LEASE_MODE: ${{ inputs.environment == 'prod' && needs.validate-production-boundary.outputs.integration_only != 'true' && contains(fromJSON('["all","backend","backend-sync"]'), inputs.cloud_run_service || 'all') && vars.BACKEND_SYNC_RECORD_TOKEN_LEASE_MODE || '' }}
+          BACKEND_SYNC_RECORD_TOKEN_LEASE_DEPLOYED_AT: ${{ inputs.environment == 'prod' && needs.validate-production-boundary.outputs.integration_only != 'true' && contains(fromJSON('["all","backend","backend-sync"]'), inputs.cloud_run_service || 'all') && vars.BACKEND_SYNC_RECORD_TOKEN_LEASE_DEPLOYED_AT || '' }}
           LADDER_V1_PLUS_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PLUS_MONTH_PRICE_ID }}
           LADDER_V1_PLUS_YEAR_PRICE_ID: ${{ vars.LADDER_V1_PLUS_YEAR_PRICE_ID }}
           LADDER_V1_PRO_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PRO_MONTH_PRICE_ID }}
@@ -1414,7 +1516,7 @@ jobs:
           integration_only: ${{ needs.validate-production-boundary.outputs.integration_only || 'false' }}
           integration_image: ${{ needs.validate-production-boundary.outputs.integration_image }}
           post_wrap_guard: ${{ needs.validate-production-boundary.outputs.post_wrap_guard || 'internal' }}
-          rollback_revision: ${{ needs.validate-production-boundary.outputs.rollback_revision || 'backend-integration-provfix-off1114' }}
+          rollback_revision: ${{ needs.validate-production-boundary.outputs.rollback_revision }}
           selected_split_plan: ${{ inputs.selected_split_plan }}
           selected_split_binding: ${{ inputs.selected_split_binding }}
           # 2026-10-24 costcut (live 22:45Z): prod backend-sync runs 6Gi; dev keeps 8Gi.
@@ -1424,6 +1526,7 @@ jobs:
           environment: ${{ github.event.inputs.environment }}
           deploy_targets: ${{ github.event.inputs.deploy_targets }}
           cloud_run_service: ${{ github.event.inputs.cloud_run_service || 'all' }}
+          selected_registered_max_instances: ${{ needs.validate-production-boundary.outputs.registered_max_instances }}
           deploy_gateway: ${{ github.event.inputs.deploy_gateway }}
           service_images: ${{ github.event.inputs.service_images }}
           release_version: ${{ github.event.inputs.release_version }}

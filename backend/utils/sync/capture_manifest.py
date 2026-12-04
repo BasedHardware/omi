@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from database.redis_db import r as redis_client
+from utils.sync.content_id import sync_content_id_from_claims
 
 MANIFEST_TTL_SECONDS = 15 * 60
 MANIFEST_CLAIM_TTL_SECONDS = 6 * 60 * 60
@@ -156,3 +157,83 @@ def valid_retry_handle(
         )
     except (ValueError, RuntimeError, TypeError):
         return False
+
+
+# Minutes of client pacing may elapse before the first probe. The signed
+# deadline also never outlasts the particular negative Redis memo that issued it.
+COVERAGE_TICKET_SECONDS = 90 * 60
+_COVERAGE_TICKET = re.compile(r'([0-9]{10})\.([0-9a-f]{64})\.([0-9a-f]{64})\.([0-9]{1,10})\.([0-9a-f]{64})')
+
+
+def _coverage_signature(uid: str, device: str, target: str, content_id: str, fields: str) -> str:
+    payload = json.dumps(['wal-coverage-wait-v1', uid, device, target, content_id, fields], separators=(',', ':'))
+    return hmac.new(_secret(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+def coverage_names_supported(names: Iterable[str]) -> bool:
+    names = list(names)
+    return (
+        1 <= len(names) <= 20
+        and len(set(names)) == len(names)
+        and all(0 < len(name) <= 255 and '\n' not in name for name in names)
+    )
+
+
+def issue_coverage_ticket(
+    uid: str, device: str, target: str, content_id: str, owner: str, memo_key: str, size: int, expires: int
+) -> str:
+    fields = f'{expires}.{owner}.{memo_key}.{size}'
+    return f'{fields}.{_coverage_signature(uid, device, target, content_id, fields)}'
+
+
+def verify_coverage_ticket(
+    ticket: str, uid: str, device: str | None, target: str, claims: Iterable[dict[str, str]]
+) -> tuple[str, int, int] | None:
+    if not device or len(ticket) > 216 or not (match := _COVERAGE_TICKET.fullmatch(ticket)):
+        return None
+    expiry, _, key, size, signature = match.groups()
+    expires = int(expiry)
+    now = time.time()
+    if not now < expires <= now + COVERAGE_TICKET_SECONDS:
+        return None
+    try:
+        canonical = validate_file_claims(claims)
+        if not coverage_names_supported(claim['name'] for claim in canonical):
+            return None
+        content_id = sync_content_id_from_claims(uid, ((claim['name'], claim['sha256']) for claim in canonical))
+        expected = _coverage_signature(uid, device, target, content_id, ticket.rsplit('.', 1)[0])
+        return (key, int(size), expires) if hmac.compare_digest(signature, expected) else None
+    except (ValueError, RuntimeError, TypeError):
+        return None
+
+
+RECOVERY_HEADER = 'X-Omi-Wal-Coverage-Recovery'
+_RECOVERY_HANDLE = re.compile(r'([0-9]{10})\.([0-9a-f]{64})')
+
+
+def is_coverage_recovery_handle(handle: str | None) -> bool:
+    return isinstance(handle, str) and _RECOVERY_HANDLE.fullmatch(handle) is not None
+
+
+def _recovery_signature(uid: str, device: str, target: str, content_id: str, expiry: str) -> str:
+    payload = json.dumps(['wal-coverage-recovery-v1', uid, device, target, content_id, expiry], separators=(',', ':'))
+    return hmac.new(_secret(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+def issue_coverage_recovery_handle(uid: str, device: str, target: str, claim: dict[str, str]) -> str:
+    if not target or target == '-':
+        raise ValueError('WAL recovery requires a resolved conversation')
+    canonical = validate_file_claims([claim])[0]
+    content_id = sync_content_id_from_claims(uid, [(canonical['name'], canonical['sha256'])])
+    expiry = str(int(time.time()) + RETRY_HANDLE_SECONDS)
+    return f'{expiry}.{_recovery_signature(uid, device, target, content_id, expiry)}'
+
+
+def verify_coverage_recovery_handle(handle: str, uid: str, device: str, target: str, content_id: str) -> bool:
+    if not target or target == '-' or not is_coverage_recovery_handle(handle):
+        return False
+    expiry, signature = handle.split('.')
+    now = time.time()
+    return now < int(expiry) <= now + RETRY_HANDLE_SECONDS and hmac.compare_digest(
+        signature, _recovery_signature(uid, device, target, content_id, expiry)
+    )
