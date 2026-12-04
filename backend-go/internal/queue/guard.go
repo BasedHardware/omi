@@ -19,8 +19,6 @@ import (
 type Guarded struct {
 	open  *atomic.Bool
 	lease lease
-
-	attempt int
 }
 
 // Err returns nil while the guard is held and ErrLease once it has ended.
@@ -77,7 +75,7 @@ func (r *Run) Guard(ctx context.Context, fn func(context.Context, Guarded) error
 	open := &atomic.Bool{}
 	open.Store(true)
 	defer open.Store(false)
-	return fn(ctx, Guarded{open: open, lease: r.lease, attempt: r.job.Attempts})
+	return fn(ctx, Guarded{open: open, lease: r.lease})
 }
 
 // Admitting proves that a call is running inside Store.Tenant, under the tenant's erasure

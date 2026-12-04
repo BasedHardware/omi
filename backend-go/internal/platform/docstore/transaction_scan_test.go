@@ -57,7 +57,7 @@ func TestTxScanChildrenPagesWithinTheOwnerAndProjectsFields(t *testing.T) {
 	}
 }
 
-func TestTxScanChildrenRefusesInvalidScopesAndBoundsAndCountsCalls(t *testing.T) {
+func TestTxScanChildrenRefusesInvalidScopesAndBounds(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	owner := ref(t, "users", "owner")
@@ -85,14 +85,7 @@ func TestTxScanChildrenRefusesInvalidScopesAndBoundsAndCountsCalls(t *testing.T)
 		{"collection path", owner, rootName, docstore.ErrPath},
 		{"foreign cursor", owner, foreignCursor, docstore.ErrPath},
 	}
-	calls := 0
 	err := b.Store.Fenced(t.Context(), &alive{tenant: "owner"}, "owner", func(tx *docstore.Tx) error {
-		tx.SetScanReadCounter(func(op string) {
-			calls++
-			if op != "scan_children" {
-				t.Errorf("counter operation = %q", op)
-			}
-		})
 		for _, tc := range cases {
 			rows, scanErr := tx.ScanChildren(tc.parent, tc.query)
 			if !errors.Is(scanErr, tc.err) || len(rows) != 0 {
@@ -101,8 +94,8 @@ func TestTxScanChildrenRefusesInvalidScopesAndBoundsAndCountsCalls(t *testing.T)
 		}
 		return nil
 	})
-	if err != nil || calls != len(cases) {
-		t.Fatalf("transaction err=%v, counted %d scans, want %d", err, calls, len(cases))
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

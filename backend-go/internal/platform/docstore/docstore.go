@@ -82,10 +82,7 @@ type Live interface {
 }
 
 // Store is a Firestore database handle. It is safe for concurrent use.
-type Store struct {
-	client *firestore.Client
-	scan   txScanScope
-}
+type Store struct{ client *firestore.Client }
 
 // Open connects to the database.
 func Open(ctx context.Context, cfg Config) (*Store, error) {
@@ -173,6 +170,7 @@ func classifyMarkerRead(err error) error {
 type Tx struct {
 	store *Store
 	tx    *firestore.Transaction
+	owner string
 }
 
 // Fenced runs fn in one transaction that has first read owner's deletion marker. It
@@ -194,7 +192,7 @@ func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 		return err
 	}
 	err = s.client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
-		fenced := &Tx{store: s, tx: tx}
+		fenced := &Tx{store: s, tx: tx, owner: owner}
 		var fields map[string]any
 		exists, getErr := fenced.Get(marker, &fields)
 		if getErr != nil {
@@ -203,7 +201,6 @@ func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 		if Blocks(exists, fields[markerStatusField]) {
 			return ErrOwnerDeleting
 		}
-		fenced.bindScanOwner(owner)
 		if fnErr := fn(fenced); fnErr != nil {
 			return fnErr
 		}

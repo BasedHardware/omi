@@ -8,38 +8,17 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-type txScanScope struct {
-	owner string
-	count func(op string)
-}
-
-// bindScanOwner gives each fenced attempt its own scan scope while reusing the
-// underlying Firestore client.
-func (t *Tx) bindScanOwner(owner string) {
-	t.store = &Store{client: t.store.client, scan: txScanScope{owner: owner}}
-}
-
-// SetScanReadCounter installs an optional counter for this transaction attempt.
-// Install it inside the Fenced callback so it is also set on retries. It receives
-// "scan_children" once per call, including empty results and rejected calls.
-func (t *Tx) SetScanReadCounter(count func(op string)) {
-	t.store.scan.count = count
-}
-
 // ScanChildren reads one bounded, projected page from a direct child collection
 // of users/{uid} or one of its descendant documents. The parent must belong to
 // the fenced owner. Call before writing. To resume a page, pass the ordered
 // field values in After and the last row's relative path in AfterPath.
 func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
-	if t.store.scan.count != nil {
-		t.store.scan.count("scan_children")
-	}
 	root, rest, _ := strings.Cut(parent.path, "/")
 	owner, _, _ := strings.Cut(rest, "/")
 	if root != "users" || owner == "" {
 		return nil, ErrPath
 	}
-	if owner != t.store.scan.owner {
+	if owner != t.owner {
 		return nil, ErrOwnerMismatch
 	}
 	query, err := t.childScanQuery(parent, scan)

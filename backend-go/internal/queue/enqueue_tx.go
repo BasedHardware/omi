@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -34,7 +35,7 @@ func (s *Store) EnqueueBatchTx(ctx context.Context, tx pgx.Tx, tenant string, jo
 		return fmt.Errorf("lock batch queue tenant: %w", err)
 	}
 	for _, job := range jobs {
-		if err := s.insertSuccessor(ctx, tx, job); err != nil {
+		if err := s.insertBatchJob(ctx, tx, job); err != nil {
 			return fmt.Errorf("enqueue batch job: %w", err)
 		}
 	}
@@ -68,4 +69,33 @@ func requireAdmissionLock(ctx context.Context, tx pgx.Tx, tenant string) error {
 		return ErrErased
 	}
 	return nil
+}
+
+func (s *Store) insertBatchJob(ctx context.Context, tx pgx.Tx, n NewJob) error {
+	var wait fundingWait
+	if s.kinds.kinds[n.Kind].paidProcessing && !n.FundingExempt {
+		// EnqueueBatchTx holds the owner row against entitlement updates.
+		var held bool
+		var generation int64
+		if err := tx.QueryRow(ctx, `SELECT entitlement_check_at IS NOT NULL,entitlement_generation
+FROM queue_tenants WHERE uid=$1`, n.Tenant).Scan(&held, &generation); err != nil {
+			return err
+		}
+		if held {
+			// A replay keeps the first admission, even without custody metadata.
+			_, err := scan(tx.QueryRow(ctx, "SELECT "+columns+" FROM queue_jobs j WHERE uid=$1 AND job_key=$2", n.Tenant, n.Key))
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, ErrAbsent) {
+				return err
+			}
+			wait, err = s.cfg.fundingWait(n, generation)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	_, _, err := s.insert(ctx, tx, n, wait)
+	return err
 }
