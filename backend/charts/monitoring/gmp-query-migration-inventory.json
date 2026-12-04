@@ -388,7 +388,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"paid_cap\"})",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"paid_cap\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
@@ -401,7 +401,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"allowance\"})",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"allowance\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
@@ -414,7 +414,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"provider_policy\"})",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"provider_policy\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
@@ -427,7 +427,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"staged_transcript\"})",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"staged_transcript\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
@@ -440,7 +440,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"quarantine\"})",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"quarantine\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
@@ -453,7 +453,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"enrichment_age_gate\"})",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"enrichment_age_gate\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
@@ -466,7 +466,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(label_replace(max(omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"}))) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} > time() - 1800)), \"queue\", \"privacy_late_erasure\", \"\", \"\")) > 86400",
+      "expression": "(label_replace(max(omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"}))) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} > time() - 1800)), \"queue\", \"privacy_late_erasure\", \"\", \"\")) > 86400",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
@@ -480,7 +480,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(label_replace(max(omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"}))) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} > time() - 1800)), \"queue\", \"batch_result_ready\", \"\", \"\")) > 51 * 86400",
+      "expression": "(label_replace(max(omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"}))) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} > time() - 1800)), \"queue\", \"batch_result_ready\", \"\", \"\")) > 51 * 86400",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [

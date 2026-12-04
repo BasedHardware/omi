@@ -205,9 +205,6 @@ class FirestoreTransaction:
         outbox.validate_batch_patch(table, fields)
         self.patches.setdefault((table, key), {}).update(deepcopy(fields))
 
-    def note_provider_admission(self, row_id: str) -> None:
-        self.provider_admissions.add(row_id)
-
     def defer_set(self, ref: Any, value: dict) -> None:
         """Set a document outside the batch tables at flush, after every read of this transaction.
 

@@ -97,7 +97,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Runnable net admissions in 24 hours exceed the absolute and relative floors.",
+      "summary": "Runnable net admissions in 24 hours exceed the absolute and relative floors.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -226,7 +226,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Runnable net admissions in 24 hours exceed the absolute and relative floors.",
+      "summary": "Runnable net admissions in 24 hours exceed the absolute and relative floors.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -355,7 +355,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Runnable net admissions in 24 hours exceed the absolute and relative floors.",
+      "summary": "Runnable net admissions in 24 hours exceed the absolute and relative floors.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -484,7 +484,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Runnable net admissions in 24 hours exceed the absolute and relative floors.",
+      "summary": "Runnable net admissions in 24 hours exceed the absolute and relative floors.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -613,7 +613,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Runnable net admissions in 24 hours exceed the absolute and relative floors.",
+      "summary": "Runnable net admissions in 24 hours exceed the absolute and relative floors.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -742,7 +742,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Rows arrived but no row finished within the drain window.",
+      "summary": "Rows arrived but no row finished within the drain window.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -871,7 +871,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Rows arrived but no row finished within the drain window.",
+      "summary": "Rows arrived but no row finished within the drain window.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -1001,7 +1001,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Rows arrived but no row finished within the drain window.",
+      "summary": "Rows arrived but no row finished within the drain window.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -1130,7 +1130,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Rows arrived but no row finished within the drain window.",
+      "summary": "Rows arrived but no row finished within the drain window.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -1259,7 +1259,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Rows arrived but no row finished within the drain window.",
+      "summary": "Rows arrived but no row finished within the drain window.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -1389,7 +1389,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — No input or fresh depth sample in twice the drain window.",
+      "summary": "No input or fresh depth sample in twice the drain window.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -1518,7 +1518,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — No input or fresh depth sample in twice the drain window.",
+      "summary": "No input or fresh depth sample in twice the drain window.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -1647,7 +1647,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — No input or fresh depth sample in twice the drain window.",
+      "summary": "No input or fresh depth sample in twice the drain window.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -1776,7 +1776,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "{{ $labels.queue }} — Over half the visits made no progress in 6 hours, across at least 20 visits.",
+      "summary": "Over half the visits made no progress in 6 hours, across at least 20 visits.",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -1828,7 +1828,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"paid_cap\"})",
+          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"paid_cap\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -1957,7 +1957,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"allowance\"})",
+          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"allowance\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -2086,7 +2086,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"provider_policy\"})",
+          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"provider_policy\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -2215,7 +2215,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"staged_transcript\"})",
+          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"staged_transcript\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -2344,7 +2344,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"quarantine\"})",
+          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"quarantine\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -2473,7 +2473,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",hold=\"enrichment_age_gate\"})",
+          "expr": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"enrichment_age_gate\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -2602,7 +2602,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(label_replace(max(omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"}))) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} > time() - 1800)), \"queue\", \"privacy_late_erasure\", \"\", \"\")) > 86400",
+          "expr": "(label_replace(max(omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"}))) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} > time() - 1800)), \"queue\", \"privacy_late_erasure\", \"\", \"\")) > 86400",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -2732,7 +2732,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(label_replace(max(omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"}))) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} > time() - 1800)), \"queue\", \"batch_result_ready\", \"\", \"\")) > 51 * 86400",
+          "expr": "(label_replace(max(omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"}))) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} > time() - 1800)), \"queue\", \"batch_result_ready\", \"\", \"\")) > 51 * 86400",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

@@ -237,7 +237,7 @@ def register_job(
 
     created = commit(client.transaction())
     if created:
-        record_queue_rows('sync_backfill_pending', 'in')
+        record_queue_rows(PENDING_COLLECTION, 'in')
         logger.info('event=sync_uid_sequencer action=registered outcome=queued')
     return created
 
@@ -393,7 +393,7 @@ def retire_expired(
                 return False
             job = _data(pending.get(transaction=transaction))
             payload = job.get('payload') or {}
-            admission, clock_field = job, 'accepted_at'
+            row, clock = job, 'accepted_at'
             if job.get('uid') != uid or job.get('job_id') != job_id:
                 return False
         else:
@@ -404,7 +404,7 @@ def retire_expired(
             ):
                 return False
             payload = owner.get('active_payload') or {}
-            admission, clock_field = owner, 'active_accepted_at'
+            row, clock = owner, 'active_accepted_at'
         content_id = payload.get('content_id')
         ledger = None
         claim = {}
@@ -434,9 +434,7 @@ def retire_expired(
                 or claim.get('ledger_run_epoch') is not None
             ):
                 return False
-            prepared = sync_redrive.prepare(
-                transaction, client, uid, job_id, payload, admission.get(clock_field, current)
-            )
+            prepared = sync_redrive.prepare(transaction, client, uid, job_id, payload, row.get(clock, current))
         if claim.get('job_id') == job_id and not durable_completed:
             if (
                 claim.get('status') != 'processing'
@@ -458,13 +456,7 @@ def retire_expired(
             _release_owner(transaction, root, owner, current, has_pending=has_pending)
         if epoch is None:
             transaction.delete(pending)
-        stage_queue_rows(
-            transaction,
-            'sync_backfill_pending',
-            'done',
-            accepted_at=admission.get(clock_field),
-            disposition='retired',
-        )
+        stage_queue_rows(transaction, PENDING_COLLECTION, 'done', accepted_at=row.get(clock), disposition='retired')
         return True
 
     return commit(client.transaction())
@@ -636,7 +628,7 @@ def finish_job(
         if not _execution_matches(owner, job_id, epoch, worker_token, current):
             return False
         has_pending = _has_pending(client, uid, transaction=transaction)
-        stage_queue_rows(transaction, 'sync_backfill_pending', 'done', accepted_at=owner.get('active_accepted_at'))
+        stage_queue_rows(transaction, PENDING_COLLECTION, 'done', accepted_at=owner.get('active_accepted_at'))
         _release_owner(transaction, root, owner, current, has_pending=has_pending)
         return True
 
@@ -879,7 +871,7 @@ def finish_expired_job(
         if not isinstance(deadline, datetime) or deadline > current:
             return False
         has_pending = _has_pending(client, uid, transaction=transaction)
-        stage_queue_rows(transaction, 'sync_backfill_pending', 'done', accepted_at=owner.get('active_accepted_at'))
+        stage_queue_rows(transaction, PENDING_COLLECTION, 'done', accepted_at=owner.get('active_accepted_at'))
         _release_owner(transaction, root, owner, current, has_pending=has_pending)
         return True
 

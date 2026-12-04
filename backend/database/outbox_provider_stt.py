@@ -287,9 +287,9 @@ class FirestoreProviderSttOutbox:
                 defer = getattr(tx, 'defer_set', None)
                 if defer is not None:
                     defer(ref, new)
-                    observe = getattr(tx, 'note_provider_admission', None)
-                    if not coalesced and observe is not None:
-                        observe(dedupe_key)
+                    admissions = getattr(tx, 'provider_admissions', None)
+                    if not coalesced and admissions is not None:
+                        admissions.add(dedupe_key)
                 else:
                     transaction.set(ref, new)
         token = None if coalesced else row['task_token']

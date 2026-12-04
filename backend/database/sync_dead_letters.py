@@ -66,6 +66,7 @@ def _doc_ref(client: Any, job_id: str) -> Any:
 
 
 def _emit_confirmed(doc: dict[str, Any]) -> None:
+    record_queue_rows(DEAD_LETTERS_COLLECTION, 'done', accepted_at=doc.get('created_at'), disposition='dead_letter')
     sys.stdout.write(
         json.dumps(
             {
@@ -118,7 +119,7 @@ def record_dead_letter_pending(
         if conversation_id or existing.get('conversation_id'):
             record['conversation_id'] = conversation_id or existing.get('conversation_id')
         if not existing:
-            stage_queue_rows(transaction, 'sync_dead_letters', 'in')
+            stage_queue_rows(transaction, DEAD_LETTERS_COLLECTION, 'in')
         transaction.set(doc_ref, record, merge=True)
         return record
 
@@ -159,9 +160,6 @@ def confirm_dead_letter(job_id: str, *, firestore_client: Any = None) -> Optiona
 
     confirmed, did_transition = firestore.transactional(_txn)(client.transaction())
     if confirmed is not None and did_transition:
-        record_queue_rows(
-            'sync_dead_letters', 'done', accepted_at=confirmed.get('created_at'), disposition='dead_letter'
-        )
         _emit_confirmed(confirmed)
     return confirmed
 

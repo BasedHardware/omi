@@ -192,7 +192,7 @@ def rules() -> list[dict]:
                 uid,
                 f'Queue {kind} ({threshold}{suffix})',
                 expr,
-                '{{ $labels.queue }} — ' + descriptions[kind],
+                descriptions[kind],
                 owner=owner,
                 critical=critical,
             )
@@ -200,7 +200,7 @@ def rules() -> list[dict]:
     for hold in HOLDS:
         if hold.review_by is None:
             continue
-        expr = f'time() - max(omi_queue_hold_review_by_seconds{{{PROJECT},hold="{hold.name}"}})'
+        expr = f'time() - max(omi_queue_hold_review_by_seconds{{{PROJECT},cluster="__run__",namespace="backend-sync",hold="{hold.name}"}})'
         rendered.append(
             _flow_rule(
                 f'omi-hold-{hold.name}',

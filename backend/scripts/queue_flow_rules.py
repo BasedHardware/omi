@@ -52,7 +52,7 @@ def _task_delta(window, metric, filters, event):
 
 def _stock(queue, stock, family, *, fresh=True):
     machine, state = stock.split(':')
-    labels = f'{{{PROJECT},namespace="backend-sync",machine="{machine}",state="{state}"}}'
+    labels = f'{{{PROJECT},cluster="__run__",namespace="backend-sync",machine="{machine}",state="{state}"}}'
     observed = 'omi_batch_pipeline_census_state_observed_at_seconds' + labels
     value = family + labels
     if fresh:
