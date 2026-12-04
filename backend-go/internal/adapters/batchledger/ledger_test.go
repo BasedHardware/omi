@@ -22,9 +22,10 @@ const (
 	contentCollection = "sync_content_ledger_local"
 	contentPath       = "users/" + ownerID + "/" + contentCollection + "/content"
 	conversationPath  = "users/" + ownerID + "/conversations/target"
-	privacyPath       = privacyCollection + "/" + ownerID
-	globalEpochPath   = "batch_pipeline_privacy_global/epoch"
-	deletedPath       = "users/" + ownerID + "/" + tombstones + "/target"
+	// privacyPath uses the key produced by Python for synthetic-owner.
+	privacyPath     = privacyCollection + "/90f9d7c2dc3a74b071652feddec532207e1aad02a37030875aa70b9266e8a4e8"
+	globalEpochPath = "batch_pipeline_privacy_global/epoch"
+	deletedPath     = "users/" + ownerID + "/" + tombstones + "/target"
 )
 
 type testMeter struct {
@@ -158,6 +159,30 @@ func TestAdmissionBridgeReplaysFirstHandleAndMetersFence(t *testing.T) {
 	}
 	if later, _ := f.row(t, contentPath); !later.Equal(version) || f.meter.counts["write"] != 1 {
 		t.Fatal("replay rewrote the admission")
+	}
+}
+
+func TestBindingUsesPythonPrivacyKey(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	receipt := f.receipt()
+	a := queue.AdmittingForTest(t, ownerID)
+	rawUIDPath := privacyCollection + "/" + ownerID
+
+	f.put(t, rawUIDPath, privacyFields(7, "", "22222222222222222222222222222222"))
+	f.put(t, privacyPath, privacyFields(8, "purging", "33333333333333333333333333333333"))
+	if _, err := f.ledger.BindAdmission(t.Context(), a, receipt); !errors.Is(err, ErrPrivacy) {
+		t.Fatalf("stale admission under Python privacy key = %v", err)
+	}
+	if f.bench.Exists(t, contentPath) {
+		t.Fatal("stale admission created a ledger row")
+	}
+
+	f.put(t, rawUIDPath, privacyFields(8, "purging", "44444444444444444444444444444444"))
+	f.put(t, privacyPath, privacyFields(8, "", "55555555555555555555555555555555"))
+	receipt.Authority.PrivacyGeneration = 8
+	if _, err := f.ledger.BindAdmission(t.Context(), a, receipt); err != nil {
+		t.Fatalf("current admission under Python privacy key = %v", err)
 	}
 }
 

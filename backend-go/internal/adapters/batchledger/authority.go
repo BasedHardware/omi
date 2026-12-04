@@ -17,7 +17,7 @@ type privacy struct {
 }
 
 func (t transaction) privacy(uid string) (privacy, error) {
-	ref, err := docstore.Doc(privacyCollection, uid)
+	ref, err := docstore.Doc(privacyCollection, ownerKey(uid))
 	if err != nil {
 		return privacy{}, err
 	}

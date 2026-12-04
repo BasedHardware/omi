@@ -12,7 +12,7 @@ the binary supplies an authoritative funding observer through `AdmissionPolicy`.
 | F4 binds the complete intake's digest once and recovers the first handle after an ambiguous reply. | `TestAdmissionBridgeReplaysFirstHandleAndMetersFence` |
 | Fresh admission requires an authoritative funding observation. | `TestFreshAdmissionRequiresAuthoritativeFunding` |
 | Binding refuses foreign-tenant calls and preserves a legacy claimant. | `TestBindingPreservesLegacyClaimAndChecksTenant` |
-| E7 reads the marker, global epoch, UID-keyed privacy authority, and each distinct source or target tombstone inside the admission write transaction. | `TestBindingRefusesErasedAuthorities`, `TestAdmissionBridgeReplaysFirstHandleAndMetersFence`, `TestGlobalFreezeSerializesWithVisibleWrite` |
+| E7 reads the marker, global epoch, Python-keyed privacy authority, and each distinct source or target tombstone inside the admission write transaction. | `TestBindingUsesPythonPrivacyKey`, `TestBindingRefusesErasedAuthorities`, `TestAdmissionBridgeReplaysFirstHandleAndMetersFence`, `TestGlobalFreezeSerializesWithVisibleWrite` |
 | The pin serializes with admission. Hand-back carries both the log tail and the original capture watermark, advances the epoch, and replays without writing. | `TestBindSerializesWithPinFlip`, `TestHandBackCarriesHeadAndFencesOldAdmission` |
 | An expired capability aborts a staged write before commit. | `TestFencedWriteLosesLeaseBeforeCommit` |
 | An exact F3 part receipt replays without writing. A changed digest or tombstoned target is refused. | `TestPartReplayWritesNothingAndHonorsTargetTombstone` |
@@ -35,7 +35,8 @@ An owner-cancel fence lives on the content-ID document. The current
 prepared-upload lookup through `CancelContent`. With no lookup configured, the
 port refuses cancellation.
 
-The UID-keyed privacy authority must have a valid schema-1 memo token and
-server update time. A missing, frozen, or malformed global epoch refuses
-work. Firestore serializes authority and epoch changes against fenced writes.
+The privacy authority at `batch_pipeline_privacy/{hex(sha256(uid))}` must have
+a valid schema-1 memo token and server update time. A missing, frozen, or
+malformed global epoch refuses work. Firestore serializes authority and epoch
+changes against fenced writes.
 This adapter writes no privacy authority fields.
