@@ -49,6 +49,8 @@ func encodeReceipt(receipt batch.AssignmentReceipt, now time.Time) map[string]an
 		"capture_at": receipt.CaptureAt, "audio_end": receipt.AudioEnd, "outputs": outputs,
 		"audio": map[string]any{"uri": receipt.Audio.URI, "generation": receipt.Audio.Generation},
 		"state": state, "persisted_at": float64(now.UnixMicro()) / 1e6,
+		"incoming_segment_count": receipt.IncomingSegments, "speaker_scope": receipt.SpeakerScope,
+		"privacy_conversation_ids": receipt.ID.Authority.ConversationIDs,
 	}
 	if receipt.HoldReason != "" {
 		row["hold_reason"] = receipt.HoldReason
@@ -86,6 +88,7 @@ func (r *Reader) replay(id batch.EffectID, digest string, raw any) (batch.Assign
 		Disposition: batch.PartDisposition(value[string](row, "disposition")), HoldReason: value[string](row, "hold_reason"),
 		PartIndex: int(value[int64](row, "part_index")), PartCount: int(value[int64](row, "part_count")),
 		CaptureAt: value[float64](row, "capture_at"), AudioEnd: value[float64](row, "audio_end"),
+		IncomingSegments: int(value[int64](row, "incoming_segment_count")), SpeakerScope: value[string](row, "speaker_scope"),
 		Audio: batch.ObjectRef{URI: value[string](audio, "uri"), Generation: value[int64](audio, "generation")},
 	}
 	receipt.ID, receipt.Digest = id, stored
@@ -99,7 +102,16 @@ func (r *Reader) replay(id batch.EffectID, digest string, raw any) (batch.Assign
 		}
 		receipt.Outputs = append(receipt.Outputs, output)
 	}
-	if err := r.checkIDs(receiptIDs(receipt)); err != nil {
+	for _, rawID := range value[[]any](row, "privacy_conversation_ids") {
+		cid, ok := rawID.(string)
+		if !ok || cid == "" {
+			return batch.AssignmentReceipt{}, ErrReplayConflict
+		}
+		if !slices.Contains(receipt.ID.Authority.ConversationIDs, cid) {
+			receipt.ID.Authority.ConversationIDs = append(slices.Clone(receipt.ID.Authority.ConversationIDs), cid)
+		}
+	}
+	if err := r.checkIDs(slices.Concat(receiptIDs(receipt), receipt.ID.Authority.ConversationIDs)); err != nil {
 		return batch.AssignmentReceipt{}, err
 	}
 	return receipt, nil

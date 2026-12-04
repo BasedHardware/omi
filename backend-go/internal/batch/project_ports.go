@@ -181,14 +181,16 @@ type SurvivorInterval struct {
 // no-conversation part. It binds the exact group and the downstream inputs.
 type AssignmentReceipt struct {
 	EffectReceipt
-	Disposition PartDisposition
-	PartIndex   int
-	PartCount   int
-	HoldReason  string
-	Audio       ObjectRef
-	CaptureAt   float64
-	AudioEnd    float64
-	Outputs     []ProjectionOutput
+	Disposition      PartDisposition
+	PartIndex        int
+	PartCount        int
+	HoldReason       string
+	IncomingSegments int
+	SpeakerScope     string
+	Audio            ObjectRef
+	CaptureAt        float64
+	AudioEnd         float64
+	Outputs          []ProjectionOutput
 }
 
 // ProjectionWrites owns the atomic assignment effect. A lost reply is recovered

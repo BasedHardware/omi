@@ -105,10 +105,12 @@ func prepare(ctx context.Context, tx pgx.Tx, owner batch.Owner, upload batch.Upl
 	if err := checkIntakeFence(ctx, tx, owner, generation, decision.UploadID, upload.ConversationID, decision.Units); err != nil {
 		return rules.AdmissionDecision{}, err
 	}
+	projectionEnvelope := upload
+	projectionEnvelope.Units, projectionEnvelope.Archive = nil, nil
 	if _, err := tx.Exec(ctx, `INSERT INTO batch_uploads
-        (uid,engine_epoch,upload_id,content_id,envelope_digest,privacy_generation,unit_count,state)
-        VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,'binding')`,
-		owner.ID, owner.Epoch, decision.UploadID, upload.ContentID, decision.Digest, generation, len(decision.Units)); err != nil {
+        (uid,engine_epoch,upload_id,content_id,envelope_digest,privacy_generation,unit_count,state,projection_envelope)
+        VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,'binding',$8)`,
+		owner.ID, owner.Epoch, decision.UploadID, upload.ContentID, decision.Digest, generation, len(decision.Units), projectionEnvelope); err != nil {
 		return rules.AdmissionDecision{}, fmt.Errorf("write batch intake: %w", err)
 	}
 	for _, item := range decision.Units {

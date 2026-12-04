@@ -31,6 +31,7 @@ RESPONSES = {
     'refused_422': 422,
     'retry_503': 503,
 }
+GO_STATUS_PREFIX = 'bp_go_'
 _HANDLE = re.compile(r'[A-Za-z0-9_-]{1,128}')
 
 
@@ -188,7 +189,7 @@ def admission_envelope(
         'owner_id': binding.owner_id,
         'engine_epoch': pin.epoch,
         'privacy_generation': binding.privacy_generation,
-        'upload_id': binding.job_id,
+        'upload_id': GO_STATUS_PREFIX + binding.job_id.removeprefix('bp_'),
         'content_id': binding.content_id,
         'lane': lane,
         'total_files': total_files,

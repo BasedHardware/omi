@@ -78,6 +78,14 @@ func (s Compute) ClaimGPU(ctx context.Context, request PullRequest) ([]queue.Lea
 	return append(fresh, deep...), err
 }
 
+// InvalidComputeReport identifies semantic worker evidence failures.
+type InvalidComputeReport struct{ Err error }
+
+func (e *InvalidComputeReport) Error() string {
+	return "batch: invalid compute report: " + e.Err.Error()
+}
+func (e *InvalidComputeReport) Unwrap() error { return e.Err }
+
 // ErrExternalDurationFilter means the queue cannot prefilter a narrow GPU pool.
 var ErrExternalDurationFilter = errors.New("batch: external duration filter unavailable")
 
@@ -280,7 +288,11 @@ func decideExternal(input rules.ComputeInput, report Settlement) (rules.ComputeD
 	if report.Result != nil && report.Result.Operation != queue.OperationID(report.Lease.JobKey, StepCompute) {
 		return rules.ComputeDecision{Disposition: rules.ComputeStale}, queue.ErrLease
 	}
-	return rules.DecideCompute(input, uriDigest(input.Unit.Audio.URI))
+	decision, err := rules.DecideCompute(input, uriDigest(input.Unit.Audio.URI))
+	if err != nil {
+		return decision, &InvalidComputeReport{Err: err}
+	}
+	return decision, nil
 }
 
 func (s Compute) externalFacts(ctx context.Context, a queue.Admitting, lease ExternalLease, unit Unit) (ComputePolicyRequest, Authority, error) {

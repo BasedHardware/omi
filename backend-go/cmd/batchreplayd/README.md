@@ -23,3 +23,9 @@ to group its findings by lane and family.
 | --- | --- |
 | Checkpoint and records require a valid step sequence. A malformed request cannot advance the sequence. | `TestProtocolRejectsOutOfSequenceRequests` |
 | The candidate accepts only the local Postgres bootstrap endpoint. | `TestDatabaseRejectsNonLocalAndAlternateEndpoints` |
+
+`TestRecordedStrictSilenceThroughKernelAndFirestore` drives recorded S12 through
+the Go admission bridge, a real external queue claim, atomic compute settlement,
+ordered commit, the Firestore empty-part receipt and completed phone status.
+It uses local queue-transaction fixtures for the pending Platform APIs. It
+does not replace the protocol replay's broader kernel-vs-Python parity run.

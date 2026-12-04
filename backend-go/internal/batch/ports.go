@@ -27,9 +27,12 @@ type Authority struct {
 
 // AdmissionReceipt proves the ledger was bound to the prepared upload digest.
 type AdmissionReceipt struct {
-	Authority Authority
-	Digest    string
-	Accepted  time.Time
+	Authority     Authority
+	Digest        string
+	Accepted      time.Time
+	Lane          rules.Lane
+	TotalFiles    int
+	TotalSegments int
 }
 
 // Intake is the cross-store admission protocol. Prepare is inert and immutable;
@@ -189,6 +192,10 @@ type CommitRequest struct {
 type CommitResult struct {
 	Decision          rules.MergeDecision
 	PendingProjection []rules.LogEntry
+	// RequestEntry is the triggering unit's immutable entry, even when its
+	// projection cursor has already advanced. It is present iff committed.
+	RequestCommitted bool
+	RequestEntry     *rules.LogEntry
 }
 
 // Store owns Postgres batch facts. Commit drains under the owner-row lock.

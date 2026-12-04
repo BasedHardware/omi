@@ -82,6 +82,7 @@ func decodeAssignment(id batch.EffectID, row document, index, count int) (batch.
 	}
 	r := batch.AssignmentReceipt{
 		EffectReceipt: effect,
+		Disposition:   batch.PartDisposition(field[string](row, "disposition")),
 		PartIndex:     index, PartCount: count,
 		CaptureAt: number(row["capture_at"]), AudioEnd: number(row["audio_end"]),
 		Audio: batch.ObjectRef{URI: field[string](audio, "uri"), Generation: field[int64](audio, "generation")},
@@ -93,7 +94,7 @@ func decodeAssignment(id batch.EffectID, row document, index, count int) (batch.
 			return batch.AssignmentReceipt{}, batch.ErrProjectionInvariant
 		}
 		r.Outputs = append(r.Outputs, batch.ProjectionOutput{
-			ConversationID: cid, Language: field[string](out, "language"),
+			ConversationID: cid, Created: field[bool](out, "created"), Language: field[string](out, "language"),
 			PlaybackRequired: field[bool](out, "audio_required"), EnrichmentRequired: field[bool](out, "enrichment_required"),
 			EndTail: field[bool](out, "end_tail"),
 		})

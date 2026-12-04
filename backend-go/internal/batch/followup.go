@@ -45,6 +45,7 @@ var ErrFollowupGone = errors.New("batch follow-up: source or output erased")
 // FollowupPart describes a receipted assignment part. None of these fields
 // contain transcript text. Outputs are in assignment order (primary first).
 type FollowupPart struct {
+	Disposition           PartDisposition
 	ID                    EffectID
 	Outputs               []string
 	OutputPolicies        []ProjectionOutput
@@ -76,7 +77,8 @@ func FollowupPartFromAssignment(r FollowupRequest) FollowupPart {
 	unit := r.Snapshot.Unit
 	a := r.Assignment
 	part := FollowupPart{
-		ID: a.ID, OutputPolicies: a.Outputs, Audio: a.Audio,
+		ID: a.ID, Disposition: a.Disposition, OutputPolicies: a.Outputs, Audio: a.Audio,
+		SpeakerScope: a.SpeakerScope, IncomingSegments: a.IncomingSegments,
 		CaptureAt: unit.Position.CaptureAt, Duration: unit.DurationSeconds,
 		PartStart: a.CaptureAt, PartEnd: a.AudioEnd, SourceConversationIDs: unit.SourceConversationIDs,
 		Protection: r.Snapshot.Upload.Binding.DataProtectionLevel,

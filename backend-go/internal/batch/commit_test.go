@@ -100,7 +100,14 @@ func (s *memoryCommitStore) Commit(ctx context.Context, g queue.Guarded, req Com
 	if s.fault.crash(afterLogWrite, req.Key.SegmentID) {
 		return CommitResult{}, queue.ErrLease
 	}
-	return CommitResult{Decision: decision, PendingProjection: slices.Clone(s.log)}, nil
+	result := CommitResult{Decision: decision, PendingProjection: slices.Clone(s.log)}
+	for _, entry := range s.log {
+		if entry.Unit == req.Key {
+			result.RequestCommitted, result.RequestEntry = true, &entry
+			break
+		}
+	}
+	return result, nil
 }
 
 func TestCommitReclaimPreservesLogAndSuccessors(t *testing.T) {

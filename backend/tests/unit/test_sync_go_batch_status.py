@@ -35,6 +35,8 @@ def ledger(monkeypatch):
         'batch_go': {'status': VIEW},
     }
     client = Mock()
+    monkeypatch.setattr('google.cloud.firestore_v1.transactional', lambda fn: fn)
+    monkeypatch.setattr(sync, '_go_poll_privacy_blocked', lambda *_: False)
     user = client.collection.return_value.document
     query = user.return_value.collection.return_value.where
     get = query.return_value.limit.return_value.get
@@ -49,7 +51,7 @@ def ledger(monkeypatch):
     return row, user, query, get
 
 
-def test_go_poll_only_reads_the_authenticated_ledger_row(ledger):
+def test_go_poll_reads_the_authenticated_ledger_in_one_snapshot(ledger):
     _, user, query, get = ledger
     response = sync._read_sync_job_status(JOB, UID, None)
 
@@ -57,7 +59,8 @@ def test_go_poll_only_reads_the_authenticated_ledger_row(ledger):
     user.assert_called_once_with(UID)
     field_filter = query.call_args.kwargs['filter']
     assert (field_filter.field_path, field_filter.op_string, field_filter.value) == ('job_id', '==', JOB)
-    get.assert_called_once_with(timeout=5.0)
+    assert get.call_args.kwargs['timeout'] == 5.0
+    assert 'transaction' in get.call_args.kwargs
 
 
 def test_go_poll_missing_wrong_owner_or_unpinned_row_is_not_found(ledger):
@@ -119,3 +122,10 @@ def test_python_handles_do_not_access_go_status(monkeypatch):
     assert sync._read_sync_job_status('bp_python_upload', UID, None) == {'status': 'processing'}
     legacy.assert_called_once_with('bp_python_upload', UID)
     read.assert_not_called()
+
+
+def test_go_poll_redacts_when_current_authority_denies(ledger, monkeypatch):
+    monkeypatch.setattr(sync, '_go_poll_privacy_blocked', lambda *_: True)
+    blocked = sync._read_sync_job_status(JOB, UID, None)
+    assert blocked.status_code == 409
+    assert b'new_memories' not in blocked.body

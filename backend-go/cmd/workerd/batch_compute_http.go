@@ -136,9 +136,12 @@ func writeBatchCompute(w http.ResponseWriter, status int, value any) {
 }
 
 func batchComputeStatus(err error) int {
+	var invalid *batch.InvalidComputeReport
 	switch {
 	case errors.Is(err, queue.ErrLease), errors.Is(err, queue.ErrErased), errors.Is(err, queue.ErrAbsent):
 		return http.StatusConflict
+	case errors.As(err, &invalid):
+		return http.StatusUnprocessableEntity
 	}
 	return http.StatusServiceUnavailable
 }

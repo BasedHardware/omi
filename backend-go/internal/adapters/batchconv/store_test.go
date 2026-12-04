@@ -83,7 +83,7 @@ func (b *bench) group(fields map[string]json.RawMessage) batch.ConversationWrite
 		ID: b.id,
 		Receipt: batch.AssignmentReceipt{
 			EffectReceipt: batch.EffectReceipt{ID: b.id, Digest: "attempt-independent", ConversationID: "canonical", SpeechSeconds: 2.5},
-			PartCount:     1, Disposition: batch.PartAssigned, Outputs: []batch.ProjectionOutput{{
+			PartCount:     1, IncomingSegments: 3, SpeakerScope: "sync:synthetic", Disposition: batch.PartAssigned, Outputs: []batch.ProjectionOutput{{
 				ConversationID: "canonical", Created: true, ContentRevision: 1, Language: "en",
 				PlaybackRequired: true, EnrichmentRequired: true, Survivors: []batch.SurvivorInterval{{Start: 1, End: 3.5}},
 			}},
@@ -164,6 +164,11 @@ func TestReplayLeavesUpdateTimesUnchanged(t *testing.T) {
 	}
 	paths := []string{contentPath, "users/" + testOwner + "/conversations/canonical"}
 	before := revisions(t, b, paths)
+	readback, found, err := b.store.ReadAssignment(t.Context(), g, group.ID)
+	if err != nil || !found || readback.IncomingSegments != 3 || readback.SpeakerScope != "sync:synthetic" ||
+		!slices.Equal(readback.ID.Authority.ConversationIDs, group.ID.Authority.ConversationIDs) {
+		t.Fatalf("missing playback metadata on assignment replay: %+v, %v", readback, err)
+	}
 	got, err := b.store.ApplyWriteGroup(t.Context(), g, group)
 	first.Changed = false
 	if err != nil || !equalJSON(t, first, got) {

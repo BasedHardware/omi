@@ -58,6 +58,7 @@ type Config struct {
 	ContentCollection string
 	AdmissionPolicy   AdmissionPolicy
 	CancelContent     CancelContent
+	CompletionBilling CompletionBilling
 }
 
 // Ledger uses the canonical content ledger and owner pin in the configured database.

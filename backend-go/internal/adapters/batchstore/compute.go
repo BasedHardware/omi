@@ -91,9 +91,9 @@ func leasedUnit(ctx context.Context, tx pgx.Tx, lease batch.ExternalLease) (batc
         JOIN queue_jobs q ON q.uid=u.uid AND q.subject COLLATE "C"=u.unit_id
         WHERE u.uid=$1 AND u.engine_epoch=$2 AND u.unit_id=$3 AND u.state='pending'
         AND u.privacy_generation >= o.erased_generation AND q.job_key=$4
-        AND q.lease_token=$5 AND q.attempts=$6 AND q.state='leased' AND NOT q.initializing
+        AND q.lease_token=$5 AND q.state='leased' AND NOT q.initializing
         AND q.lease_until > clock_timestamp() FOR UPDATE OF q`,
-		key.OwnerID, key.Epoch, key.SegmentID, lease.JobKey, lease.Token, lease.Attempt).Scan(&unit, &kind, &capture)
+		key.OwnerID, key.Epoch, key.SegmentID, lease.JobKey, lease.Token).Scan(&unit, &kind, &capture)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return batch.Unit{}, queue.ErrLease
 	}
