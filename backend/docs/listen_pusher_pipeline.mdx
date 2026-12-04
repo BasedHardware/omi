@@ -6792,7 +6792,8 @@ continuation rollout off. An HTTP budget cut uses
 headers in every rollout mode. A replay of a completed row returns the existing
 conversation response, independent of enrichment capacity. An aged claim can be retaken
 only if the lease observed at intake still matches, using the stored transcript.
-See the [SCA-4146 change note](listen_pusher_pipeline/changes/2026-11-28-keyed-ios-from-segments-budget.md).
+See the [SCA-4146 change note](listen_pusher_pipeline/changes/2026-11-28-keyed-ios-from-segments-budget.md). The timing event marks the
+rollout cohort with `continued` ([SCA-3846 change note](listen_pusher_pipeline/changes/2026-12-04-from-segments-continued-cohort-field.md)).
 
 ### Mobile Standard batch admission (default off)
 

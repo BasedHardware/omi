@@ -501,12 +501,17 @@ def load_app_tools(uid: str) -> List[BaseTool]:
 
         # Only load tools if app has chat_tools defined
         if app.chat_tools and len(app.chat_tools) > 0:
-            # Extract MCP config from external_integration if present
-            mcp_server_url: Optional[str] = None
-            mcp_oauth_tokens: Optional[Dict[str, Any]] = None
-            if app.external_integration:
-                mcp_server_url = app.external_integration.mcp_server_url
-                mcp_oauth_tokens = app.external_integration.mcp_oauth_tokens
+            mcp_server_url = app.external_integration.mcp_server_url if app.external_integration else None
+            mcp_oauth_tokens = None
+            if mcp_server_url:
+                if app.uid == uid:
+                    mcp_oauth_tokens = app_data['external_integration'].get('mcp_oauth_tokens')
+                elif app.private or not app.approved:
+                    continue
+                elif app_data['external_integration'].get('mcp_oauth_tokens'):
+                    # Credentials belong to the owner. A non-owner call can only fail
+                    # with 401, and those failures would count toward auto-disable.
+                    continue
 
             for app_tool in app.chat_tools:
                 try:

@@ -547,8 +547,8 @@ def test_quarantine_fenced_revokes_only_fenced_leases_and_retries(h):
     put_all(
         h,
         [
-            ('jobs', 'leased', job(h, 'leased', state='leased', token='t1', lease_until=99.0)),
-            ('jobs', 'retry', job(h, 'retry', state='retry', token='t2', available_at=5.0)),
+            ('jobs', 'leased', job(h, 'leased', state='leased', token='t1', lease_until=99.0, merge_pending=True)),
+            ('jobs', 'retry', job(h, 'retry', state='retry', token='t2', available_at=5.0, merge_pending=True)),
             ('jobs', 'ready', job(h, 'ready', state='ready')),
             ('jobs', 'other', job(h, 'other', owner='p', state='leased', token='t3', lease_until=99.0)),
         ],
@@ -559,7 +559,9 @@ def test_quarantine_fenced_revokes_only_fenced_leases_and_retries(h):
     revoked = h.store.run(lambda tx: tx.get('jobs', 'leased'))
     assert revoked['state'] == 'privacy_blocked' and revoked['token'] == '' and revoked['lease_until'] == 0.0
     assert revoked['privacy_blocked_at'] == 10.0 and revoked['owner_id'] == h.uid('o')  # identity untouched
+    assert revoked['merge_pending'] is False  # a fenced unit must not hold the owner's merge FIFO
     assert h.store.quarantine_fenced('retry', 11.0) is True
+    assert h.store.run(lambda tx: tx.get('jobs', 'retry'))['merge_pending'] is False
     assert h.store.quarantine_fenced('ready', 11.0) is False  # not a detached lease/retry
     assert h.store.quarantine_fenced('other', 11.0) is False  # other owner unfenced
     assert h.store.quarantine_fenced('leased', 12.0) is False  # already revoked
@@ -1166,9 +1168,11 @@ def test_merge_poll_preserves_recovery_and_durable_terminal_transitions(h, monke
     h.customer.block_privacy(h.uid('p'))
     assert h.store.quarantine_fenced('fenced', 152)
     fenced = h.store.run(lambda tx: tx.get('jobs', 'fenced'))
-    assert fenced['state'] == 'privacy_blocked' and fenced['merge_pending'] is True
+    # A privacy-fenced unit leaves the owner's merge FIFO: nothing ever moves it out of privacy_blocked, so a
+    # merge_pending head would wedge every later recording of that owner (2026-12-03: 1,167 wedged units).
+    assert fenced['state'] == 'privacy_blocked' and fenced['merge_pending'] is False
     pending = h.store.run(lambda tx: tx.first_pending(fenced['owner_key']))
-    assert pending['segment_id'] == 'fenced'
+    assert pending is None or pending['segment_id'] != 'fenced'
 
 
 def test_held_merge_owners_rotates_markers_and_resolves_the_owner_from_pending_work(h):
