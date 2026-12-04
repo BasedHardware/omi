@@ -251,17 +251,22 @@ func (c Case) Seed(t *testing.T, b docstoretest.Bench) {
 	write(t, b, c.initial)
 }
 
-// Advance applies later Python writes for a staged case. Call between shadow passes.
-func (c Case) Advance(t *testing.T, b docstoretest.Bench) {
+// Advance applies later Python writes and returns their exact emulator update times.
+func (c Case) Advance(t *testing.T, b docstoretest.Bench) map[string]time.Time {
 	t.Helper()
-	write(t, b, c.later)
+	return write(t, b, c.later)
 }
 
-func write(t *testing.T, b docstoretest.Bench, docs []document) {
+func write(t *testing.T, b docstoretest.Bench, docs []document) map[string]time.Time {
 	t.Helper()
+	updates := make(map[string]time.Time, len(docs))
 	for _, doc := range docs {
-		if _, err := b.Raw.Doc(doc.path).Set(t.Context(), doc.fields); err != nil {
+		ref := b.Raw.Doc(doc.path)
+		result, err := ref.Set(t.Context(), doc.fields)
+		if err != nil {
 			t.Fatalf("write synthetic Python state: %v", err)
 		}
+		updates[ref.Path] = result.UpdateTime
 	}
+	return updates
 }
