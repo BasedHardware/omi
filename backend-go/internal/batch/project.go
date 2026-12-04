@@ -280,6 +280,7 @@ func (p ProjectWorker) readOrAssignPart(ctx context.Context, g queue.Guarded, in
 			if err != nil {
 				return AssignmentPlan{}, err
 			}
+			plan.Group.ReadSet = observed.ReadSet
 			return prepareAssignment(observed, id, plan)
 		})
 	}
