@@ -5039,5 +5039,15 @@
     "recapScreenTimeTitle": "Waktu layar",
     "recapScreenTimeExplainer": "Dari Omi untuk Mac. Jeda lebih dari 5 menit tidak dihitung.",
     "recapNoMemories": "Tidak ada kenangan baru di rekap ini.",
-    "recapNoTasks": "Tidak ada tugas baru di rekap ini."
+    "recapNoTasks": "Tidak ada tugas baru di rekap ini.",
+    "newOwnerOfferTitle": "Sebelum kamu pergi",
+    "newOwnerOfferSubtitle": "Dapatkan tahun pertama Omi Pro dengan harga khusus pemilik baru, hanya sekali.",
+    "newOwnerOfferPeriod": "untuk tahun pertama",
+    "newOwnerOfferThen": "Lalu {regular}/tahun. Batalkan kapan saja.",
+    "newOwnerOfferEnds": "Penawaran berakhir {date}",
+    "newOwnerOfferCta": "Ambil penawaran",
+    "newOwnerOfferFinePrint": "{price} ditagih hari ini. Diperpanjang dengan {regular}/tahun kecuali kamu batalkan di Pengaturan > Paket & Penggunaan.",
+    "newOwnerOfferRowMinutesMeta": "Tahun pertama Pro seharga {price} sampai {date}",
+    "newOwnerOfferLastDayTitle": "Hari terakhir harga pemilik baru",
+    "newOwnerOfferLastDayMeta": "Harga {price} untuk tahun pertama Pro berakhir {date}"
 }
