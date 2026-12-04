@@ -12520,5 +12520,11 @@
     "newOwnerOfferFinePrint": "Danas se naplaćuje {price}. Obnavlja se po cijeni od {regular}/godina, osim ako ne otkažete u „Postavke > Plan & Upotreba“.",
     "newOwnerOfferRowMinutesMeta": "Prva godina Pro za {price} do {date}",
     "newOwnerOfferLastDayTitle": "Posljednji dan cijene za nove vlasnike",
-    "newOwnerOfferLastDayMeta": "Cijena od {price} za prvu godinu Pro ističe {date}"
+    "newOwnerOfferLastDayMeta": "Cijena od {price} za prvu godinu Pro ističe {date}",
+    "captureStallPhoneTitle": "Recordings aren't uploading",
+    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
+    "captureStallPhoneFix": "Fix",
+    "captureStallDeviceTitle": "Audio is stuck on your Omi",
+    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
+    "captureStallDeviceRetry": "Retry"
 }

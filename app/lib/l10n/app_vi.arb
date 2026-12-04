@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "Hôm nay thanh toán {price}. Gia hạn với giá {regular}/năm trừ khi bạn hủy trong Cài đặt > Gói & Mức sử dụng.",
     "newOwnerOfferRowMinutesMeta": "Năm đầu tiên của Pro giá {price} đến {date}",
     "newOwnerOfferLastDayTitle": "Ngày cuối cùng của giá dành cho chủ sở hữu mới",
-    "newOwnerOfferLastDayMeta": "Giá {price} cho năm đầu tiên của Pro kết thúc vào {date}"
+    "newOwnerOfferLastDayMeta": "Giá {price} cho năm đầu tiên của Pro kết thúc vào {date}",
+    "captureStallPhoneTitle": "Recordings aren't uploading",
+    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
+    "captureStallPhoneFix": "Fix",
+    "captureStallDeviceTitle": "Audio is stuck on your Omi",
+    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
+    "captureStallDeviceRetry": "Retry"
 }

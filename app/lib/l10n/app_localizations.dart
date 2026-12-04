@@ -29336,6 +29336,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pro\'s first year for {price} ends {date}'**
   String newOwnerOfferLastDayMeta(String price, String date);
+
+  /// Home row title: recordings kept on the phone have not uploaded for hours.
+  ///
+  /// In en, this message translates to:
+  /// **'Recordings aren\'t uploading'**
+  String get captureStallPhoneTitle;
+
+  /// Home row line under captureStallPhoneTitle. {minutes} is how many minutes of audio wait on the phone (at least 10); {hours} is how many hours nothing has uploaded (at least 6). 'min' and 'h' are short units.
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes} min are waiting on your phone and haven\'t moved for {hours} h.'**
+  String captureStallPhoneMessage(int minutes, int hours);
+
+  /// Button on the 'Recordings aren't uploading' Home row; opens the offline sync details where uploads can be retried.
+  ///
+  /// In en, this message translates to:
+  /// **'Fix'**
+  String get captureStallPhoneFix;
+
+  /// Home row title: audio recorded on the connected Omi device has not transferred to the phone for hours.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio is stuck on your Omi'**
+  String get captureStallDeviceTitle;
+
+  /// Home row line under captureStallDeviceTitle. {minutes} is how many minutes of audio are still on the Omi device (at least 30); {hours} is how many hours nothing has transferred (at least 6). 'min' and 'h' are short units.
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes} min haven\'t come off your Omi for {hours} h.'**
+  String captureStallDeviceMessage(int minutes, int hours);
+
+  /// Button on the 'Audio is stuck on your Omi' Home row; retries the transfer from the device.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get captureStallDeviceRetry;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

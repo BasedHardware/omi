@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "Šodien tiek iekasēts maksājums {price}. Atjaunojas par {regular}/gadā, ja vien neatcelsiet sadaļā “Iestatījumi > Plāns un lietojums”.",
     "newOwnerOfferRowMinutesMeta": "Pro pirmais gads par {price} līdz {date}",
     "newOwnerOfferLastDayTitle": "Jauno īpašnieku cenas pēdējā diena",
-    "newOwnerOfferLastDayMeta": "Pro pirmā gada cena {price} ir spēkā līdz {date}"
+    "newOwnerOfferLastDayMeta": "Pro pirmā gada cena {price} ir spēkā līdz {date}",
+    "captureStallPhoneTitle": "Recordings aren't uploading",
+    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
+    "captureStallPhoneFix": "Fix",
+    "captureStallDeviceTitle": "Audio is stuck on your Omi",
+    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
+    "captureStallDeviceRetry": "Retry"
 }

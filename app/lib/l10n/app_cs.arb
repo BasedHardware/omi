@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "Dnes bude strženo {price}. Předplatné se obnoví za {regular}/rok, pokud ho nezrušíte v „Nastavení > Plán a využití“.",
     "newOwnerOfferRowMinutesMeta": "První rok Pro za {price} do {date}",
     "newOwnerOfferLastDayTitle": "Poslední den ceny pro nové majitele",
-    "newOwnerOfferLastDayMeta": "Cena {price} za první rok Pro končí {date}"
+    "newOwnerOfferLastDayMeta": "Cena {price} za první rok Pro končí {date}",
+    "captureStallPhoneTitle": "Recordings aren't uploading",
+    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
+    "captureStallPhoneFix": "Fix",
+    "captureStallDeviceTitle": "Audio is stuck on your Omi",
+    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
+    "captureStallDeviceRetry": "Retry"
 }

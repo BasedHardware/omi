@@ -5049,5 +5049,11 @@
     "newOwnerOfferFinePrint": "{price} ditagih hari ini. Diperpanjang dengan {regular}/tahun kecuali kamu batalkan di Pengaturan > Paket & Penggunaan.",
     "newOwnerOfferRowMinutesMeta": "Tahun pertama Pro seharga {price} sampai {date}",
     "newOwnerOfferLastDayTitle": "Hari terakhir harga pemilik baru",
-    "newOwnerOfferLastDayMeta": "Harga {price} untuk tahun pertama Pro berakhir {date}"
+    "newOwnerOfferLastDayMeta": "Harga {price} untuk tahun pertama Pro berakhir {date}",
+    "captureStallPhoneTitle": "Recordings aren't uploading",
+    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
+    "captureStallPhoneFix": "Fix",
+    "captureStallDeviceTitle": "Audio is stuck on your Omi",
+    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
+    "captureStallDeviceRetry": "Retry"
 }

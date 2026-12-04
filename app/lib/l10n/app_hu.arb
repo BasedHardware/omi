@@ -5110,5 +5110,11 @@
     "newOwnerOfferFinePrint": "Ma {price} kerül terhelésre. Megújul {regular}/év áron, hacsak nem mondod le: Beállítások > Előfizetés és használat.",
     "newOwnerOfferRowMinutesMeta": "A Pro első éve {price} áron, eddig: {date}",
     "newOwnerOfferLastDayTitle": "Utolsó nap az új tulajdonosi áron",
-    "newOwnerOfferLastDayMeta": "A Pro első éve {price} áron, az ajánlat vége: {date}"
+    "newOwnerOfferLastDayMeta": "A Pro első éve {price} áron, az ajánlat vége: {date}",
+    "captureStallPhoneTitle": "Recordings aren't uploading",
+    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
+    "captureStallPhoneFix": "Fix",
+    "captureStallDeviceTitle": "Audio is stuck on your Omi",
+    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
+    "captureStallDeviceRetry": "Retry"
 }
