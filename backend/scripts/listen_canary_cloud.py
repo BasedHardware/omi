@@ -20,7 +20,6 @@ from scripts.listen_canary_permissions import ZONES
 from scripts.listen_canary_rollout import RolloutError, active_backend, run
 from scripts.listen_canary_routes import INCUMBENT, PROJECT, SECOND_SLOT, SHARES, URL_MAP, plan
 
-
 NAMESPACE = 'prod-omi-backend'
 RELEASES = {INCUMBENT: 'prod-omi-backend-listen', SECOND_SLOT: 'prod-omi-backend-listen-slot-b'}
 SLOT = {INCUMBENT: 'a', SECOND_SLOT: 'b'}
@@ -103,7 +102,9 @@ class Cloud:
 
     @staticmethod
     def pods(backend):
-        response = json.loads(kube('get', 'pods', '-l', f'app.kubernetes.io/instance={RELEASES[backend]}', '-o', 'json'))
+        response = json.loads(
+            kube('get', 'pods', '-l', f'app.kubernetes.io/instance={RELEASES[backend]}', '-o', 'json')
+        )
         return response['items']
 
     @staticmethod
@@ -147,8 +148,14 @@ class Cloud:
             raise RolloutError('incumbent is not ready')
         (identity,) = {self.pod_identity(pod) for pod in pods}
         self.journal = {
-            'run_id': self.run_id, 'incumbent': incumbent, 'candidate': candidate, 'revision': self.helm_revision(incumbent),
-            'pod_revision': identity[0], 'digest': identity[1], 'ready': len(pods), 'fingerprint': snapshot['fingerprint'],
+            'run_id': self.run_id,
+            'incumbent': incumbent,
+            'candidate': candidate,
+            'revision': self.helm_revision(incumbent),
+            'pod_revision': identity[0],
+            'digest': identity[1],
+            'ready': len(pods),
+            'fingerprint': snapshot['fingerprint'],
             'candidate_digest': self.image.rsplit('@', 1)[-1],
         }
         kube('create', 'configmap', JOURNAL, f'--from-literal=dispatch={json.dumps(self.journal)}')
@@ -161,8 +168,13 @@ class Cloud:
         if not existing or not existing['spec']['replicas']:
             command(*self.helm_argv, '--set', f'autoscaling.minReplicas={target}', timeout=300)
         else:
-            kube('patch', f'hpa/{RELEASES[candidate]}', '--type=merge', '-p',
-                 json.dumps({'spec': {'minReplicas': target}}))
+            kube(
+                'patch',
+                f'hpa/{RELEASES[candidate]}',
+                '--type=merge',
+                '-p',
+                json.dumps({'spec': {'minReplicas': target}}),
+            )
         if self.deployment(candidate)['spec']['replicas'] < target:
             kube('scale', f'deployment/{RELEASES[candidate]}', f'--replicas={target}')
         kube('rollout', 'status', f'deployment/{RELEASES[candidate]}', '--timeout=300s', timeout=320)
@@ -202,9 +214,7 @@ class Cloud:
                     raise RolloutError(f'{key} backend has an unexpected endpoint group')
                 attached_zones.add(match[1])
                 status = compute(f'{backend}/getHealth', method='POST', payload={'group': group['group']})
-                healthy_ips = {
-                    row['ipAddress'] for row in status['healthStatus'] if row['healthState'] == 'HEALTHY'
-                }
+                healthy_ips = {row['ipAddress'] for row in status['healthStatus'] if row['healthState'] == 'HEALTHY'}
                 if not healthy_ips:
                     raise RolloutError(f'{key} slot has an attached zone without a healthy endpoint')
                 attached_ips.update(healthy_ips)
@@ -232,8 +242,7 @@ class Cloud:
         operation_id = operation['name']
         if not re.fullmatch(r'[a-z0-9-]+', operation_id):
             raise RolloutError('unrecognized URL-map operation')
-        command('gcloud', 'compute', 'operations', 'wait', operation_id, '--global', f'--project={PROJECT}',
-                timeout=90)
+        command('gcloud', 'compute', 'operations', 'wait', operation_id, '--global', f'--project={PROJECT}', timeout=90)
         self.verify_route(following)
 
     @staticmethod
@@ -282,7 +291,9 @@ class Cloud:
         stt = Population(counter(STT, 'outcome="no_transcript"'), counter(STT, 'outcome=~"transcribed|no_transcript"'))
         stream = Population(counter(UPGRADES, 'outcome="server_error"'), counter(UPGRADES, 'outcome=~".+"'))
         exposure = self._scalar(f'sum(sum_over_time({SOCKETS}{{{selector}}}[300s]))', end) / 4
-        return Arm(slot, stt, SocketCloses(ends('reconnected|ended', 300), exposure), stream, Population(reconnected, known))
+        return Arm(
+            slot, stt, SocketCloses(ends('reconnected|ended', 300), exposure), stream, Population(reconnected, known)
+        )
 
     def evidence(self, stage, start, end):
         self.check_capacity(stage.share)
@@ -291,11 +302,15 @@ class Cloud:
             incumbent = self._arm(self.journal['incumbent'], start, end)
             complete = True
         except (ValueError, KeyError, OSError, RolloutError):
+
             def empty(backend):
                 return Arm(SLOT[backend], Population(0, 0), SocketCloses(0, 0))
+
             candidate, incumbent = empty(self.journal['candidate']), empty(self.journal['incumbent'])
             complete = False
-        return Evidence(stage, Window(start, end), Window(end - timedelta(minutes=5), end), candidate, incumbent, True, complete)
+        return Evidence(
+            stage, Window(start, end), Window(end - timedelta(minutes=5), end), candidate, incumbent, True, complete
+        )
 
     @staticmethod
     def record_verdict(evidence, verdict):
@@ -314,21 +329,28 @@ class Cloud:
     def _drain(self, backend, deadline):
         # Scale only after all remaining pods have zero observed sockets. The
         # Deployment remains at its prior capacity if the drain cannot settle.
-        if self.deployment(backend, optional=True) and self.pods(backend):
-            kube('delete', f'hpa/{RELEASES[backend]}', '--ignore-not-found')
+        deployment = self.deployment(backend, optional=True)
+        if deployment is None:
+            return
+        kube('delete', f'hpa/{RELEASES[backend]}', '--ignore-not-found')
         while True:
-            pods = Cloud.pods(backend)
-            if not pods:
+            desired = self.deployment(backend)['spec']['replicas']
+            pods = self.pods(backend)
+            if not desired and not pods:
                 return
             if monotonic() >= deadline:
                 raise RolloutError(f'{SLOT[backend]} drain incomplete')
-            active = self._metric(f'{SOCKETS}{{{self._selector(pods)}}}', datetime.now(timezone.utc))
-            if {row['metric']['pod'] for row in active} == {pod['metadata']['name'] for pod in pods} and all(
-                float(row['value'][1]) == 0 for row in active
-            ):
-                desired = self.deployment(backend)['spec']['replicas']
-                if desired:
-                    kube('scale', f'deployment/{RELEASES[backend]}', f'--current-replicas={desired}', f'--replicas={desired - 1}')
+            if desired and len(pods) == desired and all(self.healthy(pod) for pod in pods):
+                active = self._metric(f'{SOCKETS}{{{self._selector(pods)}}}', datetime.now(timezone.utc))
+                if {row['metric']['pod'] for row in active} == {pod['metadata']['name'] for pod in pods} and all(
+                    float(row['value'][1]) == 0 for row in active
+                ):
+                    kube(
+                        'scale',
+                        f'deployment/{RELEASES[backend]}',
+                        f'--current-replicas={desired}',
+                        f'--replicas={desired - 1}',
+                    )
             sleep(30)
 
     def rollback(self, journal):
@@ -356,14 +378,24 @@ class Cloud:
         kube('delete', 'configmap', JOURNAL, '--ignore-not-found')
 
     def commit(self, journal):
-        state = {'active': SLOT[journal['candidate']], 'digest': journal['candidate_digest'], 'run_id': journal['run_id']}
+        state = {
+            'active': SLOT[journal['candidate']],
+            'digest': journal['candidate_digest'],
+            'run_id': journal['run_id'],
+        }
         kube('patch', 'configmap', JOURNAL, '--type=merge', '-p', json.dumps({'data': {'promoted': json.dumps(state)}}))
 
     def drain_incumbent(self, journal, deadline):
         self._drain(journal['incumbent'], deadline)
-        receipt = {'active': SLOT[journal['candidate']], 'digest': journal['candidate_digest'], 'run_id': journal['run_id']}
+        receipt = {
+            'active': SLOT[journal['candidate']],
+            'digest': journal['candidate_digest'],
+            'run_id': journal['run_id'],
+        }
         manifest = {
-            'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': {'name': SERVING},
+            'apiVersion': 'v1',
+            'kind': 'ConfigMap',
+            'metadata': {'name': SERVING},
             'data': {'receipt': json.dumps(receipt)},
         }
         kube('apply', '-f', '-', input_text=json.dumps(manifest))
@@ -381,6 +413,21 @@ def helm_slot_argv(argv, release):
     return argv
 
 
+def recover(entry, metrics_token):
+    journal = json.loads(entry['data']['dispatch'])
+    backend = journal['candidate']
+    if backend not in RELEASES or journal['incumbent'] not in RELEASES or journal['incumbent'] == backend:
+        raise RolloutError('invalid recovery journal')
+    image = f'gcr.io/{PROJECT}/backend@{journal["candidate_digest"]}'
+    cloud = Cloud(image, journal['run_id'], metrics_token, [])
+    if 'promoted' in entry['data']:
+        if active_backend(compute(MAP)) != backend:
+            raise RolloutError('live route does not match the committed Listen slot')
+        cloud.drain_incumbent(journal, monotonic() + 600)
+    else:
+        cloud.rollback(journal)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=('select', 'argv', 'run', 'recover'))
@@ -390,6 +437,9 @@ def main():
     args = parser.parse_args()
 
     if args.operation == 'select':
+        journal = kube('get', 'configmap', JOURNAL, '--ignore-not-found', '-o', 'json')
+        if journal.strip():
+            raise RolloutError('unfinished weighted Listen rollout requires recovery')
         print(select_release(args.mode, os.environ.get('LISTEN_CANARY_ENABLED'), compute(MAP)))
     elif args.operation == 'argv':
         argv = args.argv_file.read_text().splitlines()
@@ -397,15 +447,7 @@ def main():
         args.argv_file.write_text('\n'.join(bound) + '\n')
     elif args.operation == 'recover':
         entry = json.loads(kube('get', 'configmap', JOURNAL, '-o', 'json'))
-        if 'promoted' in entry['data']:
-            raise RolloutError('weighted commit is complete; finish the incumbent drain')
-        journal = json.loads(entry['data']['dispatch'])
-        backend = journal['candidate']
-        if backend not in RELEASES or journal['incumbent'] not in RELEASES or journal['incumbent'] == backend:
-            raise RolloutError('invalid rollback journal')
-        image = f'gcr.io/{PROJECT}/backend@{journal["candidate_digest"]}'
-        cloud = Cloud(image, journal['run_id'], os.environ.get('MONITOR_GRAFANA_VIEWER_TOKEN'), [])
-        cloud.rollback(journal)
+        recover(entry, os.environ.get('MONITOR_GRAFANA_VIEWER_TOKEN'))
     else:
         if os.environ.get('LISTEN_CANARY_ENABLED') != 'true':
             raise RolloutError('weighted Listen mode is disabled')

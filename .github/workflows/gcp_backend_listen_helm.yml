@@ -453,12 +453,12 @@ jobs:
           use_auth_provider: ${{ inputs.mode == 'weighted' }}
 
       - name: Check weighted Listen route permissions
-        if: inputs.mode == 'weighted'
+        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'weighted' }}
         working-directory: backend
         run: python3 -m scripts.listen_canary_permissions
 
       - name: Resolve the production Listen slot
-        if: ${{ inputs.environment == 'prod' && (inputs.mode == 'deploy' || inputs.mode == 'rollback' || inputs.mode == 'weighted') }}
+        if: ${{ inputs.mode != 'evidence' && inputs.environment == 'prod' && (inputs.mode == 'deploy' || inputs.mode == 'rollback' || inputs.mode == 'weighted') }}
         env:
           DEPLOY_MODE: ${{ inputs.mode }}
           LISTEN_CANARY_ENABLED: ${{ vars.LISTEN_CANARY_ENABLED }}
@@ -888,6 +888,10 @@ jobs:
             --overrides-file "$LISTEN_HELM_ENV_OVERRIDES_ARGV" --output "$ARGV_FILE" \
             --image-reference "$BACKEND_LISTEN_IMAGE_REFERENCE" --environment "${{ vars.ENV }}" \
             --project "${{ vars.GCP_PROJECT_ID }}" --runtime-project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"
+          if [[ "${LISTEN_RELEASE:-}" == prod-omi-backend-listen-slot-b ]]; then
+            (cd backend && python3 -m scripts.listen_canary_cloud argv \
+              --argv-file "$ARGV_FILE" --release "$LISTEN_RELEASE")
+          fi
           mapfile -t DEPLOY_ARGV < "$ARGV_FILE"
           DRY_RUN=("${DEPLOY_ARGV[@]}" --dry-run=client)
           "${DRY_RUN[@]}"
@@ -918,11 +922,11 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/listen_private_env.py guard \
             --values-file ./backend/charts/backend-listen/${{ vars.ENV }}_omi_backend_listen_values.yaml \
-            --namespace ${{ vars.ENV }}-omi-backend --deployment ${{ vars.ENV }}-omi-backend-listen \
+            --namespace ${{ vars.ENV }}-omi-backend --deployment "${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}" \
             --external-secret ${{ vars.ENV }}-omi-backend-listen-private-env
 
       - name: Run the protected weighted Listen rollout
-        if: inputs.mode == 'weighted'
+        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'weighted' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LISTEN_CANARY_ENABLED: ${{ vars.LISTEN_CANARY_ENABLED }}
@@ -931,7 +935,7 @@ jobs:
         run: |
           set -euo pipefail
           ARGV_FILE="$RUNNER_TEMP/listen-weighted.argv"
-          python3 .github/scripts/listen_overlay_evidence.py argv --output "$ARGV_FILE" \
+          python3 .github/scripts/listen_overlay_evidence.py argv --root "$GITHUB_WORKSPACE" --output "$ARGV_FILE" \
             --image-reference "$LISTEN_WEIGHTED_IMAGE" --environment prod \
             --project "${{ vars.GCP_PROJECT_ID }}" --runtime-project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"
           cd backend
@@ -947,16 +951,12 @@ jobs:
             [[ -z "${_tok}" ]] && continue
             LISTEN_ENV_OVERRIDES+=("$_tok")
           done < "${LISTEN_HELM_ENV_OVERRIDES_ARGV}"
-          if [[ "${LISTEN_RELEASE:-}" == prod-omi-backend-listen-slot-b ]]; then
-            (cd backend && python3 -m scripts.listen_canary_cloud argv \
-              --argv-file "$RUNNER_TEMP/listen-deploy.argv" --release "$LISTEN_RELEASE")
-          fi
           mapfile -t DEPLOY_ARGV < "$RUNNER_TEMP/listen-deploy.argv"
           [[ ${#DEPLOY_ARGV[@]} -gt 0 ]] || exit 1
           "${DEPLOY_ARGV[@]}"
 
       - name: Roll back backend-listen Helm release
-        if: ${{ inputs.mode == 'rollback' && env.LISTEN_WEIGHTED_RECOVERED != 'true' }}
+        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'rollback' && env.LISTEN_WEIGHTED_RECOVERED != 'true' }}
         env:
           TARGET_REVISION: ${{ github.event.inputs.helm_revision }}
         run: |
@@ -990,10 +990,12 @@ jobs:
 
       - name: Verify rollout
         if: ${{ inputs.mode != 'evidence' && inputs.mode != 'private-env-migrate' && inputs.mode != 'weighted' && env.LISTEN_WEIGHTED_RECOVERED != 'true' }}
+        env:
+          LISTEN_SERVICE: backend-listen
         run: |
           # See gcp_backend.yml: 300s cannot cover a full backend-listen roll; a
           # stalled rollout still fails on progressDeadlineSeconds.
-          RELEASE="${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}"
+          RELEASE="${LISTEN_RELEASE:-${{ vars.ENV }}-omi-${LISTEN_SERVICE}}"
           SERVICE="${RELEASE#${{ vars.ENV }}-omi-}"
           if ! kubectl -n ${{ vars.ENV }}-omi-backend rollout status "deploy/$RELEASE" --timeout=4200s; then
             python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service "$SERVICE" || true
@@ -1072,7 +1074,8 @@ jobs:
       - name: Show pod status
         if: ${{ inputs.mode != 'evidence' && (always()) }}
         run: |
-          kubectl -n ${{ vars.ENV }}-omi-backend get pods -l app.kubernetes.io/instance=${{ vars.ENV }}-omi-backend-listen --no-headers
+          release="${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}"
+          kubectl -n ${{ vars.ENV }}-omi-backend get pods -l "app.kubernetes.io/instance=$release" --no-headers
 
   deploy-neg-coverage-exporter:
     name: Deploy NEG coverage exporter

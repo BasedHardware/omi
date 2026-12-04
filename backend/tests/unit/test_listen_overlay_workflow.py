@@ -26,6 +26,8 @@ EXPECTED = [
     'Google Auth',
     'Set up gcloud',
     'Get GKE credentials',
+    'Check weighted Listen route permissions',
+    'Resolve the production Listen slot',
     'Authenticate digest inspection for the protected Listen route',
     'Produce private-overlay effect receipt without mutation',
     'Upload only the sanitized overlay receipt',
@@ -50,6 +52,7 @@ EXPECTED = [
     'Helm diff (dry run)',
     'Upgrade backend-secrets Helm chart',
     'Prove private listen env is unchanged',
+    'Run the protected weighted Listen rollout',
     'Upgrade backend-listen Helm chart',
     'Roll back backend-listen Helm release',
     'Replace only the admitted Listen image',
@@ -85,6 +88,7 @@ MIGRATE = {
 }
 DIGEST_READ = 'Authenticate digest inspection for the protected Listen route'
 FORWARD_SOURCE = 'Bind the forward Listen digest source for the index gate'
+FORWARD_LISTEN_MODE = "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' }}"
 
 EVIDENCE = {
     'Checkout trusted overlay evidence controls',
@@ -113,7 +117,7 @@ def qualify(doc):
             continue
         if step['name'] in NATIVE:
             if step['name'] == 'Resolve backend-listen image tag':
-                assert step['if'] == ("${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}")
+                assert step['if'] == FORWARD_LISTEN_MODE
                 assert step['run'].count('BACKEND_LISTEN_SOURCE_SHA') == 1
             else:
                 assert step['if'] == "${{ env.BACKEND_LISTEN_SOURCE_SHA != '' }}"
@@ -249,7 +253,7 @@ def test_native_index_gate_cannot_run_for_evidence_or_digest_rollback():
     steps = doc['jobs']['helm-upgrade']['steps']
     writers = {s['name']: s['if'] for s in steps if 'echo "BACKEND_LISTEN_SOURCE_SHA=' in s.get('run', '')}
     assert writers == {
-        'Resolve backend-listen image tag': ("${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}"),
+        'Resolve backend-listen image tag': FORWARD_LISTEN_MODE,
         FORWARD_SOURCE: (
             "${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' "
             "&& fromJSON(inputs.evidence_request).operation == 'deploy' }}"

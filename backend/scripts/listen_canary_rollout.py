@@ -5,7 +5,6 @@ from time import monotonic, sleep
 
 from scripts.listen_canary_guard import STAGES, evaluate
 
-
 PROPAGATION_SECONDS = 120
 INGESTION_SECONDS = 150 + 120  # carrier settlement, then scrape ingestion
 FINAL_WATCH_SECONDS = 20 * 60

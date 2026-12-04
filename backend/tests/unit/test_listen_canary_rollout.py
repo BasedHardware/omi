@@ -22,7 +22,11 @@ class TestListenCanaryRollout(TestCase):
         with patch('scripts.listen_canary_rollout.evaluate') as guard:
             guard.side_effect = [SimpleNamespace(action=action, reason=action) for action in actions]
             run(
-                self.ops, self.admission, deadline=deadline, clock=lambda: self.clock, wait=self.wait,
+                self.ops,
+                self.admission,
+                deadline=deadline,
+                clock=lambda: self.clock,
+                wait=self.wait,
                 wall_clock=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc) + timedelta(seconds=self.clock),
             )
 

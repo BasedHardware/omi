@@ -7,7 +7,6 @@ import secrets
 import subprocess
 import time
 
-
 REPOSITORY = 'BasedHardware/omi'
 RELEASE_ACTOR = 'Git-on-my-level'
 WORKFLOW_ACTOR = 'github-actions[bot]'
@@ -78,8 +77,15 @@ class Admission:
         request = Request(self.run_id, self.attempt, old_share, new_share, secrets.token_hex(16))
         end = min(deadline, time.monotonic() + DECISION_SECONDS)
         self._api(
-            '-X', 'POST', f'repos/{REPOSITORY}/statuses/{self.sha}',
-            '-f', 'state=pending', '-f', f'context={request.context}', '-f', f'description={request.description}',
+            '-X',
+            'POST',
+            f'repos/{REPOSITORY}/statuses/{self.sha}',
+            '-f',
+            'state=pending',
+            '-f',
+            f'context={request.context}',
+            '-f',
+            f'description={request.description}',
         )
         while time.monotonic() < end:
             self.check_withdrawal()

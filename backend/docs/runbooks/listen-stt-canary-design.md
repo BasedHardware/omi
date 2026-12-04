@@ -80,8 +80,9 @@ The `weighted` dispatch requires the protected production environment,
 an immutable image, the admitted main workflow SHA and
 `LISTEN_CANARY_ENABLED=true`. The flag defaults off. Conventional deploy
 and rollback use the live single-backend route to select the active release.
-If a cancelled weighted rollout left a split, the rollback dispatch
-restores the incumbent recorded in the rollout journal.
+A rollback dispatch with an unfinished journal restores the recorded
+incumbent, including during the 100% watch before commit. After commit it
+verifies the promoted route and resumes draining the old incumbent.
 
 Release dispatches weighted mode with `omi-deploy-prod listen-canary SHA`.
 The Release host retains the backend-listen change lease through the run

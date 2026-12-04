@@ -1920,7 +1920,12 @@ def test_backend_listen_rollout_wait_can_cover_a_real_rollout():
             text = backend_deploy_contract_text(workflow_name)
         else:
             text = (root / '.github/workflows' / workflow_name).read_text(encoding='utf-8')
-        found = [match for pattern in patterns for match in pattern.findall(text)]
+        if workflow_name == 'gcp_backend_listen_helm.yml':
+            assert 'LISTEN_SERVICE: backend-listen' in text
+            assert 'RELEASE="${LISTEN_RELEASE:-${{ vars.ENV }}-omi-${LISTEN_SERVICE}}"' in text
+            found = re.findall(r'rollout status "deploy/\$RELEASE" --timeout=(\d+)s', text)
+        else:
+            found = [match for pattern in patterns for match in pattern.findall(text)]
         assert found, f'{workflow_name} must wait on the backend-listen rollout'
         for value in found:
             assert int(value) >= required_seconds, (
