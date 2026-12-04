@@ -11,9 +11,11 @@ own causes, and the queue supplies everything about when and whether work runs.
 | Enqueue once per key | `Store.Enqueue`, or `Scope.Enqueue` inside `Store.Tenant` when admission must do more under the erasure barrier |
 | Bind a job to its subject before it can run | `NewJob.Initializing`, then `Scope.Activate` or `Scope.CancelInitialization`; `Scope.Subject` serializes admissions for one subject |
 | Run work with bounded concurrency | `Start` with a `Handler` per kind; `Workers.Drain` for bounded shutdown, `Workers.Stop` for immediate cancellation |
-| Report what happened in `Work` | one of the sealed outcomes: `Done`, `DoneWith`, `DoneAt`, `Retry`, `Fail`, `Yield`, `Hold`, `Fence`, `Activate`, `BlockForSecret`, `Abort` |
+| Lease and settle work held by an external process | `Store.LeaseExternal`, `Store.RenewExternal`, `Store.SettleExternal` |
+| Report what happened in `Work` | one of the sealed outcomes: `Done`, `DoneWith`, `DoneAt`, `DoneThen`, `Retry`, `Fail`, `Yield`, `Hold`, `Fence`, `Activate`, `BlockForSecret`, `Abort` |
 | Report what had already happened in `Exhausted` | one of the sealed resolutions: `Resolved`, `ResolvedWith`, `Fenced`, `Park`, `Later`, `Dropped` |
 | Turn an error into an outcome | `FromError`, `LaterOnError`; adapters wrap with `Classify` |
+| Read the token and attempt issued at claim | `Run.LeaseIdentity` |
 | Save progress under the lease | `Run.Save`, `Run.SetStep` |
 | Call anything outside the database | `Run.Guard`, which hands the call a `Guarded` |
 | Give an external operation a stable identity | `Guarded.Operation` |
@@ -40,12 +42,18 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | A kind, format or step nobody declared is refused at enqueue and at save | `Scope.admissible`, `Run.Save` | `TestUndeclaredKindFormatAndStepAreRejected` |
 | Invalid policy or declarations fail at `Open`, before any connection | `Config.Validate`, `newRegistry` | `TestOpenRejectsInvalidPolicyAndDeclarations` |
 | A replica claims only the kinds it has a handler for and the formats it declares; the rest stays untouched for a replica that can run it, and is reported | `candidate` in `claim.go`, `Store.Stranded` | `TestReplicaClaimsOnlyKindsAndFormatsItDeclares`, `TestWorkersLeaveKindsTheyHaveNoHandlerFor`, `TestStartRejectsWhatIsNotDeclared` |
+| An external claim selects only named kinds, charges the attempt at lease, and reclaims expiry on the next claim with a new token | `Store.LeaseExternal` | `TestExternalClaimsExcludeFinalization`, `TestExternalClaimChargesAndReclaims` |
+| Expired, superseded, completed and erased external tokens cannot renew or settle | `Store.RenewExternal`, `Store.SettleExternal` | `TestExternalClaimChargesAndReclaims`, `TestExternalEraseRefusesSettlement` |
+| External takeovers expose terminal intent for recovery. Exhaustion with no local handler parks or spends the one allowed budget requeue | `Leased.ReconcileCause`, `externalHandler.Exhausted` | `TestExternalExhaustionParks` |
+| A valid completion and its same-tenant successors commit together, with ordinary idempotent admission. Stale tokens and rejected successors leave no partial changes | `DoneThen` | `TestDoneThenCompletesAndEnqueues`, `TestDoneThenRollsBackOnSuccessorFailure` |
+| A run exposes the token and attempt issued at its claim without handing out mutable lease state | `Run.LeaseIdentity` | `TestRunLeaseIdentity` |
 | One lease holder at a time; a takeover gets a larger token; a stale holder can neither save nor call out | `Store.lease`, `Run.transition`, `Run.Guard` | `TestSingleLeaseProperty`, `TestGuardReadsLeaseAfterWaitingForErase` |
 | The heartbeat keeps a long handler's lease while it saves progress | `Run.execute`, `Store.renewUntilDone` | `TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress` |
 | A claim is charged when it is issued, so a worker that dies has spent it; a yield refunds it | `Store.lease`, `Run.wait` | `TestAttemptAccountingProperty` |
 | What follows a transient or deterministic failure | `rules.AfterRetry`, `rules.AfterFail` | `TestAfterRetry`, `TestAfterFail` |
 | Backoff doubles from the base and caps at 30 times | `rules.Backoff` | `TestBackoffDoublesFromBaseAndCapsAtThirtyTimes`, `TestBackoffNeverDecreasesAsAttemptsGrow` |
 | One automatic requeue per job lifetime, never for a gated job or a deterministic cause | `rules.WillRequeue`, `Run.park` | `TestWillRequeueNeedsEveryCondition`, `TestAttemptAccountingProperty` |
+| Finalization uses the store's lease and transient budget and the existing base and cap for retries | `Store.lease`, `Run.budget`, `Run.backoff` | `TestFinalizationUsesStoreLeaseBackoffAndCap` |
 | What a claim does: work, reconcile, or return a gated job to waiting | `rules.OnClaim` | `TestOnClaim` |
 | A gated job past initialization reaches `Work` only with its secret | `rules.OnClaim`, `Store.reblock` | `TestOnClaimNeverWorksAGatedJobWithoutItsSecret`, `TestGatedJobNeverWorksWithoutItsSecret`, `TestResumeRunsAGatedJobWithItsSecret` |
 | A resume cannot win after the gate's timeout; the database clock decides | `direct` in `claim.go` | `TestResumeAfterTheGateTimedOutIsRefused` |

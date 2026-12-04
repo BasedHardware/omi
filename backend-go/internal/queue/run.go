@@ -32,6 +32,9 @@ type Run struct {
 // Job returns the claimed job as of the claim, with the progress saved since.
 func (r *Run) Job() Job { return r.job }
 
+// LeaseIdentity returns the fencing token and the attempt charged at this claim.
+func (r *Run) LeaseIdentity() (token int64, attempt int) { return r.lease.token, r.job.Attempts }
+
 // Secret returns the live secret a caller presented for a gated job. It is never stored.
 // It is empty for a job that is not gated and for one that is still initializing.
 func (r *Run) Secret() string { return r.secret }
