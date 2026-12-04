@@ -20,3 +20,10 @@ go run ./cmd/batchcompare -python /tmp/python.jsonl -go /tmp/go.jsonl \
 Use `-what-if` for proposed-rule counts. Proposals leave the gate count
 unchanged. The JSON report never includes decision values, case names, join
 keys, or transcript material.
+
+Pass `-final` with two quiet JSON snapshots to compare final text, speech
+milliseconds, paid counts by route and conversation membership. The default
+invocation continues to compare decision streams. Final snapshots identify
+conversations by their capture membership. Reports include the approved
+`GB-SPLIT` count for regroupings at real capture gaps whose ordered text,
+speech and paid totals agree and whose upload metrics pass.

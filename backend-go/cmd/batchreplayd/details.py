@@ -42,12 +42,17 @@ def compare(binary, directory, args):
     options.add_argument('-go', type=Path, required=True)
     options.add_argument('-output', type=Path, required=True)
     options.add_argument('-commit', required=True)
+    options.add_argument('-final', action='store_true')
     inputs = options.parse_args(args)
-    with inputs.go.open('rb') as stream:
-        case = json.loads(stream.readline())['envelope']['case']
-    with inputs.python.open('rb') as stream:
-        first = stream.readline()
-    python_sha = json.loads(first)['envelope']['impl_sha'] if first else None
+    if inputs.final:
+        case = json.loads(inputs.go.read_bytes())['case']
+        python_sha = json.loads(inputs.python.read_bytes())['impl_sha']
+    else:
+        with inputs.go.open('rb') as stream:
+            case = json.loads(stream.readline())['envelope']['case']
+        with inputs.python.open('rb') as stream:
+            first = stream.readline()
+        python_sha = json.loads(first)['envelope']['impl_sha'] if first else None
     if not re.fullmatch(r'[a-z0-9-]+', case):
         raise ValueError('invalid synthetic case id')
     result = subprocess.run([str(binary), *args, '-what-if'], timeout=25, check=False)
@@ -63,7 +68,7 @@ def summary(directory):
     groups = {}
     for path in sorted(directory.glob('*.json')):
         report = json.loads(path.read_bytes())
-        for row in report['diffs'] + report['findings']:
+        for row in (report['diffs'] or []) + (report['findings'] or []):
             boundary = row.get('boundary', '')
             lane = LANE.get(boundary, 'k-comp' if row.get('class') == 'S-paid' else 'unassigned')
             family = row.get('class', 'evidence')
@@ -72,8 +77,10 @@ def summary(directory):
         print(f'{lane} / {family}')
         for case, row in rows:
             what_if = f" WHAT-IF {row['rule_id']}" if row.get('what_if') else ''
-            print(f"  {case} {row.get('boundary') or '-'} {row.get('path') or '/'} "
-                  f"{row.get('kind', row['label'])} x{row.get('count', 1)}{what_if}")
+            print(
+                f"  {case} {row.get('boundary') or '-'} {row.get('path') or '/'} "
+                f"{row.get('kind', row['label'])} x{row.get('count', 1)}{what_if}"
+            )
 
 
 if __name__ == '__main__':

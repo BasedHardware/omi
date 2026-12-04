@@ -22,7 +22,7 @@ func main() {
 
 type config struct {
 	python, goInput, output, commit string
-	whatIf                          bool
+	whatIf, final                   bool
 }
 
 func parseArgs(args []string) (config, bool) {
@@ -34,6 +34,7 @@ func parseArgs(args []string) (config, bool) {
 	flags.StringVar(&cfg.output, "output", "", "new report JSON file")
 	flags.StringVar(&cfg.commit, "commit", "", "full Go implementation commit")
 	flags.BoolVar(&cfg.whatIf, "what-if", false, "evaluate proposed divergence rules")
+	flags.BoolVar(&cfg.final, "final", false, "compare quiet JSON snapshots instead of decisions")
 	err := flags.Parse(args)
 	_, hexErr := hex.DecodeString(cfg.commit)
 	return cfg, err == nil && flags.NArg() == 0 && cfg.python != "" && cfg.goInput != "" &&
@@ -43,7 +44,10 @@ func parseArgs(args []string) (config, bool) {
 func run(args []string, stderr io.Writer) int {
 	cfg, ok := parseArgs(args)
 	if !ok {
-		return setupError(stderr, "usage: batchcompare -python a.jsonl -go b.jsonl -output report.json -commit <40hex> [-what-if]")
+		return setupError(stderr, "usage: batchcompare -python a.jsonl -go b.jsonl -output report.json -commit <40hex> [-what-if] [-final]")
+	}
+	if cfg.final {
+		return runFinal(cfg, stderr)
 	}
 	python, err := readStream(cfg.python, "python", "")
 	if err != nil {

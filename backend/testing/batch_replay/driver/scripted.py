@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import math
+from unittest.mock import patch
 
 from fastapi import HTTPException
 
@@ -12,11 +13,16 @@ from utils.batch_pipeline.contracts import WorkResult
 from utils.batch_pipeline.intake import durable_status
 
 
+class ReplayInterruption(Exception):
+    """An injected lost worker or admission response."""
+
+
 class ScriptActions:
     def __init__(self, replay):
         self.replay = replay
         self.leases = {}
         self.reported = set()
+        self.crash_at = None
 
     def run(self, step, index):
         action = step['do']
@@ -28,15 +34,58 @@ class ScriptActions:
             self.heartbeat(step['who'])
         elif action == 'complete':
             self.complete(step['who'], step.get('override'))
+        elif action == 'fail':
+            self.fail(step['who'])
+        elif action == 'crash':
+            self.crash_at = step['at']
         else:
             raise ValueError('unsupported replay script action')
 
+    def admission(self, call):
+        replay = self.replay
+        at = self.crash_at
+        if at not in {'before_admission_commit', 'after_admission_commit'}:
+            return call()
+
+        self.crash_at = None
+        run = replay.tap.run
+
+        def interrupt(body, **kwargs):
+            if at == 'after_admission_commit':
+                run(body, **kwargs)
+                raise ReplayInterruption
+
+            def rolled_back(transaction):
+                body(transaction)
+                raise ReplayInterruption
+
+            return run(rolled_back, **kwargs)
+
+        with patch.object(replay.tap, 'run', interrupt):
+            return call()
+
+    def crash_compute(self, lease):
+        if self.crash_at not in {'after_lease', 'before_provider_submit'}:
+            return False
+        self.crash_at = None
+        self.replay.expired_claims.add(lease.item.segment_id)
+        return True
+
+    def fail(self, name):
+        replay = self.replay
+        worker, lease = self.leases[name]
+        accepted = worker.fail(lease.item.segment_id, lease.token, replay.clock.now)
+        if accepted:
+            replay.expired_claims.add(lease.item.segment_id)
+
     def lease(self, name):
         worker = self.replay.workers[0]
+        self.replay.recover_scripted_claims(wait=True)
         leases = worker.pull(self.replay.clock.now)
         if len(leases) != 1:
             raise ValueError('scripted lease unavailable')
         self.leases[name] = worker, leases[0]
+        self.replay.expired_claims.add(leases[0].item.segment_id)
 
     def heartbeat(self, name):
         replay = self.replay
@@ -64,7 +113,21 @@ class ScriptActions:
         if name not in self.reported:
             if override:
                 raise ValueError('cannot override an unreported receipt')
-            replay.compute(worker, lease)
+            row = replay.store.rows.get(('jobs', lease.item.segment_id), {})
+            if row.get('token') == lease.token and row.get('lease_until', 0) > replay.clock.now:
+                replay.compute(worker, lease)
+            else:
+                work = WorkResult(lease.item.segment_id, f'sim://result/{lease.item.segment_id}', 'success')
+                if worker.complete(work, lease.token, replay.clock.now):
+                    raise ValueError('expired completion unexpectedly accepted')
+                replay.publish(
+                    'complete',
+                    'unit',
+                    lease.item.segment_id,
+                    lease.item.owner_id,
+                    'refused_stale',
+                    issued={'lease': lease.token},
+                )
             self.reported.add(name)
             return
         item = lease.item
@@ -148,18 +211,25 @@ def case_limitation(case):
         'lease',
         'heartbeat',
         'complete',
+        'fail',
+        'crash',
     }
     for step in case['script']:
         action = step['do']
-        if action == 'pause' and step['at'] != 'before_provider_submit':
+        if action == 'crash' and step['at'] not in {
+            'before_admission_commit',
+            'after_admission_commit',
+            'after_lease',
+            'before_provider_submit',
+        }:
+            return f"no crash simulator hook at {step['at']}"
+        if action == 'pause' and step['at'] not in {'before_provider_submit', 'after_pull_claim'}:
             return f"no pause hook at {step['at']}"
-        if action == 'privacy' and step['op'] != 'purge':
+        if action == 'privacy' and step['op'] not in {'purge', 'delete_conversation'}:
             return f"no {step['op']} privacy transition in the driver"
         if action not in actions:
             boundary = step.get('at') or step.get('op') or step.get('route') or step.get('action')
             return f"no {action} simulator hook at {boundary}" if boundary else f"no {action} driver action"
-    if sum(step['do'] == 'lease' for step in case['script']) > 1:
-        return 'replacement lease requires driving expiry on the Postgres queue clock'
     return None
 
 
