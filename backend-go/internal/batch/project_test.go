@@ -274,7 +274,7 @@ func (m *projectionMemory) LoadCompletion(_ context.Context, g queue.Guarded, _ 
 
 func (m *projectionMemory) completionSibling(unit Unit, sequence int64) (rules.CompletionSibling, rules.PollSibling) {
 	id := unit.Key.SegmentID
-	s := rules.CompletionSibling{Sibling: rules.Sibling{SegmentID: id}, BindingVerified: true}
+	s := rules.CompletionSibling{Sibling: {SegmentID: id}, BindingVerified: true}
 	if m.head < sequence {
 		s.State, s.Recovery = rules.Held, rules.RecoveryFailedHeld
 		return s, rules.PollSibling{State: s.State, Recovery: s.Recovery}

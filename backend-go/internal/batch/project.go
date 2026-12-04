@@ -118,7 +118,7 @@ func orderedCompletion(parentKey string, job Job) (queue.NewJob, error) {
 		return queue.NewJob{}, err
 	}
 	meta := projectionJobMeta{
-		jobInput: jobInput{Epoch: job.Epoch, UploadID: job.UploadID, LogSequence: job.LogSequence},
+		jobInput: {Epoch: job.Epoch, UploadID: job.UploadID, LogSequence: job.LogSequence},
 		Stage:    ProjectComplete,
 	}
 	data, err := json.Marshal(meta)
@@ -145,7 +145,7 @@ func (p ProjectWorker) apply(ctx context.Context, g queue.Guarded, job Job) (pro
 	if err != nil {
 		return projectionProgress{}, "", err
 	}
-	if err := validProjectionSnapshot(g, job, snapshot); err != nil {
+	if err = validProjectionSnapshot(g, job, snapshot); err != nil {
 		return projectionProgress{}, "", err
 	}
 	progress, err := p.projectHead(ctx, g, snapshot)
@@ -418,11 +418,53 @@ func bindWriteGroup(group *ConversationWriteGroup) error {
 	default:
 		return ErrProjectionInvariant
 	}
-	data, err := json.Marshal(group)
+	data, err := json.Marshal(assignmentDigestFields(*group))
 	if err != nil {
 		return fmt.Errorf("encode assignment digest: %w", err)
 	}
 	digest := sha256.Sum256(data)
 	receipt.Digest = hex.EncodeToString(digest[:])
 	return nil
+}
+
+func assignmentDigestFields(group ConversationWriteGroup) map[string]any {
+	id, r := group.ID, group.Receipt
+	auth := id.Authority
+	readRows := make([][3]string, 0, len(group.ReadSet.Documents))
+	for _, doc := range group.ReadSet.Documents {
+		readRows = append(readRows, [3]string{doc.Row.Collection, doc.Row.ID, doc.Revision})
+	}
+	writes := make([]map[string]any, 0, len(group.Mutations))
+	for _, write := range group.Mutations {
+		writes = append(writes, map[string]any{
+			"collection": write.Row.Collection, "id": write.Row.ID, "fields": write.Fields,
+			"remove": write.RemoveFields, "delete": write.Delete,
+		})
+	}
+	return map[string]any{
+		"owner": auth.Owner.ID, "epoch": auth.Owner.Epoch, "generation": auth.PrivacyGeneration,
+		"upload": auth.UploadID, "content": auth.ContentID, "conversation_ids": auth.ConversationIDs,
+		"segment": id.SegmentID, "part": id.PartID, "reads": readRows,
+		"candidate_ids": group.ReadSet.CandidateIDs, "candidate_version": group.ReadSet.CandidateRevision,
+		"writes": writes, "disposition": r.Disposition, "hold_reason": r.HoldReason,
+		"index": r.PartIndex, "count": r.PartCount, "speech": r.SpeechSeconds,
+		"audio_uri": r.Audio.URI, "audio_generation": r.Audio.Generation,
+		"capture_at": r.CaptureAt, "audio_end": r.AudioEnd, "outputs": assignmentDigestOutputs(r.Outputs),
+	}
+}
+
+func assignmentDigestOutputs(outputs []ProjectionOutput) []map[string]any {
+	fields := make([]map[string]any, 0, len(outputs))
+	for _, out := range outputs {
+		intervals := make([][2]float64, 0, len(out.Survivors))
+		for _, span := range out.Survivors {
+			intervals = append(intervals, [2]float64{span.Start, span.End})
+		}
+		fields = append(fields, map[string]any{
+			"id": out.ConversationID, "revision": out.ContentRevision, "language": out.Language,
+			"created": out.Created, "playback": out.PlaybackRequired, "enrichment": out.EnrichmentRequired,
+			"end_tail": out.EndTail, "survivors": intervals,
+		})
+	}
+	return fields
 }

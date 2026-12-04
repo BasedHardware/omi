@@ -14,10 +14,11 @@ import (
 // legacy and Python batch handles. Admission must return the first bound handle.
 const GoStatusJobPrefix = "bp_go_"
 
-// Projection steps share the batch_project order lane. The queue's settled step
+// ProjectionStep names work in the batch_project order lane. The queue's settled step
 // checkpoints each completed obligation together with its successor.
 type ProjectionStep string
 
+// Ordered projection stages.
 const (
 	ProjectAssign   ProjectionStep = "assign"
 	ProjectComplete ProjectionStep = "completion"
@@ -147,6 +148,7 @@ type ConversationWriteGroup struct {
 // PartDisposition describes the assignment effect independent of follow-up.
 type PartDisposition string
 
+// Assignment dispositions recorded on part receipts.
 const (
 	PartAssigned   PartDisposition = "assigned"
 	PartEmpty      PartDisposition = "empty"
