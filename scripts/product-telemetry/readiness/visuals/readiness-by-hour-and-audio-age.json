@@ -2,7 +2,7 @@
   "display": "ActionsLineGraph",
   "chartSettings": {
     "xAxis": {
-      "column": "hour"
+      "column": "period"
     },
     "yAxis": [
       {

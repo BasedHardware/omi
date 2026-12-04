@@ -1,6 +1,6 @@
 # Churn factors dashboard
 
-The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness, User Behavior and Phone resources sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read seven saved views generated from the same read-only Firestore snapshot.
+The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness, User Behavior and Phone resources sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read saved views generated from the same read-only Firestore snapshot.
 
 ## Refresh the readiness views
 
@@ -16,7 +16,7 @@ python3 build.py views "$OUT/series.json" "$OUT/checkpoints.json" "$OUT/latency.
 
 To reproduce a particular read, add `--snapshot YYYY-MM-DDTHH:MM:00Z` to the first command within Firestore's supported read-time window. Every collector uses that read time. The cutoff is the last whole hour at least 20 minutes before the snapshot. Daily bins use New York time. The trailing-week distribution pools observations across the window.
 
-Each line emitted by `build.py` contains a PostHog connector tool name and its input. For a refresh, look up the seven views by name and use `view-update` with the existing ID, current `edited_history_id` and rendered query. Create only missing views. Update the cutoff in the selector text after all seven views are current. The collector writes anonymous aggregates. Keep these files and cohort memberships outside Git.
+Each line emitted by `build.py` contains a PostHog connector tool name and its input. For a refresh, look up the views by name and use `view-update` with the existing ID, current `edited_history_id` and rendered query. Create only missing views. Update the cutoff in the selector text after the views are current. The collector writes anonymous aggregates. Keep these files and cohort memberships outside Git.
 
 ## Rebuild the panel
 
@@ -31,8 +31,14 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
      --series "$OUT/series.json" > "$OUT/tiles.jsonl"
    ```
 
-   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links. When upgrading a dashboard with a single **Conversation readiness within 5 minutes** tile, update that insight in place with the Fresh audio definition and create the Old audio insight if missing. Apply the new layout to place them side by side.
+   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links. When upgrading a dashboard with a single **Conversation readiness within 5 minutes** tile, rename it to **Fresh audio · Conversation readiness within 5 minutes**, apply the generated query and visual settings to that insight and create the Old audio insight if missing. Apply the new layout to place them side by side.
 4. Fetch the dashboard with `dashboard-get`. Save the dashboard object containing its ID, complete tile list and customization to `$OUT/dashboard.json`. Run `python3 build.py layout "$OUT/dashboard.json"` and apply the emitted `dashboard-update` after all insights have tiles. Grouped text tiles also receive group membership in this step. Run each section's insights to verify data access.
+
+## Timeline
+
+With **Timeline → Chart default**, select **grouped by → day, week, or month**, then **Preview**. Each insight stores its own default interval and uses its original lookback when that interval is selected. Choose **Daily · 30 days**, **Weekly · 12 weeks**, or **Monthly · 6 months** to set the time scale across the dashboard. An explicit Timeline preset takes precedence over **grouped by**. A bounded dashboard date override selects a custom range. The three recording-mode comparisons follow the time window. Cards labeled Today or Trailing 7 days retain their named windows.
+
+Firestore charts cover the dates of the supplied snapshot. The calendar view pools raw observations into New York calendar weeks starting Monday and calendar months. The first and last buckets can be partial. The snapshot covers up to eight local dates and includes 48 hourly buckets. Stripe and phone queries use their existing PostHog project time zone. Readiness percentages use conversation counts for the period. The legacy account median applies the five-record threshold within each period. Refresh all collectors when upgrading older snapshot files to generate the calendar distributions.
 
 ## Restore the Phone resources layout
 
@@ -58,3 +64,20 @@ For this SQL insight, `age_bucket` binds to the conversation audio class from Fi
 The **Home live transcript · verified passage on open** table uses the existing mobile `Product Value` event. Probed counts sampled first detail results from the Home live slot. Verified requires foreground detail to display a hittable text paragraph ending at the tapped last-speech timestamp (50 ms rounding tolerance). Ready uses the first local observation of the same segment on that Home card, if available, or the verified detail frame. Render uses the verified frame. Both are elapsed from the last speech and include time waiting for the user to open Home. The finished-card clock still uses the Firestore creation timestamp. The two populations differ. Unopened cards, failed opens that never show a result, and old builds have no observation. An unverified first result contributes to Probed only. Later scrolling does not generate another event.
 
 The two integer properties ride on the existing event under its existing sampling rule. The chart uses a bounded date filter on PostHog events. It adds no capture call, Firestore operation, scheduled refresh, or warehouse import.
+
+### Automatic card creation and builder decisions
+
+The additional weekly table pools all eventually Home-listed automatically ended v3 conversations in the same snapshot. Its creation P90 uses the physical document creation time for each card. A document created before the last speech contributes zero. Sufficient saved words use the existing capture-coverage calculation, including streaming fallback and the existing unmatched-recording time-overlap heuristic. Text and card creation can occur in either order. Additional wait measures the positive difference between their elapsed times. The legacy series has a different eligibility rule.
+
+After deploying the builder change, export Cloud Logging records for the observation period through the snapshot to a private file. Include earlier deliveries for cards that predate the range. Supply that file as `--card-pass-log` to `dashboard_latency.py`. For example, use the following filter with the project's serving builder service and explicit UTC bounds. Check export limits before interpreting coverage.
+
+```sh
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="backend-sync" AND textPayload:"event=v3_card_pass" AND timestamp >= "START_UTC" AND timestamp <= "SNAPSHOT_UTC"' \
+  --project "$FIRESTORE_PROJECT" --format='value(textPayload)' > "$OUT/card-pass.log"
+```
+
+The accepted named task carries its enqueue-call and scheduled times. A duplicate leaves the original payload intact. Immediate tasks can have a rounded schedule slightly before the call and count as zero scheduled wait. The due-to-writing-pass interval includes earlier deliveries and earlier passes within the same delivery. Source changes, busy owners and refused wakes without a proven card remain unattributed. A retried owner delivery alone cannot establish a card retry.
+
+The confirmed transaction batch supplies the target ID. The collector verifies its window, recording set and creation-time bracket. Earlier deferrals and transaction replays require the same owner and exact source claim intervals as the matched write. A card can own several sources and a source can feed several cards. A subset of a larger card's claims leaves an earlier decision unattributed. Fragmented sets over 64 claims keep the physical creation evidence and omit the earlier-claim join.
+
+A finished publication at birth uses Firestore createTime. A later observed transition on a previously created ID uses the time the committed batch returned, an upper bound. The first observed publication can miss an earlier transition. The table shows independent sample counts and overlapping decisions. With an empty log export all eligible cards remain in the missing-decision row. Sampling selects 4 of 256 owner hash buckets and emits at most 12 card lines per committed or retried batch. The existing queue, metrics and Firestore operations serve the trace. The dashboard refresh adds one aggregate saved view, `automatic_card_builder_week`.
