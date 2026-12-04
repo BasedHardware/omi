@@ -108,6 +108,14 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 			batchComputeError(w, http.StatusUnprocessableEntity)
 			return
 		}
+		if c.Route != session.GPU {
+			measured, vadErr := session.SpeechLength(c.Meta.VendorSpans, duration)
+			if vadErr != nil || !c.Meta.VendorSkip && measured <= 0 {
+				batchComputeError(w, http.StatusUnprocessableEntity)
+				return
+			}
+			silent = c.Meta.VendorSkip
+		}
 		meta, err := json.Marshal(c.Meta)
 		if err != nil {
 			batchComputeError(w, http.StatusUnprocessableEntity)

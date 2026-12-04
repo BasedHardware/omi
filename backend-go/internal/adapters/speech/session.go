@@ -2,6 +2,7 @@ package speech
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -24,18 +25,18 @@ func NewReservedModulate(key string) *Modulate {
 // operation store. The caller must already have consumed its SQL grant.
 func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Request) (Transcript, error) {
 	if err := a.Err(); err != nil {
-		return Transcript{}, err
+		return Transcript{}, unbilledSend{err}
 	}
 	key, err := m.credential(in)
 	if err != nil {
-		return Transcript{}, err
+		return Transcript{}, unbilledSend{err}
 	}
 	if !validKey(m.key) || in.UseOwnerKey || len(in.Audio) == 0 || len(in.Audio) > maxAudioBytes {
-		return Transcript{}, failure(CauseInput)
+		return Transcript{}, unbilledSend{failure(CauseInput)}
 	}
 	req, err := newUpload(ctx, m.endpoint, key, in)
 	if err != nil {
-		return Transcript{}, failure(CauseInput)
+		return Transcript{}, unbilledSend{failure(CauseInput)}
 	}
 	resp, err := m.http.Do(req)
 	if err != nil {
@@ -46,7 +47,20 @@ func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Reque
 		return Transcript{}, failure(CauseUnresolved)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Transcript{}, failure(rejection(resp.StatusCode, body, false))
+		err := failure(rejection(resp.StatusCode, body, false))
+		if resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests {
+			err = unbilledSend{err}
+		}
+		return Transcript{}, err
 	}
 	return parseReply(body, in.Language)
+}
+
+type unbilledSend struct{ error }
+
+// ReservedSendMayBePaid distinguishes an explicit no-charge refusal from a
+// call whose incomplete response cannot rule out spend.
+func ReservedSendMayBePaid(err error) bool {
+	var unpaid unbilledSend
+	return !errors.As(err, &unpaid)
 }

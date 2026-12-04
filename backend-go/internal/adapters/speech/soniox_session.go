@@ -56,31 +56,31 @@ type sonioxReply struct {
 // paid create is issued once, after the caller consumed the SQL grant.
 func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in Request) (Transcript, error) {
 	if err := a.Err(); err != nil {
-		return Transcript{}, err
+		return Transcript{}, unbilledSend{err}
 	}
 	if !validKey(s.key) || in.UseOwnerKey || len(in.Audio) == 0 || len(in.Audio) > maxAudioBytes {
-		return Transcript{}, failure(CauseInput)
+		return Transcript{}, unbilledSend{failure(CauseInput)}
 	}
 	call, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	var framing bytes.Buffer
 	form := multipart.NewWriter(&framing)
 	if _, err := form.CreateFormFile("file", "capture.wav"); err != nil {
-		return Transcript{}, failure(CauseInput)
+		return Transcript{}, unbilledSend{failure(CauseInput)}
 	}
 	prefix := framing.Len()
 	if err := form.Close(); err != nil {
-		return Transcript{}, failure(CauseInput)
+		return Transcript{}, unbilledSend{failure(CauseInput)}
 	}
 	body := io.MultiReader(bytes.NewReader(framing.Bytes()[:prefix]), bytes.NewReader(in.Audio),
 		bytes.NewReader(framing.Bytes()[prefix:]))
 	var file, transcription sonioxState
 	if err := s.call(call, http.MethodPost, "/files", form.FormDataContentType(), body, &file); err != nil {
-		return Transcript{}, err
+		return Transcript{}, unbilledSend{err}
 	}
 	fileID, err := uuid.Parse(file.ID)
 	if err != nil {
-		return Transcript{}, failure(CauseInvalidReply)
+		return Transcript{}, unbilledSend{failure(CauseInvalidReply)}
 	}
 	defer s.remove(ctx, "/files/"+fileID.String())
 	payload, err := json.Marshal(map[string]any{
@@ -88,7 +88,7 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 		"enable_language_identification": true,
 	})
 	if err != nil {
-		return Transcript{}, failure(CauseInput)
+		return Transcript{}, unbilledSend{failure(CauseInput)}
 	}
 	// No transport retry around this paid POST, even if its reply is lost.
 	if err := s.call(call, http.MethodPost, "/transcriptions", "application/json", bytes.NewReader(payload), &transcription); err != nil {
@@ -143,7 +143,12 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 		return nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return failure(rejection(resp.StatusCode, raw, false))
+		err := failure(rejection(resp.StatusCode, raw, false))
+		if path == "/transcriptions" && method == http.MethodPost &&
+			(resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests) {
+			err = unbilledSend{err}
+		}
+		return err
 	}
 	if dst != nil && json.Unmarshal(raw, dst) != nil {
 		return failure(CauseInvalidReply)

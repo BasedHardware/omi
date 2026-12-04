@@ -8,7 +8,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -138,41 +137,50 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 	return err
 }
 
-func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now time.Time, first bool, writer session.ConversationWriter) error {
-	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
-		if err != nil || !row.DeletedAt.IsZero() || !rules.Flush(now, row.DirtySince, row.LastResultAt).Due {
-			return err
-		}
-		results, err := tx.Query(ctx, `SELECT `+chunkColumns+` FROM session_chunks c
-			WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
-		if err != nil {
-			return err
-		}
-		var chunks []rules.Captured[session.Chunk]
-		for results.Next() {
-			var c session.Chunk
-			if err := results.Scan(chunkFields(&c)...); err != nil {
-				results.Close()
-				return err
-			}
-			chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
-		}
-		if err := results.Err(); err != nil {
-			return err
-		}
-		row.FirstFlush = first && row.Flushed == 0
-		err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
-		if errors.Is(err, session.ErrDeleted) {
-			_, err = tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
-				WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
-			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
+func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now time.Time, first bool, writer session.ConversationWriter) (err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
 		return err
-	})
+	}
+	defer rollbackSession(ctx, tx, &err)
+	row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
+	if err != nil || !row.DeletedAt.IsZero() || !rules.Flush(now, row.DirtySince, row.LastResultAt).Due {
+		return err
+	}
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+` FROM session_chunks c
+		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
+	if err != nil {
+		return err
+	}
+	var chunks []rules.Captured[session.Chunk]
+	for results.Next() {
+		var c session.Chunk
+		if err := results.Scan(chunkFields(&c)...); err != nil {
+			results.Close()
+			return err
+		}
+		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
+	}
+	if err := results.Err(); err != nil {
+		return err
+	}
+	row.FirstFlush = first && row.Flushed == 0
+	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
+	if errors.Is(err, session.ErrDeleted) {
+		_, err = tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
+			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
+		if err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
+		WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

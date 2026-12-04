@@ -29,6 +29,11 @@ func (s sessionGPU) vendorPass(ctx context.Context, route session.Route, vendor 
 		if err := json.Unmarshal(c.Metadata, &m); err != nil {
 			return err
 		}
+		duration := c.CaptureEnd - c.CaptureStart
+		speechSeconds, err := session.SpeechLength(m.VendorSpans, duration)
+		if err != nil || speechSeconds <= 0 || m.VendorSkip {
+			return session.ErrInvalid
+		}
 		audio, err := s.objects.Open(ctx, a, c.Key, c.Object)
 		if err != nil {
 			return err
@@ -41,10 +46,10 @@ func (s sessionGPU) vendorPass(ctx context.Context, route session.Route, vendor 
 		if err != nil {
 			// A lost vendor response offers no evidence that another call is
 			// safe. Record the attempt and never send this chunk again.
-			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
+			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: speech.ReservedSendMayBePaid(err), Failed: true})
 			return errors.Join(err, settleErr)
 		}
-		result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, string(route))
+		result, err := vendorResult(transcript, duration, speechSeconds, m.VendorSpans, string(route))
 		if err != nil {
 			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
 			return errors.Join(err, settleErr)
@@ -68,10 +73,8 @@ type vendorSpan struct {
 	Speaker string  `json:"speaker"`
 }
 
-func vendorResult(transcript speech.Transcript, duration float64, provider string) (session.Result, error) {
+func vendorResult(transcript speech.Transcript, duration, speechSeconds float64, spans []session.SpeechSpan, provider string) (session.Result, error) {
 	words := make([]vendorWord, 0, len(transcript.Utterances))
-	spans := make([]vendorSpan, 0, len(transcript.Utterances))
-	var speechSeconds float64
 	turns := make([]vendorSpan, 0, len(transcript.Utterances))
 	lines := slices.Clone(transcript.Utterances)
 	slices.SortStableFunc(lines, func(a, b speech.Utterance) int { return cmp.Compare(a.Start, b.Start) })
@@ -88,21 +91,17 @@ func vendorResult(transcript speech.Transcript, duration float64, provider strin
 		if end > turnStart && !line.SpeakerFallback {
 			turns = append(turns, vendorSpan{turnStart, end, line.Speaker})
 		}
-		if len(spans) > 0 && start <= spans[len(spans)-1].End {
-			last := &spans[len(spans)-1]
-			speechSeconds += max(0, end-last.End)
-			last.End = max(last.End, end)
-		} else {
-			spans = append(spans, vendorSpan{start, end, line.Speaker})
-			speechSeconds += end - start
-		}
+
 	}
 	out := session.Result{SpeechSeconds: speechSeconds, Paid: true}
 	if len(words) == 0 {
-		return out, nil
+		return session.Result{}, session.ErrInvalid
+	}
+	if slices.ContainsFunc(lines, func(line speech.Utterance) bool { return line.SpeakerFallback }) {
+		turns = nil
 	}
 	raw, err := json.Marshal(map[string]any{
-		"audio_seconds": duration, "speech_seconds": speechSeconds, "words_provider": provider + "_batch",
+		"audio_seconds": duration, "speech_seconds": speechSeconds, "words_provider": provider, "recovery_version": 1,
 		"language": transcript.Language, "words": words, "speech_spans": spans,
 		"diarization": map[string]any{"turns": turns},
 	})
