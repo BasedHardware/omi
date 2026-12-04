@@ -13,7 +13,7 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Приближно на секои 12 часа испраќајте ѝ на поддршката на Omi точни времиња на снимање на деловите, статус на прикачување и потврда и состојба на уредот. Извештаите се поврзани со вашата сметка, се чуваат 30 дена и не содржат аудио или текст од разговори. Извештај се испраќа и при отворање на овој екран, најмногу еднаш во минута.';
+      'Испратете го времето на снимање, статусот на прикачувањето и состојбата на уредот до поддршката на Omi за проверка на снимки што недостигаат. Извештаите не содржат звук или преписи.';
 
   @override
   String get sessionExpiredSignInAgain => 'Сесијата истече — најавете се повторно.';
@@ -16720,4 +16720,44 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Нема нови задачи во овој преглед.';
+
+  @override
+  String get newOwnerOfferTitle => 'Пред да заминете';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Земете ја првата година од Omi Pro по еднократна цена за нови сопственици.';
+
+  @override
+  String get newOwnerOfferPeriod => 'за првата година';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Потоа $regular/година. Откажете во секое време.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Понудата истекува на $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Искористете ја понудата';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Денес се наплаќа $price. Се обновува по $regular/година, освен ако не откажете во „Поставки > План и користење“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Прва година Pro за $price до $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Последен ден за цената за нови сопственици';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Цената од $price за првата година Pro истекува на $date';
+  }
 }

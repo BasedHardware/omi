@@ -17,6 +17,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -815,6 +816,62 @@ def test_pl666_projection_due_page_filters_before_limiting(h, monkeypatch):
     ]
 
 
+def test_pl939_lost_wake_recovers_behind_old_projection_debt(h, monkeypatch):
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'true')
+    outbox = projection_outbox
+    now = 1000.0
+
+    def commit_due(segment, due_at):
+        put_all(
+            h,
+            [
+                ('jobs', segment, job(h, segment, state='committed')),
+                (
+                    'results',
+                    segment,
+                    {
+                        'segment_id': segment,
+                        'projection_state': 'pending',
+                        'log_sequence': 1,
+                        outbox.KIND_FIELD: outbox.KIND,
+                        outbox.DUE_FIELD: due_at,
+                    },
+                ),
+            ],
+        )
+        return outbox.DueObligation(outbox.Obligation(segment, 1), due_at)
+
+    oldest = commit_due('oldest', 100.0)
+    commit_due('older', 110.0)
+    query = Mock(wraps=h.store.projection_outbox_page)
+    monkeypatch.setattr(h.store, 'projection_outbox_page', query)
+    projector_store = SimpleNamespace(store=h.store)
+    coordinator = ProjectionOutbox(h.store, SimpleNamespace(store=projector_store), clock=lambda: now)
+
+    def scan_one_page():
+        reads_before = query.call_count
+        page = coordinator.scan(1)
+        assert query.call_count == reads_before + 1
+        assert query.call_args.args == (now, 1)
+        return page
+
+    for _ in range(3):
+        assert scan_one_page() == [oldest]
+        now += 5.0
+
+    # The write survives a lost wake. The old page stays full, and a
+    # future obligation sits beyond the recent turn's cutoff.
+    recent = commit_due('recent', now)
+    commit_due('future', now + 60.0)
+    assert scan_one_page() == [recent]
+    assert query.call_args.kwargs == {'due_after': now - 300.0}
+    observer = ProjectionOutbox(h.store, SimpleNamespace(store=projector_store), clock=lambda: now)
+    assert not observer.has_coverage()
+
+    now += 5.0
+    assert scan_one_page() == [oldest]
+
+
 @pytest.mark.parametrize(
     ('terminal_state', 'reason'),
     [('completed', 'completed'), ('erased', 'erased'), ('quarantine_held', 'held')],
@@ -1171,6 +1228,17 @@ def test_ready_for_capacity_counts_only_due_admissible_ready_work(h):
     assert h.store.ready_for_capacity(2, 100.0) == 1
     empty = h.store.ready_for_capacity(0, 100.0)
     assert empty == 0 and type(empty) is int
+
+
+@pytest.mark.parametrize('cap,expected', [(None, 5), (1, 1), (4, 4), (5, 5), (6, 5), (1000, 5)])
+def test_ready_for_capacity_cap_limits_the_aggregation(h, monkeypatch, cap, expected):
+    # SCA-6363: Firestore must honour limit() under count(); every backend answers min(true count, cap).
+    monkeypatch.delenv('BATCH_READY_COUNT_CAP_ENABLED', raising=False)
+    put_all(h, [_pending(h, f's{i}', available_at=10.0, compute_decision={'outcome': 'unattempted'}) for i in range(5)])
+    count = h.store.ready_for_capacity(1, 100.0, cap=cap)
+    assert count == expected and type(count) is int
+    monkeypatch.setenv('BATCH_READY_COUNT_CAP_ENABLED', 'false')
+    assert h.store.ready_for_capacity(1, 100.0, cap=cap) == 5  # the kill switch restores the full count
 
 
 def test_oldest_uncommitted_age_skips_allowance_holds(h):

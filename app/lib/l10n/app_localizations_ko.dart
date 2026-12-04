@@ -13,7 +13,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      '약 12시간마다 각 구간의 정확한 녹음 시각, 업로드 및 확인 상태, 기기 상태를 Omi 지원팀에 전송합니다. 보고서는 계정에 연결되어 30일간 보관되며 음성이나 대화 텍스트는 포함하지 않습니다. 이 화면을 열 때도 보고서를 전송하며, 분당 최대 한 번만 전송합니다.';
+      '누락된 녹음을 조사할 수 있도록 녹음 시각, 업로드 상태 및 기기 상태를 Omi 지원팀에 보냅니다. 보고서에는 오디오나 녹취록이 포함되지 않습니다.';
 
   @override
   String get sessionExpiredSignInAgain => '세션이 만료되었습니다. 다시 로그인하세요.';
@@ -16401,4 +16401,44 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get recapNoTasks => '이 리캡에 새로운 작업이 없습니다.';
+
+  @override
+  String get newOwnerOfferTitle => '잠깐만요';
+
+  @override
+  String get newOwnerOfferSubtitle => '신규 오너 전용 1회 한정 가격으로 Omi Pro 첫해를 시작하세요.';
+
+  @override
+  String get newOwnerOfferPeriod => '첫해';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return '이후 $regular/년. 언제든 해지할 수 있어요.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return '$date에 혜택 종료';
+  }
+
+  @override
+  String get newOwnerOfferCta => '혜택 받기';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '오늘 결제 금액: $price. 설정 > 플랜 및 사용량에서 해지하지 않으면 $regular/년으로 자동 갱신돼요.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro 첫해 $price, $date까지';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => '신규 오너 가격 마지막 날';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro 첫해 $price 혜택이 $date에 종료돼요';
+  }
 }

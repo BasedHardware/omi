@@ -189,6 +189,7 @@ CaptureProvider composeProductionCaptureProvider({
         await ForegroundUtil.initializeForegroundService();
         await ForegroundUtil.startForegroundTask();
       },
+      startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,
       stopForeground: ForegroundUtil.stopForegroundTask,
     ),
     localSegmentStore: localSegmentStore ?? LocalSegmentStore.appSupport(),
@@ -245,8 +246,8 @@ LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewCont
     onAudioSent: livePreview.noteAudioSent,
     log: (event, fields) => LiveWordsLog.event('vendor_$event', fields),
   );
-  void onPendant(List<int> packet) => vendor.onPendantPacket(packet, provider.pendantTapCodec);
-  provider.addDeviceAudioListener(onPendant);
+  void onFrame(List<int> payload) => vendor.onCaptureFrame(payload, provider.pendantTapCodec);
+  provider.addCaptureFrameListener(onFrame);
   final coordinator = LiveWordsCoordinator(capture: provider, preview: livePreview, vendor: vendor)..start();
   // Reliability experiment live_words_cascade: an End cuts the live words and takes them for its request.
   provider.liveWordsOnEnd = coordinator.onEnd;
@@ -254,7 +255,7 @@ LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewCont
   provider.lifetime.own(() {
     provider.liveWordsOnEnd = null;
     provider.liveWordsOnEndAccepted = null;
-    provider.removeDeviceAudioListener(onPendant);
+    provider.removeCaptureFrameListener(onFrame);
     coordinator.dispose();
   });
   return coordinator;

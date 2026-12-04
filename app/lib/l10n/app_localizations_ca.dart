@@ -13,7 +13,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Aproximadament cada 12 hores, envia al suport d’Omi les hores exactes de gravació dels fragments, l’estat de la pujada i la confirmació, i l’estat del dispositiu. Els informes es vinculen al teu compte, es conserven durant 30 dies i no inclouen àudio ni text de les converses. En obrir aquesta pantalla també s’envia un informe, com a màxim un cop per minut.';
+      'Envia les hores de gravació, l’estat de les pujades i el de l’aparell al suport d’Omi per investigar gravacions que falten. Els informes no inclouen àudio ni transcripcions.';
 
   @override
   String get sessionExpiredSignInAgain => 'La sessió ha caducat — torna a iniciar la sessió.';
@@ -16734,4 +16734,45 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'No hi ha tasques noves en aquest resum.';
+
+  @override
+  String get newOwnerOfferTitle => 'Abans que te\'n vagis';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Aconsegueix el primer any d\'Omi Pro a un preu exclusiu per a nous propietaris, només aquesta vegada.';
+
+  @override
+  String get newOwnerOfferPeriod => 'el primer any';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Després, $regular/any. Cancel·la quan vulguis.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'L\'oferta acaba el $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Aprofita l\'oferta';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Avui es cobra $price. Es renova a $regular/any si no el cancel·les a Configuració > Pla i ús.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'El primer any de Pro per $price fins al $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Últim dia del preu per a nous propietaris';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'L\'oferta de $price pel primer any de Pro acaba el $date';
+  }
 }

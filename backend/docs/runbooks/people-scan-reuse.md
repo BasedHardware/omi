@@ -101,6 +101,18 @@ asserts the create and the generation write in one transaction. Only this scope
 is re-pinned, regenerated with the backend Python 3.11 environment. The merge had
 left the pinned fingerprint behind, which kept the inventory test red on main.
 
+## Listen-epoch retraction scope audit 2026-12-04
+
+1491479b0b9 (SCA-6366) changes `speaker_auto_enroll.retract_conversation` only by
+wrapping its existing `_client.run_transactional(client, commit)` call in
+`bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE)`, a
+Redis epoch hint around the commit for the live listen socket. Re-audit found the
+inner `commit` transaction unchanged (its `retract_conversation.commit` fingerprint
+still matches): the same People reads, writes and generation-helper calls in the
+same order. The epoch context touches no People document and adds or removes no
+generation bump. Only the outer `retract_conversation` scope is re-pinned. The merge
+had left the pinned fingerprint behind, which kept the inventory test red on main.
+
 ## Measure before enabling
 
 `people_scan_dedupe` remains **0**. The closed-label counter

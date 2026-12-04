@@ -13,7 +13,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Environ toutes les 12 heures, transmettez à l’assistance Omi les horaires précis d’enregistrement des segments, leur état d’envoi et de confirmation ainsi que l’état de l’appareil. Liés à votre compte et conservés 30 jours, les rapports ne contiennent ni audio ni texte des conversations. Un rapport est aussi envoyé à l’ouverture de cet écran, au maximum une fois par minute.';
+      'Envoyez les horaires d’enregistrement, l’état des envois et celui de l’appareil à l’assistance Omi pour examiner les enregistrements manquants. Les rapports ne contiennent ni audio ni transcription.';
 
   @override
   String get sessionExpiredSignInAgain => 'La session a expiré — reconnectez-vous.';
@@ -16794,4 +16794,45 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Aucune nouvelle tâche dans ce récapitulatif.';
+
+  @override
+  String get newOwnerOfferTitle => 'Avant de partir';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Profite de ta première année d\'Omi Pro à un prix exclusif réservé aux nouveaux propriétaires, une seule fois.';
+
+  @override
+  String get newOwnerOfferPeriod => 'la première année';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Puis $regular/an. Annulable à tout moment.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'L\'offre se termine le $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Profiter de l\'offre';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price débités aujourd\'hui. Renouvellement à $regular/an, sauf si tu annules dans Paramètres > Forfait et utilisation.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Ta première année de Pro à $price jusqu\'au $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Dernier jour pour ton prix nouveau propriétaire';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Ton offre à $price pour la première année de Pro se termine le $date';
+  }
 }

@@ -79,6 +79,16 @@ def plan(snapshot: dict, incumbent: str, expected_share: int, target_share: int)
     return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
 
 
+def active_backend(snapshot: dict) -> str:
+    """Resolve a stable Listen route after verifying every Listen path."""
+    rule = listen_rule(snapshot, snapshot['pathMatchers'])
+    backend = rule.get('service')
+    action = rule.get('routeAction', {})
+    if backend not in (INCUMBENT, SECOND_SLOT) or not isinstance(action, dict) or 'weightedBackendServices' in action:
+        raise ValueError('Listen route is split or does not match the reviewed rule')
+    return backend
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)

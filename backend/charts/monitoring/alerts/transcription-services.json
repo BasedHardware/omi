@@ -1323,6 +1323,7 @@
           "expression": "C",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
+          "reducer": "last",
           "refId": "D",
           "type": "reduce"
         }

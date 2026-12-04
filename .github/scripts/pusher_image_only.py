@@ -85,6 +85,8 @@ CONTROL_PATHS = (
     "backend/scripts/pusher_release_receipt.py",
     "backend/scripts/pusher_canary_from_live.py",
     "backend/scripts/pusher_prod_canary.py",
+    "backend/scripts/listen_canary_routes.py",
+    "backend/scripts/listen_canary_guard.py",
     "backend/scripts/pusher_semantic_probe.py",
     "backend/scripts/verify_pusher_promotion_evidence.py",
 )
