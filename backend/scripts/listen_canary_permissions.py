@@ -17,19 +17,14 @@ from scripts.listen_canary_routes import INCUMBENT, PROJECT, SECOND_SLOT, URL_MA
 
 ROOT = f'https://www.googleapis.com/compute/v1/projects/{PROJECT}'
 PROJECT_IAM = f'https://cloudresourcemanager.googleapis.com/v1/projects/{PROJECT}'
-CREATE = 'compute.backendServices.create'
+PROJECT_PERMISSIONS = ('compute.backendServices.create', 'compute.globalOperations.get')
+BACKEND_PERMISSIONS = ('compute.backendServices.get', 'compute.backendServices.update', 'compute.backendServices.use')
 ZONES = ('us-central1-a', 'us-central1-b', 'us-central1-c', 'us-central1-f')
 NEG_NAMES = ('prod-backend-listen-neg', 'prod-backend-listen-slot-b-neg')
 CHECKS = {
     f'global/urlMaps/{URL_MAP}': ('compute.urlMaps.get', 'compute.urlMaps.update'),
-    **{
-        backend.removeprefix(ROOT + '/'): (
-            'compute.backendServices.get',
-            'compute.backendServices.update',
-            'compute.backendServices.use',
-        )
-        for backend in (INCUMBENT, SECOND_SLOT)
-    },
+    INCUMBENT.removeprefix(ROOT + '/'): BACKEND_PERMISSIONS,
+    SECOND_SLOT.removeprefix(ROOT + '/'): (*BACKEND_PERMISSIONS, 'compute.backendServices.setSecurityPolicy'),
     **{
         f'zones/{zone}/networkEndpointGroups/{neg}': (
             'compute.networkEndpointGroups.get',
@@ -82,7 +77,7 @@ def readback(*, include_slot_b=False) -> bool:
     if not token:
         print(json.dumps({'status': 'UNVERIFIED', 'reason': 'credential unavailable'}))
         return False
-    checks = {'project': (CREATE,), **CHECKS}
+    checks = {'project': PROJECT_PERMISSIONS, **CHECKS}
     resources = [
         {'resource': resource, 'requested': permissions, **check_resource(resource, permissions, token)}
         for resource, permissions in checks.items()

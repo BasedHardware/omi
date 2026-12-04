@@ -1330,6 +1330,7 @@ EXTERNAL_ALERT_METRICS = {
     "up": "Prometheus builtin target health",
     "scrape_samples_scraped": "Prometheus builtin per-scrape sample count",
     # kube-state-metrics
+    "kube_deployment_spec_replicas": "kube-state-metrics",
     "kube_deployment_status_replicas": "kube-state-metrics",
     "kube_deployment_status_replicas_ready": "kube-state-metrics",
     "kube_endpoint_address": "kube-state-metrics",

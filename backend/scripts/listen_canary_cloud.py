@@ -479,13 +479,24 @@ class Cloud:
         self._drain(journal['candidate'], monotonic() + 600)
         kube('delete', 'configmap', JOURNAL, '--ignore-not-found')
 
-    def commit(self, journal):
-        state = {
+    def _promotion_marker(self, journal):
+        return {
             'active': SLOT[journal['candidate']],
             'digest': journal['candidate_digest'],
             'run_id': journal['run_id'],
         }
+
+    def commit(self, journal):
+        state = self._promotion_marker(journal)
         kube('patch', 'configmap', JOURNAL, '--type=merge', '-p', json.dumps({'data': {'promoted': json.dumps(state)}}))
+
+    def promotion_committed(self, journal):
+        data = json.loads(kube('get', 'configmap', JOURNAL, '-o', 'json'))['data']
+        if 'promoted' not in data:
+            return False
+        if json.loads(data['promoted']) != self._promotion_marker(journal):
+            raise RolloutError('promotion marker does not match this rollout')
+        return True
 
     def drain_incumbent(self, journal, deadline):
         self._drain(journal['incumbent'], deadline)

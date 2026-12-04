@@ -1,10 +1,15 @@
 from datetime import datetime, timedelta, timezone
+import json
+from subprocess import TimeoutExpired
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from scripts.listen_canary_admission import AdmissionError
+from scripts.listen_canary_cloud import Cloud, JOURNAL
+from scripts.listen_canary_guard import STAGES
 from scripts.listen_canary_rollout import RolloutError, run
+from scripts.listen_canary_routes import SECOND_SLOT
 
 
 class TestListenCanaryRollout(TestCase):
@@ -73,3 +78,39 @@ class TestListenCanaryRollout(TestCase):
         self.ops.shift.assert_called_once_with(0, 10)
         self.admission.request.assert_called_once_with(0, 10, 10_000)
         self.ops.rollback.assert_called_once_with(self.journal)
+
+    def test_commit_reply_lost_after_patch_keeps_the_candidate_route_for_drain(self):
+        self.journal.update(candidate=SECOND_SLOT, candidate_digest='sha256:' + 'b' * 64, run_id='42')
+        cloud = Cloud(f'gcr.io/based-hardware/backend@{self.journal["candidate_digest"]}', '42', 'test-token', [])
+        self.ops.commit.side_effect = cloud.commit
+        self.ops.promotion_committed.side_effect = cloud.promotion_committed
+        entry = {'data': {'dispatch': json.dumps(self.journal)}}
+
+        def kube(verb, resource, name, *args):
+            self.assertEqual((resource, name), ('configmap', JOURNAL))
+            if verb == 'patch':
+                entry['data'].update(json.loads(args[-1])['data'])
+                raise TimeoutExpired('kubectl', 35)
+            self.assertEqual((verb, args), ('get', ('-o', 'json')))
+            return json.dumps(entry)
+
+        def drain(journal, deadline):
+            self.ops.shift.assert_called_with(90, 100)
+            self.ops.rollback.assert_not_called()
+            self.assertEqual(
+                json.loads(entry['data']['promoted']),
+                {'active': 'b', 'digest': journal['candidate_digest'], 'run_id': journal['run_id']},
+            )
+
+        self.ops.drain_incumbent.side_effect = drain
+        with patch('scripts.listen_canary_cloud.kube', side_effect=kube):
+            self.execute(*(['PASS'] * len(STAGES)), deadline=20_000)
+        self.ops.drain_incumbent.assert_called_once_with(self.journal, 20_000)
+
+    def test_failed_commit_without_a_marker_rolls_back(self):
+        self.ops.commit.side_effect = TimeoutExpired('kubectl', 35)
+        self.ops.promotion_committed.return_value = False
+        with self.assertRaises(TimeoutExpired):
+            self.execute(*(['PASS'] * len(STAGES)), deadline=20_000)
+        self.ops.rollback.assert_called_once_with(self.journal)
+        self.ops.drain_incumbent.assert_not_called()

@@ -89,8 +89,15 @@ def run(ops, admission, *, deadline, clock=monotonic, wall_clock=None, wait=slee
         # serve immediate rollback, so keep the new route on a drain timeout.
         check_time()
         admission.check_withdrawal()
-        ops.commit(journal)
     except Exception:
         ops.rollback(journal)
         raise
+
+    try:
+        ops.commit(journal)
+    except Exception:
+        # A lost client response can follow a successful ConfigMap patch.
+        if not ops.promotion_committed(journal):
+            ops.rollback(journal)
+            raise
     ops.drain_incumbent(journal, deadline)
