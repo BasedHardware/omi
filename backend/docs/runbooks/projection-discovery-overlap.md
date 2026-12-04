@@ -83,3 +83,38 @@ Root then proposes one fenced discovery lease per namespace/task with bounded
 renewal/takeover, fairness and retained targeted/owed repair. This PR does NOT
 elect a sweeper. Rollback is the previous ordinary artifact; no data migration or
 receipt change needs reversal. Any telemetry error leaves discovery unchanged.
+
+## Sweep shadow: one-discoverer sizing (SCA-6814 Phase 0)
+
+`Projector.sweep` adds three `mode` values to the same families, observed only
+for a direct `FirestoreStore` (not `DualStore`, index or Postgres) and under the
+same switch. `sweep_rows` sketches the segment ids on each sweep page (the
+assignment/main page and the finish page). `sweep_owners` sketches the distinct
+`owner_key` per page. `sweep_requested` sketches the owners the sweep handed to
+the owner drain in one pass, keyed by `owner_key` so it unions with
+`sweep_owners`. Owner keys come from the result documents the page query
+already streamed (`snapshots`), so the sweep makes no extra Firestore read; a
+unit test compares the store calls, writes, drains and counts with the shadow
+on and off. Per namespace this adds 3 modes x 2 slots x 64 = 384 register
+series; all 10 scopes worst case are 1,280 registers.
+
+Counters, all with closed labels and no identifiers:
+
+- `omi_batch_pipeline_sweep_shadow_rows_total{read=newest|main|finish,outcome}`:
+  what the pass did with each page row: `completed`, `waiting`, `blocked`,
+  `error`, `drain_skip` (owner already draining or handed off this pass),
+  `chained_skip` (an earlier walk or page row of this pass handled it) or
+  `async_skip` (finish-page row owned by the follow-up drain).
+- `omi_batch_pipeline_sweep_shadow_owner_shard_total{shards="4",shard}`: one per
+  distinct owner per page; shard is `int(owner_key[:8], 16) % 4`.
+- `omi_batch_pipeline_sweep_shadow_owner_missing_total{read}`: page rows whose
+  already-read document had no usable `owner_key`.
+- `omi_batch_pipeline_sweep_shadow_leader_capacity_rows_total`: the page limit of
+  each page a pass reads. Its per-instance rate is one leader's row capacity at
+  the current tick and page size.
+
+Readout per completed 10-minute epoch: fleet `sweep_rows` visits divided by the
+HLL-union distinct estimate is the sweep's redundancy. If the distinct
+`sweep_rows` at peak fits within one instance's leader-capacity rate over the
+window, one scanner suffices; otherwise size shards from the shard counter.
+Rows the sweep actually wrote stay on `omi_batch_pipeline_sweep_writes_total`.
