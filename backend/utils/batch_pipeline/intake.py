@@ -1051,11 +1051,11 @@ async def accept_upload(
                     uid=uid,
                     byok=False,
                     policy=policy,
-                    mode=mode,
+                    mode=LegacySyncMode.DARK,
                     vendor_table=vendor_table,
                     store=store,
                     priority=int(seed.priority),
-                    sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
+                    sync_predecessor=False,
                 )
                 go_policy = replace(
                     policy,
@@ -1063,10 +1063,12 @@ async def accept_upload(
                     provider_service=go_route.provider_service if go_provider else 'none',
                 )
                 if decode is None:
+                    from utils.capture.batch_coverage import decode_for_intake as decode_session
+
                     decode_go = upload_decoder(uid, client_device_id, intake_context)
 
                     def session_decode(maximum):
-                        return decode_for_intake(
+                        return decode_session(
                             paths,
                             maximum,
                             uid,

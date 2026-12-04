@@ -36,7 +36,8 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	status := UploadStatus{JobID: handle, Status: "queued", PollAfter: 3000}
 	rows, err := s.pool.Query(ctx, `SELECT c.state,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
-		c.result IS NOT NULL,COALESCE(s.conversation_id,''),COALESCE(s.live,false),
+		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
+ COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh')
 		FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
 		WHERE c.uid=$1 AND c.upload_ids @> ARRAY[$2::text]`, a.Tenant(), handle)
@@ -47,9 +48,9 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	result := &UploadResult{New: []string{}, Updated: []string{}, Errors: []string{}}
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, live bool
+		var deleted, dirty, hasResult, creates bool
 		var cid string
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &cid, &live, &status.Files, &status.Lane); err != nil {
+		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &cid, &creates, &status.Files, &status.Lane); err != nil {
 			return UploadStatus{}, err
 		}
 		status.Total++
@@ -60,10 +61,10 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		case state == session.Silent || state == session.Complete && (!hasResult || !dirty && cid != ""):
 			status.Successful++
 			status.Processed++
-			if hasResult && live {
-				result.Updated = append(result.Updated, cid)
-			} else if hasResult {
+			if hasResult && creates {
 				result.New = append(result.New, cid)
+			} else if hasResult {
+				result.Updated = append(result.Updated, cid)
 			}
 		case state == session.Reserved || state == session.Complete:
 			status.Status = "processing"
@@ -84,6 +85,10 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		slices.Sort(result.New)
 		slices.Sort(result.Updated)
 		result.New, result.Updated = slices.Compact(result.New), slices.Compact(result.Updated)
+		result.Updated = slices.DeleteFunc(result.Updated, func(id string) bool {
+			_, created := slices.BinarySearch(result.New, id)
+			return created
+		})
 		result.Failed, result.Total = status.Failed, status.Total
 		status.Result = result
 	} else if status.Processed > 0 {
