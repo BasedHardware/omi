@@ -133,6 +133,9 @@ SCHEMAS["stripe_fee_daily"] = [
     # SCA-5490 ruling (g): fees on subscription-invoice charges plus Stripe Billing fees.
     # NULL on rows from runs before the split (or when the split is unavailable).
     ("subscription_fee_usd", "NUMERIC"),
+    # David 2026-12-04: subscription fees recognized over the billing period each
+    # charge paid for (the MRR basis). NULL unless invoice periods were readable.
+    ("subscription_fee_recognized_usd", "NUMERIC"),
 ]
 CLUSTER["stripe_fee_daily"] = ["run_id"]
 STRIPE_FEE_KEYS = {"date", "fee_usd", "volume_usd", "transaction_count", "foreign_transaction_count"}
@@ -284,8 +287,41 @@ FROM windowed
 """
 
 
+RECOGNIZED_NOTE = "billing period"
+
+
+def check_recognition_boundary(rows: list[dict], query=None) -> None:
+    """Refuse to load recognized subscription fees over cash-timed days (SCA-6832, panel F1).
+
+    A charge from RECOGNITION_FROM on is spread over its billing period. If a day between
+    RECOGNITION_FROM and this run's first recognized day still holds its cash-timed
+    `stripe_fees_subscription`, that charge's fee would sit there in full and again in
+    this run's slices. The run then fails, naming the spend backfill that restates the gap;
+    a run that itself starts on or before RECOGNITION_FROM needs no check.
+    """
+    from pull_stripe import RECOGNITION_FROM
+
+    days = sorted(
+        r["date"] for r in rows if r["line"] == "stripe_fees_subscription" and RECOGNIZED_NOTE in (r.get("note") or "")
+    )
+    if not days or days[0] <= RECOGNITION_FROM:
+        return
+    sql = (
+        "SELECT COUNT(*) AS n FROM `%s.%s.spend_daily` WHERE line = 'stripe_fees_subscription' "
+        "AND date >= DATE('%s') AND date < DATE('%s') AND STRPOS(IFNULL(note, ''), '%s') = 0"
+    ) % (PROJECT, DATASET, RECOGNITION_FROM, days[0], RECOGNIZED_NOTE)
+    query = query or (lambda q: json.loads(bq(["query", "--use_legacy_sql=false", "--format=json"], stdin=q)))
+    stale = int(query(sql)[0]["n"])
+    if stale:
+        raise SystemExit(
+            "%d spend_daily day(s) from %s to %s still hold cash-timed subscription fees; run the spend "
+            "backfill from %s or earlier (FINOPS_SPEND_BACKFILL_FROM) before loading recognized fees"
+            % (stale, RECOGNITION_FROM, days[0], RECOGNITION_FROM)
+        )
+
+
 def load_spend_daily(
-    raw: pathlib.Path, derived: pathlib.Path, run_id: str, computed_at: str, ensure_table, load_replace
+    raw: pathlib.Path, derived: pathlib.Path, run_id: str, computed_at: str, ensure_table, load_replace, query=None
 ) -> dict:
     from assemble_spend_daily import assemble, read
 
@@ -318,6 +354,7 @@ def load_spend_daily(
             raise ValueError("invalid settled spend row")
         keys.add(key)
     ensure_table("spend_daily")
+    check_recognition_boundary(artifact["rows"], query)
     detail = json.loads((derived / "spend_daily_gcp_sku.json").read_text())
     companion = None
     if "billing_export" in scopes:
@@ -368,13 +405,14 @@ def load_stripe_fees(raw: pathlib.Path, run_id: str, computed_at: str, ensure_ta
     if split not in STRIPE_FEE_SPLITS:
         raise SystemExit("invalid Stripe fee split")
     expected = STRIPE_FEE_KEYS | ({"subscription_fee_usd"} if split != "unavailable" else set())
+    expected |= {"subscription_fee_recognized_usd"} if split == "invoice_charges" else set()
     window = set(load_mercury.days(snapshot["start"], snapshot["end"]))
     if sorted(r.get("date") for r in snapshot["rows"]) != sorted(window):
         raise SystemExit("invalid Stripe fee aggregate: exactly one row per window day")  # a gap would delete a day
     for row in snapshot["rows"]:
         if set(row) != expected or row["date"] not in window:
             raise SystemExit("invalid Stripe fee aggregate")
-        for key in ("fee_usd", "subscription_fee_usd"):
+        for key in ("fee_usd", "subscription_fee_usd", "subscription_fee_recognized_usd"):
             if key in row and (row[key] is None or not math.isfinite(float(row[key]))):
                 raise SystemExit("invalid Stripe fee amount")
         counts = (row["transaction_count"], row["foreign_transaction_count"])
