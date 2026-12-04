@@ -291,7 +291,7 @@ def projection_phase(
 
 
 def build_incoming(
-    item: WorkItem, binding, payload: dict, *, geolocation=None, batch_segment_id=None, policy=None
+    item: WorkItem, binding, payload: dict, *, geolocation=None, batch_segment_id=None, policy=None, receipt_source=None
 ) -> dict:
     """Use legacy word alignment, segment grouping and minimum conversation shape."""
     from models.conversation import Conversation, CreateConversation
@@ -332,12 +332,9 @@ def build_incoming(
     ).model_dump()
     incoming['data_protection_level'] = binding.data_protection_level
     if item.capture_time_trust is not None:
-        incoming['capture_time_trust'] = item.capture_time_trust
-        # Use raw-source identity rather than receipt time for replay. This
-        # pre-existing partition also fences new rows from older row readers.
-        incoming['id'] = item.conversation_id or incoming['id']
-        incoming['sync_clock_run'] = incoming['id']
-        incoming['clock'] = 'imported'
+        from utils.sync.receipt_provenance import stamp
+
+        stamp(incoming, item, binding, receipt_source)
     from utils.sync.intake_completion import apply_capture_evidence_dark_write
 
     apply_capture_evidence_dark_write(incoming, None, segments)
@@ -1192,6 +1189,7 @@ class Projector:
                             geolocation=context.geolocation,
                             batch_segment_id=item.segment_id,
                             policy=policy,
+                            receipt_source=None if context.target_id else item,
                         )
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
@@ -1479,6 +1477,9 @@ class Projector:
             True,
             canonical,
         )
+        from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
+
+        persist_sync_playback(binding.owner_id, canonical, row)
 
     def status(self, uid: str, content_id: str) -> dict | None:
         return self.store.status(uid, content_id)

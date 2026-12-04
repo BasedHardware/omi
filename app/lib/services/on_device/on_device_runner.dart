@@ -13,8 +13,6 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'on_device_segment_upload.dart';
-import 'on_device_segment_snapshot.dart';
-import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
@@ -238,7 +236,9 @@ class OnDeviceRunner with WidgetsBindingObserver {
       }
       if (work.isEmpty) return;
       final drainedWork = work.any(_drainedDevice);
-      if (pending.any((w) => w.onDevicePreparedUpload != null) && !await ClientRefactorFlags.chunkUploads()) {
+      // A prepared continuation snapshot only came from a build with the retired continuation
+      // upload. Its transcript is discarded and the WAL is rejected; the audio stays on the phone.
+      if (pending.any((w) => w.onDevicePreparedUpload != null)) {
         for (final wal in pending.where((w) => w.onDevicePreparedUpload != null)) {
           await sync.rejectDisabledPreparedUpload(wal, generation);
         }
@@ -250,8 +250,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
       if (model is SherpaOnDeviceModel) await model.refresh();
       final hasModel = controller.model.status.isInstalled;
       if (!hasModel && work.any((w) => w.keptForAllowance)) _setUpModelForKeptAudio();
-      final resumePrepared = !hasModel && await ClientRefactorFlags.chunkUploads();
-      if (!hasModel && !(resumePrepared && work.any((w) => w.onDevicePreparedUpload != null))) return;
+      if (!hasModel) return;
       final decision = await controller.evaluate(
           pendingAudio: Duration(seconds: pendingSeconds),
           transcribeNow: transcribeNow,
@@ -261,7 +260,6 @@ class OnDeviceRunner with WidgetsBindingObserver {
       controller.markRun(running: true);
       String? groupError;
       for (final group in groupOnDeviceWork(work)) {
-        if (!hasModel && (!resumePrepared || group.first.onDevicePreparedUpload == null)) continue;
         if (_cancelled || generation != sync.sessionGeneration) return;
         final key = group.first.id;
         final retryAt = _groupRetryAt[key];
@@ -321,7 +319,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
   }
 
   /// One conversation from [group]: a single WAL, or contiguous drained chunks in capture order
-  /// (see [groupOnDeviceWork]). Only single WALs keep a prepared-upload snapshot.
+  /// (see [groupOnDeviceWork]).
   Future<void> _process(List<Wal> group, int generation) async {
     final wal = group.first;
     final paths = <String>[];
@@ -332,25 +330,17 @@ class OnDeviceRunner with WidgetsBindingObserver {
     }
     final single = group.length == 1;
     final totalSeconds = group.fold<int>(0, (sum, member) => sum + member.seconds);
-    final chunked = await ClientRefactorFlags.chunkUploads();
     if (_cancelled || generation != sync.sessionGeneration) return;
-    if (!chunked && wal.onDevicePreparedUpload != null) {
-      await sync.rejectDisabledPreparedUpload(wal, generation);
-      throw PreparedContinuationDisabled();
-    }
-    final prepared = single && chunked && wal.onDevicePreparedUpload != null
-        ? OnDeviceSegmentSnapshot.fromJson(wal.onDevicePreparedUpload!)
-        : null;
     final source = wal.device.contains('phone')
         ? ConversationSource.phone
         : wal.device.contains('limitless')
             ? ConversationSource.limitless
             : ConversationSource.omi;
-    final language = prepared?.language ?? SharedPreferencesUtil().userPrimaryLanguage;
+    final language = SharedPreferencesUtil().userPrimaryLanguage;
     final apple = AppleBatchEngine();
     // Android: one sherpa-onnx recognizer (the model chosen for this language) for the whole group.
     SherpaBatchEngine? sherpa;
-    if (prepared == null && !Platform.isIOS && transcribeChunk == null) {
+    if (!Platform.isIOS && transcribeChunk == null) {
       final model = controller.model;
       if (model is! SherpaOnDeviceModel) throw StateError('Speech model unavailable');
       sherpa = await model.openEngine(language: language);
@@ -361,68 +351,61 @@ class OnDeviceRunner with WidgetsBindingObserver {
     final transcoder = wal.codec.isOpusSupported()
         ? OpusToWavTranscoder(sampleRate: wal.sampleRate, channels: wal.channel)
         : PcmToWavTranscoder(sampleRate: wal.sampleRate, channels: wal.channel);
-    final segments = prepared?.segments ?? <TranscriptSegment>[];
-    var offset = prepared?.duration ?? 0.0;
-    var engine = prepared?.engine ?? 'whisper_tiny';
+    final segments = <TranscriptSegment>[];
+    var offset = 0.0;
+    var engine = 'whisper_tiny';
     var done = 0.0;
-    if (prepared == null) {
-      try {
-        for (var index = 0; index < group.length; index++) {
-          // Each chunk starts at its capture offset from the first, so gaps stay gaps.
-          offset = (group[index].timerStart - wal.timerStart).toDouble();
-          await for (final frames in readOnDeviceChunks(File(paths[index]), wal.codec.getFramesPerSecond())) {
-            if (_cancelled || generation != sync.sessionGeneration) return;
-            final wav = transcoder.transcodeFrames(frames);
-            final duration = frames.length / wal.codec.getFramesPerSecond();
-            final result = transcribeChunk != null
-                ? await transcribeChunk!(wav, language)
-                : sherpa != null
-                    ? await sherpa.transcribe(wav, language: language)
-                    : await apple.transcribe(wav, language: language.isEmpty ? 'en' : language);
-            engine = result.engine;
-            final words = result.words.isNotEmpty ? result.words : [OnDeviceWord(result.text, 0, duration)];
-            // Phrase groups bound endpoint segment count. Every native word's times are retained
-            // within the chunk and group ends always come from recognized audio, not invented speakers.
-            for (var i = 0; i < words.length; i += 30) {
-              final group = words.skip(i).take(30).where((w) => w.text.trim().isNotEmpty).toList();
-              if (group.isEmpty) continue;
-              segments.add(TranscriptSegment(
-                  id: '${segments.length}',
-                  text: group.map((w) => w.text.trim()).join(' '),
-                  speaker: 'SPEAKER_00',
-                  isUser: false,
-                  personId: null,
-                  start: offset + group.first.start,
-                  end: offset + group.last.end,
-                  translations: const [],
-                  sttProvider: 'on_device:$engine'));
-            }
-            offset += duration;
-            done += duration;
-            controller.setProgress(totalSeconds > 0 ? (done / totalSeconds).clamp(0, 1) : 0);
+    try {
+      for (var index = 0; index < group.length; index++) {
+        // Each chunk starts at its capture offset from the first, so gaps stay gaps.
+        offset = (group[index].timerStart - wal.timerStart).toDouble();
+        await for (final frames in readOnDeviceChunks(File(paths[index]), wal.codec.getFramesPerSecond())) {
+          if (_cancelled || generation != sync.sessionGeneration) return;
+          final wav = transcoder.transcodeFrames(frames);
+          final duration = frames.length / wal.codec.getFramesPerSecond();
+          final result = transcribeChunk != null
+              ? await transcribeChunk!(wav, language)
+              : sherpa != null
+                  ? await sherpa.transcribe(wav, language: language)
+                  : await apple.transcribe(wav, language: language.isEmpty ? 'en' : language);
+          engine = result.engine;
+          final words = result.words.isNotEmpty ? result.words : [OnDeviceWord(result.text, 0, duration)];
+          // Phrase groups bound endpoint segment count. Every native word's times are retained
+          // within the chunk and group ends always come from recognized audio, not invented speakers.
+          for (var i = 0; i < words.length; i += 30) {
+            final group = words.skip(i).take(30).where((w) => w.text.trim().isNotEmpty).toList();
+            if (group.isEmpty) continue;
+            segments.add(TranscriptSegment(
+                id: '${segments.length}',
+                text: group.map((w) => w.text.trim()).join(' '),
+                speaker: 'SPEAKER_00',
+                isUser: false,
+                personId: null,
+                start: offset + group.first.start,
+                end: offset + group.last.end,
+                translations: const [],
+                sttProvider: 'on_device:$engine'));
           }
+          offset += duration;
+          done += duration;
+          controller.setProgress(totalSeconds > 0 ? (done / totalSeconds).clamp(0, 1) : 0);
         }
-      } finally {
-        await sherpa?.close();
       }
+    } finally {
+      await sherpa?.close();
     }
     if (segments.isEmpty) throw const OnDeviceNoSpeech();
-    // refactor: superseded by on_device_segment_upload when clients_from_segments_chunks=serve
-    if (!chunked && segments.length > 500) throw StateError('Transcript exceeds ingestion limit; audio retained');
+    if (segments.length > 500) throw StateError('Transcript exceeds ingestion limit; audio retained');
     if (_cancelled || generation != sync.sessionGeneration) return;
     final started = DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000, isUtc: true);
     final finished = started.add(Duration(milliseconds: (offset * 1000).round()));
     final text = segments.map((s) => s.text).join(' ');
     var summary = OnDeviceSummaryOrigin.none;
-    Map<String, dynamic>? projection = controller.settings.keepEverythingOnDevice ? null : prepared?.projection;
+    Map<String, dynamic>? projection;
     final title = String.fromCharCodes(text.split(' ').take(8).join(' ').runes.take(100));
-    var structure = projection == null ? Structured(title, '') : Structured.fromJson(projection['structure']);
-    if (projection != null) summary = OnDeviceSummaryOrigin.phone;
+    var structure = Structured(title, '');
     // "Keep everything" explicitly means transcripts only, even on AFM devices.
-    if (prepared == null &&
-        !controller.settings.keepEverythingOnDevice &&
-        Platform.isIOS &&
-        await apple.canSummarize()) {
+    if (!controller.settings.keepEverythingOnDevice && Platform.isIOS && await apple.canSummarize()) {
       try {
         final generated = await apple.summarize(text);
         generated['title'] = structure.title;
@@ -444,11 +427,6 @@ class OnDeviceRunner with WidgetsBindingObserver {
         recordFallback(const ApiFallbackEvent(reason: ApiFallbackReason.error, outcome: ApiFallbackOutcome.degraded));
       }
     }
-    if (single && chunked && prepared == null && !controller.settings.keepEverythingOnDevice) {
-      final frozen = OnDeviceSegmentSnapshot(
-          segments: segments, duration: offset, language: language, engine: engine, projection: projection);
-      if (!await sync.persistPreparedSegmentUpload(wal, frozen.toJson(), generation)) return;
-    }
     if (_cancelled || generation != sync.sessionGeneration) return;
     // A manual cloud Sync handed custody back: the ordinary upload path owns these bytes now.
     if (group.any((member) => !member.onDeviceOnly)) return;
@@ -467,7 +445,6 @@ class OnDeviceRunner with WidgetsBindingObserver {
             'started_at': started.toIso8601String(),
             'finished_at': finished.toIso8601String()
           },
-          chunked: chunked,
           send: send,
           projection: projection,
           canSend: () => !_cancelled && generation == sync.sessionGeneration);

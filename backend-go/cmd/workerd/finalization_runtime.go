@@ -60,7 +60,7 @@ func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.
 		cfg.gateway.BaseURL == "" {
 		return finalizationRuntime{}, nil
 	}
-	docs, err := docstore.Open(startup, docstore.Config{Project: cfg.firestoreProject})
+	docs, err := docstore.Open(startup, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase})
 	if err != nil {
 		return finalizationRuntime{}, errors.New("could not open finalization document store")
 	}

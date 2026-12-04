@@ -100,6 +100,9 @@ def _collect(project: str, plan: dict, phone: bool) -> dict:
                 'cohort': cohort(unit['owner']),
                 'group': unit.get('group'),
                 'role': unit.get('role', 'plain'),
+                # Admitted only once the unit it names is parked (``plans._behind``): the one follower the
+                # held class promises a gone head for, whatever the timing mode schedules after it.
+                'gated': bool(unit.get('behind')),
                 'capture': unit['capture'],
                 'admitted': bool(job),
             }

@@ -201,3 +201,34 @@ URL against the dev service. A shared-UID 429 fails acceptance without retrying.
 Test authenticated summaries only locally/dev; an unauthenticated fleet POST may check 401 in prod.
 Rollback uses the recorded four-service traffic snapshot via the existing
 release workflow/runbook, preserving the previous images and collector config.
+
+### Mobile recording resource observations
+
+The phone samples process CPU time, resident memory and whole-phone battery on
+capture transitions and eligible app wakes during active recording or upload
+(15-minute target). A sampled maximum is a lower bound on peak RSS. Intervals
+over 20 minutes, crossing a process restart, or with inconsistent clocks have
+no coverage. Battery endpoints can miss a charger between readings. WAL bytes
+cover instrumented Dart writes. Batch bytes are attempted HTTP body sizes,
+including repeats. WebSocket and BLE count application bytes. These quantities
+have different meanings from OS-wide traffic and physical disk writes.
+
+Consenting phones in the sync backlog pilot can attach one aggregate for the
+previous completed UTC half-day to an existing hourly fleet request. Compare
+CPU seconds, endpoint battery points and MiB per observed hour along with the
+observed seconds histogram. Battery needs at least one hour of eligible
+intervals. Valid coverage is best effort; the phone keeps up to 128 intervals
+from the last day. Labels follow the existing platform/channel/build bands.
+The eight optional amounts add up to 1,248 possible bucket/count series per
+instance, bringing the fleet ceiling to 8,906. The daily logical file-size
+snapshot covers the application's documents, application support and cache
+roots. Files outside these roots and the installed binary are outside its scope.
+
+The separate opted-in chunk support report carries intervals on page zero only.
+Screen visits may repeat an interval: deduplicate its stable, installation-keyed
+interval_id across reports before comparing snapshots. Uploads retain only bounded
+numeric fields and enumerated modes, network and lifecycle states. The storage
+walk is budgeted to five seconds and 10,000 entries. Missing or incomplete sizes
+are omitted. An incomplete scan can retry on a foreground wake after an hour.
+A successful inventory has a separate delivery marker so a later hourly beacon
+can include it even after the half-day CPU and memory summary was sent. Deploy the accepting backend schema before piloting a mobile build.

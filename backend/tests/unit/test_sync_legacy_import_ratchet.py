@@ -94,7 +94,9 @@ RETIRING_MODULES: dict[str, str] = {
 # may only shrink. Raising a ceiling is a reviewed decision to change dead code; prefer
 # fixing the batch pipeline, which serves every sync upload.
 RETIRING_LINE_CEILINGS: dict[str, int] = {
-    'utils.sync.pipeline': 4072,
+    # +9, then +6: SCA-3508 (c') summary pre-call and its dispatch refusal mirrored into the
+    # frozen copy (test_enrichment_callback_parity).
+    'utils.sync.pipeline': 4087,
     'utils.sync.uid_sequencer': 776,
     'database.sync_backfill_sequencer': 988,
     'utils.sync.owner_prefetch': 60,

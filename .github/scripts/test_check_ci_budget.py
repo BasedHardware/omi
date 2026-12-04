@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_ci_budget import refresh, totals, validate
+from check_ci_budget import inventory, refresh, totals, validate
 
 WORKFLOW = """name: Fixture
 on:
@@ -65,6 +65,16 @@ class BudgetTests(unittest.TestCase):
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
 
+    def test_dynamic_matrix_uses_its_declared_runner_bound(self):
+        workflow = WORKFLOW.replace(
+            "    steps: []",
+            "    strategy:\n      max-parallel: 8\n      matrix:\n        shard: ${{ fromJSON(needs.plan.outputs.shards) }}\n    steps: []",
+        )
+        (self.path.parent / "fixture.yml").write_text(workflow)
+        job = inventory(self.root)["jobs"]["fixture.yml/test"]
+        self.assertEqual(job["matrix_size"], 8)
+        self.assertEqual(job["runner_counts"], {"linux": 8})
+
     def test_runner_upgrade_needs_budget_and_rationale(self):
         self.path.write_text(WORKFLOW.replace("ubuntu-latest", "macos-latest"))
         refresh(self.root)
@@ -86,6 +96,42 @@ class BudgetTests(unittest.TestCase):
         data["caps_rationale"] = "Intentional fixture"
         self.save(data)
         self.assertIn("exceeds cap", " ".join(validate(self.root, self.base)))
+
+    def test_pr_dispatcher_preserves_reusable_worker_cost(self):
+        data = copy.deepcopy(self.base)
+        expected = totals(data)[0]
+        data["workflows"]["fixture.yml"]["triggers"] = {"workflow_call": {}}
+        data["workflows"]["dispatcher.yml"] = {"triggers": {"pull_request": {}}}
+        call = dict(data["jobs"]["fixture.yml/test"], reusable="./.github/workflows/fixture.yml",
+                    runner_counts={"reusable": 1})
+        data["jobs"]["dispatcher.yml/call"] = call
+        self.assertEqual(totals(data)[0], expected)
+
+    def test_dispatcher_sample_and_critical_path_include_called_jobs(self):
+        self.path.write_text(WORKFLOW.replace("pull_request:", "workflow_call:").replace("    branches: main\n", ""))
+        dispatcher = self.path.parent / "dispatcher.yml"
+        dispatcher.write_text("""name: Dispatcher
+on: pull_request
+jobs:
+  route:
+    runs-on: ubuntu-slim
+    steps: []
+  call:
+    name: Priority
+    needs: route
+    uses: BasedHardware/omi/.github/workflows/fixture.yml@main
+  gate:
+    runs-on: ubuntu-slim
+    needs: call
+    steps: []
+""")
+        runs, jobs = self.root / "runs", self.root / "jobs"
+        runs.write_text("1\tDispatcher\n2\tDispatcher\n")
+        jobs.write_text("".join(f"{run}\tPriority / test\tsuccess\t2026-01-01T00:00:00Z\t2026-01-01T00:04:00Z\n"
+                                for run in (1, 2)))
+        data = refresh(self.root, (runs, jobs), reseed=True)
+        self.assertEqual(data["jobs"]["fixture.yml/test"]["expected_runs_per_day"], 2)
+        self.assertEqual(totals(data)[1], 15)
 
     def test_refresh_preserves_human_fields(self):
         data = copy.deepcopy(self.base)

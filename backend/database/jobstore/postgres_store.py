@@ -27,6 +27,7 @@ moving them is the A4 outbox + receipt-fence seam, not this PR.
 from __future__ import annotations
 
 from config.batch_pipeline import control_candidate_fanout
+from config.batch_ready_count_cap import effective as ready_count_cap
 
 import re
 import hashlib
@@ -55,6 +56,7 @@ from database.batch_pipeline_store import (
 )
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from config import batch_pipeline_packing as batch_packing
+from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
@@ -366,7 +368,8 @@ class PostgresStore:
             "capture_at <= %s",
             "doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed')",
         ]
-        params = [self.namespace, state, now - 14400, now]
+        capture_start_floor = protected_share.lower_bound(now) - protected_share.MAX_DURATION_SECONDS
+        params = [self.namespace, state, capture_start_floor, now]
         if owner_key is not None:
             predicates.extend(["owner_key = %s", "priority = %s"])
             params.extend([owner_key, priority])
@@ -401,14 +404,17 @@ class PostgresStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
-        """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count."""
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+        """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count.
+
+        ``cap`` counts at most that many rows, as the Firestore limited aggregation does (LIMIT NULL is none).
+        """
         with self._read_conn() as conn:
             row = conn.execute(
-                "SELECT count(*) FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
+                "SELECT count(*) FROM (SELECT 1 FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
                 "AND merge_pending AND available_at <= %s "
-                "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed')",
-                (self.namespace, priority, now),
+                "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed') LIMIT %s) AS capped",
+                (self.namespace, priority, now, ready_count_cap(cap)),
             ).fetchone()
         return int(row[0])
 
@@ -765,20 +771,26 @@ class PostgresStore:
         scope.pop('snapshots', None)  # Firestore-only hint output; this backend has none.
         return self._projection_page(include_outbox=True, **scope)
 
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:
-        # The partial index has the same numeric-type predicate as the query.
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]:
+        psycopg_sql = sql()
+        lower = psycopg_sql.SQL('')
+        params = [self.namespace, now]
+        if due_after is not None:
+            lower = psycopg_sql.SQL("AND (doc->>'projection_outbox_due_at')::float8 > %s")
+            params.append(due_after)
+        params.append(max(1, min(limit, 200)))
+        query = psycopg_sql.SQL("""
+            SELECT key, doc->'log_sequence', (doc->>'projection_outbox_due_at')::float8 AS due_at
+            FROM results
+            WHERE namespace = %s AND doc->>'projection_outbox_kind' = 'project_conversation_v1'
+              AND jsonb_typeof(doc->'projection_outbox_due_at') = 'number'
+              AND (doc->>'projection_outbox_due_at')::float8 <= %s {}
+            ORDER BY due_at, key COLLATE "C" LIMIT %s
+            """).format(lower)
         with self._read_conn() as conn:
-            rows = conn.execute(
-                """
-                SELECT key, doc->'log_sequence', (doc->>'projection_outbox_due_at')::float8 AS due_at
-                FROM results
-                WHERE namespace = %s AND doc->>'projection_outbox_kind' = 'project_conversation_v1'
-                  AND jsonb_typeof(doc->'projection_outbox_due_at') = 'number'
-                  AND (doc->>'projection_outbox_due_at')::float8 <= %s
-                ORDER BY due_at, key COLLATE "C" LIMIT %s
-                """,
-                (self.namespace, now, max(1, min(limit, 200))),
-            ).fetchall()
+            rows = conn.execute(query, params).fetchall()
         return [
             due
             for segment, revision, at in rows

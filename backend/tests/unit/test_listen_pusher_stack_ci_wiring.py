@@ -211,6 +211,35 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
         assert result_name in gate
 
 
+def test_hermetic_scope_checkout_materializes_only_the_paths_it_reads() -> None:
+    """The scope job must not download the product tree it never opens.
+
+    Run 46948021226 attempt 1 (job 143701535319) gave the scope job's blobless
+    checkout the whole ~1 GB tree; `git checkout` then lazily fetched every
+    product blob inside the 5-minute step cap, timed out, and failed the merge
+    gate on a commit that passed on attempt 2 (checkout 46 s). The scope job
+    reads only `.github/` (the local ci-tier action) plus Git object metadata,
+    so a cone-mode sparse tree of `.github` keeps the transfer a few MB and
+    leaves the step cap as a hang backstop.
+    """
+    workflow = yaml.safe_load((_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text())
+    steps = workflow['jobs']['scope']['steps']
+    checkout = next(step for step in steps if step.get('name') == 'Checkout code')
+
+    assert checkout['uses'].startswith('actions/checkout@')
+    assert checkout['timeout-minutes'] == 5
+    assert checkout['with']['filter'] == 'blob:none'
+    assert checkout['with'].get('sparse-checkout-cone-mode', True) is not False
+    patterns = str(checkout['with']['sparse-checkout']).split()
+    assert patterns == ['.github'], f'scope checkout must stay sparse to .github, got {patterns}'
+
+    # Every local action the job runs must live in the sparse tree.
+    local_actions = [step['uses'] for step in steps if str(step.get('uses', '')).startswith('./')]
+    assert local_actions, 'scope job is expected to run the local ci-tier action'
+    for action in local_actions:
+        assert action.startswith('./.github/'), action
+
+
 def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
     job = workflow.split('  hermetic-e2e:\n', 1)[1].split('\n  listen-pusher-stack-gauntlet:\n', 1)[0]
@@ -277,7 +306,12 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     source.mkdir()
     git(source, 'init', '-b', 'main')
     identity = ('-c', 'user.name=Scope Test', '-c', 'user.email=scope@example.invalid')
-    git(source, *identity, 'commit', '--allow-empty', '-m', 'base')
+    # A `.github` tree exists at the base so the scope job's sparse pattern
+    # materializes something to check.
+    (source / '.github' / 'workflows').mkdir(parents=True)
+    (source / '.github' / 'workflows' / 'probe.yml').write_text('name: probe\n')
+    git(source, 'add', '.')
+    git(source, *identity, 'commit', '-m', 'base')
     base = git(source, 'rev-parse', 'HEAD')
     git(source, 'checkout', '-b', 'pr-merge')
     changed = source / changed_path
@@ -296,8 +330,19 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
     workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
     steps = workflow['jobs']['scope']['steps']
+    checkout_step = next(step for step in steps if step.get('name') == 'Checkout code')
     fetch = next(step['run'] for step in steps if step['name'] == 'Fetch hermetic scope base history')
     scope = next(step['run'] for step in steps if step.get('id') == 'scope')
+    # Model the checkout's sparse tree: the scope job must resolve the diff with
+    # only `.github` materialized, so a product path never needs its blob.
+    sparse_patterns = str(checkout_step['with']['sparse-checkout']).split()
+    subprocess.run(
+        ['git', '-C', str(checkout), 'sparse-checkout', 'set', '--cone', *sparse_patterns],
+        check=True,
+        timeout=15,
+    )
+    assert (checkout / '.github' / 'workflows' / 'probe.yml').exists()
+    assert not (checkout / changed_path).exists()
     output = tmp_path / 'output'
     environment = os.environ | {
         'EVENT_NAME': event,

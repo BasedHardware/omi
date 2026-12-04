@@ -1217,7 +1217,9 @@ extension SettingsContentView {
               completionURLs: [
                 normalizedBaseURL + "v1/payments/success",
                 normalizedBaseURL + "v1/payments/cancel",
-              ]
+              ],
+              checkoutPlan: selection.plan,
+              checkoutInterval: selection.interval
             )
           }
         } else {

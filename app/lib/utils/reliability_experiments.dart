@@ -131,17 +131,13 @@ class ReliabilityExperiments {
         'phone\'s recogniser\'s phrases are joined into one paragraph of the draft (a new one after a 3 s pause or '
         '600 characters) instead of one line per phrase. Off: the phone\'s recogniser comes first and the vendor fills its holes, an '
         'End leaves the live words as they are, and the End request carries no words.',
-    'one_capture_transport': 'One transport per listening connection, against a server running the same '
-        'experiment. When the server says it only keeps the connection\'s audio for batch (server_batch_only on '
-        'ready, repeated on each grant renewal), pendant audio is not sent on the connection: a packet goes into '
-        'a phone file, or stays in the safety copy when the phone-file journal declines it, and both upload as '
-        'usual. Packets are held until the first answer so none reaches a batch-only connection first, and the '
-        'safety copies of such a stretch are not tagged with the server\'s recording row. A packet the safety '
-        'copy refused is still sent. A batch session keeps journaling across screen changes. A live session '
-        'streams even with an older phone-file grant and uses the main transcript for display. Off: every packet '
-        'the journal does not take is sent on the connection as well. Does nothing unless end_open_conversation '
-        'is also on for the account: without it End does not close a conversation whose audio arrived only as '
-        'files.',
+    'wal_index_journal': 'The index of recorded audio files (wals.json) is saved by appending. Each save adds one '
+        'checksummed record with the changed rows to wals.journal and flushes it, instead of writing the whole index. '
+        'The whole index is written only at a checkpoint: after the first save for snapshots up to 4 MiB, or when the '
+        'journal reaches 2,000 records or 4 MiB; the backup copy is refreshed there. wals.json keeps its format. '
+        'Loading replays the journal on top of the snapshot it names and stops at the first record that does not '
+        'check; this replay runs whether or not the experiment is on. Off: every save writes the whole index, as '
+        'before, and the first such save removes a journal left from when it was on.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};

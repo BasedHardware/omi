@@ -23,7 +23,7 @@ abstract final class ReliabilityFlags {
     'no_live_player': _NoLivePlayer.enabledFlag,
     'title_at_end': _TitleAtEnd.enabledFlag,
     'live_words_cascade': _LiveWordsCascade.enabledFlag,
-    'one_capture_transport': _OneCaptureTransport.enabledFlag,
+    'wal_index_journal': _WalIndexJournal.enabledFlag,
   };
 
   /// The cached answer for [name]; never throws and never waits. False before the account's
@@ -88,6 +88,6 @@ abstract final class _LiveWordsCascade {
   static const enabledFlag = 'live_words_cascade';
 }
 
-abstract final class _OneCaptureTransport {
-  static const enabledFlag = 'one_capture_transport';
+abstract final class _WalIndexJournal {
+  static const enabledFlag = 'wal_index_journal';
 }
