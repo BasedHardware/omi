@@ -37,34 +37,46 @@ type testBatchComputePort struct {
 	store *queue.Store
 }
 
-func (p testBatchComputePort) InspectExternal(ctx context.Context, a queue.Admitting, lease batch.ExternalLease) (rules.ComputeInput, error) {
-	job, err := p.store.Get(ctx, lease.JobKey)
+func (p testBatchComputePort) Delivered(ctx context.Context, claim queue.Leased) (batch.ComputeLease, error) {
+	job, err := batch.DecodeJob(claim.Job)
 	if err != nil {
-		return rules.ComputeInput{}, err
+		return batch.ComputeLease{}, err
 	}
-	now := time.Now()
-	return rules.ComputeInput{
-		Now: now, LeaseUntil: now.Add(time.Minute), CurrentToken: job.Token,
-		Unit: batch.Unit{Key: lease.Key, Position: rules.Position{CaptureAt: 1734000000.0000002},
-			Audio: batch.ObjectRef{URI: "gs://synthetic/audio", Generation: 9007199254740993}},
-	}, a.Err()
+	key := batch.UnitKey{OwnerID: job.OwnerID, Epoch: job.Epoch, SegmentID: job.SegmentID}
+	var delivered batch.ComputeLease
+	err = p.store.Tenant(ctx, key.OwnerID, func(scope *queue.Scope) error {
+		current, loadErr := scope.Get(ctx, claim.Key)
+		if loadErr != nil {
+			return loadErr
+		}
+		if current.Token != claim.Token {
+			return queue.ErrLease
+		}
+		delivered = batch.ComputeLease{
+			Lease: batch.ExternalLease{Key: key, JobKey: current.Key, Token: current.Token, Attempt: current.Attempts,
+				LeasedUntil: time.Now().Add(time.Minute)},
+			Unit: batch.Unit{Key: key, Position: rules.Position{CaptureAt: 1734000000.0000002},
+				Audio: batch.ObjectRef{URI: "gs://synthetic/audio", Generation: 9007199254740993}},
+			Operation: queue.OperationID(current.Key, batch.StepCompute),
+		}
+		return nil
+	})
+	return delivered, err
 }
 
-func (p testBatchComputePort) RenewExternal(ctx context.Context, a queue.Admitting, lease batch.ExternalLease) (batch.ExternalLease, error) {
-	if err := a.Err(); err != nil {
-		return batch.ExternalLease{}, err
-	}
+func (p testBatchComputePort) Heartbeat(ctx context.Context, lease batch.ExternalLease) (batch.ExternalLease, error) {
 	err := p.store.RenewExternal(ctx, lease.JobKey, lease.Token)
 	lease.LeasedUntil = time.Now().Add(time.Minute)
 	return lease, err
 }
 
-func (p testBatchComputePort) SettleExternal(ctx context.Context, a queue.Admitting, report batch.Settlement, decision rules.ComputeDecision, outcome queue.Outcome) (batch.SettlementReceipt, error) {
-	if err := a.Err(); err != nil {
-		return batch.SettlementReceipt{}, err
-	}
-	err := p.store.SettleExternal(ctx, report.Lease.JobKey, report.Lease.Token, outcome)
-	return batch.SettlementReceipt{Disposition: decision.Disposition, Changed: err == nil}, err
+func (p testBatchComputePort) Settle(ctx context.Context, report batch.Settlement) (batch.SettlementReceipt, error) {
+	err := p.store.SettleExternal(ctx, report.Lease.JobKey, report.Lease.Token, queue.Done())
+	return batch.SettlementReceipt{Disposition: rules.ComputeReady, Changed: err == nil}, err
+}
+
+func (p testBatchComputePort) Authorize(_ context.Context, lease batch.ExternalLease) (batch.ComputeGrant, error) {
+	return batch.ComputeGrant{Allowed: lease.Key.SegmentID == "fresh"}, nil
 }
 
 func computeRequest(t *testing.T, h http.Handler, action, body, token string) *httptest.ResponseRecorder {
@@ -83,20 +95,10 @@ func queueBatchCompute(t *testing.T) batchComputeEndpoint {
 	h := queuetest.Open(t, queuetest.Policy(), batch.Declarations()...)
 	s := &testBatchComputeQueue{Store: h.Store}
 	p := testBatchComputePort{store: h.Store}
-	return batchComputeEndpoint{
-		queue: s, leases: p,
-		caller: func(context.Context, string) int { return http.StatusOK },
-		settle: func(ctx context.Context, a queue.Admitting, report batch.Settlement) (batch.SettlementReceipt, error) {
-			return p.SettleExternal(ctx, a, report, rules.ComputeDecision{Disposition: rules.ComputeReady},
-				queue.Done())
-		},
-		authorize: func(_ context.Context, a queue.Admitting, lease batch.ExternalLease) (batch.ComputeGrant, error) {
-			return batch.ComputeGrant{Allowed: lease.Key.SegmentID == "fresh"}, a.Err()
-		},
-	}
+	return batchComputeEndpoint{queue: s, compute: p, caller: func(context.Context, string) int { return http.StatusOK }}
 }
 
-func enqueueBatchCompute(t *testing.T, q batchComputeQueue, kind batch.Kind, segment string) queue.Job {
+func enqueueBatchCompute(t *testing.T, q batchComputeClaims, kind batch.Kind, segment string) queue.Job {
 	t.Helper()
 	n, err := batch.NewJob(batch.Job{
 		OwnerID: "synthetic-owner", Epoch: 9, SegmentID: segment, Kind: kind, FundingExempt: true,
@@ -105,11 +107,11 @@ func enqueueBatchCompute(t *testing.T, q batchComputeQueue, kind batch.Kind, seg
 	if err != nil {
 		t.Fatal(err)
 	}
-	var job queue.Job
-	err = q.Tenant(t.Context(), n.Tenant, func(scope *queue.Scope) error {
-		job, _, err = scope.Enqueue(t.Context(), n)
-		return err
-	})
+	store, ok := q.(*testBatchComputeQueue)
+	if !ok {
+		t.Fatal("test expected a real queue")
+	}
+	job, err := store.Enqueue(t.Context(), n)
 	if err != nil {
 		t.Fatal(err)
 	}

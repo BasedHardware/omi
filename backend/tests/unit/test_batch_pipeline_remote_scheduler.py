@@ -4,6 +4,7 @@ from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F
 
 import asyncio
 from contextlib import contextmanager
+import hashlib
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
@@ -118,7 +119,9 @@ def test_remote_pull_uses_fresh_capacity_and_preserves_pinned_lease_identity():
         assert isinstance(leased.item, RemoteWorkItem)
         assert leased.item.audio_uri == 'gs://synthetic/input#9007199254740993'
         assert leased.item.privacy_generation == 3
-        assert json.loads(leased.token) == {**IDENTITY, 'operation': 'stable-operation'}
+        decoded = json.loads(leased.token)
+        assert {key: decoded[key] for key in IDENTITY} == IDENTITY
+        assert decoded['operation'] == 'stable-operation'
 
 
 def test_remote_rejects_disagreeing_generation_before_gpu():
@@ -139,20 +142,32 @@ def test_remote_settlement_conflict_is_false_and_completion_replay_is_true():
         return 409, {'error': 'conflict'}
 
     with go_server(respond) as (client, calls):
-        token = json.dumps({**IDENTITY, 'operation': 'stable-operation'})
-        segment = IDENTITY['segment_id']
+        lease = RemoteScheduler._lease(claim())
+        token = lease.token
+        segment = lease.item.segment_id
         now = time.time()
         assert client.heartbeat(segment, token, now) is False
-        assert client.fail(segment, token, now, padded_retry_empty=True, measured_held_vad_speech_seconds=0) is False
+        vad = {'input_uri_sha256': hashlib.sha256(lease.item.audio_uri.encode()).hexdigest()}
+        assert (
+            client.fail(
+                segment, token, now, padded_retry_empty=True, measured_held_vad_speech_seconds=0, worker_vad_receipt=vad
+            )
+            is False
+        )
+        with pytest.raises(InvalidReceipt, match='different input'):
+            client.fail(segment, token, now, worker_vad_receipt={'input_uri_sha256': 'wrong'})
         assert client.defer(segment, token, now, 25, held_reason='allowance_exhausted', admission_refused=True) is False
         assert client.release(segment, token, now) is False
         assert client.complete(WorkResult(segment, 'gs://synthetic/result#80'), token, now) is True
         assert calls[1][1]['padded_retry'] == 'empty'
         assert calls[1][1]['measured_held_vad_speech_seconds'] == 0
+        assert (
+            calls[1][1]['worker_vad_receipt']['input_uri_sha256'] == hashlib.sha256(b'gs://synthetic/input').hexdigest()
+        )
         assert calls[2][1]['retry_after_s'] == 25
         assert calls[4][1]['result'] == {
             'operation': 'stable-operation',
-            'object': {'uri': 'gs://synthetic/result#80', 'generation': 80},
+            'object': {'uri': 'gs://synthetic/result', 'generation': 80},
             'outcome': 'success',
         }
 
@@ -259,7 +274,8 @@ def test_runtime_off_builds_unchanged_local_pump_even_with_invalid_go_config(mon
 def test_go_result_upload_is_generation_scoped_and_keeps_measured_silence(monkeypatch):
     def store_persist(store, work, payload):
         owner_prefix = store.owner_prefix(work.owner_id)
-        assert owner_prefix.endswith('/go/3/')
+        unit = hashlib.sha256(work.segment_id.encode()).hexdigest()
+        assert owner_prefix.endswith(f'/go/3/7/{unit}/')
         uri = f'gs://synthetic/{owner_prefix}results/synthetic/opaque.enc'
         store.register_artifact(work, uri, 'results', None)
         return uri + '#41'

@@ -25,16 +25,24 @@ const (
 )
 
 // The claim transaction applies the duration limit, including frame tolerance.
-type batchComputeQueue interface {
+type batchComputeClaims interface {
 	LeaseExternalWithin(ctx context.Context, kinds []string, limit int, maxSeconds float64) ([]queue.Leased, error)
-	Tenant(context.Context, string, func(*queue.Scope) error) error
 }
+
+// batch.Compute owns tenant scopes, token checks, expiry reconciliation, and policy.
+type batchGPUCompute interface {
+	Delivered(context.Context, queue.Leased) (batch.ComputeLease, error)
+	Heartbeat(context.Context, batch.ExternalLease) (batch.ExternalLease, error)
+	Authorize(context.Context, batch.ExternalLease) (batch.ComputeGrant, error)
+	Settle(context.Context, batch.Settlement) (batch.SettlementReceipt, error)
+}
+
+var _ batchGPUCompute = batch.Compute{}
+
 type batchComputeEndpoint struct {
-	queue     batchComputeQueue
-	leases    batch.ExternalLeases
-	authorize func(context.Context, queue.Admitting, batch.ExternalLease) (batch.ComputeGrant, error)
-	settle    func(context.Context, queue.Admitting, batch.Settlement) (batch.SettlementReceipt, error)
-	caller    func(context.Context, string) int
+	queue   batchComputeClaims
+	compute batchGPUCompute
+	caller  func(context.Context, string) int
 }
 
 func authorizeBatchCompute(validate func(context.Context, string, string) (*idtoken.Payload, error), audience, serviceAccountSubject string) func(context.Context, string) int {
@@ -202,7 +210,8 @@ type batchLeaseWire struct {
 	Item       batchItemWire `json:"item"`
 }
 
-func wireBatchLease(lease batch.ExternalLease, u batch.Unit) batchLeaseWire {
+func wireBatchLease(delivered batch.ComputeLease) batchLeaseWire {
+	lease, u := delivered.Lease, delivered.Unit
 	item := batchItemWire{
 		SegmentID: u.Key.SegmentID, Ordinal: u.Ordinal, CaptureAt: u.Position.CaptureAt,
 		Duration: u.DurationSeconds, Kind: u.Kind, Priority: u.Priority, FreshCapture: u.FreshCapture,
@@ -216,7 +225,7 @@ func wireBatchLease(lease batch.ExternalLease, u batch.Unit) batchLeaseWire {
 	}
 	return batchLeaseWire{
 		batchIdentityWire: batchIdentityWire{lease.Key.OwnerID, lease.Key.Epoch, lease.Key.SegmentID, lease.JobKey, strconv.FormatInt(lease.Token, 10)},
-		Attempt:           lease.Attempt, LeaseUntil: lease.LeasedUntil.UTC(), Operation: queue.OperationID(lease.JobKey, batch.StepCompute),
+		Attempt:           lease.Attempt, LeaseUntil: lease.LeasedUntil.UTC(), Operation: delivered.Operation,
 		Item: item,
 	}
 }
@@ -274,11 +283,11 @@ func (e batchComputeEndpoint) claimPass(ctx context.Context, request batch.PullR
 			request.BackfillSlots -= len(claims)
 		}
 		for _, claim := range claims {
-			lease, err := e.deliver(ctx, claim)
+			lease, err := e.compute.Delivered(ctx, claim)
 			switch {
 			case err == nil:
-				leases = append(leases, lease)
-			case batchComputeStatus(err) == http.StatusConflict:
+				leases = append(leases, wireBatchLease(lease))
+			case errors.Is(err, batch.ErrComputeReconciled), errors.Is(err, queue.ErrLease), errors.Is(err, queue.ErrErased):
 			default:
 				claimErr = errors.Join(claimErr, err)
 			}
@@ -293,38 +302,6 @@ func (e batchComputeEndpoint) claimPass(ctx context.Context, request batch.PullR
 	return leases, nil
 }
 
-func (e batchComputeEndpoint) deliver(ctx context.Context, claim queue.Leased) (batchLeaseWire, error) {
-	if claim.ReconcileCause != nil {
-		return batchLeaseWire{}, queue.ErrState // Reconcile on Go before issuing further GPU work.
-	}
-	job, err := batch.DecodeJob(claim.Job)
-	if err != nil {
-		return batchLeaseWire{}, err
-	}
-	lease := batch.ExternalLease{
-		Key:    batch.UnitKey{OwnerID: job.OwnerID, Epoch: job.Epoch, SegmentID: job.SegmentID},
-		JobKey: claim.Key, Token: claim.Token, Attempt: claim.Attempts,
-	}
-	var wire batchLeaseWire
-	err = e.queue.Tenant(ctx, job.OwnerID, func(scope *queue.Scope) error {
-		a := scope.Admitting()
-		state, err := e.leases.InspectExternal(ctx, a, lease)
-		if err != nil {
-			return err
-		}
-		if state.CurrentToken != lease.Token || !state.LeaseUntil.After(state.Now) {
-			return queue.ErrLease
-		}
-		if state.Unit.Key != lease.Key {
-			return queue.ErrLease
-		}
-		lease.LeasedUntil = state.LeaseUntil
-		wire = wireBatchLease(lease, state.Unit)
-		return nil
-	})
-	return wire, err
-}
-
 type batchHeartbeatWire struct {
 	batchWireVersion
 	batchIdentityWire
@@ -336,17 +313,12 @@ func (e batchComputeEndpoint) heartbeat(w http.ResponseWriter, r *http.Request, 
 		batchComputeError(w, http.StatusBadRequest)
 		return
 	}
-	ctx := r.Context()
-	err := e.queue.Tenant(ctx, lease.Key.OwnerID, func(scope *queue.Scope) error {
-		var err error
-		lease, err = e.leases.RenewExternal(ctx, scope.Admitting(), lease)
-		return err
-	})
+	renewed, err := e.compute.Heartbeat(r.Context(), lease)
 	if err != nil {
 		batchComputeError(w, batchComputeStatus(err))
 		return
 	}
-	writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "lease_until": lease.LeasedUntil.UTC()})
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "lease_until": renewed.LeasedUntil.UTC()})
 }
 
 type batchAuthorizeWire struct {
@@ -363,12 +335,7 @@ func (e batchComputeEndpoint) authorizeLeases(w http.ResponseWriter, r *http.Req
 	ctx := r.Context()
 	allowed, retry, held := []string{}, map[string]float64{}, map[string]string{}
 	for _, lease := range leases {
-		var grant batch.ComputeGrant
-		err := e.queue.Tenant(ctx, lease.Key.OwnerID, func(scope *queue.Scope) error {
-			var err error
-			grant, err = e.authorize(ctx, scope.Admitting(), lease)
-			return err
-		})
+		grant, err := e.compute.Authorize(ctx, lease)
 		if err != nil {
 			continue // Missing decisions fail closed. Preserve grants already sealed.
 		}
@@ -442,8 +409,8 @@ type batchDeferWire struct {
 
 func (e batchComputeEndpoint) complete(w http.ResponseWriter, r *http.Request, body *batchCompleteWire) {
 	result := body.Result
-	if result.Operation != queue.OperationID(body.JobKey, batch.StepCompute) ||
-		result.Object.Generation <= 0 || len(result.Object.URI) > 2048 || !strings.HasPrefix(result.Object.URI, "gs://") {
+	if result.Operation == "" || len(result.Operation) > 256 || result.Object.Generation <= 0 ||
+		len(result.Object.URI) > 2048 || !strings.HasPrefix(result.Object.URI, "gs://") || strings.Contains(result.Object.URI, "#") {
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
@@ -481,13 +448,7 @@ func (e batchComputeEndpoint) settleReport(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	report.Lease = lease
-	ctx := r.Context()
-	var receipt batch.SettlementReceipt
-	err := e.queue.Tenant(ctx, lease.Key.OwnerID, func(scope *queue.Scope) error {
-		var err error
-		receipt, err = e.settle(ctx, scope.Admitting(), report)
-		return err
-	})
+	receipt, err := e.compute.Settle(r.Context(), report)
 	switch {
 	case err != nil:
 		batchComputeError(w, batchComputeStatus(err))

@@ -1,5 +1,6 @@
 """Go compute transport and a GPU pump that drains both engines in separate flights."""
 
+import hashlib
 import json
 import logging
 import math
@@ -8,6 +9,7 @@ import re
 import threading
 import time
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from urllib.parse import urlsplit
@@ -62,8 +64,11 @@ _DISPOSITIONS = {
 }
 
 
+@dataclass(frozen=True, kw_only=True)
 class RemoteWorkItem(WorkItem):
     """Route result storage for a Go-pinned item, including inside worker IO threads."""
+
+    engine_epoch: int
 
 
 class _ResultURI(str):
@@ -206,8 +211,18 @@ class RemoteScheduler:
         uri = audio['uri']
         if '#' not in uri:
             uri += f"#{audio['generation']}"
-        work = RemoteWorkItem.from_dict({**item, 'owner_id': identity['owner_id'], 'audio_uri': uri})
-        local_token = json.dumps({**identity, 'operation': operation}, separators=(',', ':'))
+        work = RemoteWorkItem.from_dict(
+            {**item, 'owner_id': identity['owner_id'], 'audio_uri': uri, 'engine_epoch': epoch}
+        )
+        local_token = json.dumps(
+            {
+                **identity,
+                'operation': operation,
+                'worker_input_hash': hashlib.sha256(uri.encode()).hexdigest(),
+                'wire_input_hash': hashlib.sha256(audio['uri'].encode()).hexdigest(),
+            },
+            separators=(',', ':'),
+        )
         return LeasedWork(work, local_token, attempt, _instant(value['lease_until']))
 
     def pull(self, now, limit=1, *, capacity: PoolCapacity | None = None, borrow_when_fresh_busy=False):
@@ -246,10 +261,23 @@ class RemoteScheduler:
             raise ValueError('compute lease segment mismatch')
         return identity
 
+    @staticmethod
+    def _wire_identity(identity):
+        return {key: identity[key] for key in _IDENTITY}
+
+    @staticmethod
+    def _wire_vad(vad, identity):
+        if vad is None:
+            return None
+        # PipelineWorker hashes its generation-suffixed audio URI. K6 checks
+        # the immutable wire locator and fences its generation separately.
+        if vad.get('input_uri_sha256') != identity['worker_input_hash']:
+            raise InvalidReceipt('worker VAD receipt references a different input')
+        return {**vad, 'input_uri_sha256': identity['wire_input_hash']}
+
     def heartbeat(self, segment_id, token, now):
         identity = self._identity(segment_id, token)
-        identity.pop('operation')
-        reply = self._call('heartbeat', identity)
+        reply = self._call('heartbeat', self._wire_identity(identity))
         if reply is None:
             return False
         try:
@@ -263,9 +291,7 @@ class RemoteScheduler:
     def authorize(self, leases):
         if not 1 <= len(leases) <= 4:
             raise ValueError('authorize requires 1–4 leases')
-        identities = [self._identity(lease.item.segment_id, lease.token) for lease in leases]
-        for identity in identities:
-            identity.pop('operation')
+        identities = [self._wire_identity(self._identity(lease.item.segment_id, lease.token)) for lease in leases]
         reply = self._call('authorize', {'leases': identities})
         segments = {v['segment_id'] for v in identities}
         allowed, retries, reasons = reply.get('allowed'), reply.get('retry_after'), reply.get('held_reason')
@@ -286,8 +312,7 @@ class RemoteScheduler:
         return reply
 
     def _settle(self, action, identity, **fields):
-        identity.pop('operation', None)
-        reply = self._call(action, {**identity, **fields})
+        reply = self._call(action, {**self._wire_identity(identity), **fields})
         if reply is None:
             return False
         if (
@@ -303,12 +328,14 @@ class RemoteScheduler:
     def complete(self, result: WorkResult, token, now):
         identity = self._identity(result.segment_id, token)
         uri = result.result_uri
+        result_object = _object_ref(uri)
+        result_object['uri'] = uri.partition('#')[0]
         fields = {
             'operation': identity['operation'],
-            'object': _object_ref(uri),
+            'object': result_object,
             'outcome': result.outcome,
             'speech_seconds': getattr(uri, 'speech_seconds', None),
-            'worker_vad_receipt': getattr(uri, 'vad', None),
+            'worker_vad_receipt': self._wire_vad(getattr(uri, 'vad', None), identity),
             'language_receipt': result.language_receipt,
             'worker_image_digest': result.worker_image_digest,
         }
@@ -329,16 +356,17 @@ class RemoteScheduler:
         measured_held_vad_speech_seconds=None,
         worker_vad_receipt=None,
     ):
+        identity = self._identity(segment_id, token)
         fields = {
             'quarantine': quarantine or None,
             'padded_retry': padded_retry or ('empty' if padded_retry_empty else None),
             'worker_failure': worker_failure,
             'measured_held_vad_speech_seconds': measured_held_vad_speech_seconds,
-            'worker_vad_receipt': worker_vad_receipt,
+            'worker_vad_receipt': self._wire_vad(worker_vad_receipt, identity),
         }
         return self._settle(
             'fail',
-            self._identity(segment_id, token),
+            identity,
             **{key: value for key, value in fields.items() if value is not None},
         )
 
@@ -417,7 +445,7 @@ class MixedSchedulerPump(Pump):
 
 
 class _GoResultStore(ArtifactStore):
-    def __init__(self, artifacts, generation):
+    def __init__(self, artifacts, item: RemoteWorkItem):
         # Go inventories completed receipts. The generation prefix covers
         # uploads whose completion is lost or refused after object creation.
         super().__init__(
@@ -428,10 +456,11 @@ class _GoResultStore(ArtifactStore):
             key_for_owner=artifacts.key_for_owner,
             register_artifact=self._preserve_go_scope,
         )
-        self._generation = generation
+        unit = hashlib.sha256(item.segment_id.encode()).hexdigest()
+        self._scope = f'go/{item.privacy_generation}/{item.engine_epoch}/{unit}/'
 
     def owner_prefix(self, owner_id):
-        return f'{super().owner_prefix(owner_id)}go/{self._generation}/'
+        return super().owner_prefix(owner_id) + self._scope
 
     def _preserve_go_scope(self, item, uri, kind, context):
         if not uri.startswith(f'gs://{self.bucket_name}/{self.owner_prefix(item.owner_id)}results/'):
@@ -441,7 +470,7 @@ class _GoResultStore(ArtifactStore):
 def _persist_for_both_engines(artifacts, persist_local, timings, item, payload):
     if not isinstance(item, RemoteWorkItem):
         return persist_local(item, payload)
-    store = _GoResultStore(artifacts, item.privacy_generation)
+    store = _GoResultStore(artifacts, item)
     with leaf_timings.active(timings):
         uri = store.persist_result(item, payload)
     return _ResultURI(uri, payload.get('speech_seconds'), payload.get('worker_vad_receipt'))
