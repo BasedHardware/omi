@@ -2443,13 +2443,6 @@
         "missing metrics: omi_queue_oldest_ready_sample_unknown"
       ],
       "reason": "Paused by admission hold; unpausing requires reviewed proof and removal of the hold."
-    },
-    "bevykefxxe0owd": {
-      "sha256": "839e384fb300c4471414ad229459310bb029cf4a898fcbcd43e1179ff3418b0f",
-      "errors": [
-        "missing metrics: engine_stream_latency_bucket"
-      ],
-      "reason": "Existing rule outside this admission slice; unchanged fingerprint only, not deployment approval."
     }
   },
   "admission_holds": {
@@ -2472,11 +2465,12 @@
         "logging_googleapis_com:user_omi_pipeline_owner_drain_advanced_count",
         "logging_googleapis_com:user_omi_pipeline_owner_drain_advanced_sum",
         "logging_googleapis_com:user_omi_pipeline_owner_drain_claim_busy",
+        "logging_googleapis_com:user_omi_cloud_run_instance_start_failures",
         "omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds",
         "omi_batch_pipeline_privacy_post_window_dead_letter_units",
         "omi_batch_pipeline_privacy_post_window_dead_letters_total"
       ],
-      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json. The batch privacy counter and stock gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series."
+      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counter and stock gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series."
     }
   }
 }

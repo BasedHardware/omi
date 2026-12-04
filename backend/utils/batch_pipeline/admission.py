@@ -29,6 +29,22 @@ AUTHORIZE_SECONDS = 4.0
 # A worker that advertises a longer client timeout (X-Omi-Admission-Seconds)
 # gets up to this deadline; workers that send nothing keep AUTHORIZE_SECONDS.
 MAX_AUTHORIZE_SECONDS = 8.0
+# A unit whose upload intake is gone and that carries no positive duration of
+# its own can never be priced; it parks for the longest retry a receipt allows
+# instead of re-leasing every 300 s as an unevaluated decision.
+INTAKE_MISSING_HOLD_SECONDS = 86400
+INTAKE_MISSING = 'intake_missing'
+
+
+def _positive_seconds(value: object) -> float:
+    """``value`` as finite positive seconds, else 0.0 (absent, malformed, zero or negative)."""
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        seconds = float(value)  # pyright: ignore[reportArgumentType]
+    except (TypeError, ValueError):
+        return 0.0
+    return seconds if math.isfinite(seconds) and seconds > 0 else 0.0
 
 
 def admitted_as_byok(job: object) -> bool:
@@ -123,6 +139,9 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
         if time.monotonic() >= deadline:
             break
         segment, token = lease['segment_id'], lease['token']
+        # Bounded ``reason=`` of the unevaluated warning: intake_missing,
+        # no_content_id, zero_duration or other. Never an identifier.
+        unevaluated = 'other'
         try:
 
             def read(tx):
@@ -149,6 +168,13 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 retries[segment] = 30
                 continue
             job, binding, intake, legacy, stamped = snapshot
+            # A capture_span upload shares one intake across units of several
+            # conversations; a partial erasure or TTL can leave a unit without
+            # it. Projection already copes with a missing intake; admission
+            # prices from the unit's own durable duration instead (below).
+            intake_missing = not intake
+            if intake_missing:
+                unevaluated = INTAKE_MISSING
             # Latest admission decision, not a sticky last denial: the same
             # transaction that seals (or defers) the unit records {reason,
             # outcome, at} so an outside reader can tell an exhausted-owner
@@ -204,8 +230,24 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             else:
                 # Speech is unknown before GPU VAD. Reserve an upper bound
                 # once per content key using the exact existing Redis guard.
-                duration = float(intake.get('total_audio_seconds', 0))
-                if not binding.get('content_id') or not math.isfinite(duration) or duration <= 0:
+                if intake_missing:
+                    # The upload total is gone with its intake; the unit's own
+                    # audio length is a durable upper bound for its speech.
+                    duration = _positive_seconds(job.get('duration_seconds'))
+                    if duration <= 0:
+                        # Nothing durable can ever price this unit: record a
+                        # decision (a bounded hold, long retry) instead of an
+                        # unevaluated 300 s loop. It never grants compute.
+                        retries[segment] = INTAKE_MISSING_HOLD_SECONDS
+                        held_reason[segment] = INTAKE_MISSING
+                        continue
+                else:
+                    duration = float(intake.get('total_audio_seconds', 0))
+                if not binding.get('content_id'):
+                    unevaluated = 'no_content_id'
+                    raise ValueError('durable content duration required for spend admission')
+                if not math.isfinite(duration) or duration <= 0:
+                    unevaluated = 'zero_duration'
                     raise ValueError('durable content duration required for spend admission')
                 reservation = await stage(
                     'backfill_reservation',
@@ -258,7 +300,9 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # unclassified for outside readers (BLIND), not falsely held/allowed.
             retries[segment] = 30
             logger.warning(
-                'event=batch_compute_admission_unevaluated exception_class=%s', bounded_exception_class(error)
+                'event=batch_compute_admission_unevaluated exception_class=%s reason=%s',
+                bounded_exception_class(error),
+                unevaluated,
             )
     # Finish every authorization before spending any remaining budget on telemetry.
     # An observation cannot make another unit miss its policy/transaction deadline.
