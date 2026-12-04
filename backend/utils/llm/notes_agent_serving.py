@@ -21,7 +21,7 @@ from utils.llm.notes_agent import langchain_complete, record_decision, record_ru
 from config.refactor_modes import serving_for
 from utils.llm.notes_packet import select_notes_packet
 from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
-from utils.llm.notes_agent_policy import bounded_budget, plan_notes_agent
+from utils.llm.notes_agent_policy import NotesAgentDecision, bounded_budget, plan_notes_agent
 from utils.llm.notes_lengths import length_guide
 from utils.llm.notes_agent_prompt import (
     version_for_run,
@@ -87,6 +87,31 @@ def _window_end(started_at: datetime, finished_at: Any, words: int) -> datetime:
     return started_at + timedelta(minutes=max(5, words // _WORDS_PER_MINUTE))
 
 
+def notes_agent_decision(
+    *,
+    uid: Optional[str],
+    prefix: Any,
+    model: Any,
+    words: int,
+    frames: Sequence[NotesFrameImage],
+    kwargs: dict[str, Any],
+) -> tuple[NotesAgentDecision, str | None]:
+    roster = kwargs.get('roster')
+    transport_skip = transport_skip_reason(uid, model)
+    return (
+        plan_notes_agent(
+            uid=uid,
+            conversation_id=prefix.conversation_id,
+            words=words,
+            has_calendar=roster is not None,
+            has_call_screen=bool(frames) or bool(kwargs.get('desktop_meeting_capture')),
+            capture_sources=len(kwargs.get('capture_sources') or ()) or 1,
+            transport_ready=transport_skip is None,
+        ),
+        transport_skip,
+    )
+
+
 def agentic_notes_steps(
     *,
     uid: Optional[str],
@@ -98,17 +123,10 @@ def agentic_notes_steps(
     kwargs: dict[str, Any],
 ) -> Steps[Optional[dict[str, Any]]]:
     """A validated ``submit_notes`` payload, or None to keep the one-shot path."""
-    roster = kwargs.get('roster')
-    transport_skip = transport_skip_reason(uid, model)
-    decision = plan_notes_agent(
-        uid=uid,
-        conversation_id=prefix.conversation_id,
-        words=words,
-        has_calendar=roster is not None,
-        has_call_screen=bool(frames) or bool(kwargs.get('desktop_meeting_capture')),
-        capture_sources=len(kwargs.get('capture_sources') or ()) or 1,
-        transport_ready=transport_skip is None,
+    decision, transport_skip = notes_agent_decision(
+        uid=uid, prefix=prefix, model=model, words=words, frames=frames, kwargs=kwargs
     )
+    roster = kwargs.get('roster')
     record_decision(decision.reason)
     if decision.reason == 'transport':
         TRANSPORT_SKIPS.labels(

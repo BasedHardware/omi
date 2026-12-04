@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Callable
 if TYPE_CHECKING:
     from utils.pusher_audio_projection import PusherAudioProjection
 
+from utils.observability.queue_flow import record_queue_rows
 from utils.executors import playback_metadata_executor, playback_debt_executor, run_blocking, start_background_task
 from database import record_projection_rebuild
 from utils.pusher_receive_metrics import observe_work
@@ -103,13 +104,17 @@ class PlaybackCoordinator:
             if applied:
                 schedule_person_voice_learning_retry(job.uid, job.cid)
             if applied is True and job.closing and job.observed_update_time is not None:
-                await run_blocking(
+                retired = await run_blocking(
                     playback_debt_executor,
                     record_projection_rebuild.retire_observed,
                     job.uid,
                     job.cid,
                     observed_update_time=job.observed_update_time,
                 )
+                record_queue_rows('record_projection_rebuild', 'done' if retired else 'noop')
+                # TODO(#27242): count first insertion and fenced CronJob retirement
+                # in database.record_projection_rebuild after the marker consumer lands.
+                # mark_many currently upserts; its acknowledgement cannot prove inflow.
             self.cache[key] = cache
             # Bound cached inventories as well as queued path arguments globally.
             while (

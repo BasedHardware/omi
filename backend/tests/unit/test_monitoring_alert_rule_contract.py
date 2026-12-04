@@ -10,6 +10,7 @@ from prometheus_client.parser import text_string_to_metric_families
 
 from paging.redis_probe.probe import Probe
 from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID
+from tests.support.gmp_queue_rules import queue_recording_names
 from tests.unit.test_timeliness_metrics_are_scraped import FRESH_NEWEST, NEWEST
 from utils.lifecycle_metrics import PhaseMetrics
 
@@ -294,6 +295,16 @@ def test_retired_corrupted_stream_log_rule_keeps_the_decode_failures_counter():
         assert replacement["isPaused"] is False, export_name
         assert replacement["data"][0]["model"]["expr"] == CORRUPTED_STREAM_METRIC_EXPR, export_name
         assert replacement["data"][0]["datasourceUid"] == "prometheus", export_name
+        models = {query["refId"]: query["model"] for query in replacement["data"]}
+        assert models["A"]["instant"] is True, export_name
+        assert models["C"]["type"] == "math", export_name
+        assert models["C"]["expression"] == "$A > 0", export_name
+        assert replacement["condition"] == "D", export_name
+        assert models["D"]["type"] == "reduce", export_name
+        assert models["D"]["expression"] == "C", export_name
+        assert models["D"].get("reducer") == "last", export_name
+        assert replacement["execErrState"] == "KeepLast", export_name
+        assert replacement["notification_settings"]["receiver"] == "Omi - Services Alerting (Telegram)", export_name
         assert replacement["noDataState"] == "OK", export_name
         assert replacement["for"] == "5m", export_name
 
@@ -323,6 +334,18 @@ def test_combined_alert_export_matches_every_split_source_rule():
     assert combined.keys() == split.keys()
     for uid in combined:
         assert combined[uid] == split[uid], uid
+
+
+def test_enabled_reduce_expressions_have_a_top_level_reducer():
+    for export_name, rules in _all_rule_exports().items():
+        for uid, rule in rules.items():
+            if rule.get("isPaused") is True:
+                continue
+            for query in rule["data"]:
+                model = query["model"]
+                if model.get("type") == "reduce":
+                    reducer = model.get("reducer")
+                    assert isinstance(reducer, str) and reducer.strip(), f"{export_name}:{uid}:{query['refId']}"
 
 
 def test_datasource_backed_alert_queries_carry_a_nonzero_relative_range():
@@ -1321,6 +1344,7 @@ EXTERNAL_ALERT_METRICS = {
     # prometheus-stackdriver-exporter
     "stackdriver_firestore_instance_firestore_googleapis_com_document_read_count": "prometheus-stackdriver-exporter",
     # GMP Cloud Monitoring native metric (gmp-cloud-run datasource)
+    "cloudtasks_googleapis_com:queue_task_attempt_count": "Cloud Tasks native queue acknowledgements",
     "firestore_googleapis_com:document_read_count": "GMP Cloud Monitoring native metric",
     "stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count": "prometheus-stackdriver-exporter",
     "stackdriver_internal_http_lb_rule_loadbalancing_googleapis_com_https_internal_backend_latencies_bucket": (
@@ -1484,6 +1508,7 @@ def test_every_alert_expression_metric_is_emitted_in_backend_source():
     backend source nor explicitly allowlisted as an external emitter above.
     """
     declared = DECLARED_BACKEND_METRIC_NAMES
+    recorded = queue_recording_names()
     assert declared, "metric declaration scan found nothing; the gate is broken"
 
     def _base(token: str) -> str:
@@ -1509,6 +1534,7 @@ def test_every_alert_expression_metric_is_emitted_in_backend_source():
                     if (
                         base in declared
                         or token in declared
+                        or (node.get("datasourceUid") == "gmp-cloud-run" and token in recorded)
                         or _is_external_alert_metric(token)
                         or base in PENDING_BACKEND_ALERT_METRICS
                         or token in PENDING_BACKEND_ALERT_METRICS

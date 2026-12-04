@@ -2467,16 +2467,26 @@
       ],
       "evidence": "GMP/Cloud Monitoring read-only series list 2026-11-12: the caller-overflow alert reads both families on this datasource; omi_firestore_caller_label_overflow_total carries service_name and omi_firestore_billed_reads_by_caller_total carries caller/collection/kind/service_name. The in-cluster Cloud Run bridge keeps only documents_per_operation and read_operations_total, so neither family is imported there. GMP instant and query_range reads on 2026-11-12T06:51Z: firestore_googleapis_com:document_read_count has 3 series (type=LOOKUP|QUERY|NOT_FOUND, monitored_resource=firestore_instance, project_id=based-hardware) and sums to ~1.18M per 60s (~1.70B/day), matching the native document/read_count. The in-cluster snapshot does not contain this family; omi_sync_queue_wait_seconds_bucket was the earlier scoped entry.",
       "declared_metrics": [
-        "logging_googleapis_com:user_omi_pipeline_upload_admission_503",
+        "cloudtasks_googleapis_com:queue_task_attempt_count",
         "logging_googleapis_com:user_omi_pipeline_firestore_contention_exhausted",
         "logging_googleapis_com:user_omi_pipeline_owner_drain_advanced_count",
         "logging_googleapis_com:user_omi_pipeline_owner_drain_advanced_sum",
         "logging_googleapis_com:user_omi_pipeline_owner_drain_claim_busy",
+        "logging_googleapis_com:user_omi_pipeline_upload_admission_503",
+        "omi_batch_pipeline_census_state_observed_at_seconds",
+        "omi_batch_pipeline_census_state_oldest_age_seconds",
         "omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds",
         "omi_batch_pipeline_privacy_post_window_dead_letter_units",
-        "omi_batch_pipeline_privacy_post_window_dead_letters_total"
+        "omi_batch_pipeline_privacy_post_window_dead_letters_total",
+        "omi_batch_pipeline_privacy_post_window_pending",
+        "omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds",
+        "omi_held_content_fleet_snapshot_timestamp_seconds",
+        "omi_queue_hold_review_by_seconds",
+        "omi_queue_input_observed",
+        "omi_queue_runnable_depth",
+        "omi_queue_window_rows"
       ],
-      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json. The batch privacy counter and stock gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series."
+      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json. The batch privacy counter and stock gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog."
     }
   }
 }

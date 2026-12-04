@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Deli poročila o zanesljivosti snemanja",
-    "chunkTimelineSharingDescription": "Približno vsakih 12 ur pošljite podpori Omi natančne čase snemanja odsekov, stanje nalaganja in potrditve ter stanje naprave. Poročila so povezana z vašim računom, hranijo se 30 dni in ne vsebujejo zvoka ali besedila pogovorov. Poročilo se pošlje tudi ob odprtju tega zaslona, največ enkrat na minuto.",
+    "chunkTimelineSharingDescription": "Podpori Omi pošljite čase snemanja, stanje nalaganja in stanje naprave, da lahko razišče manjkajoče posnetke. Poročila ne vsebujejo zvoka ali prepisov.",
     "@@locale": "sl",
     "sessionExpiredSignInAgain": "Seja je potekla — znova se prijavite.",
     "@@last_modified": "2024-12-26",
@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "Čas pred zaslonom",
     "recapScreenTimeExplainer": "Iz Omi za Mac. Premori, daljši od 5 minut, niso upoštevani.",
     "recapNoMemories": "V tem povzetku ni novih spominov.",
-    "recapNoTasks": "V tem povzetku ni novih nalog."
+    "recapNoTasks": "V tem povzetku ni novih nalog.",
+    "newOwnerOfferTitle": "Preden odideš",
+    "newOwnerOfferSubtitle": "Pridobi prvo leto Omi Pro po enkratni ceni za nove lastnike.",
+    "newOwnerOfferPeriod": "za prvo leto",
+    "newOwnerOfferThen": "Nato {regular}/leto. Prekliči kadar koli.",
+    "newOwnerOfferEnds": "Ponudba se konča {date}",
+    "newOwnerOfferCta": "Izkoristi ponudbo",
+    "newOwnerOfferFinePrint": "Danes bo bremenjeno {price}. Naročnina se podaljša po {regular}/leto, razen če prekličeš v »Nastavitve > Načrt in uporaba«.",
+    "newOwnerOfferRowMinutesMeta": "Prvo leto Pro za {price} do {date}",
+    "newOwnerOfferLastDayTitle": "Zadnji dan cene za nove lastnike",
+    "newOwnerOfferLastDayMeta": "Cena {price} za prvo leto Pro se konča {date}"
 }

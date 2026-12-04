@@ -40,6 +40,8 @@ CONTRACT_FILES = (
     ROOT / "backend/scripts/pusher_release_receipt.py",
     ROOT / "backend/scripts/pusher_semantic_probe.py",
     ROOT / "backend/scripts/pusher_prod_canary.py",
+    ROOT / "backend/scripts/listen_canary_routes.py",
+    ROOT / "backend/scripts/listen_canary_guard.py",
     ROOT / "backend/scripts/verify_pusher_live_alert_route.py",
     ROOT / "backend/scripts/runtime_env_capability_contracts.py",
     ROOT / "backend/scripts/runtime_env_validation/manifest.py",

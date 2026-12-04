@@ -40,6 +40,8 @@ type config struct {
 	privateArchive, derivedArchive       string
 	objectBucket, objectKMSKey           string
 	retractionOrigin, retractionAudience string
+	referenceOrigin, referenceAudience   string
+	statusAudience, statusCaller         string
 }
 
 type lookupEnv func(string) (string, bool)
@@ -114,7 +116,13 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	if err := c.readFinalizationGateway(lookup); err != nil {
 		return err
 	}
-	return c.readFinalizationAdapters(lookup)
+	if err := c.readFinalizationAdapters(lookup); err != nil {
+		return err
+	}
+	if err := c.readFinalizationReference(lookup); err != nil {
+		return err
+	}
+	return c.readFinalizationStatus(lookup)
 }
 
 func (c *config) readFinalizationAdapters(lookup lookupEnv) error {

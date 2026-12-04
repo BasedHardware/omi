@@ -13,7 +13,8 @@ import httpx
 
 from .bark import Bark
 from .oidc import OIDCVerifier
-from .publisher import parse_events, verify_signature
+from .publisher import REDIS, parse_events, verify_signature
+from .queue_routes import QUEUE_PUBLISH_PATH, QUEUE_PUBLISHER
 from .store import Store, TransactionRetriesExhausted
 
 OPS_PROJECT = 'omi-paging-ops-prod'
@@ -27,9 +28,24 @@ def utcnow():
     return datetime.now(timezone.utc)
 
 
-def create_app(store, bark, signing_secret, audience, sender_enabled, *, clock=utcnow, authorize=None):
+def create_app(
+    store, bark, signing_secret, audience, sender_enabled, *, clock=utcnow, authorize=None, queue_secret=None
+):
     if authorize is None:
         authorize = OIDCVerifier()
+    if isinstance(queue_secret, str):
+        try:
+            queue_secret = queue_secret.encode()
+        except UnicodeEncodeError:
+            queue_secret = b''
+    if queue_secret is not None and (
+        not isinstance(queue_secret, bytes)
+        or len(queue_secret) < 32
+        or not queue_secret.strip()
+        or queue_secret == signing_secret
+    ):
+        LOG.error('queue pager publisher disabled: invalid signing key configuration')
+        queue_secret = None
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = 32 * 1024
 
@@ -46,10 +62,19 @@ def create_app(store, bark, signing_secret, audience, sender_enabled, *, clock=u
 
     @app.post('/v1/publish/grafana-redis')
     def publish():
+        return admit_publisher(REDIS.publisher, signing_secret)
+
+    @app.post(QUEUE_PUBLISH_PATH)
+    def publish_queue():
+        if queue_secret is None:
+            return {'error': 'publisher_unconfigured'}, 503
+        return admit_publisher(QUEUE_PUBLISHER, queue_secret)
+
+    def admit_publisher(publisher, secret):
         now = clock()
         body = request.get_data(cache=False)
         if not verify_signature(
-            signing_secret,
+            secret,
             request.headers.get('X-Grafana-Alerting-Timestamp', ''),
             request.headers.get('X-Grafana-Alerting-Signature', ''),
             body,
@@ -57,7 +82,7 @@ def create_app(store, bark, signing_secret, audience, sender_enabled, *, clock=u
         ):
             return {'error': 'unauthorized'}, 401
         try:
-            events = parse_events(json.loads(body), now)
+            events = parse_events(json.loads(body), now, publisher=publisher)
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
             return {'error': 'invalid_publisher_event'}, 400
 
@@ -118,4 +143,11 @@ def production_app():
         raise RuntimeError('pager sender setting must be true or false')
     db = firestore.Client(project=OPS_PROJECT, database=OPS_DB)
     bark = Bark(device_key, httpx.Client(trust_env=False))
-    return create_app(Store(db), bark, secret, audience, sender == 'true')
+    return create_app(
+        Store(db),
+        bark,
+        secret,
+        audience,
+        sender == 'true',
+        queue_secret=os.environ.get('PAGER_QUEUE_FLOW_HMAC'),
+    )

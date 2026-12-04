@@ -1816,14 +1816,16 @@ enum ProductValueEventSurface {
 }
 
 final class ProductValueEvent extends RegisteredEvent {
-  const ProductValueEvent({required this.kind, required this.surface, this.objectId});
+  const ProductValueEvent({required this.kind, required this.surface, this.objectId, this.homePassageMs, this.homePassageReadyMs});
   final ProductValueEventKind kind;
   final ProductValueEventSurface surface;
   final RecordReference? objectId;
+  final int? homePassageMs;
+  final int? homePassageReadyMs;
   @override
   String get wireName => "Product Value";
   @override
-  Map<String, Object> get properties => {"kind": kind.wireName, "surface": surface.wireName, if (objectId != null) "object_id": objectId!.value};
+  Map<String, Object> get properties => {"kind": kind.wireName, "surface": surface.wireName, if (objectId != null) "object_id": objectId!.value, if (homePassageMs != null) "home_passage_ms": homePassageMs!, if (homePassageReadyMs != null) "home_passage_ready_ms": homePassageReadyMs!};
 }
 
 enum ConversationActionAction {

@@ -10,6 +10,7 @@ import uuid
 from time import monotonic, time as wall_time
 
 from database.batch_engine_pin import require_python_admission
+from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_recovery_fence import RecoveryFence
@@ -1096,6 +1097,7 @@ class Scheduler:
             if state == 'quarantined':
                 record_correctness('failed', seconds=seconds)
             else:
+                record_queue_rows('batch_jobs', 'noop')
                 try:
                     logger.info('event=batch_retry reason=worker_failed outcome=deferred attempt=%d', attempt)
                 except Exception:

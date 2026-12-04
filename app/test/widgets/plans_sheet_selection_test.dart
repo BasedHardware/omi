@@ -22,6 +22,29 @@ Map<String, dynamic> _price(String planId, String title, String interval, int am
       'is_active': active,
     };
 
+class _Usage extends UsageProvider {
+  int purchaseRequests = 0;
+
+  @override
+  Future<void> loadAvailablePlans() async {}
+
+  @override
+  Future<void> fetchSubscription({bool fresh = false}) async {}
+
+  @override
+  Future<Map<String, dynamic>?> createUserCheckoutSession(
+      {required String priceId, String? promotionCode, int? trialDays, String? currency}) async {
+    purchaseRequests++;
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> upgradeUserSubscription({required String priceId, String? promotionCode}) async {
+    purchaseRequests++;
+    return null;
+  }
+}
+
 class _Harness extends StatefulWidget {
   const _Harness();
 
@@ -44,7 +67,13 @@ class _HarnessState extends State<_Harness> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    return PlansSheet(waveController: _wave, notesController: _notes, arrowController: _arrow, arrowAnimation: _arrow);
+    return PlansSheet(
+      waveController: _wave,
+      notesController: _notes,
+      arrowController: _arrow,
+      arrowAnimation: _arrow,
+      readStorefrontGate: () async => false,
+    );
   }
 }
 
@@ -55,18 +84,7 @@ Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
   await tester.pump();
 }
 
-Future<void> _pumpPlansSheet(
-  WidgetTester tester, {
-  required Subscription subscription,
-  required List<Map<String, dynamic>> plans,
-}) async {
-  await tester.binding.setSurfaceSize(const Size(430, 2400));
-  addTearDown(() => tester.binding.setSurfaceSize(null));
-
-  final usage = UsageProvider();
-  addTearDown(usage.dispose);
-  usage.debugSetSubscription(
-    UserSubscriptionResponse(
+UserSubscriptionResponse _subscriptionResponse(Subscription subscription) => UserSubscriptionResponse(
       subscription: subscription,
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
@@ -74,8 +92,19 @@ Future<void> _pumpPlansSheet(
       wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
       insightsGainedLimit: 0,
-    ),
-  );
+    );
+
+Future<_Usage> _pumpPlansSheet(
+  WidgetTester tester, {
+  required Subscription subscription,
+  required List<Map<String, dynamic>> plans,
+}) async {
+  await tester.binding.setSurfaceSize(const Size(430, 2400));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+
+  final usage = _Usage();
+  addTearDown(usage.dispose);
+  usage.debugSetSubscription(_subscriptionResponse(subscription));
   usage.debugSetAvailablePlans({
     'plans': <dynamic>[...plans]
   });
@@ -94,16 +123,143 @@ Future<void> _pumpPlansSheet(
     ),
   );
   await tester.pump();
+  return usage;
 }
 
 bool _selected(WidgetTester tester, String title) =>
     tester.widget<PlanOptionCard>(find.widgetWithText(PlanOptionCard, title)).isSelected;
+
+Subscription _proSubscription(String priceId) => Subscription(
+      plan: PlanType.unlimitedV2,
+      status: SubscriptionStatus.active,
+      stripeSubscriptionId: 'sub_fixture',
+      currentPriceId: priceId,
+    );
+
+List<Map<String, dynamic>> _proCatalog() => [
+      _price('unlimited_v2', 'Yearly', 'year', 26991),
+      _price('unlimited_v2', 'Monthly', 'month', 2999, active: true),
+    ];
+
+const _monthly = 'Omi Pro · Monthly';
+const _yearly = 'Omi Pro · Yearly';
+final _continueButton = find.byKey(const ValueKey('plans_sheet_upgrade_button'));
 
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     PlatformManager.initializeForLocalHarness();
+  });
+
+  testWidgets('active monthly opens selected and a yearly tap survives subscription and catalog refreshes',
+      (tester) async {
+    final sub = _proSubscription('price_unlimited_v2_month');
+    final usage = await _pumpPlansSheet(tester, subscription: sub, plans: _proCatalog());
+
+    expect(_selected(tester, _monthly), isTrue);
+    expect(_selected(tester, _yearly), isFalse);
+    expect(_continueButton, findsNothing);
+
+    await _tapVisible(tester, find.widgetWithText(PlanOptionCard, _yearly));
+    usage.debugSetAvailablePlans(null);
+    await tester.pump();
+    usage.debugSetSubscription(_subscriptionResponse(sub));
+    usage.debugSetAvailablePlans({'plans': _proCatalog()});
+    await tester.pump();
+
+    expect(_selected(tester, _yearly), isTrue);
+    expect(_continueButton, findsOneWidget);
+    expect(usage.purchaseRequests, 0);
+  });
+
+  testWidgets('a resolved annual subscription keeps its current-plan status', (tester) async {
+    final plans = _proCatalog();
+    plans[0]['is_active'] = true;
+    plans[1]['is_active'] = false;
+    final usage = await _pumpPlansSheet(
+      tester,
+      subscription: _proSubscription('price_unlimited_v2_year'),
+      plans: plans,
+    );
+    final l10n = AppLocalizations.of(tester.element(find.byType(PlansSheet)));
+    expect(find.text(l10n.youreOnAnnualPlan), findsOneWidget);
+    expect(_continueButton, findsNothing);
+    expect(usage.purchaseRequests, 0);
+  });
+
+  testWidgets('an unavailable catalog can seed the current price when it arrives', (tester) async {
+    final usage = await _pumpPlansSheet(
+      tester,
+      subscription: _proSubscription('price_unlimited_v2_month'),
+      plans: [],
+    );
+    final l10n = AppLocalizations.of(tester.element(find.byType(PlansSheet)));
+    expect(find.text(l10n.unableToLoadPlans), findsOneWidget);
+
+    usage.debugSetAvailablePlans({'plans': _proCatalog()});
+    await tester.pump();
+    expect(_selected(tester, _monthly), isTrue);
+    expect(usage.purchaseRequests, 0);
+  });
+
+  testWidgets('a retired price outside the catalog falls back without inferring its interval', (tester) async {
+    final usage = await _pumpPlansSheet(
+      tester,
+      subscription: _proSubscription('price_retired_month'),
+      plans: _proCatalog(),
+    );
+    expect(_selected(tester, _yearly), isTrue);
+    expect(_selected(tester, _monthly), isFalse);
+    expect(usage.purchaseRequests, 0);
+  });
+
+  testWidgets('never seeds a card that resolves to a different price for the current tier and interval',
+      (tester) async {
+    final plans = _proCatalog();
+    plans.insert(1, {...plans.last, 'id': 'price_usd_replacement', 'is_active': false});
+    final usage = await _pumpPlansSheet(
+      tester,
+      subscription: _proSubscription('price_unlimited_v2_month'),
+      plans: plans,
+    );
+    expect(_selected(tester, _yearly), isTrue);
+    expect(_selected(tester, _monthly), isFalse);
+    expect(usage.purchaseRequests, 0);
+  });
+
+  testWidgets('a catalog losing the initially selected price clears that automatic selection', (tester) async {
+    final usage = await _pumpPlansSheet(
+      tester,
+      subscription: _proSubscription('price_unlimited_v2_month'),
+      plans: _proCatalog(),
+    );
+    expect(_selected(tester, _monthly), isTrue);
+
+    final replacement = _proCatalog();
+    replacement.last.addAll({'id': 'price_replacement', 'is_active': false});
+    usage.debugSetAvailablePlans({'plans': replacement});
+    await tester.pump();
+
+    expect(_selected(tester, _yearly), isTrue);
+    expect(_selected(tester, _monthly), isFalse);
+    expect(usage.purchaseRequests, 0);
+  });
+
+  testWidgets('a new account clears the former account’s explicit interval', (tester) async {
+    final usage = await _pumpPlansSheet(
+      tester,
+      subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+      plans: _proCatalog(),
+    );
+    await _tapVisible(tester, find.widgetWithText(PlanOptionCard, _yearly));
+    usage.clearUserData();
+    usage.debugSetSubscription(_subscriptionResponse(_proSubscription('price_unlimited_v2_month')));
+    usage.debugSetAvailablePlans({'plans': _proCatalog()});
+    await tester.pump();
+
+    expect(_selected(tester, _monthly), isTrue);
+    expect(usage.purchaseRequests, 0);
   });
 
   testWidgets('the current plan card can be selected again after picking another tier', (tester) async {

@@ -121,7 +121,7 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
 		runWorkerMaintenance(ctx, logger, &maintenance, sessionLog)
-	}, eraseServer)
+	}, maintenance.finalizationStatusHandler(cfg), eraseServer)
 }
 
 func runWorkerMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime) {

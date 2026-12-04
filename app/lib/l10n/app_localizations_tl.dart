@@ -13,7 +13,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Humigit-kumulang bawat 12 oras, ibahagi sa Omi support ang eksaktong oras ng pag-record ng bawat bahagi, katayuan ng pag-upload at pagkumpirma, at kondisyon ng device. Nakaugnay sa account mo ang mga ulat at itinatago nang 30 araw. Walang kasamang audio o teksto ng usapan. Nagpapadala rin ng ulat kapag binuksan mo ang screen na ito, hanggang isang beses kada minuto.';
+      'Ipadala ang mga oras ng pagrekord, status ng pag-upload at kondisyon ng device sa suporta ng Omi para masuri ang mga nawawalang recording. Walang audio o transcript sa mga ulat.';
 
   @override
   String get sessionExpiredSignInAgain => 'Nag-expire ang session — mag-sign in ulit.';
@@ -16787,4 +16787,44 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Walang bagong gawain sa buod na ito.';
+
+  @override
+  String get newOwnerOfferTitle => 'Bago ka umalis';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Kunin ang unang taon ng Omi Pro sa minsanang presyo para sa mga bagong may-ari.';
+
+  @override
+  String get newOwnerOfferPeriod => 'para sa unang taon';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Pagkatapos ay $regular/taon. Kanselahin anumang oras.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Magtatapos ang alok sa $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Kunin ang alok';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Sisingilin ang $price ngayon. Magre-renew sa $regular/taon maliban kung magkansela ka sa Mga Setting > Plan & Paggamit.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Unang taon ng Pro sa $price hanggang $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Huling araw ng presyo para sa bagong may-ari';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Ang $price para sa unang taon ng Pro ay magtatapos sa $date';
+  }
 }

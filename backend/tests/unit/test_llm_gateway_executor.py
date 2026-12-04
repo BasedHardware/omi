@@ -15,6 +15,7 @@ from llm_gateway.gateway.credentials import build_byok_credential_context, build
 from llm_gateway.gateway.errors import (
     GatewayCapabilityMismatchError,
     GatewayCredentialFailureError,
+    GatewayError,
     GatewayInvalidRequestError,
     GatewayInvalidRouteConfigError,
     GatewayProviderFailureError,
@@ -1041,6 +1042,42 @@ async def test_flex_first_success_sends_flex_once(monkeypatch):
     assert provider.calls[0].timeout_ms == executor.DEFAULT_FLEX_FIRST_TIMEOUT_MS
     assert [attempt.retry_ordinal for attempt in trace.attempts] == [1]
     assert not result.fallback_used
+
+
+@pytest.mark.parametrize(
+    'failure_class', [None, FailureClass.TIMEOUT_BEFORE_OUTPUT, FailureClass.PROVIDER_429_OMI_PAID]
+)
+@pytest.mark.parametrize('background_budget', [None, 80_000])
+@pytest.mark.asyncio
+async def test_single_dispatch_flex_has_no_standard_fallback(monkeypatch, failure_class, background_budget):
+    lane = 'omi:auto:conv-structure'
+    monkeypatch.setenv(executor.FLEX_FIRST_LANES_ENV_VAR, lane)
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on' if background_budget else 'off')
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    outcome = ProviderFailure(failure_class) if failure_class else fake_success_response(resolved.active_route.primary)
+    provider = FakeChatCompletionProvider([outcome])
+    trace = AttemptTrace(keyed=True)
+
+    async def execute():
+        return await execute_chat_completion(
+            resolved,
+            omi_credentials(),
+            ProviderRegistry({'openai': provider}),
+            attempt_trace=trace,
+            single_dispatch_flex=True,
+            background_flex_budget_ms=background_budget,
+        )
+
+    if failure_class:
+        with pytest.raises(GatewayError):
+            await execute()
+    else:
+        await execute()
+
+    assert len(provider.calls) == len(trace.attempts) == 1
+    assert provider.calls[0].request['service_tier'] == 'flex'
 
 
 @pytest.mark.parametrize(

@@ -49,6 +49,7 @@ def _install_stubs():
     ):
         setattr(db_apps, name, Mock())
     db_redis = types.ModuleType("database.redis_db")
+    db_redis.PUBLIC_APPROVED_APPS_CACHE_KEY = "test-approved-apps"
     db_redis.delete_generic_cache = Mock()
     db_redis.save_username = Mock()
     stubs["database"] = database

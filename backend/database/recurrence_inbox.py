@@ -1,5 +1,6 @@
 """Durable workflow-owned handoff for canonical recurrence signals."""
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 import hashlib
 from datetime import datetime, timezone
 from typing import Any
@@ -93,7 +94,7 @@ def enqueue_recurrence_signal(
     transaction = client.transaction()
     now = datetime.now(timezone.utc)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         _validate_generation(
             _control_ref(uid, firestore_client=client).get(transaction=write_transaction),
@@ -117,6 +118,7 @@ def enqueue_recurrence_signal(
             updated_at=now,
         )
         write_transaction.create(ref, _storage(receipt))
+        stage_queue_rows(write_transaction, 'task_recurrence_inbox', 'in')
         return receipt
 
     return apply(transaction)
@@ -153,7 +155,7 @@ def complete_recurrence_receipt(
     ref = _receipt_ref(uid, receipt_id, firestore_client=client)
     transaction = client.transaction()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         _validate_generation(
             _control_ref(uid, firestore_client=client).get(transaction=write_transaction),
@@ -161,8 +163,11 @@ def complete_recurrence_receipt(
             account_generation=account_generation,
         )
         snapshot = ref.get(transaction=write_transaction)
-        if not snapshot.exists or _from_snapshot(snapshot).account_generation != account_generation:
+        receipt = _from_snapshot(snapshot) if snapshot.exists else None
+        if receipt is None or receipt.account_generation != account_generation:
             raise RecurrenceGenerationMismatchError('recurrence receipt generation mismatch')
+        if receipt.status == RecurrenceInboxStatus.pending:
+            stage_queue_rows(write_transaction, 'task_recurrence_inbox', 'done', accepted_at=receipt.created_at)
         write_transaction.update(
             ref,
             {
@@ -189,7 +194,7 @@ def retry_recurrence_receipt(
     ref = _receipt_ref(uid, receipt_id, firestore_client=client)
     transaction = client.transaction()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         _validate_generation(
             _control_ref(uid, firestore_client=client).get(transaction=write_transaction),
@@ -199,6 +204,7 @@ def retry_recurrence_receipt(
         snapshot = ref.get(transaction=write_transaction)
         if not snapshot.exists or _from_snapshot(snapshot).account_generation != account_generation:
             raise RecurrenceGenerationMismatchError('recurrence receipt generation mismatch')
+        stage_queue_rows(write_transaction, 'task_recurrence_inbox', 'noop')
         write_transaction.update(
             ref,
             {

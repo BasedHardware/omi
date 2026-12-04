@@ -25,7 +25,13 @@ def jobs(text):
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 
+MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
+
 INTENTIONAL_BUDGET_CHANGES = {
+    ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
+    ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
+    ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
+    ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): MOBILE_PR_RUNNER,
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "runs-on"): "ubuntu-latest",
@@ -85,7 +91,8 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "30",
     # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
     # Give the shared PR/nightly job five more minutes with the same proof list.
-    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "25",
+    # SCA-4852 (#27077): the proofs were cancelled twice at 25m; raised to 45m.
+    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "45",
     # 2026-11-03 checkout stalls (run 41672443108): a trickling depth-one
     # fetch exceeded 300s without tripping Git's low-speed retry. Increase the
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom
@@ -95,6 +102,29 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "replay-harness-phase0a-gauntlet", "timeout-minutes"): "25",
+    # These merge-group-only lanes self-scope so the queue path skips the
+    # separate detector runner. They are excluded from the pinned nightly graph.
+    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "20",
+    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    # Mobile merge-group lanes use their own scope resolution after checkout.
+    ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
+    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "50",
+    ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "timeout-minutes"): "30",
+    ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "timeout-minutes"): "25",
+    ("mobile-app-checks.yml", "android-unit-tests-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "android-unit-tests-merge-group", "timeout-minutes"): "25",
+    ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "timeout-minutes"): "35",
+    ("mobile-app-checks.yml", "ios-compile-check-merge-group", "runs-on"): "macos-26",
+    ("mobile-app-checks.yml", "ios-compile-check-merge-group", "timeout-minutes"): "50",
     # Linux package smoke: the apt runtime-deps step budget is 20m (cold
     # cache on a degraded mirror measured ~40-45 KB/s pool throughput in
     # jobs 120062237675 and 120074210159 — ~14.4 min of pure download), and
@@ -118,8 +148,31 @@ class WorkflowTests(unittest.TestCase):
             text = path.read_text()
             triggers = text.split("\njobs:\n", 1)[0]
             if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS:
-                expected.add(path.name)
+                if path.name == "mobile-pr-checks.yml":
+                    self.assertIn("uses: ./.github/workflows/mobile-app-checks.yml", text)
+                    expected.add("mobile-app-checks.yml")
+                else:
+                    expected.add(path.name)
         self.assertEqual(set(self.calls.values()), expected)
+
+    def test_priority_author_policy_stays_aligned_and_candidate_has_read_only_access(self):
+        dispatcher = jobs((WORKFLOWS / "mobile-pr-checks.yml").read_text())
+        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
+        ui = jobs((WORKFLOWS / "ui-author-approval.yml").read_text())
+        policies = [re.findall(r"fromJSON\('\[([0-9,]+)\]'\)", job) for job in
+                    (dispatcher["route"], worker["admit"], ui["priority"])]
+        self.assertEqual(policies, [["20745917,43514161,9387252"]] * 3)
+        self.assertNotIn(": write", dispatcher["standard"])
+        self.assertIn("issues: read", dispatcher["standard"])
+        self.assertNotIn("issues: write", (WORKFLOWS / "mobile-app-checks.yml").read_text())
+        for name in ("changes", "mobile-release-eligibility"):
+            self.assertIn("needs.admit.outputs.priority", worker[name])
+
+    def test_skipped_optional_admission_keeps_selected_mobile_suites_runnable(self):
+        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
+        for name, body in worker.items():
+            if "    needs: changes\n" in body:
+                self.assertIn("    if: >-\n      !cancelled() && needs.changes.result == 'success'\n      && (", body, name)
 
     def test_pr_schema_writers_stay_outside_the_offline_nightly_graph(self):
         self.assertTrue(PR_SCHEMA_WRITERS.isdisjoint(self.calls.values()))
@@ -150,6 +203,11 @@ class WorkflowTests(unittest.TestCase):
                     # event-specific. Only the reusable check job participates
                     # in the pinned nightly checkout contract.
                     checkout_scope = jobs(text)["check"]
+                if filename == "mobile-app-checks.yml":
+                    admit = jobs(text)["admit"]
+                    self.assertIn("github.event_name == 'pull_request'", admit)
+                    self.assertIn("ref: ${{ job.workflow_sha }}", admit)
+                    checkout_scope = checkout_scope.replace(admit, "")
                 self.assertEqual(len(re.findall(r"uses: actions/checkout@", checkout_scope)),
                                  checkout_scope.count("ref: ${{ inputs.nightly_main_sha || github.sha }}"))
                 # Scripts that read GITHUB_SHA see the workflow-file commit, not the checkout.
