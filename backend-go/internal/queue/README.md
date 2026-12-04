@@ -15,6 +15,7 @@ own causes, and the queue supplies everything about when and whether work runs.
 | Report what happened in `Work` | one of the sealed outcomes: `Done`, `DoneWith`, `DoneAt`, `DoneThen`, `Retry`, `Fail`, `Yield`, `Hold`, `Fence`, `Activate`, `BlockForSecret`, `Abort` |
 | Report what had already happened in `Exhausted` | one of the sealed resolutions: `Resolved`, `ResolvedWith`, `Fenced`, `Park`, `Later`, `Dropped` |
 | Turn an error into an outcome | `FromError`, `LaterOnError`; adapters wrap with `Classify` |
+| Read the token and attempt issued at claim | `Run.LeaseIdentity` |
 | Save progress under the lease | `Run.Save`, `Run.SetStep` |
 | Call anything outside the database | `Run.Guard`, which hands the call a `Guarded` |
 | Give an external operation a stable identity | `Guarded.Operation` |
@@ -45,6 +46,7 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | Expired, superseded, completed and erased external tokens cannot renew or settle | `Store.RenewExternal`, `Store.SettleExternal` | `TestExternalClaimChargesAndReclaims`, `TestExternalEraseRefusesSettlement` |
 | External takeovers expose terminal intent for recovery. Exhaustion with no local handler parks or spends the one allowed budget requeue | `Leased.ReconcileCause`, `externalHandler.Exhausted` | `TestExternalExhaustionParks` |
 | A valid completion and its same-tenant successors commit together, with ordinary idempotent admission. Stale tokens and rejected successors leave no partial changes | `DoneThen` | `TestDoneThenCompletesAndEnqueues`, `TestDoneThenRollsBackOnSuccessorFailure` |
+| A run exposes the token and attempt issued at its claim without handing out mutable lease state | `Run.LeaseIdentity` | `TestRunLeaseIdentity` |
 | One lease holder at a time; a takeover gets a larger token; a stale holder can neither save nor call out | `Store.lease`, `Run.transition`, `Run.Guard` | `TestSingleLeaseProperty`, `TestGuardReadsLeaseAfterWaitingForErase` |
 | The heartbeat keeps a long handler's lease while it saves progress | `Run.execute`, `Store.renewUntilDone` | `TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress` |
 | A claim is charged when it is issued, so a worker that dies has spent it; a yield refunds it | `Store.lease`, `Run.wait` | `TestAttemptAccountingProperty` |
