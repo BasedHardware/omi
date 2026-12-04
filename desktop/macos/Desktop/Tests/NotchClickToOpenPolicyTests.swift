@@ -48,6 +48,27 @@ final class NotchClickToOpenPolicyTests: XCTestCase {
         opensOnClick: true, menuVisible: true, menuAllowed: true))
   }
 
+  // MARK: - Explicit opens
+
+  /// The logo tap and Back to agent rows ask for the menu. With click-to-open on they must open
+  /// it, not just peek, or the agent rows never show.
+  func testExplicitOpenShowsTheMenuWithClickToOpenOn() {
+    XCTAssertTrue(
+      NotchClickToOpenPolicy.opensMenu(for: .explicit, opensOnClick: true, menuVisible: false))
+  }
+
+  func testPointerArrivingAtAClosedNotchOnlyPeeksWithClickToOpenOn() {
+    XCTAssertFalse(
+      NotchClickToOpenPolicy.opensMenu(for: .pointer, opensOnClick: true, menuVisible: false))
+  }
+
+  func testEveryOpenWorksWhenTheSettingIsOff() {
+    XCTAssertTrue(
+      NotchClickToOpenPolicy.opensMenu(for: .pointer, opensOnClick: false, menuVisible: false))
+    XCTAssertTrue(
+      NotchClickToOpenPolicy.opensMenu(for: .explicit, opensOnClick: false, menuVisible: false))
+  }
+
   /// Voice, an open conversation or a notification all keep the menu from opening
   /// (`canShowNotchHoverMenu` false). The click must keep the lobe's own action, such as
   /// stop and send or opening the chat, instead of asking for a menu that cannot show.
