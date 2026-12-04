@@ -5,12 +5,14 @@ The workflow now starts on every pull request, so its `Backend unit suite` check
 required check. On a pull request that changes nothing the suite covers, the shards are skipped and the gate
 job reports success.
 
-"Covers" is the workflow's own `push: paths:` list, read from the workflow file, so the pull-request scope and
-the main-push trigger cannot drift apart. Every event other than pull_request applies, and so does any failure
-to read the list or the changed files: the suite runs when in doubt.
+"Covers" is the workflow's own `push: paths:` list, read from the workflow file, so the pull-request and
+merge-group scopes and the main-push trigger cannot drift apart. Missing or unreadable changed files fail
+closed; an empty merge-group diff or one with no covered path is a clean no-op.
 
     backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml --event pull_request \
         --repo OWNER/REPO --pr 123        # writes applies=true|false and reason=... to $GITHUB_OUTPUT
+    backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml --event merge_group \
+        --changed-files-file /tmp/merge-group-paths
 """
 import argparse
 import os
@@ -55,7 +57,7 @@ def glob_regex(pattern):
         else:
             out.append(re.escape(pattern[i]))
             i += 1
-    return re.compile("".join(out))
+    return re.compile("".join(out), re.DOTALL)
 
 
 def covers(patterns, files):
@@ -72,8 +74,26 @@ def changed_files(repo, pr, runner=subprocess.run):
     return [line for line in done.stdout.splitlines() if line]
 
 
-def decide(event, workflow_text, repo, pr, runner=subprocess.run):
+def decide(event, workflow_text, repo, pr, runner=subprocess.run, merge_group_files=None):
     """(applies, reason). Anything unexpected applies."""
+    if event == "merge_group":
+        try:
+            patterns = push_paths(workflow_text)
+            if not patterns:
+                return True, "no push paths found in the workflow"
+            if merge_group_files is None:
+                return True, "merge-group changed paths are unavailable"
+            files = merge_group_files
+            if len(files) >= FILE_LIMIT:
+                return True, f"{len(files)} changed paths, at the safety limit"
+            hit = covers(patterns, files) if files else None
+            if hit:
+                return True, f"changes {hit}"
+            if not files:
+                return False, "merge group has no changed paths"
+            return False, f"none of {len(files)} merge-group changed paths is covered by the suite"
+        except Exception as error:  # noqa: BLE001 - run the suite rather than skip it on any doubt
+            return True, f"scope lookup failed: {error}"
     if event != "pull_request":
         return True, f"{event or 'unknown'} event"
     try:
@@ -101,13 +121,21 @@ def main(argv=None):
     parser.add_argument("--event", default=os.environ.get("EVENT_NAME", ""))
     parser.add_argument("--repo", default=os.environ.get("REPO", ""))
     parser.add_argument("--pr", default=os.environ.get("PR_NUMBER", ""))
+    parser.add_argument("--changed-files-file", default=os.environ.get("CHANGED_FILES_FILE", ""))
     args = parser.parse_args(argv)
     try:
         with open(args.workflow, encoding="utf-8") as stream:
             text = stream.read()
     except OSError:
         text = ""
-    applies, reason = decide(args.event, text, args.repo, args.pr)
+    merge_group_files = None
+    if args.event == "merge_group" and args.changed_files_file:
+        try:
+            with open(args.changed_files_file, "rb") as stream:
+                merge_group_files = [os.fsdecode(path) for path in stream.read().split(b"\0") if path]
+        except OSError:
+            pass
+    applies, reason = decide(args.event, text, args.repo, args.pr, merge_group_files=merge_group_files)
     line = f"applies={'true' if applies else 'false'}\nreason={reason}\n"
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
