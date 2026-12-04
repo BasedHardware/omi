@@ -48,3 +48,7 @@ codec handles inline storage. Offloaded transcript pointers are refused until th
 projection adapter has a guarded pointer reader. The first-week paid-start lookup
 and the complete shared-coverage eligibility
 rules need their corresponding projection inputs before those cases are qualified.
+
+| Worker result rule | Check |
+| --- | --- |
+| The Python word and VAD payload builds receipted P-ASSIGN transcript writes. | `TestWorkerSpeechBuildsAssignmentWrites` |

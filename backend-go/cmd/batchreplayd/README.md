@@ -2,14 +2,18 @@
 
 `batchreplayd` serves the [replay protocol](../../../backend/testing/batch_replay/PROTOCOL.md)
 on IPv4 loopback. It creates an isolated database on an explicitly supplied
-local replay Postgres instance and loads only the two digest-pinned recognition
-fixtures. It exits on SIGTERM and drops the case database.
+local replay Postgres instance and uses an isolated project on a loopback
+Firestore emulator. It loads only the two digest-pinned recognition fixtures.
+The protocol drives kernel admission, draw and settlement of GPU leases,
+ordered commit, protected assignment, follow-up and completion. The replay
+settlement adapter bridges the remaining Platform transaction seam. Synthetic
+index and fair-use ports keep the test local. It exits on SIGTERM and drops the case database.
 
 From `backend-go`:
 
 ```sh
 ./cmd/batchreplayd/local.sh --go-aa
-./cmd/batchreplayd/local.sh --tier S
+REPLAY_REPORT="$(mktemp -d /tmp/batch-replay-report.XXXXXXXX)" ./cmd/batchreplayd/local.sh --tier S
 ```
 
 The first command runs two sandboxed Go candidates per case. It compares every
@@ -17,7 +21,10 @@ nonempty checkpoint prefix with the shared comparator CLI after changing
 only the left transport envelope. The second uses the shared Python driver. Set `REPLAY_REPORT` to an empty
 directory outside Git worktrees to retain one value-free comparator report per
 case in what-if mode. Run `python3 cmd/batchreplayd/details.py "$REPLAY_REPORT"`
-to group its findings by lane and family.
+to group its findings by lane and family. The checkpoint cost line reports
+case totals and the number of committed units. The Firestore proxy excludes
+direct setup and observation traffic. The private Postgres snapshots exclude
+migrations and tagged observation SQL.
 
 | Rule | Check |
 | --- | --- |

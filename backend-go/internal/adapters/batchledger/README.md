@@ -48,3 +48,10 @@ authority denial redacts the result even when seen by an older status writer.
 Go privacy authority transitions use `WritePrivacyAuthority` at the SHA-256
 owner key. `TestPrivacyAuthorityRotatesMemoWitnessAtomically` checks the
 generation, flags, new 32-character token and refusal of an old token.
+
+| Completion rule | Check |
+| --- | --- |
+| Positive completion updates the hourly and monthly counters once and writes the cumulative charge in the content receipt. | `TestCompletionBillsHourlyAndMonthlyOnce` |
+
+The replay binds a local once-key recorder to the guarded fair-use adapter.
+A serving runtime must supply the existing fair-use accounting service.

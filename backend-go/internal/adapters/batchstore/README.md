@@ -38,3 +38,7 @@ predecessor edges. The account-wipe coordinator deletes objects before
 | Scoped erasure requires a fence and retains rows until the exact object generation is acknowledged. | `TestScopedEraseRequiresFenceAndExactObjectGeneration` |
 | Projection advances in order and accepts only identical settlement replays. | `TestProjectionSettlesAndReplaysCommittedEntry` |
 | External settlement rolls back the result and attempt when the queue transition fails. | `TestExternalSettlementRollsBackWhenQueueRefuses` |
+
+| Lease fencing rule | Check |
+| --- | --- |
+| Replacing a still-leased queue token prevents the old paid claim from creating a reservation. | `TestPaidReservationRejectsReplacedLease` |
