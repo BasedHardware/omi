@@ -41,6 +41,7 @@ from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from database import batch_pipeline_allowance_hold as allowance_hold
+from database.batch_engine_pin import EnginePin
 from database import record_wal_duplicate as wal_duplicate
 from database import record_wal_handoff as wal_receipts
 from database.batch_pipeline_intake import admit, cache_completed
@@ -77,7 +78,7 @@ from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import OutboxKind, outbox_for
-from utils.batch_pipeline import fresh_class, gpu_overflow
+from utils.batch_pipeline import fresh_class, go_engine, gpu_overflow
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
 from utils.sync import lanes, legacy_dark
@@ -561,6 +562,61 @@ def _sync_unavailable_response() -> JSONResponse:
     )
 
 
+async def _admit_go(
+    pin: EnginePin,
+    binding: ProjectionBinding,
+    items: list[WorkItem],
+    *,
+    now: float,
+    lane: str,
+    total_files: int,
+    archive_paths: list[str],
+    policy: BatchUnitPolicy,
+    language: str,
+    languages: dict[str, dict],
+    unit_routes: dict[str, SttRoute],
+    usage_period: str | None,
+    unsupported: bool,
+    evidence: IntakeRouteEvidence | None,
+) -> JSONResponse:
+    # The switch freezes new Go admissions. The durable pin still fences
+    # Python until the hand-back transaction.
+    if unsupported or len(archive_paths) != total_files or not await run_blocking(db_executor, go_engine.switch_open):
+        return _sync_unavailable_response()
+    archive = await run_blocking(storage_executor, go_engine.archive_references, binding.owner_id, archive_paths)
+    envelope = go_engine.admission_envelope(
+        pin,
+        binding,
+        items,
+        lane=lane,
+        total_files=total_files,
+        archive=archive,
+        now=now,
+        languages=languages,
+        default_language=language,
+        policy=policy,
+        unit_routes=unit_routes,
+        usage_period=usage_period,
+    )
+    receipt = await run_blocking(sync_executor, go_engine.submit, envelope)
+    if receipt['disposition'] in ('accepted', 'cache_hit'):
+        if evidence is not None and receipt['disposition'] == 'accepted' and receipt['upload_id'] == binding.job_id:
+            evidence.batch_accepted = True
+        return start_response(
+            {
+                'job_id': receipt['upload_id'],
+                'status': 'queued',
+                'total_files': total_files,
+                'total_segments': len(items),
+                'poll_after_ms': 3000,
+                'lane': lane,
+            }
+        )
+    if receipt['disposition'] == 'busy':
+        return sync_content_in_progress_response(receipt['upload_id'] or None)
+    return _sync_unavailable_response()
+
+
 def _decode_failure_key(uid: str, content_id: str, paths: list[str]) -> str | None:
     """Upload identity only: owner, content hash, file count and total bytes.
 
@@ -822,6 +878,11 @@ async def accept_upload(
         )
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
+        if previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
+            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+            # A bind is durable custody but may precede activation. Workerd's
+            # reconciliation owns it; a retry follows the first public handle.
+            return sync_content_in_progress_response(previous.get('job_id'))
         refused = await _repair_prior_upload(
             store,
             previous,
@@ -1309,7 +1370,7 @@ async def accept_upload(
         outcome = await run_blocking(
             db_executor,
             fresh_class.admit_served,
-            admit,
+            partial(go_engine.attempt_python_admission, admit),
             store,
             items,
             binding,
@@ -1367,6 +1428,24 @@ async def accept_upload(
                 else None
             ),
         )
+        if isinstance(outcome, EnginePin):
+            phase = 'go_admit'
+            return await _admit_go(
+                outcome,
+                binding,
+                items,
+                now=accepted_at,
+                lane=lane,
+                total_files=len(paths),
+                archive_paths=(intake_context or {}).get('raw_capture_paths') or [],
+                policy=policy,
+                language=language,
+                languages=repair_languages,
+                unit_routes=unit_routes,
+                usage_period=usage_period,
+                evidence=evidence,
+                unsupported=bool(adopt is not None or _coalescing_group is not None or source_aliases or byok_enabled),
+            )
         phase = 'wake'
         for row_id, wake_token in wakes.items():
             try:
@@ -1684,6 +1763,7 @@ def _repair_owner_matches(ledger: dict, job_id: object) -> bool:
         and len(job_id) <= 128
         and '/' not in job_id
         and ledger.get('dispatch_protocol') == 'batch_v1'
+        and ledger.get('engine') != 'go'
         and ledger.get('job_id') == job_id
     )
 
@@ -1705,6 +1785,7 @@ def _wal_receipt_status(uid: str, job_id: str) -> dict | None:
 
 
 def get_durable_job_status(job_id: str, uid: str, *, artifact_retry: bool = False) -> dict | None:
+    # TODO(go-batch): Resolve Go-owned uploads once the projection and status contract is decided.
     if not job_id.startswith(JOB_PREFIX):
         return None
     if len(job_id) > 128 or '/' in job_id:
