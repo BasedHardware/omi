@@ -359,9 +359,13 @@ def test_production_overlay_keeps_every_first_week_service_disabled_until_census
     assert value(prod['desktop_backend']['env']) == 'false'
 
     cloud_run = prod['cloud_run']
-    services = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-projection-pump')
+    # SCA-4790 PR1 serves the guarantee on Integration and Sync only (ced87a6560e).
+    enabled = ('backend-integration', 'backend-sync')
+    services = ('backend', 'backend-sync-backfill', 'backend-projection-pump')
+    for service in enabled:
+        assert value(cloud_run['services'][service]['env']) == 'true', service
     for service in services:
-        assert value(cloud_run['services'][service]['env']) == 'false'
+        assert value(cloud_run['services'][service]['env']) == 'false', service
     jobs = ('notifications-job', 'x-connector-sync-job', 'frame-request-retention-job', 'day3-reengagement-email-job')
     for job in jobs:
         assert value(cloud_run['jobs'][job]['env']) == 'false'
