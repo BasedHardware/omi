@@ -4,6 +4,7 @@ import { invalidateConversationsCache } from '../lib/pageCache'
 import { gatherLocalContext } from '../lib/localAgent'
 import { readCurrentScreen } from '../lib/screenContext'
 import { looksLikeAction, looksLikeRawPlan, planActions } from '../lib/actionPlanner'
+import { isSelfHosted } from '../lib/selfHosted'
 import { callAgentLLM } from '../lib/agentLLM'
 import { detectAgentTask, resolveTaskCwd } from '../lib/agentTask'
 import { beginClaudeSignIn } from '../lib/claudeSignIn'
@@ -1123,7 +1124,12 @@ export function useChat(): UseChat {
       setBusy(false)
       return
     }
-    if (verdict.kind === 'error') {
+    // Self-hosted builds run the planner on small local models that fail to
+    // produce a valid plan far more often than Omi's cloud. There a planner
+    // failure must not dead-end the message: fall through to the normal chat
+    // branch below, exactly like a 'chat' verdict (no error bubble, nothing
+    // error-shaped persisted). Stock builds keep the dedicated error reply.
+    if (verdict.kind === 'error' && !isSelfHosted()) {
       const errMsg: ChatMsg = {
         id: crypto.randomUUID(),
         role: 'assistant',
@@ -1139,7 +1145,8 @@ export function useChat(): UseChat {
 
     // pi_mono engine (now the default): route plain chat through the kernel
     // instead of the legacy /v2/messages block below. A single early return —
-    // reached only for a {kind:'chat'} verdict, so a planned/errored automation
+    // reached only for a {kind:'chat'} verdict (plus, on self-hosted builds,
+    // an 'error' verdict that fell through above), so a planned automation
     // message never lands here. With the engine set to 'legacy_sse' this branch
     // is skipped and the legacy path runs byte-identically. Attachment sends fall
     // through to legacy: the kernel prompt has no PromptBlock/file_ids equivalent
