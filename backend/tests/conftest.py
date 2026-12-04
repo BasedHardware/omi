@@ -37,6 +37,7 @@ if 'tiktoken' not in sys.modules:
     _Encoding = type('Encoding', (), {'encode': lambda self, text: list(text)})
     _Encoding.encode_ordinary = _Encoding.encode  # Match tiktoken's token-counting API without downloads.
     _tiktoken_stub.encoding_for_model = lambda model: _Encoding()
+    _tiktoken_stub.get_encoding = lambda name: _Encoding()
     sys.modules['tiktoken'] = _tiktoken_stub
 
 from testing.hermetic_network import block_local_redis, block_outbound_network
