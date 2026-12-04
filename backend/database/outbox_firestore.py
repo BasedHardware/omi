@@ -222,7 +222,7 @@ def _ordinary_go_hold(row: Mapping[str, Any]) -> bool:
     )
 
 
-def _completed_go_receipt(row: dict[str, Any], source: Mapping[str, Any], owner: str) -> dict[str, Any] | None:
+def _completed_go_receipt(row: dict[str, Any], source: dict[str, Any], owner: str) -> dict[str, Any] | None:
     from utils.conversations.summary_delivery import present
     from utils.sync.go_finalization import completed_revision
 
@@ -922,7 +922,7 @@ class FirestoreEnrichmentOutbox:
             self._rearmed(rearmed)
         return rearmed is not None
 
-    def settle_parked_hold(self, snapshot: DocumentSnapshot, *, now: float) -> str | None:
+    def settle_parked_hold(self, snapshot: DocumentSnapshot, now: float) -> str | None:
         """Detach a finished Go obligation while the sweep checks live privacy."""
         from config.demand_processing import enabled
         from utils.enrichment import age_gate
@@ -944,7 +944,7 @@ class FirestoreEnrichmentOutbox:
             if (
                 source is None
                 or age_gate.parked(row)
-                or outbox._skip_ancient_fresh(row, now=now)
+                or outbox.skip_ancient_fresh(row, now=now)
                 or (row.get('summary_lane') == 'batch' and row.get('first_summary_policy') is None)
                 or age_gate.expiration_patch(row, self._bound_client, now=now, load_created_at=load_created_at)
             ):

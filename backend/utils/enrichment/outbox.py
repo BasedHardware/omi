@@ -1169,7 +1169,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     return 'superseded' if superseded else 'processed'
 
 
-def _skip_ancient_fresh(row: Row, *, now: float) -> bool:
+def skip_ancient_fresh(row: Row, *, now: float) -> bool:
     queue = enrichment_config.fresh_queue()
     dispatch = row.get('dispatch')
     return bool(
@@ -1188,7 +1188,7 @@ def sweep(
     client: Any = None,
     wake: Callable[[Row], None] | None = None,
     cursor: bool = True,
-    settle_parked: Callable[..., str | None] | None = None,
+    settle_parked: Callable[[firestore.DocumentSnapshot, float], str | None] | None = None,
 ) -> dict[str, int]:
     """Re-wake due obligations; ``discard`` retires privacy-fenced rows instead (contract (b) invariant 6).
 
@@ -1270,7 +1270,7 @@ def sweep(
 
         def repair(old: Row) -> tuple[Row, tuple[str, Row | None]]:
             nonlocal recent
-            if _skip_ancient_fresh(old, now=current):
+            if skip_ancient_fresh(old, now=current):
                 return old, ('skipped', None)
             row = dict(old)
             promoted = False
@@ -1335,7 +1335,7 @@ def sweep(
                 # Claim and fence the repaired binding in the same CAS. Any old
                 # task delivery becomes stale; valid backfill bindings stay put.
                 row.update(dispatch=binding, task_token=uuid.uuid4().hex, task_due_at=current)
-            if _skip_ancient_fresh(row, now=current):
+            if skip_ancient_fresh(row, now=current):
                 return old, ('skipped', None)
             if expired:
                 # Fence the old holder (invariant 1) and retire its delivery: its task already ran.
@@ -1363,7 +1363,7 @@ def sweep(
                 expired = age_gate.expiration_patch(old, client, now=current)
                 if expired:
                     return expired, ('parked', None)
-            if _skip_ancient_fresh(candidate, now=current):
+            if skip_ancient_fresh(candidate, now=current):
                 return old, ('skipped', None)
             return repair(old)
 
@@ -1378,7 +1378,7 @@ def sweep(
         try:
             settlement = None
             if settle_parked is not None and ownership_parked(candidate) and candidate['due_at'] <= current:
-                settlement = settle_parked(snapshot, now=current)
+                settlement = settle_parked(snapshot, current)
                 if settlement in ('settled', 'discarded', 'stale'):
                     if settlement != 'stale':
                         counts[settlement] = counts.get(settlement, 0) + 1
