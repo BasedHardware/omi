@@ -56,6 +56,7 @@ type projectionProgress struct {
 	delay    time.Duration
 }
 
+// Work resumes the next ordered projection step.
 func (p ProjectWorker) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 	queued := run.Job()
 	job, err := DecodeJob(queued)
@@ -75,6 +76,7 @@ func (p ProjectWorker) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 	return queue.Fail(CauseInvalidJob)
 }
 
+// Exhausted parks an unresolved ordered obligation for explicit recovery.
 func (p ProjectWorker) Exhausted(context.Context, *queue.Reconcile) queue.Resolution {
 	return queue.Park()
 }
@@ -386,8 +388,10 @@ func projectDelay(now, due time.Time) time.Duration {
 	return max(priorProjectDelay, due.Sub(now))
 }
 
+var errProjectionWaiting = errors.New("batch: waiting for projection readiness")
+
 func projectionWait(now, at time.Time) error {
-	return queue.Classify(ErrProjectionConflict, queue.Yield(CausePriorProject, projectDelay(now, at)))
+	return queue.Classify(errProjectionWaiting, queue.Yield(CausePriorProject, projectDelay(now, at)))
 }
 
 // bindWriteGroup hashes the exact output and preconditions. The receipt carries

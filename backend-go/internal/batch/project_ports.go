@@ -209,6 +209,7 @@ type AtomicProjectionAssignment interface {
 	AssignPart(ctx context.Context, g queue.Guarded, input AssignmentInput, assign ProjectionAssignment) (AssignmentReceipt, error)
 }
 
+// AssignmentInput is the pure rule's transient one-part snapshot.
 type AssignmentInput struct {
 	Snapshot ProjectionSnapshot
 	Part     ProjectionPartInput
@@ -217,6 +218,7 @@ type AssignmentInput struct {
 	Prior    []AssignmentReceipt
 }
 
+// AssignmentPlan requests more reads or supplies the effect and its disposition.
 type AssignmentPlan struct {
 	PointReads []ConversationRow
 	Group      ConversationWriteGroup
