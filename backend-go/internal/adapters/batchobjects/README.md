@@ -11,7 +11,7 @@
 | GPU cleanup starts at the original durable fence time plus the maximum GPU lease plus ten minutes. A settle after completed erasure fails. | `TestEraseWaitsForDurableGPUDeadlineThenRejectsLateSettle` |
 | Protection raises the generation floor and keeps the batch owner. The same tenant can admit a new key. Replaying an account erase after an actual pre-erase Postgres snapshot leaves zero tenant, queue, or batch rows and retains the salted account tombstone. | `TestRestoreReplaysPreEraseSnapshotToZeroRows` |
 | A malformed or incomplete journal is rejected before replay starts. | `TestReplayValidatesWholeJournalBeforeErasing` |
-| Retention refuses held, future-due, foreign, and unpinned artifacts. | `TestRetentionRejectsHeldFutureAndForeignArtifacts` |
+| Retention refuses held, future-due, foreign, and unpinned artifacts. It checkpoints a successful artifact delete before pruning receipts older than the separate 45-day cutoff. | `TestRetentionRejectsHeldFutureAndForeignArtifacts`, `TestRetentionSeparatesArtifactCheckpointFromReceiptDeadline` |
 
 The live backend must wait for existing guards and close the affected queue
 keys before the first object operation. PA-4 covers final job deletion.
