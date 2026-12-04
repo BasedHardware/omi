@@ -1,5 +1,5 @@
 // Sends bounded technical metadata from retained phone recordings.
-// Exact chunk timing is a separate, account-specific choice on the Diagnostics screen.
+// Each account on this installation can turn off reports in Data & Privacy.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -109,6 +109,19 @@ class ChunkDiagnostics with WidgetsBindingObserver {
     return since > _prefs.getInt('chunk_diagnostics_revoked_at') ? since : 0;
   }
 
+  bool _needsEnrollment(String uid) =>
+      _prefs.getInt('${_prefix(uid)}_since', defaultValue: -1) == -1 &&
+      _prefs.getInt('chunk_diagnostics_revoked_at') == 0;
+
+  bool sharingEnabled(String uid) =>
+      AnalyticsManager.trackingEnabled && (enabledSince(uid) > 0 || _needsEnrollment(uid));
+
+  /// The first eligible wake starts a prospective window. Zero is an explicit opt-out.
+  Future<int> ensureEnrollment(String uid) async {
+    if (_needsEnrollment(uid) && !await setEnabled(uid, true)) return 0;
+    return enabledSince(uid);
+  }
+
   Future<bool> setEnabled(String uid, bool value) async {
     final session = AuthService.instance.captureSessionSnapshot(expectedUid: uid);
     if (session == null) return false;
@@ -204,7 +217,9 @@ class ChunkDiagnostics with WidgetsBindingObserver {
         return;
       }
       final uid = session.ownerUid;
-      final enabled = enabledSince(uid);
+      if (AnalyticsManager.settledIdentity.value != uid) return;
+      final enabled = await ensureEnrollment(uid);
+      if (enabled <= 0) return;
       final prefix = _prefix(uid);
       final last = _prefs.getInt('${prefix}_last');
       final now = DateTime.now().toUtc();
@@ -215,7 +230,6 @@ class ChunkDiagnostics with WidgetsBindingObserver {
       final open = requested && cadence.screen;
       if (requested && !open) _openOwner = null;
       if (!open && (!cadence.scheduled && _pending == null || now.isBefore(_nextAttempt ?? DateTime(1970)))) return;
-      if (enabled <= 0) return;
       final generation = phone.sessionGeneration;
       final revision = _revision;
       bool current() =>
@@ -229,7 +243,6 @@ class ChunkDiagnostics with WidgetsBindingObserver {
           enabledSince(uid) == enabled;
       if (!current()) return;
       final device = _prefs.btDevice;
-      if (device.id.isEmpty) return;
       if (open) {
         _openOwner = null;
         // Reserve the minute before any network call, including failed attempts and across app restarts.
@@ -271,7 +284,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
             chunks.add(row);
           }
         }
-        final health = await _health(device.id, since, observed);
+        final health = device.id.isEmpty ? <String, int>{} : await _health(device.id, since, observed);
         if (omitted == 0) {
           health['pending_audio_ms'] = chunks
               .where((c) => c['state'] == 'miss')
@@ -297,7 +310,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
             'omitted': omitted,
             'platform': Platform.operatingSystem,
             'build': int.tryParse(PlatformManager.instance.appBuild),
-            if (RegExp(r'^\d{1,4}\.\d{1,4}\.\d{1,4}$').hasMatch(firmware)) 'firmware': firmware,
+            if (device.id.isNotEmpty && RegExp(r'^\d{1,4}\.\d{1,4}\.\d{1,4}$').hasMatch(firmware)) 'firmware': firmware,
             'health': health,
             'chunks': chunks.sublist(page * 200, min((page + 1) * 200, chunks.length)),
           };

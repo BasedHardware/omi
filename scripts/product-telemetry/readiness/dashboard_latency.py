@@ -24,6 +24,9 @@ receipts = {}
 SAMPLE_KEYS += ["unit_" + stage for stage in STAGES]
 
 
+AGE_INTERVAL_KEYS = [f"{age}_interval_{stage}" for age in ("fresh", "old") for stage in ALL_STAGES]
+
+
 def periods(finish):
     yield datetime.fromtimestamp(finish, NY).date().isoformat()
     if finish >= week_start:
@@ -90,7 +93,10 @@ def latency_samples(counts, conv, record_seconds, outcome, local):
             if current is not None:
                 cell.setdefault("elapsed_" + name, []).append(current)
             if current is not None and previous is not None and current >= previous:
-                cell.setdefault("interval_" + name, []).append(current - previous)
+                duration = current - previous
+                cell.setdefault("interval_" + name, []).append(duration)
+                if period != "last7d":
+                    cell.setdefault(f"{outcome.audio}_interval_{name}", []).append(duration)
         for name, value in zip(STAGES, elapsed):
             cell[name] += value is not None and value <= 300
         # Only full, chronologically consistent traces can be divided into disjoint intervals.
@@ -160,7 +166,7 @@ if __name__ == "__main__":
             cells.pop("_internal", None)
             for period, cell in cells.items():
                 dst = totals[period]
-                for key in ("text", "both", *("card_" + stage for stage in CARD_STAGES), *SAMPLE_KEYS):
+                for key in ("text", "both", *("card_" + stage for stage in CARD_STAGES), *SAMPLE_KEYS, *AGE_INTERVAL_KEYS):
                     dst.setdefault(key, []).extend(cell.pop(key, []))
                 dst.update(cell)
             if i % 400 == 0:
@@ -182,6 +188,15 @@ if __name__ == "__main__":
             key: distribution(cell.pop(key), cell["units"] if key.startswith("unit_") else cell["batch"])
             for key in SAMPLE_KEYS
         }
+        medians = {}
+        for stage in ALL_STAGES:
+            observed = 0
+            for age in ("fresh", "old"):
+                sample = cell.pop(f"{age}_interval_{stage}")
+                observed += len(sample)
+                medians.setdefault(age, {})[stage] = statistics.median(sample) if sample else None
+            if period != "last7d" and observed != stages[f"interval_{stage}"]["observed"]:
+                raise ValueError(f"Audio ages do not partition {stage} in {period}")
         record_evidence = {
             "at_or_before_end": sum(v == 0 for v in grouped[period]),
             "under_one_second": sum(v < 1 for v in grouped[period]),
@@ -193,5 +208,7 @@ if __name__ == "__main__":
             "stage_timings": stages,
             "record_evidence": record_evidence,
         }
+        if period != "last7d":
+            result[period]["interval_medians_by_audio"] = medians
     args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, periods=result), indent=2))
     print("verified", len(result), "periods", flush=True)

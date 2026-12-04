@@ -31,7 +31,7 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
      --series "$OUT/series.json" > "$OUT/tiles.jsonl"
    ```
 
-   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links.
+   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links. When upgrading a dashboard with a single **Conversation readiness within 5 minutes** tile, update that insight in place with the Fresh audio definition and create the Old audio insight if missing. Apply the new layout to place them side by side.
 4. Fetch the dashboard with `dashboard-get`. Save the dashboard object containing its ID, complete tile list and customization to `$OUT/dashboard.json`. Run `python3 build.py layout "$OUT/dashboard.json"` and apply the emitted `dashboard-update` after all insights have tiles. Grouped text tiles also receive group membership in this step. Run each section's insights to verify data access.
 
 ## Restore the Phone resources layout
@@ -40,12 +40,24 @@ Run `python3 build.py layout "$OUT/dashboard.json" --group phone-resources` to r
 
 `phone-resources.json` defines the section relative to its top row. The builder places it after the preceding sections. The four battery charts by app state each span six of the twelve desktop columns. The top row contains the mean and median. The next contains P90 and P99. The Timeline variable controls the time buckets on all four.
 
+## Change the audio group on one tile
+
+On **Time in each batch stage · median**, open **⋯ → Set override → Properties**. Choose the event property `age_bucket` and the **equals** operator. Enter `Fresh audio` or `Old audio` exactly, confirm the value with **Add**, then select **Submit**. To return to All audio, remove this property and submit. PostHog saves this override for viewers of this tile. The dashboard toolbar controls the whole dashboard.
+
+For this SQL insight, `age_bucket` binds to the conversation audio class from Firestore. Type the label in the value field because PostHog suggests values seen on events. The chart defaults to All audio and pools the underlying intervals when both classes are selected. An unrecognized value alone returns no rows. Each daily point is the median of observed, chronologically ordered timestamp pairs for that stage. The All median uses all qualifying pairs before splitting. Preserve the tile override when updating the saved insight.
+
 ## Reading the charts
 
+- The Fresh audio and Old audio comparisons count eligible conversations once each. Fresh means every required piece arrived less than 600 seconds after capture ended. Old means at least one required piece arrived 600 seconds or more after capture ended. Late duplicate uploads do not change the class after speech coverage is complete. Conversations without matched batch audio only contribute to All audio. Each comparison uses its own eligible conversation count for all three lines, including Record created.
+
 - All three readiness clocks start at the last recorded speech. Record creation uses Firestore document creation time. Its historical five-minute rate takes the median account rate among accounts with at least five qualifying records. Its duration lines pool individual records from those accounts. A record already created when speech ends contributes zero seconds.
-- Transcript readiness requires persisted speech coverage for an automatically ended v3 conversation eventually visible on Home. Unmatched conversations use their speech-landed timestamp. Combined readiness takes the later of transcript readiness and document creation. The selector applies to seven speed charts. The three-way comparison, stage funnel and percentile lines have fixed definitions.
+- Transcript readiness requires persisted speech coverage for an automatically ended v3 conversation eventually visible on Home. Unmatched conversations use their speech-landed timestamp. Combined readiness takes the later of transcript readiness and document creation. The selector applies to seven speed charts. The two audio comparisons, stage funnel and percentile lines have fixed definitions.
 - The time budget stacks only ordered, fully traced conversations, capped at five minutes. The percentile charts use uncapped elapsed times and valid adjacent intervals, with separate sample sizes for conversations and deduplicated audio units. Missing completion timestamps reduce coverage. Recent observations have less follow-up.
 - Diagnostic opens count every mobile `Diagnostics Opened` event. The churn-analysis ratio divides distinct openers by distinct `Conversation List Item Clicked` users in the same calendar period, counting each group independently. The OS filter includes iOS, iPadOS and Android. Weeks start on Monday. The selected date range can cut off the first or last period.
+
+The **Home live transcript · verified passage on open** table uses the existing mobile `Product Value` event. Probed counts sampled first detail results from the Home live slot. Verified requires foreground detail to display a hittable text paragraph ending at the tapped last-speech timestamp (50 ms rounding tolerance). Ready uses the first local observation of the same segment on that Home card, if available, or the verified detail frame. Render uses the verified frame. Both are elapsed from the last speech and include time waiting for the user to open Home. The finished-card clock still uses the Firestore creation timestamp. The two populations differ. Unopened cards, failed opens that never show a result, and old builds have no observation. An unverified first result contributes to Probed only. Later scrolling does not generate another event.
+
+The two integer properties ride on the existing event under its existing sampling rule. The chart uses a bounded date filter on PostHog events. It adds no capture call, Firestore operation, scheduled refresh, or warehouse import.
 
 ### Automatic card creation and builder decisions
 

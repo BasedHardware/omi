@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Dijelite izvještaje o pouzdanosti snimanja",
-    "chunkTimelineSharingDescription": "Otprilike svakih 12 sati pošaljite podršci za Omi tačna vremena snimanja dijelova, status prijenosa i potvrde te stanje uređaja. Izvještaji su povezani s vašim računom, čuvaju se 30 dana i ne sadrže zvuk ni tekst razgovora. Otvaranjem ovog ekrana također se šalje izvještaj, najviše jednom u minuti.",
+    "chunkTimelineSharingDescription": "Pošaljite vrijeme snimanja, status prijenosa i stanje uređaja podršci za Omi radi provjere nestalih snimaka. Izvještaji ne sadrže zvuk ni transkripte.",
     "@@locale": "bs",
     "sessionExpiredSignInAgain": "Sesija je istekla — prijavite se ponovo.",
     "@@last_modified": "2024-12-26",
