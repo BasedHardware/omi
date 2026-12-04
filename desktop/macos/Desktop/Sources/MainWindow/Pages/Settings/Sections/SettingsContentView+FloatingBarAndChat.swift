@@ -105,7 +105,7 @@ extension SettingsContentView {
               .foregroundColor(Ink.secondary)
           }
           Spacer()
-          Toggle("", isOn: $shortcutSettings.notchOpensOnClick)
+          Toggle("Open Notch on Click", isOn: $shortcutSettings.notchOpensOnClick)
             .toggleStyle(OmiToggleStyle())
             .labelsHidden()
         }
@@ -122,7 +122,7 @@ extension SettingsContentView {
               .foregroundColor(Ink.secondary)
           }
           Spacer()
-          Toggle("", isOn: $shortcutSettings.notchCompactPanel)
+          Toggle("Compact notch panel", isOn: $shortcutSettings.notchCompactPanel)
             .toggleStyle(OmiToggleStyle())
             .labelsHidden()
         }
