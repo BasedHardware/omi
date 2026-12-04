@@ -13,13 +13,13 @@ const SessionDigestSecret = "omi-batch-replay-v1-synthetic"
 // SessionInput is one upload or a prepared PCM chunk from that upload.
 // Captures identify the pinned unit intervals used by the reference.
 type SessionInput struct {
-	Ref, Owner, ContentDigest, Target, Device string
-	PrivacyGeneration                         int64
-	Untrusted                                 bool
-	Start, End                                float64
-	Captures                                  []batchcompare.Capture
-	OwnKey, Exhausted                         bool
-	Valid                                     bool
+	Ref, Owner, ContentDigest, Device string
+	PrivacyGeneration                 int64
+	Untrusted                         bool
+	Start, End                        float64
+	Captures                          []batchcompare.Capture
+	OwnKey, Exhausted                 bool
+	Valid                             bool
 }
 
 func (c KernelCorpus) SessionInput(ref string) (SessionInput, error) {
@@ -38,7 +38,7 @@ func (c KernelCorpus) SessionInput(ref string) (SessionInput, error) {
 	start := c.view.caseData.Clock.Epoch.Add(offset)
 	funding := c.Funding(owner.ID)
 	input := SessionInput{
-		Ref: ref, Owner: owner.ID, ContentDigest: a.Digest, Target: u.Conversation, Device: u.Device,
+		Ref: ref, Owner: owner.ID, ContentDigest: a.Digest, Device: u.Device,
 		PrivacyGeneration: owner.Generation, Untrusted: u.CaptureTrust == "untrusted",
 		Start: float64(start.UnixMicro()) / 1e6, OwnKey: funding.OwnKey, Exhausted: funding.Exhausted,
 	}

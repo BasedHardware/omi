@@ -101,7 +101,7 @@ func (r *sessionReplay) admit(ctx context.Context, ref string) error {
 	}
 	metadata, err := json.Marshal(session.Metadata{
 		EngineEpoch: 1, PrivacyGeneration: input.PrivacyGeneration, Source: "omi",
-		ClientDeviceID: input.Device, ConversationID: input.Target, Fresh: true, UntrustedCapture: input.Untrusted,
+		ClientDeviceID: input.Device, Fresh: true, UntrustedCapture: input.Untrusted,
 	})
 	if err != nil {
 		return err
