@@ -1256,7 +1256,7 @@ overlay:
           # subscription. Unset queue keeps the fresh binding; 0 hours disables.
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
-          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
           FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
           FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
           FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
@@ -2217,7 +2217,7 @@ overlay:
           # subscription. Unset queue keeps the fresh binding; 0 hours disables.
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
-          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
           FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
           FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
           FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
@@ -2465,6 +2465,9 @@ overlay:
         # SCA-3508 (c'): the pump has no certificate site; the binding would only widen the epoch drain.
         - BPP_CERT_MODE
         env:
+          # SCA-4790 (David 2026-12-04): PR1 is activated on backend-integration and backend-sync only;
+          # the derived pump keeps its current off state.
+          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           # Keep the pump's existing pins when Integration preserves its serving settings.
           BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
