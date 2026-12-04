@@ -22,6 +22,7 @@ from database.batch_account_authority_schema import (
     recording_policy_denies,
 )
 from database.batch_privacy_attempt import SCHEMA_FIELD, TOKEN_FIELD, TOKEN_SCHEMA, current_attempt, token_version
+from database.batch_go_privacy import push_owner_privacy
 from database import privacy_check_metrics as metrics
 from database import batch_privacy_cert as cert_module
 from database import batch_privacy_owner_cache as cert_storage
@@ -1063,10 +1064,12 @@ def advance_privacy_generation(client: Any, uid: str, *, blocked: bool) -> int:
     def advance(transaction):
         previous = reference.get(transaction=transaction).to_dict() or {}
         patch = privacy_purge_patch(previous, blocked=blocked)
-        transaction.set(reference, patch, merge=True)
+        transaction.set(reference, {**patch, 'go_revision': firestore.SERVER_TIMESTAMP}, merge=True)
         return patch['generation']
 
-    return advance(client.transaction())
+    generation = advance(client.transaction())
+    push_owner_privacy(client, uid)
+    return generation
 
 
 def finish_privacy_purge(client: Any, uid: str, generation: int) -> None:
@@ -1079,9 +1082,10 @@ def finish_privacy_purge(client: Any, uid: str, generation: int) -> None:
     def finish(transaction):
         previous = reference.get(transaction=transaction).to_dict() or {}
         if previous.get('generation') == generation:
-            transaction.update(reference, {'purging': False})
+            transaction.update(reference, {'purging': False, 'go_revision': firestore.SERVER_TIMESTAMP})
 
     finish(client.transaction())
+    push_owner_privacy(client, uid)
 
 
 def erased_predecessors(

@@ -10,6 +10,12 @@ from uuid import uuid4
 from google.cloud import firestore
 
 from config.policy.kill_switches import kill_switch
+from database.batch_go_privacy import (
+    authority_fields,
+    legacy_projection_enabled,
+    project_legacy_authority,
+    push_owner_privacy,
+)
 from database.batch_account_authority_schema import (
     ACCOUNT_EPOCH,
     ACCOUNT_FIELD_GROUPS,
@@ -99,7 +105,10 @@ def mutate_account_authority(
     if any(type(value) is not int or value < 0 for value in epochs):
         raise ValueError('invalid account privacy generation')
     epoch = max(epochs) + 1
-    owner_patch: dict[str, Any] = {ACCOUNT_EPOCH: epoch}
+    owner_patch: dict[str, Any] = {
+        ACCOUNT_EPOCH: epoch,
+        **authority_fields(family, preimage.to_dict() or {}, data, merge),
+    }
     purge_generation = None
     if begin_purge:
         owner_patch.update(privacy_purge_patch(previous, blocked=False))
@@ -142,6 +151,11 @@ def mutate_account_authority(
 def write_account_authority(transaction, reference, data, *, operation_id: str, preimage=None, merge=None, client=None):
     """Route an existing transaction after its other reads have completed."""
     if not account_authority_writer_enabled():
+        if legacy_projection_enabled():
+            snapshot = preimage if preimage is not None else reference.get(transaction=transaction)
+            project_legacy_authority(
+                transaction, client or transaction._client, reference, snapshot.to_dict() or {}, data, merge
+            )
         _write_source(transaction, reference, data, merge)
         return None
     if client is None:
@@ -153,7 +167,8 @@ def write_account_authority(transaction, reference, data, *, operation_id: str, 
 
 def merge_account_authority(client, reference, data, *, operation_id=None):
     """Route a standalone merge, preserving the single write when switched off."""
-    if not account_authority_writer_enabled():
+    authority_enabled = account_authority_writer_enabled()
+    if not authority_enabled and not legacy_projection_enabled():
         _write_source(reference, reference, data, True)
         return None
 
@@ -163,6 +178,13 @@ def merge_account_authority(client, reference, data, *, operation_id=None):
 
     @firestore.transactional
     def commit(transaction):
+        if not authority_enabled:
+            before = reference.get(transaction=transaction).to_dict() or {}
+            project_legacy_authority(transaction, client, reference, before, data, True)
+            _write_source(transaction, reference, data, True)
+            return None
         return mutate_account_authority(transaction, reference, stable_id, data, client=client, merge=True)
 
-    return run_transactional(client, commit, transient=True)
+    result = run_transactional(client, commit, transient=True)
+    push_owner_privacy(client, reference.id)
+    return result

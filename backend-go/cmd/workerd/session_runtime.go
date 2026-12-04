@@ -18,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -43,7 +44,10 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 		return err
 	}
 	defer pool.Close()
-	return sessionstore.New(pool).Migrate(ctx)
+	if err := sessionstore.New(pool).Migrate(ctx); err != nil {
+		return err
+	}
+	return sessionprivacy.New(pool).Migrate(ctx)
 }
 
 func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, lookup lookupEnv) (*sessionRuntime, error) {
@@ -108,6 +112,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	mux.Handle("POST "+sessionAdmissionPath, edge.auth(edge.admit))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
 	mux.Handle(batchComputePath, compute.routes())
+	registerSessionPrivacy(mux, compute, sessionprivacy.New(pool))
 	outbox := batchfollow.SessionOutbox{Docs: docs, Count: writer.Count}
 	queueName, _ := lookup("GO_BATCH_SESSION_SUMMARY_QUEUE")
 	handler, _ := lookup("GO_BATCH_SESSION_SUMMARY_HANDLER")
