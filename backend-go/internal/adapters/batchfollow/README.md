@@ -29,3 +29,7 @@ loader, the same protected waveform and private Opus/manifest codecs, the
 current-state index/cache client, and the named task client. Tests use a
 Firestore emulator, local Postgres and in-memory effect ports. The GCS request
 test uses a local HTTP fixture and requires no credentials.
+
+`Runtime.Wire` binds asynchronous follow-up and completion. The ordered
+completion job waits on Firestore readiness, or reads Postgres's durable
+source-deletion disposition when the part's authority is gone.

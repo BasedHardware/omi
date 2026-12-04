@@ -22,13 +22,15 @@ type contentRow struct {
 }
 
 type goContent struct {
-	Digest         string                 `firestore:"admission_digest"`
-	Accepted       time.Time              `firestore:"accepted_at"`
-	StatusVersion  int64                  `firestore:"status_version,omitempty"`
-	PrivacyBlocked bool                   `firestore:"privacy_blocked,omitempty"`
-	Status         map[string]any         `firestore:"status,omitempty"`
-	StatusSubjects []string               `firestore:"status_subjects,omitempty"`
-	Parts          map[string]partReceipt `firestore:"parts,omitempty"`
+	Digest           string                 `firestore:"admission_digest"`
+	Accepted         time.Time              `firestore:"accepted_at"`
+	Intents          map[string][]byte      `firestore:"completion_intents,omitempty"`
+	CompletedVersion int64                  `firestore:"completed_version,omitempty"`
+	StatusVersion    int64                  `firestore:"status_version,omitempty"`
+	PrivacyBlocked   bool                   `firestore:"privacy_blocked,omitempty"`
+	Status           map[string]any         `firestore:"status,omitempty"`
+	StatusSubjects   []string               `firestore:"status_subjects,omitempty"`
+	Parts            map[string]partReceipt `firestore:"parts,omitempty"`
 }
 
 func (r contentRow) ownedBy(authority batch.Authority) bool {

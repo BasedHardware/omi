@@ -56,6 +56,18 @@ func (p projectionProbe) check(ctx context.Context, g queue.Guarded) error {
 	if err = p.inputs.SettleProjection(ctx, g, key, 1, receipts, d); !errors.Is(err, ErrConflict) {
 		return errors.New("projection accepted a different replay")
 	}
+	for range 2 {
+		if err := p.inputs.SuppressFollowup(ctx, g, key, 0); err != nil {
+			return err
+		}
+	}
+	completion, err := p.inputs.LoadCompletion(ctx, g, s.Authority.Owner, s.Authority.UploadID, 1)
+	if err != nil {
+		return err
+	}
+	if completion.Settlement.Siblings[0].Receipts[0].Disposition != rules.PartSourceDeleted {
+		return errors.New("completion lost suppressed assignment disposition")
+	}
 	return nil
 }
 

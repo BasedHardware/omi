@@ -104,7 +104,7 @@ func Declarations(adapterCauses ...queue.Cause) []queue.Kind {
 			}, adapterCauses),
 		})
 	}
-	return result
+	return append(result, FollowupDeclaration())
 }
 
 // Job describes one queue obligation. Keys are stable across retries and include
