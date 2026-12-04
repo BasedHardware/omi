@@ -137,7 +137,11 @@ def strict(monkeypatch):
 
 
 def sample(name, **labels):
-    return REGISTRY.get_sample_value(name, labels) or 0.0
+    for metric in REGISTRY.restricted_registry([name]).collect():
+        for point in metric.samples:
+            if point.labels == labels:
+                return point.value
+    return 0.0
 
 
 class Series:
