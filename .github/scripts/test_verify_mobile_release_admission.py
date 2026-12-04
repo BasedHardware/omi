@@ -375,7 +375,8 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
         detect_changes = (ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
         self.assertIn("MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}", detect_changes)
         self.assertIn('DIFF_BASE="$MERGE_GROUP_BASE_SHA"', detect_changes)
-        self.assertIn('scripts/changed-files "$DIFF_BASE"...HEAD', detect_changes)
+        self.assertIn('DIFF_SPEC="$DIFF_BASE..HEAD"', detect_changes)
+        self.assertIn('FILES=$(scripts/changed-files "$DIFF_SPEC")', detect_changes)
 
     def test_android_full_release_and_patch_use_the_shared_admission_boundary(self):
         import yaml

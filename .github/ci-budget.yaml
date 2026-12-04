@@ -323,7 +323,7 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 212,
-      "if": "github.event_name != 'merge_group",
+      "if": "github.event_name != 'merge_group'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],

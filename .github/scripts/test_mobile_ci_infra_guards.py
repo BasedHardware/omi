@@ -326,6 +326,18 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             return selected
 
         writer_condition = selected_events(NDK_CACHE_WRITER)
+        manual = "github.event_name == 'workflow_dispatch'"
+
+        def without_manual(condition):
+            if condition.startswith(manual + " || "):
+                non_manual = condition.removeprefix(manual + " || ")
+            else:
+                non_manual = condition.replace(" || " + manual, "")
+            # Workflow expressions may retain an extra pair around a lone
+            # push-event term after merge_group and workflow_dispatch are
+            # removed from the reader selector.
+            return non_manual.replace("((github.event_name == 'push') &&", "(github.event_name == 'push' &&")
+
         for job_id in NDK_JOBS:
             if job_id == NDK_CACHE_WRITER:
                 continue
@@ -333,11 +345,10 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 reader_condition = selected_events(job_id)
                 # Manual re-mint always runs the writer. For the other events,
                 # readers and the writer must use the same path selectors.
-                manual = "github.event_name == 'workflow_dispatch'"
                 self.assertTrue(writer_condition.startswith(manual + " || "))
                 self.assertEqual(
-                    reader_condition.replace(" || " + manual, ""),
-                    writer_condition.removeprefix(manual + " || "),
+                    without_manual(reader_condition),
+                    without_manual(writer_condition),
                     f"{job_id}: its non-manual selectors differ from {NDK_CACHE_WRITER}'s",
                 )
 

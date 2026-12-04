@@ -57,7 +57,7 @@ jobs:
     # This job reads only .github/ (the local ci-tier action) and Git object
     # metadata, never a product file, so its checkout materializes .github/
     # alone in a cone-mode sparse tree. See the step comment for the incident.
-    if: github.event_name != 'merge_group
+    if: github.event_name != 'merge_group'
     timeout-minutes: 10
     outputs:
       applies: ${{ steps.scope.outputs.applies }}

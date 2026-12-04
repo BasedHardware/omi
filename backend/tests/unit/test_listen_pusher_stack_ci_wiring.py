@@ -345,10 +345,10 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
     expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
     workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
-    checkout_steps = workflow['jobs']['scope']['steps']
-    checkout_step = next(step for step in checkout_steps if step.get('name') == 'Checkout code')
     action = yaml.safe_load((_REPO_ROOT / '.github/actions/detect-changes/action.yml').read_text())
     steps = action['runs']['steps']
+    fetch = next(step['run'] for step in steps if step.get('name') == 'Fetch hermetic scope base history')
+    scope = next(step['run'] for step in steps if step.get('id') == 'backend')
     output = tmp_path / 'output'
     environment = os.environ | {
         'EVENT_NAME': event,
