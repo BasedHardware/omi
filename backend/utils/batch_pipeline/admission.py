@@ -173,8 +173,19 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # it. Projection already copes with a missing intake; admission
             # prices from the unit's own durable duration instead (below).
             intake_missing = not intake
+            duration = 0.0
             if intake_missing:
                 unevaluated = INTAKE_MISSING
+                # The upload total is gone with its intake; the unit's own
+                # audio length is a durable upper bound for its speech. Without
+                # one nothing can price the unit, in either lane: record a
+                # bounded hold (long retry) instead of an unevaluated loop.
+                # Before the funding gate, which parses the same field.
+                duration = _positive_seconds(job.get('duration_seconds'))
+                if duration <= 0:
+                    retries[segment] = INTAKE_MISSING_HOLD_SECONDS
+                    held_reason[segment] = INTAKE_MISSING
+                    continue
             # Latest admission decision, not a sticky last denial: the same
             # transaction that seals (or defers) the unit records {reason,
             # outcome, at} so an outside reader can tell an exhausted-owner
@@ -212,17 +223,6 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # priority: fresh-lane catch-up leases at RECENT after fresh
             # uploads but keeps the fresh-audio fair-use checks.
             fresh_lane = intake['lane'] == 'fresh' if intake.get('lane') else int(job['priority']) == 0
-            duration = 0.0
-            if intake_missing:
-                # The upload total is gone with its intake; the unit's own
-                # audio length is a durable upper bound for its speech. Without
-                # one nothing can price the unit, in either lane: record a
-                # bounded hold (long retry) instead of an unevaluated loop.
-                duration = _positive_seconds(job.get('duration_seconds'))
-                if duration <= 0:
-                    retries[segment] = INTAKE_MISSING_HOLD_SECONDS
-                    held_reason[segment] = INTAKE_MISSING
-                    continue
             # Without its intake a unit's lane is unknown (fresh catch-up also
             # leases at RECENT), so it gets the fresh checks and, unless its
             # priority proves it fresh, the backfill reservation as well.

@@ -645,9 +645,13 @@ def test_missing_intake_at_fresh_priority_keeps_the_fresh_checks(monkeypatch):
     admission.get_hard_restriction_status.assert_called_once()
 
 
+@pytest.mark.parametrize('funding', [False, True])
 @pytest.mark.parametrize('duration', [0, -5, float('nan'), float('inf'), None, 'thirty', True, 'absent'])
-def test_missing_intake_without_a_unit_duration_records_a_durable_hold(monkeypatch, caplog, duration):
+def test_missing_intake_without_a_unit_duration_records_a_durable_hold(monkeypatch, caplog, duration, funding):
     store, queue, lease, reserve = setup(monkeypatch)
+    # The funding gate parses duration_seconds too; the hold must come first.
+    monkeypatch.setattr(admission, 'cap_dispatch_enabled', lambda *a: funding)
+    monkeypatch.setattr(admission, 'batch_admission', Mock(return_value=(True, 'entitled')))
     _drop_intake(store)
     if duration == 'absent':
         del store.rows['jobs', 'segment']['duration_seconds']
