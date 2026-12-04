@@ -322,13 +322,18 @@ jobs:
   emulator-proofs:
     name: Backend emulator proofs
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
 
       - name: Set up Python
         uses: actions/setup-python@v6

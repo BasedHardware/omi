@@ -1,6 +1,7 @@
 """Conversation summary persistence and content-scoped retry fences."""
 
 from database import conversations_v3_leases as leases
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversations_v3_fence import permits_native_source, wake_repairs
 from utils.conversations.v3.finish_stamp import (
     FINALIZATION_FINISH_OBSERVED_AT,
@@ -324,7 +325,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         )
         return armed
 
-    armed = run_preloaded_transaction_with_contention_retry(client, persist)
+    with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
+        armed = run_preloaded_transaction_with_contention_retry(client, persist)
     wake_repairs(uid, repairs)
     if armed is _STALE_NATIVE_SOURCE:
         raise Conflict('summary_source_changed')
@@ -1128,7 +1130,8 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         tx.update(ref, patch)
         return True
 
-    result = run_preloaded_transaction_with_contention_retry(client, begin)
+    with bump_conversation_epoch(uid, row['id'], writer=EpochWriter.V3_PROJECTION):
+        result = run_preloaded_transaction_with_contention_retry(client, begin)
     wake_repairs(uid, repairs)
     if result == 'failed':
         metrics.safe_metric(lambda: metrics.terminal_failure('attempts_exhausted'))
@@ -1186,7 +1189,8 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
             failed_row.update(row)
         return not row.get('v3_process_failed')
 
-    changed = run_preloaded_transaction_with_contention_retry(client, fail)
+    with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
+        changed = run_preloaded_transaction_with_contention_retry(client, fail)
     wake_repairs(uid, repairs)
     if changed is _STALE_NATIVE_SOURCE:
         raise Conflict('processing_source_changed')

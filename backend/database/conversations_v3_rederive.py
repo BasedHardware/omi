@@ -15,6 +15,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database import conversations_v3 as store
+from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database import conversations_v3_backfill_runs as runs
 from database import conversations_v3_leases as leases
 from database import home_visibility_index
@@ -621,4 +622,5 @@ def undo_live_rederive(uid, held_leases, run_id, entries, *, firestore_client=No
                 repaired += 1
         return {'rows_restored': restored, 'created': created, 'sources_repaired': repaired}
 
-    return undo(client.transaction())
+    with bump_conversation_epochs(uid, ids, writer=EpochWriter.V3_PROJECTION):
+        return undo(client.transaction())

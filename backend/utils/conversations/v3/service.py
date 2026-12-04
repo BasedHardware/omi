@@ -62,6 +62,7 @@ from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import (
+    card_trace,
     Conflict,
     SiblingReads,
     UnlockedPage,
@@ -1323,6 +1324,7 @@ async def _plan_projection(
 
 
 @_measure_reconcile_writes
+@card_trace.timed_pass
 @pass_timing.measured
 async def reconcile(
     uid,

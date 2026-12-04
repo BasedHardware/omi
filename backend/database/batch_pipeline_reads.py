@@ -7,6 +7,7 @@ import time
 from google.api_core.exceptions import Cancelled, DeadlineExceeded, GoogleAPICallError
 from google.cloud import firestore
 
+from database import batch_pipeline_queue_flow
 from database.batch_pipeline_store import FirestoreTransaction
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 
@@ -89,6 +90,7 @@ def _snapshot(store, body, budget, *, write, on_rpc, before_commit=None):
                 before_commit()
             with observe_rpc(on_rpc, 'commit'):
                 transaction.commit_snapshot(client, timeout)
+            batch_pipeline_queue_flow.observe_commit(view)
             return result
         budget.timeout(10)
         return result

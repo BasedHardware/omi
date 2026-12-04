@@ -2862,6 +2862,16 @@
         "objectId": {
           "type": "record_reference",
           "wire_name": "object_id"
+        },
+        "homePassageMs": {
+          "type": "int",
+          "wire_name": "home_passage_ms",
+          "optional": true
+        },
+        "homePassageReadyMs": {
+          "type": "int",
+          "wire_name": "home_passage_ready_ms",
+          "optional": true
         }
       },
       "consumers": [

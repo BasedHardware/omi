@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from calendar_view import calendar_windows
 from snapshot import Snapshot, connection_args, report
 
 NY = ZoneInfo("America/New_York")
@@ -24,6 +25,7 @@ def windows(finish):
     day = datetime.fromtimestamp(hour, NY).replace(hour=0, minute=0, second=0, microsecond=0)
     yield ("hour", hour)
     yield ("day", stamp(day.timestamp()))
+    yield from calendar_windows(day)
     if finish >= cutoff - 10800:
         yield ("last3h", cutoff - 10800)
     if finish >= cutoff - 7 * 86400:
@@ -113,11 +115,11 @@ if __name__ == "__main__":
                 start=window[1],
                 group=group,
                 audio=audio,
-                legacy=round(100 * statistics.median(rate), 4) if rate else None,
+                legacy=round(100 * statistics.median(rate), 8 if window[0] in ("week", "month") else 4) if rate else None,
                 legacy_accounts=len(rate),
                 legacy_conversations=legacy_vol[window, group] if rate else 0,
                 **c,
             )
         )
-    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, rows=rows)))
+    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, window_start=start, rows=rows)))
     print("published file rows", len(rows), flush=True)

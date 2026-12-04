@@ -649,6 +649,10 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # SCA-3846 1% step (David 2026-12-04, anx ev-3a751acf; 1->10->100 pre-authorized). Rollback: MODE off.
+          # omi-deployer latches it off on an sca3846-trip/v1 TRIP (infra/rollout/from_segments_guard).
+          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: 'shadow', category: rollout}
+          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
           OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: 'agentic-chat-main', category: rollout}
@@ -1095,6 +1099,20 @@ overlay:
           --timeout: 3600s
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
+        # The legacy fresh Sync rollout was retired without a replacement.
+        - SYNC_LEGACY_FRESH_ENABLED
+        # The legacy fresh Sync rollout percentage was retired.
+        - SYNC_LEGACY_FRESH_PERCENT
+        # The legacy fresh Sync burst token budget was retired.
+        - SYNC_LEGACY_FRESH_BURST_TOKENS
+        # The legacy fresh Sync hourly token budget was retired.
+        - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+        # The Sync poll-backoff rollout was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_ENABLED
+        # The Sync poll-backoff rollout percentage was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_PERCENT
+        # Speaker-span resolution graduated in PR #22846, retiring its rollout flag.
+        - LIVE_SPEAKER_SPAN_RESOLUTION
         - SONIOX_ORDERED_FINALIZE
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -1238,7 +1256,7 @@ overlay:
           # subscription. Unset queue keeps the fresh binding; 0 hours disables.
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
-          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
           FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
           FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
           FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
@@ -1594,6 +1612,20 @@ overlay:
             version: latest
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
+        # The legacy fresh Sync rollout was retired without a replacement.
+        - SYNC_LEGACY_FRESH_ENABLED
+        # The legacy fresh Sync rollout percentage was retired.
+        - SYNC_LEGACY_FRESH_PERCENT
+        # The legacy fresh Sync burst token budget was retired.
+        - SYNC_LEGACY_FRESH_BURST_TOKENS
+        # The legacy fresh Sync hourly token budget was retired.
+        - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+        # The Sync poll-backoff rollout was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_ENABLED
+        # The Sync poll-backoff rollout percentage was retired in SCA-4464.
+        - SYNC_POLL_BACKOFF_PERCENT
+        # Speaker-span resolution graduated in PR #22846, retiring its rollout flag.
+        - LIVE_SPEAKER_SPAN_RESOLUTION
         - SONIOX_ORDERED_FINALIZE
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -2102,8 +2134,7 @@ overlay:
           BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT: {value: '16', category: rollout}
           # SCA-2283: retain the behavior of the serving pre-flag image until custody admission.
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'false', category: ops_kill}
-          # Recover missed commit wakes with the elected due reader (#27275).
-          BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
+          BATCH_PROJECTION_OUTBOX: {value: 'false', category: ops_kill}
           # SCA-3544: #25920's claimed-sibling skip; the pump derives this value from integration.
           # Rolled back 2026-11-22T16:16Z and closed by Shipping at 16:44Z (no third attempt): reads per completion
           # moved -1.5% with privacy+prepare flat. Literal 'false' because Cloud Run merges env and main reads an
@@ -2186,7 +2217,7 @@ overlay:
           # subscription. Unset queue keeps the fresh binding; 0 hours disables.
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
-          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
           FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
           FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
           FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
@@ -2434,6 +2465,9 @@ overlay:
         # SCA-3508 (c'): the pump has no certificate site; the binding would only widen the epoch drain.
         - BPP_CERT_MODE
         env:
+          # SCA-4790 (David 2026-12-04): PR1 is activated on backend-integration and backend-sync only;
+          # the derived pump keeps its current off state.
+          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           # Keep the pump's existing pins when Integration preserves its serving settings.
           BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
@@ -2449,8 +2483,9 @@ overlay:
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
-          # The dedicated pump keeps its own outbox off during the integration rollout.
-          BATCH_PROJECTION_OUTBOX: {value: 'false', category: ops_kill}
+          # The two custody switches (BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED, BATCH_PROJECTION_OUTBOX)
+          # are inherited from integration's false pins: David 2026-11-21 ~03:45Z (SCA-3318) keeps
+          # both off for the pump split; enabling either is its own custody admission.
           # Startup isolation, independent of the pump flag: stopping the pump keeps the
           # reconcilers off. Never unset here while the service runs (unset = full startup).
           OMI_PROCESS_ROLE:

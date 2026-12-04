@@ -35,6 +35,10 @@ from config.request_clock import context_fields, parse_upload_age_ms, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
+from redis.exceptions import (
+    ConnectionError as RedisConnectionError,
+    TimeoutError as RedisTimeoutError,
+)
 from pydantic import BaseModel
 
 from config.summary_guarantee import repair_enabled as summary_repair_enabled
@@ -2527,7 +2531,19 @@ async def wait_for_sync_receipts(
             detail='Receipt requests too frequent',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    result = await _wait_for_sync_receipts(body, request, uid)
+    noted = experiment('receipt_finished_note', uid)
+    transport_failure = None
+    try:
+        result = await _wait_for_sync_receipts(body, request, uid, noted=noted)
+    except (RedisConnectionError, RedisTimeoutError, RuntimeError) as error:
+        # uvloop reports a closed TCP handle as RuntimeError when redis-py writes to it.
+        closed_transport = isinstance(error, RuntimeError) and 'TCPTransport closed=True' in str(error)
+        # Redis subclasses ConnectionError for ACL, startup and pool failures as well.
+        redis_transport = type(error) in (RedisConnectionError, RedisTimeoutError)
+        if not noted or not (redis_transport or closed_transport):
+            raise
+        transport_failure = 'timeout' if isinstance(error, RedisTimeoutError) else 'connection_error'
+        result = {'receipts': [], 'fallback': sorted(set(body.job_ids))}
     if not result['receipts'] and not result['fallback']:
         return result
     # The auth fence ran before a wait of up to ~23s. Deletion can become pending meanwhile, and a
@@ -2544,18 +2560,25 @@ async def wait_for_sync_receipts(
     if blocked:
         logger.info('event=sync_receipts_wait outcome=account_pending_deletion')
         return JSONResponse(status_code=503, content={'status': 'account_pending_deletion'})
+    if transport_failure is not None:
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='receipt_wait',
+            to_mode='status_poll',
+            reason=transport_failure,
+            outcome='degraded',
+        )
     return result
 
 
-async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str) -> dict:
+async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str, *, noted: bool) -> dict:
     from database.redis_db import get_async_redis_client
     from database.sync_jobs import receipt_channel, receipt_note_key, TERMINAL_STATUSES
 
     jobs = set(body.job_ids)
+
     # Experiment receipt_finished_note: job state is read only for a job that a note or a wake
     # says finished. Off, every start, wake and expiry reads every listed job.
-    noted = experiment('receipt_finished_note', uid)
-
     def snapshot(named=None):
         receipts, fallback = [], []
         for job_id in jobs if named is None else named:
@@ -4753,6 +4776,8 @@ async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks
 
 @router.post('/v2/batch-census/run', include_in_schema=False)
 @read_origin('job:batch_census')
-async def run_batch_census(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    """Exact per-stock counts and oldest ages for the batch census registry."""
+async def run_batch_census(_retry_count: int = Depends(verify_cloud_tasks_oidc), age_distribution: bool = False):
+    """Serve the ten-minute stock census and its separately scheduled hourly age distribution."""
+    if age_distribution:
+        return JSONResponse(status_code=200, content=await batch_census.hourly_waiting_ages())
     return JSONResponse(status_code=200, content=await batch_census.snapshot())

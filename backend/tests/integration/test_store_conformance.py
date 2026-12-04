@@ -17,6 +17,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -546,8 +547,8 @@ def test_quarantine_fenced_revokes_only_fenced_leases_and_retries(h):
     put_all(
         h,
         [
-            ('jobs', 'leased', job(h, 'leased', state='leased', token='t1', lease_until=99.0)),
-            ('jobs', 'retry', job(h, 'retry', state='retry', token='t2', available_at=5.0)),
+            ('jobs', 'leased', job(h, 'leased', state='leased', token='t1', lease_until=99.0, merge_pending=True)),
+            ('jobs', 'retry', job(h, 'retry', state='retry', token='t2', available_at=5.0, merge_pending=True)),
             ('jobs', 'ready', job(h, 'ready', state='ready')),
             ('jobs', 'other', job(h, 'other', owner='p', state='leased', token='t3', lease_until=99.0)),
         ],
@@ -558,7 +559,9 @@ def test_quarantine_fenced_revokes_only_fenced_leases_and_retries(h):
     revoked = h.store.run(lambda tx: tx.get('jobs', 'leased'))
     assert revoked['state'] == 'privacy_blocked' and revoked['token'] == '' and revoked['lease_until'] == 0.0
     assert revoked['privacy_blocked_at'] == 10.0 and revoked['owner_id'] == h.uid('o')  # identity untouched
+    assert revoked['merge_pending'] is False  # a fenced unit must not hold the owner's merge FIFO
     assert h.store.quarantine_fenced('retry', 11.0) is True
+    assert h.store.run(lambda tx: tx.get('jobs', 'retry'))['merge_pending'] is False
     assert h.store.quarantine_fenced('ready', 11.0) is False  # not a detached lease/retry
     assert h.store.quarantine_fenced('other', 11.0) is False  # other owner unfenced
     assert h.store.quarantine_fenced('leased', 12.0) is False  # already revoked
@@ -813,6 +816,62 @@ def test_pl666_projection_due_page_filters_before_limiting(h, monkeypatch):
         b_tie,
         outbox.DueObligation(outbox.Obligation('a-future', 1), 10.001),
     ]
+
+
+def test_pl939_lost_wake_recovers_behind_old_projection_debt(h, monkeypatch):
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'true')
+    outbox = projection_outbox
+    now = 1000.0
+
+    def commit_due(segment, due_at):
+        put_all(
+            h,
+            [
+                ('jobs', segment, job(h, segment, state='committed')),
+                (
+                    'results',
+                    segment,
+                    {
+                        'segment_id': segment,
+                        'projection_state': 'pending',
+                        'log_sequence': 1,
+                        outbox.KIND_FIELD: outbox.KIND,
+                        outbox.DUE_FIELD: due_at,
+                    },
+                ),
+            ],
+        )
+        return outbox.DueObligation(outbox.Obligation(segment, 1), due_at)
+
+    oldest = commit_due('oldest', 100.0)
+    commit_due('older', 110.0)
+    query = Mock(wraps=h.store.projection_outbox_page)
+    monkeypatch.setattr(h.store, 'projection_outbox_page', query)
+    projector_store = SimpleNamespace(store=h.store)
+    coordinator = ProjectionOutbox(h.store, SimpleNamespace(store=projector_store), clock=lambda: now)
+
+    def scan_one_page():
+        reads_before = query.call_count
+        page = coordinator.scan(1)
+        assert query.call_count == reads_before + 1
+        assert query.call_args.args == (now, 1)
+        return page
+
+    for _ in range(3):
+        assert scan_one_page() == [oldest]
+        now += 5.0
+
+    # The write survives a lost wake. The old page stays full, and a
+    # future obligation sits beyond the recent turn's cutoff.
+    recent = commit_due('recent', now)
+    commit_due('future', now + 60.0)
+    assert scan_one_page() == [recent]
+    assert query.call_args.kwargs == {'due_after': now - 300.0}
+    observer = ProjectionOutbox(h.store, SimpleNamespace(store=projector_store), clock=lambda: now)
+    assert not observer.has_coverage()
+
+    now += 5.0
+    assert scan_one_page() == [oldest]
 
 
 @pytest.mark.parametrize(
@@ -1109,9 +1168,11 @@ def test_merge_poll_preserves_recovery_and_durable_terminal_transitions(h, monke
     h.customer.block_privacy(h.uid('p'))
     assert h.store.quarantine_fenced('fenced', 152)
     fenced = h.store.run(lambda tx: tx.get('jobs', 'fenced'))
-    assert fenced['state'] == 'privacy_blocked' and fenced['merge_pending'] is True
+    # A privacy-fenced unit leaves the owner's merge FIFO: nothing ever moves it out of privacy_blocked, so a
+    # merge_pending head would wedge every later recording of that owner (2026-12-03: 1,167 wedged units).
+    assert fenced['state'] == 'privacy_blocked' and fenced['merge_pending'] is False
     pending = h.store.run(lambda tx: tx.first_pending(fenced['owner_key']))
-    assert pending['segment_id'] == 'fenced'
+    assert pending is None or pending['segment_id'] != 'fenced'
 
 
 def test_held_merge_owners_rotates_markers_and_resolves_the_owner_from_pending_work(h):

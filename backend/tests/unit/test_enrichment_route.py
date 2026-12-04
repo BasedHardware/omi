@@ -83,6 +83,10 @@ def test_first_summary_keeps_a_dormant_receipt(rows, monkeypatch):
     assert result.outcome == 'done'
     receipt = rows[0][KEY]
     assert receipt['dormant'] and receipt['summary_seen'] and receipt['uid'] is None
+    assert receipt['expires_at'] == datetime.fromtimestamp(10_000 + 30 * 86400, timezone.utc)
+    reprocess.mark('u', 'c', 'en', now=11_000)
+    assert rows[0][KEY]['dormant'] is False
+    assert rows[0][KEY]['expires_at'] is None
 
 
 def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monkeypatch):
@@ -246,6 +250,7 @@ def test_wrong_key_transcript_parks_in_one_delivery_with_ciphertext_kept(
     row = state_rows[KEY]
     assert row['dormant'] and row['due_at'] is None and row['task_due_at'] is None
     assert row['lease_until'] == 0 and row['owner'] is None
+    assert row.get('expires_at') is None
     assert row['held_reason'] == 'transcript_unreadable' and row['held_at'] is not None
     assert row['uid'] == 'u' and row['conversation_id'] == 'c'  # kept findable for a later revision
     assert len(tasks) == wakes_before  # terminal: no successor wake
@@ -275,6 +280,7 @@ def test_wrong_key_transcript_parks_the_legacy_handler_row_too(rows, wrong_key_c
     assert reprocess.run(KEY, token, callback.enrich_conversation, now=10_000.0) == 'held'
     row = state_rows[KEY]
     assert row['dormant'] and row['due_at'] is None and row['lease_until'] == 0 and row['owner'] is None
+    assert row.get('expires_at') is None
     assert row['held_reason'] == 'transcript_unreadable'
     assert len(tasks) == 1  # no successor wake
     assert store.rows[path]['transcript_segments'].encode('utf-8') == ciphertext.encode('utf-8')

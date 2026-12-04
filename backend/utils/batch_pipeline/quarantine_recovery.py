@@ -90,6 +90,7 @@ from utils.batch_pipeline.recovery_disposition import (
     log_result_held,
 )
 
+from utils.observability.queue_flow import record_queue_rows
 from utils.cloud_tasks import enqueue_named_task, named_task_exists
 from utils.sync.stage import current_stage
 
@@ -143,6 +144,9 @@ WINDOW_OLDEST_WAIT = Gauge(
 def count_dispatch(lane, outcome) -> None:
     # Telemetry only: it must never change a dispatch outcome.
     try:
+        if outcome in ('disabled', 'held', 'result_held'):
+            record_queue_rows('batch_quarantine', 'noop')
+            record_queue_rows('batch_recovery', 'noop')
         DISPATCHES.labels(lane, outcome if outcome in DISPATCH_OUTCOMES else 'other').inc()
     except Exception:
         pass
@@ -975,6 +979,7 @@ class QuarantineRecovery:
                     now - window,
                     limit=budget,
                     after=self._window_after[lane],
+                    catchup=lane == 'catchup',
                 )
             except Exception as error:
                 self._window_after[lane] = None
@@ -985,7 +990,7 @@ class QuarantineRecovery:
                 )
                 break
             full = len(rows) >= min(budget, 64)
-            for index, (segment_id, owner_id, enqueued_at) in enumerate(rows):
+            for index, (segment_id, owner_id, _, enqueued_at) in enumerate(rows):
                 if len(admitted) >= budget:
                     # The pass is full: the next one continues right after the last row taken.
                     rows, full = rows[:index], True
@@ -996,7 +1001,8 @@ class QuarantineRecovery:
                     and experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id)
                 ):
                     admitted.append((segment_id, owner_id))
-                    oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
+                    if isinstance(enqueued_at, (float, int)):
+                        oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
             # A full page continues from its last row; a short one reached the newest unit, so the
             # next pass starts again at the window's oldest edge and finds what was refused since.
             self._window_after[lane] = {'at': rows[-1][2], 'id': rows[-1][0]} if full and rows else None
