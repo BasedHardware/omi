@@ -2,7 +2,6 @@ package batchfollow
 
 import (
 	"maps"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 )
