@@ -144,6 +144,11 @@ func finite(v float64) bool { return !math.IsInf(v, 0) && !math.IsNaN(v) }
 // DecideAdmission chooses one disposition for the full validated input. AlreadyPaid
 // contains only receipts independently matched to the unit and original operation.
 func DecideAdmission(in AdmissionInput, digest string) AdmissionDecision {
+	return DecideAdmissionWithAliases(in, digest, nil)
+}
+
+// DecideAdmissionWithAliases consumes only aliases confirmed in the preparation transaction.
+func DecideAdmissionWithAliases(in AdmissionInput, digest string, aliases map[string]AdmissionUnit) AdmissionDecision {
 	upload, ok := NormalizeAdmission(in.Upload)
 	if !ok || digest == "" {
 		return AdmissionDecision{Disposition: Refused422}
@@ -156,6 +161,10 @@ func DecideAdmission(in AdmissionInput, digest string) AdmissionDecision {
 	}
 	units := make([]AdmissionUnit, 0, len(upload.Units))
 	for _, unit := range upload.Units {
+		if alias, found := aliases[unit.Key.SegmentID]; found {
+			units = append(units, alias)
+			continue
+		}
 		admitted, ok := admitUnit(unit, in)
 		if !ok {
 			return AdmissionDecision{Disposition: Retry503}

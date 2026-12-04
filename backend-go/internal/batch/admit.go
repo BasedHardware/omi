@@ -21,42 +21,91 @@ type AdmissionPreparer interface {
 
 // Admission coordinates inert preparation, ledger binding and sibling activation.
 type Admission struct {
-	Queue   *queue.Store
-	Prepare AdmissionPreparer
-	Intake  Intake
-	Facts   PreparedAdmissionFacts
-	Ledger  AdmissionLedger
-	Clock   Clock
+	Queue              *queue.Store
+	Prepare            AdmissionPreparer
+	Intake             Intake
+	Facts              PreparedAdmissionFacts
+	Ledger             AdmissionLedger
+	Clock              Clock
+	IngressLedger      IngressLedger
+	Coalescing         CoalescingIngress
+	CoalescingPolicy   CoalescingPolicy
+	SourceLookup       SourceLookup
+	SourceObjects      SourceAliasObjects
+	DisableSourceReuse bool
 }
 
 // Admit processes the immutable envelope under the tenant and content fences.
 func (s Admission) Admit(ctx context.Context, request Upload) (rules.AdmissionDecision, error) {
-	upload, valid := rules.NormalizeAdmission(request)
-	if !valid {
-		return rules.AdmissionDecision{Disposition: rules.Refused422}, nil
-	}
-	canonical, err := rules.CanonicalAdmission(upload)
+	upload, digest, err := admissionEnvelope(request)
 	if err != nil {
+		if errors.Is(err, errAdmissionEnvelope) {
+			err = nil
+		}
 		return rules.AdmissionDecision{Disposition: rules.Refused422}, err
 	}
-	hash := sha256.Sum256(canonical)
-	digest := hex.EncodeToString(hash[:])
 	decision := rules.AdmissionDecision{Disposition: rules.Retry503}
 	err = s.Queue.Tenant(ctx, upload.OwnerID, func(sc *queue.Scope) error {
 		return sc.Subject(ctx, admissionSubject, upload.ContentID, func() error {
 			var admitErr error
-			decision, admitErr = s.admitScoped(ctx, sc, upload, digest)
+			decision, admitErr = s.admitDecoded(ctx, sc, upload, digest)
 			return admitErr
 		})
 	})
 	return decision, err
 }
 
+func (s Admission) admitDecoded(ctx context.Context, sc *queue.Scope, upload Upload, digest string) (rules.AdmissionDecision, error) {
+	a := sc.Admitting()
+	held, found, err := s.observeHold(ctx, a, uploadAuthority(upload))
+	if err != nil {
+		return rules.AdmissionDecision{Disposition: rules.Retry503}, err
+	}
+	if !found {
+		return s.admitScoped(ctx, sc, upload, digest)
+	}
+	if s.IngressLedger == nil {
+		return rules.AdmissionDecision{Disposition: rules.Retry503}, ErrAdmissionReceipt
+	}
+	public, bound, err := s.IngressLedger.ObserveIngress(ctx, a, held.Authority)
+	if err != nil {
+		return rules.AdmissionDecision{Disposition: rules.Retry503}, err
+	}
+	result, err := s.replayHold(ctx, a, held, public, bound)
+	return result.AdmissionDecision, err
+}
+
+var errAdmissionEnvelope = errors.New("batch: invalid admission envelope")
+
+func admissionEnvelope(request Upload) (Upload, string, error) {
+	upload, valid := rules.NormalizeAdmission(request)
+	if !valid {
+		return Upload{}, "", errAdmissionEnvelope
+	}
+	canonical, err := rules.CanonicalAdmission(upload)
+	if err != nil {
+		return Upload{}, "", err
+	}
+	hash := sha256.Sum256(canonical)
+	return upload, hex.EncodeToString(hash[:]), nil
+}
+
 func (s Admission) admitScoped(ctx context.Context, sc *queue.Scope, upload Upload, digest string) (rules.AdmissionDecision, error) {
+	return s.admitScopedWith(ctx, sc, upload, digest, nil, nil)
+}
+
+func (s Admission) admitScopedWith(ctx context.Context, sc *queue.Scope, upload Upload, digest string, drain *CoalescingDrain, conversion *AdmissionReceipt) (rules.AdmissionDecision, error) {
 	retry := rules.AdmissionDecision{Disposition: rules.Retry503}
 	a := sc.Admitting()
 	authority := uploadAuthority(upload)
 	facts, err := s.Ledger.ObserveAdmission(ctx, a, authority)
+	if err == nil && conversion != nil && facts.Existing != nil && facts.Existing.Digest == conversion.Digest {
+		if funding, ok := s.IngressLedger.(IngressFunding); ok {
+			facts, err = funding.FundIngress(ctx, a, authority)
+		} else {
+			err = ErrCoalescingCustody
+		}
+	}
 	if err != nil {
 		return retry, fmt.Errorf("observe batch admission: %w", err)
 	}
@@ -66,21 +115,22 @@ func (s Admission) admitScoped(ctx context.Context, sc *queue.Scope, upload Uplo
 	if decision.Disposition != rules.Accepted && decision.Disposition != rules.CacheHit {
 		return decision, nil
 	}
+	if drain == nil && decision.Disposition == rules.CacheHit {
+		if _, ok := s.Prepare.(IngressPreparationReader); ok {
+			public := AdmissionReceipt{Authority: authority, Digest: decision.Digest}
+			public.Authority.UploadID = decision.UploadID
+			ingress, _, resumeErr := s.resumeIngress(ctx, a, authority, public, true)
+			return ingress.AdmissionDecision, resumeErr
+		}
+	}
 	now, err := s.Clock.AdmissionNow(ctx, a)
 	if err != nil {
 		return retry, fmt.Errorf("read admission time: %w", err)
 	}
-	// Positive authoritative generations are monotonic in the queue and gate
-	// both the provider and GPU jobs, including after recovery of a lost bind.
-	if facts.EntitlementGeneration > 0 {
-		err = sc.ObserveEntitlement(ctx, queue.EntitlementSnapshot{
-			ChangedAt: now, Exhausted: facts.Exhausted, Generation: facts.EntitlementGeneration,
-		})
-		if err != nil {
-			return retry, fmt.Errorf("observe batch entitlement: %w", err)
-		}
+	if entitlementErr := observeAdmissionEntitlement(ctx, sc, facts, now); entitlementErr != nil {
+		return retry, entitlementErr
 	}
-	prepared, err := s.Prepare.PrepareUpload(ctx, a, upload, decision, admissionRecoveryJob(upload))
+	prepared, err := s.prepareAdmission(ctx, a, upload, decision, drain)
 	if err != nil {
 		return retry, fmt.Errorf("prepare batch upload: %w", err)
 	}
@@ -90,14 +140,56 @@ func (s Admission) admitScoped(ctx context.Context, sc *queue.Scope, upload Uplo
 	if prepared.UploadID == "" || prepared.Digest != digest || len(prepared.Units) != len(upload.Units) {
 		return retry, ErrAdmissionReceipt
 	}
-	return s.bind(ctx, a, upload, authority, prepared, now)
+	return s.bind(ctx, a, pollFields(upload), authority, prepared, now, conversion)
 }
 
-func (s Admission) bind(ctx context.Context, a queue.Admitting, upload Upload, authority Authority, preparation rules.AdmissionDecision, now time.Time) (rules.AdmissionDecision, error) {
+// Positive generations gate provider and GPU jobs even after a lost bind.
+func observeAdmissionEntitlement(ctx context.Context, sc *queue.Scope, facts rules.AdmissionInput, now time.Time) error {
+	if facts.EntitlementGeneration <= 0 {
+		return nil
+	}
+	err := sc.ObserveEntitlement(ctx, queue.EntitlementSnapshot{
+		ChangedAt: now, Exhausted: facts.Exhausted, Generation: facts.EntitlementGeneration,
+	})
+	if err != nil {
+		return fmt.Errorf("observe batch entitlement: %w", err)
+	}
+	return nil
+}
+
+// admissionPoll carries the phone-poll fields INT1 stores on the receipt.
+type admissionPoll struct {
+	Lane       rules.Lane
+	TotalFiles int
+}
+
+func pollFields(upload Upload) admissionPoll {
+	return admissionPoll{Lane: upload.Lane, TotalFiles: upload.TotalFiles}
+}
+
+func (s Admission) bind(ctx context.Context, a queue.Admitting, poll admissionPoll, authority Authority, preparation rules.AdmissionDecision, now time.Time, conversion *AdmissionReceipt) (rules.AdmissionDecision, error) {
+	return s.bindPrepared(ctx, a, poll, authority, preparation, now, conversion, nil)
+}
+
+func (s Admission) bindPrepared(ctx context.Context, a queue.Admitting, poll admissionPoll, authority Authority, preparation rules.AdmissionDecision, now time.Time, conversion *AdmissionReceipt, sources []Authority) (rules.AdmissionDecision, error) {
 	retry := rules.AdmissionDecision{Disposition: rules.Retry503, UploadID: preparation.UploadID}
 	authority.UploadID = preparation.UploadID
-	receipt, err := s.Ledger.BindAdmission(ctx, a, AdmissionReceipt{Authority: authority, Digest: preparation.Digest, Accepted: now,
-		Lane: upload.Lane, TotalFiles: upload.TotalFiles, TotalSegments: len(preparation.Units)})
+	next := AdmissionReceipt{Authority: authority, Digest: preparation.Digest, Accepted: now,
+		Lane: poll.Lane, TotalFiles: poll.TotalFiles, TotalSegments: len(preparation.Units)}
+	var receipt AdmissionReceipt
+	var err error
+	switch {
+	case conversion != nil:
+		receipt, err = s.IngressLedger.ConvertAdmission(ctx, a, *conversion, next)
+	case len(sources) != 0:
+		ledger, ok := s.Ledger.(SourceAdmissionBinder)
+		if !ok {
+			return retry, ErrSourceAliasChanged
+		}
+		receipt, err = ledger.BindSourceAdmission(ctx, a, next, sources)
+	default:
+		receipt, err = s.Ledger.BindAdmission(ctx, a, next)
+	}
 	if err != nil {
 		return retry, fmt.Errorf("bind batch upload: %w", err)
 	}
@@ -150,6 +242,14 @@ func activationJobs(preparation rules.AdmissionDecision) ([]queue.NewJob, error)
 			return nil, ErrAdmissionReceipt
 		}
 		if item.State != rules.ResultReady && item.State != rules.Pending {
+			continue
+		}
+		if item.State == rules.ResultReady && item.Result.Operation == "source-alias-v1:"+unit.Key.SegmentID {
+			job, err := SourceAliasActivationJob(item)
+			if err != nil {
+				return nil, err
+			}
+			jobs = append(jobs, job)
 			continue
 		}
 		kind := computeKind(unit)

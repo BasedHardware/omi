@@ -104,6 +104,11 @@ func (l *Ledger) ObserveAdmission(
 func (l *Ledger) BindAdmission(
 	ctx context.Context, a queue.Admitting, receipt batch.AdmissionReceipt,
 ) (batch.AdmissionReceipt, error) {
+	return l.BindSourceAdmission(ctx, a, receipt, nil)
+}
+
+// BindSourceAdmission proves canonical receipts inside the binding transaction.
+func (l *Ledger) BindSourceAdmission(ctx context.Context, a queue.Admitting, receipt batch.AdmissionReceipt, sources []batch.Authority) (batch.AdmissionReceipt, error) {
 	auth := receipt.Authority
 	if _, err := docstore.Doc("uploads", auth.UploadID); err != nil {
 		return batch.AdmissionReceipt{}, err
@@ -131,6 +136,14 @@ func (l *Ledger) BindAdmission(
 			return nil
 		case found:
 			return ErrConflict
+		}
+		for _, source := range sources {
+			if source.Owner != auth.Owner || source.PrivacyGeneration != auth.PrivacyGeneration {
+				return batch.ErrSourceAliasChanged
+			}
+			if checkErr := l.checkSourceCanonical(t, source); checkErr != nil {
+				return checkErr
+			}
 		}
 		bound = receipt
 		t.counts.writes++

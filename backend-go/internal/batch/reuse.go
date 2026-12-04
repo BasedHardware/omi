@@ -2,6 +2,9 @@ package batch
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -49,9 +52,11 @@ type SourceAliasObjects interface {
 // SourceAliasProposal is ephemeral during staging. When confirmed, its source
 // identity, canonical link, dependencies and marker are durable admission facts.
 type SourceAliasProposal struct {
-	Source       rules.SourceIdentity
-	Marker       SourceAliasMarker
-	ResultObject ObjectRef
+	Source             rules.SourceIdentity
+	Marker             SourceAliasMarker
+	ResultObject       ObjectRef
+	Proof              string
+	CanonicalAuthority Authority
 }
 
 // StageSourceAlias checks exact-source evidence before language probing, route
@@ -97,7 +102,40 @@ func StageSourceAlias(ctx context.Context, a queue.Admitting, lookup SourceLooku
 	if ref.URI == "" || ref.Generation <= 0 {
 		return SourceAliasProposal{}, false, ErrSourceAliasChanged
 	}
-	return SourceAliasProposal{Source: source, Marker: marker, ResultObject: ref}, true, nil
+	proof, err := sourceProof(canonical)
+	if err != nil {
+		return SourceAliasProposal{}, false, err
+	}
+	return SourceAliasProposal{Source: source, Marker: marker, ResultObject: ref, Proof: proof,
+		CanonicalAuthority: canonicalSourceAuthority(source.Unit, canonical)}, true, nil
+}
+
+// SourceAuthority checks the live canonical ledger and union of privacy dependencies.
+type SourceAuthority interface {
+	CheckSourceCanonical(ctx context.Context, a queue.Admitting, authority Authority) error
+}
+
+func canonicalSourceAuthority(unit Unit, canonical rules.SourceCanonical) Authority {
+	return Authority{Owner: Owner{ID: unit.Key.OwnerID, Epoch: unit.Key.Epoch}, PrivacyGeneration: unit.PrivacyGeneration,
+		ContentID: canonical.ContentID, UploadID: canonical.LedgerJobID, ConversationIDs: rules.SourceDependencies(unit, canonical)}
+}
+
+func sourceProof(canonical rules.SourceCanonical) (string, error) {
+	body, err := json.Marshal(map[string]any{
+		"source": canonical.Primary.SourceKey, "segment": canonical.Primary.Unit.SegmentID,
+		"expires": canonical.Primary.ExpiresAt.UTC(), "content": canonical.ContentID, "job": canonical.LedgerJobID,
+		"dependencies": canonical.Primary.ConversationIDs, "subjects": canonical.ConversationIDs,
+		"canonical_source_subjects": canonical.Identity.Unit.SourceConversationIDs, "parts": len(canonical.Parts),
+		"operation": canonical.Result.Operation, "outcome": canonical.Result.Outcome,
+		"result_uri": canonical.Result.Object.URI, "result_generation": canonical.Result.Object.Generation,
+		"audio_uri": canonical.Identity.Unit.Audio.URI, "audio_generation": canonical.Identity.Unit.Audio.Generation,
+		"result_cleanup": canonical.ResultArtifact.CleanupAfter.UTC(), "audio_cleanup": canonical.AudioArtifact.CleanupAfter.UTC(),
+	})
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.Sum256(body)
+	return hex.EncodeToString(hash[:]), nil
 }
 
 func checkSourceAdmission(a queue.Admitting, unit Unit) error {
@@ -133,6 +171,12 @@ func ConfirmSourceAlias(proposal SourceAliasProposal, f SourceAliasPrepareFacts,
 		marker.SourceKey != source.Key || !isBatchDigest(source.Key) || !isBatchDigest(marker.CanonicalSegmentID) || proposal.ResultObject.URI == "" || proposal.ResultObject.Generation <= 0 ||
 		!rules.ExactSource(enabled, source, f.Canonical, f.Now, marker.CanonicalSegmentID) {
 		return rules.AdmissionUnit{}, ErrSourceAliasChanged
+	}
+	if proposal.Proof != "" {
+		proof, err := sourceProof(f.Canonical)
+		if err != nil || proof != proposal.Proof {
+			return rules.AdmissionUnit{}, ErrSourceAliasChanged
+		}
 	}
 	unit := source.Unit
 	unit.SourceConversationIDs = rules.SourceDependencies(unit, f.Canonical)

@@ -31,6 +31,7 @@ type CoalescingMember struct {
 	Authority
 	Raw          ObjectRef
 	SourceID     string
+	Target       string
 	Packing      rules.CoalescePacking
 	Lane         rules.Lane
 	Priority     rules.Priority
@@ -89,6 +90,7 @@ var ErrCoalescingCustody = errors.New("batch: invalid coalescing custody")
 // Retry-After: 1 (backend/utils/batch_pipeline/upload_coalescing.py:240-263).
 func OfferCoalescing(ctx context.Context, a queue.Admitting, store CoalescingAdmissionStore, offer CoalescingOffer, policy CoalescingPolicy) (rules.CoalesceDecision, error) {
 	member := offer.Member
+	member.Target = offer.Eligibility.Target
 	if !rules.EligibleForCoalescing(policy.Enabled, offer.Eligibility) || !member.Packing.Valid() {
 		return rules.CoalesceDecision{Action: rules.CoalesceBypass}, nil
 	}

@@ -87,6 +87,7 @@ type SourceCanonical struct {
 	Parts                         []SourceProjection
 	BindingOwnerID, BindingJobID  string
 	LedgerJobID, LedgerStatus     string
+	ContentID                     string
 	ConversationIDs               []string
 	AudioArtifact, ResultArtifact SourceArtifact
 }
