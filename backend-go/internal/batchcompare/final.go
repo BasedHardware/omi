@@ -20,6 +20,7 @@ type FinalState struct {
 	Conversations []FinalConversation `json:"conversations"`
 }
 
+// FinalMetrics captures transcript text, speech duration, and paid calls for replay comparison.
 type FinalMetrics struct {
 	// Text contains ordered HMACs of the space-delimited text. This permits a
 	// digest of concatenated transcripts without putting text on the wire.
@@ -28,18 +29,21 @@ type FinalMetrics struct {
 	Paid     map[string]int64 `json:"paid"`
 }
 
+// FinalUpload records the quiet outcome of one upload.
 type FinalUpload struct {
 	Owner string `json:"owner"`
 	ID    string `json:"id"`
 	FinalMetrics
 }
 
+// Capture identifies a source interval represented in a conversation.
 type Capture struct {
 	ID      string `json:"id"`
 	StartUS int64  `json:"start_us"`
 	EndUS   int64  `json:"end_us"`
 }
 
+// FinalConversation records a conversation's source intervals and quiet outcome.
 type FinalConversation struct {
 	Owner    string    `json:"owner"`
 	Captures []Capture `json:"captures"`
@@ -47,7 +51,9 @@ type FinalConversation struct {
 }
 
 const (
-	GBSplit     = "GB-SPLIT"
+	// GBSplit identifies the approved capture-gap grouping rule.
+	GBSplit = "GB-SPLIT"
+	// FinalSchema is the version of the final replay snapshot format.
 	FinalSchema = "batch-final/v1"
 )
 
@@ -60,11 +66,9 @@ func FinalText(secret []byte, owner string, segments []string) []string {
 		if segment == "" {
 			continue
 		}
-		for _, word := range strings.Split(segment, " ") {
+		for word := range strings.SplitSeq(segment, " ") {
 			mac := hmac.New(sha256.New, key)
-			if _, err := mac.Write([]byte("batch-final-text/v1\x00" + word)); err != nil {
-				panic(err) // hash.Hash.Write never returns an error.
-			}
+			mac.Write([]byte("batch-final-text/v1\x00" + word)) // hash.Hash.Write never returns an error.
 			tokens = append(tokens, hex.EncodeToString(mac.Sum(nil)))
 		}
 	}
@@ -100,14 +104,14 @@ func (s FinalState) valid() bool {
 	uploads := make(map[[2]string]bool)
 	for _, u := range s.Uploads {
 		key := [2]string{u.Owner, u.ID}
-		if u.Owner == "" || u.ID == "" || uploads[key] || !u.FinalMetrics.valid() {
+		if u.Owner == "" || u.ID == "" || uploads[key] || !u.valid() {
 			return false
 		}
 		uploads[key] = true
 	}
 	captures := make(map[[2]string]bool)
 	for _, c := range s.Conversations {
-		if c.Owner == "" || len(c.Captures) == 0 || !c.FinalMetrics.valid() {
+		if c.Owner == "" || len(c.Captures) == 0 || !c.valid() {
 			return false
 		}
 		for _, capture := range c.Captures {
@@ -155,7 +159,13 @@ func CompareFinal(python, goState FinalState) Report {
 		}
 	}
 	for _, owner := range slices.Sorted(maps.Keys(owners)) {
-		report.compareGroups(groupsOf(python, owner), groupsOf(goState, owner), strictUpload[owner])
+		left, leftErr := groupsOf(python, owner)
+		right, rightErr := groupsOf(goState, owner)
+		if leftErr != nil || rightErr != nil {
+			report.InputError = true
+			return report
+		}
+		report.compareGroups(left, right, strictUpload[owner])
 	}
 	return report
 }

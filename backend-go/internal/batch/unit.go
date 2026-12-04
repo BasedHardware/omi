@@ -96,6 +96,7 @@ type jobInput struct {
 	Epoch int64 `json:"epoch"`
 }
 
+// ErrInvalidJob indicates an invalid batch job description.
 var ErrInvalidJob = errors.New("batch: invalid job")
 
 // NewJob encodes a GPU queue identity.

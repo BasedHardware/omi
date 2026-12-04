@@ -13,8 +13,8 @@ import (
 
 func (r *sessionReplay) publish(ctx context.Context, now time.Time) error {
 	writer := replaySessionWriter{
-		SessionWriter: batchconv.SessionWriter{Docs: r.base.docs, Clock: clock.System{}},
-		fault:         &r.publishFault,
+		Docs: r.base.docs, Clock: clock.System{},
+		fault: &r.publishFault,
 	}
 	for range 1024 {
 		targets, err := r.store.PublicationTargets(ctx, now, 100)

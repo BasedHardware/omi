@@ -1,8 +1,9 @@
 package batch
 
 import (
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 func TestGPUJobIdentityRoundTrip(t *testing.T) {

@@ -11,7 +11,7 @@ type finalGroup struct {
 	FinalConversation
 }
 
-func groupsOf(s FinalState, owner string) map[string]finalGroup {
+func groupsOf(s FinalState, owner string) (map[string]finalGroup, error) {
 	groups := make(map[string]finalGroup)
 	for _, c := range s.Conversations {
 		if c.Owner != owner {
@@ -27,12 +27,12 @@ func groupsOf(s FinalState, owner string) map[string]finalGroup {
 		slices.Sort(ids)
 		encoded, err := CanonicalJSON(ids)
 		if err != nil {
-			panic(err) // an array of strings is always encodable.
+			return nil, err
 		}
 		key := string(encoded)
 		groups[key] = finalGroup{FinalConversation: c}
 	}
-	return groups
+	return groups, nil
 }
 
 func compareCaptures(a, b Capture) int {

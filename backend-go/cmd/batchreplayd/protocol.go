@@ -88,10 +88,10 @@ func (p *protocol) apply(ctx context.Context, input stepRequest) error {
 		if err == nil {
 			p.session, err = openSessionReplay(ctx, p.replay, corpus, c.Name, p.sha)
 			if err == nil && p.meter != nil {
-				var count *int64
+				var count int64
 				count, err = p.meter.count(ctx)
 				if err == nil {
-					p.meter.before += *count
+					p.meter.before += count
 				}
 			}
 		}
@@ -163,9 +163,13 @@ func (p *protocol) sessionStep(ctx context.Context, step batchstub.Step) error {
 	if err := p.session.finish(ctx); err != nil {
 		return err
 	}
-	statements, err := p.meter.count(ctx)
-	if err != nil {
-		return err
+	var statements *int64
+	if p.meter != nil {
+		count, err := p.meter.count(ctx)
+		if err != nil {
+			return err
+		}
+		statements = &count
 	}
 	state, committed, units, err := p.session.snapshot(ctx)
 	if err != nil {

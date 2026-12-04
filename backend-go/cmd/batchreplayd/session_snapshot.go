@@ -96,7 +96,7 @@ func (r *sessionReplay) snapshot(ctx context.Context) (batchcompare.FinalState, 
 				addPaid(&metrics, chunk)
 			}
 		}
-		metrics.Text = batchcompare.FinalText([]byte(batchstub.SessionDigestSecret), upload.input.Owner, text)
+		metrics.Text = batchcompare.FinalText([]byte(batchstub.SessionDigestSeed), upload.input.Owner, text)
 		metrics.SpeechMS = speechMillis(speech)
 		state.Uploads = append(state.Uploads, batchcompare.FinalUpload{Owner: upload.input.Owner, ID: ref, FinalMetrics: metrics})
 	}
@@ -116,8 +116,8 @@ func addPaid(metrics *batchcompare.FinalMetrics, chunk settledChunk) {
 
 func (r *sessionReplay) finalConversation(ctx context.Context, id [2]string, members []settledChunk, uploadText map[session.IdempotencyKey][]string) (batchcompare.FinalConversation, error) {
 	conversation := batchcompare.FinalConversation{Owner: id[0]}
-	fields, err := r.readConversation(ctx, id[0], id[1])
-	if err != nil || fields == nil {
+	fields, found, err := r.readConversation(ctx, id[0], id[1])
+	if err != nil || !found {
 		return conversation, err
 	}
 	segments, err := decodePublished(id[0], fields)
@@ -126,7 +126,10 @@ func (r *sessionReplay) finalConversation(ctx context.Context, id [2]string, mem
 	}
 	var transcript []string
 	visible := make(map[session.IdempotencyKey]bool)
-	start, _ := fields["started_at"].(time.Time)
+	var start time.Time
+	if startedAt, ok := fields["started_at"].(time.Time); ok {
+		start = startedAt
+	}
 	for _, segment := range segments {
 		key := session.IdempotencyKey(strings.TrimPrefix(segment.Scope, "final:batch:"))
 		if !slices.ContainsFunc(members, func(chunk settledChunk) bool { return chunk.key == key }) {
@@ -152,7 +155,7 @@ func (r *sessionReplay) finalConversation(ctx context.Context, id [2]string, mem
 		}
 	}
 	conversation.SpeechMS = speechMillis(speech)
-	conversation.Text = batchcompare.FinalText([]byte(batchstub.SessionDigestSecret), id[0], transcript)
+	conversation.Text = batchcompare.FinalText([]byte(batchstub.SessionDigestSeed), id[0], transcript)
 	return conversation, nil
 }
 
@@ -176,22 +179,22 @@ func (r *sessionReplay) captureOwner(members []settledChunk, at float64) (sessio
 	return key, nil
 }
 
-func (r *sessionReplay) readConversation(ctx context.Context, uid, id string) (map[string]any, error) {
+func (r *sessionReplay) readConversation(ctx context.Context, uid, id string) (map[string]any, bool, error) {
 	ref, err := docstore.Doc("users", uid, "conversations", id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var fields map[string]any
 	err = r.base.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
 		return r.base.observer.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) error {
-			_, err := tx.Get(ref, &fields)
-			return err
+			_, readErr := tx.Get(ref, &fields)
+			return readErr
 		})
 	})
 	if errors.Is(err, queue.ErrErased) || errors.Is(err, docstore.ErrOwnerDeleting) {
-		return nil, nil
+		return nil, false, nil
 	}
-	return fields, err
+	return fields, fields != nil, err
 }
 
 func decodePublished(uid string, fields map[string]any) ([]publishedSegment, error) {
@@ -199,7 +202,7 @@ func decodePublished(uid string, fields map[string]any) ([]publishedSegment, err
 	if stored == nil {
 		return nil, nil
 	}
-	compressed, _ := fields["transcript_segments_compressed"].(bool)
+	compressed := fields["transcript_segments_compressed"] == true
 	if data, ok := stored.([]byte); ok && compressed {
 		stored = map[string][]byte{"base64": data}
 	}
@@ -213,8 +216,8 @@ func decodePublished(uid string, fields map[string]any) ([]publishedSegment, err
 	}
 	segments := make([]publishedSegment, len(transcript))
 	for i, segment := range transcript {
-		if err := json.Unmarshal(segment, &segments[i]); err != nil {
-			return nil, err
+		if decodeErr := json.Unmarshal(segment, &segments[i]); decodeErr != nil {
+			return nil, decodeErr
 		}
 	}
 	return segments, nil

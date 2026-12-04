@@ -2,6 +2,7 @@ package batchstub
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"time"
 
@@ -53,7 +54,8 @@ func (c SessionCorpus) Advance(step Step) error {
 func (c SessionCorpus) Funding(id string) funding { return c.view.funding[id] }
 func (c SessionCorpus) PolicyDigest() string      { return c.view.stream.envelope.PolicyDigest }
 
-const SessionDigestSecret = "omi-batch-replay-v1-synthetic"
+// SessionDigestSeed is public fixture material for matching replay digests.
+const SessionDigestSeed = "omi-batch-replay-v1-synthetic"
 
 // SessionInput is one upload or a prepared PCM chunk from that upload.
 // Captures identify the pinned unit intervals used by the reference.
@@ -68,8 +70,7 @@ type SessionInput struct {
 }
 
 func (c SessionCorpus) SessionMaxAttempts() int {
-	flags, _ := c.view.caseData.flags()
-	return flags.Flags.MaxAttempts
+	return c.view.maxAttempts
 }
 
 // SessionTargets describes pre-existing targets needed by a scoped delete
@@ -111,11 +112,12 @@ func (c SessionCorpus) SessionInput(ref string) (SessionInput, error) {
 		Start: float64(start.UnixMicro()) / 1e6, OwnKey: funding.OwnKey, Exhausted: funding.Exhausted,
 	}
 	pieces, err := c.preparedPieces(u, a, owner.ID, start)
-	if err != nil {
-		return input, err
-	}
-	if len(pieces) == 0 {
+	switch {
+	case errors.Is(err, errInput):
+		// Invalid fixture audio represents a refused upload in the reference.
 		return input, nil
+	case err != nil:
+		return input, err
 	}
 	input.Valid = true
 	for _, p := range pieces {
@@ -187,13 +189,9 @@ func (c SessionCorpus) preparedPieces(u upload, a audio, uid string, start time.
 		return nil, err
 	}
 	if u.DurationOverride != nil {
-		if err := json.Unmarshal(u.DurationOverride, &a.Seconds); err != nil {
-			return nil, nil
+		if json.Unmarshal(u.DurationOverride, &a.Seconds) != nil {
+			return nil, errInput
 		}
 	}
-	pieces, err := split(start, u, uid, a, digest(identity), c.view.maxSeconds)
-	if err != nil {
-		return nil, nil
-	}
-	return pieces, nil
+	return split(start, u, uid, a, digest(identity), c.view.maxSeconds)
 }

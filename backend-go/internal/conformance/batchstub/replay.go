@@ -14,14 +14,15 @@ import (
 )
 
 type Replay struct {
-	caseData   Case
-	queue      *queue.Store
-	service    *batchunit.Service
-	ports      *legacyPorts
-	recognizer recognizer
-	now        time.Time
-	maxSeconds int
-	clock      clock.Clock
+	caseData    Case
+	queue       *queue.Store
+	service     *batchunit.Service
+	ports       *legacyPorts
+	recognizer  recognizer
+	now         time.Time
+	maxSeconds  int
+	maxAttempts int
+	clock       clock.Clock
 
 	stream   stream
 	funding  map[string]funding
@@ -43,7 +44,7 @@ func New(c Case, rawTimeline []byte, sha string, store *queue.Store, clk clock.C
 	if err != nil {
 		return nil, err
 	}
-	recognizer, err := newRecognizer(c.Replay, rawTimeline)
+	reader, err := newRecognizer(c.Replay, rawTimeline)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +53,7 @@ func New(c Case, rawTimeline []byte, sha string, store *queue.Store, clk clock.C
 		return nil, err
 	}
 	r := &Replay{
-		caseData: c, queue: store, now: c.Clock.Epoch, maxSeconds: flags.Flags.MaxUnitSeconds, recognizer: recognizer, clock: clk,
+		caseData: c, queue: store, now: c.Clock.Epoch, maxSeconds: flags.Flags.MaxUnitSeconds, maxAttempts: flags.Flags.MaxAttempts, recognizer: reader, clock: clk,
 		funding: map[string]funding{}, pieces: map[string]piece{}, admitted: map[string]binding{},
 		finished: map[string]bool{}, erased: map[string]bool{}, paused: map[string]bool{}, pending: map[string]queue.Leased{},
 		stream: stream{seq: map[[3]string]uint64{}, envelope: batchcompare.Envelope{

@@ -7,10 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const replayLease = 120 * time.Second
@@ -37,8 +38,8 @@ func openReplayDatabase(ctx context.Context, url, emulator, seedEndpoint string)
 		return nil, err
 	}
 	db := &replayDatabase{queue: q, pool: pool}
-	if err := q.Migrate(ctx); err != nil {
-		return nil, errors.Join(err, db.close())
+	if migrationErr := q.Migrate(ctx); migrationErr != nil {
+		return nil, errors.Join(migrationErr, db.close())
 	}
 	project := "demo-batch-" + strings.ToLower(rand.Text())
 	db.docs, err = docstore.Open(ctx, docstore.Config{Project: project, Emulator: emulator})

@@ -55,7 +55,8 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 		if len(covered) != 0 && assignProtectedRecord(current, covered, receipt) {
 			replacement = assignRemapRecord(span.Incoming, covered, replacement, receipt, allocator)
 		}
-		segments = append(retained, replacement...)
+		retained = append(retained, replacement...)
+		segments = retained
 	}
 	slices.SortStableFunc(segments, assignRecordOrder)
 	return assignApplyManual(segments, receipt)

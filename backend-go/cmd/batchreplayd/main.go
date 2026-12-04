@@ -119,7 +119,7 @@ func serve(ctx context.Context, cfg config) (err error) {
 	if err != nil {
 		return err
 	}
-	defer meter.close()
+	defer meter.close(ctx)
 	handler := (&protocol{fixtures: cfg.fixtures, sha: cfg.sha, replay: store, meter: meter}).routes()
 	server := &http.Server{
 		Handler: handler, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 30 * time.Second,
