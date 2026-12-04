@@ -14,6 +14,7 @@ from typing import Any, List, Optional, cast
 from pydantic import BaseModel, Field
 
 from utils.llm.usage_tracker import Features, track_usage
+from utils.observability.ai_profile import INSUFFICIENT_CREDITS
 from .clients import get_llm
 import logging
 
@@ -22,6 +23,18 @@ logger = logging.getLogger(__name__)
 # Hard safety-truncate cap on a synthesized profile. The prompts ask for <2000 chars;
 # the enforced ceiling is generous so a slight overshoot is not cut mid-sentence.
 MAX_PROFILE_CHARS = 10_000
+
+# Provider allowances are checked against prompt + advertised completion tokens before
+# the call runs (OpenRouter: "You requested up to N tokens, but can only afford M").
+# Without a cap the request advertises the model's 65,535-token ceiling for a profile
+# that asks for <2,000 characters, so a shrinking balance rejects every call at once.
+MAX_OUTPUT_TOKENS = 2_048
+# Bound the request text too: 500 lines per source at 1,000 chars each is millions of
+# characters, and a prompt that big would not fit the allowance the output cap protects.
+MAX_PROMPT_CHARS = 32_000
+# Past profiles are stored at up to MAX_PROFILE_CHARS; keep the stage-2 merge inside
+# MAX_PROMPT_CHARS (fresh profile + up to five past) without dropping its newest end.
+MAX_PAST_PROFILE_CHARS = 4_000
 
 MAX_LINES_PER_SOURCE = 500
 MAX_LINE_CHARS = 1_000
@@ -131,13 +144,72 @@ class ProfileSynthesis(BaseModel):
     item_count: int
 
 
-def _stage1_user_prompt(sources: ProfileSources) -> str:
-    sections = [
-        f"## {_SOURCE_HEADERS[source]}\n" + "\n".join(sources.lines_for(source))
-        for source in SOURCE_ORDER
-        if sources.lines_for(source)
-    ]
-    return f"{_STAGE1_USER_PREAMBLE}\n\n" + "\n\n".join(sections)
+class ProfileSynthesisInsufficientCredits(Exception):
+    """The provider refused the request because its allowance cannot fund it.
+
+    Raised instead of returning ``None`` so callers can record a distinct outcome:
+    retrying the same request cannot succeed, and the profile write is skipped.
+    """
+
+
+_INSUFFICIENT_CREDITS_MARKERS = (
+    'requires more credits',
+    'fewer max_tokens',
+    'openrouter_credits',
+    'insufficient_quota',
+)
+
+
+def _bounded(text: str, cap: int) -> str:
+    if cap <= 0:
+        return ''
+    return text if len(text) <= cap else text[:cap].rstrip()
+
+
+def _is_insufficient_credits_error(error: Exception) -> bool:
+    """Return whether the provider rejected the request for lack of credit/quota.
+
+    OpenRouter answers 402 with "requires more credits, or fewer max_tokens" and a
+    ``limit_source=openrouter_credits`` metadata value; OpenAI's spent quota is a 429
+    with ``insufficient_quota``. The wording is the only stable classifier across the
+    provider SDK shapes, so match on it together with the status code.
+    """
+    status_code = getattr(error, 'status_code', None)
+    if not isinstance(status_code, int):
+        status_code = getattr(getattr(error, 'response', None), 'status_code', None)
+    if status_code not in (402, 429):
+        return False
+    text = str(error).lower()
+    return any(marker in text for marker in _INSUFFICIENT_CREDITS_MARKERS)
+
+
+def _stage1_user_prompt(sources: ProfileSources, max_chars: int = MAX_PROMPT_CHARS) -> str:
+    """Assemble stage 1 within ``max_chars``, sharing the budget across used sources.
+
+    A per-source budget keeps one source with 500 long lines from crowding out every
+    other source before ``_invoke`` applies its own whole-prompt bound.
+    """
+    used = [source for source in SOURCE_ORDER if sources.lines_for(source)]
+    preamble = f"{_STAGE1_USER_PREAMBLE}\n\n"
+    if not used:
+        return preamble.rstrip()
+
+    headers = sum(len(f"## {_SOURCE_HEADERS[source]}\n") for source in used)
+    separators = 2 * (len(used) - 1)
+    per_source = max(0, (max_chars - len(preamble) - headers - separators) // len(used))
+
+    sections = []
+    for source in used:
+        kept: List[str] = []
+        used_chars = 0
+        for line in sources.lines_for(source):
+            if used_chars + len(line) + 1 > per_source:
+                break
+            kept.append(line)
+            used_chars += len(line) + 1
+        if kept:
+            sections.append(f"## {_SOURCE_HEADERS[source]}\n" + "\n".join(kept))
+    return preamble + "\n\n".join(sections)
 
 
 def _stage2_user_prompt(fresh_profile: str, past_profiles: List[str], *, latest_past_user_edited: bool = False) -> str:
@@ -157,8 +229,27 @@ def _stage2_user_prompt(fresh_profile: str, past_profiles: List[str], *, latest_
 
 
 def _invoke(uid: str, system_prompt: str, user_prompt: str) -> str:
-    with track_usage(uid, Features.MEMORIES):
-        response = get_llm('memories').invoke([("system", system_prompt), ("human", user_prompt)])
+    # Both halves of the advertised worst case are bounded: the model's completion
+    # ceiling and the prompt text. A provider that still refuses for lack of credit
+    # raises the typed error instead of being retried unchanged.
+    bounded_prompt = _bounded(user_prompt, MAX_PROMPT_CHARS - len(system_prompt))
+    try:
+        with track_usage(uid, Features.MEMORIES):
+            model = get_llm('memories').bind(max_tokens=MAX_OUTPUT_TOKENS)
+            response = model.invoke([("system", system_prompt), ("human", bounded_prompt)])
+    except Exception as error:
+        if _is_insufficient_credits_error(error):
+            INSUFFICIENT_CREDITS.inc()
+            logger.warning(
+                'event=ai_profile_synthesis outcome=insufficient_credits uid=%s max_tokens=%d prompt_chars=%d',
+                uid,
+                MAX_OUTPUT_TOKENS,
+                len(bounded_prompt),
+            )
+            raise ProfileSynthesisInsufficientCredits(
+                'provider allowance cannot fund the bounded profile request'
+            ) from error
+        raise
     return cast(str, cast(Any, response).content or "").strip()
 
 
@@ -180,35 +271,50 @@ def synthesize_ai_user_profile(
     Stage 1 synthesizes today's profile from the raw source lines; stage 2 consolidates it
     with up to five past profiles (oldest first) so knowledge accumulates. With
     ``latest_past_user_edited`` the newest past profile is the user's own edit and is
-    merged as a correction. Returns ``None``
-    when the model call fails or returns nothing, so callers keep the previous profile
-    rather than storing an empty one.
+    merged as a correction. Returns ``None`` when the model call fails or returns
+    nothing, so callers keep the previous profile rather than storing an empty one.
+    Raises ``ProfileSynthesisInsufficientCredits`` when the provider refuses the
+    bounded request for lack of credit so callers can record that outcome distinctly.
     """
     cleaned = sources.cleaned()
     item_count = cleaned.total_items()
     if item_count == 0:
         return None
 
-    past = [p.strip() for p in (past_profiles or []) if p.strip()][:MAX_PAST_PROFILES]
+    past = [p.strip()[:MAX_PAST_PROFILE_CHARS] for p in (past_profiles or []) if p.strip()][:MAX_PAST_PROFILES]
 
     try:
         profile_text = _invoke(uid, _STAGE1_SYSTEM_PROMPT, _stage1_user_prompt(cleaned))
-        if not profile_text:
-            logger.error("AI user profile stage 1 returned empty content for uid=%s", uid)
-            return None
-        if past:
+    except ProfileSynthesisInsufficientCredits:
+        raise
+    except Exception:
+        logger.exception("Error synthesizing AI user profile for uid=%s", uid)
+        return None
+    if not profile_text:
+        logger.error("AI user profile stage 1 returned empty content for uid=%s", uid)
+        return None
+    # Bound the text the stage-2 merge receives; the stored profile is capped the
+    # same way, so this only trims a wild stage-1 overshoot.
+    profile_text = enforce_char_cap(profile_text)
+    if past:
+        try:
             consolidated = _invoke(
                 uid,
                 _STAGE2_SYSTEM_PROMPT,
                 _stage2_user_prompt(profile_text, past, latest_past_user_edited=latest_past_user_edited),
             )
+        except ProfileSynthesisInsufficientCredits:
+            # Stage 1 is already a valid fresh profile; keep it rather than losing
+            # it to an unaffordable merge. ``_invoke`` already counted and logged it.
+            logger.warning("AI user profile stage 2 was unaffordable for uid=%s; keeping stage 1", uid)
+        except Exception:
+            logger.exception("Error synthesizing AI user profile for uid=%s", uid)
+            return None
+        else:
             if consolidated:
                 profile_text = consolidated
             else:
                 logger.warning("AI user profile stage 2 returned empty content for uid=%s; keeping stage 1", uid)
-    except Exception:
-        logger.exception("Error synthesizing AI user profile for uid=%s", uid)
-        return None
 
     return ProfileSynthesis(
         profile_text=enforce_char_cap(profile_text),

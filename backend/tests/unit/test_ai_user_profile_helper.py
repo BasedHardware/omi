@@ -5,6 +5,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+import pytest
+
 from utils.llm import ai_user_profile
 
 
@@ -13,8 +15,19 @@ def _fake_track_usage(*_args, **_kwargs):
     yield
 
 
-def _patch(monkeypatch, replies: list[str], captured: list[list[tuple[str, str]]]):
+def _patch(
+    monkeypatch,
+    replies: list[str],
+    captured: list[list[tuple[str, str]]],
+    bounds: list[dict] | None = None,
+):
+    bounds = bounds if bounds is not None else []
+
     class FakeLLM:
+        def bind(self, **kwargs):
+            bounds.append(kwargs)
+            return self
+
         def invoke(self, messages):
             captured.append(messages)
             return SimpleNamespace(content=replies[len(captured) - 1])
@@ -113,3 +126,82 @@ def test_profile_text_is_hard_capped(monkeypatch):
 
     assert result is not None
     assert len(result.profile_text) == ai_user_profile.MAX_PROFILE_CHARS
+
+
+def test_both_stages_bind_the_output_cap(monkeypatch):
+    captured: list[list[tuple[str, str]]] = []
+    bounds: list[dict] = []
+    _patch(monkeypatch, ['- fresh fact', '- merged fact'], captured, bounds)
+
+    ai_user_profile.synthesize_ai_user_profile(
+        'uid',
+        ai_user_profile.ProfileSources(memories=['[work] engineer']),
+        past_profiles=['- old fact'],
+    )
+
+    assert len(captured) == 2
+    assert bounds == [{'max_tokens': ai_user_profile.MAX_OUTPUT_TOKENS}] * 2
+    # The advertised ceiling must be far below the model's 65,535-token default.
+    assert ai_user_profile.MAX_OUTPUT_TOKENS < 8_192
+
+
+def test_stage1_prompt_is_bounded_for_a_full_source_dump(monkeypatch):
+    captured: list[list[tuple[str, str]]] = []
+    _patch(monkeypatch, ['- fresh fact'], captured)
+
+    sources = ai_user_profile.ProfileSources(
+        memories=['m' * ai_user_profile.MAX_LINE_CHARS] * ai_user_profile.MAX_LINES_PER_SOURCE,
+        tasks=['t' * ai_user_profile.MAX_LINE_CHARS] * ai_user_profile.MAX_LINES_PER_SOURCE,
+        goals=['g' * ai_user_profile.MAX_LINE_CHARS] * ai_user_profile.MAX_LINES_PER_SOURCE,
+        conversations=['c' * ai_user_profile.MAX_LINE_CHARS] * ai_user_profile.MAX_LINES_PER_SOURCE,
+        messages=['x' * ai_user_profile.MAX_LINE_CHARS] * ai_user_profile.MAX_LINES_PER_SOURCE,
+    )
+    ai_user_profile.synthesize_ai_user_profile('uid', sources)
+
+    prompt = captured[0][1][1]
+    assert len(prompt) <= ai_user_profile.MAX_PROMPT_CHARS
+    # Every used source still contributes instead of the first one consuming the budget.
+    for source in ai_user_profile.SOURCE_ORDER:
+        assert f"## {ai_user_profile._SOURCE_HEADERS[source]}" in prompt
+
+
+def test_stage2_prompt_is_bounded_with_maximum_past_profiles(monkeypatch):
+    captured: list[list[tuple[str, str]]] = []
+    _patch(monkeypatch, ['- fresh fact', '- merged fact'], captured)
+
+    ai_user_profile.synthesize_ai_user_profile(
+        'uid',
+        ai_user_profile.ProfileSources(memories=['[work] engineer']),
+        past_profiles=['p' * ai_user_profile.MAX_PROFILE_CHARS] * ai_user_profile.MAX_PAST_PROFILES,
+    )
+
+    assert len(captured[1][1][1]) <= ai_user_profile.MAX_PROMPT_CHARS
+
+
+class _InsufficientCreditsError(Exception):
+    status_code = 402
+
+
+_OPENROUTER_402 = (
+    "Error code: 402 - {'error': {'message': 'This request requires more credits, or fewer max_tokens. "
+    "You requested up to 2048 tokens, but can only afford 512.', 'code': 402, "
+    "'metadata': {'limit_source': 'openrouter_credits'}}}"
+)
+
+
+def test_bounded_request_refused_for_credits_raises_a_typed_outcome(monkeypatch):
+    class FakeLLM:
+        def bind(self, **kwargs):
+            return self
+
+        def invoke(self, messages):
+            raise _InsufficientCreditsError(_OPENROUTER_402)
+
+    before = ai_user_profile.INSUFFICIENT_CREDITS._value.get()
+    monkeypatch.setattr(ai_user_profile, 'get_llm', lambda feature: FakeLLM())
+    monkeypatch.setattr(ai_user_profile, 'track_usage', _fake_track_usage)
+
+    with pytest.raises(ai_user_profile.ProfileSynthesisInsufficientCredits):
+        ai_user_profile.synthesize_ai_user_profile('uid', ai_user_profile.ProfileSources(memories=['[work] engineer']))
+
+    assert ai_user_profile.INSUFFICIENT_CREDITS._value.get() == before + 1
