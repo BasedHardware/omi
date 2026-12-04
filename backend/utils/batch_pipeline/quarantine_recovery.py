@@ -925,7 +925,8 @@ class QuarantineRecovery:
                 quarantined_at = (job or {}).get('quarantined_at')
                 if (
                     cutoff is not None
-                    and type(quarantined_at) in (int, float)
+                    and isinstance(quarantined_at, (int, float))
+                    and not isinstance(quarantined_at, bool)
                     and 0 < quarantined_at < cutoff
                     and job.get('recovery_state') == 'held'
                 ):

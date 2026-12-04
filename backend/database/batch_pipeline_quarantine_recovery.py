@@ -141,7 +141,12 @@ def held_recovery_can_prepare(job):
     settled = marker.get('settled_at')
     redriven = job.get('held_requeued_at')
     quarantined = job.get('quarantined_at')
-    if all(type(stamp) in (int, float) for stamp in (settled, redriven, quarantined)):
+    if (
+        isinstance(settled, (int, float))
+        and isinstance(redriven, (int, float))
+        and isinstance(quarantined, (int, float))
+        and not any(isinstance(stamp, bool) for stamp in (settled, redriven, quarantined))
+    ):
         # A fenced redrive created a later worker attempt. Its quarantine
         # cannot reuse the settled recovery token from the previous episode.
         if 0 < settled <= redriven <= quarantined:
