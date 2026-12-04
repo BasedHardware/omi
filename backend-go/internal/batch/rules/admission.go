@@ -91,7 +91,7 @@ func admissionDefaults(u Upload, unit Unit) Unit {
 // ValidUnit checks immutable version-one audio and authority fields.
 func ValidUnit(unit Unit) bool {
 	return unit.Format == 1 && opaqueID(unit.Key.OwnerID, 256) && unit.Key.Epoch > 0 &&
-		opaqueID(unit.Key.SegmentID, 128) && unit.Position.SegmentID == unit.Key.SegmentID &&
+		documentID(unit.Key.SegmentID) && unit.Position.SegmentID == unit.Key.SegmentID &&
 		opaqueID(unit.UploadID, 128) && unit.PrivacyGeneration >= 0 && unit.Ordinal >= 0 &&
 		finite(unit.Position.CaptureAt) && unit.Position.CaptureAt >= 0 &&
 		finite(unit.DurationSeconds) && unit.DurationSeconds > 0 && unit.DurationSeconds <= maxAudioSeconds &&
@@ -113,7 +113,7 @@ func validDependencies(ids []string) bool {
 		return false
 	}
 	for _, id := range ids {
-		if !opaqueID(id, 128) {
+		if !documentID(id) {
 			return false
 		}
 	}
@@ -125,7 +125,11 @@ func ValidObject(object ObjectRef) bool {
 	return object.URI != "" && boundedText(object.URI, 2048) && object.Generation > 0
 }
 
-func optionalID(id string) bool { return id == "" || opaqueID(id, 128) }
+func optionalID(id string) bool { return id == "" || documentID(id) }
+
+func documentID(id string) bool {
+	return utf8.RuneCountInString(id) <= 128 && opaqueID(id, 128*utf8.UTFMax)
+}
 
 func opaqueID(id string, maxLength int) bool {
 	return id != "" && id != "." && id != ".." && boundedText(id, maxLength) && !strings.Contains(id, "/")

@@ -3,6 +3,7 @@ package rules
 import (
 	"bytes"
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -38,6 +39,8 @@ func TestB04AdmissionEnvelopeBounds(t *testing.T) {
 		{"infinite capture", func(u *Upload) { u.Units[0].Position.CaptureAt = math.Inf(1) }, false},
 		{"negative generation", func(u *Upload) { u.PrivacyGeneration = -1 }, false},
 		{"mismatched generation", func(u *Upload) { u.Units[1].PrivacyGeneration = 1 }, false},
+		{"128-character Unicode segment", func(u *Upload) { u.Units[0].Key.SegmentID = strings.Repeat("界", 128) }, true},
+		{"129-character Unicode segment", func(u *Upload) { u.Units[0].Key.SegmentID = strings.Repeat("界", 129) }, false},
 		{"invalid segment", func(u *Upload) { u.Units[0].Key.SegmentID = "x/y" }, false},
 		{"invalid kind", func(u *Upload) { u.Units[0].Kind = "unknown" }, false},
 		{"swapped siblings", func(u *Upload) { u.Units[0], u.Units[1] = u.Units[1], u.Units[0] }, false},
