@@ -19,6 +19,14 @@ struct NotchSurfaceMotion: Equatable {
   var panelDrop: CGFloat = 0
   var listeningBoxShown = false
   var tasksBoxShown = false
+  /// Counts opens, so an open's completion that lands after a close and a new open is ignored.
+  /// Kept across `reset()`.
+  var openGeneration = 0
+
+  /// Back to the closed notch at rest, with no animation in flight to finish.
+  mutating func reset() {
+    self = NotchSurfaceMotion(openGeneration: openGeneration)
+  }
 
   /// Every step of the compact panel sequence open or closed at once.
   mutating func setCompactPanel(open: Bool) {
@@ -204,13 +212,14 @@ extension FloatingControlBarView {
         notchSwitcherProgress = 1
       }
       // The drop is the last size change, so it is the one that hands the peek off.
+      let generation = beginNotchOpen()
       withAnimation(
         OmiMotion.gated(FloatingBarMotion.CompactPanelOpen.panelDrop),
         completionCriteria: .logicallyComplete
       ) {
         surfaceMotion.panelDrop = 1
       } completion: {
-        finishOpenFromPeek()
+        finishOpenFromPeek(generation: generation)
       }
       OmiMotion.withGated(FloatingBarMotion.CompactPanelOpen.leftBox) {
         surfaceMotion.listeningBoxShown = true
@@ -254,10 +263,20 @@ extension FloatingControlBarView {
     }
   }
 
-  /// The open has grown past the peek, so the peek can go without changing the size.
-  func finishOpenFromPeek() {
-    guard state.isNotchHoverMenuVisible else { return }
-    applyPeekUpdate(NotchPeekHandoff.openFinished)
+  /// Starts an open and returns its number, for `finishOpenFromPeek(generation:)`.
+  func beginNotchOpen() -> Int {
+    surfaceMotion.openGeneration += 1
+    return surfaceMotion.openGeneration
+  }
+
+  /// The open has grown past the peek, so the peek can go without changing the size. An earlier
+  /// open finishing after a close and a reopen leaves the new open's peek alone.
+  func finishOpenFromPeek(generation: Int) {
+    applyPeekUpdate(
+      NotchPeekHandoff.openCompleted(
+        generation: generation,
+        currentGeneration: surfaceMotion.openGeneration,
+        menuVisible: state.isNotchHoverMenuVisible))
   }
 
   // MARK: - Open on click
@@ -268,7 +287,16 @@ extension FloatingControlBarView {
       && NotchClickToOpenPolicy.clickExpands(
         opensOnClick: shortcutSettings.notchOpensOnClick,
         menuVisible: state.isNotchHoverMenuVisible,
-        isVoicePresentationActive: state.isVoicePresentationActive)
+        menuAllowed: state.canShowNotchHoverMenu)
+  }
+
+  /// What the idle right lobe does, for VoiceOver and its tooltip.
+  var notchIdleLobeLabel: String {
+    notchClickExpands ? "Open notch" : "Open Omi chat"
+  }
+
+  var notchIdleLobeHint: String {
+    notchClickExpands ? "Expand the notch to show its controls" : "Open the main Omi chat window"
   }
 
   func expandNotchFromClick() {

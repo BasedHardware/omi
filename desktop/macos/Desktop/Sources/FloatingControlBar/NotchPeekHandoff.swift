@@ -34,6 +34,12 @@ enum NotchPeekHandoff {
   /// leaves the size unchanged.
   static let openFinished: PeekUpdate = .snap(to: 0)
 
+  /// An open animation reported done. Only the latest open, still showing, drops the peek: an
+  /// earlier one finishing after a close and a reopen would snap the new open back.
+  static func openCompleted(generation: Int, currentGeneration: Int, menuVisible: Bool) -> PeekUpdate {
+    menuVisible && generation == currentGeneration ? openFinished : .keep
+  }
+
   /// Size past the closed notch along one axis, from the open expansion and the peek (both in
   /// points). Never smaller than either one.
   static func extent(expansion: CGFloat, peek: CGFloat) -> CGFloat {

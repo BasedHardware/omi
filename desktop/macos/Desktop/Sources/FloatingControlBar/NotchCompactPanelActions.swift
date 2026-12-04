@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// What Omi was capturing, saved when the power button turns everything off so the next press
@@ -14,7 +15,7 @@ struct NotchCaptureSnapshot: Equatable, Sendable {
 /// The power button beside the title: Omi as a whole.
 enum NotchPowerControl {
   /// UserDefaults key for what to restore.
-  static let restoreDefaultsKey = "shortcut_notchPowerRestore"
+  static let restoreDefaultsKey: DefaultsKey = .shortcutNotchPowerRestore
 
   /// With nothing saved, turning Omi on turns on audio and screen.
   static let defaultRestore = NotchCaptureSnapshot(audio: true, screen: true, alwaysOn: false)
@@ -66,12 +67,69 @@ enum NotchPowerControl {
   }
 }
 
+/// Always On waiting on the microphone. The power button can restore a snapshot saved in Always
+/// On while the mic is not allowed (revoked, or never granted on this Mac). Turning audio on lands
+/// in Only Meetings and asks for the mic, and Always On cannot be set without it
+/// (`CaptureListeningLogic.listeningModeSelection`), so it is applied once the permission arrives.
+enum NotchPendingAlwaysOn {
+  enum Resolution: Equatable, Sendable {
+    /// Keep waiting for the microphone.
+    case wait
+    /// The microphone is allowed: switch to Always On.
+    case apply
+    /// Stop waiting: the user picked another mode (or turned audio off) in the meantime.
+    case drop
+  }
+
+  static func resolve(
+    hasMicrophonePermission: Bool, currentMode: AssistantSettings.AudioRecordingMode
+  ) -> Resolution {
+    // Restoring audio leaves it in Only Meetings; any other mode is a choice made since.
+    guard currentMode == .onlyMeetings else { return .drop }
+    return hasMicrophonePermission ? .apply : .wait
+  }
+
+  @MainActor private static var permissionUpdates: AnyCancellable?
+
+  /// Applies Always On once `appState` reports the microphone allowed. Replaces any earlier wait.
+  @MainActor static func waitForMicrophone(appState: AppState) {
+    permissionUpdates = appState.$hasMicrophonePermission
+      .receive(on: DispatchQueue.main)
+      .sink { granted in
+        MainActor.assumeIsolated { settle(hasMicrophonePermission: granted) }
+      }
+  }
+
+  /// The power button turned Omi off, so nothing should switch back on by itself.
+  @MainActor static func cancel() {
+    permissionUpdates = nil
+  }
+
+  @MainActor private static func settle(hasMicrophonePermission: Bool) {
+    switch resolve(
+      hasMicrophonePermission: hasMicrophonePermission,
+      currentMode: AssistantSettings.shared.audioRecordingMode)
+    {
+    case .wait:
+      return
+    case .apply:
+      // The same effects as choosing Always On in Settings or the status menu.
+      let effects = CaptureListeningLogic.ListeningModeEffects.live
+      effects.persist(.always)
+      effects.track(.always)
+    case .drop:
+      break
+    }
+    cancel()
+  }
+}
+
 /// What the custom button at the end of the bottom row does. Only actions the app already has.
 enum NotchCustomButtonAction: String, CaseIterable, Sendable {
   /// Opens the main chat, the same thing clicking the idle notch's right side does.
   case askOmi
 
-  static let defaultsKey = "shortcut_notchCustomButton"
+  static let defaultsKey: DefaultsKey = .shortcutNotchCustomButton
   static let defaultAction: NotchCustomButtonAction = .askOmi
 
   /// Unknown or missing values fall back to the default.

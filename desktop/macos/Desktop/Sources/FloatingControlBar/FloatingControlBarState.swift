@@ -158,9 +158,11 @@ enum NotchClickToOpenPolicy {
   }
 
   /// Whether a click on the closed notch should expand it instead of running
-  /// the lobe's own action. The logo keeps opening agent chats.
-  static func clickExpands(opensOnClick: Bool, menuVisible: Bool, isVoicePresentationActive: Bool) -> Bool {
-    opensOnClick && !menuVisible && !isVoicePresentationActive
+  /// the lobe's own action. The logo keeps opening agent chats. `menuAllowed` is
+  /// `canShowNotchHoverMenu`: during voice, a conversation or a notification the
+  /// menu cannot open, so the lobe keeps its own action rather than doing nothing.
+  static func clickExpands(opensOnClick: Bool, menuVisible: Bool, menuAllowed: Bool) -> Bool {
+    opensOnClick && !menuVisible && menuAllowed
   }
 }
 
@@ -543,9 +545,8 @@ class FloatingControlBarState: NSObject, ObservableObject {
 
   func setNotchHoverMenuOpen(_ open: Bool) {
     notchHoverMenuOpen = open
-    if open {
-      notchPeeking = false
-    }
+    // Opening replaces the peek; a forced close (agents gone, view gone) must not leave one.
+    notchPeeking = false
     isHoveringBar = open
     agentSwitcherHovering = open
     if !open {

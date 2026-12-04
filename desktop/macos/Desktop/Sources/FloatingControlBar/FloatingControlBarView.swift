@@ -441,13 +441,14 @@ struct FloatingControlBarView: View {
         transaction.animation = nil
         withTransaction(transaction) {
           notchSwitcherProgress = 0
-          surfaceMotion = NotchSurfaceMotion()
+          surfaceMotion.reset()
         }
         return
       }
       if hoverMenuChangedForCompactPanel(visible) { return }
       // SwiftUI carries the visible morph. The panel expands before the content
       // and collapses only when this animation reports that it has settled.
+      let openGeneration = visible ? beginNotchOpen() : surfaceMotion.openGeneration
       let morphAnim: Animation =
         visible
         ? FloatingControlBarWindow.notchHoverMenuExpandAnimation
@@ -455,7 +456,7 @@ struct FloatingControlBarView: View {
       withAnimation(OmiMotion.gated(morphAnim), completionCriteria: .logicallyComplete) {
         notchSwitcherProgress = visible ? 1 : 0
       } completion: {
-        guard !visible else { return finishOpenFromPeek() }
+        guard !visible else { return finishOpenFromPeek(generation: openGeneration) }
         guard !state.isNotchHoverMenuVisible else { return }
         (window as? FloatingControlBarWindow)?.settleNotchAgentSwitcherCollapse()
       }
@@ -470,12 +471,13 @@ struct FloatingControlBarView: View {
         isHovering = false
         notchLogoHovering = false
         notchSwitcherProgress = 0
-        surfaceMotion = NotchSurfaceMotion()
+        surfaceMotion.reset()
         state.notchPeeking = false
       }
     }
     .onReceive(liveCaptureUpdates) { isLiveCapturing = $0 }
     .onChange(of: shortcutSettings.notchCompactPanel) { _, _ in compactPanelSettingChanged() }
+    .onChange(of: shortcutSettings.notchOpensOnClick) { _, on in if !on { state.notchPeeking = false } }
     .onChange(of: state.showingAIConversation) { _, isShowing in
       guard state.usesNotchIsland, !isShowing, shouldShowNotchHoverMenu else { return }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
@@ -820,7 +822,7 @@ struct FloatingControlBarView: View {
     .accessibilityLabel(
       showingNotchVoiceControl
         ? NotchVoiceControlPresentation.accessibilityLabel(isLocked: state.isVoiceLocked)
-        : "Open Omi chat"
+        : notchIdleLobeLabel
     )
     .accessibilityValue(
       showingNotchVoiceControl
@@ -830,12 +832,12 @@ struct FloatingControlBarView: View {
     .accessibilityHint(
       showingNotchVoiceControl
         ? NotchVoiceControlPresentation.accessibilityHint(isLocked: state.isVoiceLocked)
-        : "Open the main Omi chat window"
+        : notchIdleLobeHint
     )
     .help(
       showingNotchVoiceControl
         ? NotchVoiceControlPresentation.accessibilityHint(isLocked: state.isVoiceLocked)
-        : "Open the main Omi chat window"
+        : notchIdleLobeHint
     )
   }
 

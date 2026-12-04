@@ -30,7 +30,7 @@ struct NotchCompactPanelView: View {
   /// Audio is reaching transcription right now (`AppState.isLiveCapturing`).
   @State private var isLiveCapturing = false
   /// Screen capture lives in plugin state rather than an observable, so it is sampled when the
-  /// panel appears, when live audio starts or stops, and after each toggle.
+  /// panel appears, when live audio or screen monitoring changes, and after each toggle.
   @State private var screenCaptureOn = false
   @State private var latestTranscript: String?
   @State private var tasks: [TaskActionItem] = []
@@ -78,6 +78,15 @@ struct NotchCompactPanelView: View {
     AppState.current?.isLiveCapturingPublisher ?? Just(false).eraseToAnyPublisher()
   }
 
+  /// Screen monitoring starting or stopping, or its setting changing, from anywhere in the app.
+  private var screenCaptureUpdates: AnyPublisher<Void, Never> {
+    NotificationCenter.default.publisher(for: .assistantMonitoringStateDidChange)
+      .merge(with: NotificationCenter.default.publisher(for: .assistantSettingsDidChange))
+      .map { _ in () }
+      .receive(on: DispatchQueue.main)
+      .eraseToAnyPublisher()
+  }
+
   var body: some View {
     // Two equal boxes across the full open width, or the listening box alone when there are no
     // tasks. Never sized by their content.
@@ -104,6 +113,8 @@ struct NotchCompactPanelView: View {
       isLiveCapturing = live
       refreshCaptureState()
     }
+    // Screen capture also changes outside the panel: Settings, the menu bar, a failed start.
+    .onReceive(screenCaptureUpdates) { _ in refreshCaptureState() }
     .onReceive(LiveTranscriptMonitor.shared.$segments) { segments in
       let text = segments.last?.text.trimmingCharacters(in: .whitespacesAndNewlines)
       latestTranscript = text?.isEmpty == false ? text : nil
@@ -535,6 +546,7 @@ struct NotchCompactPanelView: View {
       UserDefaults.standard.stringArray(forKey: NotchPowerControl.restoreDefaultsKey))
     switch NotchPowerControl.press(current: currentCapture, saved: saved) {
     case .turnOff(let snapshot):
+      NotchPendingAlwaysOn.cancel()
       UserDefaults.standard.set(
         NotchPowerControl.encode(snapshot), forKey: NotchPowerControl.restoreDefaultsKey)
       SystemCaptureControls.setAudioRecording(false)
@@ -549,10 +561,15 @@ struct NotchCompactPanelView: View {
       let outcome = SystemCaptureControls.setAudioRecording(true)
       // The paywall refuses screen capture for the same reason; one upgrade prompt is enough.
       guard outcome != .blockedPaywall else { return }
-      // Turning audio on lands in Only Meetings. Put Always On back only when the mic is already
-      // allowed, so this never raises a second permission prompt.
-      if outcome == .enabled, snapshot.alwaysOn, AppState.current?.hasMicrophonePermission == true {
-        setListeningMode(.always)
+      // Turning audio on lands in Only Meetings and, without the mic, asks for it. Put Always On
+      // back now when the mic is allowed; otherwise once it is, so there is never a second prompt
+      // and the saved choice is not lost.
+      if outcome == .enabled, snapshot.alwaysOn, let appState = AppState.current {
+        if appState.hasMicrophonePermission {
+          setListeningMode(.always)
+        } else {
+          NotchPendingAlwaysOn.waitForMicrophone(appState: appState)
+        }
       }
     }
     if snapshot.screen {
