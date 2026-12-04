@@ -231,6 +231,7 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch)
             store=None,
             vendor_table=False,
             unsupported=False,
+            user={},
         )
     )
     payload = json.loads(response.body)

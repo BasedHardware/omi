@@ -8,7 +8,9 @@ from fastapi.responses import JSONResponse
 from config.batch_pipeline import Priority
 from config.batch_pipeline_providers import provider_config
 from config.policy import BatchUnitPolicy
+from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_engine_pin import EnginePin
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline import go_engine, go_session
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
@@ -46,7 +48,11 @@ async def admit_session_upload(
     store,
     vendor_table,
     unsupported,
+    user,
 ):
+    # Refused owners (E2EE, private cloud sync off) fail closed before staging.
+    if account_recording_policy_denies(user):
+        raise BatchPrivacyBlocked('recording_policy_changed')
     if unsupported or not await run_blocking(db_executor, go_engine.switch_open):
         return sync_unavailable_response()
     route, provider, _ = select_intake_route(
