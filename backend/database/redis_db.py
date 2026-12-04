@@ -173,12 +173,18 @@ def delete_generic_cache(path: str) -> None:
 # ******************************************************
 
 
+# Readers and invalidators share these keys. Version 2 skips unprojected app records.
+PUBLIC_APPROVED_APPS_CACHE_KEY = 'get_public_approved_apps_data:v2'
+POPULAR_APPS_CACHE_KEY = 'get_popular_apps_data:v2'
+_APP_PROJECTION_CACHE_PREFIX = 'apps:projection:v2:'
+
+
 def set_app_cache_by_id(app_id: str, app: Dict[str, Any]) -> None:
-    _cache_set_fail_open(f'apps:{app_id}', json.dumps(app, default=str), 60 * 10)  # 10 minutes cached
+    _cache_set_fail_open(f'{_APP_PROJECTION_CACHE_PREFIX}{app_id}', json.dumps(app, default=str), 60 * 10)
 
 
 def get_app_cache_by_id(app_id: str) -> Optional[Dict[str, Any]]:
-    raw = r.get(f'apps:{app_id}')
+    raw = r.get(f'{_APP_PROJECTION_CACHE_PREFIX}{app_id}')
     if not raw:
         return None
     loaded: object = json.loads(raw)
@@ -186,7 +192,7 @@ def get_app_cache_by_id(app_id: str) -> Optional[Dict[str, Any]]:
 
 
 def delete_app_cache_by_id(app_id: str) -> None:
-    r.delete(f'apps:{app_id}')
+    r.delete(f'{_APP_PROJECTION_CACHE_PREFIX}{app_id}')
 
 
 # ******************************************************
