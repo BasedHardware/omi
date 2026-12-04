@@ -193,6 +193,14 @@ def _storage_prefixes(uid: str, conversation_id: str) -> list[tuple[str, str]]:
         (sync, f'raw-live/{uid}/{conversation_id}/'),
         (sync, f'playback/{uid}/{conversation_id}/'),
         (_memories_recordings_bucket(), f'{uid}/{conversation_id}.wav'),
+        # The regional derived bucket keeps a 7-day soft delete (David 2026-12-03, SCA-6215), so its
+        # erased copies stay recoverable until they expire; list the conversation-scoped prefixes the
+        # erasure sweeps there so the report shows them as pending soft-delete expiry.
+        *[
+            (derived, f'{prefix}/{uid}/{conversation_id}/')
+            for derived in filter(None, [(os.getenv('BUCKET_AUDIO_DERIVED') or '').strip()])
+            for prefix in ('chunks', 'audio', 'merged', 'playback')
+        ],
     ]
 
 
