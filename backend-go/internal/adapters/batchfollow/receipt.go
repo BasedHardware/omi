@@ -77,11 +77,12 @@ func assignmentPart(parts document, id batch.EffectID, index int) (batch.Assignm
 
 func decodeAssignment(id batch.EffectID, row document, index, count int) (batch.AssignmentReceipt, error) {
 	audio := field[document](row, "audio")
+	effect := batch.EffectReceipt{
+		ID: id, Digest: field[string](row, "digest"), ConversationID: field[string](row, "conversation_id"),
+	}
 	r := batch.AssignmentReceipt{
-		EffectReceipt: batch.EffectReceipt{
-			ID: id, Digest: field[string](row, "digest"), ConversationID: field[string](row, "conversation_id"),
-		},
-		PartIndex: index, PartCount: count,
+		EffectReceipt: effect,
+		PartIndex:     index, PartCount: count,
 		CaptureAt: number(row["capture_at"]), AudioEnd: number(row["audio_end"]),
 		Audio: batch.ObjectRef{URI: field[string](audio, "uri"), Generation: field[int64](audio, "generation")},
 	}

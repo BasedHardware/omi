@@ -1,5 +1,5 @@
-// Post-assignment work has its own durable jobs. Each step settles and creates
-// the next one in the same queue transaction.
+// Package batch coordinates admitted audio, including durable post-assignment
+// jobs that settle and enqueue their successor in the same transaction.
 package batch
 
 import (
@@ -186,10 +186,11 @@ type followupCursor struct {
 // NewFollowupJob is enqueued with DoneThen by the assignment worker after all
 // parts are persisted. The source reloads the authoritative receipts at each step.
 func NewFollowupJob(key UnitKey) (queue.NewJob, error) {
-	return followupCursor{Epoch: key.Epoch}.job(key, followQuiet)
+	cursor := followupCursor{Epoch: key.Epoch}
+	return cursor.job(key, followQuiet)
 }
 
-func (c followupCursor) job(key UnitKey, step string) (queue.NewJob, error) {
+func (c *followupCursor) job(key UnitKey, step string) (queue.NewJob, error) {
 	if key.OwnerID == "" || key.SegmentID == "" || c.Epoch < 1 {
 		return queue.NewJob{}, ErrInvalidJob
 	}

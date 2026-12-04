@@ -349,7 +349,6 @@ func assertSuppressed(t *testing.T, r rig) {
 }
 
 type assignmentObserver struct {
-	indexMemory
 	deliveries
 	effects []string
 }
@@ -379,7 +378,7 @@ func TestAssignmentEffectsConvergeBeforeEnrichment(t *testing.T) {
 	t.Parallel()
 	r := fixture(t)
 	r.source.part.Playback = false
-	external := &assignmentObserver{deliveries: deliveries{names: make(map[string]bool)}}
+	external := &assignmentObserver{deliveries{names: make(map[string]bool)}, nil}
 	r.adapter.Index, r.adapter.Tasks = external, external
 	row := recordedRow()
 	row["recording"], row["sync_merged_from"] = true, []string{"donor"}

@@ -88,10 +88,10 @@ func (s Store) playbackSnapshot(ctx context.Context, g queue.Guarded, part batch
 			return err
 		}
 		if op != "" {
-			r, err := readCopy(row, op)
-			if err != nil || r.Target != "" {
-				state.replayed = r.Target != ""
-				return err
+			receipt, readErr := readCopy(row, op)
+			if readErr != nil || receipt.Target != "" {
+				state.replayed = receipt.Target != ""
+				return readErr
 			}
 		}
 		state.previous, err = readCopy(row, previous)
@@ -159,17 +159,17 @@ func objectGone(err error) error {
 	return err
 }
 
-func (s Store) commitCopy(ctx context.Context, g queue.Guarded, part batch.FollowupPart, op string, copy copyReceipt) error {
+func (s Store) commitCopy(ctx context.Context, g queue.Guarded, part batch.FollowupPart, op string, receipt copyReceipt) error {
 	uid := g.Tenant()
 	return s.fenced(ctx, g, part, func(tx *docstore.Tx, ledger docstore.Ref, row document) error {
 		previous, err := readCopy(row, op)
 		if err != nil || previous.Target != "" {
 			return err
 		}
-		if _, _, err := resolve(tx, uid, copy.Target, true); err != nil {
+		if _, _, err := resolve(tx, uid, receipt.Target, true); err != nil {
 			return err
 		}
-		return tx.Update(ledger, document{"batch_go.playback." + op: copy})
+		return tx.Update(ledger, document{"batch_go.playback." + op: receipt})
 	})
 }
 
@@ -190,8 +190,8 @@ func (s Store) PublishPlayback(ctx context.Context, g queue.Guarded, part batch.
 	if !part.PublishAudioFiles || state.row["v3_derived"] == true {
 		return target, s.checkPlaybackObjects(ctx, g, part.Audio, state.previous.Chunks)
 	}
-	if err := objectGone(s.Audio.Current(ctx, g, part.Audio)); err != nil {
-		return "", err
+	if objectErr := objectGone(s.Audio.Current(ctx, g, part.Audio)); objectErr != nil {
+		return "", objectErr
 	}
 	files, err := s.Audio.Manifest(ctx, g, target)
 	if err != nil {

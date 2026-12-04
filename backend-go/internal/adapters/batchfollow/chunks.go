@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 
@@ -81,10 +82,14 @@ func (p PrivateChunks) protect(uid, protection string, opus []byte) ([]byte, str
 			return nil, "", err
 		}
 		raw, err := base64.StdEncoding.DecodeString(encoded)
-		if err != nil || len(raw) > 1<<31 {
+		if err != nil {
 			return nil, "", crypt.ErrUnreadable
 		}
-		return append(binary.BigEndian.AppendUint32(nil, uint32(len(raw))), raw...), ".opus.enc", nil
+		length := len(raw)
+		if length < 0 || length > math.MaxUint32 {
+			return nil, "", crypt.ErrUnreadable
+		}
+		return append(binary.BigEndian.AppendUint32(nil, uint32(length)), raw...), ".opus.enc", nil
 	default:
 		return nil, "", objectlake.ErrRestricted
 	}
@@ -125,8 +130,8 @@ func (p PrivateChunks) sameChunk(ctx context.Context, uid string, current *stora
 		return false, err
 	}
 	body, readErr := io.ReadAll(io.LimitReader(response.Body, int64(len(opus)+33)))
-	if err := errors.Join(readErr, response.Body.Close()); err != nil {
-		return false, err
+	if ioErr := errors.Join(readErr, response.Body.Close()); ioErr != nil {
+		return false, ioErr
 	}
 	if encrypted {
 		if len(body) < 4 || int(binary.BigEndian.Uint32(body)) != len(body)-4 {

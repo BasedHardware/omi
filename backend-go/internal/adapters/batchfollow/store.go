@@ -18,9 +18,13 @@ import (
 )
 
 var (
-	ErrConfiguration   = errors.New("batch follow-up: missing configuration")
-	ErrAuthority       = errors.New("batch follow-up: custody authority refused")
-	ErrRedirect        = errors.New("batch follow-up: invalid redirect chain")
+	// ErrConfiguration reports an unavailable required dependency.
+	ErrConfiguration = errors.New("batch follow-up: missing configuration")
+	// ErrAuthority reports an engine, privacy or content custody refusal.
+	ErrAuthority = errors.New("batch follow-up: custody authority refused")
+	// ErrRedirect reports a cycle or overlong chain.
+	ErrRedirect = errors.New("batch follow-up: invalid redirect chain")
+	// ErrPlaybackChanged asks the worker to reload its playback snapshot.
 	ErrPlaybackChanged = errors.New("batch follow-up: playback changed")
 )
 
@@ -42,8 +46,11 @@ type Store struct {
 type document = map[string]any
 
 func field[T any](row document, name string) T {
-	v, _ := row[name].(T)
-	return v
+	if result, ok := row[name].(T); ok {
+		return result
+	}
+	var zero T
+	return zero
 }
 
 func digest(s string) string {
@@ -81,12 +88,12 @@ func (s Store) fenced(ctx context.Context, g queue.Guarded, part batch.FollowupP
 		return err
 	}
 	err = s.Docs.Fenced(ctx, g, auth.Owner.ID, func(tx *docstore.Tx) error {
-		if err := s.checkAuthority(tx, part); err != nil {
-			return err
+		if fenceErr := s.checkAuthority(tx, part); fenceErr != nil {
+			return fenceErr
 		}
-		row, err := readLedger(tx, ledger)
-		if err != nil {
-			return err
+		row, readErr := readLedger(tx, ledger)
+		if readErr != nil {
+			return readErr
 		}
 		if err := boundLedger(row, auth); err != nil {
 			return err
@@ -112,8 +119,8 @@ func (s Store) checkAuthority(tx *docstore.Tx, part batch.FollowupPart) error {
 	if pin["batch_engine"] != "go" || pin["batch_engine_epoch"] != auth.Owner.Epoch {
 		return ErrAuthority
 	}
-	if err := s.checkPrivacy(tx, key, auth.PrivacyGeneration); err != nil {
-		return err
+	if privacyErr := s.checkPrivacy(tx, key, auth.PrivacyGeneration); privacyErr != nil {
+		return privacyErr
 	}
 	user, err := get(tx, "users", uid)
 	if err != nil {

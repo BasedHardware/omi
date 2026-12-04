@@ -171,8 +171,8 @@ func (s Store) planArm(tx *docstore.Tx, part batch.FollowupPart, op string, now 
 			continue
 		}
 		var row document
-		if _, err := tx.Get(ref, &row); err != nil {
-			return readyReceipt{}, nil, err
+		if _, readErr := tx.Get(ref, &row); readErr != nil {
+			return readyReceipt{}, nil, readErr
 		}
 		token := digest(op + "\x00" + rowID)[:32]
 		patch, wake, err := s.Policy.updateOutbox(row, part, from, cid, rowID, token, now)
