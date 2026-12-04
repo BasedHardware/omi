@@ -487,17 +487,26 @@ def resume_pending(uid: str, conversation_id: str, row: dict, context: dict | No
         if not current or current.get('deleted'):
             return canonical, None
         row = current
-    target = (
-        conversations_db.get_conversation(uid, row[bridge_pending.FIELD]['target_id'])
-        if row.get(bridge_pending.FIELD)
-        else None
-    )
+    pending = row.get(bridge_pending.FIELD)
+    target = conversations_db.get_conversation(uid, pending['target_id']) if pending else None
     if target is not None and not python_owns_finalization(target):
         raise processing_hold.finalization_owner_deferral()
     target_active = bool(target and not target.get('deleted') and target.get('status') in ('in_progress', 'processing'))
+    now = bridge_pending.current_time()
+    if target_active and target.get('status') == 'in_progress' and bridge_pending.target_stale(uid, target, now=now):
+        # The target has provably stopped writing without closing: the merge can
+        # never land, so abandon the bridge and let this row summarize standalone
+        # instead of polling a dead session (SCA-6640). A fenced clear loses to a
+        # newer pending intent and keeps the ordinary defer.
+        from database.sync_bridges import abandon_sync_bridge_pending
+
+        if abandon_sync_bridge_pending(uid, conversation_id, pending['target_id']):
+            logger.info('event=sync_bridge_pending outcome=abandoned reason=stuck_target uid=%s', uid)
+            row = dict(row)
+            row.pop(bridge_pending.FIELD, None)
+            return conversation_id, row
     if bridge_pending.hidden(row) or target_active:
         if context is not None:
-            now = bridge_pending.current_time()
             context.update(
                 defer_reason='pending_live_bridge',
                 defer_until=(

@@ -373,8 +373,10 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
             _asc('__name__'),
         ),
     ),
-    # Enrichment outbox: the whole collection is one stock (no filter), and the
-    # two durable sub-stocks filter on a boolean before the acceptance clock.
+    # Enrichment outbox: the ``pending`` stock's ``dormant`` equality is served
+    # by the existing ``enrichment_active_cohort`` composite (dormant +
+    # first_pending_at), and the two durable sub-stocks filter on a boolean
+    # before the acceptance clock.
     *(
         FirestoreIndexRequirement(
             f'enrichment_outbox_{name}',

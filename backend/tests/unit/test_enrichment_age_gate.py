@@ -58,8 +58,14 @@ def test_sweep_parks_old_work_and_never_rewakes_it(rows, sweep_query, monkeypatc
     rows[1].clear()
     assert outbox.sweep(now=now) == {'repaired': 0, 'error': 0}
     assert outbox.sweep(now=now + 3600) == {'repaired': 0, 'error': 0}
+    assert rows[0][KEY]['age_gate_parked'] and rows[0][KEY]['dormant'] and not rows[1]
+    # New content reopens the reversible park (SCA-6640): the markers clear and
+    # the fresh obligation re-arms its own wake like any other append.
     outbox.mark('u', 'c', 'en', now=now + 3600)
-    assert rows[0][KEY]['age_gate_parked'] and not rows[1]
+    reopened = rows[0][KEY]
+    assert not reopened.get('age_gate_parked') and not reopened['dormant']
+    assert 'deferred_reason' not in reopened and 'deferred_since' not in reopened
+    assert len(rows[1]) == 1
 
 
 @pytest.mark.parametrize('fence', ['lease', 'token'])

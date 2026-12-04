@@ -4308,6 +4308,14 @@ def claim_conversation_status(
     if claimed:
         if claimed_status != ConversationStatus.in_progress:
             stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
+        if claimed_status.value not in ('in_progress', 'processing'):
+            # The row stopped being a live bridge target: donors parked behind it
+            # re-poll hourly once their wait is long-stuck, so this finish is the
+            # prompt wake (SCA-6640). Wake failures are logged; the sweep owns retries.
+            try:
+                bridge_pending.wake_pending_donors(uid, conversation_id, client=db)
+            except Exception as error:
+                logger.warning('event=sync_bridge_pending outcome=wake_failed exception_type=%s', type(error).__name__)
         invalidate_people_stats_cache(uid)
         if serving_for('LIFECYCLE_V2_MODE', uid):
             _sync_conversation_search_index(uid, conversation_id)

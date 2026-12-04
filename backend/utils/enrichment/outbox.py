@@ -77,6 +77,14 @@ STUCK_DEFER_REASONS = frozenset(
     {'redirect_unresolved', 'conversation_missing', 'open_live_target', 'pending_live_bridge'}
 )
 STUCK_DEFER_GRACE_SECONDS = 6 * 3600
+# Waits parked behind a live capture keep the shorter grace of the bridge's own
+# hide window (``bridge_pending.MAX_WAIT_SECONDS``): a target that outlives 600 s
+# of fast polls is overwhelmingly a live session that never closed, and the 30 s
+# polls for the old 6 h grace saturated the 25/s ``enrichment`` dispatch cap
+# (SCA-6640). Long-stuck live waits drop to the hourly stuck poll after the same
+# window the bridge exposes to readers.
+STUCK_DEFER_LIVE_GRACE_SECONDS = 600
+STUCK_DEFER_LIVE_REASONS = frozenset({'open_live_target', 'pending_live_bridge'})
 STUCK_DEFER_POLL_SECONDS = 3600
 # Both bindings stay valid so rows created before the C3 switch drain on their stored handler.
 HANDLER_PATHS = ('/v2/sync-jobs/run', '/v2/enrichment/run')
@@ -117,8 +125,11 @@ def custody_deferred_since(row: Row, reason: str, now: float) -> float:
 def custody_defer_until(context: Row, deferred_since: float, now: float) -> float:
     """Next wake for a callback custody deferral; long-stuck causes poll hourly."""
     due = context.get('defer_until', now + LIVE_DEFER_SECONDS)
-    if context.get('defer_reason') in STUCK_DEFER_REASONS and now - deferred_since >= STUCK_DEFER_GRACE_SECONDS:
-        return max(due, now + STUCK_DEFER_POLL_SECONDS)
+    reason = context.get('defer_reason')
+    if reason in STUCK_DEFER_REASONS:
+        grace = STUCK_DEFER_LIVE_GRACE_SECONDS if reason in STUCK_DEFER_LIVE_REASONS else STUCK_DEFER_GRACE_SECONDS
+        if now - deferred_since >= grace:
+            return max(due, now + STUCK_DEFER_POLL_SECONDS)
     return due
 
 
@@ -228,7 +239,12 @@ def _cas(client: Any, document_id: str, operation: Callable[[Row | None], tuple[
                 if new is None:
                     ref.delete(option=fence)
                 else:
-                    ref.update(new, option=fence)
+                    # ``update`` merges the listed fields; a key the operation
+                    # dropped must be deleted explicitly or it survives.
+                    writes = dict(new)
+                    for missing in old.keys() - new.keys():
+                        writes[missing] = firestore.DELETE_FIELD
+                    ref.update(writes, option=fence)
             return result
         except (AlreadyExists, FailedPrecondition, NotFound):
             if attempt == 9:
@@ -551,10 +567,6 @@ def mark_update(
     recent = initial_recent
 
     def update(old: Row | None) -> tuple[Row, tuple[Row, bool]]:
-        from utils.enrichment.age_gate import parked
-
-        if old and parked(old):
-            return old, ({**old, '_wake': False}, True)
         nonlocal candidate, recent
         if stamps is not None:
             stamps.clear()  # A CAS or transaction retry re-runs this operation.
@@ -631,6 +643,14 @@ def mark_update(
         if old and old.get('dormant'):
             row.pop('merge_hold', None)
             row.pop('sync_hold_requested', None)
+            # New content reopens a parked row (SCA-6640): the age gate is a
+            # reversible park, not a receipt, so a fresh obligation clears the
+            # park markers and starts a new episode instead of staying counted
+            # out. ``deferred_reason``/``deferred_since`` go with it: a completed
+            # or resumed episode must not keep ``age_gate_72h`` and re-park at
+            # the next sweep visit.
+            for field in ('age_gate_parked', 'deferred_reason', 'deferred_since'):
+                row.pop(field, None)
             if old.get('held_reason') in TERMINAL_HOLD_REASONS:
                 # A producer admitted new work, so the newest bytes get their own
                 # classification; a terminal hold is never a receipt for them. The CAS
@@ -689,6 +709,20 @@ def mark_update(
         return row, ({**row, '_wake': wake}, old is not None)
 
     return update
+
+
+def expedite_row(row_id: str, *, now: float | None = None, client: Any = None) -> Row | None:
+    """Wake one open obligation outside a caller transaction; ``None`` when nothing changed.
+
+    Same fences as ``FirestoreEnrichmentOutbox.expedite``: never creates, reopens,
+    interrupts or re-leases a row. Used when an external finish (a bridged live
+    target closing) makes a parked-behind obligation immediately runnable.
+    """
+    row = mutate_row(row_id, expedite_update(time.time() if now is None else now), client=client)
+    if row is not None and valid_dispatch_binding(row.get('dispatch')):
+        _enqueue(row)  # Failure leaves durable due debt for the sweep.
+        return row
+    return None
 
 
 def expedite_update(now: float) -> Callable[[Row | None], tuple[Row | None, Row | None]]:

@@ -227,6 +227,19 @@ def test_custody_defer_until_extends_only_stuck_reasons_past_the_grace():
     assert defer_until({'defer_reason': 'redirect_unresolved', 'defer_until': far}, 0, late) == far
 
 
+def test_live_waits_poll_hourly_once_past_the_bridge_window():
+    # SCA-6640: waits behind a live capture drop to the stuck cadence after the
+    # bridge's own 600 s window instead of polling every 30 s for 6 h.
+    poll = reprocess.STUCK_DEFER_POLL_SECONDS
+    live_grace = reprocess.STUCK_DEFER_LIVE_GRACE_SECONDS
+    defer_until = reprocess.custody_defer_until
+    for reason in ('pending_live_bridge', 'open_live_target'):
+        assert defer_until({'defer_reason': reason, 'defer_until': 40}, 0, live_grace - 1) == 40
+        assert defer_until({'defer_reason': reason, 'defer_until': 40}, 0, live_grace) == live_grace + poll
+    # Non-live stuck reasons keep the long grace.
+    assert defer_until({'defer_reason': 'conversation_missing', 'defer_until': 40}, 0, live_grace + 1) == 40
+
+
 def test_deferral_episode_belongs_to_one_reason_and_the_current_obligation():
     since = reprocess.custody_deferred_since
     open_row = {'deferred_reason': 'redirect_unresolved', 'deferred_since': 100, 'first_pending_at': 0}

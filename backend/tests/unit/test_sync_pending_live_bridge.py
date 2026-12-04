@@ -44,9 +44,16 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 @pytest.fixture
 def pending(monkeypatch):
     # The live owner exists but has not yet persisted speech proof. Its wall
-    # envelope may hold intake, but cannot authorize transcript transfer.
+    # envelope may hold intake, but cannot authorize transcript transfer. Its
+    # clocks stay fresh: a live capture writes continuously, and a stale clock
+    # is the abandon signal (SCA-6640).
     live = live_row('in_progress')
-    live.update(has_content=False, transcript_segments=[])
+    live.update(
+        has_content=False,
+        transcript_segments=[],
+        finished_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
     store = seeded(live)
     incoming = dict(
         chunk('wal', 1002),
@@ -729,3 +736,99 @@ def test_pending_enrichment_bridge_yields_before_assigning_a_foreign_target(monk
 
     assert snapshot.call_args_list == [call('u', 'wal'), call('u', 'live')]
     assign.assert_not_called()
+
+
+def _stale_live_target(store):
+    stale = datetime.now(timezone.utc) - timedelta(seconds=bridge_pending.STUCK_TARGET_ABANDON_SECONDS + 60)
+    store.rows[('users', 'u', 'conversations', 'live')].update(finished_at=stale, updated_at=stale)
+    return stale
+
+
+def test_target_stale_requires_every_clock_past_the_abandon_bound():
+    now = bridge_pending.current_time()
+    stale = datetime.fromtimestamp(now - bridge_pending.STUCK_TARGET_ABANDON_SECONDS - 60, timezone.utc)
+    fresh = datetime.fromtimestamp(now - 60, timezone.utc)
+    assert bridge_pending.target_stale('u', {'finished_at': stale, 'updated_at': stale}, now=now)
+    # A session still writing anything keeps its bridge.
+    assert not bridge_pending.target_stale('u', {'finished_at': stale, 'updated_at': fresh}, now=now)
+    assert not bridge_pending.target_stale('u', {'finished_at': fresh, 'updated_at': stale}, now=now)
+    # A silent target errs toward keeping the wait alive.
+    assert not bridge_pending.target_stale('u', {}, now=now)
+
+
+def test_stuck_live_target_abandons_the_bridge_for_standalone_enrichment(monkeypatch, pending):
+    store, _, _, _ = pending
+    _stale_live_target(store)
+    calls = []
+    monkeypatch.setattr(
+        'database.sync_bridges.abandon_sync_bridge_pending',
+        lambda uid, source_id, target_id, **kw: calls.append((uid, source_id, target_id)) or True,
+    )
+    context = {}
+    conversation_id, row = bridge.resume_pending(
+        'u', 'wal', store.rows[('users', 'u', 'conversations', 'wal')], context
+    )
+    assert calls == [('u', 'wal', 'live')]
+    assert conversation_id == 'wal' and row is not None
+    assert bridge_pending.FIELD not in row and context == {}
+
+
+def test_stuck_target_fence_refusal_keeps_the_ordinary_defer(monkeypatch, pending):
+    store, _, _, _ = pending
+    _stale_live_target(store)
+    monkeypatch.setattr('database.sync_bridges.abandon_sync_bridge_pending', MagicMock(return_value=False))
+    context = {}
+    conversation_id, row = bridge.resume_pending(
+        'u', 'wal', store.rows[('users', 'u', 'conversations', 'wal')], context
+    )
+    assert row is None and context['defer_reason'] == 'pending_live_bridge'
+
+
+def test_wake_pending_donors_expedites_only_open_donor_obligations(monkeypatch):
+    from types import SimpleNamespace
+
+    from utils.enrichment import outbox
+
+    expedited = []
+    monkeypatch.setattr(outbox, 'expedite_row', lambda row_id, **kw: expedited.append(row_id) or object())
+
+    class Query:
+        def __init__(self, ids):
+            self._ids = ids
+
+        def where(self, **kwargs):
+            return self
+
+        def limit(self, _limit):
+            return self
+
+        def stream(self):
+            return iter(SimpleNamespace(id=cid) for cid in self._ids)
+
+    class Conversations:
+        def __init__(self, ids):
+            self._ids = ids
+
+        def where(self, **kwargs):
+            return Query(self._ids)
+
+    class UserDoc:
+        def __init__(self, ids):
+            self._ids = ids
+
+        def collection(self, _name):
+            return Conversations(self._ids)
+
+    class Client:
+        def __init__(self, ids):
+            self._ids = ids
+
+        def collection(self, _name):
+            return self
+
+        def document(self, _uid):
+            return UserDoc(self._ids)
+
+    woken = bridge_pending.wake_pending_donors('u', 'live', client=Client(['donor-a', 'live', 'donor-b']))
+    assert woken == 2
+    assert expedited == [outbox.key('u', 'donor-a'), outbox.key('u', 'donor-b')]
