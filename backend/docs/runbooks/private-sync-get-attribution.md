@@ -40,3 +40,18 @@ and includes SDK retries and ranges. Direct client requests using signed URLs
 and requests outside the shared client remain in the native bucket total.
 The `other` reader is part of the instrumented subtotal and includes such
 calls as the Pusher write path's chunk existence and collision checks.
+
+## Caller attribution (SCA-6215)
+
+`omi_private_sync_call_total{reader, caller, kind}` counts the same GETs plus
+private-sync LISTs (`kind="list"`), labelled with the first first-party frame
+outside the storage plumbing (`module:function`). One reader can be reached
+from many call paths; for example, `playback_inventory` (`list_packs`) is
+reached from playback, merges, the record lane and the repair jobs. Price a
+read or LIST cut on the caller that makes the calls, not on the reader.
+Each process keeps at most 64 caller values; extra ones report `overflow`.
+Calls made from worker threads with no first-party frame report `unknown`.
+
+```promql
+topk(15, sum by (service_name, reader, caller, kind) (rate(omi_private_sync_call_total[1h])))
+```
