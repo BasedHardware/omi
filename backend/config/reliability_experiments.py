@@ -181,7 +181,8 @@ EXPERIMENTS = {
         'call and, when it is set, stops there the way a pass that lost a race does: it commits nothing, '
         'schedules the next-minute wake and releases the lock; the outlines it already paid for stay stored, and '
         'the End\'s pass, which plans the whole account, takes over. At most 4 passes of one account step aside '
-        'in any minute. A Redis fault means nobody is waiting for the background pass, and a wait without the key '
+        'per 60-second window starting at its first yield. Later yields do not extend it. A Redis fault means '
+        'nobody is waiting for the background pass, and a wait without the key on the failed step '
         'for the End. The lock itself, what a pass writes and the busy answer after a wait that ran out are '
         'unchanged. Off, the End\'s task answers busy at once and no pass reads the key.'
     ),

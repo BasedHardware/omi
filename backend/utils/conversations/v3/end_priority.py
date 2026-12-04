@@ -223,14 +223,12 @@ async def wait_for_lock(uid, attempt, held, *, ended):
     """
     began = _now()
     waiter = uuid4().hex
-    marking = True
     outcome = STOPPED
     try:
         for _ in range(int(WAIT_SECONDS / STEP_SECONDS)):
             if _now() - began >= WAIT_SECONDS:
                 break
-            if marking:
-                marking = await run_blocking(db_executor, announce, uid, waiter)
+            await run_blocking(db_executor, announce, uid, waiter)
             remaining = WAIT_SECONDS - (_now() - began)
             if remaining <= 0:
                 outcome = GAVE_UP
@@ -247,6 +245,6 @@ async def wait_for_lock(uid, attempt, held, *, ended):
         outcome = GAVE_UP
         return held
     finally:
-        if marking:
-            _withdraw_unawaited(uid, waiter)
+        # A Redis error may follow a successful write. Remove only this waiter in both cases.
+        _withdraw_unawaited(uid, waiter)
         observe(outcome, _now() - began)

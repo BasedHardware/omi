@@ -38,10 +38,10 @@ would still write the same state. The rule changes who gets the lock next
   it (`store.save_outline`), before the next stretch, so the next pass finds it by fingerprint. A test
   asserts that no stretch is put to the model twice.
 - **A bound on stepping aside.** The first yield opens a 60-second window for that account. Up to four passes
-  may yield in the window. Later yields do not extend its expiry. Past it a background pass runs to its commit and an End waits for it as for
-  any other pass. A successful End pass plans the whole account, including the work the background pass left.
+  may yield in the window. Later yields do not extend its expiry. After the fourth yield, the next background pass in
+  that window runs through its commit and an End waits for it as for any other pass. A successful End pass plans the whole account, including the work the background pass left.
 - **Redis is best effort.** A fault reads as "nobody is waiting" for a background pass, which then stops
-  looking for the rest of that pass, and as "wait without the key" for the End.
+  looking for the rest of that pass, and as an unannounced wait step for the End; the next step retries the marker.
 
 Off, the End's task answers busy at once and no pass reads or writes the key.
 
@@ -79,7 +79,7 @@ the lock.
   `free` (the lock was not held), `busy` (held, answered at once: an account outside the rule), `got` and
   `gave_up` (after waiting), `stopped` (the pass budget, or a refusal met while waiting). The share of Ends
   that find the lock held is `1 - free / all`, in both arms.
-- `omi_conversations_v3_end_lock_yields_total{outcome}`: `yielded`, `capped` (the minute's allowance was
+- `omi_conversations_v3_end_lock_yields_total{outcome}`: `yielded`, `capped` (the four yields in the current fixed window were
   spent), `redis_error`. A pass that stepped aside is also counted as
   `omi_conversations_v3_races_total{reason="end_waiting"}` (and in `reconciles_total{outcome="raced"}`).
 - Both are on the sync services' scrape allow-lists.
@@ -96,9 +96,9 @@ the lock.
   conversation, four late recordings, a background task that starts four outline calls (a stand-in model,
   one second a call), and an End pressed during the second call, delivered on the user lane with the
   queue's own backoff.
-  - Three paired trials on the standalone branch gave a median 6.02 s from End to lease acquisition
-    in the control and 1.52 s with priority (74.8% shorter). The median time to the committed
-    conversation went from 7.12 s to 4.72 s (33.7% shorter). The background pass yielded after its
+  - Three paired trials on the standalone branch gave a median 6.01 s from End to lease acquisition
+    in the control and 1.51 s with priority (74.9% shorter). The median time to the committed
+    conversation went from 7.08 s to 4.62 s (34.7% shorter). The background pass yielded after its
     second call. The End took one delivery with priority and three in the control.
   - All three pairs recorded 139 control and 147 priority Firestore reads through the next wake,
     45 writes and zero deletes per arm. Both arms paid for five outline calls.

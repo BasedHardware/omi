@@ -203,8 +203,8 @@ async def test_a_redis_fault_leaves_the_end_waiting_without_the_key(steps, monke
     claim = claims(None, None, 'token')
 
     assert await end_priority.wait_for_lock(UID, claim, None, ended=end_priority.claim_ended) == 'token'
-    # One failed command; the wait went on and asked Redis for nothing more, not even to remove the key.
-    assert broken.calls == 1 and len(claim.made) == 3
+    # Each bounded step may announce again; cleanup also covers a write whose response was lost.
+    assert broken.calls == 4 and len(claim.made) == 3
 
 
 @pytest.mark.asyncio
@@ -626,14 +626,50 @@ def test_the_new_series_survive_the_sync_scrape_allow_lists(profile):
         assert any(re.fullmatch(rule, name) for rule in rules), name
 
 
-def test_the_pass_can_step_aside_only_before_a_model_call():
-    code = (BACKEND / 'utils/conversations/v3/service.py').read_text()
-    assert code.count('end_priority.before_model_call(') == 1
+@pytest.mark.asyncio
+async def test_waiter_arriving_during_flex_blocks_a_paid_standard_fallback(redis, monkeypatch):
+    monkeypatch.setattr(service, '_outline_flex_budget', lambda *args: 120_000)
+    monkeypatch.setattr(service, 'outline_cache_prefix_enabled', lambda: False)
+    monkeypatch.setattr(service.models, 'require_current_generated_compute', lambda *a, **kw: None)
+
+    async def flex_refused(*args, **kwargs):
+        assert end_priority.announce(UID, 'other-waiter')
+        return None
+
+    monkeypatch.setattr(service.models, 'background_outline', flex_refused)
+    monkeypatch.setattr(store, 'outline_attempt', lambda *a, **kw: pytest.fail('spent a paid fallback attempt'))
+    with pytest.raises(Conflict, match=end_priority.YIELD_REASON):
+        await service._derive_outline(
+            UID,
+            'builder',
+            'lease',
+            {},
+            [],
+            'fingerprint',
+            {},
+            cohesion=False,
+            silence_gap=None,
+            preview_key=None,
+            flex_owner_deadline=123,
+            end_watch=end_priority.Watch(UID),
+        )
     assert end_priority.YIELD_REASON in service.RACES
-    assert (
-        'await end_priority.before_model_call(end_watch)\n'
-        '            pass_budget.admit_expensive_work(models.OUTLINE_DEADLINE_SECONDS)'
-    ) in code
+
+
+@pytest.mark.asyncio
+async def test_lost_announce_response_recovers_and_cleans_its_waiter(redis, steps, monkeypatch):
+    announce = end_priority.announce
+    marks = []
+
+    def lose_first_response(uid, waiter):
+        assert announce(uid, waiter)
+        marks.append(waiter)
+        return len(marks) > 1
+
+    monkeypatch.setattr(end_priority, 'announce', lose_first_response)
+    assert await end_priority.wait_for_lock(UID, claims(None, 'token'), None, ended=end_priority.claim_ended) == 'token'
+    assert len(marks) == 2 and marks[0] == marks[1]
+    assert redis.exists(end_priority.mark_key(UID)) == 0
 
 
 def test_withdrawing_one_waiter_preserves_the_other(redis):

@@ -113,8 +113,9 @@ class World:
 @pytest.fixture
 def world(monkeypatch):
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
-    if not host.startswith(('127.0.0.1:', 'localhost:', '[::1]:')):
+    if not host:
         pytest.skip('requires a loopback Firestore emulator')
+    assert host.startswith(('127.0.0.1:', 'localhost:', '[::1]:')), 'requires a loopback Firestore emulator'
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')

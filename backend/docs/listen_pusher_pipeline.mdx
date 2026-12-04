@@ -81,8 +81,8 @@ The per-account `end_lock_priority` rule defaults off and applies to manual End 
 may make 16 more claim attempts at 0.5-second intervals over an eight-second retry budget. An
 already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting
 End. Before an outline model call, a background pass may yield the lease and schedule a next-minute
-wake. It retains previously completed outlines. At most four passes per account can yield in a
-60-second window. Once capped, the next background pass ignores the marker for the rest of its run.
+wake. It retains previously completed outlines. The first yield opens a 60-second window per account.
+Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run.
 A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the
 existing route contract.
 

@@ -59,7 +59,7 @@ END_LOCK_WAIT_SECONDS = Histogram(
 END_LOCK_YIELDS = Counter(
     'omi_conversations_v3_end_lock_yields_total',
     'Background builder passes that met a waiting End before an outline model call, by what they did: '
-    'yielded, capped (the account allowance of yields was spent) or redis_error',
+    'yielded, capped (four yields in the 60-second window opened by the first yield) or redis_error',
     ['outcome'],
 )
 

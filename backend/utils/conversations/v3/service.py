@@ -295,7 +295,19 @@ def _outline_flex_budget(group, flex_owner_deadline):
 
 
 async def _derive_outline(
-    uid, key, token, group, messages, fingerprint, report, *, cohesion, silence_gap, preview_key, flex_owner_deadline
+    uid,
+    key,
+    token,
+    group,
+    messages,
+    fingerprint,
+    report,
+    *,
+    cohesion,
+    silence_gap,
+    preview_key,
+    flex_owner_deadline,
+    end_watch=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
     background_attempt = False
@@ -309,6 +321,7 @@ async def _derive_outline(
         budget_ms = _outline_flex_budget(group, flex_owner_deadline)
         if budget_ms < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
             return 0
+        await end_priority.before_model_call(end_watch)
         background_attempt = await run_blocking(
             db_executor, store.outline_attempt, uid, token, fingerprint, preemptible=True
         )
@@ -344,6 +357,7 @@ async def _derive_outline(
                 if background_attempt:
                     await run_blocking(db_executor, leases.mark_llm_preemptible, uid, key, token, False)
         if content is None:
+            await end_priority.before_model_call(end_watch)
             if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, **keyed):
                 return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], {}
             record_attempt()
@@ -703,7 +717,6 @@ async def _reconcile_outlines(
         elif group['outline_ready'] or on_open:
             # Paid outlines are cached before the next group. A retry can finish
             # the projection without paying for the outlines it already has.
-            await end_priority.before_model_call(end_watch)
             pass_budget.admit_expensive_work(models.OUTLINE_DEADLINE_SECONDS)
             short = planner.word_count(group['lines']) < MIN_TASK_WORDS
             with margin_attribution.observe(input_size='short_transcript' if short else 'other_transcript'):
@@ -719,6 +732,7 @@ async def _reconcile_outlines(
                     silence_gap=silence_gap,
                     preview_key=preview_key,
                     flex_owner_deadline=flex_owner_deadline,
+                    end_watch=end_watch,
                 )
         else:
             # First speech is visible before either the title preview or the outline is ready.
