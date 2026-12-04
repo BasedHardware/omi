@@ -29,6 +29,7 @@ import 'package:omi/pages/settings/widgets/plans/play_plans_content.dart';
 import 'package:omi/pages/settings/widgets/plans/training_data_option.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/pages/settings/widgets/yearly_switch.dart';
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -934,6 +935,39 @@ class _PlansSheetState extends State<PlansSheet> {
     );
   }
 
+  Widget _purchaseLegalLinks(BuildContext context) {
+    final l10n = context.l10n;
+    final style = OmiType.caption.copyWith(
+      color: OmiColors.textPrimary,
+      decoration: TextDecoration.underline,
+      decorationColor: OmiColors.textPrimary,
+    );
+    Widget link(String key, String label, void Function(AuthenticationProvider) open) => Semantics(
+          link: true,
+          child: InkWell(
+            key: ValueKey(key),
+            onTap: () => open(context.read<AuthenticationProvider>()),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs),
+                child: Center(widthFactor: 1, child: Text(label, textAlign: TextAlign.center, style: style)),
+              ),
+            ),
+          ),
+        );
+
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: OmiSpacing.xs,
+      children: [
+        link('plans_sheet_terms', l10n.termsOfUse, (auth) => auth.openTermsOfService()),
+        link('plans_sheet_privacy', l10n.privacyPolicy, (auth) => auth.openPrivacyPolicy()),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<UsageProvider>(
@@ -1189,12 +1223,14 @@ class _PlansSheetState extends State<PlansSheet> {
                         currentTierId: sub?.plan.wireName,
                         currentGrantsDesktop: sub?.plan.grantsDesktop ?? false,
                         selectedPriceIsCurrent: _selectedPriceIsCurrent(provider.availablePlans),
-                      ))
+                      )) ...[
                         // For basic users, show "Upgrade". For paid users upgrading, show "Continue".
                         _primaryAction(
                           key: const ValueKey('plans_sheet_upgrade_button'),
                           label: isUnlimited ? l10n.continueText : l10n.upgrade,
                         ),
+                        if (!isUnlimited) _purchaseLegalLinks(context),
+                      ],
 
                       // Freemium limitations and the downgrade option - basic users only
                       if (!isUnlimited) ...[
