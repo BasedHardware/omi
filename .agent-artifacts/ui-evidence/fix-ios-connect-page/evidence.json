@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-connect-list-vs-bluetooth.png",
+      "platform": "mobile-ios",
+      "description": "Device list: the Bluetooth-era scan page (98f2a81575b3) beside this branch; small pendant picture, current device first, distant devices folded",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-connect-slow-vs-main.png",
+      "platform": "mobile-ios",
+      "description": "Connect past 20 s, main beside this branch: one indicator on the row, nothing jumps, Stop connecting",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-connect-failed-vs-bluetooth.png",
+      "platform": "mobile-ios",
+      "description": "Connect failed: the Bluetooth-era failure card beside this branch's row-level error with Tap to try again",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-connect-empty-vs-bluetooth.png",
+      "platform": "mobile-ios",
+      "description": "Nothing set up: Bluetooth-era No Omi Found beside this branch's titled Power on your Omi intro over Add Device",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-connect-connected-vs-bluetooth.png",
+      "platform": "mobile-ios",
+      "description": "Connected: device name over Ready to use, as the Bluetooth-era page showed it",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

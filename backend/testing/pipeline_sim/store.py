@@ -30,6 +30,7 @@ import hashlib
 from typing import Any, Callable, TypeVar
 
 from config import batch_pipeline_packing as batch_packing
+from config import batch_pipeline_protected_share as protected_share
 from database import batch_pipeline_projection_outbox as outbox
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
 from database.batch_pipeline_projection_followup_backfill import (
@@ -129,6 +130,7 @@ class CustomerData:
 
 
 def protected_page(rows, state, now, limit, *, owner_key=None, priority=None, after=None):
+    capture_start_floor = protected_share.lower_bound(now) - protected_share.MAX_DURATION_SECONDS
     selected = [
         row
         for (table, _), row in rows.items()
@@ -138,7 +140,7 @@ def protected_page(rows, state, now, limit, *, owner_key=None, priority=None, af
         and (owner_key is None or row.get('owner_key') == owner_key)
         and (priority is None or row.get('priority') == priority)
         and type(row.get('capture_at')) in (int, float)
-        and now - 14400 <= row['capture_at'] <= now
+        and capture_start_floor <= row['capture_at'] <= now
         and (after is None or (row['capture_at'], row['segment_id']) < tuple(after))
     ]
     return deepcopy(sorted(selected, key=lambda row: (row['capture_at'], row['segment_id']), reverse=True)[:limit])
@@ -585,13 +587,16 @@ class SimStore:
         scope.pop('snapshots', None)
         return self._projection_page(include_outbox=True, **scope)
 
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]:
         due = (
             obligation
             for (table, key), row in self.rows.items()
             if table == 'results'
             and (obligation := outbox.due_obligation(key, row)) is not None
             and obligation.due_at <= now
+            and (due_after is None or obligation.due_at > due_after)
         )
         return sorted(due, key=lambda row: (row.due_at, row.key.segment_id))[: max(1, min(limit, 200))]
 

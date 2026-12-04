@@ -21,7 +21,17 @@ env:
 jobs:
   resolve:
     name: Request UI approval evaluation
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || github.event.issue.pull_request
+    # Bot comments never carry an approval, and an edit only matters when it
+    # adds or removes a /approve-ui or /reject-ui command. Skipping the rest
+    # keeps chatty bot comments (review summaries that re-edit themselves)
+    # from queueing an evaluation each (SCA-6325).
+    if: >-
+      github.event_name == 'merge_group'
+      || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref))
+      || (github.event.issue.pull_request && github.event.comment.user.type != 'Bot'
+          && (github.event.action != 'edited'
+              || contains(github.event.comment.body, '-ui ')
+              || contains(github.event.changes.body.from, '-ui ')))
     permissions:
       actions: write
       contents: write
@@ -46,9 +56,9 @@ jobs:
               await approval.evaluateMergeGroup({github, context});
               core.notice('Every PR in the merge group was checked. See the UI author approval commit status for the result.');
             } else {
-              const requested = await approval.requestEvaluation({github, context});
-              core.notice(requested
-                ? 'Evaluation requested. See the UI author approval commit status for the decision.'
+              const handled = await approval.requestEvaluation({github, context});
+              core.notice(handled
+                ? 'See the UI author approval commit status for the decision or pending evaluation.'
                 : 'No open pull request uses the affected heads.');
             }
   guard:

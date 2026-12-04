@@ -39,6 +39,7 @@ from utils.other.silent_device_push import mode as silent_device_push_mode
 from utils.other.silent_device_push import run_silent_device_push
 from utils.webhooks import day_summary_webhook
 import database.daily_summaries as daily_summaries_db
+from utils.other import recap_window
 import logging
 
 logger = logging.getLogger(__name__)
@@ -155,7 +156,7 @@ def generate_and_store_daily_summary(uid, date_str, start_date_utc, end_date_utc
 
 
 def generate_daily_summary_on_demand(
-    uid, date_str, start_date_utc, end_date_utc
+    uid, date_str, start_date_utc, end_date_utc, *, since_last: bool = False
 ) -> Tuple[Optional[dict], Optional[str]]:
     """``generate_and_store_daily_summary`` plus the reason it declined.
 
@@ -165,13 +166,13 @@ def generate_daily_summary_on_demand(
     """
     require_generated_compute(uid, 'daily_summary')
     record, _created, declined = _generate_and_store_daily_summary(
-        uid, date_str, start_date_utc, end_date_utc, user_initiated=True
+        uid, date_str, start_date_utc, end_date_utc, user_initiated=True, since_last=since_last
     )
     return record, declined
 
 
 def _generate_and_store_daily_summary(
-    uid, date_str, start_date_utc, end_date_utc, *, prepare_delivery=None, user_initiated=False
+    uid, date_str, start_date_utc, end_date_utc, *, prepare_delivery=None, user_initiated=False, since_last=False
 ):
     from utils.other.daily_recap import generate
 
@@ -183,12 +184,19 @@ def _generate_and_store_daily_summary(
         legacy=_legacy_generate_and_store_daily_summary,
         prepare_delivery=prepare_delivery,
         user_initiated=user_initiated,
+        since_last=since_last,
     )
 
 
 # refactor: superseded by utils.other.daily_recap when CALLS_RECAP_MODE=serve
 def _legacy_generate_and_store_daily_summary(
-    uid, date_str, start_date_utc, end_date_utc, *, prepare_delivery: Optional[Callable[[], None]] = None
+    uid,
+    date_str,
+    start_date_utc,
+    end_date_utc,
+    *,
+    prepare_delivery: Optional[Callable[[], None]] = None,
+    since_last: bool = False,
 ) -> Tuple[Optional[dict], bool, Optional[str]]:
     """Like ``generate_and_store_daily_summary``, plus whether this call persisted a new record
     and, when it declined, which guard declined it.
@@ -225,9 +233,21 @@ def _legacy_generate_and_store_daily_summary(
             )
             return existing_summary, False, None
 
-        conversations_data = conversations_db.get_conversations(
-            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
-        )
+        # Since-last-recap window (utils.other.recap_window): starts where the previous
+        # recap ended, ends now, pages past the 100-row default, adds late syncs and the
+        # previous recap's unfinished rows. Resolved after the lock: a loser reads nothing.
+        next_carry: List[str] = []
+        if since_last:
+            start_date_utc, end_date_utc, carry = recap_window.resolve_window(
+                recap_window.previous_recap(uid, date_str), start_date_utc, datetime.now(pytz.utc), date_str
+            )
+            conversations_data, next_carry = recap_window.read_window_conversations(
+                uid, start_date_utc, end_date_utc, carry
+            )
+        else:
+            conversations_data = conversations_db.get_conversations(
+                uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+            )
         fingerprint = None
         if serving_for('NOTES_PACKET_V2_MODE', uid):
             fingerprint = input_fingerprint(conversations_data or [])
@@ -289,6 +309,8 @@ def _legacy_generate_and_store_daily_summary(
         # by-date idempotency guard and prevent the user's next attempt from generating.
         require_daily_summary(summary_data, uid=uid, operation='legacy_generation_candidate')
         summary_data = finish_legacy_stub(existing_summary, summary_data)
+        if since_last:
+            summary_data.update(recap_window.window_fields(start_date_utc, end_date_utc, next_carry))
         if fingerprint is not None:
             summary_data[FINGERPRINT_FIELD] = fingerprint
         if existing_summary:
@@ -1165,8 +1187,9 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
             tokens = notification_db.get_all_tokens(uid)
             logger.info('daily_summary_delivery_token_read owners=1 tokens=%d', len(tokens))
 
+    since_last = recap_window.since_last_enabled()
     summary_data, created, declined = _generate_and_store_daily_summary(
-        uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery
+        uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery, since_last=since_last
     )
     # Count current-day generation only, never the backfill walk. A generated
     # recap can also fail delivery; these are distinct recipient outcomes.
@@ -1235,6 +1258,10 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
         # earlier days most need walking back — so `_DECLINE_NOTHING_TO_SUMMARIZE` is deliberately
         # absent from this set.
         if declined in (_DECLINE_LOCKED, _DECLINE_NO_CONVERSATIONS):
+            return pass_request
+        # A since-last window already reaches back to the previous recap (up to 7 days);
+        # calendar-day backfill would summarize the same conversations again.
+        if since_last:
             return pass_request
 
         _backfill_recent_daily_summaries(uid, display_date, user_tz_name)

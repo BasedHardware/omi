@@ -4,8 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Iterable, cast
 
-from google.cloud.firestore import transactional
-from google.cloud.firestore_v1.base_query import FieldFilter
+from google.cloud.firestore import FieldFilter, transactional
 
 from config.batch_pipeline import live_window_seconds
 from database.batch_pipeline_store import is_admissible_ready

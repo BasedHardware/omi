@@ -16,7 +16,6 @@ RUNTIME_DOCKERFILES = (
     ROOT / "backend" / "nllb_translation" / "Dockerfile",
     ROOT / "plugins" / "Dockerfile",
     ROOT / "plugins" / "Dockerfile.datadog",
-    ROOT / "plugins" / "composio" / "Dockerfile",
     ROOT / "plugins" / "hume-ai" / "Dockerfile",
     ROOT / "plugins" / "omi-github-app" / "Dockerfile",
 )
