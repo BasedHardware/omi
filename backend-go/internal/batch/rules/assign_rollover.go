@@ -25,12 +25,12 @@ func (s *assignSnapshot) planWithSize(t assignmentTarget) (AssignmentPlan, error
 	if s.Replacement != nil {
 		chosen, err = s.planReplacement(t)
 	} else {
-		chosen, err = s.planMerge(t)
+		chosen, err = s.planStampedMerge(t)
 	}
 	for err == nil && !chosen.RepeatOnly {
 		limit := s.planLimit(chosen)
 		switch {
-		case limit.canonicalFull && !chosen.Created && len(chosen.Survivors) == 0 && len(chosen.Absorbed) == 0 && s.Replacement == nil:
+		case limit.canonicalFull && len(limit.knownFull) == 0 && !chosen.Created && len(chosen.Survivors) == 0 && len(chosen.Absorbed) == 0 && s.Replacement == nil:
 			return s.oversizedReplay(chosen), nil
 		case limit.canonicalFull || len(limit.knownFull) > 0:
 			chosen, err = s.moveFromFull(t, chosen, limit)
@@ -54,7 +54,7 @@ func (s *assignSnapshot) planLimit(plan AssignmentPlan) assignmentLimit {
 		if !conversation {
 			continue
 		}
-		if slices.Contains(s.FullIDs, id) {
+		if (path == primary || slices.Contains(plan.Absorbed, id)) && slices.Contains(s.FullIDs, id) {
 			limit.knownFull = append(limit.knownFull, id)
 		}
 		if s.StoredBytes == nil {
@@ -95,7 +95,7 @@ func (s *assignSnapshot) moveFromFull(t assignmentTarget, chosen AssignmentPlan,
 	if err == nil && s.availableRollover(candidate) {
 		return candidate, nil
 	}
-	return s.freshSizePlans(selected, 0)
+	return s.freshSizePlans(selected)
 }
 
 func (s *assignSnapshot) availableRollover(candidate AssignmentPlan) bool {
@@ -134,14 +134,18 @@ func (s *assignSnapshot) stopOversizedAbsorption(t assignmentTarget, chosen Assi
 			}
 		}
 	}
-	return s.freshSizePlans(assignList(s.Incoming["transcript_segments"]), 0)
+	return s.freshSizePlans(assignList(s.Incoming["transcript_segments"]))
 }
 
-func (s *assignSnapshot) freshSizePlans(segments []AssignmentRow, first int) (AssignmentPlan, error) {
+func (s *assignSnapshot) freshSizePlans(segments []AssignmentRow) (AssignmentPlan, error) {
 	if s.UUIDv5URL == nil {
 		return AssignmentPlan{}, AssignmentError("size_cap_rollover_unavailable")
 	}
 	anchor := assignText(s.Incoming, "id")
+	first := 0
+	if len(segments) > 0 {
+		first = s.inputIndices[assignText(segments[0], "id")]
+	}
 	cid := s.rolloverID(anchor, first)
 	isolated := *s
 	isolated.Incoming = maps.Clone(s.Incoming)
@@ -162,17 +166,17 @@ func (s *assignSnapshot) freshSizePlans(segments []AssignmentRow, first int) (As
 		return AssignmentPlan{}, AssignmentError("size_cap_rollover_unavailable")
 	}
 	middle := len(segments) / 2
-	left, err := s.freshSizePlans(segments[:middle], first)
+	left, err := s.freshSizePlans(segments[:middle])
 	if err != nil {
 		return AssignmentPlan{}, err
 	}
-	return s.appendSizePlan(left, segments[middle:], first+middle)
+	return s.appendSizePlan(left, segments[middle:])
 }
 
-func (s *assignSnapshot) appendSizePlan(left AssignmentPlan, segments []AssignmentRow, first int) (AssignmentPlan, error) {
+func (s *assignSnapshot) appendSizePlan(left AssignmentPlan, segments []AssignmentRow) (AssignmentPlan, error) {
 	rightSnapshot := *s
 	rightSnapshot.indexPlanned = left.Changes
-	right, err := rightSnapshot.freshSizePlans(segments, first)
+	right, err := rightSnapshot.freshSizePlans(segments)
 	s.buckets = rightSnapshot.buckets
 	if err != nil {
 		return AssignmentPlan{}, err

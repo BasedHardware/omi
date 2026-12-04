@@ -21,7 +21,7 @@ and processing-field invalidation belong to the adapter.
 | Capture partition, live selection, recorded extent, and manual End cuts | `assignment.py:304-573,591-709`, `live_overlap.py:37-222`, `end_sides.py:14-26` | `TestAssignmentPythonGoldens`, `TestAssignmentBoundaries` |
 | Record replacement with remap or abstention | `assignment.py:379-405`, `live_projection.py:27-175`, `final_pass_remap.py:25-67` | `TestAssignmentPythonGoldens` |
 | Covered repeats and same-scope exact retries | `assignment.py:821-929`, `live_speech_dedupe.py:260-586`, `capture_repeat_evidence.py:110-152` | `TestAssignmentPythonGoldens`, `TestAssignmentFrameCoverageRequiresFullValidatedLifetime` |
-| Canonical, donor, ancestor, rollover and index writes | `assignment.py:1055-1080,1310-1537,1568-1605`, `assignment_index.py:24-53`, `merge_ancestry.py:90-221` | `TestAssignmentPythonGoldens`, `TestAssignmentRequestsPointWitnesses` |
+| Canonical, donor, ancestor, rollover, v3 custody and index writes | `assignment.py:1055-1080,1310-1537,1568-1605`, `assignment_index.py:24-53`, `merge_ancestry.py:90-221`, `sync_custody.py:43-151` | `TestAssignmentPythonGoldens`, `TestAssignmentRequestsPointWitnesses` |
 
 The shell calls `SplitAssignmentMedia` before obtaining per-part reads
 (except for record-origin inputs), then `BuildAssignmentIncoming` with the

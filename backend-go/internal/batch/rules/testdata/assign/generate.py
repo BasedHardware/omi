@@ -19,14 +19,18 @@ sys.path.insert(0, str(BACKEND))
 os.environ.update(
     ENCRYPTION_SECRET='synthetic-fixture-key-only-0000000',
     OMI_ENV_STAGE='dev',
+    SYNC_MAX_VAD_SEGMENT_SECONDS='300',
 )
 
 from config.policy import ProjectionPolicy
 from utils.batch_pipeline import live_projection, projection, projection_parts
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.shadow_transaction import ShadowTransaction
+from utils.conversations import summary_delivery
+from utils.conversations.recorded_time import write_span
 from utils.conversations.v3 import triggers
 from utils.sync import assignment
+from utils.sync.capture import chunk_identity
 
 AT = 1700000400
 NOW = datetime.fromtimestamp(AT + 1000, timezone.utc)
@@ -75,7 +79,7 @@ def row(cid, start, end, segments, **extra):
 
 
 def run_case(name, *, rows=(), target='', live=(), candidate='', cuts=None, replacement=None,
-             dedupe=False, multipart=False, v3=False, authoritative=True, policy_overrides=None):
+             dedupe=False, multipart=False, v3=False, authoritative=True, flatten=False, full_ids=()):
     second = [{'word': 'Review each department proposal tomorrow.', 'timestamp': [200.25, 203.75]}]
     words = [{'word': 'Remember the quarterly planning discussion.', 'timestamp': [1.25, 4.75]}]
     turns = [{'start': 1, 'end': 5, 'speaker': 'SPEAKER_02'}]
@@ -104,7 +108,7 @@ def run_case(name, *, rows=(), target='', live=(), candidate='', cuts=None, repl
     parts = projection_parts.split_result(item, payload)
     result = {'Name': name, 'Unit': item.to_dict(), 'Payload': payload, 'Authoritative': authoritative, 'Steps': []}
     flags = {'LiveOverlap': bool(live), 'LiveDedupe': dedupe, 'SafetyWAL': dedupe,
-             'RecordedTime': True, 'V3': v3, 'VendorTurns': True, **(policy_overrides or {})}
+             'RecordedTime': True, 'V3': v3, 'VendorTurns': True, 'Flatten': flatten}
     for index, (part, part_payload) in enumerate(parts):
         incoming = projection.build_incoming(part, binding, part_payload, batch_segment_id=item.segment_id, policy=policy)
         built = deepcopy(incoming)
@@ -114,21 +118,24 @@ def run_case(name, *, rows=(), target='', live=(), candidate='', cuts=None, repl
             incoming[assignment.END_CUTS_KEY] = cuts
         if replacement is not None:
             incoming['_batch_replace_live'] = replacement
+        incoming.update(write_span(incoming, arrival_at=NOW))
         transaction = Transaction(documents)
         with (
             patch.object(assignment, 'sync_live_dedupe_active_for', return_value=dedupe),
             patch.object(assignment, 'sync_safety_wal_enabled', return_value=dedupe),
             patch.object(assignment, 'live_overlap_enabled', return_value=bool(live)),
+            patch.object(assignment, 'smart_merge_flatten_enabled', return_value=flatten),
         ):
             assigned, created, survivors = assignment.assign_in_transaction(
                 transaction, transaction.user(), incoming, candidate_id=candidate or None,
                 target_id=target or None, live_candidate_ids=tuple(live),
-                decode=deepcopy, encode=deepcopy, invalidate=lambda _: None,
+                decode=deepcopy, encode=deepcopy, invalidate=lambda _: None, full_ids=frozenset(full_ids),
             )
         result['Steps'].append({
             'PartIndex': index, 'Built': built,
             'Input': {'OwnerID': OWNER, 'Incoming': incoming, 'Rows': deepcopy(documents), 'TargetID': target,
-                      'CandidateID': candidate, 'LiveCandidateIDs': list(live), 'Now': NOW, 'Policy': flags},
+                      'CandidateID': candidate, 'LiveCandidateIDs': list(live), 'Now': NOW, 'Policy': flags,
+                      'FullIDs': list(full_ids)},
             'Expected': {'ConversationID': assigned['id'], 'Created': created,
                          'Transcript': assigned['transcript_segments'], 'Survivors': survivors,
                          'Changes': transaction.changes},
@@ -149,7 +156,23 @@ def cases():
     record = row('record', AT, AT + 5, [dict(old, text='Remember the quarterly planning discussion!')],
                  manual_speaker_assignments=receipt, record_lane_owner='batch_live_v1')
     before = row('before-end', AT - 20, AT - 5, [segment('before-line', 5, 10)], sync_content_revision=1)
+    donor = row('donor', AT - 18, AT - 8, [segment('donor-line', 3, 8, text='Prior project speech.')],
+                sync_content_revision=2, sync_merged_from=['inherited'])
+    inherited = row('inherited', AT - 18, AT - 15, [], sync_content_revision=2,
+                    deleted=True, discarded=True, sync_merged_into='donor')
+    survivor = dict(live, smart_merge={'role': 'survivor'})
+    claim = {
+        'conversation_id': 'card',
+        'start': datetime.fromtimestamp(AT - 15, timezone.utc),
+        'end': datetime.fromtimestamp(AT - 10, timezone.utc),
+    }
+    custody_donor = dict(donor, recording=True, claims=[claim], sync_merged_from=[])
+    custody_survivor = row('custody', AT - 30, AT - 20, [segment('other', 1, 5, text='An earlier meeting.')],
+                           recording=True, sync_content_revision=1)
+    custody_card = row('card', AT - 18, AT - 5, donor['transcript_segments'],
+                       v3_derived=True, v3_recording_ids=['donor'])
     replacement = {'start': AT, 'end': AT + 6}
+    full_id = chunk_identity(OWNER, 'omi', 'fixture-device', False, AT)
     return [
         run_case('simple'),
         run_case('unbound-live', rows=[dict(live, transcript_segments=[segment('live-line', 1, 4, text='Other text.')])],
@@ -161,6 +184,9 @@ def cases():
         run_case('dedupe-live', rows=[dict(live, transcript_segments=[segment(
             'live-line', 1.25, 4.75, speaker_id_scope='sync:dedupe-live'
         )])], target='live', dedupe=True, authoritative=False),
+        run_case('ancestor-flatten', rows=[donor, inherited, survivor], target='live', candidate='donor', flatten=True),
+        run_case('v3-custody', rows=[custody_donor, custody_survivor, custody_card], target='custody', candidate='donor'),
+        run_case('size-rollover', rows=[dict(before, id=full_id)], full_ids=[full_id]),
         run_case('manual-end', rows=[before], candidate='before-end',
                  cuts=[datetime.fromtimestamp(AT - 2, timezone.utc), None]),
     ]
@@ -170,6 +196,8 @@ def main():
     # A test failure is preferable to any outbound connection.
     with (
         patch.object(socket.socket, 'connect', side_effect=AssertionError('network forbidden')),
+        patch.dict(os.environ, {'CAPTURE_COVERAGE_MODE': 'off', 'MEDIA_NOISE_MODE': 'off',
+                                'SUMMARY_PROJECTION_DEBT_ENABLED': 'true'}),
         patch.object(assignment, 'datetime', FixedClock),
         patch.object(live_projection, 'datetime', FixedClock),
         patch.object(triggers, 'datetime', FixedClock),
@@ -180,7 +208,8 @@ def main():
         patch.object(assignment.processing_hold, 'enabled', return_value=False),
         patch.object(assignment.merge_before_processing, 'enabled', return_value=False),
         patch.object(assignment, 'occasion_relevance_enabled', return_value=False),
-        patch.object(assignment, 'smart_merge_flatten_enabled', return_value=False),
+        patch.object(live_projection, 'stamp_projection_debt',
+                     lambda row: summary_delivery.stamp_projection_debt(row, now=AT + 365 * 86400)),
         patch.object(projection, 'cap_dispatch_enabled', return_value=False),
     ):
         values = cases()

@@ -30,7 +30,11 @@ func PlanAssignment(in AssignmentInput) (AssignmentPlan, error) {
 	if !in.ArrivalAt.IsZero() {
 		in.Incoming["arrival_at"] = in.ArrivalAt
 	}
-	s := assignSnapshot{AssignmentInput: in, excluded: map[string]bool{}, reads: map[string]bool{}}
+	indices := map[string]int{}
+	for index, seg := range assignList(in.Incoming["transcript_segments"]) {
+		indices[assignText(seg, "id")] = index
+	}
+	s := assignSnapshot{AssignmentInput: in, excluded: map[string]bool{}, reads: map[string]bool{}, inputIndices: indices}
 	out, err := s.plan()
 	if in.RequireReadWitnesses {
 		var missing []string
@@ -239,9 +243,8 @@ func (s *assignSnapshot) finishRow(result, current AssignmentRow, m assignMatch,
 		result["geolocation"] = s.Incoming["geolocation"]
 	}
 	result["sync_merged_from"] = assignAncestry(m.rows, records, assignText(result, "id"))
-	if assignTruthy(result["sync_live_target"]) {
-		delete(result, "sync_bridge_pending")
-	}
+	s.assignBridgeHold(result)
+	s.assignProcessingHold(result, assignFirstTime(s.extentEnd, assignTime(s.Incoming, "finished_at")))
 	assignVisibility(result, current == nil, landed || len(records) > 1, s.Policy.OccasionRelevance)
 	assignWriteSpan(result, s.Incoming)
 	if landed || len(records) > 1 {
@@ -277,44 +280,17 @@ func assignAncestry(rows map[string]AssignmentRow, records []string, canonical s
 func (s *assignSnapshot) stageMerge(result, current AssignmentRow, m assignMatch, records []string, survivors []AssignmentRow) (AssignmentPlan, error) {
 	canonical := assignText(result, "id")
 	changes := map[string]AssignmentWrite{}
-	payload := maps.Clone(result)
-	delete(payload, "photos")
-	operation := "set"
-	if current != nil {
-		operation = "update"
-		for _, field := range []string{"deleted", "sync_merged_into", "record_lane_owner", "uses_custom_stt", "private_cloud_sync_enabled"} {
-			if old, ok := current[field]; ok {
-				if newValue, exists := payload[field]; exists && assignEqual(old, newValue) {
-					delete(payload, field)
-				}
-			}
-		}
+	custody, refused := s.assignCustody(result, m, records)
+	if len(refused) > 0 {
+		return s.replanCustody(m, refused)
 	}
-	changes["conversations/"+canonical] = AssignmentWrite{operation, payload}
-	ancestors, err := s.assignAncestorPatches(m, canonical)
+	if !s.stageCustodyCards(changes, m, custody) {
+		return s.replanCustody(m, s.custodyDonorIDs(m))
+	}
+	changes["conversations/"+canonical] = assignCanonicalWrite(result, current)
+	absorbed, err := s.stageRedirects(changes, canonical, m, records, custody)
 	if err != nil {
 		return AssignmentPlan{}, err
-	}
-	for cid, patch := range ancestors {
-		if assignRetainedWAL(s.conversation(cid)) {
-			return AssignmentPlan{}, AssignmentError("ancestry_flatten_rejected")
-		}
-		changes["conversations/"+cid] = AssignmentWrite{"update", patch}
-	}
-	var absorbed []string
-	for _, cid := range records {
-		if cid == canonical {
-			continue
-		}
-		row := m.rows[cid]
-		if assignRetainedWAL(row) || assignRetainedWAL(current) {
-			return AssignmentPlan{}, AssignmentError("ancestry_flatten_rejected")
-		}
-		if assignAny(row, "claims", "deleted_spans") {
-			return AssignmentPlan{}, AssignmentError("v3_custody")
-		}
-		changes["conversations/"+cid] = AssignmentWrite{"update", assignDonorPatch(row, canonical, s.Policy.OccasionRelevance)}
-		absorbed = append(absorbed, cid)
 	}
 	if survivors == nil {
 		survivors = []AssignmentRow{}
@@ -324,6 +300,66 @@ func (s *assignSnapshot) stageMerge(result, current AssignmentRow, m assignMatch
 	s.indexEntries(m.start, m.end)
 	s.writeIndex(&plan, result, m.rows)
 	return plan, nil
+}
+
+func assignCanonicalWrite(result, current AssignmentRow) AssignmentWrite {
+	payload := maps.Clone(result)
+	delete(payload, "photos")
+	if current == nil {
+		return AssignmentWrite{"set", payload}
+	}
+	for _, field := range []string{"deleted", "sync_merged_into", "record_lane_owner", "uses_custom_stt", "private_cloud_sync_enabled"} {
+		old, stored := current[field]
+		value, planned := payload[field]
+		if stored && planned && assignEqual(old, value) {
+			delete(payload, field)
+		}
+	}
+	return AssignmentWrite{"update", payload}
+}
+
+func (s *assignSnapshot) stageCustodyCards(changes map[string]AssignmentWrite, m assignMatch, custody map[string]AssignmentRow) bool {
+	for id, patch := range custody {
+		if m.rows[id] != nil {
+			continue
+		}
+		path := "conversations/" + id
+		write := AssignmentWrite{"update", patch}
+		if s.StoredBytes != nil && s.StoredBytes(path, s.Rows[path], write) > assignmentAbsorptionByteBudget {
+			return false
+		}
+		changes[path] = write
+	}
+	return true
+}
+
+func (s *assignSnapshot) stageRedirects(changes map[string]AssignmentWrite, canonical string, m assignMatch, records []string,
+	custody map[string]AssignmentRow) ([]string, error) {
+	ancestors, err := s.assignAncestorPatches(m, canonical)
+	if err != nil {
+		return nil, err
+	}
+	for id, patch := range ancestors {
+		if assignRetainedWAL(s.conversation(id)) {
+			return nil, AssignmentError("ancestry_flatten_rejected")
+		}
+		changes["conversations/"+id] = AssignmentWrite{"update", patch}
+	}
+	var absorbed []string
+	for _, id := range records {
+		if id == canonical {
+			continue
+		}
+		row := m.rows[id]
+		if assignRetainedWAL(row) || assignRetainedWAL(m.rows[canonical]) {
+			return nil, AssignmentError("ancestry_flatten_rejected")
+		}
+		patch := assignDonorPatch(row, canonical, s.Policy.OccasionRelevance)
+		maps.Copy(patch, custody[id])
+		changes["conversations/"+id] = AssignmentWrite{"update", patch}
+		absorbed = append(absorbed, id)
+	}
+	return absorbed, nil
 }
 
 func assignDonorPatch(row AssignmentRow, canonical string, occasion bool) AssignmentRow {

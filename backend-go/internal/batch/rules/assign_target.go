@@ -10,6 +10,7 @@ import (
 const assignmentGap = 120 * time.Second
 
 type assignSnapshot struct {
+	inputIndices map[string]int
 	AssignmentInput
 	excluded               map[string]bool
 	reads                  map[string]bool
@@ -17,6 +18,7 @@ type assignSnapshot struct {
 	isolated               bool
 	extentStart, extentEnd time.Time
 	indexPlanned           map[string]AssignmentWrite
+	custodyAnchor          string
 }
 
 func (s *assignSnapshot) document(path string) AssignmentRow {
@@ -110,6 +112,14 @@ func (s *assignSnapshot) target() (assignmentTarget, error) {
 	}
 	if !assignTargetUsable(t.row, s.Incoming, s.Policy) {
 		t.id, t.row = "", nil
+		if t.hint != "" && s.LineageEligible && s.Policy.LineageResolve {
+			if s.RediscoverOnReroute {
+				return t, AssignmentError("discovery_required")
+			}
+			for _, cid := range s.LiveCandidateIDs {
+				s.conversation(cid)
+			}
+		}
 	}
 	if own != nil && !assignSamePartition(own, s.Incoming, s.Policy.CaptureCoverage) {
 		return t, AssignmentError("provenance_mismatch")
@@ -309,6 +319,8 @@ func (s *assignSnapshot) match(t assignmentTarget) (assignMatch, error) {
 	if t.id != "" {
 		m.rows[t.id] = t.row
 		m.includeTarget(s.Policy.RecordedTime)
+	} else if s.custodyAnchor != "" {
+		m.receiptOwner = s.custodyAnchor
 	} else if !s.excluded[t.anchorID] && assignTruthy(t.anchor["manual_speaker_assignments"]) {
 		m.receiptOwner = t.anchorID
 	}

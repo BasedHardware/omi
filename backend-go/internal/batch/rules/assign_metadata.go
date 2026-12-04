@@ -58,23 +58,140 @@ func assignClearDiscard(decision AssignmentRow, newContent bool) bool {
 	return false
 }
 
+// relevance_rules.py applies deterministic discard rules before calling
+// downstream relevance. Unrecognized scripts and protective words abstain.
 func assignFragmentRule(segments []AssignmentRow) string {
 	var tokens []string
 	onlyFiller := true
 	for _, segment := range segments {
-		words := assignTokens(assignText(segment, "text"), false)
+		words := assignFragmentTokens(assignText(segment, "text"))
 		for _, word := range words {
 			onlyFiller = onlyFiller && assignFiller(word)
 		}
 		tokens = append(tokens, words...)
 	}
-	if len(tokens) == 0 {
+	switch {
+	case assignRepeatedOutros(segments):
+		return "repeated_asr_outro"
+	case len(tokens) == 0:
 		return "empty_transcript"
-	}
-	if onlyFiller {
+	case onlyFiller:
 		return "filler_only"
+	case assignFragmentName(segments):
+		return ""
+	case assignMicCheck(tokens):
+		return "mic_check"
+	case len(tokens) <= 25 && assignAllFunctionWords(tokens):
+		return "no_content_words"
+	default:
+		return ""
 	}
-	return ""
+}
+
+func assignFragmentTokens(text string) []string {
+	text = strings.NewReplacer("’", "'", "‘", "'", "`", "'").Replace(text)
+	return assignLexicalTokens(text)
+}
+
+func assignRepeatedOutros(rows []AssignmentRow) bool {
+	count := 0
+	for _, row := range rows {
+		text := assignText(row, "text")
+		if strings.ContainsAny(text, `"'`+"`"+`“”‘’«»‹›「」『』`) {
+			return false
+		}
+		phrase := strings.Map(func(r rune) rune {
+			if assignWordRune(r) || unicode.IsSpace(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, text)
+		switch strings.Join(strings.Fields(phrase), " ") {
+		case "thank you for watching", "thanks for watching", "terima kasih telah menonton":
+			count++
+		case "":
+		default:
+			return false
+		}
+	}
+	return count >= 3
+}
+
+func assignFragmentName(rows []AssignmentRow) bool {
+	for _, row := range rows {
+		sentences := strings.FieldsFunc(assignText(row, "text"), func(r rune) bool { return strings.ContainsRune(".!?。！？…", r) })
+		for _, sentence := range sentences {
+			if assignSentenceName(sentence) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func assignSentenceName(sentence string) bool {
+	for i, word := range strings.FieldsFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' }) {
+		if strings.Contains(" May Will Bill Mark Sue Pat ", " "+word+" ") {
+			return true
+		}
+		if i == 0 || strings.Contains(" I I'm I've I'll I'd OK Okay ", " "+word+" ") {
+			continue
+		}
+		if word[0] >= 'A' && word[0] <= 'Z' && !strings.ContainsFunc(word, func(r rune) bool { return r > 127 }) {
+			return true
+		}
+	}
+	return false
+}
+
+func assignMicCheck(tokens []string) bool {
+	if len(tokens) == 0 || len(tokens) > 20 {
+		return false
+	}
+	const mic = " test testing tested check checking mic microphone hear me can you one two three four five 1 2 3 4 5 hello is this a it working works on "
+	marked, hearMe, counting := false, false, 0
+	for i, word := range tokens {
+		if !strings.Contains(mic, " "+word+" ") && !assignFiller(word) && !assignFunctionWord(word) {
+			return false
+		}
+		marked = marked || strings.Contains(" test testing mic microphone ", " "+word+" ")
+		hearMe = hearMe || i > 0 && tokens[i-1] == "hear" && word == "me"
+		if strings.Contains(" one two three 1 2 3 ", " "+word+" ") {
+			counting++
+		}
+	}
+	return marked && (hearMe || counting >= 2)
+}
+
+func assignAllFunctionWords(tokens []string) bool {
+	for _, token := range tokens {
+		if !assignFiller(token) && !assignFunctionWord(token) {
+			return false
+		}
+	}
+	return true
+}
+
+func assignFunctionWord(word string) bool {
+	const functionWords = " i me my mine myself you your yours yourself he him his she her hers it its itself we us" +
+		" our ours they them their theirs this that these those there here someone something anything everything nothing anyone everyone somebody" +
+		" anybody everybody nobody somewhere anywhere i'm i've i'll i'd you're you've you'll you'd he's she's it's it'll we're we've we'll" +
+		" they're they've they'll that's there's here's what's who's where's how's let's don't doesn't didn't can't cannot won't wouldn't couldn't shouldn't" +
+		" isn't aren't wasn't weren't haven't hasn't hadn't ain't gonna wanna gotta kinda sorta dunno lemme gimme y'all 're 's 'm" +
+		" 've 'll 'd a an the is am are was were be been being do does did doing done have" +
+		" has had having will would can could shall may might not and or but so if then because cause cuz" +
+		" than as though although while of to in on at for with about from by into onto over under up" +
+		" down out off after back through around away along just like really actually basically literally honestly seriously well also too" +
+		" very only even still again already maybe probably perhaps kind sort quite pretty rather anyway anyways whatever whenever however somehow" +
+		" what why how where who whom whose which when all some any more most much many few little lot lots" +
+		" bit both each every other another same different else such own enough get gets got gotten getting go goes going" +
+		" went gone come comes coming came know knew known think thinking thought mean means meant guess say says saying said" +
+		" tell told see sees seeing saw seen look looking looked want wants wanted let make makes made take takes took" +
+		" taken give gave put feel felt try trying tried keep kept stay wait hold stop mind gives giving given talk" +
+		" talks talking talked agree agreed one ones thing things stuff way time times bad wrong crazy weird fun funny interesting" +
+		" easy hard better best worse worst big small real sad happy boring now yet ever never always sometimes often oh" +
+		" god gosh jeez geez "
+	return strings.Contains(functionWords, " "+word+" ")
 }
 
 func assignFiller(word string) bool {

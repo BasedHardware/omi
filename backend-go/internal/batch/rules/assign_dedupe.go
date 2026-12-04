@@ -2,6 +2,7 @@ package rules
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -44,7 +45,15 @@ func assignSpeechRange(row AssignmentRow) assignmentRange {
 }
 
 func (r assignmentRange) rounded() assignmentRange {
-	return assignmentRange{math.RoundToEven(r.start*100) / 100, math.RoundToEven(r.end*100) / 100}
+	return assignmentRange{assignRoundCentisecond(r.start), assignRoundCentisecond(r.end)}
+}
+
+func assignRoundCentisecond(v float64) float64 {
+	rounded, err := strconv.ParseFloat(strconv.FormatFloat(v, 'f', 2, 64), 64)
+	if err != nil {
+		return v
+	}
+	return rounded
 }
 
 // merge_dedupe.py:192-295 performs rounded exact range matching, then
