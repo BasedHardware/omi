@@ -37,6 +37,12 @@ Infrastructure failures on mobile-app-checks.yml:
   :posthog_flutter:compileDebugKotlin failed on main (run 44867593537).
   The root build must force a 3.x release on every project, because the
   plugin resolves its own compile classpath.
+* Robolectric SDK throttling. The JVM unit-test build fetches two
+  android-all-instrumented jars (~400 MB) from Maven Central, whose shared
+  GitHub runner egress is throttled with HTTP 429; the five-attempt retry
+  budget (75 s) still failed twice (runs 47026123564, 46942778182). The root
+  build must resolve org.robolectric from Google's Maven Central mirror
+  ahead of mavenCentral(), so a throttle on the public CDN cannot fail the job.
 """
 
 from pathlib import Path
@@ -69,6 +75,10 @@ ANALYZE_AND_TEST_TIMEOUT_MINUTES = 50
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
     r'ndkVersion\s+System\.getenv\(\)\["NDK_VERSION"\]\s*\?:\s*"([0-9][0-9.]*)"'
 )
+
+# Google's mirror of Maven Central; not throttled per runner egress IP.
+ROBOLECTRIC_CENTRAL_MIRROR = "https://maven-central.storage-download.googleapis.com/maven2/"
+ROBOLECTRIC_MIRROR_FILTER = "includeGroup 'org.robolectric'"
 
 
 def load_workflow() -> dict:
@@ -247,6 +257,47 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 f"{path.relative_to(REPO_ROOT)}: the closed range "
                 f"{POSTHOG_ANDROID_CLOSED_RANGE} includes 4.0.0; use an exact 3.x pin",
             )
+
+    def test_robolectric_sdk_fetch_uses_the_unthrottled_central_mirror(self) -> None:
+        code = "\n".join(
+            line
+            for line in ROOT_BUILD_GRADLE_PATH.read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith("//")
+        )
+        central_index = code.find("mavenCentral()")
+        self.assertIsNotNone(
+            central_index,
+            "app/android/build.gradle: mavenCentral() must remain as the fallback for an "
+            "artifact the mirror does not carry",
+        )
+        mirror_index = code.find(ROBOLECTRIC_CENTRAL_MIRROR)
+        self.assertGreaterEqual(
+            mirror_index,
+            0,
+            "app/android/build.gradle: org.robolectric must resolve from Google's Maven "
+            "Central mirror first; Maven Central throttles shared GitHub runner egress with "
+            "HTTP 429 and the retry budget did not outlast the throttle (runs 47026123564, "
+            "46942778182)",
+        )
+        self.assertLess(
+            mirror_index,
+            central_index,
+            "app/android/build.gradle: the Robolectric mirror must be declared before "
+            "mavenCentral(), or Gradle still asks the throttled CDN first",
+        )
+        filter_index = code.find(ROBOLECTRIC_MIRROR_FILTER, mirror_index)
+        self.assertGreaterEqual(
+            filter_index,
+            0,
+            f"app/android/build.gradle: the mirror must stay content-filtered with "
+            f"{ROBOLECTRIC_MIRROR_FILTER!r}; without it every dependency would also change "
+            "origin",
+        )
+        self.assertLess(
+            filter_index,
+            central_index,
+            "app/android/build.gradle: the content filter belongs on the mirror declaration",
+        )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-robolectric-sdk-fetch-throttled-central",
+  "family": "ci-merge-integrity",
+  "violated_contract": "A mobile CI job's required artifact fetch must not depend on a shared origin that throttles the runner's egress. The Android JVM unit-test build resolves two Robolectric android-all-instrumented jars (~400 MB) inside the job, and repo.maven.apache.org, fronted by a shared CDN, answers the GitHub runner IP with HTTP 429. Gradle classifies the 429 as retryable but the retry budget (five attempts, 75 s) is far shorter than the throttle window, so a transient throttle becomes a terminal build failure with no test ever running. Observed on runs 47026123564 and 46942778182, each of which passed on a rerun of the same commit.",
+  "canonical_prevention": "Resolve org.robolectric from Google's mirror of Maven Central (maven-central.storage-download.googleapis.com), declared ahead of mavenCentral() and content-filtered to that group so no other dependency changes origin, with mavenCentral() left as the fallback for an artifact the mirror lacks. The mobile CI infra guard test asserts the mirror stays declared, filtered and ordered before mavenCentral().",
+  "canonical_prevention_artifact": [
+    "app/android/build.gradle",
+    ".github/scripts/test_mobile_ci_infra_guards.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/android/build.gradle",
+    "app/android/gradle.properties",
+    ".github/scripts/test_mobile_ci_infra_guards.py"
+  ],
+  "status": "open"
+}

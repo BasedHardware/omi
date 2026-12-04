@@ -18,6 +18,17 @@ allprojects {
 
 allprojects {
     repositories {
+        // Robolectric's android-all-instrumented jars (see app/build.gradle)
+        // are ~400 MB fetched during the JVM unit-test build. Maven Central
+        // rate-limits the shared GitHub runner egress with HTTP 429, and five
+        // Gradle attempts over 75 s still failed (runs 47026123564 and
+        // 46942778182). Google's Maven Central mirror serves the same
+        // coordinates without that per-IP throttle; mavenCentral() below stays
+        // as the fallback when the mirror lacks an artifact.
+        maven {
+            url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+            content { includeGroup 'org.robolectric' }
+        }
         google()
         mavenCentral()
     }
