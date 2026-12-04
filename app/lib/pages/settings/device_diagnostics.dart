@@ -14,7 +14,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:posthog_flutter/posthog_flutter.dart';
 import 'package:omi/services/telemetry/chunk_diagnostics.dart';
-import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:omi/gen/pigeon_communicator.g.dart';
@@ -408,7 +407,6 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildTimelineConsent(),
                   _buildRightNow(),
                   const SizedBox(height: OmiSpacing.xl),
                   _buildWeek(),
@@ -423,33 +421,6 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
               ),
             ),
     ));
-  }
-
-  Widget _buildTimelineConsent() {
-    return ValueListenableBuilder<String?>(
-      valueListenable: AnalyticsManager.settledIdentity,
-      builder: (context, uid, _) {
-        if (uid == null) return const SizedBox.shrink();
-        final sender = ChunkDiagnostics.instance;
-        return SwitchListTile.adaptive(
-          title: Text(context.l10n.chunkTimelineSharing),
-          subtitle: Text(context.l10n.chunkTimelineSharingDescription),
-          value: sender.enabledSince(uid) > 0,
-          onChanged: (enabled) => _setTimelineConsent(uid, enabled),
-        );
-      },
-    );
-  }
-
-  Future<void> _setTimelineConsent(String uid, bool enabled) async {
-    final saved = await ChunkDiagnostics.instance.setEnabled(uid, enabled);
-    if (!mounted) return;
-    if (saved && enabled) ChunkDiagnostics.instance.screenOpened();
-    if (!saved) {
-      OmiFeedback.error(context, context.l10n.somethingWentWrong,
-          actionLabel: context.l10n.tryAgain, onAction: () => _setTimelineConsent(uid, enabled));
-    }
-    setState(() {});
   }
 
   Widget _buildRightNow() {
