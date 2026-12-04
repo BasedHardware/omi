@@ -1,6 +1,6 @@
 """One isolated candidate process per corpus case."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import http.client
 import json
 import os
@@ -22,12 +22,15 @@ _SANDBOX = (
 
 
 @contextmanager
-def candidate_process(binary, directory):
+def candidate_process(binary, directory, proxy=None):
     binary = Path(binary).resolve(strict=True)
+    env = {'HOME': str(directory), 'TMPDIR': str(directory), 'PATH': '/usr/bin:/bin'}
+    if proxy:
+        env['BATCH_REPLAY_FIRESTORE_PROXY'] = proxy
     with subprocess.Popen(
         ['/usr/bin/sandbox-exec', '-p', _SANDBOX, str(binary), '--listen', '127.0.0.1:0'],
         cwd=directory,
-        env={'HOME': str(directory), 'TMPDIR': str(directory), 'PATH': '/usr/bin:/bin'},
+        env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -70,7 +73,7 @@ def candidate_process(binary, directory):
 
 
 def request(port, method, path, value=None):
-    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=32)
     try:
         headers = {'Content-Type': 'application/json'} if value is not None else {}
         connection.request(method, '/replay/v1/' + path, canonical(value) if value is not None else None, headers)
@@ -86,26 +89,44 @@ def request(port, method, path, value=None):
 
 
 def run_candidate(binary, directory, case):
-    with candidate_process(binary, directory) as port:
-        request(port, 'POST', 'step', {'step': {'do': 'init', 'case': case}})
-        checkpoints = []
-        for index, step in enumerate([*case['script'], {'do': 'checkpoint'}]):
-            request(port, 'POST', 'step', {'step': step})
-            if step['do'] == 'checkpoint':
-                checkpoint = json.loads(request(port, 'GET', 'checkpoint'))
-                if checkpoint['step'] != index:
-                    raise ValueError('candidate checkpoint has unexpected step index')
-                checkpoints.append(checkpoint)
-        records = request(port, 'GET', 'records')
-        if not records or not records.endswith(b'\n'):
-            raise ValueError('candidate records must be nonempty newline-terminated JSONL')
-        count = records.count(b'\n')
-        previous = 0
-        for checkpoint in checkpoints:
-            end = checkpoint['records']
-            if type(end) is not int or not previous <= end <= count:
-                raise ValueError('candidate checkpoint has invalid record count')
-            previous = end
-        if previous != count:
-            raise ValueError('candidate records extend beyond the final checkpoint')
-        return records, checkpoints
+    target = os.environ.get('BATCH_REPLAY_EMULATOR')
+    if target:
+        from testing.batch_replay.meter.firestore import FirestoreMeter
+
+        meter_context = FirestoreMeter(target, ['go'])
+    else:
+        meter_context = nullcontext()
+    with meter_context as meter:
+        proxy = meter.endpoint('go') if meter else None
+        with candidate_process(binary, directory, proxy) as port:
+            request(port, 'POST', 'step', {'step': {'do': 'init', 'case': case}})
+            with meter.window() if meter else nullcontext():
+                records, checkpoints = drive(port, case)
+        if meter:
+            counts = meter.snapshot()['go']
+            checkpoints[-1]['firestore'] = {key: counts[key] for key in ('reads', 'writes', 'deletes')}
+    return records, checkpoints
+
+
+def drive(port, case):
+    checkpoints = []
+    for index, step in enumerate([*case['script'], {'do': 'checkpoint'}]):
+        request(port, 'POST', 'step', {'step': step})
+        if step['do'] == 'checkpoint':
+            checkpoint = json.loads(request(port, 'GET', 'checkpoint'))
+            if checkpoint['step'] != index:
+                raise ValueError('candidate checkpoint has unexpected step index')
+            checkpoints.append(checkpoint)
+    records = request(port, 'GET', 'records')
+    if not records or not records.endswith(b'\n'):
+        raise ValueError('candidate records must be nonempty newline-terminated JSONL')
+    count = records.count(b'\n')
+    previous = 0
+    for checkpoint in checkpoints:
+        end = checkpoint['records']
+        if type(end) is not int or not previous <= end <= count:
+            raise ValueError('candidate checkpoint has invalid record count')
+        previous = end
+    if previous != count:
+        raise ValueError('candidate records extend beyond the final checkpoint')
+    return records, checkpoints

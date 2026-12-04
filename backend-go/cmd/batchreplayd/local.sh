@@ -8,17 +8,18 @@ trap 'rm -rf -- "$scratch"' EXIT
 unset TEST_DATABASE_URL
 export REPLAY_TEMP="$scratch"
 export REPLAY_ROOT="$repo"
+export BATCH_METER_LOOPBACK=1
 (
     cd "$go_root"
     go build -o "$scratch/batchreplayd" ./cmd/batchreplayd
     go build -o "$scratch/batchcompare" ./cmd/batchcompare
 )
-"$go_root/scripts/with-postgres.sh" /bin/bash -c '
+"$repo/backend/testing/batch_replay/with-metered-postgres.sh" "$go_root/scripts/with-firestore.sh" /bin/bash -c '
     set -euo pipefail
     cd "$REPLAY_ROOT/backend"
     launcher="$REPLAY_TEMP/candidate"
-    printf "#!/bin/bash\nexec %q --database %q --fixtures %q \"\$@\"\n" \
-        "$REPLAY_TEMP/batchreplayd" "$TEST_DATABASE_URL" "$PWD/testing/batch_replay/fixtures" >"$launcher"
+    printf "#!/bin/bash\nexec %q --database %q --fixtures %q --firestore-seed %q \"\$@\"\n" \
+        "$REPLAY_TEMP/batchreplayd" "$TEST_DATABASE_URL" "$PWD/testing/batch_replay/fixtures" "$FIRESTORE_EMULATOR_HOST" >"$launcher"
     chmod +x "$launcher"
     if [[ ${1:-} == --go-aa && $# == 1 ]]; then
         exec /usr/bin/env -i PATH=/usr/bin:/bin PYTHONPATH="$PWD" PYTHONNOUSERSITE=1 \
@@ -38,5 +39,6 @@ export REPLAY_ROOT="$repo"
         chmod +x "$wrapper"
         comparator="$wrapper"
     fi
+    export BATCH_REPLAY_EMULATOR="$FIRESTORE_EMULATOR_HOST"
     exec ./testing/batch_replay/run.sh --candidate "$launcher" --comparator "$comparator" "$@"
 ' bash "$@"

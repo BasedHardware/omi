@@ -21,12 +21,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
 )
 
 type config struct {
-	listen, database, fixtures, sha string
+	listen, database, fixtures, sha, emulator, seedEndpoint string
 }
 
 func main() {
@@ -35,7 +33,12 @@ func main() {
 	flag.StringVar(&cfg.database, "database", "", "private local Postgres URL with create database rights")
 	flag.StringVar(&cfg.fixtures, "fixtures", "", "path to the pinned batch replay fixtures directory")
 	flag.StringVar(&cfg.sha, "sha", revision(), "implementation commit")
+	flag.StringVar(&cfg.emulator, "firestore", os.Getenv("BATCH_REPLAY_FIRESTORE_PROXY"), "loopback Firestore meter endpoint")
+	flag.StringVar(&cfg.seedEndpoint, "firestore-seed", "", "direct loopback Firestore endpoint for setup and observations")
 	flag.Parse()
+	if cfg.emulator == "" {
+		cfg.emulator = cfg.seedEndpoint
+	}
 	if flag.NArg() != 0 {
 		slog.Error("unexpected positional arguments")
 		os.Exit(2)
@@ -93,11 +96,11 @@ func serve(ctx context.Context, cfg config) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, cleanup()) }()
-	store, err := batchstub.OpenLegacy(bootstrap, caseURL)
+	store, err := openKernel(bootstrap, caseURL, cfg.emulator, cfg.seedEndpoint)
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer func() { err = errors.Join(err, store.close()) }()
 	lc := net.ListenConfig{}
 	listener, err := lc.Listen(ctx, "tcp4", cfg.listen)
 	if err != nil {
@@ -112,10 +115,15 @@ func serve(ctx context.Context, cfg config) (err error) {
 	if !ok {
 		return errors.New("expected a TCP listener")
 	}
-	handler := (&protocol{fixtures: cfg.fixtures, sha: cfg.sha, store: store}).routes()
+	meter, err := openMeter(bootstrap, database.String(), caseURL)
+	if err != nil {
+		return err
+	}
+	defer meter.close()
+	handler := (&protocol{fixtures: cfg.fixtures, sha: cfg.sha, replay: store, meter: meter}).routes()
 	server := &http.Server{
-		Handler: handler, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 9 * time.Second,
-		WriteTimeout: 9 * time.Second, IdleTimeout: 5 * time.Second,
+		Handler: handler, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 30 * time.Second, IdleTimeout: 5 * time.Second,
 	}
 	if encodeErr := json.NewEncoder(os.Stdout).Encode(map[string]int{"port": addr.Port}); encodeErr != nil {
 		return encodeErr

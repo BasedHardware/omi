@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
@@ -26,31 +25,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
-
-const (
-	replayOwners = "batch_pipeline_local_owners"
-	replayLedger = "sync_content_ledger_local"
-)
-
-// kernelQueueFixture bridges the remaining external settlement seam.
-type kernelQueueFixture struct {
-	queue  *queue.Store
-	commit queue.NewJob
-}
-
-func (f kernelQueueFixture) SettleExternalTx(ctx context.Context, tx pgx.Tx, owner, key string, token int64, _ queue.Outcome) error {
-	tag, err := tx.Exec(ctx, `UPDATE queue_jobs SET state='completed',outcome='success',ready_at=NULL,lease_until=NULL,
-        intent=NULL,intent_transient=false,step=$4
-        WHERE uid=$1 AND job_key=$2 AND lease_token=$3 AND state='leased' AND lease_until>clock_timestamp()`,
-		owner, key, token, batch.StepSettled)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return queue.ErrLease
-	}
-	return f.queue.EnqueueBatchTx(ctx, tx, owner, []queue.NewJob{f.commit})
-}
 
 type recordedPolicy struct{}
 

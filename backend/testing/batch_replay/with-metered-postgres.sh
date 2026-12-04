@@ -43,9 +43,19 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-"$pg_bin/initdb" -D "$cluster/data" -U postgres --auth-local=trust --auth-host=reject     --no-locale --encoding=UTF8 >"$cluster/init.log" 2>&1 || { cat "$cluster/init.log" >&2; exit 1; }
+auth_host=reject
+listen=''
+port=5432
+if [[ ${BATCH_METER_LOOPBACK:-0} == 1 ]]; then
+    auth_host=trust
+    listen=127.0.0.1
+    port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+    export TEST_DATABASE_URL="postgres://postgres@127.0.0.1:$port/postgres?sslmode=disable"
+fi
+"$pg_bin/initdb" -D "$cluster/data" -U postgres --auth-local=trust --auth-host="$auth_host"     --no-locale --encoding=UTF8 >"$cluster/init.log" 2>&1 || { cat "$cluster/init.log" >&2; exit 1; }
 cat >>"$cluster/data/postgresql.conf" <<CONF
-listen_addresses = ''
+listen_addresses = '$listen'
+port = $port
 autovacuum = off
 unix_socket_directories = '$cluster'
 shared_preload_libraries = 'pg_stat_statements'
@@ -59,7 +69,7 @@ CONF
 
 export BATCH_METER_PSQL="$pg_bin/psql"
 export BATCH_METER_SOCKET="$cluster"
-export BATCH_METER_ADMIN_URL="postgresql://postgres@/postgres?host=$cluster"
+export BATCH_METER_ADMIN_URL="postgresql://postgres@/postgres?host=$cluster&port=$port"
 export BATCH_METER_PYTHON_FROZEN_URL="postgresql://postgres@/batch_python_frozen?host=$cluster"
 export BATCH_METER_PYTHON_BASE_URL="postgresql://postgres@/batch_python_base?host=$cluster"
 export BATCH_METER_GO_URL="postgresql://postgres@/batch_go?host=$cluster"

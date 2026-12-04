@@ -99,15 +99,16 @@ def main():
 
     logging.disable(logging.CRITICAL)
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    case = None
     total, cases, insufficient = 0, 0, 0
-    try:
-        for case in cases_for(args.tier):
-            if not driveable(case):
-                insufficient += 1
-                print(f"{case['name']}: insufficient_evidence (simulator does not implement this case)", flush=True)
-                continue
-            cases += 1
+    expected_errors = (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError, HTTPException)
+    for case in cases_for(args.tier):
+        name = case['name']
+        if not driveable(case):
+            insufficient += 1
+            print(f'{name}: insufficient_evidence (simulator does not implement this case)', flush=True)
+            continue
+        phase = 'Python'
+        try:
             first = PythonReplay(case, sha, 11, 0, 1).run()
             if args.aa:
                 second = PythonReplay(case, sha, 31, 3600, 3).run()
@@ -118,8 +119,6 @@ def main():
                     left = first.emitter.records[: a['records']]
                     right = list(reversed(second.emitter.records[: b['records']]))
                     if comparator:
-                        # The CLI's right input requires a Go envelope. The
-                        # temporary transport copy changes envelope fields only.
                         tagged_right = [
                             {
                                 **row,
@@ -142,17 +141,21 @@ def main():
                         differences += aa_differences(left, right)
                 differences += sum(second.emitter.unattributed.values())
             else:
+                phase = 'Go'
                 with tempfile.TemporaryDirectory(prefix='batch-replay-') as temporary:
-                    records, _ = run_candidate(args.candidate, Path(temporary), case)
+                    records, checkpoints = run_candidate(args.candidate, Path(temporary), case)
+                print(f'{name}: cost {json.dumps(checkpoints[-1], sort_keys=True)}', flush=True)
+                phase = 'comparator'
                 candidate_sha = json.loads(records.split(b'\n', 1)[0])['envelope']['impl_sha']
                 differences = compare_streams(comparator, first.emitter.jsonl(), records, candidate_sha)
             differences += sum(first.emitter.unattributed.values())
-            total += differences
-            print(f"{case['name']}: {differences} differences", flush=True)
-    except (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError, HTTPException) as error:
-        name = case['name'] if case is not None else '(corpus)'
-        print(f'{name}: replay setup or input error ({type(error).__name__})', flush=True)
-        return 2
+        except expected_errors as error:
+            insufficient += 1
+            print(f'{name}: insufficient_evidence ({phase} {type(error).__name__})', flush=True)
+            continue
+        cases += 1
+        total += differences
+        print(f'{name}: {differences} differences', flush=True)
     print(f'Tier {args.tier}: {total} differences across {cases} cases, {insufficient} with insufficient evidence')
     return 2 if insufficient else int(total != 0)
 

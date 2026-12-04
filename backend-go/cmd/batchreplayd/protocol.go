@@ -14,23 +14,24 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 type protocol struct {
 	mu            sync.Mutex
 	fixtures, sha string
-	store         *queue.Store
-	replay        *batchstub.Replay
+	replay        *kernel
+	meter         *statementMeter
+	initialized   bool
 	index         int
 	last          *checkpoint
 	failed        bool
 }
 
 type checkpoint struct {
-	Step    int `json:"step"`
-	Records int `json:"records"`
+	Step       int    `json:"step"`
+	Records    int    `json:"records"`
+	Committed  int    `json:"committed_units"`
+	Statements *int64 `json:"postgres_statements"`
 }
 
 type stepRequest struct {
@@ -57,7 +58,7 @@ func (p *protocol) step(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "invalid replay request", http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(req.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(req.Context(), 28*time.Second)
 	defer cancel()
 	err := p.apply(ctx, input)
 	if err != nil {
@@ -71,7 +72,7 @@ func (p *protocol) step(w http.ResponseWriter, req *http.Request) {
 
 func (p *protocol) apply(ctx context.Context, input stepRequest) error {
 	if input.Step.Do == "init" {
-		if p.replay != nil || input.Step.Case == nil {
+		if p.initialized || p.replay == nil || input.Step.Case == nil {
 			return errors.New("expected one case")
 		}
 		c := input.Step.Case
@@ -79,17 +80,22 @@ func (p *protocol) apply(ctx context.Context, input stepRequest) error {
 		if err != nil {
 			return err
 		}
-		p.replay, err = batchstub.New(*c, timeline, p.sha, p.store, clock.System{})
+		p.replay.KernelCorpus, err = batchstub.OpenKernelCorpus(*c, timeline, p.sha)
+		p.initialized = err == nil
 		return err
 	}
-	if p.replay == nil || input.Step.Case != nil {
+	if !p.initialized || input.Step.Case != nil {
 		return errors.New("expected case initialization")
 	}
 	if err := p.replay.Step(ctx, input.Step.Step, p.index); err != nil {
 		return err
 	}
 	if input.Step.Do == "checkpoint" {
-		p.last = &checkpoint{Step: p.index, Records: p.replay.Count()}
+		statements, err := p.meter.count(ctx)
+		if err != nil {
+			return err
+		}
+		p.last = &checkpoint{Step: p.index, Records: p.replay.Count(), Committed: p.replay.committed, Statements: statements}
 	}
 	p.index++
 	return nil
