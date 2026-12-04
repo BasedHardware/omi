@@ -39,6 +39,8 @@ from database import users as users_db
 from database.dream_dirty import after_write
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
+from database.conversation_queue_flow import stage_conversation_flow
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from prometheus_client import Counter, REGISTRY
@@ -1727,7 +1729,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     source_revision = 0
     settle_enabled = terminal_settled.serving(uid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def _write_processing_result(transaction):
         nonlocal summary_receipt, summary_changed, delivery_outcome, ledger_stages, source_revision
         summary_receipt = None
@@ -1810,6 +1812,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 _offload_processing_transcript(uid, write_data, existing)
 
             summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
+            stage_conversation_flow(transaction, existing, write_data)
             ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
             delivery_outcome = summary_terminal_outcome(existing, write_data)
             summary_changed = processing_backlog.stage_transition(
@@ -1833,6 +1836,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         _offload_processing_transcript(uid, write_data)
 
         summary_receipt = summary_delivery.creation_result(write_data, uid)
+        stage_conversation_flow(transaction, {}, write_data)
         ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
         delivery_outcome = summary_terminal_outcome({}, write_data)
         summary_changed = processing_backlog.stage_transition(
@@ -1971,7 +1975,7 @@ def persist_processing_result_with_lifecycle(
     family_enabled = terminal_settled.serving(uid)
     repairs = []
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def _persist(transaction) -> Literal['stored', 'fenced'] | conversations_v3_fence.PersistenceDecline:
         nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, ledger_stages, source_revision
         nonlocal first_v3_summary
@@ -2265,6 +2269,7 @@ def persist_processing_result_with_lifecycle(
         # merge_result may restore a stored outline to an empty processing write.
         has_summary = write_data.get('summary_output_present')
         summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
+        stage_conversation_flow(transaction, existing, write_data)
         if has_summary and v3_metrics.first_summary_store(existing):
             write_data[v3_metrics.FIRST_SUMMARY_STORED_FIELD] = True
             first_v3_summary = existing
@@ -2382,6 +2387,7 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
     terminal_settled.stamp({}, conversation_data, now=datetime.now(timezone.utc), enabled=terminal_settled.serving(uid))
 
     def stage_create(transaction, data):
+        stage_conversation_flow(transaction, {}, data)
         if '_notes_identity' in data:
             _stage_notes_identity(transaction, user_ref, data, {})
         _offload_processing_transcript(uid, data)
@@ -4297,7 +4303,7 @@ def claim_conversation_status(
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def _claim(transaction):
         snapshot = conversation_ref.get(transaction=transaction)
         if not snapshot.exists:
@@ -4450,7 +4456,7 @@ def restore_conversation_from_discarded(uid: str, conversation_id: str, *, retur
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def _restore(transaction):
         snapshot = conversation_ref.get(transaction=transaction)
         if not getattr(snapshot, 'exists', False):
@@ -4486,6 +4492,7 @@ def restore_conversation_from_discarded(uid: str, conversation_id: str, *, retur
         due = summary_delivery.rearm_after_refusal_clear(current, restored)
         if due is not None:
             updates['summary_due_at'] = restored['summary_due_at'] = due
+        stage_conversation_flow(transaction, current, updates)
         transaction.update(conversation_ref, updates)
         return restored
 
@@ -5162,7 +5169,7 @@ def update_conversation_segments(
     v3_recording = [False]
     tail_language: list[str | None] = [None]
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def _write_segments(transaction):
         doc_snapshot = doc_ref.get(transaction=transaction)
         if not getattr(doc_snapshot, 'exists', False):
@@ -5396,6 +5403,7 @@ def update_conversation_segments(
         _merge_owner_diagnostics(prepared_payload, current, getattr(doc_ref, 'path', None))
         if replacement is not None:
             replacement.stage(transaction, doc_ref)
+        stage_conversation_flow(transaction, current, prepared_payload)
         transaction.update(doc_ref, prepared_payload)
         if planned is not None:
             return planned.with_segments(accepted)
@@ -5481,7 +5489,7 @@ def materialize_translation(
     source_digest = hashlib.sha256(source_text.encode('utf-8')).hexdigest()
     value_digest = hashlib.sha256(translated_text.encode('utf-8')).hexdigest()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def _write(transaction):
         # Kill-switch recheck at COMMIT time (Luna R3-4): a transaction retry
         # must not land a viewed result after the gate flipped off mid-flight.
@@ -5977,7 +5985,7 @@ def assign_sync_conversation(
 
     attempted: dict[str, str] = {}
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def assign(transaction, full_ids=frozenset()):
         clock.attempt()
         score_snapshots.clear()
@@ -6179,7 +6187,7 @@ def promote_final_pass_if_current(
     parent = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
     deletion = client.collection('account_deletions').document(uid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction):
         if not authoritative_for(uid):
             return False

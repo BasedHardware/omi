@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from config.batch_pipeline import scheduler_control_key
 from typing import Any
 
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 
 from database._client import get_data_plane_firestore_client
@@ -116,7 +118,7 @@ def _delete_job(
     """
     touched: list[tuple[str, str]] = []  # A2 shadow: documents to re-copy after commit
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def remove(transaction):
         touched.clear()
         if fence is not None:
@@ -127,6 +129,8 @@ def _delete_job(
         key = job['owner_key']
         result_ref = result_document(client, namespace, snapshot.id)
         result = result_ref.get(transaction=transaction).to_dict() or {}
+        flow.stage_job(transaction, job, {})
+        flow.stage_projection(transaction, result, 'erased')
         if retain_ordering and not result:
             result = (job.get('source_alias_fallback') or {}).get('log_slot') or {}
         owner_ref = client.collection(f'{namespace}_owners').document(key)
@@ -172,6 +176,7 @@ def retire_recording_audio_job(client, namespace, transaction, artifact, segment
         if path != erased_path or (generation and erased_generation and generation != erased_generation):
             return
 
+    flow.stage_job(transaction, job, {**job, 'state': 'privacy_blocked'})
     if job['state'] in {'ready', ALLOWANCE_HELD}:
         _detach_job(client, namespace, segment_id, job, transaction)
     transaction.update(
@@ -428,7 +433,7 @@ def _write_erased_result(transaction: Any, result_ref: Any, result: dict, owner_
 
 
 def _erase_result(client: Any, namespace: str, snapshot: Any, fence: Callable[[Any], None] | None = None) -> None:
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def erase(transaction):
         if fence is not None:
             fence(transaction)
@@ -437,6 +442,7 @@ def _erase_result(client: Any, namespace: str, snapshot: Any, fence: Callable[[A
             return
         owner_ref = client.collection(f'{namespace}_owners').document(result['owner_key'])
         owner = owner_ref.get(transaction=transaction).to_dict() or {}
+        flow.stage_projection(transaction, result, 'erased')
         _write_erased_result(transaction, snapshot.reference, result, owner_ref, owner)
 
     erase(client.transaction())

@@ -136,7 +136,8 @@ func TestF15AndF38CommitWinsAndTerminalProjectionIsExactlyOnce(t *testing.T) {
 	job := read(t, bench, jobs+"/"+claim.Intent.JobID)
 	shardPath := fmt.Sprintf("%s/%s-%02d", projectionCollection, projectionGeneration, projectionShard(claim.Intent.JobID))
 	shard := read(t, bench, shardPath)
-	if job["terminal_outcome"] != "success" || job["reconcile_after_at"] != nil ||
+	if !field[time.Time](job, "expires_at").Equal(field[time.Time](job, "completed_at").Add(90*24*time.Hour)) ||
+		job["terminal_outcome"] != "success" || job["reconcile_after_at"] != nil ||
 		shard["accepted"] != int64(1) || shard["leased"] != int64(0) || shard["success"] != int64(1) || shard["failure"] != nil {
 		t.Fatalf("closure: job %v projection %v", job, shard)
 	}
