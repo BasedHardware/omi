@@ -16696,4 +16696,22 @@ class AppLocalizationsTe extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'సమీపంలో లేదు ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'రికార్డ్ చేసినది';
+
+  @override
+  String get recapRecordedExplainer => 'ఈ సారాంశంలోని సంభాషణల్లో రికార్డ్ చేసిన ప్రసంగం.';
+
+  @override
+  String get recapScreenTimeTitle => 'స్క్రీన్ టైమ్';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac కోసం Omi నుండి. 5 నిమిషాల కంటే ఎక్కువ విరామాలు లెక్కించబడవు.';
+
+  @override
+  String get recapNoMemories => 'ఈ సారాంశంలో కొత్త జ్ఞాపకాలు లేవు.';
+
+  @override
+  String get recapNoTasks => 'ఈ సారాంశంలో కొత్త పనులు లేవు.';
 }

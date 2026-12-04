@@ -1,0 +1,6 @@
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS day,
+    round(max(if(cohort_name = 'treatment', multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', 100.0 * transcript_count / nullIf(eligible, 0), 100.0 * combined_count / nullIf(eligible, 0)), NULL)), 1) AS with_flags,
+    round(max(if(cohort_name = 'control', multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', 100.0 * transcript_count / nullIf(eligible, 0), 100.0 * combined_count / nullIf(eligible, 0)), NULL)), 1) AS without_flags
+FROM conversation_readiness_periods
+WHERE period_kind = 'day' AND audio_kind = 'all' AND cohort_name IN ('treatment', 'control') AND {filters(toDateTime(start_epoch) AS timestamp)}
+GROUP BY day ORDER BY day LIMIT 500

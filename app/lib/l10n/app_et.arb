@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Endiselt ühendatakse · hoidke see telefoni kõrval",
     "pairingDeviceTapToRetry": "Uuesti proovimiseks puudutage",
     "pairingStopConnecting": "Peata ühendamine",
-    "pairingNotNearbyCount": "Pole lähedal ({count})"
+    "pairingNotNearbyCount": "Pole lähedal ({count})",
+    "recapRecordedTitle": "Salvestatud",
+    "recapRecordedExplainer": "Selle kokkuvõtte vestlustes salvestatud kõne.",
+    "recapScreenTimeTitle": "Ekraaniaeg",
+    "recapScreenTimeExplainer": "Pärineb rakendusest Omi for Mac. Üle 5 minuti kestvaid pause ei arvestata.",
+    "recapNoMemories": "Selles kokkuvõttes pole uusi mälestusi.",
+    "recapNoTasks": "Selles kokkuvõttes pole uusi ülesandeid."
 }
