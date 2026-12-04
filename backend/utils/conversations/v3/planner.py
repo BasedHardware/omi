@@ -1133,6 +1133,9 @@ class Ownership:
         self._reach: dict[str, Any] = {}
         self._reach_from: dict[str, Any] = {}
         ended = [row for row in self.rows if ended_by_owner(row) and row['id'] in self.locked_ids]
+        # Historical duplicates may carry the same End. Unclaimed speech goes to the earliest End
+        # that could own it, then to its first conversation, independently of the store's load order.
+        self._ended = sorted(ended, key=lambda row: (row[CUT_FIELD], row['started_at'], row['id']))
         starts = sorted(r['started_at'] for r in self.rows) if ended else []
         for row in ended:
             cut = row[CUT_FIELD]
@@ -1187,10 +1190,8 @@ class Ownership:
             owner = next(
                 (
                     r
-                    for r in self.rows
-                    if r['id'] in self._reach
-                    and self._reach_from[r['id']] <= line['start'] < self._reach[r['id']]
-                    and not taken - {r['id']}
+                    for r in self._ended
+                    if self._reach_from[r['id']] <= line['start'] < self._reach[r['id']] and not taken - {r['id']}
                 ),
                 None,
             )

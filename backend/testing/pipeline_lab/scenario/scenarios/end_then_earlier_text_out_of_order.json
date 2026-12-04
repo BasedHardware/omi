@@ -179,10 +179,18 @@
       "holders": 1
     },
     {
+      "label": "the_last_file_is_in_no_other_conversation",
+      "conversation_of": "F3",
+      "holders": 1
+    },
+    {
       "no_hidden_with": "F1"
     },
     {
       "no_hidden_with": "F2"
+    },
+    {
+      "no_hidden_with": "F3"
     }
   ],
   "budget": {

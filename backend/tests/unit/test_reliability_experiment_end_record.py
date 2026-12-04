@@ -503,3 +503,27 @@ def test_the_landing_that_reaches_the_last_live_word_completes_the_transcript():
     assert end_record.caught_up({**row, policy.END_WORDS_UNTIL: None}, built(9.0)) is False
     assert end_record.caught_up(conversation(start=NOW, seconds=6), built(9.0)) is False
     assert end_record.caught_up(None, built(9.0)) is False
+
+
+def test_overlapping_reaches_of_historical_duplicate_ends_are_stable():
+    first = conversation('first', start=NOW, seconds=2, manual_end=True, **{planner.CUT_FIELD: END})
+    second = conversation(
+        'second', start=NOW + timedelta(seconds=6), seconds=2, manual_end=True, **{planner.CUT_FIELD: END}
+    )
+    for ordered in [(first, second), (second, first)]:
+        owner = planner.Ownership({row['id']: row for row in ordered})
+        assert owner.owner_of(line(4, 0.5))['id'] == 'first'
+
+
+def test_real_pause_between_expected_live_words_does_not_block_the_final_summary():
+    ends = [end(at=NOW + timedelta(seconds=60), lines=words((1, 2), (50, 51)))]
+    (prior,) = end_record.rows('u', ends, [], {})
+    row = {
+        **prior,
+        'started_at': NOW,
+        'transcript_segments': [
+            {'text': 'early', 'start': 0, 'end': 2},
+            {'text': 'late', 'start': 50, 'end': 51},
+        ],
+    }
+    assert end_record.caught_up(prior, row)

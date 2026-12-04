@@ -192,6 +192,9 @@ def rows(uid, ends, planned, existing, *, silence_gap=timedelta(minutes=5)) -> l
             planner.CUT_FIELD: at,
             policy.END_RECORD: True,
             policy.END_WORDS_UNTIL: finish,
+            policy.END_WORD_TIMES: sorted(
+                {min((entry[1] + entry[2]) / 2, finish.timestamp()) for line in lines for entry in line}
+            ),
             '_v3_claims': {},
         }
         # Counts only: the words themselves are never logged.
@@ -251,7 +254,7 @@ def caught_up(prior, row) -> bool:
     Stored text lands in pieces (10 s batch units). The first piece owes a pass (``first_stored_words``)
     and the ordinary rule allows one late rewrite, so a longer conversation would keep notes, memories
     and tasks from its first pieces only. The landing that reaches the last word the phone showed at End
-    is the one that completes the transcript: it owes one more pass, outside the row's one late rewrite.
+    and covers the expected live-word times owes one more pass, outside the row's one late rewrite.
     ``prior`` is the stored conversation and ``row`` the same conversation as this pass builds it; the
     service clears ``policy.END_WORDS_UNTIL`` on that landing, so the pass is owed once.
     """
@@ -260,4 +263,9 @@ def caught_up(prior, row) -> bool:
     if not isinstance(until, datetime) or not segments or not isinstance(row.get('started_at'), datetime):
         return False
     stored_until = _utc(row['started_at']) + timedelta(seconds=max(float(s.get('end') or 0) for s in segments))
-    return stored_until >= _utc(until) - CAUGHT_UP_SLACK
+    if stored_until < _utc(until) - CAUGHT_UP_SLACK:
+        return False
+    # The last chunk may arrive first. Check the live words' capture times individually, allowing
+    # real pauses in the talk. Earlier records with just the end instant retain their original rule.
+    expected = prior.get(policy.END_WORD_TIMES)
+    return not expected or all(map(live_tail.stored_word_coverage(row), expected))

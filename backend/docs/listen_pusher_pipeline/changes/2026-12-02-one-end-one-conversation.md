@@ -1,5 +1,7 @@
 # One End, one conversation
 
+See the [conversation ownership contract](../../listen_pusher_pipeline.mdx#conversation-ownership-after-end).
+
 Reliability experiment `end_open_conversation` (no new flag). Follows
 [an End with no stored text gets its conversation at once](2026-12-01-end-with-no-stored-text-gets-its-conversation.md),
 which shipped on 2026-12-02 and gave two Home rows for one End in two shapes. Off, nothing below runs.
@@ -45,7 +47,9 @@ note, memory or task.
   (`v3_manual_cut_at`, written only with the experiment on) and is the one conversation of that End,
   whether it was written from live words or built from stored text. It owns the unclaimed speech of the
   stretch that End closed, whenever it lands and in whatever order: from at most one silence gap before its
-  start, never before the previous End or the end of a conversation that started earlier, up to its End.
+  start, bounded by the previous End and the end of an earlier conversation. It stops at the earlier of its
+  End and a later row that starts at or after its last line. If two historical rows can reach the same
+  unclaimed speech, the earliest End wins, followed by conversation start and ID.
   Its own audio claim does not keep it from a line it reaches; another conversation's claim does. A row no
   stored End closed (ended by silence, still open, deleted) keeps the reach it had.
 - `planner.build`: such a row grows to the stored speech it is given, as a card grows to absorbed late
@@ -59,9 +63,10 @@ note, memory or task.
   waits for a later pass or for its stored text, as it does without the record (`record_fallback`,
   outcome `degraded`).
 - `end_record.caught_up`: a row written from live words keeps the instant of its last live word
-  (`v3_end_words_until`). The landing that brings its stored speech up to that instant completes the
-  transcript and owes one more summary pass, outside the one late rewrite and owed once, so notes, memories
-  and tasks rest on the whole text. Text that lands whole owes one pass, as before.
+  (`v3_end_words_until`) and the capture times of the live words. Stored speech must reach that instant
+  and cover each live-word time within the recogniser tolerance. A late missing middle piece can complete
+  this check and trigger one final pass for notes, memories and tasks. Real pauses require no stored words.
+  Text that lands whole owes one pass.
 
 Cost: one query for each pass that still has an End to write for and did not load its conversation, at
 most for the ten minutes the Ends are read. It replaces the id read that such a pass made before in the
@@ -75,6 +80,8 @@ conversations of shapes 1 to 3, each with its own summary and memory passes, are
   when it is stored before the End; a device test for late speech only would bring the order back in. A
   stored End carries no device today.
 - Rows already written twice stay as they are; nothing merges or removes them.
+- Separate legacy and v3 captures may overlap in time. Time or similar words alone cannot establish
+  that two devices recorded the same event. The ownership query uses v3-derived rows and the exact End.
 - A conversation ended by silence: its late speech follows `absorb_late_speech_enabled` and
   `planner.late_rewrite` as before.
 - A conversation built from stored text and closed by an End gets no extra summary pass for late pieces

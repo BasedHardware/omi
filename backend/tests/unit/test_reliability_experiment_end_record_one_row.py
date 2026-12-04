@@ -576,3 +576,29 @@ async def test_text_that_lands_whole_owes_one_pass_not_two(on, monkeypatch):
     account.summarised()
     await account.builds(20)
     assert account.rows[record_id]['v3_process_pending'] is False, 'a pass with nothing new owes nothing'
+
+
+@pytest.mark.asyncio
+async def test_missing_middle_chunk_keeps_the_final_summary_owed(on, monkeypatch):
+    account = Account(monkeypatch, ends=[stored_end(first=0, last=17.5)])
+    await account.builds(1)
+    account.summarised()
+    early = segment('early', 0, 4, words=30)
+    middle = segment('middle', 4, 11, words=30)
+    late = segment('late', 11, 17.5, words=30)
+
+    for elapsed, segments in [(7, (late,)), (15, (early, late))]:
+        account.lands(phone_file(*segments))
+        await account.builds(elapsed)
+        (row,) = account.home()
+        assert row[policy.END_WORDS_UNTIL] == at(17.5)
+        account.summarised()
+
+    account.lands(phone_file(early, middle, late))
+    await account.builds(24)
+    (row,) = account.home()
+    assert row[policy.END_WORDS_UNTIL] is None and row[policy.END_WORD_TIMES] is None and row['v3_process_pending']
+    assert [s[0] for s in offsets(row)] == ['early', 'middle', 'late']
+    account.summarised()
+    await account.builds(25)
+    assert not account.home()[0]['v3_process_pending']
