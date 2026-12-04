@@ -17,6 +17,7 @@ from testing.batch_push_chain import collect as rows
 from testing.batch_push_chain.common import RULES
 from testing.batch_push_chain.plans import Timing, arm_plan, small_plan
 from testing.batch_push_chain.stack import Stack, World, post_wake, wait_for
+from utils.batch_pipeline.projection_closing_retry import RETRY_DELAYS, RETRY_JITTER
 
 
 def boot(
@@ -121,9 +122,19 @@ QUIET = (
 )
 
 
+# A closing retry series keeps its own clock, not a serving pass's: after a failed owed or targeted attempt
+# the row is tried again after RETRY_DELAYS[tries], each stretched by up to RETRY_JITTER (a timeout jumps
+# straight to the longest). When another attempt closes the row first, its retry timer stays asleep until
+# that delay runs out, so an instance can still hold the entry after everything was delivered: a loaded
+# runner held one 16 s after delivery, past the three passes the other entries need (SCA-6659). Waiting the
+# whole series at its longest leaves only a leak of its own, never a timer on its way out.
+CLOSING_RETRY_QUIET_SECONDS = sum(delay * (1 + RETRY_JITTER) for delay in RETRY_DELAYS)
+
+
 def wait_quiet(world: World, seconds: float) -> list[dict]:
     """Once everything is delivered, each live instance must be seen holding nothing: no wake waiting or
-    retrying, no follow-up queued, owed or running, no owner drain. Returns the state each was last seen in."""
+    retrying, no follow-up queued, owed or running, no owner drain, no closing retry waiting or asleep.
+    Returns the state each was last seen in."""
     seen: dict[str, dict] = {}
 
     def quiet() -> bool:
@@ -162,7 +173,7 @@ def wait_timers(world: World, timing: Timing) -> dict:
 def finish(world: World, plan: dict, timing: Timing, **extra) -> dict:
     """Stop the world's processes in order (worker, then instances) and read back everything it wrote."""
     began = time.monotonic()
-    quiet = wait_quiet(world, 3 * timing.pass_period + 10)
+    quiet = wait_quiet(world, CLOSING_RETRY_QUIET_SECONDS + 3 * timing.pass_period + 10)
     timers = wait_timers(world, timing)
     settled = time.monotonic()
     workers = [world.stop_worker(worker) for worker in world.workers]
