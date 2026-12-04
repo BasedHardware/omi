@@ -44,6 +44,25 @@ def test_a_producer_token_writer_addressed_by_constant_is_found():
     assert list(candidates(source, 'backend/database/x.py')) == ['backend/database/x.py::take']
 
 
+@pytest.mark.parametrize('field, expected', [('status', ['backend/database/x.py::end']), ('notes', [])])
+def test_transaction_update_classifies_watched_fields_merged_into_local_payload(field, expected):
+    source = f"""
+def _completion_fields(closed):
+    if closed:
+        return {{{field!r}: 'completed'}}
+    return {{}}
+
+def end(conversation_ref, client, closed):
+    def _commit(transaction):
+        updates: dict = {{'last_update': 1}}
+        updates.update(_completion_fields(closed))
+        transaction.update(conversation_ref, updates)
+
+    return _commit(client.transaction())
+"""
+    assert list(candidates(source, 'backend/database/x.py')) == expected
+
+
 def test_a_conversation_delete_is_found():
     source = "def drop(uid, cid):\n    conversation_ref = make(uid, cid)\n    conversation_ref.delete()\n"
     assert list(candidates(source, 'backend/database/x.py')) == ['backend/database/x.py::drop']

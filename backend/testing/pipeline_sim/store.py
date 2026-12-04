@@ -420,9 +420,14 @@ class SimStore:
             job.get('privacy_generation'),
         ):
             return False
-        revoked = {**job, 'state': 'privacy_blocked', 'token': '', 'lease_until': 0.0, 'privacy_blocked_at': now}
-        if job['state'] in PROVIDER_STATES:
-            revoked['merge_pending'] = False
+        revoked = {
+            **job,
+            'state': 'privacy_blocked',
+            'token': '',
+            'lease_until': 0.0,
+            'privacy_blocked_at': now,
+            'merge_pending': False,
+        }
         self.apply(('jobs', segment_id), revoked)
         return True
 

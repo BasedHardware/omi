@@ -979,6 +979,7 @@ class QuarantineRecovery:
                     now - window,
                     limit=budget,
                     after=self._window_after[lane],
+                    catchup=lane == 'catchup',
                 )
             except Exception as error:
                 self._window_after[lane] = None
@@ -989,7 +990,7 @@ class QuarantineRecovery:
                 )
                 break
             full = len(rows) >= min(budget, 64)
-            for index, (segment_id, owner_id, enqueued_at) in enumerate(rows):
+            for index, (segment_id, owner_id, _, enqueued_at) in enumerate(rows):
                 if len(admitted) >= budget:
                     # The pass is full: the next one continues right after the last row taken.
                     rows, full = rows[:index], True
@@ -1000,7 +1001,8 @@ class QuarantineRecovery:
                     and experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id)
                 ):
                     admitted.append((segment_id, owner_id))
-                    oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
+                    if isinstance(enqueued_at, (float, int)):
+                        oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
             # A full page continues from its last row; a short one reached the newest unit, so the
             # next pass starts again at the window's oldest edge and finds what was refused since.
             self._window_after[lane] = {'at': rows[-1][2], 'id': rows[-1][0]} if full and rows else None
