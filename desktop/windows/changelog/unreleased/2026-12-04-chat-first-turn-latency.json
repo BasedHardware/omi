@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Chat first messages get to the first word much faster: the assistant no longer loads skill catalogs and editor-guide files into every chat turn, which on a self-hosted backend cut cold first-turn waits from ~100 s to under a minute."
+  ]
+}
