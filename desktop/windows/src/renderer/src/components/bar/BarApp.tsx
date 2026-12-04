@@ -689,6 +689,7 @@ export function BarApp(): React.JSX.Element {
                     draft={draft}
                     setDraft={setDraft}
                     onSubmit={(text) => sendFromBar(text, typedVoice)}
+                    onRetry={(text) => sendFromBar(text, typedVoice)}
                     limitNotice={limitNotice}
                     pttNotice={voiceSup.chip || ptt.hint || ptt.error || hubOrb.hint || null}
                     pttKeyDown={ptt.onKeyDown}

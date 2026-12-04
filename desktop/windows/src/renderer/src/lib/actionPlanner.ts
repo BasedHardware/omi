@@ -134,6 +134,12 @@ export async function planActions(text: string, deps: PlannerDeps): Promise<Plan
     // Debug-level raw output: a model that emits malformed plan JSON (common
     // with small local models) is otherwise impossible to diagnose.
     console.debug('[actionPlanner] plan parse failed; raw output:', raw)
+    if (typeof window !== 'undefined') {
+      const chatPlannerDebug = (
+        window as unknown as { omi?: { chatPlannerDebug?: (message: string) => void } }
+      ).omi?.chatPlannerDebug
+      chatPlannerDebug?.(`plan parse failed; raw output: ${raw}`)
+    }
     // Distinguish a botched PLAN from a prose decline. Plan-shaped JSON (it has
     // "steps") that failed to validate is a failed action attempt → error: do
     // NOT fall through to chat, because the conversational backend answers an

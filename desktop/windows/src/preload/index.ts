@@ -379,6 +379,7 @@ const omi: OmiBridgeApi = {
   codingAgentCodexKeyStatus: () => ipcRenderer.invoke('codingAgent:codexKeyStatus'),
   codingAgentSetCodexKey: (key: string) => ipcRenderer.invoke('codingAgent:setCodexKey', key),
   chatGetEngine: () => ipcRenderer.invoke('chat:getEngine'),
+  chatPlannerDebug: (message: string) => ipcRenderer.send('chat:plannerDebug', message),
   mainChatSend: (args: MainChatSendArgs) => ipcRenderer.invoke('mainChat:send', args),
   mainChatCancel: (runId: string) => ipcRenderer.invoke('mainChat:cancel', runId),
   onMainChatEvent: (cb: (event: MainChatEvent) => void) => {

@@ -72,6 +72,22 @@ describe('looksLikeRawPlan', () => {
 })
 
 describe('planActions', () => {
+  it('sends malformed planner output to the main-process debug log', async () => {
+    const raw = '{"steps":[broken'
+    const chatPlannerDebug = vi.fn()
+    vi.stubGlobal('window', { omi: { chatPlannerDebug } })
+    try {
+      const result = await planActions('open settings', {
+        getSnapshot: async () => snapshot,
+        callLLM: async () => raw
+      })
+      expect(result).toMatchObject({ ok: false, kind: 'error' })
+      expect(chatPlannerDebug).toHaveBeenCalledWith(`plan parse failed; raw output: ${raw}`)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('fetches a snapshot and returns the parsed plan in one LLM call', async () => {
     const getSnapshot = vi.fn().mockResolvedValue(snapshot)
     const llm = vi.fn().mockResolvedValue(

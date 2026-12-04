@@ -1266,6 +1266,8 @@ export type OmiBridgeApi = {
    *  final outcome. Streaming progress arrives via onMainChatEvent, keyed by runId
    *  (and tagged with the caller's requestId). DARK: no renderer consumer yet. */
   mainChatSend: (args: MainChatSendArgs) => Promise<MainChatResult>
+  /** Write bounded planner diagnostics through the main-process logger. */
+  chatPlannerDebug: (message: string) => void
   /** Request cancellation of an in-flight main-chat run. Resolves true when the
    *  kernel accepted the cancellation. */
   mainChatCancel: (runId: string) => Promise<boolean>
