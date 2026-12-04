@@ -221,10 +221,13 @@ def spent(client):
     return deepcopy(job['recovery'])
 
 
-def test_operator_silence_preserves_paid_intent_and_replay_is_once(setup, monkeypatch, legacy_dependencies):
+@pytest.mark.parametrize('parked', [False, True])
+def test_operator_silence_preserves_paid_intent_and_replay_is_once(setup, monkeypatch, legacy_dependencies, parked):
     client, store, binding, _, stt, _ = setup
     enable(monkeypatch, legacy_dependencies)
     old = spent(client)
+    if parked:
+        row(client).update(state='quarantine_parked', recovery_state='parked')
     protocol = SilenceDispositionStore(store, server_flags=SERVING_ENV)
     job = protocol.prepare_silence('bad', binding.owner_id, 'plan', 100)
     token = job['silence_disposition']['token']

@@ -236,6 +236,7 @@ def main():
     configure_rollout_runtime()
     from google.cloud import firestore, storage
     from google.cloud.firestore_v1.base_query import FieldFilter
+    from database.batch_pipeline_quarantine_recovery import silence_disposition_eligible
     from database.batch_pipeline_store import FirestoreStore
     from utils.batch_pipeline.artifact_policy import create_artifact_store
     from config.batch_pipeline import empty_asr_disposition_enabled
@@ -287,15 +288,8 @@ def main():
         job = doc.to_dict() or {}
         if job.get('owner_id') != uid or not 0 < job.get('quarantined_at', 0) <= cutoff:
             continue
-        if job.get('silence_disposition') or (
-            (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held')
-            or (
-                args.segment_id
-                and job.get('state') in {'quarantined', 'quarantine_parked'}
-                and job.get('recovery_state') in {'held', 'parked'}
-                and not job.get('recovery')
-                and (job.get('worker_failure') or {}).get('reason') == 'empty_asr'
-            )
+        if job.get('silence_disposition') or silence_disposition_eligible(
+            job, include_unattempted=bool(args.segment_id)
         ):
             selected.append((doc.id, fingerprint(job)))
     require(len(selected) == args.expect_count, 'cohort_count_changed')

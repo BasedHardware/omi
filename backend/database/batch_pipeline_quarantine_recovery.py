@@ -1099,14 +1099,17 @@ def cancel_fenced_recovery(store, segment_id):
     return cancelled
 
 
-def silence_disposition_eligible(job):
+def silence_disposition_eligible(job, *, include_unattempted=True):
     if job.get('state') not in {'quarantined', 'quarantine_parked'}:
         return False
-    if job.get('recovery_state') == 'failed_held':
-        return bool((job.get('recovery') or {}).get('settled_at'))
+    recovery_state = job.get('recovery_state')
+    intent = job.get('recovery') or {}
+    if recovery_state == 'failed_held' or (recovery_state == 'parked' and intent):
+        return bool(intent.get('settled_at'))
     return (
-        job.get('recovery_state') in {'held', 'parked'}
-        and not job.get('recovery')
+        include_unattempted
+        and recovery_state in {'held', 'parked'}
+        and not intent
         and (job.get('worker_failure') or {}).get('reason') == 'empty_asr'
     )
 

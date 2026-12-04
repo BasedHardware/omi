@@ -766,7 +766,7 @@ async def _upload_languages(
         language = input_language = 'multi'
     if admission_language is not None:
         language = input_language = admission_language
-    elif not sampled and (mode is not LegacySyncMode.ON or target.get('record_lane_owner') == 'batch_sync_v1'):
+    elif not sampled and (target.get('record_lane_owner') == 'batch_sync_v1' or keep_unsupported):
         unsupported = declared_unsupported_language(target, user)
         if unsupported and known_unsupported_batch_language(unsupported):
             language = input_language = unsupported
