@@ -1,3 +1,11 @@
+package rules
+
+import (
+	"math"
+	"slices"
+	"time"
+)
+
 // Projection rule coverage (B18–B22):
 //
 //   - Predecessor order, multipart continuation and holds: TestProjectPartsKeepsOrderAndHold.
@@ -12,17 +20,11 @@
 //
 // B21 claim identity and lease expiry are checked by the guarded shell. These
 // rules decide from its current transactional facts and issue no side effects.
-package rules
-
-import (
-	"math"
-	"slices"
-	"time"
-)
 
 // ProjectionAction is the next pure assignment or failure disposition.
 type ProjectionAction string
 
+// Assignment and retry actions.
 const (
 	ProjectAssign         ProjectionAction = "assign"
 	ProjectEmpty          ProjectionAction = "empty"
@@ -43,6 +45,7 @@ const (
 // reported as ValueError (projection.py:179-221).
 type ProjectionFailure string
 
+// Failure categories passed by projection adapters.
 const (
 	FailureNone                ProjectionFailure = ""
 	FailureReplay              ProjectionFailure = "replay"
@@ -60,6 +63,7 @@ const (
 // ProjectionHoldReason records why recovery owns a unit whose ordering can settle.
 type ProjectionHoldReason string
 
+// Durable projection hold reasons.
 const (
 	HoldAmbiguousGeneration ProjectionHoldReason = "ambiguous_generation"
 	HoldConflict            ProjectionHoldReason = "conflict"

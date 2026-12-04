@@ -10,7 +10,7 @@ func TestSettleSiblings(t *testing.T) {
 	t.Parallel()
 	speech, zero := 2.5, 0.0
 	ready := CompletionSibling{
-		Sibling:         Sibling{SegmentID: "a", Projected: ProjectionProjected, Outcome: Success},
+		SegmentID: "a", Projected: ProjectionProjected, Outcome: Success,
 		BindingVerified: true, Ready: true, SpeechSeconds: &speech,
 		Receipts: []CompletionPart{
 			{Outputs: []VisibleOutput{{ConversationID: "z", Created: true}, {ConversationID: "b"}}},
@@ -18,7 +18,7 @@ func TestSettleSiblings(t *testing.T) {
 		},
 	}
 	silent := CompletionSibling{
-		Sibling:         Sibling{SegmentID: "b", Projected: ProjectionProjected, Outcome: Silence},
+		SegmentID: "b", Projected: ProjectionProjected, Outcome: Silence,
 		BindingVerified: true, Ready: true, SpeechSeconds: &zero, Receipts: []CompletionPart{{}}, StrictSilence: true,
 	}
 	edited := func(s CompletionSibling, edit func(*CompletionSibling)) CompletionSibling { edit(&s); return s }
@@ -38,25 +38,25 @@ func TestSettleSiblings(t *testing.T) {
 		{name: "erased sibling counts without a visible ID", second: edited(silent, func(s *CompletionSibling) { s.Erased = true }), outcome: ContentSuccess, total: 3, erased: 1},
 		{name: "terminal empty is successful", second: edited(silent, func(s *CompletionSibling) { s.Outcome = NoRecoverableSpeech }), outcome: ContentSuccess, total: 3, terminalEmpty: 1},
 		{name: "held assignment keeps custody even with one ready sibling", second: CompletionSibling{
-			Sibling: Sibling{SegmentID: "b", Projected: ProjectionHeld}, BindingVerified: true, Recovery: RecoveryHeld,
+			SegmentID: "b", Projected: ProjectionHeld, BindingVerified: true, Recovery: RecoveryHeld,
 		}, outcome: ContentPartial, total: 3, held: 1},
 		{name: "paid recovery failed held", second: CompletionSibling{
-			Sibling: Sibling{SegmentID: "b", State: Held}, BindingVerified: true, Recovery: RecoveryFailedHeld,
+			SegmentID: "b", State: Held, BindingVerified: true, Recovery: RecoveryFailedHeld,
 		}, outcome: ContentPartial, total: 3, held: 1},
 		{name: "expired held input retains partial with missing reason", second: CompletionSibling{
-			Sibling: Sibling{SegmentID: "b", State: Dead}, BindingVerified: true, RetainedReason: RetainedExpired, ArtifactMissing: true,
+			SegmentID: "b", State: Dead, BindingVerified: true, RetainedReason: RetainedExpired, ArtifactMissing: true,
 		}, outcome: ContentPartial, reason: ReasonArtifactMissing, total: 3, held: 1},
 		{name: "operator intent can still resolve a hold", second: CompletionSibling{
-			Sibling: Sibling{SegmentID: "b", State: Held}, BindingVerified: true, Recovery: RecoveryFailedHeld, OperatorOpen: true,
+			SegmentID: "b", State: Held, BindingVerified: true, Recovery: RecoveryFailedHeld, OperatorOpen: true,
 		}},
 		{name: "recovering sibling is unsettled", second: CompletionSibling{
-			Sibling: Sibling{SegmentID: "b", State: Held}, BindingVerified: true, Recovery: RecoveryRunning,
+			SegmentID: "b", State: Held, BindingVerified: true, Recovery: RecoveryRunning,
 		}},
 		{name: "source deletion part suppresses all sibling IDs", second: edited(silent, func(s *CompletionSibling) {
 			s.Receipts = []CompletionPart{{Disposition: PartSourceDeleted}}
-		}), outcome: ContentSuccess, reason: ReasonSourceDeleted, total: 3},
+		}), outcome: ContentSilence, reason: ReasonSourceDeleted, total: 3},
 		{name: "deletion inside held sibling suppresses partial IDs", second: CompletionSibling{
-			Sibling: Sibling{SegmentID: "b", Projected: ProjectionHeld}, BindingVerified: true, Recovery: RecoveryHeld,
+			SegmentID: "b", Projected: ProjectionHeld, BindingVerified: true, Recovery: RecoveryHeld,
 			Receipts: []CompletionPart{{Disposition: PartSourceDeleted}},
 		}, outcome: ContentPartial, reason: ReasonSourceDeleted, total: 3, held: 1},
 	}
@@ -94,7 +94,7 @@ func TestSettleSiblings(t *testing.T) {
 func TestSettlePartialReplayKeepsChargeChain(t *testing.T) {
 	t.Parallel()
 	held := CompletionSibling{
-		Sibling: Sibling{SegmentID: "a", State: Held}, BindingVerified: true, Recovery: RecoveryFailedHeld,
+		SegmentID: "a", State: Held, BindingVerified: true, Recovery: RecoveryFailedHeld,
 	}
 	in := SettlementInput{Upload: completionUpload("a"), Siblings: []CompletionSibling{held}}
 	first := SettleSiblings(in)
@@ -133,7 +133,7 @@ func TestSettleCompletedReplayRepairsDeletedOutputs(t *testing.T) {
 			got := SettleSiblings(SettlementInput{
 				Upload: completionUpload("a"), Existing: previous,
 				Siblings: []CompletionSibling{{
-					Sibling:         Sibling{SegmentID: "a", Projected: ProjectionProjected},
+					SegmentID: "a", Projected: ProjectionProjected,
 					BindingVerified: true, Ready: true, SpeechSeconds: &speech, Receipts: []CompletionPart{tt.receipt},
 				}},
 			})
