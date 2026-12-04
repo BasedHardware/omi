@@ -16,6 +16,7 @@ func TestHomeWriteTracksContentInvalidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			writes, err := stageHome(Ref{Owner: "owner", ID: "capture"}, tc.fields)
 			if err != nil {
 				t.Fatal(err)
