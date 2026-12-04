@@ -267,3 +267,21 @@ func deleteErasedUnits(ctx context.Context, tx pgx.Tx, scope batch.EraseScope) e
 		scope.Owner.ID, scope.Owner.Epoch)
 	return err
 }
+
+// unitWriteFence evaluates locally established authority while the owner lock is held.
+func unitWriteFence(ctx context.Context, tx pgx.Tx, key batch.UnitKey) error {
+	var upload string
+	var subjects []string
+	var allowed bool
+	err := tx.QueryRow(ctx, `SELECT u.upload_id,u.conversation_ids,u.privacy_generation>=o.erased_generation
+        FROM batch_units u JOIN batch_owners o USING (uid,engine_epoch)
+        WHERE u.uid=$1 AND u.engine_epoch=$2 AND u.unit_id=$3`, key.OwnerID, key.Epoch, key.SegmentID).
+		Scan(&upload, &subjects, &allowed)
+	if err != nil {
+		return absent(err)
+	}
+	if !allowed {
+		return queue.ErrErased
+	}
+	return checkSubjects(ctx, tx, ownerOf(key), upload, subjects)
+}

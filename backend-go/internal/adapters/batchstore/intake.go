@@ -15,12 +15,12 @@ import (
 
 // Prepare persists the complete inert sibling set. The receipt supplies the content ID at activation.
 func (s *Store) Prepare(ctx context.Context, a queue.Admitting, decision rules.AdmissionDecision) (rules.AdmissionDecision, error) {
-	return s.PrepareUpload(ctx, a, batch.Upload{}, decision)
+	return s.PrepareUpload(ctx, a, batch.Upload{}, decision, queue.NewJob{})
 }
 
-// PrepareUpload also reserves the content identity and inventories the input archive
-// before the remote receipt exists. Use it when the staged upload is available.
-func (s *Store) PrepareUpload(ctx context.Context, a queue.Admitting, upload batch.Upload, decision rules.AdmissionDecision) (rules.AdmissionDecision, error) {
+// PrepareUpload reserves the content key and inventories the archive before the
+// remote receipt exists. It inserts the recovery obligation in the same transaction.
+func (s *Store) PrepareUpload(ctx context.Context, a queue.Admitting, upload batch.Upload, decision rules.AdmissionDecision, recovery queue.NewJob) (rules.AdmissionDecision, error) {
 	if err := a.Err(); err != nil {
 		return rules.AdmissionDecision{}, err
 	}
@@ -33,13 +33,26 @@ func (s *Store) PrepareUpload(ctx context.Context, a queue.Admitting, upload bat
 	err := s.ownerTx(ctx, owner, false, func(tx pgx.Tx) error {
 		var err error
 		stored, err = prepare(ctx, tx, owner, upload, decision)
-		return err
+		if err != nil {
+			return err
+		}
+		if recovery.Key == "" || stored.Disposition != rules.Accepted || stored.UploadID != recovery.Subject {
+			return nil
+		}
+		if s.queue == nil {
+			return ErrQueueWiring
+		}
+		if recovery.Tenant != owner.ID || recovery.Kind != "batch_admission_recovery" ||
+			recovery.Key != fmt.Sprintf("ba:%d:%s:%d:%s", len(owner.ID), owner.ID, owner.Epoch, stored.UploadID) {
+			return ErrScope
+		}
+		return s.queue.EnqueueBatchTx(ctx, tx, owner.ID, []queue.NewJob{recovery})
 	})
 	return stored, err
 }
 
 func validatePreparation(tenant string, upload batch.Upload, decision rules.AdmissionDecision) error {
-	if decision.Disposition != rules.Accepted || decision.Digest == "" ||
+	if (decision.Disposition != rules.Accepted && decision.Disposition != rules.CacheHit) || decision.Digest == "" ||
 		decision.UploadID == "" || len(decision.Units) < 1 || len(decision.Units) > 128 {
 		return ErrScope
 	}
@@ -85,16 +98,25 @@ func prepare(ctx context.Context, tx pgx.Tx, owner batch.Owner, upload batch.Upl
 	}
 	if err == nil {
 		if digest != decision.Digest {
-			return rules.AdmissionDecision{}, ErrConflict
+			return rules.AdmissionDecision{Disposition: rules.Busy, UploadID: uploadID}, nil
 		}
 		if state == "fenced" {
 			return rules.AdmissionDecision{}, queue.ErrErased
 		}
-		stored, err := readPrepared(ctx, tx, owner, uploadID)
+		stored, readErr := readPrepared(ctx, tx, owner, uploadID)
+		if readErr != nil {
+			return rules.AdmissionDecision{}, readErr
+		}
+		if fenceErr := checkIntakeFence(ctx, tx, owner, generation, uploadID, upload.ConversationID, stored.Units); fenceErr != nil {
+			return rules.AdmissionDecision{}, fenceErr
+		}
 		if state == "admitted" {
 			stored.Disposition = rules.CacheHit
 		}
-		return stored, err
+		return stored, nil
+	}
+	if decision.Disposition == rules.CacheHit {
+		return rules.AdmissionDecision{}, queue.ErrAbsent
 	}
 	if err := checkIntakeFence(ctx, tx, owner, generation, decision.UploadID, upload.ConversationID, decision.Units); err != nil {
 		return rules.AdmissionDecision{}, err
@@ -161,13 +183,15 @@ func readPrepared(ctx context.Context, tx pgx.Tx, owner batch.Owner, uploadID st
 	if state == "fenced" {
 		return rules.AdmissionDecision{}, queue.ErrErased
 	}
-	rows, err := tx.Query(ctx, `SELECT envelope,initial_state,reason,initial_result FROM batch_units
+	rows, err := tx.Query(ctx, `SELECT envelope,initial_state,reason,initial_result,capture_at_s FROM batch_units
         WHERE uid=$1 AND engine_epoch=$2 AND upload_id=$3 ORDER BY ordinal`, owner.ID, owner.Epoch, uploadID)
 	if err != nil {
 		return rules.AdmissionDecision{}, fmt.Errorf("read prepared batch units: %w", err)
 	}
 	var item rules.AdmissionUnit
-	_, err = pgx.ForEachRow(rows, []any{&item.Unit, &item.State, &item.Reason, &item.Result}, func() error {
+	var capture float64
+	_, err = pgx.ForEachRow(rows, []any{&item.Unit, &item.State, &item.Reason, &item.Result, &capture}, func() error {
+		item.Unit.Position.CaptureAt = capture
 		decision.Units = append(decision.Units, item)
 		item = rules.AdmissionUnit{}
 		return nil
@@ -219,4 +243,26 @@ func (s *Store) CancelPreparation(ctx context.Context, g queue.Guarded, owner ba
         WHERE uid=$1 AND engine_epoch=$2 AND unit_id IN (SELECT unit_id FROM units)`, owner.ID, owner.Epoch, uploadID)
 		return err
 	})
+}
+
+// PreparedAuthority returns the durable content key and exact conversation
+// scope that the recovery worker must verify against the remote ledger.
+func (s *Store) PreparedAuthority(ctx context.Context, g queue.Guarded, owner batch.Owner, uploadID string) (batch.Authority, error) {
+	if err := g.Err(); err != nil {
+		return batch.Authority{}, err
+	}
+	if err := validOwner(g.Tenant(), owner); err != nil {
+		return batch.Authority{}, err
+	}
+	authority := batch.Authority{Owner: owner, UploadID: uploadID}
+	err := s.ownerTx(ctx, owner, false, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT content_id,privacy_generation,ARRAY(
+            SELECT DISTINCT subject COLLATE "C" FROM batch_units u,unnest(u.conversation_ids) subject
+            WHERE u.uid=$1 AND u.engine_epoch=$2 AND u.upload_id=$3 ORDER BY subject COLLATE "C"
+        ) FROM batch_uploads
+        WHERE uid=$1 AND engine_epoch=$2 AND upload_id=$3 AND content_id IS NOT NULL AND state<>'fenced'`,
+			owner.ID, owner.Epoch, uploadID).Scan(&authority.ContentID, &authority.PrivacyGeneration, &authority.ConversationIDs)
+		return absent(err)
+	})
+	return authority, err
 }

@@ -82,17 +82,18 @@ func saveGrant(ctx context.Context, tx pgx.Tx, lease batch.ExternalLease, grant 
 func leasedUnit(ctx context.Context, tx pgx.Tx, lease batch.ExternalLease) (batch.Unit, error) {
 	var unit batch.Unit
 	var kind string
+	var capture float64
 	key := lease.Key
 	// Lock the queue claim until the grant commits. A revoke, settlement or renewal
 	// cannot change the token after this observation and before the write.
-	err := tx.QueryRow(ctx, `SELECT u.envelope,q.kind FROM batch_units u
+	err := tx.QueryRow(ctx, `SELECT u.envelope,q.kind,u.capture_at_s FROM batch_units u
         JOIN batch_owners o USING (uid,engine_epoch)
         JOIN queue_jobs q ON q.uid=u.uid AND q.subject COLLATE "C"=u.unit_id
         WHERE u.uid=$1 AND u.engine_epoch=$2 AND u.unit_id=$3 AND u.state='pending'
         AND u.privacy_generation >= o.erased_generation AND q.job_key=$4
         AND q.lease_token=$5 AND q.attempts=$6 AND q.state='leased' AND NOT q.initializing
         AND q.lease_until > clock_timestamp() FOR UPDATE OF q`,
-		key.OwnerID, key.Epoch, key.SegmentID, lease.JobKey, lease.Token, lease.Attempt).Scan(&unit, &kind)
+		key.OwnerID, key.Epoch, key.SegmentID, lease.JobKey, lease.Token, lease.Attempt).Scan(&unit, &kind, &capture)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return batch.Unit{}, queue.ErrLease
 	}
@@ -104,6 +105,10 @@ func leasedUnit(ctx context.Context, tx pgx.Tx, lease batch.ExternalLease) (batc
 	})
 	if err != nil || expected.Key != lease.JobKey || expected.Kind != kind || unit.Route != rules.Parakeet {
 		return batch.Unit{}, queue.ErrLease
+	}
+	unit.Position.CaptureAt = capture
+	if err := unitWriteFence(ctx, tx, key); err != nil {
+		return batch.Unit{}, err
 	}
 	return unit, nil
 }

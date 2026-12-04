@@ -54,20 +54,20 @@ func (s *Store) activateUpload(ctx context.Context, tx pgx.Tx, receipt batch.Adm
 	if generation != auth.PrivacyGeneration || digest != receipt.Digest || (content != nil && *content != auth.ContentID) {
 		return ErrConflict
 	}
-	if state == "admitted" {
-		return nil
-	}
 	decision, err := readPrepared(ctx, tx, auth.Owner, auth.UploadID)
 	if err != nil {
 		return err
 	}
-	if err := checkIntakeFence(ctx, tx, auth.Owner, generation, auth.UploadID, "", decision.Units); err != nil {
+	if err = checkIntakeFence(ctx, tx, auth.Owner, generation, auth.UploadID, "", decision.Units); err != nil {
 		return err
 	}
-	if err := checkSubjects(ctx, tx, auth.Owner, auth.UploadID, auth.ConversationIDs); err != nil {
+	if err = checkSubjects(ctx, tx, auth.Owner, auth.UploadID, auth.ConversationIDs); err != nil {
 		return err
 	}
-	if err := s.enqueueSiblings(ctx, tx, auth, decision, jobs); err != nil {
+	if state == "admitted" {
+		return nil
+	}
+	if err = s.enqueueSiblings(ctx, tx, auth, decision, jobs); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `WITH admitted AS (
