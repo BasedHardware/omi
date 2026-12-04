@@ -34,7 +34,7 @@ type PCMChunkSink interface {
 // ManifestSource rebuilds a Python-compatible playback file list from all the
 // current authorized storage inventory, including earlier uploads.
 type ManifestSource interface {
-	Manifest(ctx context.Context, g queue.Guarded, target string) ([]document, error)
+	Manifest(ctx context.Context, g queue.Guarded, target string) ([]map[string]any, error)
 }
 
 // RangeAudio materializes the legacy full/partial policy while delegating
@@ -74,7 +74,7 @@ func (r RangeAudio) Stage(ctx context.Context, g queue.Guarded, plan AudioPlan) 
 		}
 		ref, err := r.Sink.PutPCM(ctx, g, PCMChunk{plan.Source, plan.Target, plan.Protection, span.Timestamp, selected})
 		if err != nil {
-			return nil, err
+			return nil, objectGone(err)
 		}
 		refs = append(refs, ref)
 	}

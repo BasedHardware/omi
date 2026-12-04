@@ -19,7 +19,7 @@ import (
 // and complete playback manifest codecs. It performs no conversation writes.
 type AudioRenditions interface {
 	Stage(ctx context.Context, g queue.Guarded, plan AudioPlan) ([]batch.ObjectRef, error)
-	Manifest(ctx context.Context, g queue.Guarded, target string) ([]document, error)
+	Manifest(ctx context.Context, g queue.Guarded, target string) ([]map[string]any, error)
 }
 
 // ObjectAudio performs generation-matched private object copies. The current

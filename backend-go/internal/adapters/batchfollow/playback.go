@@ -37,7 +37,7 @@ type Audio interface {
 	Stage(ctx context.Context, g queue.Guarded, plan AudioPlan) ([]batch.ObjectRef, error)
 	Copy(ctx context.Context, g queue.Guarded, source batch.ObjectRef, target string) (batch.ObjectRef, error)
 	Current(ctx context.Context, g queue.Guarded, ref batch.ObjectRef) error
-	Manifest(ctx context.Context, g queue.Guarded, target string) ([]document, error)
+	Manifest(ctx context.Context, g queue.Guarded, target string) ([]map[string]any, error)
 }
 
 type copyReceipt struct {
@@ -187,16 +187,11 @@ func (s Store) PublishPlayback(ctx context.Context, g queue.Guarded, part batch.
 	if len(state.previous.Chunks) == 0 {
 		return target, nil
 	}
+	if !part.PublishAudioFiles || state.row["v3_derived"] == true {
+		return target, s.checkPlaybackObjects(ctx, g, part.Audio, state.previous.Chunks)
+	}
 	if err := objectGone(s.Audio.Current(ctx, g, part.Audio)); err != nil {
 		return "", err
-	}
-	for _, chunk := range state.previous.Chunks {
-		if err := objectGone(s.Audio.Current(ctx, g, batch.ObjectRef(chunk))); err != nil {
-			return "", err
-		}
-	}
-	if !part.PublishAudioFiles || state.row["v3_derived"] == true {
-		return target, nil
 	}
 	files, err := s.Audio.Manifest(ctx, g, target)
 	if err != nil {
@@ -205,7 +200,22 @@ func (s Store) PublishPlayback(ctx context.Context, g queue.Guarded, part batch.
 	if len(files) == 0 {
 		return "", ErrPlaybackChanged
 	}
+	if err := s.checkPlaybackObjects(ctx, g, part.Audio, state.previous.Chunks); err != nil {
+		return "", err
+	}
 	return s.updateManifest(ctx, g, part, target, state.row["audio_files"], files)
+}
+
+func (s Store) checkPlaybackObjects(ctx context.Context, g queue.Guarded, source batch.ObjectRef, chunks []copyObject) error {
+	if err := objectGone(s.Audio.Current(ctx, g, source)); err != nil {
+		return err
+	}
+	for _, chunk := range chunks {
+		if err := objectGone(s.Audio.Current(ctx, g, batch.ObjectRef(chunk))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WakePlaybackV3 is the durable successor of a playback manifest commit.
