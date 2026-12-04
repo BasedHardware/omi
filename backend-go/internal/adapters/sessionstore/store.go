@@ -1,0 +1,75 @@
+// Package sessionstore persists the tenant-scoped batch session log in Postgres.
+package sessionstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"embed"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+var _ session.Store = (*Store)(nil)
+
+func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+func (s *Store) Migrate(ctx context.Context) error {
+	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(6617271580795099304)"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_sessionstore (name text PRIMARY KEY, checksum text NOT NULL)"); err != nil {
+			return err
+		}
+		return s.checkSchema(ctx, tx, tx)
+	})
+}
+
+type database interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func (s *Store) Ready(ctx context.Context) error { return s.checkSchema(ctx, s.pool, nil) }
+
+func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) error {
+	files, err := migrations.ReadDir("migrations")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		raw, err := migrations.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			return err
+		}
+		checksum := fmt.Sprintf("%x", sha256.Sum256(raw))
+		var got string
+		err = db.QueryRow(ctx, "SELECT checksum FROM schema_sessionstore WHERE name=$1", file.Name()).Scan(&got)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows) && apply != nil:
+			if _, err := apply.Exec(ctx, string(raw)); err != nil {
+				return fmt.Errorf("session migration %s: %w", file.Name(), err)
+			}
+			if _, err := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); err != nil {
+				return err
+			}
+		case err != nil:
+			return fmt.Errorf("session schema %s: %w", file.Name(), err)
+		case got != checksum:
+			return fmt.Errorf("session schema %s checksum mismatch", file.Name())
+		}
+	}
+	return nil
+}
