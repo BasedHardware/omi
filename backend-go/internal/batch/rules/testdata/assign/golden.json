@@ -3628,7 +3628,7 @@
     }
   },
   {
-    "Authoritative": true,
+    "Authoritative": false,
     "Name": "dedupe-live",
     "Payload": {
       "audio_seconds": 6,
@@ -3752,15 +3752,15 @@
               "provider_speaker": {
                 "id": 2,
                 "provider": "parakeet",
-                "scope": "final:batch:dedupe-live",
+                "scope": "sync:dedupe-live",
                 "timing_store": "batch"
               },
               "speaker": "SPEAKER_02",
               "speaker_id": 2,
-              "speaker_id_scope": "final:batch:dedupe-live",
-              "speaker_identity_status": "no_match",
+              "speaker_id_scope": "sync:dedupe-live",
+              "speaker_identity_status": "unknown",
               "speaker_label_source": null,
-              "speaker_match_source": "batch_pyannote",
+              "speaker_match_source": null,
               "speech_profile_processed": true,
               "start": 1.25,
               "stt_provider": "parakeet",
@@ -3781,134 +3781,10 @@
           "visibility": "private"
         },
         "Expected": {
-          "Changes": {
-            "conversations/live": {
-              "Fields": {
-                "arrival_at": null,
-                "capture_evidence": {
-                  "capability": "unknown",
-                  "coverage": "unknown",
-                  "origin": "sync_vad",
-                  "reason": "missing_source_position",
-                  "version": 1
-                },
-                "client_device_id": "fixture-device",
-                "clock": "device",
-                "created_at": "2023-11-14T22:20:00+00:00",
-                "data_protection_level": "standard",
-                "discarded": false,
-                "finished_at": "2023-11-14T22:20:04.750000+00:00",
-                "has_content": true,
-                "id": "live",
-                "is_locked": false,
-                "private_cloud_sync_enabled": false,
-                "recorded_end": "2023-11-14T22:20:04.750000+00:00",
-                "recorded_start": "2023-11-14T22:20:01.250000+00:00",
-                "source": "omi",
-                "started_at": "2023-11-14T22:20:00+00:00",
-                "status": "in_progress",
-                "sync_content_revision": 1,
-                "sync_live_target": true,
-                "sync_merged_from": [],
-                "sync_recorded_end_at": "2023-11-14T22:20:04.750000+00:00",
-                "sync_relevance": "keep",
-                "transcript_segments": [
-                  {
-                    "end": 4.75,
-                    "id": "live-line",
-                    "is_user": false,
-                    "person_id": null,
-                    "speaker": "SPEAKER_00",
-                    "speaker_id": 4,
-                    "start": 1.25,
-                    "text": "Remember the quarterly planning discussion."
-                  },
-                  {
-                    "end": 4.75,
-                    "id": "9e1a4b01-ce12-5da6-919f-a681fa080fcf",
-                    "is_user": false,
-                    "person_id": null,
-                    "provider_speaker": {
-                      "id": 2,
-                      "provider": "parakeet",
-                      "scope": "final:batch:dedupe-live",
-                      "timing_store": "batch"
-                    },
-                    "speaker": "SPEAKER_02",
-                    "speaker_id": 5,
-                    "speaker_id_scope": "final:batch:dedupe-live",
-                    "speaker_identity_status": "no_match",
-                    "speaker_label_source": null,
-                    "speaker_match_source": "batch_pyannote",
-                    "speech_profile_processed": true,
-                    "start": 1.25,
-                    "stt_provider": "parakeet",
-                    "text": "Remember the quarterly planning discussion.",
-                    "translations": []
-                  }
-                ]
-              },
-              "Operation": "update"
-            },
-            "sync_assignment/2023-11-14": {
-              "Fields": {
-                "entries": [
-                  {
-                    "client_device_id": "fixture-device",
-                    "finished_at": "2023-11-14T22:20:04.750000+00:00",
-                    "id": "live",
-                    "is_locked": false,
-                    "source": "omi",
-                    "started_at": "2023-11-14T22:20:00+00:00"
-                  }
-                ]
-              },
-              "Operation": "set"
-            },
-            "sync_assignment/recent": {
-              "Fields": {
-                "entries": [
-                  {
-                    "client_device_id": "fixture-device",
-                    "finished_at": "2023-11-14T22:20:04.750000+00:00",
-                    "id": "live",
-                    "is_locked": false,
-                    "source": "omi",
-                    "started_at": "2023-11-14T22:20:00+00:00"
-                  }
-                ]
-              },
-              "Operation": "set"
-            }
-          },
+          "Changes": {},
           "ConversationID": "live",
           "Created": false,
-          "Survivors": [
-            {
-              "end": 4.75,
-              "id": "9e1a4b01-ce12-5da6-919f-a681fa080fcf",
-              "is_user": false,
-              "person_id": null,
-              "provider_speaker": {
-                "id": 2,
-                "provider": "parakeet",
-                "scope": "final:batch:dedupe-live",
-                "timing_store": "batch"
-              },
-              "speaker": "SPEAKER_02",
-              "speaker_id": 5,
-              "speaker_id_scope": "final:batch:dedupe-live",
-              "speaker_identity_status": "no_match",
-              "speaker_label_source": null,
-              "speaker_match_source": "batch_pyannote",
-              "speech_profile_processed": true,
-              "start": 1.25,
-              "stt_provider": "parakeet",
-              "text": "Remember the quarterly planning discussion.",
-              "timestamp": 1700000401.25,
-              "translations": []
-            }
-          ],
+          "Survivors": [],
           "Transcript": [
             {
               "end": 4.75,
@@ -3917,31 +3793,9 @@
               "person_id": null,
               "speaker": "SPEAKER_00",
               "speaker_id": 4,
+              "speaker_id_scope": "sync:dedupe-live",
               "start": 1.25,
               "text": "Remember the quarterly planning discussion."
-            },
-            {
-              "end": 4.75,
-              "id": "9e1a4b01-ce12-5da6-919f-a681fa080fcf",
-              "is_user": false,
-              "person_id": null,
-              "provider_speaker": {
-                "id": 2,
-                "provider": "parakeet",
-                "scope": "final:batch:dedupe-live",
-                "timing_store": "batch"
-              },
-              "speaker": "SPEAKER_02",
-              "speaker_id": 5,
-              "speaker_id_scope": "final:batch:dedupe-live",
-              "speaker_identity_status": "no_match",
-              "speaker_label_source": null,
-              "speaker_match_source": "batch_pyannote",
-              "speech_profile_processed": true,
-              "start": 1.25,
-              "stt_provider": "parakeet",
-              "text": "Remember the quarterly planning discussion.",
-              "translations": []
             }
           ]
         },
@@ -4044,15 +3898,15 @@
                 "provider_speaker": {
                   "id": 2,
                   "provider": "parakeet",
-                  "scope": "final:batch:dedupe-live",
+                  "scope": "sync:dedupe-live",
                   "timing_store": "batch"
                 },
                 "speaker": "SPEAKER_02",
                 "speaker_id": 2,
-                "speaker_id_scope": "final:batch:dedupe-live",
-                "speaker_identity_status": "no_match",
+                "speaker_id_scope": "sync:dedupe-live",
+                "speaker_identity_status": "unknown",
                 "speaker_label_source": null,
-                "speaker_match_source": "batch_pyannote",
+                "speaker_match_source": null,
                 "speech_profile_processed": true,
                 "start": 1.25,
                 "stt_provider": "parakeet",
@@ -4104,6 +3958,7 @@
                   "person_id": null,
                   "speaker": "SPEAKER_00",
                   "speaker_id": 4,
+                  "speaker_id_scope": "sync:dedupe-live",
                   "start": 1.25,
                   "text": "Remember the quarterly planning discussion."
                 }
