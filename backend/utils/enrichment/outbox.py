@@ -12,7 +12,8 @@ from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ConsumerReason
 
 from utils.observability.queue_flow import record_queue_rows
-from utils.enrichment.receipts import first_summary_receipt_expiry, flow_event, flow_state
+from utils.enrichment.receipts import first_summary_receipt_expiry
+from utils.enrichment.receipts import flow_event as flow_event, flow_state as flow_state
 import hashlib
 import math
 import logging
