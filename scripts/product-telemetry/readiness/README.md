@@ -31,8 +31,14 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
      --series "$OUT/series.json" > "$OUT/tiles.jsonl"
    ```
 
-   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links. When upgrading a dashboard with a single **Conversation readiness within 5 minutes** tile, update that insight in place with the Fresh audio definition and create the Old audio insight if missing. Apply the new layout to place them side by side.
+   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links. When upgrading a dashboard with a single **Conversation readiness within 5 minutes** tile, rename it to **Fresh audio · Conversation readiness within 5 minutes**, apply the generated query and visual settings to that insight and create the Old audio insight if missing. Apply the new layout to place them side by side.
 4. Fetch the dashboard with `dashboard-get`. Save the dashboard object containing its ID, complete tile list and customization to `$OUT/dashboard.json`. Run `python3 build.py layout "$OUT/dashboard.json"` and apply the emitted `dashboard-update` after all insights have tiles. Grouped text tiles also receive group membership in this step. Run each section's insights to verify data access.
+
+## Timeline
+
+With **Timeline → Chart default**, select **grouped by → day, week, or month**, then **Preview**. Each insight stores its own default interval and uses its original lookback when that interval is selected. Choose **Daily · 30 days**, **Weekly · 12 weeks**, or **Monthly · 6 months** to set the time scale across the dashboard. An explicit Timeline preset takes precedence over **grouped by**. A bounded dashboard date override selects a custom range. The three recording-mode comparisons follow the time window. Cards labeled Today or Trailing 7 days retain their named windows.
+
+Firestore charts cover the dates of the supplied snapshot. The calendar view pools raw observations into New York calendar weeks starting Monday and calendar months. The first and last buckets can be partial. The snapshot covers up to eight local dates and includes 48 hourly buckets. Stripe and phone queries use their existing PostHog project time zone. Readiness percentages use conversation counts for the period. The legacy account median applies the five-record threshold within each period. Refresh all collectors when upgrading older snapshot files to generate the calendar distributions.
 
 ## Restore the Phone resources layout
 
