@@ -16655,4 +16655,44 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'या रिकॅपमध्ये नवीन कार्ये नाहीत.';
+
+  @override
+  String get newOwnerOfferTitle => 'जाण्यापूर्वी';
+
+  @override
+  String get newOwnerOfferSubtitle => 'नवीन मालकांसाठी एकदाच मिळणाऱ्या किमतीत Omi Pro चे पहिले वर्ष मिळवा.';
+
+  @override
+  String get newOwnerOfferPeriod => 'पहिल्या वर्षासाठी';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'नंतर $regular/वर्ष. कधीही रद्द करा.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ऑफर $date रोजी संपेल';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'ऑफर घ्या';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'आज $price आकारले जातील. सेटिंग्ज > योजना आणि वापर मध्ये रद्द न केल्यास $regular/वर्ष दराने नूतनीकरण होईल.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro चे पहिले वर्ष $price मध्ये, $date पर्यंत';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'नवीन मालक किमतीचा शेवटचा दिवस';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$price मध्ये Pro चे पहिले वर्ष ही ऑफर $date रोजी संपेल';
+  }
 }

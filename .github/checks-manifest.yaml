@@ -657,6 +657,11 @@ checks:
     triggers: ["app/**"]
     lanes: ["local", "ci"]
     reason: "user-facing app changes require a durable mobile fragment on PR and main push"
+  - id: android-gradle-r8-heap-contract
+    command: ["python3", ".github/scripts/test_android_gradle_heap.py"]
+    triggers: ["app/android/gradle.properties", ".github/scripts/test_android_gradle_heap.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "run 47101296070 failed the Android Compile Smoke dev debug build at :app:minifyDevDebugWithR8 after exhausting the existing 5 GiB Gradle heap"
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]

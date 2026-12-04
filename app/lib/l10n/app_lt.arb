@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Ekrano laikas",
     "recapScreenTimeExplainer": "Iš „Omi for Mac“. Pertraukos, ilgesnės nei 5 minutės, neįskaičiuojamos.",
     "recapNoMemories": "Šioje santraukoje naujų prisiminimų nėra.",
-    "recapNoTasks": "Šioje santraukoje naujų užduočių nėra."
+    "recapNoTasks": "Šioje santraukoje naujų užduočių nėra.",
+    "newOwnerOfferTitle": "Prieš išeidami",
+    "newOwnerOfferSubtitle": "Gaukite pirmuosius Omi Pro metus už vienkartinę kainą naujiems savininkams.",
+    "newOwnerOfferPeriod": "už pirmuosius metus",
+    "newOwnerOfferThen": "Vėliau {regular}/metus. Atšaukite bet kada.",
+    "newOwnerOfferEnds": "Pasiūlymas baigiasi {date}",
+    "newOwnerOfferCta": "Pasinaudoti pasiūlymu",
+    "newOwnerOfferFinePrint": "Šiandien nuskaičiuojama {price}. Atnaujinama už {regular}/metus, nebent atšauksite skiltyje „Nustatymai > Planas ir naudojimas“.",
+    "newOwnerOfferRowMinutesMeta": "Pirmieji Pro metai už {price} iki {date}",
+    "newOwnerOfferLastDayTitle": "Paskutinė naujo savininko kainos diena",
+    "newOwnerOfferLastDayMeta": "Pirmųjų Pro metų kaina {price} galioja iki {date}"
 }
