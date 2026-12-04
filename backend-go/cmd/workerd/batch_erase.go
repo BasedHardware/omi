@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 const batchErasePath = "/internal/v1/batch/erase"
@@ -102,4 +103,26 @@ func (e batchEraseEndpoint) reject(w http.ResponseWriter, err error) {
 	}
 	e.report(err)
 	http.Error(w, "erase incomplete", http.StatusServiceUnavailable)
+}
+
+// VerifiedBatchAccountErase is the tenant-erase callback after the existing
+// endpoint has verified the wipe job, claim, workload identity and deadline.
+// The object-first coordinator owns the final queue cascade.
+func VerifiedBatchAccountErase(eraser batch.Eraser, journal batch.EraseJournal) func(context.Context, string) error {
+	return func(ctx context.Context, tenant string) error {
+		scope := batch.EraseScope{Owner: batch.Owner{ID: tenant}, Kind: batch.EraseAccount}
+		return eraser.Erase(ctx, scope, verifiedBatchAccount(tenant), journal)
+	}
+}
+
+type verifiedBatchAccount string
+
+func (grant verifiedBatchAccount) CheckErase(ctx context.Context, a queue.Admitting, scope batch.EraseScope) error {
+	if scope.Kind != batch.EraseAccount || a.Tenant() != string(grant) || scope.Owner.ID != string(grant) {
+		return batch.ErrEraseAuthority
+	}
+	if err := a.Err(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }

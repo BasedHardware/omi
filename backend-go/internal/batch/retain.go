@@ -30,6 +30,9 @@ type Retention struct {
 
 // Work checkpoints a due page and yields if another page may be available.
 func (s Retention) Work(ctx context.Context, r *queue.Run) queue.Outcome {
+	if s.Inventory == nil || s.Objects == nil || s.Receipts == nil || s.Clock == nil {
+		return queue.Fail(CauseUnwired)
+	}
 	job, err := DecodeJob(r.Job())
 	if err != nil || job.Kind != KindRetain {
 		return queue.Fail(CauseInvalidJob)
@@ -45,7 +48,7 @@ func (s Retention) Work(ctx context.Context, r *queue.Run) queue.Outcome {
 		return queue.FromError(err, CauseStepFailed)
 	}
 	if more {
-		return queue.Yield(CauseNone, 0)
+		return queue.Yield(queue.CauseNone, 0)
 	}
 	return queue.Done()
 }

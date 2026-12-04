@@ -24,6 +24,7 @@ var (
 	ErrEraseScope     = errors.New("batch: invalid erase scope")
 	ErrEraseAuthority = errors.New("batch: erase intent not authorized")
 	ErrEraseInventory = errors.New("batch: invalid erase inventory")
+	ErrEraseUnwired   = errors.New("batch: erasure dependencies unavailable")
 )
 
 // ValidateEraseScope checks shape only. Live erases also require an authoritative intent.
@@ -134,6 +135,9 @@ func (e Eraser) erase(ctx context.Context, scope EraseScope, authority EraseAuth
 	if err := ValidateEraseScope(scope); err != nil {
 		return err
 	}
+	if e.Queue == nil || e.Backend == nil || e.Objects == nil {
+		return ErrEraseUnwired
+	}
 	enter := false
 	err := e.Queue.Tenant(ctx, scope.Owner.ID, func(sc *queue.Scope) error {
 		enter = true
@@ -166,8 +170,8 @@ func (e Eraser) eraseFenced(ctx context.Context, sc *queue.Scope, scope EraseSco
 		return err
 	}
 	if !fence.DrainFrom.IsZero() {
-		if fence.MaxGPULease <= 0 {
-			return ErrEraseInventory
+		if e.Clock == nil || fence.MaxGPULease <= 0 {
+			return ErrEraseUnwired
 		}
 		now, err := e.Clock.AdmissionNow(ctx, a)
 		if err != nil {

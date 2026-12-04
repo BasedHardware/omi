@@ -61,7 +61,8 @@ scope fences. Console or restore edits to privacy authority go through
   database fence time and largest GPU lease at the same boundary. On a
   retry, reuse that deadline.
 - PA-6 installs the account callback after verifying the wipe grant and
-  before queue cascade or acknowledgement. K12 registers the scoped
+  before queue cascade or acknowledgement. It maps pending drains and
+  partial object cleanup to retryable responses. K12 registers the scoped
   workerd route with the workload identity and durable journal writer.
   Enable the account barrier before the first served owner.
 - Verify the K5 live fence and replay use the same scope membership and
