@@ -373,6 +373,17 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
             _asc('__name__'),
         ),
     ),
+    FirestoreIndexRequirement(
+        'prod_batch_census_compute_hold_admission_age',
+        'batch_pipeline_prod_jobs',
+        'COLLECTION',
+        (
+            _asc('compute_decision.outcome'),
+            _asc('compute_decision.reason'),
+            _asc('enqueued_at'),
+            _asc('__name__'),
+        ),
+    ),
     # Enrichment outbox: the whole collection is one stock (no filter), and the
     # two durable sub-stocks filter on a boolean before the acceptance clock.
     *(

@@ -52,6 +52,23 @@ void main() {
         {'kind': 'result_viewed', 'surface': 'conversation_detail', 'object_id': 'conversation_123'});
   });
 
+  test('verified Home timing uses the same single result event and legacy views omit both fields', () {
+    final events = <RegisteredEvent>[];
+    final telemetry = ProductTelemetry(emit: events.add);
+    telemetry.value(ProductValue.resultViewed,
+        surface: ProductSurface.conversationDetail, homePassageMs: 3200, homePassageReadyMs: 2000);
+    expect(events.single.wireName, 'Product Value');
+    expect(events.single.properties, {
+      'kind': 'result_viewed',
+      'surface': 'conversation_detail',
+      'home_passage_ms': 3200,
+      'home_passage_ready_ms': 2000
+    });
+    telemetry.value(ProductValue.resultViewed, homePassageMs: -1);
+    expect(events.length, 2);
+    expect(events.last.properties.containsKey('home_passage_ready_ms'), isFalse);
+  });
+
   test('telemetry failure cannot break an operation', () {
     final telemetry = ProductTelemetry(emit: (_) => throw StateError('unavailable'));
     expect(() => telemetry.start(ProductJourney.capture).complete(ProductOutcome.success), returnsNormally);

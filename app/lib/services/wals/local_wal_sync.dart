@@ -253,13 +253,19 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   BleAudioCodec get currentCodec => _codec;
   String? _deviceId;
   String? _deviceModel;
+  String? _recordingOwner;
+  // Only populated on a failed account cutover. These private rows use the ordinary flush.
+  final _pendingRetiredMicrophone = Set<Wal>.identity();
+
+  String get _bufferOwner =>
+      _deviceId == 'phone-mic' && _recordingOwner != null ? _recordingOwner! : _currentWalOwnerUid();
   Geolocation? _sessionGeolocation;
   int? _sessionGeolocationSetAt;
   String? _activeRecordingSessionId;
   String? _conversationStampRecordingId;
   // Weak identity reservations keep an unresolved close from being claimed
   // by the next conversation without retaining removed WALs indefinitely.
-  Expando<Object> _conversationWalReservations = Expando<Object>('conversationWalReservations');
+  var _conversationWalReservations = _ConversationWalReservations();
   // Snapshot the presence of the persisted hold at load, independently of
   // the mutable recovery label used to group and report uploads.
   final _journalRecoveredHolds = Expando<bool>();
@@ -295,7 +301,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   void setActiveRecordingSessionId(String? recordingSessionId) {
     final trimmed = recordingSessionId?.trim();
-    _activeRecordingSessionId = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    final next = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    if (next == _activeRecordingSessionId) return;
+    _activeRecordingSessionId = next;
+    _recordingOwner = next == null ? null : _currentWalOwnerUid();
   }
 
   /// Recording id captured before a flush. [stampConversationId] keeps its
@@ -336,11 +345,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   bool _isCurrent(int generation) => generation == _sessionGeneration;
 
+  final _deletedOwners = <String>{};
+
   /// Load admission for a disk record: it belongs to this session when it
   /// predates owner stamping (null — pre-upgrade data), was marked shared
   /// ('legacy'), or was created by the current account.
+
   bool _walAdmittedAtLoad(Wal wal) {
     final owner = wal.ownerUid;
+    if (_deletedOwners.contains(owner)) return false;
     // Native migration must resolve receipt ownership before any reader/drain sees it.
     final batch = wal.filePath?.split('/').last.startsWith('audio_omibatch') ?? false;
     if (batch && (owner == null || owner.isEmpty || owner == 'legacy')) return false;
@@ -360,6 +373,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     final admitted = <Wal>[];
     final foreign = <Wal>[];
     for (final wal in loaded) {
+      // Its journal is the deletion proof. Never promote a deleted owner's replay into the index.
+      if (wal.recoveredBatchJournal && _deletedOwners.contains(wal.ownerUid)) continue;
       _reopenedWals[wal] = true;
       if (wal.mobileBatchHold != null) _journalRecoveredHolds[wal] = true;
       wal.recoveredMobileBatchHold = MobileBatchUploadHold.indexedLabel(wal) != 'none';
@@ -420,8 +435,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _pendingPhoneOnly = false;
     _frameSynced = [];
     _activeRecordingSessionId = null;
+    _recordingOwner = null;
     _conversationStampRecordingId = null;
-    _conversationWalReservations = Expando<Object>('conversationWalReservations');
+    _conversationWalReservations = _ConversationWalReservations();
     _captureEvidenceRoot = null;
     _captureEvidenceGeneration++;
     _nextSourceFramePosition = 0;
@@ -902,6 +918,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     final generation = _sessionGeneration;
     List<Wal> loaded;
     try {
+      _deletedOwners.addAll(await readDeletedAccountUids());
       await WalFileManager.init();
       loaded = !_headlessIndexLoad && _loadWalsOverride != null
           ? await _loadWalsOverride!()
@@ -1076,7 +1093,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         // Refused audio writes and unavailable index admission can leave WALs
         // in memory without throwing. Keep both those WALs and newly arrived
         // frames for retry, and do not spin during shutdown.
-        if (_wals.any((wal) => wal.storage == WalStorage.mem || wal.data.isNotEmpty)) {
+        if (_pendingRetiredMicrophone.isNotEmpty ||
+            _wals.any((wal) => wal.storage == WalStorage.mem || wal.data.isNotEmpty)) {
           result = WalStopDrainResult.pending;
           break;
         }
@@ -1226,7 +1244,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
             seconds: chunkFrameCount ~/ _framesPerSecond,
             totalFrames: chunkFrameCount,
             syncedFrameOffset: syncedOffset,
-            ownerUid: _currentWalOwnerUid(),
+            ownerUid: _bufferOwner,
             captureRoot: evidence.root,
             sourceFrameStart: evidence.start,
             sourceClockEpoch: evidence.epoch,
@@ -1336,7 +1354,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
               micStart != null &&
               runFrames.indexed.every((item) =>
                   item.$2.micEpoch == first.micEpoch &&
-                  item.$2.payload.length == 320 &&
+                  (_codec == BleAudioCodec.pcm16
+                      ? item.$2.payload.length == 320
+                      : _deviceId == 'phone-mic' && _codec == BleAudioCodec.opus) &&
                   item.$2.micSampleStart == micStart + 160 * item.$1)
           ? micStart
           : null;
@@ -1369,7 +1389,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           seconds: frameCount ~/ _framesPerSecond,
           totalFrames: frameCount,
           syncedFrameOffset: syncedOffset,
-          ownerUid: _currentWalOwnerUid(),
+          ownerUid: _bufferOwner,
           captureRoot: run.claimable ? first.captureRoot : null,
           sourceFrameStart: run.claimable ? first.sourceFramePosition : null,
           micSampleStart: micSamples,
@@ -1462,8 +1482,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   /// ring uses (and that [checkpointWatchAudio] uses on demand).
   Future<void> _drainPhoneTail(int generation) => _enqueueBuffer(() async {
         if (!_isCurrent(generation) || _deviceId != 'phone-mic' || _frames.isEmpty) return;
-        await _finalizeCurrentSession(generation);
-        await _flush(generation);
+        try {
+          await _finalizeCurrentSession(generation);
+          await _flush(generation);
+        } on FileSystemException {
+          if (_isCurrent(generation)) _pendantBlockedByStorage = true;
+          rethrow;
+        }
       });
 
   /// Move the complete pendant tail into WAL custody before any I/O yields.
@@ -1520,7 +1545,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         seconds: frameCount ~/ _framesPerSecond,
         totalFrames: frameCount,
         syncedFrameOffset: syncedOffset,
-        ownerUid: _currentWalOwnerUid(),
+        ownerUid: _bufferOwner,
         captureRoot: evidence.root,
         sourceFrameStart: evidence.start,
         sourceClockEpoch: evidence.epoch,
@@ -1565,12 +1590,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     Logger.debug("_flushing");
     int flushedCount = 0;
     final durableWals = <Wal>[];
-    final wals = List<Wal>.from(_wals);
+    _pendingRetiredMicrophone.removeWhere((w) => w.data.isEmpty || !_isTrackedWal(w));
+    final wals = [..._wals, ..._pendingRetiredMicrophone.where((w) => !_wals.contains(w))];
     for (var i = 0; i < wals.length; i++) {
       final wal = wals[i];
 
       if (wal.storage == WalStorage.mem) {
-        if (wal.status == WalStatus.miss &&
+        if (!_pendingRetiredMicrophone.contains(wal) &&
+            wal.status == WalStatus.miss &&
             !wal.holdForUser &&
             !wal.onDeviceOnly &&
             wal.totalFrames > 0 &&
@@ -1691,6 +1718,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           }
         }
         wal.data = [];
+        _pendingRetiredMicrophone.remove(wal);
       }
       for (final wal in _liveProofPendingWalIds.isEmpty ? const <Wal>[] : List<Wal>.from(_wals)) {
         if (!_liveProofPendingWalIds.contains(_durableKey(wal))) continue;
@@ -2250,7 +2278,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }
 
   @override
-  Future<int> purgeAccountWals(String uid) => _purgeAccountWals(uid);
+  Future<int> purgeAccountWals(String uid) => _pendingRetiredMicrophone.any((w) => w.ownerUid == uid)
+      ? _enqueueBuffer(() => _purgeAccountWals(uid))
+      : _purgeAccountWals(uid);
   @override
   Future<void> rehydrateForCurrentUser() => _rehydrateForCurrentUser();
 
@@ -2351,6 +2381,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         final type = await FileSystemEntity.type(fullPath, followLinks: false);
         if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
         if (type == FileSystemEntityType.file || type == FileSystemEntityType.link) {
+          // Unindexed batch recovery has its own journal/foreign-index proof. If it
+          // still exists after that pass, it was not authorized for deletion.
+          if (accountPurge && wal.recoveredBatchJournal && !_confirmedDurableWalKeys.contains(_durableKey(wal))) {
+            return false;
+          }
           final file = File(fullPath);
           if (accountPurge &&
               LiveWalReceipt.isManagedBasename(path.basename(fullPath)) &&
@@ -2495,6 +2530,55 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     await _enqueueBuffer(() => _finalizeCurrentSession(generation));
   }
 
+  /// Detach accepted audio from a retiring generation before it clears its frame list.
+  /// The next flush writes these same WAL objects, even while another account is signed in.
+  void parkMicrophoneTailForRetry({required String owner, required String recording}) {
+    if (_deviceId == 'phone-mic' && _recordingOwner == owner && _activeRecordingSessionId == recording) {
+      _sealCurrentSession(_sessionGeneration, retainUnconfirmed: true, notifyListeners: false);
+    }
+    final pending = _wals
+        .where((w) =>
+            w.device == 'phone-mic' && w.ownerUid == owner && w.recordingSessionId == recording && w.data.isNotEmpty)
+        .toList();
+    _pendingRetiredMicrophone.addAll(pending);
+    _wals.removeWhere(pending.contains);
+    _retiredWals.addAll(pending);
+  }
+
+  /// A clean manual End requires both the payload and its owner-scoped index.
+  Future<void> finishRecording(String recording, String owner, {bool retiring = false}) {
+    final generation = _sessionGeneration;
+    bool ownsBuffer() =>
+        _isCurrent(generation) &&
+        owner == _bufferOwner &&
+        recording == _activeRecordingSessionId &&
+        (retiring || owner == SharedPreferencesUtil().uid);
+    return _enqueueBuffer(() async {
+      if (!ownsBuffer()) {
+        throw StateError('Recording owner changed');
+      }
+      _sealCurrentSession(generation, retainUnconfirmed: true);
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          await _flush(generation);
+        } catch (_) {
+          if (attempt == 1) rethrow;
+          continue;
+        }
+        if (!ownsBuffer()) {
+          throw StateError('Recording owner changed');
+        }
+        if (!_wals.any((w) =>
+            w.ownerUid == owner &&
+            w.recordingSessionId == recording &&
+            (w.storage == WalStorage.mem || w.data.isNotEmpty))) {
+          return;
+        }
+      }
+      throw StateError('Recording audio is still waiting for durable storage');
+    });
+  }
+
   /// Seal this conversation's admitted frames before yielding, then persist
   /// its exclusive WAL set. The opaque result belongs to this ledger/account.
   Future<ConversationWalSnapshot?> finalizeAndSnapshotSession({
@@ -2594,7 +2678,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           seconds: chunkFrameCount ~/ _framesPerSecond,
           totalFrames: chunkFrameCount,
           syncedFrameOffset: syncedOffset,
-          ownerUid: _currentWalOwnerUid(),
+          ownerUid: _bufferOwner,
           captureRoot: evidence.root,
           sourceFrameStart: evidence.start,
           sourceClockEpoch: evidence.epoch,
@@ -2883,7 +2967,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   @override
   WalFrame onFrameCaptured(WalFrame frame, {String? captureRoot}) {
-    if (_stopIngressClosed) {
+    final blockedMicrophone = _deviceId == 'phone-mic' &&
+        (_pendantBlockedByStorage || _retentionRisk?.reason == 'disk_reserve') &&
+        _frames.length +
+                _wals
+                    .where((w) => w.device == _deviceId && w.data.isNotEmpty)
+                    .fold<int>(0, (n, w) => n + w.totalFrames) >=
+            _maxPendantBufferedFrames;
+    if (_stopIngressClosed || blockedMicrophone) {
       _lastFrameAccepted = false;
       return frame;
     }

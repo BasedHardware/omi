@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_row.dart';
 import 'wal.dart';
 
@@ -187,12 +188,25 @@ class LiveWalReceipt {
     final record = await _read(pending, name);
     return record != null &&
         record.binding == expected &&
-        !(await _indexedBasenames(primary, backup)).contains(name.toLowerCase()) &&
+        !(await indexedBasenames(primary, backup)).contains(name.toLowerCase()) &&
         await _matchesPurgeAudio(audio, record.length, record.binding.digest);
   }
 
-  static Future<Set<String>> _indexedBasenames(File primary, File backup) async {
+  static Future<Set<String>> indexedBasenames(File primary, File backup, {Set<String> exceptOwners = const {}}) async {
     final names = <String>{};
+    // Read the journal first so a checkpoint between reads can only advance
+    // the snapshot. A torn tail can still name audio, so withhold deletion.
+    final journal = File(walIndexJournalPath(primary.path));
+    final journalType = await FileSystemEntity.type(journal.path, followLinks: false);
+    WalJournalScan? scan;
+    if (journalType != FileSystemEntityType.notFound) {
+      if (journalType != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index journal path');
+      final bytes = await journal.readAsBytes();
+      scan = await offUiIsolate<WalJournalScan>(() => scanWalJournal(bytes),
+          size: bytes.length, threshold: 0, debugName: 'live_wal_purge_journal');
+      if (scan.snapshotId == null || scan.torn) throw const FileSystemException('incomplete WAL index journal');
+    }
+    var hasSnapshot = false;
     final indexes = [primary, backup];
     // Index repair can discard a malformed row while retaining its file
     // reference in the quarantine copy. Missing canonical files alone do
@@ -208,17 +222,33 @@ class LiveWalReceipt {
       final type = await FileSystemEntity.type(index.path, followLinks: false);
       if (type == FileSystemEntityType.notFound && (index == primary || index == backup)) continue;
       if (type != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index path');
-      final content = await index.readAsString();
+      final bytes = await index.readAsBytes();
+      final canonical = index == primary || index == backup;
+      hasSnapshot = hasSnapshot || canonical;
+      final journalScan = canonical ? scan : null;
       names.addAll(await offUiIsolate(() {
-        final rows = (jsonDecode(content) as Map)['wals'] as List;
-        final basenames = <String>[];
-        for (final row in rows) {
-          final filePath = (row as Map)['file_path'];
-          if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
+        final envelope = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        final basenames = <String>{};
+        void include(Iterable<dynamic> rows) {
+          for (final row in rows) {
+            // A purge for deleted accounts must not let their own rows protect their files.
+            if (exceptOwners.contains((row as Map)['owner_uid'])) continue;
+            final filePath = row['file_path'];
+            if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
+          }
+        }
+
+        // Older builds and backup recovery can still reference raw rows.
+        include(envelope['wals'] as List);
+        if (journalScan != null) {
+          final effective =
+              overlayWalJournal(envelope, bytes.length, journalScan, fingerprint: walSnapshotFingerprint(bytes));
+          if (effective.journalApplies) include(effective.entries);
         }
         return basenames;
-      }, size: content.length, threshold: 0, debugName: 'live_wal_purge_index'));
+      }, size: bytes.length, threshold: 0, debugName: 'live_wal_purge_index'));
     }
+    if (scan != null && !hasSnapshot) throw const FileSystemException('missing WAL journal snapshot');
     return names;
   }
 
@@ -248,7 +278,7 @@ class LiveWalReceipt {
           continue;
         }
         if (record == null || !owners.contains(record.binding.owner) || !mayDelete(name)) continue;
-        indexedNames ??= await _indexedBasenames(primary, backup);
+        indexedNames ??= await indexedBasenames(primary, backup);
         if (indexedNames.contains(name.toLowerCase())) continue;
         try {
           final audio = File(path.join(documents.path, name));

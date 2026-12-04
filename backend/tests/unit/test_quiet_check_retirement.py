@@ -35,6 +35,7 @@ def seeded(row=None):
 
 def assert_retired(store):
     assert store.rows[JOB]['status'] == 'quiet_done'
+    assert store.rows[JOB]['expires_at'] == store.rows[JOB]['updated_at'] + timedelta(days=90)
     # The narrow fixture preserves DELETE_FIELD; SDK deletion is covered in the emulator.
     assert store.rows[JOB]['reconcile_after_at'] is firestore.DELETE_FIELD
     assert store.rows[JOB]['dispatch_generation'] == 7
@@ -57,6 +58,18 @@ def test_retire_latest_generation_for_nonlive_owner(patch):
     store = seeded(patch)
     assert retirement.stop_quiet_check_for_conversation('synthetic', 'capture', firestore_client=store)
     assert_retired(store)
+
+
+@pytest.mark.parametrize('generation', [1, 7])
+def test_only_initial_quiet_obligation_uses_the_document_creation_clock(monkeypatch, generation):
+    from utils.observability import queue_flow_transaction
+
+    store = seeded({'status': 'completed'})
+    store.rows[JOB].update(dispatch_generation=generation, created_at=NOW - timedelta(days=5))
+    ages = []
+    monkeypatch.setattr(queue_flow_transaction, 'observe_drain_age', lambda *args: ages.append(args))
+    assert retirement.stop_quiet_check_for_conversation('synthetic', 'capture', firestore_client=store)
+    assert ages == ([('conversation_finalization', NOW - timedelta(days=5), 'retired')] if generation == 1 else [])
 
 
 def test_missing_owner_retires_without_creating_missing_jobs():
@@ -227,6 +240,7 @@ def test_processing_rollback_restores_index_and_fences_pre_admission_deliveries(
     job = store.rows[JOB]
     assert store.rows[ROW]['status'] == 'in_progress'
     assert job['status'] == 'waiting_quiet' and job['dispatch_generation'] == 8
+    assert job['expires_at'] is firestore.DELETE_FIELD
     assert isinstance(job['reconcile_after_at'], datetime)
     assert job['due_at'] == job['reconcile_after_at']
     checks.stop_quiet_check(JOB[-1], 7, firestore_client=store)

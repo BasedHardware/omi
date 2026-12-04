@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Ibahagi ang mga ulat sa pagiging maaasahan ng pag-record",
-    "chunkTimelineSharingDescription": "Humigit-kumulang bawat 12 oras, ibahagi sa Omi support ang eksaktong oras ng pag-record ng bawat bahagi, katayuan ng pag-upload at pagkumpirma, at kondisyon ng device. Nakaugnay sa account mo ang mga ulat at itinatago nang 30 araw. Walang kasamang audio o teksto ng usapan. Nagpapadala rin ng ulat kapag binuksan mo ang screen na ito, hanggang isang beses kada minuto.",
+    "chunkTimelineSharingDescription": "Ipadala ang mga oras ng pagrekord, status ng pag-upload at kondisyon ng device sa suporta ng Omi para masuri ang mga nawawalang recording. Walang audio o transcript sa mga ulat.",
     "@@locale": "tl",
     "sessionExpiredSignInAgain": "Nag-expire ang session — mag-sign in ulit.",
     "@@last_modified": "2024-12-26",
@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "Oras sa screen",
     "recapScreenTimeExplainer": "Mula sa Omi para sa Mac. Hindi binibilang ang mga pahinga na higit 5 minuto.",
     "recapNoMemories": "Walang bagong alaala sa buod na ito.",
-    "recapNoTasks": "Walang bagong gawain sa buod na ito."
+    "recapNoTasks": "Walang bagong gawain sa buod na ito.",
+    "newOwnerOfferTitle": "Bago ka umalis",
+    "newOwnerOfferSubtitle": "Kunin ang unang taon ng Omi Pro sa minsanang presyo para sa mga bagong may-ari.",
+    "newOwnerOfferPeriod": "para sa unang taon",
+    "newOwnerOfferThen": "Pagkatapos ay {regular}/taon. Kanselahin anumang oras.",
+    "newOwnerOfferEnds": "Magtatapos ang alok sa {date}",
+    "newOwnerOfferCta": "Kunin ang alok",
+    "newOwnerOfferFinePrint": "Sisingilin ang {price} ngayon. Magre-renew sa {regular}/taon maliban kung magkansela ka sa Mga Setting > Plan & Paggamit.",
+    "newOwnerOfferRowMinutesMeta": "Unang taon ng Pro sa {price} hanggang {date}",
+    "newOwnerOfferLastDayTitle": "Huling araw ng presyo para sa bagong may-ari",
+    "newOwnerOfferLastDayMeta": "Ang {price} para sa unang taon ng Pro ay magtatapos sa {date}"
 }

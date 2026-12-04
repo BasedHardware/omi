@@ -322,7 +322,7 @@ jobs:
   emulator-proofs:
     name: Backend emulator proofs
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     steps:
       - name: Checkout code

@@ -198,7 +198,7 @@ abstract class AppLocalizations {
   /// No description provided for @chunkTimelineSharingDescription.
   ///
   /// In en, this message translates to:
-  /// **'About every 12 hours, share exact chunk recording times, upload and confirmation status, and device health with Omi support. Reports are kept for 30 days, are linked to your account and exclude audio and conversation text. Opening this screen also sends a report, at most once per minute.'**
+  /// **'Send recording times, upload status and device health to Omi support to help investigate missing recordings. Reports exclude audio and transcripts.'**
   String get chunkTimelineSharingDescription;
 
   /// Message shown after an expired authenticated session returns the user to sign-in
@@ -29276,6 +29276,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No new tasks in this recap.'**
   String get recapNoTasks;
+
+  /// Title of the one-time new-owner offer sheet, shown once after a free reader closes the trial paywall.
+  ///
+  /// In en, this message translates to:
+  /// **'Before you go'**
+  String get newOwnerOfferTitle;
+
+  /// Line under the title of the new-owner offer sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Get your first year of Omi Pro at a one-time new-owner price.'**
+  String get newOwnerOfferSubtitle;
+
+  /// Shown after the big offer price, e.g. US$199 first year.
+  ///
+  /// In en, this message translates to:
+  /// **'first year'**
+  String get newOwnerOfferPeriod;
+
+  /// Under the offer price. regular is the normal yearly price with currency.
+  ///
+  /// In en, this message translates to:
+  /// **'Then {regular}/year. Cancel anytime.'**
+  String newOwnerOfferThen(String regular);
+
+  /// When the new-owner price ends. date is a short month and day, e.g. Dec 9.
+  ///
+  /// In en, this message translates to:
+  /// **'Offer ends {date}'**
+  String newOwnerOfferEnds(String date);
+
+  /// Button on the new-owner offer sheet: opens checkout for the first year at the offer price.
+  ///
+  /// In en, this message translates to:
+  /// **'Claim offer'**
+  String get newOwnerOfferCta;
+
+  /// Charge and renewal terms under the new-owner offer button.
+  ///
+  /// In en, this message translates to:
+  /// **'{price} is charged today. Renews at {regular}/year unless you cancel in Settings > Plan & Usage.'**
+  String newOwnerOfferFinePrint(String price, String regular);
+
+  /// Second line of the Home card when free minutes run out while the new-owner price is open.
+  ///
+  /// In en, this message translates to:
+  /// **'Get Pro\'s first year for {price} until {date}'**
+  String newOwnerOfferRowMinutesMeta(String price, String date);
+
+  /// Home card on the last day of the new-owner price.
+  ///
+  /// In en, this message translates to:
+  /// **'Last day for your new-owner price'**
+  String get newOwnerOfferLastDayTitle;
+
+  /// Second line of the last-day Home card.
+  ///
+  /// In en, this message translates to:
+  /// **'Pro\'s first year for {price} ends {date}'**
+  String newOwnerOfferLastDayMeta(String price, String date);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

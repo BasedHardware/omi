@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Comparteix informes de fiabilitat de la gravació",
-    "chunkTimelineSharingDescription": "Aproximadament cada 12 hores, envia al suport d’Omi les hores exactes de gravació dels fragments, l’estat de la pujada i la confirmació, i l’estat del dispositiu. Els informes es vinculen al teu compte, es conserven durant 30 dies i no inclouen àudio ni text de les converses. En obrir aquesta pantalla també s’envia un informe, com a màxim un cop per minut.",
+    "chunkTimelineSharingDescription": "Envia les hores de gravació, l’estat de les pujades i el de l’aparell al suport d’Omi per investigar gravacions que falten. Els informes no inclouen àudio ni transcripcions.",
     "@@locale": "ca",
     "sessionExpiredSignInAgain": "La sessió ha caducat — torna a iniciar la sessió.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Temps de pantalla",
     "recapScreenTimeExplainer": "Des d'Omi per a Mac. Les pauses de més de 5 minuts no es compten.",
     "recapNoMemories": "No hi ha records nous en aquest resum.",
-    "recapNoTasks": "No hi ha tasques noves en aquest resum."
+    "recapNoTasks": "No hi ha tasques noves en aquest resum.",
+    "newOwnerOfferTitle": "Abans que te'n vagis",
+    "newOwnerOfferSubtitle": "Aconsegueix el primer any d'Omi Pro a un preu exclusiu per a nous propietaris, només aquesta vegada.",
+    "newOwnerOfferPeriod": "el primer any",
+    "newOwnerOfferThen": "Després, {regular}/any. Cancel·la quan vulguis.",
+    "newOwnerOfferEnds": "L'oferta acaba el {date}",
+    "newOwnerOfferCta": "Aprofita l'oferta",
+    "newOwnerOfferFinePrint": "Avui es cobra {price}. Es renova a {regular}/any si no el cancel·les a Configuració > Pla i ús.",
+    "newOwnerOfferRowMinutesMeta": "El primer any de Pro per {price} fins al {date}",
+    "newOwnerOfferLastDayTitle": "Últim dia del preu per a nous propietaris",
+    "newOwnerOfferLastDayMeta": "L'oferta de {price} pel primer any de Pro acaba el {date}"
 }

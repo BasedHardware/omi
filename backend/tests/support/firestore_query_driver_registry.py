@@ -178,11 +178,11 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': 'c87cede10ecbf1b70c24f24417fe88b0583571ba82bef665d6c359187bf9ad69',
+    'database.conversations_v3.commit_projection': 'c1f4e0160e9fbe6fe0d8d0e7287d15cfe04f1748a3249f6c5b3c0960344aeee4',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
-    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'bd0c62aeb7bab5e86e3fdbb73bc9b6cb395a1218923110590d0a8fcaacabd5f6',
+    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'c6c886e2f62832e256bc55659a2526732015d4258d279740eadabcb5d976d718',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
     'database.batch_pipeline_store.FirestoreStore.protected_retries': 'b55d2960c94057cb8df9b9cdd2e7728b6af63728bc0a2cb6f5bd333efed443a2',
     'database.batch_pipeline_store.FirestoreTransaction.protected_ready': 'c722019b927498cd74c6d5c4d3e52506c4e1318ef5ae74da4ddd17af978ae564',
@@ -212,7 +212,7 @@ BODY_DIGEST = {
     'database.workstreams.FirestoreWorkstreams.list_for_goal': 'bd79c36663771be0de8291ef0e13a3b72f1c765a995427f3e56be3ebea1e66b3',
     'database.workstreams.FirestoreWorkstreams.list_open': 'd8ccef4a6a4fafbf57a4905c0b96e0640df502ef136d1d209b8af0c3176516dc',
     'database.lifecycle_metrics_queries._where': '51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
-    'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': '975eabd92f43ba5da3d847439f4d8e3592525ccd31c11dcac6463365535eac10',
+    'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': '4f2c98eae70c58a7556d13627d4c8186737d6a12b2d5f62538bdc2b3b53ea640',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
     'database.batch_pipeline_store.FirestoreStore.aged_ready': '62a1a3b344081e4969960ac69a34824d9e1c78a6082d51ee488474f1aac94665',
     'database.batch_pipeline_projection_release.release_page': '15ce4bf78a33ea401c5eeb56e895c088a75ffc45471d268784f7f174e6474f30',
@@ -255,7 +255,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.ready_owners': 'b5d53e56900da07d2069cd1068218cb1515895a8dfd35f91dab9d06390cd02cf',
     'database.batch_pipeline_store.FirestoreStore.held_merge_owners': '55ac8d67e8e3e3fb689c9e9e086084a6acbcd7f5bb3b0b3f6186f5014cafc143',
     # Discovery schedules each unqueued eligible owner on the size-based cadence. Reads are unchanged.
-    'database.dream_scheduler.discover': '181a3b7a0aab77caaa4908b554df6eaac7a6781084d228c2316a5c9a07134839',
+    'database.dream_scheduler.discover': '75ed5ca88b62580c1c80b0ea7774afc89955538cbc36349c1f396e6f6d436193',
     'database.proactivity_producers.mentor_history_query': '716c4f332e0ff0cf6fda3bcea41f479ce3bb7eb2956c8bfe37c61e0baabbfdb3',
     'database.proactivity_producers.recent_mentor_query': 'dc28a1084121daa40a430764d1c638ec4fe090e66dff499e0bec152444035dee',
     'database.proactivity_producers.task_items_query': '9e98b929e35f9118cdb76076bb526e41a5383d94d0304f098d17a0a2a3bc3cb5',
@@ -268,8 +268,8 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': '9bb7456a9bfd5d6f77f15cd53f67b717d7c0b797ee5338394d0d8ec51b19d10d',
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '9fad8023fbdcc5a82898573d30afabcf7829ed2b7a992e3c28d3753fa2154136',
+    'database.user_data_deletion.purge_user_subtree': 'c2b6e3855780fcd38056ddcce688246a3020c6f44f84ba3769a05f5d69bd3001',
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: positional .where converted to filter=FieldFilter — same field/op/value shape.
@@ -286,7 +286,7 @@ BODY_DIGEST = {
     # discarded-barrier scan is still covered by the same two driven callees.
     # Recorded-span recomputation is pure; barrier queries still run under the covered callees.
     # Re-reviewed 2026-11-06: C2 preload runner and deleted-blob refusals; serving query shapes unchanged.
-    'database.smart_merge.absorb_conversation': 'b859b6a6baaaf774a76cf06120f9070f7759f728bfac4d24d6e288333ac3ffed',
+    'database.smart_merge.absorb_conversation': '5a00a68f7b459be4d1e452d0c8698f12d8c6ab315d149f34e82f70e087512b18',
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
@@ -497,6 +497,14 @@ _add(
         body_digest=BODY_DIGEST['database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps'],
     )
 )
+# New-owner last call: one single-field ``expires_at`` range, soonest first.
+_add(
+    DriverEntry(
+        'database.new_owner_offers.closing_between',
+        base={'after': T0, 'until': T0 + timedelta(hours=24)},
+        neutrals={'limit': _LIMIT},
+    )
+)
 # Play billing reconcile: one single-field ``next_check_at`` range, oldest first.
 _add(DriverEntry('database.play_subscriptions.due_for_reconcile', neutrals={'now': _NOW, 'limit': _LIMIT}))
 # Account deletion: single-field uid equality on the purchase and account-map collections.
@@ -607,10 +615,20 @@ _add(
 )
 
 _add(
+    DriverEntry(
+        'database.user_data_deletion.purge_keyed_notes_attempts',
+        base={'uid': UID},
+    )
+)
+
+_add(
     CoveredByEntry(
         'database.user_data_deletion.purge_user_subtree',
-        covered_by=('database.user_data_deletion.purge_finalization_jobs',),
-        reason='delegates the finalization jobs query to purge_finalization_jobs',
+        covered_by=(
+            'database.user_data_deletion.purge_finalization_jobs',
+            'database.user_data_deletion.purge_keyed_notes_attempts',
+        ),
+        reason='delegates the finalization jobs and keyed notes queries to the account sweep functions',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.user_data_deletion.purge_user_subtree'],
     )
@@ -1230,7 +1248,7 @@ _add(
         covered_by=('database.conversation_finalization_jobs._conversation_has_finalization_content',),
         reason='orchestrator whose only collection query is the directly driven content probe; '
         'silent-backfill row/session/owner/privacy/job fences add transaction-bound direct document reads only; '
-        'reconnect expiry changes pure deadline arithmetic without adding any query',
+        'reconnect expiry changes deadline arithmetic and the protocol pin adds only a job payload field',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversation_finalization_jobs._create_or_get_finalization_intent_txn'],
     )
@@ -1522,11 +1540,6 @@ _add(
     DriverEntry(
         'database.sync_capture_clock.retained_offsets',
         base={'uid': UID, 'scopes': ['a' * 64, 'b' * 64]},
-        patchers=(
-            # The probe is off by default (SCA-6365 custody gate); the BatchGet
-            # path records no query shape, so drive the enabled prefix query.
-            lambda client: unittest.mock.patch.dict(os.environ, {'CAPTURE_CLOCK_PREFIX_PROBE_ENABLED': 'true'}),
-        ),
     )
 )
 _add(
@@ -2941,7 +2954,8 @@ _add(
         'stream records under those callees, never under absorb_conversation. '
         'The revision-debt hook is a pure payload update with no query or read; '
         'passing the stored privacy state to the transcript codec adds no query. '
-        'The WAL custody guard uses the donor, survivor and ancestor rows the transaction already read.',
+        'The WAL custody guard uses the donor, survivor and ancestor rows the transaction already read. '
+        'The listen epoch bump around the commit (SCA-6366) is Redis only.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.smart_merge.absorb_conversation'],
     )
@@ -3830,7 +3844,10 @@ for entry in (
         'body: the planned part-retirement field is dropped where the stored row is staged, before the '
         'unchanged-row decision and the write. Re-reviewed 2026-12-02 (End request series): a staged row that '
         'gets its first valid title also gets the instant (v3_first_title_at), decided from the projection '
-        'snapshot already read under the revision fence, in a row the batch writes anyway; no new query.',
+        'snapshot already read under the revision fence, in a row the batch writes anyway; no new query. '
+        'SCA-6675 compares the planned landing and content revision with the same loaded source snapshot '
+        'before the first automatic lock. A mismatch takes the existing source_changed retry. No new query. '
+        'Re-reviewed 2026-12-03: card receipts use the existing batch plan, retry counter and committed write set.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -4249,7 +4266,7 @@ def _summary_migration_writes(client):
     # recorder normally discards writes; persist only this driver's set markers.
     from tests.support.firestore_shape_recorder import RecordingTransaction
 
-    original = RecordingTransaction._commit
+    original = RecordingTransaction._commit  # pyright: ignore[reportPrivateUsage] -- wrap the recorder's commit hook
 
     def commit(tx, *args, **kwargs):
         for operation, reference, data in tx._write_ops:
@@ -4515,8 +4532,18 @@ _add(
 # W3 stuck-state census (SCA-2119): the exporter samples every registered stock.
 # Every entry is a domain member, so one driver iteration per stock proves its
 # count and oldest-age query shape is served by the generated manifest.
-from config.batch_census import ENTRIES as _CENSUS_ENTRIES
+from config.batch_census import ENTRIES as _CENSUS_ENTRIES, WAITING_CLOCKS as _WAITING_CLOCKS
 
+_add(
+    DriverEntry(
+        'database.batch_census_export.sample_waiting_ages',
+        domains={'entry': [entry for entry in _CENSUS_ENTRIES if entry.key in _WAITING_CLOCKS]},
+        neutrals={
+            'now': (1_700_000_000.0, 'fixed observation used only to resolve age thresholds'),
+            'timeout': (60.0, 'per-RPC budget'),
+        },
+    )
+)
 _add(
     DriverEntry(
         'database.batch_census_export.sample_entry',
@@ -4706,22 +4733,14 @@ for _function in ('_source_read', '_source_iter_read'):
             },
         )
     )
-for _function in ('projected_stream_iter',):
-    _add(
-        DriverEntry(
-            f'database.released_memory_projection.{_function}',
-            base={'query': ref_query(f'users/{UID}/memory_items')},
-            domains={'surface': ['canonical_scan', 'historical_scan', 'list_window', 'status_pairs', 'mcp_cards']},
-            neutrals={
-                'budget': _BUDGET,
-                **(
-                    {'_source': (None, 'default raw stream loader; no filter changes')}
-                    if _function == 'projected_stream_list'
-                    else {'offset_reads': (None, 'raw-query offset accounting')}
-                ),
-            },
-        )
+_add(
+    DriverEntry(
+        'database.released_memory_projection.projected_stream_iter',
+        base={'query': ref_query(f'users/{UID}/memory_items')},
+        domains={'surface': ['canonical_scan', 'historical_scan', 'list_window', 'status_pairs', 'mcp_cards']},
+        neutrals={'budget': _BUDGET, 'offset_reads': (None, 'raw-query offset accounting')},
     )
+)
 
 
 from database.batch_final_pass_retry import FinalPassRetries

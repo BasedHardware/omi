@@ -64,5 +64,24 @@ def make_view(data, reference):
     )
 
 
+def daily_stage_medians(data, reference):
+    rows = []
+    for r in reference["rows"]:
+        if (r["period"], r["group"], r["audio"]) != ("day", "all", "all"):
+            continue
+        day = datetime.fromtimestamp(r["start"], ZoneInfo("America/New_York")).date().isoformat()
+        cell = data["periods"][day]
+        if "interval_medians_by_audio" not in cell:
+            raise ValueError("Re-run dashboard_latency.py at the series snapshot to build audio-specific medians")
+        by_age = cell["interval_medians_by_audio"]
+        for age in ("all", "fresh", "old"):
+            values = [
+                cell["stage_timings"][f"interval_{stage}"]["p50"] if age == "all" else by_age[age][stage]
+                for stage in NAMES
+            ]
+            rows.append([r["start"], age, *[round(v, 6) if v is not None else None for v in values]])
+    return view_sql(["start_epoch", "audio_kind", *[k + "_seconds" for k in NAMES]], rows)
+
+
 if __name__ == "__main__":
     print(make_view(*[json.loads(Path(p).read_text()) for p in sys.argv[1:]]))

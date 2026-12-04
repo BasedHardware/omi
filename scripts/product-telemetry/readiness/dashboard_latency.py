@@ -11,6 +11,8 @@ from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import card_trace
+from calendar_view import calendar_windows
 from snapshot import Snapshot, connection_args, report
 
 NY = ZoneInfo("America/New_York")
@@ -18,17 +20,25 @@ ATTRS = ["admitted_at", "ready_at", "committed_at", "written_at"]
 STAGES = ["admitted", "recognized", "ordered", "written"]
 ALL_STAGES = [*STAGES, "record_tail"]
 SAMPLE_KEYS = [mode + "_" + stage for mode in ("elapsed", "interval") for stage in ALL_STAGES]
+CARD_STAGES = tuple(card_trace.STAGES)
+receipts = {}
 SAMPLE_KEYS += ["unit_" + stage for stage in STAGES]
 
 
+AGE_INTERVAL_KEYS = [f"{age}_interval_{stage}" for age in ("fresh", "old") for stage in ALL_STAGES]
+
+
 def periods(finish):
-    yield datetime.fromtimestamp(finish, NY).date().isoformat()
+    day = datetime.fromtimestamp(finish, NY).replace(hour=0, minute=0, second=0, microsecond=0)
+    yield day.date().isoformat()
+    yield from calendar_windows(day)
     if finish >= week_start:
         yield "last7d"
 
 
 def latency_samples(counts, conv, record_seconds, outcome, local):
     pieces = report.conversation_pieces(conv, local)
+    saved_at = conv.text_landed_at
     if pieces:
         spans, target, tolerance = report.speech_coverage(conv, pieces)
         elapsed = []
@@ -36,6 +46,8 @@ def latency_samples(counts, conv, record_seconds, outcome, local):
             timed = [(getattr(p, attr), p) for p in pieces if getattr(p, attr) is not None]
             stamp = report.first_cover(timed, spans, target, tolerance)[0]
             elapsed.append(None if stamp is None else max(0.0, stamp - conv.finished_at))
+            if attr == "written_at":
+                saved_at = stamp
         text_seconds = elapsed[-1]
     else:
         elapsed = []
@@ -55,11 +67,21 @@ def latency_samples(counts, conv, record_seconds, outcome, local):
                 for name, left, right in zip(STAGES, stamps, stamps[1:]):
                     if left is not None and right is not None and right >= left:
                         cell.setdefault("unit_" + name, []).append(right - left)
+    times, decisions = card_trace.match(receipts, conv, conv.document_created_at, saved_at)
     if (text_seconds is not None and text_seconds <= 300) != (outcome.bucket == "le_5m"):
         raise ValueError("Transcript completion disagrees with five-minute classification")
     for period in periods(conv.finished_at):
         cell = counts[period]
         cell["n"] += 1
+        for stage, seconds in times.items():
+            cell.setdefault("card_" + stage, []).append(seconds)
+        for decision in decisions:
+            cell["card_" + decision] += 1
+        cell.setdefault("card_creation", []).append(record_seconds)
+        if text_seconds is not None:
+            cell.setdefault("card_saved", []).append(text_seconds)
+            cell.setdefault("card_after_saved", []).append(max(0.0, record_seconds - text_seconds))
+            cell["card_already_created"] += record_seconds <= text_seconds
         cell["row5"] += record_seconds <= 300
         cell["text5"] += text_seconds is not None and text_seconds <= 300
         cell["both5"] += combined is not None and combined <= 300
@@ -74,7 +96,10 @@ def latency_samples(counts, conv, record_seconds, outcome, local):
             if current is not None:
                 cell.setdefault("elapsed_" + name, []).append(current)
             if current is not None and previous is not None and current >= previous:
-                cell.setdefault("interval_" + name, []).append(current - previous)
+                duration = current - previous
+                cell.setdefault("interval_" + name, []).append(duration)
+                if period != "last7d":
+                    cell.setdefault(f"{outcome.audio}_interval_{name}", []).append(duration)
         for name, value in zip(STAGES, elapsed):
             cell[name] += value is not None and value <= 300
         # Only full, chronologically consistent traces can be divided into disjoint intervals.
@@ -105,17 +130,23 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("reference", type=Path)
     p.add_argument("output", type=Path)
+    p.add_argument("--card-pass-log", type=Path, help="Cloud Logging textPayload export of v3_card_pass lines")
     connection_args(p)
     args = p.parse_args()
     ref = json.loads(args.reference.read_text())
     read_at, cutoff = ref["snapshot"], ref["cutoff"]
+    receipts = card_trace.read_receipts(args.card_pass_log, read_at)
     selected = [r for r in ref["rows"] if r["period"] in ("day", "last7d") and r["group"] == r["audio"] == "all"]
     expected = {
         ("last7d" if r["period"] == "last7d" else datetime.fromtimestamp(r["start"], NY).date().isoformat()): r
         for r in selected
     }
     week_start = expected["last7d"]["start"]
-    start = collection_start = min(r["start"] for r in selected)
+    start = collection_start = ref.get("window_start", min(r["start"] for r in selected))
+    expected.update({
+        (r["period"], r["start"]): r for r in ref["rows"]
+        if r["period"] in ("week", "month") and r["group"] == r["audio"] == "all"
+    })
     store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration)
     first = int(start - report.MAX_CONVERSATION_SECONDS)
     bounds = [(t, min(t + 600, read_at)) for t in range(first, read_at, 600)]
@@ -142,7 +173,7 @@ if __name__ == "__main__":
             cells.pop("_internal", None)
             for period, cell in cells.items():
                 dst = totals[period]
-                for key in ("text", "both", *SAMPLE_KEYS):
+                for key in ("text", "both", *("card_" + stage for stage in CARD_STAGES), *SAMPLE_KEYS, *AGE_INTERVAL_KEYS):
                     dst.setdefault(key, []).extend(cell.pop(key, []))
                 dst.update(cell)
             if i % 400 == 0:
@@ -150,7 +181,8 @@ if __name__ == "__main__":
     if expected.keys() != totals.keys():
         raise ValueError("Observed latency periods differ from the series snapshot")
     result = {}
-    for period, cell in sorted(totals.items()):
+    calendar = defaultdict(dict)
+    for period, cell in totals.items():
         r = expected[period]
         if (cell["n"], cell["row5"], cell["text5"], cell["both5"]) != (r["n"], r["row"], r["text"], r["both"]):
             raise ValueError(f"Readiness totals disagree for {period}")
@@ -164,15 +196,32 @@ if __name__ == "__main__":
             key: distribution(cell.pop(key), cell["units"] if key.startswith("unit_") else cell["batch"])
             for key in SAMPLE_KEYS
         }
+        medians = {}
+        for stage in ALL_STAGES:
+            observed = 0
+            for age in ("fresh", "old"):
+                sample = cell.pop(f"{age}_interval_{stage}")
+                observed += len(sample)
+                medians.setdefault(age, {})[stage] = statistics.median(sample) if sample else None
+            if period != "last7d" and observed != stages[f"interval_{stage}"]["observed"]:
+                raise ValueError(f"Audio ages do not partition {stage} in {period}")
         record_evidence = {
             "at_or_before_end": sum(v == 0 for v in grouped[period]),
             "under_one_second": sum(v < 1 for v in grouped[period]),
         }
-        result[period] = {
+        summary = {
+            "card_trace": {stage: distribution(cell.pop("card_" + stage), cell["n"]) for stage in CARD_STAGES},
             "timings": timings,
             "checkpoints": cell,
             "stage_timings": stages,
             "record_evidence": record_evidence,
         }
-    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, periods=result), indent=2))
+        if period != "last7d":
+            summary["interval_medians_by_audio"] = medians
+        if isinstance(period, tuple):
+            grain, start_epoch = period
+            calendar[grain][str(start_epoch)] = summary
+        else:
+            result[period] = summary
+    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, periods=result, calendar=calendar), indent=2))
     print("verified", len(result), "periods", flush=True)

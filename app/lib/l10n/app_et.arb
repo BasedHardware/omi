@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Jaga salvestamise töökindluse aruandeid",
-    "chunkTimelineSharingDescription": "Jaga umbes iga 12 tunni järel Omi toega lõikude täpseid salvestusaegu, üleslaadimise ja kinnitamise olekut ning seadme seisundit. Aruanded seotakse sinu kontoga, neid säilitatakse 30 päeva ning need ei sisalda heli ega vestluste teksti. Aruanne saadetakse ka selle kuva avamisel, kõige rohkem kord minutis.",
+    "chunkTimelineSharingDescription": "Saada Omi toele salvestusajad, üleslaadimise olek ja seadme seisund, et aidata uurida puuduvaid salvestisi. Aruanded ei sisalda heli ega transkriptsioone.",
     "@@locale": "et",
     "sessionExpiredSignInAgain": "Seanss aegus — logige uuesti sisse.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Ekraaniaeg",
     "recapScreenTimeExplainer": "Pärineb rakendusest Omi for Mac. Üle 5 minuti kestvaid pause ei arvestata.",
     "recapNoMemories": "Selles kokkuvõttes pole uusi mälestusi.",
-    "recapNoTasks": "Selles kokkuvõttes pole uusi ülesandeid."
+    "recapNoTasks": "Selles kokkuvõttes pole uusi ülesandeid.",
+    "newOwnerOfferTitle": "Enne kui lähed",
+    "newOwnerOfferSubtitle": "Saa Omi Pro esimene aasta ühekordse hinnaga, mis kehtib ainult uutele omanikele.",
+    "newOwnerOfferPeriod": "esimese aasta eest",
+    "newOwnerOfferThen": "Seejärel {regular}/aasta. Tühista igal ajal.",
+    "newOwnerOfferEnds": "Pakkumine lõpeb {date}",
+    "newOwnerOfferCta": "Võta pakkumine",
+    "newOwnerOfferFinePrint": "Täna võetakse tasu {price}. Uueneb hinnaga {regular}/aasta, kui sa ei tühista: Seaded > Plaan ja kasutus.",
+    "newOwnerOfferRowMinutesMeta": "Pro esimene aasta {price} eest kuni {date}",
+    "newOwnerOfferLastDayTitle": "Uue omaniku hinna viimane päev",
+    "newOwnerOfferLastDayMeta": "Pro esimese aasta hind {price} kehtib kuni {date}"
 }

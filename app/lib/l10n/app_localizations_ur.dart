@@ -13,7 +13,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'تقریباً ہر 12 گھنٹے بعد ہر حصے کی ریکارڈنگ کا درست وقت، اپ لوڈ اور تصدیق کی صورتِ حال اور آلے کی حالت Omi سپورٹ کے ساتھ شیئر کریں۔ رپورٹیں آپ کے اکاؤنٹ سے منسلک ہوتی ہیں اور 30 دن تک رکھی جاتی ہیں۔ ان میں آڈیو یا گفتگو کا متن شامل نہیں ہوتا۔ یہ اسکرین کھولنے پر بھی رپورٹ بھیجی جاتی ہے، زیادہ سے زیادہ ایک بار فی منٹ۔';
+      'گمشدہ ریکارڈنگز کی جانچ کے لیے ریکارڈنگ کے اوقات، اپ لوڈ کی کیفیت اور ڈیوائس کی حالت Omi سپورٹ کو بھیجیں۔ رپورٹس میں آڈیو یا گفتگو کی نقل شامل نہیں ہوتی۔';
 
   @override
   String get sessionExpiredSignInAgain => 'سیشن کی میعاد ختم ہو گئی — دوبارہ سائن ان کریں۔';
@@ -16663,4 +16663,44 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'اس خلاصے میں کوئی نیا کام نہیں۔';
+
+  @override
+  String get newOwnerOfferTitle => 'جانے سے پہلے';
+
+  @override
+  String get newOwnerOfferSubtitle => 'نئے مالکان کے لیے ایک بار کی قیمت پر Omi Pro کا پہلا سال حاصل کریں۔';
+
+  @override
+  String get newOwnerOfferPeriod => 'پہلے سال کے لیے';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'پھر $regular/سال۔ کسی بھی وقت منسوخ کریں۔';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'پیشکش $date کو ختم ہوگی';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'پیشکش حاصل کریں';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'آج $price وصول کیے جائیں گے۔ اگر آپ ترتیبات میں، پھر منصوبہ اور استعمال میں منسوخ نہ کریں تو $regular/سال پر تجدید ہو جائے گی۔';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro کا پہلا سال $price میں، $date تک';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'نئے مالک کی قیمت کا آخری دن';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$price میں Pro کے پہلے سال کی پیشکش $date کو ختم ہوگی';
+  }
 }

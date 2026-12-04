@@ -394,7 +394,7 @@ def columns():
                   overrides=[color("Established", TOTAL), dashed("If activated", VIOLET),
                              maturing("If activated: maturing", VIOLET)])),
         (8, chart("Power users · days active",
-                  "Share of weekly users by number of active days in the latest 7 days (white), against the same period 4 weeks earlier (grey). A rise on the right means habitual use.",
+                  "Share of weekly users by number of active days in the latest 7 days (white), against the same period 4 weeks earlier (grey). A day counts when the person used the app in the foreground or used MCP; capture-only days are left out because saved captures are sampled since 2026-11-23. A rise on the right means habitual use.",
                   [target("retention", "power", [("days", "Days active", "string"),
                                                  ("4 weeks earlier", "4 weeks earlier", "number"),
                                                  ("This week", "This week", "number")])],

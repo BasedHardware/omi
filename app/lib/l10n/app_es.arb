@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Compartir informes de fiabilidad de la grabación",
-    "chunkTimelineSharingDescription": "Cada 12 horas aproximadamente, envía al soporte de Omi las horas exactas de grabación de cada fragmento, el estado de carga y confirmación, y el estado del dispositivo. Los informes se vinculan a tu cuenta, se conservan durante 30 días y no incluyen audio ni texto de las conversaciones. También se envía un informe al abrir esta pantalla, como máximo una vez por minuto.",
+    "chunkTimelineSharingDescription": "Envía los horarios de grabación, el estado de las subidas y del dispositivo al soporte de Omi para investigar grabaciones que faltan. Los informes no incluyen audio ni transcripciones.",
     "@@locale": "es",
     "sessionExpiredSignInAgain": "La sesión ha caducado — vuelve a iniciar sesión.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Tiempo de pantalla",
     "recapScreenTimeExplainer": "De Omi para Mac. Las pausas de más de 5 minutos no se cuentan.",
     "recapNoMemories": "No hay recuerdos nuevos en este resumen.",
-    "recapNoTasks": "No hay tareas nuevas en este resumen."
+    "recapNoTasks": "No hay tareas nuevas en este resumen.",
+    "newOwnerOfferTitle": "Antes de que te vayas",
+    "newOwnerOfferSubtitle": "Consigue tu primer año de Omi Pro a un precio exclusivo para nuevos propietarios, solo esta vez.",
+    "newOwnerOfferPeriod": "el primer año",
+    "newOwnerOfferThen": "Después, {regular}/año. Cancela cuando quieras.",
+    "newOwnerOfferEnds": "La oferta termina el {date}",
+    "newOwnerOfferCta": "Aprovechar oferta",
+    "newOwnerOfferFinePrint": "Hoy se cobra {price}. Se renueva a {regular}/año salvo que canceles en Configuración > Plan y Uso.",
+    "newOwnerOfferRowMinutesMeta": "Primer año de Pro por {price} hasta el {date}",
+    "newOwnerOfferLastDayTitle": "Último día de tu precio de nuevo propietario",
+    "newOwnerOfferLastDayMeta": "La oferta de {price} por tu primer año de Pro termina el {date}"
 }
