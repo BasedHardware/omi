@@ -87,24 +87,25 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	}
 	out := make([]session.Chunk, 0, len(chunks))
 	var inserted bool
+	uid := a.Tenant()
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		// The transaction also holds the erasure barrier on its own connection.
 		// Losing the outer scope's connection cannot resurrect an erased owner.
 		var held bool
 		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,447119))",
-			a.Tenant()).Scan(&held); err != nil {
+			uid).Scan(&held); err != nil {
 			return err
 		}
 		if !held {
 			return queue.ErrState
 		}
-		if err := s.queue.EnqueueBatchTx(ctx, tx, a.Tenant(), nil); err != nil {
+		if err := s.queue.EnqueueBatchTx(ctx, tx, uid, nil); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1) ON CONFLICT DO NOTHING", a.Tenant()); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "SELECT uid FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE", a.Tenant()); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT uid FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE", uid); err != nil {
 			return err
 		}
 		for _, c := range chunks {

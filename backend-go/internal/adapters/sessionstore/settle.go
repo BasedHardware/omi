@@ -22,8 +22,9 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 		return false, session.ErrInvalid
 	}
 	var changed bool
+	uid := a.Tenant()
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		updated, err := settle(ctx, tx, a.Tenant(), key, token, result)
+		updated, err := settle(ctx, tx, uid, key, token, result)
 		changed = updated
 		return err
 	})

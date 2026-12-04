@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -74,4 +75,12 @@ func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) erro
 		}
 	}
 	return nil
+}
+
+func rollbackSession(ctx context.Context, tx pgx.Tx, result *error) {
+	cleanup, cancel := pg.Cleanup(ctx, 3*time.Second)
+	defer cancel()
+	if err := tx.Rollback(cleanup); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		*result = errors.Join(*result, err)
+	}
 }
