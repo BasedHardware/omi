@@ -1090,18 +1090,20 @@ async def _plan_projection(
             if prior and prior.get('deleted'):
                 continue
             before = planner.word_count((prior or {}).get('transcript_segments') or [])
-            new_words = max(0, planner.word_count(row['transcript_segments']) - before)
+            after = planner.word_count(row['transcript_segments'])
+            new_words = max(0, after - before)
             # Experiment live_words_cascade: the summary of a conversation a user End closed may already
             # have read its last words from the phone's live tail. Stored words landing afterwards are
             # first taken to be that same speech, so the rewrite rule below sees only what goes beyond
             # it. Off, or with no such credit on the conversation, the count is unchanged.
             unseen_words, tail_credit = live_tail.rewrite_words(prior, row, new_words, uid)
             # Experiment end_open_conversation: a conversation written from its End's live words alone
-            # (end_record) gets its first stored speech. Its notes read no stored text, so every landed
-            # word is new to them, and the pass this owes is not the row's one late rewrite.
+            # (end_record) gets its first stored speech. Schedule notes without spending the late
+            # rewrite, including when replacing a legacy summary based on the live tail alone.
             tail_only = end_record.first_stored_words(prior, before, new_words)
             if tail_only:
                 unseen_words = new_words
+            if row.get(policy.END_RECORD) and after:
                 row[policy.END_RECORD] = False
             if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
                 row[live_tail.CREDIT_FIELD] = tail_credit
@@ -2021,7 +2023,7 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
         # this lease. Use its latest input and coverage to reuse the notes
         # while still running the remaining processing and derived effects.
         current = await run_blocking(db_executor, _load_processing_row, uid, cid)
-        if current and current.get('v3_process_pending'):
+        if current and current.get('v3_process_pending') and not policy.awaiting_end_transcript(current):
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
             result = await _process_leased(uid, current, token, **lane_args)
@@ -2129,7 +2131,7 @@ def pending_processing(uid):
         snapshots = list(page.stream())
         for doc in snapshots:
             data = doc.to_dict() or {}
-            if policy.processing_due(data, now):
+            if policy.processing_due(data, now) and conversations_db.end_record_repair(uid, data) is not None:
                 due.append(store.decode_row(uid, doc, data=data))
                 if len(due) == store.LIMIT:
                     return due
@@ -2384,6 +2386,11 @@ async def sweep():
                 continue
             parts = doc.reference.path.split('/')
             if len(parts) != 4 or parts[0] != 'users':
+                continue
+            if (
+                row.get(policy.END_RECORD)
+                and await run_blocking(db_executor, conversations_db.end_record_repair, parts[1], row) is None
+            ):
                 continue
             if await run_blocking(db_executor, _sweep_summary_task, parts[1], parts[3], row):
                 # The owner's stages are split: the owed summary has its own task (this re-creates a

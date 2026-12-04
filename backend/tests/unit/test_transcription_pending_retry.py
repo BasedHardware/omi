@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from routers import conversations as routes
 from models.conversation import Conversation
 from utils.conversations import home_step, transcribing_hold
+from utils.conversations.v3 import policy
 from config import transcription_pending as switches
 
 T0 = datetime(2026, 11, 1, tzinfo=timezone.utc)
@@ -175,6 +176,23 @@ def test_expired_or_explicit_failure_is_clear_non200_without_model(monkeypatch, 
 def test_guard_can_roll_back_independently(monkeypatch):
     monkeypatch.setenv('CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED', 'false')
     assert not transcribing_hold.retry_pending(capture())
+
+
+def test_end_record_retry_reports_pending_without_claiming_summary_work(monkeypatch, no_paid_path):
+    row = {
+        'id': 'capture',
+        'status': 'processing',
+        'v3_derived': True,
+        policy.END_RECORD: True,
+        'transcript_segments': [],
+    }
+    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
+    with pytest.raises(HTTPException) as caught:
+        routes.reprocess_conversation('capture', uid='synthetic')
+    assert caught.value.status_code == 409
+    assert caught.value.detail['code'] == 'transcription_pending'
+    for call in no_paid_path:
+        call.assert_not_called()
 
 
 def test_episode_only_stamp_uses_the_same_seal_bound_and_rolls_back(monkeypatch):
