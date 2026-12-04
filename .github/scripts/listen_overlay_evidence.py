@@ -133,10 +133,11 @@ def helm_args(chart, values, image, project, runtime_project, overrides, environ
     require(target == f'{environment}-omi-backend-listen' or (environment == 'prod' and target == SLOT_B),
             'overlay_target')
     pin = f'image.digest={image}' if image.startswith('sha256:') else f'image.tag={image}'
+    slot_args = slot_values(Path(chart).parents[2], target) if target == SLOT_B else []
     return ['helm', '-n', namespace, 'upgrade', '--install', target, str(chart), '-f', str(values),
             '--set', f'image.repository=gcr.io/{project}/backend', '--set', f'gcpProjectId={project}',
             '--set', f'runtimeGcpProjectId={runtime_project}', '--set-string', pin,
-            *slot_values(Path(chart).parents[2], target), *overrides]
+            *slot_args, *overrides]
 
 
 def image_pin(reference, project):
