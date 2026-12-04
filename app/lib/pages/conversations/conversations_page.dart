@@ -745,12 +745,13 @@ class _ConversationsPageState extends State<ConversationsPage>
     final v3 = context.watch<ConversationsV3Provider?>();
     // Only what decides rows: the live row's own content listens for itself, so a capture tick does
     // not rebuild the whole list.
-    final (streaming, captureId, livePreview) =
-        context.select<CaptureProvider, (bool, String?, LivePreviewController?)>((c) => (
-              EpisodePresentation.streamingSource(c) != null,
+    final (source, captureId, livePreview) =
+        context.select<CaptureProvider, (String?, String?, LivePreviewController?)>((c) => (
+              EpisodePresentation.streamingSource(c),
               c.activeRecordingId,
               c.livePreview,
             ));
+    final streaming = source != null;
     // Under vendor_recognizer_on_opened_app the watched lines are the merged ones: the phone's own
     // recogniser's, and the vendor's where it returned nothing.
     if (ReliabilityExperiments.enabled('instant_live_text') ||
@@ -810,7 +811,8 @@ class _ConversationsPageState extends State<ConversationsPage>
       defaultView: defaultView,
       live: liveRemoved ? null : live,
       // The owner deleted the conversation in progress: nothing stands in for it.
-      streaming: streaming && !liveRemoved,
+      streaming: streaming && (!liveRemoved || source == 'phone'),
+      preferLocalCapture: source == 'phone',
       callActive: callActive,
       listeningSuppressed: v3?.suppressListeningAfterFinish(captureId) ?? false,
       finishing: showFinish ? manualFinish : null,
@@ -969,6 +971,7 @@ class _ConversationsPageState extends State<ConversationsPage>
           slivers: [
             // At most one prompt: payment, then device, then voice profile, then Review.
             if (defaultView) const SliverToBoxAdapter(child: HomePromptSlot()),
+            // The phone mic's explicit Start, only while nothing captures: the live row replaces it.
             // A live capture (or a finish) with nothing else listed yet still opens Today.
             if (!hasListRows && model.days.isNotEmpty) SliverList(delegate: SliverChildListDelegate([...items])),
             if (hasListRows && showTypedStatus && apiPhase != ApiViewPhase.empty)

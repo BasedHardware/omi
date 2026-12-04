@@ -16,6 +16,7 @@ from models.conversation_continuity import DEFAULT_GAP_SECONDS
 import time
 
 import logging
+from database.conversation_queue_flow import stage_conversation_flow
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, TypeVar
 from uuid import NAMESPACE_URL, uuid5
 
@@ -1515,6 +1516,7 @@ def assign_in_transaction(
     for accepted in [chosen, *extra_plans]:
         remember_size_payload(accepted.canonical, accepted.result)
         payload = accepted.payload
+        stage_conversation_flow(transaction, accepted.matched.get(accepted.canonical) or {}, payload)
         if accepted.created:
             # DELETE_FIELD is invalid in a Firestore set without merge.
             clears: dict = {}

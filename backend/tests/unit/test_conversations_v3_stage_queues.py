@@ -12,6 +12,7 @@ os.environ.setdefault("ENCRYPTION_SECRET", "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
 
 import asyncio  # noqa: E402
+import json  # noqa: E402
 import re  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -485,9 +486,9 @@ async def test_a_summary_task_that_could_not_begin_asks_for_a_retry(monkeypatch,
     monkeypatch.setattr(service, '_process_leased', not_now)
     assert await service.run_summary_task(UID, 'auto') == 'deferred'
     drain.memory.assert_not_awaited()
-    with pytest.raises(HTTPException) as raised:
-        await route.reconcile(route.ReconcileRequest(uid=UID, stage='summary', cid='auto'), request_, _retry=0)
-    assert raised.value.status_code == 503
+    response = await route.reconcile(route.ReconcileRequest(uid=UID, stage='summary', cid='auto'), request_, _retry=0)
+    assert response.status_code == 409
+    assert json.loads(response.body) == {'status': 'retry', 'reason': 'locked'}
     await service.drain_processing(UID)  # in the grouping task it is left for the owner's next pass, as before
     assert drain.tasks.seen == []
 
@@ -1214,9 +1215,9 @@ async def test_a_payload_from_before_the_split_runs_the_whole_pass(monkeypatch, 
     assert await route.reconcile(route.ReconcileRequest(uid='u'), request_, _retry=0) == {'outcome': 'busy'}
     reconcile.assert_awaited_once_with('u', background=True)
     reconcile.reset_mock()
-    with pytest.raises(HTTPException) as raised:
-        await route.reconcile(route.ReconcileRequest(uid='u', trigger='native_manual_ready'), request_, _retry=0)
-    assert raised.value.status_code == 503
+    response = await route.reconcile(route.ReconcileRequest(uid='u', trigger='native_manual_ready'), request_, _retry=0)
+    assert response.status_code == 409
+    assert json.loads(response.body) == {'status': 'retry', 'reason': 'locked'}
     reconcile.assert_awaited_once_with('u')
 
 
@@ -1229,9 +1230,9 @@ async def test_the_route_dispatches_a_summary_task_by_stage(monkeypatch, request
     assert await route.reconcile(body, request_, _retry=0) == {'outcome': 'done'}
     summary.assert_awaited_once_with('u', 'c')
     summary.return_value = 'busy'
-    with pytest.raises(HTTPException) as raised:
-        await route.reconcile(body, request_, _retry=1)
-    assert raised.value.status_code == 503
+    response = await route.reconcile(body, request_, _retry=1)
+    assert response.status_code == 409
+    assert json.loads(response.body) == {'status': 'retry', 'reason': 'locked'}
 
 
 @pytest.mark.asyncio
@@ -1242,9 +1243,9 @@ async def test_the_route_runs_a_user_lane_wake_in_the_foreground_and_retries_a_b
     assert await route.reconcile(body, request_, _retry=0) == {'outcome': 'committed'}
     reconcile.assert_awaited_once_with('u', lane='user')
     reconcile.return_value = 'busy'
-    with pytest.raises(HTTPException) as raised:
-        await route.reconcile(body, request_, _retry=1)
-    assert raised.value.status_code == 503
+    response = await route.reconcile(body, request_, _retry=1)
+    assert response.status_code == 409
+    assert json.loads(response.body) == {'status': 'retry', 'reason': 'locked'}
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Körülbelül 12 óránként megosztja az Omi ügyfélszolgálatával a szakaszok pontos rögzítési idejét, a feltöltés és a visszaigazolás állapotát, valamint az eszköz állapotát. A fiókjához kapcsolt jelentéseket 30 napig tároljuk. Hangot és beszélgetésszöveget nem tartalmaznak. A képernyő megnyitásakor is küldünk jelentést, percenként legfeljebb egyszer.';
+      'A hiányzó felvételek kivizsgálásához küldje el a rögzítés idejét, a feltöltés és a készülék állapotát az Omi ügyfélszolgálatának. A jelentések nem tartalmaznak hangot vagy átiratot.';
 
   @override
   String get sessionExpiredSignInAgain => 'A munkamenet lejárt — jelentkezz be újra.';

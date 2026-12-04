@@ -13,7 +13,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Deel ongeveer elke 12 uur de exacte opnametijden van segmenten, de upload- en bevestigingsstatus en de toestand van het apparaat met Omi-support. De rapporten zijn gekoppeld aan je account, worden 30 dagen bewaard en bevatten geen audio of gesprekstekst. Bij het openen van dit scherm wordt ook een rapport verzonden, maximaal één keer per minuut.';
+      'Stuur opnametijden, de uploadstatus en de toestand van het apparaat naar Omi-ondersteuning om ontbrekende opnamen te onderzoeken. Rapporten bevatten geen audio of transcripties.';
 
   @override
   String get sessionExpiredSignInAgain => 'De sessie is verlopen — log opnieuw in.';

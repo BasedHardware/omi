@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Chia sẻ báo cáo độ tin cậy của bản ghi âm",
-    "chunkTimelineSharingDescription": "Khoảng 12 giờ một lần, chia sẻ thời gian ghi chính xác của từng đoạn, trạng thái tải lên và xác nhận, cùng tình trạng thiết bị với bộ phận hỗ trợ Omi. Báo cáo được liên kết với tài khoản của bạn và lưu trong 30 ngày, không chứa âm thanh hay văn bản hội thoại. Báo cáo cũng được gửi khi bạn mở màn hình này, tối đa một lần mỗi phút.",
+    "chunkTimelineSharingDescription": "Gửi thời gian ghi âm, trạng thái tải lên và tình trạng thiết bị cho bộ phận hỗ trợ Omi để tìm hiểu nguyên nhân mất bản ghi. Báo cáo không chứa âm thanh hay bản chép lời.",
     "@@locale": "vi",
     "sessionExpiredSignInAgain": "Phiên đã hết hạn — hãy đăng nhập lại.",
     "appTitle": "Omi",

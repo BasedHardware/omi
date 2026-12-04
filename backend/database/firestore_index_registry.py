@@ -2296,6 +2296,7 @@ INDEX_REQUIREMENTS = (
 # Exempting a field only removes single-field indexes — composite indexes declared above are
 # unaffected, so a field named in a composite index can still appear here.
 FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
+    ('llm_gateway_attempts', 'keyed_notes_result'),
     ('sync_backfill_pending', 'payload'),
     ('sync_backfill_sequencer', 'active_payload'),
     ('screen_activity', 'ocrText'),

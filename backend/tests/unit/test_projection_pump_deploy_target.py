@@ -244,6 +244,10 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     for name in recovery_empty_switches:
         assert integration['env'][name] == {'value': 'true', 'category': 'rollout'}
         assert pump['env'][name] == {'value': 'false', 'category': 'rollout'}
+    # SCA-4790 (David 2026-12-04): PR1 activates on integration and sync only; the pump stays off.
+    first_week_key = 'FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED'
+    assert integration['env'][first_week_key] == {'value': 'true', 'category': 'ops_kill'}
+    assert pump['env'][first_week_key] == {'value': 'false', 'category': 'ops_kill'}
     overridden = (
         set(ACTIVE_OVERRIDES)
         | integration_only_logging
@@ -258,6 +262,7 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
             'BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH',
             live_title_key,
             fast_finish_key,
+            first_week_key,
         }
         | train_pins
         | set(long_finish_pins)
@@ -302,11 +307,10 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     # SCA-3318 2026-11-22: the pump is back to dark (integration's sweep carries the work).
     for name, value in DARK_OVERRIDES.items():
         assert pump['env'][name]['value'] == value, name
-    assert integration['env']['BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED']['value'] == 'false'
-    assert integration['env']['BATCH_PROJECTION_OUTBOX']['value'] == 'true'
     for name in train_pins:
+        assert integration['env'][name]['value'] == 'false', name
         assert services['backend-sync-backfill']['env'][name]['value'] == 'false', name
-        assert pump['env'][name]['value'] == 'false', name
+        assert pump['env'][name]['value'] == 'false', name  # SCA-3318: inherited, custody off
     assert pump['env']['BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED']['value'] == 'false'
 
 
