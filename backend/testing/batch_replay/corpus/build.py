@@ -17,6 +17,21 @@ def json_bytes(value):
     return (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + '\n').encode()
 
 
+def case_bytes(case):
+    if case['tier'] != 'D':
+        return json_bytes(case)
+    compact = {'audio', 'uploads', 'owners', 'script'}
+    lines = []
+    for field, value in case.items():
+        if field in compact:
+            entries = ',\n'.join('    ' + json.dumps(entry, ensure_ascii=False, allow_nan=False) for entry in value)
+            lines.append(f'  "{field}": [\n{entries}\n  ]')
+        else:
+            encoded = json_bytes(value).decode().rstrip().replace('\n', '\n  ')
+            lines.append(f'  "{field}": {encoded}')
+    return ('{\n' + ',\n'.join(lines) + '\n}\n').encode()
+
+
 def step(action, **fields):
     return {'do': action, **fields}
 
@@ -170,6 +185,7 @@ def smoke_cases():
                 step('privacy', owner='o1', op='purge'),
                 step('resume', who='pump_a'),
             ],
+            requires=['crash_hooks'],
         ),
         make_case(
             's11-own-key',
@@ -191,7 +207,7 @@ def write_corpus(root, cases, *, not_drivable=None, public=True, check=False):
     for case in cases:
         name = case['name']
         relative = f'{case["tier"]}/{name}.json'
-        data = json_bytes(case)
+        data = case_bytes(case)
         outputs[root / relative] = data
         pins[relative] = hashlib.sha256(data).hexdigest()
         index[name] = case['rules']
@@ -225,7 +241,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    write_corpus(ROOT, smoke_cases(), check=args.check)
+    from testing.batch_replay.corpus.contracts import NOT_DRIVABLE, contract_cases
+
+    from testing.batch_replay.corpus.days import day_cases
+    from testing.batch_replay.corpus.faults import fault_cases
+
+    write_corpus(
+        ROOT,
+        [*smoke_cases(), *contract_cases(), *fault_cases(), *day_cases()],
+        not_drivable=NOT_DRIVABLE,
+        check=args.check,
+    )
 
 
 if __name__ == '__main__':
