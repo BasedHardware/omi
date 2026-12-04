@@ -125,7 +125,7 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 			return err
 		}
 		target = session.Conversation{ID: row.ID, Protection: level}
-		fields := map[string]any{
+		fields = map[string]any{
 			"id": row.ID, "uid": row.UID, sessionBinding: row.ID, "status": "processing",
 			"source": row.Metadata.Source, "created_at": partTime(row.CaptureStart), "started_at": partTime(row.CaptureStart),
 			"finished_at": partTime(row.CaptureEnd), "data_protection_level": level,

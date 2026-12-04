@@ -1392,7 +1392,18 @@ async def sync_local_files_v2(
                 content={'code': 'sync_repair_bundle_changed', 'detail': 'Retain the original complete local upload'},
             )
 
-        ledger = await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
+        from utils.batch_pipeline import go_session
+
+        session_pin = None
+        if go_session.configured() and not byok_enabled:
+            pin = await run_blocking(db_executor, go_session.owner_pin, uid)
+            if pin.admits_go:
+                session_pin = pin
+        ledger = (
+            await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
+            if session_pin is None
+            else None
+        )
         if ledger and ledger.get('status') == 'owner_cancelled':
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
 
@@ -1425,19 +1436,25 @@ async def sync_local_files_v2(
 
         candidate_policy = resolve_batch_policy(uid)
         intake_evidence = IntakeRouteEvidence()
-        batch_policy = await run_blocking(
-            db_executor,
-            ramp_admission_policy,
-            uid,
-            candidate_policy,
-            content_id=content_id,
-            conversation_id=conversation_id if isinstance(conversation_id, str) else None,
-            incoming_audio_seconds=audio_span(
-                {'audio_start_seconds': audio_start_seconds, 'audio_end_seconds': audio_end_seconds}
-            ),
-            evidence=intake_evidence,
+        batch_policy = (
+            candidate_policy
+            if session_pin is not None
+            else await run_blocking(
+                db_executor,
+                ramp_admission_policy,
+                uid,
+                candidate_policy,
+                content_id=content_id,
+                conversation_id=conversation_id if isinstance(conversation_id, str) else None,
+                incoming_audio_seconds=audio_span(
+                    {'audio_start_seconds': audio_start_seconds, 'audio_end_seconds': audio_end_seconds}
+                ),
+                evidence=intake_evidence,
+            )
         )
-        if repair_identity is not None:
+        if session_pin is not None:
+            record_response = RecordUploadRoute.BATCH
+        elif repair_identity is not None:
             # Exact repair ownership is checked by batch admission before it
             # can accept. Never let a changed repair bundle take a fresh or
             # synchronous record route, even outside today's admission cohort.
@@ -1536,7 +1553,8 @@ async def sync_local_files_v2(
                 )
             return record_response
 
-        await archive_originals()
+        if session_pin is None:
+            await archive_originals()
 
         batch_attempted = False
         if record_response is RecordUploadRoute.BATCH:
@@ -1643,6 +1661,7 @@ async def sync_local_files_v2(
                     'filenames': filenames,
                     'capture_evidence_claims': capture_claims,
                     'raw_capture_paths': archive_paths,
+                    **({'_go_session_pin': session_pin} if session_pin is not None else {}),
                 },
                 record_router=registered_record_response,
                 policy=batch_policy,
@@ -1678,6 +1697,8 @@ async def sync_local_files_v2(
                         audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
                 return batch_response
+            if session_pin is not None:
+                raise sync_finalization_retrying()
             sequencer_registration_started = False
 
         if future_capture:
