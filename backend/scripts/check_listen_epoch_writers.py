@@ -9,11 +9,12 @@ here as not reachable for a live row, with the reason read from the code.
 The scan is structural and errs toward flagging: a function (nested functions
 fold into their enclosing top-level function or method) is a candidate when
 it, in a module that addresses conversation rows, both performs a Firestore
-write and names a watched field in a dict literal or subscript store, or calls
-``delete`` on something that names a conversation. Every candidate must be in
+write and names a watched field in a dict literal or subscript store, merges a
+module-local helper's watched dict fields into a transaction update payload,
+or calls ``delete`` on something that names a conversation. Every candidate must be in
 ``INVENTORY``; every ``bump`` entry's owner must call
-``bump_conversation_epoch``; stale entries fail too. Payloads built in another
-function are out of reach of this scan; production shadow
+``bump_conversation_epoch``; stale entries fail too. More indirect payloads can
+still escape this structural scan; production shadow
 (``omi_listen_epoch_shadow_total{outcome="missed"}``) is the backstop for those.
 """
 
@@ -90,7 +91,7 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/database/apps.py::complete_mcp_oauth_authorization': _writer(
         NOT_LIVE,
-        'The transaction writes only the `apps` doc app_ref (apps.py:278, 290)',
+        'The transaction updates only app_ref in the apps collection. _oauth_completion_status sets app review status.',
     ),
     'backend/database/batch_pipeline_coalescing.py::enqueue': _writer(
         NOT_LIVE,
@@ -736,10 +737,12 @@ def _names_conversation(node: ast.AST) -> bool:
     return 'conversation' in ast.unparse(node).lower()
 
 
-def _candidate(unit: ast.AST) -> bool:
+def _candidate(unit: ast.AST, helpers: dict[str, ast.AST]) -> bool:
     fields: set[str] = set()
     writes = False
     deletes = False
+    transaction_payloads: set[str] = set()
+    payload_merges: list[tuple[str, str]] = []
     for node in ast.walk(unit):
         if isinstance(node, ast.Dict):
             fields.update(f for f in map(_field_of, node.keys) if f)
@@ -750,9 +753,28 @@ def _candidate(unit: ast.AST) -> bool:
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if node.func.attr in WRITE_METHODS:
                 writes = True
+                if node.func.attr == 'update' and len(node.args) == 2 and isinstance(node.args[1], ast.Name):
+                    transaction_payloads.add(node.args[1].id)
+                if (
+                    node.func.attr == 'update'
+                    and isinstance(node.func.value, ast.Name)
+                    and len(node.args) == 1
+                    and isinstance(node.args[0], ast.Call)
+                    and isinstance(node.args[0].func, ast.Name)
+                ):
+                    payload_merges.append((node.func.value.id, node.args[0].func.id))
             elif node.func.attr in DELETE_METHODS and _names_conversation(node):
                 deletes = True
-    return deletes or (writes and bool(fields))
+    if deletes or (writes and fields):
+        return True
+    for payload, helper_name in payload_merges:
+        helper = helpers.get(helper_name)
+        if payload in transaction_payloads and helper is not None:
+            for node in ast.walk(helper):
+                if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict):
+                    if any(map(_field_of, node.value.keys)):
+                        return True
+    return False
 
 
 def _calls_bump(unit: ast.AST) -> bool:
@@ -768,7 +790,8 @@ def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
     if relative_path == EPOCH_MODULE or not any(marker in source for marker in CONVERSATION_MODULE_MARKERS):
         return {}
     tree = ast.parse(source, filename=relative_path)
-    return {f'{relative_path}::{name}': unit for name, unit in _units(tree) if _candidate(unit)}
+    helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    return {f'{relative_path}::{name}': unit for name, unit in _units(tree) if _candidate(unit, helpers)}
 
 
 def all_units(paths: list[Path]) -> dict[str, ast.AST]:
