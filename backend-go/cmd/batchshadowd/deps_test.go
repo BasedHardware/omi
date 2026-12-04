@@ -88,11 +88,12 @@ func inspectShadowSource(t *testing.T, path string, reader bool) {
 		if !ok {
 			return true
 		}
-		if shadowForbiddenSelector(selector.Sel.Name, reader) {
-			t.Errorf("%s: shadow write or HTTP client selector %s", set.Position(selector.Pos()), selector.Sel.Name)
+		pkg := ""
+		if alias, ok := selector.X.(*ast.Ident); ok {
+			pkg = imports[alias.Name]
 		}
-		if alias, ok := selector.X.(*ast.Ident); ok && forbiddenPackageSelector(imports[alias.Name], selector.Sel.Name) {
-			t.Errorf("%s: shadow cannot use %s.%s", set.Position(selector.Pos()), alias.Name, selector.Sel.Name)
+		if shadowForbiddenSelector(pkg, selector.Sel.Name, reader) || forbiddenPackageSelector(pkg, selector.Sel.Name) {
+			t.Errorf("%s: shadow cannot use %s", set.Position(selector.Pos()), selector.Sel.Name)
 		}
 		return true
 	})
@@ -158,14 +159,15 @@ func shadowImports(t *testing.T, file *ast.File, reader bool) map[string]string 
 }
 
 func shadowImportAllowed(path string, reader bool) bool {
-	first, _, _ := strings.Cut(path, "/")
 	if strings.HasPrefix(path, module) {
 		return true // the transitive module allowlist is checked separately.
 	}
-	if !strings.Contains(first, ".") {
-		return path != "os/exec" && path != "net/rpc" && path != "net/http/httputil" && path != "plugin" && path != "unsafe"
-	}
 	switch path {
+	case "bufio", "bytes", "cmp", "context", "crypto/sha256", "embed", "encoding/hex", "encoding/json",
+		"errors", "fmt", "io", "log/slog", "math", "net", "net/http", "net/url", "os", "os/signal",
+		"path/filepath", "regexp", "slices", "sort", "strconv", "strings", "sync", "sync/atomic", "syscall",
+		"time", "unicode", "unicode/utf8":
+		return true
 	case "github.com/jackc/pgx/v5", "github.com/jackc/pgx/v5/pgxpool", "github.com/jackc/pgx/v5/pgconn",
 		"github.com/prometheus/client_golang/prometheus", "github.com/prometheus/client_golang/prometheus/promhttp",
 		"google.golang.org/grpc/codes", "google.golang.org/grpc/status":
@@ -193,13 +195,22 @@ func forbiddenPackageSelector(path, name string) bool {
 		return name != "ListenConfig" && name != "ParseIP" && name != "SplitHostPort"
 	case "syscall":
 		return name != "SIGTERM"
+	case "os":
+		switch name {
+		case "Args", "Environ", "LookupEnv", "Open", "Interrupt", "Stderr", "Stdout", "Exit":
+			return false
+		default:
+			return true
+		}
 	}
 	return false
 }
 
-func shadowForbiddenSelector(name string, reader bool) bool {
+func shadowForbiddenSelector(pkg, name string, reader bool) bool {
 	switch name {
-	case "Fenced", "FencedLimited", "UpdateMaintenance", "Merge", "RoundTrip",
+	case "Fenced":
+		return pkg != module+"internal/queue"
+	case "FencedLimited", "UpdateMaintenance", "Merge", "RoundTrip",
 		"RunTransaction", "BulkWriter", "WriteBatch", "BatchWrite", "CommitWrites":
 		return true
 	case "Create", "Set", "Update", "Delete", "Batch", "Add":

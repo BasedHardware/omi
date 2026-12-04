@@ -37,9 +37,37 @@ func (h cohortHandler) Exhausted(ctx context.Context, run *queue.Reconcile) queu
 }
 
 func readRetry(err error) time.Duration {
-	var stop *budgetStopError
-	if errors.As(err, &stop) {
+	if stop, ok := errors.AsType[*budgetStopError](err); ok {
 		return stop.delay
 	}
 	return time.Minute
+}
+
+// The Python adapter classifies read failures as ordinary retries. A reservation can
+// lose a race with another worker after the initial preflight, so preserve a budget
+// stop as a yield that refunds the work attempt.
+type budgetSpeech struct{ batchunit.Speech }
+
+func (s budgetSpeech) Transcribe(ctx context.Context, g queue.Guarded, req batchunit.Request) (batchunit.Transcript, error) {
+	result, err := s.Speech.Transcribe(ctx, g, req)
+	return result, classifyBudgetStop(err)
+}
+
+func (s budgetSpeech) Recover(ctx context.Context, g queue.Guarded, req batchunit.Request) (batchunit.Transcript, error) {
+	result, err := s.Speech.Recover(ctx, g, req)
+	return result, classifyBudgetStop(err)
+}
+
+type budgetAccounts struct{ batchunit.Accounts }
+
+func (a budgetAccounts) Runnable(ctx context.Context, g queue.Guarded, owner string) (batchunit.AccountFunding, error) {
+	funding, err := a.Accounts.Runnable(ctx, g, owner)
+	return funding, classifyBudgetStop(err)
+}
+
+func classifyBudgetStop(err error) error {
+	if errors.Is(err, errReadBudget) {
+		return queue.Classify(err, queue.Yield(causeBudgetStopped, readRetry(err)))
+	}
+	return err
 }

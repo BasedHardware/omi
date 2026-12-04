@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -14,6 +15,16 @@ const readTimeout = 15 * time.Second
 type meteredReader struct {
 	reader *docstore.Reader
 	budget *readBudget
+}
+
+func openMeteredReader(ctx context.Context, cfg config, budget *readBudget) (meteredReader, error) {
+	reader, err := docstore.OpenReader(ctx, docstore.Config{
+		Project: cfg.firestoreProject, Database: cfg.firestoreDatabase, Emulator: cfg.emulator,
+	}, docstore.WithReadCounter(func(op string) { budget.metrics.firestoreCall("batchshadowd:" + op) }))
+	if err != nil {
+		return meteredReader{}, errors.New("shadow Firestore reader failed")
+	}
+	return meteredReader{reader: reader, budget: budget}, nil
 }
 
 func (r meteredReader) Lookup(ctx context.Context, refs []docstore.Ref) ([]docstore.Snapshot, error) {

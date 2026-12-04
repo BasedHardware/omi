@@ -23,17 +23,17 @@ func TestMeteredReaderCountsEmptyAndFailedCallsAndBlocksTheNextRead(t *testing.T
 	}
 	m := newMetrics()
 	project := strings.SplitN(bench.Raw.Collection("users").Path, "/", 3)[1]
-	reader, err := docstore.OpenReader(ctx, docstore.Config{Project: project, Emulator: os.Getenv(docstoretest.HostEnv)},
-		docstore.WithReadCounter(func(op string) { m.firestoreCall("batchshadowd:" + op) }))
+
+	budget := &readBudget{pool: pool, clock: clock.System{}, hour: 10, day: 2, metrics: m}
+	metered, err := openMeteredReader(ctx, config{firestoreProject: project, emulator: os.Getenv(docstoretest.HostEnv)}, budget)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if closeErr := reader.Close(); closeErr != nil {
+		if closeErr := metered.reader.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	})
-	metered := meteredReader{reader: reader, budget: &readBudget{pool: pool, clock: clock.System{}, hour: 10, day: 2, metrics: m}}
 	parent, err := docstore.Doc("users", "uid")
 	if err != nil {
 		t.Fatal(err)

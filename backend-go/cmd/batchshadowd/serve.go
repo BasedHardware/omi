@@ -17,7 +17,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batchunit"
 	"github.com/BasedHardware/omi/backend-go/internal/batchunit/shadow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -33,8 +32,8 @@ type runtime struct {
 func serve(ctx, startup context.Context, cfg config, store *queue.Store, sink *shadowsink.Sink, pool *pgxpool.Pool, c clock.Clock, m *metrics) (err error) {
 	rt := runtime{config: cfg, store: store, sink: sink, clock: c, m: m,
 		budget: &readBudget{pool: pool, clock: c, hour: cfg.readsPerHour, day: cfg.readsPerDay, metrics: m}}
-	if err := rt.ready(startup); err != nil {
-		return err
+	if readyErr := rt.ready(startup); readyErr != nil {
+		return readyErr
 	}
 	leader, err := acquireLeader(startup, pool)
 	if err != nil {
@@ -80,25 +79,23 @@ func (rt runtime) ready(ctx context.Context) error {
 func (rt runtime) runActive(ctx context.Context, started chan<- struct{}) (err error) {
 	cfg := rt.config
 	startup, cancel := context.WithTimeout(ctx, 20*time.Second)
-	reader, err := docstore.OpenReader(startup, docstore.Config{
-		Project: cfg.firestoreProject, Database: cfg.firestoreDatabase, Emulator: cfg.emulator,
-	}, docstore.WithReadCounter(func(op string) { rt.m.firestoreCall("batchshadowd:" + op) }))
+	reader, err := openMeteredReader(startup, cfg, rt.budget)
 	cancel()
 	if err != nil {
-		return errors.New("shadow Firestore reader failed")
+		return err
 	}
 	defer func() {
-		if reader.Close() != nil {
+		if reader.reader.Close() != nil {
 			err = errors.Join(err, errors.New("shadow Firestore reader close failed"))
 		}
 	}()
 
 	source := &pythonbatch.Source{
-		R: meteredReader{reader: reader, budget: rt.budget}, Clock: rt.clock, Namespace: cfg.namespace,
+		R: reader, Clock: rt.clock, Namespace: cfg.namespace,
 	}
 	units := &batchunit.Service{
-		Queue: rt.store, Speech: pythonbatch.ResultSpeech{Source: source},
-		Accounts: pythonbatch.Accounts{Source: source}, Results: rt.sink, Observer: rt.sink, Keys: shadow.Key,
+		Queue: rt.store, Speech: budgetSpeech{pythonbatch.ResultSpeech{Source: source}},
+		Accounts: budgetAccounts{pythonbatch.Accounts{Source: source}}, Results: rt.sink, Observer: rt.sink, Keys: shadow.Key,
 	}
 	passLimit := &passBudget{}
 	loops := &shadow.Service{

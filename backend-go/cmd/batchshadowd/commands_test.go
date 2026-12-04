@@ -69,10 +69,10 @@ func TestRemovedCohortOwnersAreErasedBeforeWorkersStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var retained, evidence, erased int
-	err = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM queue_tenants WHERE uid='retained'),
+	readErr := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM queue_tenants WHERE uid='retained'),
 		(SELECT count(*) FROM shadow_cursors), (SELECT count(*) FROM queue_erasure)`).Scan(&retained, &evidence, &erased)
-	if err != nil || retained != 1 || evidence != 0 || erased != 1 {
-		t.Fatalf("retained owners=%d, stale evidence=%d, erasures=%d: %v", retained, evidence, erased, err)
+	if readErr != nil || retained != 1 || evidence != 0 || erased != 1 {
+		t.Fatalf("retained owners=%d, stale evidence=%d, erasures=%d: %v", retained, evidence, erased, readErr)
 	}
 	rt.config.cohort = nil
 	if err := rt.eraseRemovedOwners(ctx); err != nil {
