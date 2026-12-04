@@ -117,8 +117,8 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	writer := testSessionWriter(t, db, nil)
-	writer.Count = nil
+	ops := map[string]int{}
+	writer := testSessionWriter(t, db, ops)
 	a := queue.AdmittingForTest(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
 	target, err := writer.Initialize(ctx, a, row)
@@ -145,4 +145,13 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	if got["id"] != "edited" || got["text"] != "edited by owner" || got["person_id"] != "named-speaker" {
 		t.Fatalf("live edit did not survive: %v", got)
 	}
+	reads := 1
+	if _, budgeted := any(writer.Docs).(sessionTransaction); !budgeted {
+		reads++
+	}
+	if ops["initialize/read"] != reads || ops["flush/read"] != reads ||
+		ops["initialize/write"] != 1 || ops["flush/write"] != 1 {
+		t.Fatalf("live publication operations: %v", ops)
+	}
+	t.Logf("live session operations %v", ops)
 }
