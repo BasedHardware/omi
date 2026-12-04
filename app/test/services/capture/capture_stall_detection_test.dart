@@ -135,6 +135,17 @@ void main() {
       expect(monitor.captureStallNotice?.pendingAudio, const Duration(minutes: 30));
     });
 
+    test('a queue that was empty starts its window when audio first becomes eligible', () async {
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(phoneStuck(states: const {}, seconds: 0));
+      now = now.add(const Duration(hours: 7));
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(monitor.captureStallNotice, isNull, reason: 'the released audio has not waited yet');
+      now = now.add(const Duration(hours: 6));
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(monitor.captureStallNotice?.stalledFor, const Duration(hours: 6));
+    });
+
     test('under 10 min pending never fires', () async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck(seconds: 599));
@@ -160,6 +171,18 @@ void main() {
       now = now.add(const Duration(hours: 7));
       await monitor.observeCaptureStall(phoneStuck());
       expect(monitor.captureStallNotice, isNull, reason: 'the offline hours never count');
+      now = now.add(const Duration(hours: 6));
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(monitor.captureStallNotice?.stalledFor, const Duration(hours: 6));
+    });
+
+    test('a connectivity restore seen by no inventory refresh restarts the window', () async {
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(phoneStuck());
+      now = now.add(const Duration(hours: 6)); // offline most of this, never refreshed
+      monitor.noteConnectivityRestored();
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(monitor.captureStallNotice, isNull, reason: 'the 6 h restarts at the reconnect');
       now = now.add(const Duration(hours: 6));
       await monitor.observeCaptureStall(phoneStuck());
       expect(monitor.captureStallNotice?.stalledFor, const Duration(hours: 6));
@@ -420,10 +443,10 @@ void main() {
       expect(monitor.captureStallNotice, isNull);
     });
 
-    test('an unset flag is live but recorded as unresolved', () async {
+    test('an unset flag is shadow and recorded as unresolved', () async {
       variant = null;
       final monitor = await stalled();
-      expect(monitor.captureStallNotice, isNotNull);
+      expect(monitor.captureStallNotice, isNull, reason: 'a client that cannot read the flag never shows the row');
       final day = await ledger.dayRecord(DateTime(2026, 12, 4));
       expect(day?.variant, CaptureStallDayVariant.unresolved);
     });
@@ -439,7 +462,7 @@ void main() {
       expect(await policy.mode(), CaptureStallNudgeMode.shadow);
       expect(policy.resolved, isTrue);
       expect(await CaptureStallNudgePolicy(readVariant: (_) async => throw StateError('x')).mode(),
-          CaptureStallNudgeMode.live);
+          CaptureStallNudgeMode.shadow);
     });
 
     test('a monitor composed without a policy is off', () async {

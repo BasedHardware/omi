@@ -92,6 +92,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     required CaptureWedgeTrack track,
     required Future<void> Function(String deviceId) bleRetry,
     Future<void> Function()? transferRetry,
+    Future<void> Function()? stallTransferRetry,
     required String Function() appBuild,
     required String Function() platform,
     CaptureStallNudgePolicy? stallNudgePolicy,
@@ -103,8 +104,31 @@ class CaptureWedgeMonitor extends ChangeNotifier {
         _track = track,
         _bleRetry = bleRetry,
         _transferRetry = transferRetry,
+        _stallTransferRetry = stallTransferRetry ?? transferRetry,
         _appBuild = appBuild,
         _platform = platform;
+
+  /// SCA-6567 F2: the phone's network came back. The phone stall window restarts even when no
+  /// inventory refresh saw it offline, so offline time is never counted as a stall. SyncProvider
+  /// calls this from the transfer coordinator's existing connectivity-restored hook.
+  void noteConnectivityRestored() {
+    final generation = _stallGeneration;
+    final at = _now();
+    _stallEvaluation = _stallEvaluation.then((_) async {
+      if (generation != _stallGeneration) return;
+      if (!_stallClocksRestored) {
+        final stored = await _stallLedger.loadClocks();
+        if (generation != _stallGeneration) return;
+        _stallDetector.restore(stored);
+        _stallClocksRestored = true;
+      }
+      _stallDetector.markNetworkChange(at);
+      final clocks = _stallDetector.clocks;
+      if (clocks != null) await _stallLedger.saveClocks(clocks);
+    }).catchError((Object e) {
+      Logger.debug('CaptureWedgeMonitor: capture stall connectivity update failed: $e');
+    });
+  }
 
   static CaptureWedgeMonitor? _instance;
   static CaptureWedgeMonitor get instance => _instance ??= composeCaptureWedgeMonitor();
@@ -145,6 +169,8 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   final CaptureWedgeTrack _track;
   final Future<void> Function(String deviceId) _bleRetry;
   final Future<void> Function()? _transferRetry;
+  // A user's tap on Home: the manual path, which also reads an independent ring drain.
+  final Future<void> Function()? _stallTransferRetry;
   final String Function() _appBuild;
   final String Function() _platform;
 
@@ -236,11 +262,11 @@ class CaptureWedgeMonitor extends ChangeNotifier {
       }
     }
     _setCaptureStallNotice(notice);
-    final variant = mode == CaptureStallNudgeMode.shadow
-        ? CaptureStallDayVariant.shadow
-        : (policy?.resolved ?? false)
-            ? CaptureStallDayVariant.live
-            : CaptureStallDayVariant.unresolved;
+    final variant = !(policy?.resolved ?? false)
+        ? CaptureStallDayVariant.unresolved
+        : mode == CaptureStallNudgeMode.shadow
+            ? CaptureStallDayVariant.shadow
+            : CaptureStallDayVariant.live;
     final writes = <Future<void>>[
       _stallLedger.markDay(
         _localDay(now),
@@ -875,7 +901,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   /// time; no timer and no BLE read beyond what that wake already does. Condition A's row opens
   /// Offline Sync instead, so it never lands here.
   void retryCaptureStall() {
-    final transferRetry = _transferRetry;
+    final transferRetry = _stallTransferRetry;
     if (transferRetry == null ||
         _captureStallRetryInFlight ||
         _captureStallNotice?.condition != CaptureStallCondition.audioStuckOnDevice) {

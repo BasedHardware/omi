@@ -161,6 +161,8 @@ class CaptureStallDetector {
   Map<String, int>? _previousOffsets;
   Map<String, double>? _previousFractions;
   bool? _previousHadNetwork;
+  bool? _previousPhoneBelowFloor;
+  bool? _previousDeviceBelowFloor;
 
   CaptureStallClocks? get clocks => _clocks;
 
@@ -183,6 +185,22 @@ class CaptureStallDetector {
     );
   }
 
+  /// The phone gained or lost its network path. Either way the phone window starts again: offline
+  /// waiting is expected, and the time before a reconnect may have been offline unseen.
+  void markNetworkChange(DateTime now) {
+    final clocks = _clocks;
+    if (clocks == null) return;
+    _previousHadNetwork = null;
+    _clocks = CaptureStallClocks(
+      phoneProgressAt: now,
+      deviceProgressAt: clocks.deviceProgressAt,
+      deviceId: clocks.deviceId,
+      phoneFiredAt: clocks.phoneFiredAt,
+      deviceFiredAt: clocks.deviceFiredAt,
+      observedAt: clocks.observedAt,
+    );
+  }
+
   void reset() {
     _clocks = null;
     _previousPhone = null;
@@ -190,6 +208,8 @@ class CaptureStallDetector {
     _previousOffsets = null;
     _previousFractions = null;
     _previousHadNetwork = null;
+    _previousPhoneBelowFloor = null;
+    _previousDeviceBelowFloor = null;
   }
 
   CaptureStallVerdict evaluate(CaptureStallSnapshot snapshot, DateTime now) {
@@ -218,10 +238,18 @@ class CaptureStallDetector {
     // The first online observation after an offline one also restarts it: the phone may have been
     // offline for the whole gap between the two.
     final networkReturned = snapshot.hasNetwork && _previousHadNetwork == false;
-    if (phoneBelowFloor || !snapshot.hasNetwork || networkReturned || _phoneMoved(snapshot.phoneWalStates)) {
+    // A queue that was below the floor last time starts its window now, however long ago that was:
+    // the new audio has not waited for an upload yet.
+    final phoneBecameEligible = _previousPhoneBelowFloor == true && !phoneBelowFloor;
+    if (phoneBelowFloor ||
+        !snapshot.hasNetwork ||
+        networkReturned ||
+        phoneBecameEligible ||
+        _phoneMoved(snapshot.phoneWalStates)) {
       phoneProgressAt = now;
     }
     _previousHadNetwork = snapshot.hasNetwork;
+    _previousPhoneBelowFloor = phoneBelowFloor;
     if (phoneProgressAt.isAfter(now)) phoneProgressAt = now; // a clock set ahead never fires early
     _previousPhone = Map.of(snapshot.phoneWalStates);
     final phoneStalledFor = now.difference(phoneProgressAt);
@@ -238,9 +266,10 @@ class CaptureStallDetector {
       _previousDevicePending = null;
       _previousOffsets = null;
       _previousFractions = null;
-    } else if (deviceBelowFloor || _deviceMoved(snapshot)) {
+    } else if (deviceBelowFloor || _previousDeviceBelowFloor == true || _deviceMoved(snapshot)) {
       deviceProgressAt = now;
     }
+    _previousDeviceBelowFloor = deviceId == null ? null : deviceBelowFloor;
     if (deviceProgressAt.isAfter(now)) deviceProgressAt = now;
     if (deviceId != null) {
       _previousDevicePending = snapshot.devicePendingSeconds;

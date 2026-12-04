@@ -572,6 +572,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         onTransferAdmitted: () => _admittedWorkGeneration = _isDisposed ? -1 : _sessionGeneration,
         acquireTransferLease: _keepAlive.acquireScoped,
         onConnectivityRestored: () async {
+          _captureWedgeMonitor.noteConnectivityRestored();
           if (_isCurrent(_admittedWorkGeneration)) await phone.resetExhaustedAutoRetries();
         },
         networkChanges: ConnectivityService().onNetworkChange,

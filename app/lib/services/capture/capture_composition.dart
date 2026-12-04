@@ -277,6 +277,7 @@ CaptureWedgeMonitor composeCaptureWedgeMonitor() {
       await deviceService.recoverConnection(deviceId, shouldRetry: () => monitor.hasActiveEpisode(deviceId));
     },
     transferRetry: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.dataStalled),
+    stallTransferRetry: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.userRetry),
     appBuild: () => AnalyticsManager.appBuild,
     platform: () => AnalyticsManager.mobilePlatform,
     stallNudgePolicy: CaptureStallNudgePolicy(),
