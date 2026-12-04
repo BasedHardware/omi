@@ -309,6 +309,22 @@ def test_projection_debt_kill_switch_reaches_cron_without_disabling_seal_repair(
         assert env['RECORD_SEAL_REPAIR_ENABLED'] == 'true'
 
 
+def test_projection_jobs_pin_customer_project_only_for_named_firestore_database():
+    for database in ('', 'omi-uc1'):
+        docs = documents(
+            '--set', 'recordProjectionRebuild.sweepEnabled=true', '--set-string', f'firestoreDatabaseId={database}'
+        )
+        for name in ('record-projection-consume', 'record-projection-census', 'record-projection-sweep'):
+            pod = docs[('CronJob', name)]['spec']['jobTemplate']['spec']['template']['spec']
+            env = {e['name']: e.get('value') for e in pod['containers'][0]['env']}
+            if database:
+                assert env['FIRESTORE_DATABASE_ID'] == database
+                assert env['OMI_CUSTOMER_DATA_PROJECT'] == env['OMI_FIRESTORE_DATA_PLANE_PROJECT']
+            else:
+                assert 'FIRESTORE_DATABASE_ID' not in env
+                assert 'OMI_CUSTOMER_DATA_PROJECT' not in env
+
+
 def test_pusher_flag_can_arrive_unshadowed_from_existing_runtime_configmap():
     backend = Path(__file__).resolve().parents[2]
     result = subprocess.run(
