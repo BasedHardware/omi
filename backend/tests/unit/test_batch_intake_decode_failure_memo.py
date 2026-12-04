@@ -9,6 +9,7 @@ the retryable 503. Every other intake failure keeps the 503.
 from types import SimpleNamespace
 
 import json
+import logging
 import struct
 
 import pytest
@@ -384,3 +385,32 @@ async def test_real_wal_decoder_failure_answers_the_terminal_refusal(world, monk
     _assert_terminal(repeat)
     assert repeat.body == first.body
     assert calls['count'] == 0  # the memo answered; the bytes were not decoded again
+
+
+def _intake_records(caplog):
+    return [
+        (record.levelno, record.getMessage().rsplit(' elapsed_ms=', 1)[0])
+        for record in caplog.records
+        if record.name == intake.__name__ and record.getMessage().startswith('event=batch_intake ')
+    ]
+
+
+async def test_refusal_and_its_kill_switch_log_the_readback_line(world, monkeypatch, caplog):
+    # The production readback greps these exact lines: a refusal is a WARNING
+    # `outcome=refused`, and the kill switch restores the ERROR `outcome=retry`.
+    with caplog.at_level(logging.INFO, logger=intake.__name__):
+        _assert_terminal(await world.upload())
+    assert _intake_records(caplog) == [
+        (
+            logging.WARNING,
+            'event=batch_intake outcome=refused exception_type=ValueError phase=decode deterministic=yes',
+        )
+    ]
+    caplog.clear()
+    world.redis.now = 300  # memo expired: decode again with the switch off
+    monkeypatch.setenv('SYNC_DECODE_FAILURE_TERMINAL_REFUSAL', 'false')
+    with caplog.at_level(logging.INFO, logger=intake.__name__):
+        _assert_retryable(await world.upload())
+    assert _intake_records(caplog) == [
+        (logging.ERROR, 'event=batch_intake outcome=retry exception_type=ValueError phase=decode deterministic=yes')
+    ]
