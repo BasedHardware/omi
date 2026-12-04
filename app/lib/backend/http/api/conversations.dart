@@ -41,6 +41,7 @@ import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'sync_job_fetch.dart';
+part 'wal_receipt_lookup.dart';
 part 'conversation_home_list.dart';
 part 'conversation_search_decode.dart';
 
@@ -1532,6 +1533,11 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     final owner = SharedPreferencesUtil().uid;
     final device = PlatformManager.instance.deviceIdHash;
     final target = query['conversation_id'] ?? '-';
+    final attempt = owner.isNotEmpty && endId == null ? _WalUploadAttempt(owner, url, files) : null;
+    if (attempt != null && attempt.pending) {
+      final receipt = await attempt.lookup(target);
+      if (receipt != null) return receipt;
+    }
     List<Map<String, String>>? coverageClaims;
     String? coverageKey, recoveryGrant;
     if (owner.isNotEmpty && files.any((file) => _walCoverageWaits.hasTrackedName(owner, file.uri.pathSegments.last))) {
@@ -1552,6 +1558,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     final captureManifest = capture?.manifest;
     // Measurement only; absent when nothing was parked for this upload.
     final uploadTrace = files.isEmpty ? null : UploadTrace.instance.take(files.first.path);
+    await attempt?.remember();
     var response = await makeMultipartApiCall(
       url: url,
       files: files,
@@ -1580,6 +1587,10 @@ Future<UploadFilesResult> uploadLocalFilesV2(
 
     if (SharedPreferencesUtil().uid != owner) {
       throw const SyncUploadHttpException(401, 'Upload account changed');
+    }
+    if (response.statusCode >= 400 && response.statusCode < 500 ||
+        syncUploadServerWaitReasonCode(response) == recordCapturePending) {
+      await attempt?.forget();
     }
     if (captureManifest != null) _walRetryManifests.remember(capture!.key, response);
 

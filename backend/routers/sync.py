@@ -462,6 +462,47 @@ async def create_sync_capture_manifest(
     return SyncCaptureManifestResponse(manifest=manifest)
 
 
+def _accepted_wal_receipt(uid: str, claims: list[dict]) -> Response:
+    """Reattach to the admission transaction for these exact original files."""
+    if not admit_sync_job_poll(uid):
+        raise HTTPException(429, 'Receipt lookup throttled', headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)})
+    try:
+        files = validate_file_claims(claims)
+    except ValueError as error:
+        raise HTTPException(422, 'Invalid receipt lookup') from error
+    content_id = sync_content_id_from_claims(uid, [(file['name'], file['sha256']) for file in files])
+    row = legacy_dark.read_ledger_row(uid, content_id) or {}
+    job_id = row.get('job_id')
+    if (
+        row.get('dispatch_protocol') != 'batch_v1'
+        or row.get('artifact_missing_units')
+        or row.get('status') == 'owner_cancelled'
+        or not isinstance(job_id, str)
+    ):
+        return Response(status_code=204)
+    try:
+        status = get_durable_job_status(job_id, uid, artifact_retry=True)
+    except BatchPrivacyBlocked:
+        return privacy_blocked_response()
+    except HTTPException as error:
+        if error.status_code == 404:
+            return Response(status_code=204)
+        raise
+    if (
+        not status
+        or status.get('reason_code') == 'batch_artifact_missing'
+        or status.get('status') not in {'queued', 'processing', 'completed'}
+    ):
+        return Response(status_code=204)
+    # Only the handle crosses this boundary. Polling retains all existing
+    # held/partial/failure semantics and the local bytes until confirmation.
+    return JSONResponse(
+        status_code=202,
+        headers={'X-Omi-Wal-Receipt': 'found'},
+        content={key: status[key] for key in ('job_id', 'status', 'total_files', 'total_segments', 'poll_after_ms')},
+    )
+
+
 @router.put(
     '/v2/sync-local-files',
     status_code=204,
@@ -477,10 +518,13 @@ async def check_sync_retry(
     retry_handle: Optional[str] = Header(None, alias='X-Omi-Wal-Retry'),
     coverage_ticket: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
     recovery_request: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
+    receipt_request: Optional[str] = Header(None, alias='X-Omi-Wal-Receipt', include_in_schema=False),
 ):
     """Check a live wait after manifest admission. A 204 directs the client to upload."""
     device = resolve_client_device(x_app_platform=x_app_platform, x_device_id_hash=x_device_id_hash)
     claims = [item.model_dump() for item in payload.files]
+    if receipt_request == 'lookup':
+        return await run_blocking(db_executor, _accepted_wal_receipt, uid, claims)
     if recovery_request == 'prepare':
         if device.client_device_id and len(claims) == 1 and coverage_recovery_enabled(uid):
             try:
