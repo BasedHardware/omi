@@ -657,6 +657,11 @@ checks:
     triggers: ["app/**"]
     lanes: ["local", "ci"]
     reason: "user-facing app changes require a durable mobile fragment on PR and main push"
+  - id: android-gradle-r8-heap-contract
+    command: ["python3", ".github/scripts/test_android_gradle_heap.py"]
+    triggers: ["app/android/gradle.properties", ".github/scripts/test_android_gradle_heap.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "run 47101296070 failed the Android Compile Smoke dev debug build at :app:minifyDevDebugWithR8 after exhausting the existing 5 GiB Gradle heap"
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
@@ -1631,6 +1636,11 @@ checks:
     triggers: ["backend-go/deploy/workerd/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-3883 keeps the workerd release identity stable for equal inputs, sensitive to tree, digest and Release values, and refusing on any failure"
+  - id: batchshadowd-chart-render
+    command: ["bash", "backend-go/deploy/batchshadowd/test-render.sh"]
+    triggers: ["backend-go/deploy/batchshadowd/**", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verifies batch shadow chart isolation, default disablement, read limits and migration identity"
   - id: backend-release-floor-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_release_floor.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/actions/deploy-backend-stack/**", ".github/scripts/verify_backend_release_floor.py", ".github/scripts/test_verify_backend_release_floor.py", "backend/deploy/release_floor.json", ".github/checks-manifest.yaml"]

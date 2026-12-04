@@ -13,7 +13,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Otprilike svakih 12 sati pošaljite podršci za Omi točna vremena snimanja dijelova, status prijenosa i potvrde te stanje uređaja. Izvješća su povezana s vašim računom, čuvaju se 30 dana i ne sadrže zvuk ni tekst razgovora. Izvješće se šalje i pri otvaranju ovog zaslona, najviše jednom u minuti.';
+      'Pošaljite vrijeme snimanja, status prijenosa i stanje uređaja podršci za Omi radi provjere nestalih snimki. Izvješća ne sadrže zvuk ni prijepise.';
 
   @override
   String get sessionExpiredSignInAgain => 'Sesija je istekla — prijavite se ponovno.';
@@ -16687,4 +16687,44 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Nema novih zadataka u ovom sažetku.';
+
+  @override
+  String get newOwnerOfferTitle => 'Prije nego što odete';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Uzmite prvu godinu Omi Pro po jednokratnoj cijeni za nove vlasnike.';
+
+  @override
+  String get newOwnerOfferPeriod => 'za prvu godinu';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Zatim $regular/godina. Otkažite bilo kada.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Ponuda istječe $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Iskoristite ponudu';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Danas se naplaćuje $price. Obnavlja se po cijeni od $regular/godina, osim ako ne otkažete u „Postavke > Plan i korištenje”.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Prva godina Pro za $price do $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Posljednji dan cijene za nove vlasnike';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Cijena od $price za prvu godinu Pro istječe $date';
+  }
 }

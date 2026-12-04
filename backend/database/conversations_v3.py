@@ -95,6 +95,13 @@ from utils.conversations.v3.outline import (
     settle_older_due,
     shifted,
 )
+from database.conversations_v3_source_fence import (
+    SOURCE_FENCE_FIELDS,
+    locking_sync_sources,
+    source_fence,
+    speech_moved,
+    sync_landing_changed,
+)
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import (
     Conflict,
@@ -282,31 +289,6 @@ def _projection_transcript_bytes(row):
     return _encoded_bytes(row.get('transcript_segments') or [])
 
 
-# A source recording whose revision moved during a pass may still be committed against when only its
-# speech moved (appended segments, audio files, status, pending/manual-end markers). Any change to
-# these fields (deletion, merge, privacy, lock, claims, identity) keeps the strict source_changed fence.
-SOURCE_FENCE_FIELDS = (
-    'recording',
-    'deleted',
-    'discarded',
-    'deleted_spans',
-    'sync_merged_into',
-    'data_protection_level',
-    'is_locked',
-    'started_at',
-    'claims',
-    'v3_derived',
-)
-
-
-def source_fence(raw):
-    row = raw or {}
-    fields = SOURCE_FENCE_FIELDS
-    if policy.NATIVE_MANUAL_STOP in row or policy.NATIVE_MANUAL_READY in row:
-        fields += policy.NATIVE_MANUAL_SOURCE_FIELDS
-    return {key: row.get(key) for key in fields}
-
-
 def terminal_recording(row):
     return row.get('deleted') or row.get('discarded') or row.get('sync_merged_into')
 
@@ -340,22 +322,6 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
         '_v3_fence': source_fence(raw),
         collisions.FIELDS_KEY: collisions.fingerprint(raw),
     }
-
-
-def speech_moved(recording, current):
-    """Permit append races except on exact-input plans, including sealed silent Finish cards."""
-    fence = recording.get('_v3_fence')
-    return bool(
-        fence is not None
-        and current
-        and not recording.get('_v3_derive')
-        and not (recording.get('v3_manual_end') and not recording.get('transcript_segments'))
-        and not recording.get('_v3_rederive_live')
-        and not recording.get('deleted')
-        and not recording.get('sync_merged_into')
-        and current.get('recording')
-        and source_fence(current) == fence
-    )
 
 
 def speech_end(row):
@@ -1831,6 +1797,7 @@ def commit_projection(
         key != 'builder' or remove or retire or not settle.keys() <= existing.keys() - {r['id'] for r in rows}
     ):
         raise Conflict('source_changed')
+    locking_sync = locking_sync_sources(key, rows, existing, recordings)
     moved = set()
     coll = user_conversations(client, uid)
     held = leases.lease_ref(client, uid, key)
@@ -1974,6 +1941,9 @@ def commit_projection(
             row = inputs[rid]
             current = snapshot.to_dict() or {} if snapshot.exists else None
             watch.saw(rid, snapshot, current)
+            if rid in locking_sync and sync_landing_changed(row, current or {}):
+                watch.raced(rid, row, snapshot, current)
+                raise Conflict('source_changed')
             if not snapshot.exists or snapshot.update_time != row['_v3_revision']:
                 if rid in existing or rid not in recordings or not speech_moved(row, current):
                     watch.raced(rid, row, snapshot, current)

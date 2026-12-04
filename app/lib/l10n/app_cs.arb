@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Sdílet zprávy o spolehlivosti nahrávání",
-    "chunkTimelineSharingDescription": "Přibližně každých 12 hodin odešlete podpoře Omi přesné časy nahrávání jednotlivých úseků, stav nahrání a potvrzení a stav zařízení. Zprávy jsou propojené s vaším účtem, uchovávají se 30 dní a neobsahují zvuk ani text rozhovorů. Zpráva se odešle také při otevření této obrazovky, nejvýše jednou za minutu.",
+    "chunkTimelineSharingDescription": "Odesílejte podpoře Omi časy nahrávání, stav nahrávání na server a stav zařízení, aby mohla prověřit chybějící nahrávky. Hlášení neobsahují zvuk ani přepisy.",
     "@@locale": "cs",
     "sessionExpiredSignInAgain": "Platnost relace vypršela — přihlaste se znovu.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Čas u obrazovky",
     "recapScreenTimeExplainer": "Z Omi pro Mac. Přestávky delší než 5 minut se nezapočítávají.",
     "recapNoMemories": "Žádné nové vzpomínky v tomto souhrnu.",
-    "recapNoTasks": "Žádné nové úkoly v tomto souhrnu."
+    "recapNoTasks": "Žádné nové úkoly v tomto souhrnu.",
+    "newOwnerOfferTitle": "Než odejdete",
+    "newOwnerOfferSubtitle": "Získejte první rok Omi Pro za jednorázovou cenu pro nové majitele.",
+    "newOwnerOfferPeriod": "za první rok",
+    "newOwnerOfferThen": "Poté {regular}/rok. Zrušte kdykoli.",
+    "newOwnerOfferEnds": "Nabídka končí {date}",
+    "newOwnerOfferCta": "Využít nabídku",
+    "newOwnerOfferFinePrint": "Dnes bude strženo {price}. Předplatné se obnoví za {regular}/rok, pokud ho nezrušíte v „Nastavení > Plán a využití“.",
+    "newOwnerOfferRowMinutesMeta": "První rok Pro za {price} do {date}",
+    "newOwnerOfferLastDayTitle": "Poslední den ceny pro nové majitele",
+    "newOwnerOfferLastDayMeta": "Cena {price} za první rok Pro končí {date}"
 }

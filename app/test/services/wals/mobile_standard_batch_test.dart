@@ -623,6 +623,29 @@ void main() {
     expect(again.single.status, WalStatus.miss);
   });
 
+  test('the shared batch writer keeps phone origin and splits a padded or discontinuous sample range', () async {
+    await buffer.initialize();
+    for (final sample in <int?>[0, 160, null]) {
+      expect(
+          buffer.append([1],
+              uid: uid,
+              codec: BleAudioCodec.opus,
+              now: clock,
+              recordingSessionId: 'mic',
+              microphone: true,
+              micEpoch: sample == null ? null : 'tap',
+              micSampleStart: sample),
+          isTrue);
+    }
+    await buffer.close();
+    expect(published.map((w) => w.totalFrames), [2, 1]);
+    expect(published.map((w) => w.micSampleStart), [0, null]);
+    expect(published.map((w) => w.filePath), everyElement(contains('omimobilebatchphonemic')));
+    final mic = Wal(timerStart: 1000, codec: BleAudioCodec.opus, seconds: 1, device: 'phone-mic');
+    final pendant = Wal(timerStart: 1000, codec: BleAudioCodec.opus, seconds: 1, device: 'omi');
+    expect(nextSyncUploadBatch([mic, pendant], 1001), [mic]);
+  });
+
   test('batch files preserve recording origin and cannot disable stream repair evidence', () async {
     final batch = Wal(
         timerStart: 1001,

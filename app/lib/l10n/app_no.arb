@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Del rapporter om opptakspålitelighet",
-    "chunkTimelineSharingDescription": "Del nøyaktige opptakstider for hvert segment, status for opplasting og bekreftelse samt enhetens tilstand med Omi-brukerstøtte omtrent hver 12. time. Rapportene knyttes til kontoen din, lagres i 30 dager og inneholder verken lyd eller samtaletekst. Det sendes også en rapport når du åpner denne skjermen, høyst én gang i minuttet.",
+    "chunkTimelineSharingDescription": "Send opptakstidspunkter, opplastingsstatus og enhetens tilstand til Omi-brukerstøtte for å undersøke manglende opptak. Rapportene inneholder verken lyd eller transkripsjoner.",
     "@@locale": "no",
     "sessionExpiredSignInAgain": "Økten er utløpt — logg på igjen.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Skjermtid",
     "recapScreenTimeExplainer": "Fra Omi for Mac. Pauser over 5 minutter telles ikke.",
     "recapNoMemories": "Ingen nye minner i denne oppsummeringen.",
-    "recapNoTasks": "Ingen nye oppgaver i denne oppsummeringen."
+    "recapNoTasks": "Ingen nye oppgaver i denne oppsummeringen.",
+    "newOwnerOfferTitle": "Før du går",
+    "newOwnerOfferSubtitle": "Få ditt første år med Omi Pro til en engangspris for nye eiere.",
+    "newOwnerOfferPeriod": "det første året",
+    "newOwnerOfferThen": "Deretter {regular}/år. Avbryt når som helst.",
+    "newOwnerOfferEnds": "Tilbudet avsluttes {date}",
+    "newOwnerOfferCta": "Få tilbudet",
+    "newOwnerOfferFinePrint": "{price} belastes i dag. Fornyes til {regular}/år med mindre du avbryter under Innstillinger > Abonnement og forbruk.",
+    "newOwnerOfferRowMinutesMeta": "Første år med Pro for {price} frem til {date}",
+    "newOwnerOfferLastDayTitle": "Siste dag med prisen for nye eiere",
+    "newOwnerOfferLastDayMeta": "Tilbudet på {price} for første år med Pro avsluttes {date}"
 }

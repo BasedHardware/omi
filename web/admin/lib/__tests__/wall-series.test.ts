@@ -61,6 +61,8 @@ async function query(sql: string) {
       [0, "__churned", 7, 0, 0, 0],
       [0, "__days_1", 20, 0, 0, 0],
       [0, "__days_7", 14, 0, 0, 0],
+      [0, "__fgdays_1", 10, 0, 0, 0],
+      [0, "__fgdays_7", 30, 0, 0, 0],
     ]);
   if (sql.includes("spans")) {
     // Every daily offset the query asks for.
@@ -429,7 +431,8 @@ describe("v3 series agree with the v2 snapshot", () => {
         2
       );
     }
-    expect(f.growth.power[0]).toMatchObject({ days: "1d", "This week": 58.8 });
+    // Power users: foreground/MCP days (10 of 40), not all qualified days.
+    expect(f.growth.power[0]).toMatchObject({ days: "1d", "This week": 25 });
     // Cohorts: periods 0–5 are the snapshot trend, 6–11 the history read.
     expect(f.activation.activation).toHaveLength(COHORT_WEEKS);
     const cohortSql = (s.query as ReturnType<typeof vi.fn>).mock.calls.filter(
@@ -1075,6 +1078,27 @@ describe("the warm scheduler fills legs off the viewing path", () => {
     const reads = (w.query as ReturnType<typeof vi.fn>).mock.calls.length;
     await warmSeries(new Date(now.getTime() + 10 * 60_000), w);
     expect((w.query as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads);
+  });
+
+  it("refills a leg the same day when its row version changes", async () => {
+    const store = memorySeriesStore();
+    const w = { ...sources(), store, instance: "warm" };
+    await warmSeries(now, w);
+    type Stored = { entry: { at: number; version?: number } };
+    const doc = (leg: string) =>
+      store.docs.get(`wall-series:v1:leg:${leg}`) as Stored;
+    expect(doc("growth").entry.version).toBe(2);
+    // Rows written before the growth bump carry no version.
+    delete doc("growth").entry.version;
+    const curveAt = doc("curve").entry.at;
+    resetSeriesCache();
+    const later = new Date(now.getTime() + 10 * 60_000);
+    await warmSeries(later, w);
+    expect(doc("growth").entry).toMatchObject({
+      version: 2,
+      at: later.getTime(),
+    });
+    expect(doc("curve").entry.at).toBe(curveAt);
   });
 
   it("answers within its budget while unfinished fills keep running", async () => {
@@ -2319,4 +2343,34 @@ it("publishes weighted weekly totals but withholds sampling-sensitive growth det
     churned: -2,
   });
   expect(result.power).toEqual([]);
+});
+
+it("compares Power users on foreground and MCP days across the sampling cutover", () => {
+  const result = growthFrames(
+    {
+      growth: [
+        [0, "ios", 51, 6, 1, 1],
+        [0, "__days_1", 40],
+        [0, "__fgdays_1", 3],
+        [0, "__fgdays_2", 1],
+        [4, "ios", 30, 6, 1, 1],
+        [4, "__days_1", 25],
+        [4, "__fgdays_1", 1],
+        [4, "__fgdays_7", 1],
+      ],
+    },
+    null,
+    new Date("2026-12-04T12:00Z")
+  );
+  expect(result.power).toHaveLength(7);
+  expect(result.power[0]).toEqual({
+    days: "1d",
+    "This week": 75,
+    "4 weeks earlier": 50,
+  });
+  expect(result.power[1]).toMatchObject({
+    "This week": 25,
+    "4 weeks earlier": null,
+  });
+  expect(result.power[6]).toMatchObject({ "4 weeks earlier": 50 });
 });

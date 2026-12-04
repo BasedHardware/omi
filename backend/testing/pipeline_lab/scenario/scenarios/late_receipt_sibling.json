@@ -1,0 +1,129 @@
+{
+  "name": "late_receipt_sibling",
+  "description": "Two recordings hold successive parts of one estimated-time WAL. The first card has already settled when the second transcript lands. Both parts keep their claims on one listed card.",
+  "origins": [
+    {
+      "id": "Pendant",
+      "source": "omi"
+    }
+  ],
+  "sync": [
+    {
+      "id": "First",
+      "origin": "Pendant",
+      "receipt_file": "Wal",
+      "audio": [
+        120,
+        210
+      ],
+      "arrives_at": 730,
+      "speech": [
+        {
+          "fill": [
+            121,
+            209
+          ],
+          "every": 5,
+          "words": 12,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Second",
+      "origin": "Pendant",
+      "receipt_file": "Wal",
+      "audio": [
+        212,
+        302
+      ],
+      "arrives_at": 2100,
+      "speech": [
+        {
+          "fill": [
+            213,
+            301
+          ],
+          "every": 5,
+          "words": 12,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "at": 1950,
+      "label": "first_published",
+      "conversation_of": "First",
+      "recordings": [
+        "First"
+      ],
+      "visible": true,
+      "has_notes": true
+    },
+    {
+      "label": "both_play_on_one_card",
+      "conversation_of": "Second",
+      "recordings": [
+        "First",
+        "Second"
+      ],
+      "on_home": true,
+      "holders": 1,
+      "has_notes": true
+    },
+    {
+      "no_hidden_with": "Second"
+    },
+    {
+      "conversation_of": "Later",
+      "recordings": [
+        "Later"
+      ],
+      "holders": 1
+    }
+  ],
+  "recordings": [
+    {
+      "id": "Later",
+      "origin": "Pendant",
+      "session": "Live",
+      "audio": [
+        4400,
+        4480
+      ],
+      "transcript_at": 4490,
+      "speech": [
+        {
+          "fill": [
+            4401,
+            4479
+          ],
+          "every": 5,
+          "words": 12,
+          "speakers": [
+            "SPEAKER_00"
+          ]
+        }
+      ]
+    }
+  ],
+  "budget": {
+    "reads": 475,
+    "writes": 127,
+    "deletes": 4,
+    "noop_writes": 13,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 16
+    },
+    "note": "Synthetic local run with a separate later talk measured 430 reads, 115 writes, 3 deletes, 11 no-op writes and 14 fake model calls."
+  }
+}

@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Rapporten over opnamebetrouwbaarheid delen",
-    "chunkTimelineSharingDescription": "Deel ongeveer elke 12 uur de exacte opnametijden van segmenten, de upload- en bevestigingsstatus en de toestand van het apparaat met Omi-support. De rapporten zijn gekoppeld aan je account, worden 30 dagen bewaard en bevatten geen audio of gesprekstekst. Bij het openen van dit scherm wordt ook een rapport verzonden, maximaal één keer per minuut.",
+    "chunkTimelineSharingDescription": "Stuur opnametijden, de uploadstatus en de toestand van het apparaat naar Omi-ondersteuning om ontbrekende opnamen te onderzoeken. Rapporten bevatten geen audio of transcripties.",
     "@@locale": "nl",
     "sessionExpiredSignInAgain": "De sessie is verlopen — log opnieuw in.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Schermtijd",
     "recapScreenTimeExplainer": "Van Omi voor Mac. Pauzes langer dan 5 minuten worden niet meegeteld.",
     "recapNoMemories": "Geen nieuwe herinneringen in deze samenvatting.",
-    "recapNoTasks": "Geen nieuwe taken in deze samenvatting."
+    "recapNoTasks": "Geen nieuwe taken in deze samenvatting.",
+    "newOwnerOfferTitle": "Voordat je gaat",
+    "newOwnerOfferSubtitle": "Krijg je eerste jaar Omi Pro voor een eenmalige prijs voor nieuwe eigenaren.",
+    "newOwnerOfferPeriod": "het eerste jaar",
+    "newOwnerOfferThen": "Daarna {regular}/jaar. Opzeggen kan altijd.",
+    "newOwnerOfferEnds": "Aanbieding eindigt op {date}",
+    "newOwnerOfferCta": "Pak de aanbieding",
+    "newOwnerOfferFinePrint": "Vandaag wordt {price} afgeschreven. Wordt verlengd voor {regular}/jaar, tenzij je opzegt via Instellingen > Abonnement en gebruik.",
+    "newOwnerOfferRowMinutesMeta": "Eerste jaar Pro voor {price} tot {date}",
+    "newOwnerOfferLastDayTitle": "Laatste dag van je prijs voor nieuwe eigenaren",
+    "newOwnerOfferLastDayMeta": "Je aanbieding van {price} voor het eerste jaar Pro eindigt op {date}"
 }
