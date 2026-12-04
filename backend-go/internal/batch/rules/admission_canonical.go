@@ -27,8 +27,8 @@ func CanonicalAdmission(u Upload) ([]byte, error) {
 		"data_protection_level":      u.Binding.DataProtectionLevel, "language": u.Binding.Language,
 	}
 	wire := map[string]any{
-		"version": u.Format, "owner_id": u.OwnerID, "engine_epoch": u.Epoch,
-		"privacy_generation": u.PrivacyGeneration, "content_id": u.ContentID,
+		"version": u.Format, "owner_id": u.OwnerID, "engine_epoch": canonicalInteger(u.Epoch),
+		"privacy_generation": canonicalInteger(u.PrivacyGeneration), "content_id": u.ContentID,
 		"conversation_id": u.ConversationID, "lane": u.Lane, "total_files": u.TotalFiles,
 		"archive": archive, "binding": binding, "units": units, "usage_period": u.UsagePeriod,
 	}

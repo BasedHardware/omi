@@ -10,8 +10,10 @@ import (
 const (
 	maxSiblings     = 128
 	maxAudioSeconds = 7200
-	AllowanceHold   = "allowance_exhausted"
 )
+
+// AllowanceHold identifies custody retained until funded entitlement advances.
+const AllowanceHold = "allowance_exhausted"
 
 // NormalizeAdmission resolves the version-one defaults and validates the entire
 // ordered set before any sibling can be prepared.
