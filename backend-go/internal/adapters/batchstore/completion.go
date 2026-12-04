@@ -123,9 +123,9 @@ func completionSibling(unit batch.Unit, state rules.UnitState, result *batch.Res
 		}
 		s.Receipts = append(s.Receipts, receipt)
 	}
-	if s.Outcome == rules.Silence && len(s.Receipts) == 1 && len(s.Receipts[0].Outputs) == 0 && len(suppressed) == 0 {
-		zero := 0.0
-		s.SpeechSeconds, s.StrictSilence = &zero, true
+	if s.Outcome == rules.Silence && s.SpeechSeconds != nil && *s.SpeechSeconds == 0 &&
+		len(s.Receipts) == 1 && len(s.Receipts[0].Outputs) == 0 && len(suppressed) == 0 {
+		s.StrictSilence = result.VAD != nil && result.VAD.State == "measured" && result.VAD.SpeechSamples == 0
 	}
 	return s
 }

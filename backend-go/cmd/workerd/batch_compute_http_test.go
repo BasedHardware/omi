@@ -263,3 +263,25 @@ func TestBatchComputeRejectsUnknownVersionAndOversizedPoll(t *testing.T) {
 		}
 	}
 }
+
+type invalidComputePort struct{ testBatchComputePort }
+
+func (invalidComputePort) Settle(context.Context, batch.Settlement) (batch.SettlementReceipt, error) {
+	return batch.SettlementReceipt{}, &batch.InvalidComputeReport{Err: errors.New("invalid synthetic evidence")}
+}
+
+func TestBatchComputeMapsSemanticReportFailureTo422(t *testing.T) {
+	t.Parallel()
+	e := batchComputeEndpoint{compute: invalidComputePort{}, caller: func(context.Context, string) int { return http.StatusOK }}
+	job, err := batch.NewJob(batch.Job{Kind: batch.KindComputeFresh, OwnerID: "synthetic-owner", Epoch: 1, SegmentID: "synthetic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := batchHeartbeatWire{batchWireVersion{1}, batchIdentityWire{job.Tenant, 1, job.Subject, job.Key, "1"}}
+	result := batchResultWire{Operation: queue.OperationID(job.Key, batch.StepCompute),
+		Object: batchObjectWire{"gs://synthetic/result", 1}, Outcome: rules.Success}
+	got := computeRequest(t, e.routes(), "complete", computeJSON(t, batchCompleteWire{identity, result}), "token")
+	if got.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status=%d, want 422", got.Code)
+	}
+}

@@ -37,15 +37,31 @@ func decodeCompletion(row contentRow, sequence int64) (batch.CompletionReceipt, 
 // FindCompletion returns the immutable intent, if a prior attempt prepared it.
 func (l *Ledger) FindCompletion(ctx context.Context, g queue.Guarded, auth batch.Authority, sequence int64) (batch.CompletionReceipt, bool, error) {
 	var receipt batch.CompletionReceipt
-	var found bool
+	var found, erased bool
 	err := l.workTxn(ctx, g, auth.Owner.ID, func(t transaction) error {
-		row, _, err := l.statusRow(t, auth)
+		erased = false
+		row, ref, err := l.statusRow(t, auth)
 		if err != nil {
 			return err
 		}
+		if row.Go.PrivacyBlocked || row.Status == "owner_cancelled" {
+			erased = true
+			return nil
+		}
 		receipt, found, err = decodeCompletion(row, sequence)
-		return err
+		if err != nil || !found {
+			return err
+		}
+		if checkErr := l.check(t, receipt.Authority); errors.Is(checkErr, ErrPrivacy) {
+			erased = true
+			return redactPhoneStatus(t, ref, row)
+		} else {
+			return checkErr
+		}
 	})
+	if err == nil && erased {
+		return batch.CompletionReceipt{}, false, queue.ErrErased
+	}
 	return receipt, found, err
 }
 

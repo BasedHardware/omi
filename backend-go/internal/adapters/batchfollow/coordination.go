@@ -73,7 +73,11 @@ func (r Runtime) LoadCompletion(ctx context.Context, g queue.Guarded, owner batc
 			continue
 		}
 		unit := snapshot.Settlement.Upload.Units[i]
-		projected := batch.ProjectionSnapshot{Unit: unit, Upload: snapshot.Settlement.Upload, Authority: snapshot.Authority,
+		authority := snapshot.Authority
+		authority.ConversationIDs = append([]string{unit.TargetConversationID, unit.CaptureSourceID,
+			snapshot.Settlement.Upload.ConversationID}, unit.SourceConversationIDs...)
+		authority.ConversationIDs = uniqueNonempty(authority.ConversationIDs)
+		projected := batch.ProjectionSnapshot{Unit: unit, Upload: snapshot.Settlement.Upload, Authority: authority,
 			Input: rules.ProjectionInput{AppliedParts: sibling.Parts}}
 		for j := range sibling.Receipts {
 			receipt := &sibling.Receipts[j]
@@ -97,6 +101,16 @@ func (r Runtime) LoadCompletion(ctx context.Context, g queue.Guarded, owner batc
 		}
 	}
 	return snapshot, nil
+}
+
+func uniqueNonempty(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			out = append(out, id)
+		}
+	}
+	return unique(out)
 }
 
 func (r Runtime) completionPart(ctx context.Context, g queue.Guarded, s batch.ProjectionSnapshot, index int) (rules.CompletionPart, bool, error) {

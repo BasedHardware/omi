@@ -149,6 +149,9 @@ func (c CompletionWorker) recordFairUse(ctx context.Context, g queue.Guarded, sn
 		PartialLedger: true, ReplayPartial: true, Now: snapshot.Usage.Now,
 		RetentionSeconds: snapshot.Usage.RetentionSeconds,
 	})
+	if len(replay.FairUse) != 0 && c.Usage == nil {
+		return ErrProjectionInvariant
+	}
 	for _, step := range replay.FairUse {
 		if err := c.Usage.SettleUsage(ctx, g, receipt.Authority, step); err != nil {
 			return err

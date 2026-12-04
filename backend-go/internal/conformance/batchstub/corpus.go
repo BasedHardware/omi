@@ -43,11 +43,13 @@ type funding struct {
 }
 
 type upload struct {
-	Ref     string   `json:"ref"`
-	Owner   string   `json:"owner"`
-	Capture string   `json:"capture_at"`
-	Mode    string   `json:"mode"`
-	Audio   []string `json:"audio"`
+	Ref          string   `json:"ref"`
+	Owner        string   `json:"owner"`
+	Capture      string   `json:"capture_at"`
+	Conversation string   `json:"conversation"`
+	Device       string   `json:"device"`
+	Mode         string   `json:"mode"`
+	Audio        []string `json:"audio"`
 }
 
 type audio struct {

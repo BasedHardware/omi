@@ -78,6 +78,7 @@ func FollowupPartFromAssignment(r FollowupRequest) FollowupPart {
 	a := r.Assignment
 	part := FollowupPart{
 		ID: a.ID, Disposition: a.Disposition, OutputPolicies: a.Outputs, Audio: a.Audio,
+		SpeakerScope: a.SpeakerScope, IncomingSegments: a.IncomingSegments,
 		CaptureAt: unit.Position.CaptureAt, Duration: unit.DurationSeconds,
 		PartStart: a.CaptureAt, PartEnd: a.AudioEnd, SourceConversationIDs: unit.SourceConversationIDs,
 		Protection: r.Snapshot.Upload.Binding.DataProtectionLevel,
