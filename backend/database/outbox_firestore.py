@@ -237,6 +237,15 @@ def _go_summary_witness(source: dict[str, Any]) -> bool:
     )
 
 
+def _go_minimum_discard(source: Mapping[str, Any]) -> bool:
+    return (
+        source.get('discarded') is True
+        and source.get('go_sync_minimum_discarded') is True
+        and source.get('summary_discard_receipted') is True
+        and source.get('summary_output_present') is False
+    )
+
+
 def _completed_go_receipt(row: dict[str, Any], source: dict[str, Any], owner: str) -> dict[str, Any] | None:
     from utils.conversations.summary_delivery import present
 
@@ -569,13 +578,7 @@ class FirestoreEnrichmentOutbox:
                 if not completed_revision(source):
                     # Parking leaves the wake enrolled without acquiring a lease.
                     return outbox.park_for_ownership(row, now), (Outcome.DEFERRED, None)
-                if (
-                    source.get('discarded') is True
-                    and source.get('go_sync_minimum_discarded') is True
-                    and source.get('summary_discard_receipted') is True
-                    and source.get('summary_output_present') is False
-                    and not present(source.get('structured'))
-                ):
+                if _go_minimum_discard(source) and not present(source.get('structured')):
                     return None, (Outcome.DONE, None)
                 if pin_ready_go:
                     receipt = _completed_go_receipt(row, source, owner)
@@ -930,10 +933,12 @@ class FirestoreEnrichmentOutbox:
         return rearmed is not None
 
     def settle_parked_hold(self, snapshot: DocumentSnapshot, source_hint: dict[str, Any], now: float) -> str | None:
-        """Detach a finished Go obligation while the sweep checks live privacy."""
+        """Settle a finished Go obligation while the sweep checks live privacy."""
         from config.demand_processing import enabled
+        from utils.conversations.summary_delivery import present
         from utils.enrichment import age_gate
         from utils.enrichment.custody import mutate_with_privacy_fence
+        from utils.sync.go_finalization import completed_revision
 
         candidate = snapshot.to_dict() or {}
         if (
@@ -941,7 +946,7 @@ class FirestoreEnrichmentOutbox:
             or enabled()
             or not _ordinary_go_hold(candidate)
             or not candidate.get('task_token')
-            or not _go_summary_witness(source_hint)
+            or not (_go_summary_witness(source_hint) or _go_minimum_discard(source_hint))
         ):
             return None
         outbox = _outbox()
@@ -960,7 +965,17 @@ class FirestoreEnrichmentOutbox:
                 or age_gate.expiration_patch(row, self._bound_client, now=now, load_created_at=load_created_at)
             ):
                 return row, 'checked'
-            receipt = _completed_go_receipt(row, source.to_dict() or {}, owner)
+            live = source.to_dict() or {}
+            if (
+                _ordinary_go_hold(row)
+                and _go_minimum_discard(live)
+                and completed_revision(live)
+                and not live.get('is_deleted')
+                and not live.get('sync_merged_into')
+                and not present(live.get('structured'))
+            ):
+                return None, 'settled'
+            receipt = _completed_go_receipt(row, live, owner)
             if receipt is None:
                 return row, 'checked'
             receipt.update(task_due_at=now, task_token=uuid.uuid4().hex)

@@ -964,7 +964,8 @@ def test_completed_go_summary_settles_under_claim_fence(outbox, monkeypatch, sou
 
 
 @pytest.mark.parametrize('change', [None, 'deletion', 'purge', 'tombstone', 'new_revision'])
-def test_sweep_settles_current_go_summary_without_rearming(outbox, monkeypatch, change):
+@pytest.mark.parametrize('minimum_discard', [False, True])
+def test_sweep_settles_current_go_hold_without_rearming(outbox, monkeypatch, change, minimum_discard):
     from google.cloud.firestore_v1.document import DocumentReference
 
     client, uid, tasks = outbox
@@ -979,8 +980,11 @@ def test_sweep_settles_current_go_summary_without_rearming(outbox, monkeypatch, 
             'data_protection_level': 'standard',
             'finalization_engine': 'go',
             'sync_content_revision': 1,
-            'summary_output_present': True,
-            'structured': SUMMARY['structured'],
+            'summary_output_present': not minimum_discard,
+            'structured': {} if minimum_discard else SUMMARY['structured'],
+            'discarded': minimum_discard,
+            'go_sync_minimum_discarded': minimum_discard,
+            'summary_discard_receipted': minimum_discard,
             'go_finalization_custody': {
                 'status': 'completed',
                 'terminal_outcome': 'success',
@@ -1031,6 +1035,9 @@ def test_sweep_settles_current_go_summary_without_rearming(outbox, monkeypatch, 
         else:
             assert len(privacy_reads) == 1 and privacy_reads[0] is not None
             assert swept.discarded == 0
+            if minimum_discard:
+                assert saved is None
+                return
             assert saved['summary_seen'] and saved['dormant']
             assert saved['uid'] is None and saved['conversation_id'] is None and saved['dispatch'] is None
             assert saved['claim_attempts'] == 1

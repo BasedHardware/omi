@@ -198,6 +198,8 @@ def _ownership_released(row: Row, client: Any, *, first_source: list[Row | None]
             'summary_output_present',
             'data_protection_level',
             'go_finalization_custody.terminal_outcome',
+            'go_sync_minimum_discarded',
+            'summary_discard_receipted',
         ]
     while isinstance(cid, str) and cid and '/' not in cid and cid not in visited and len(visited) < 16:
         visited.add(cid)
