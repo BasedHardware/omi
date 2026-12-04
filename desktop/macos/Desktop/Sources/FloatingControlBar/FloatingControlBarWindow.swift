@@ -1175,12 +1175,12 @@ class FloatingControlBarWindow: NSPanel, NSWindowDelegate {
     updateNotchPointer(localPoint: localPoint)
   }
 
-  func openNotchHoverMenuUntilExit() {
+  func openNotchHoverMenuUntilExit(for request: NotchClickToOpenPolicy.OpenRequest = .explicit) {
     guard NotchAgentMenuPresentation.shouldPresent(agentCount: AgentPillsManager.shared.pills.count) else {
       setNotchHoverMenuVisible(false)
       return
     }
-    openNotchHoverMenuOrPeek()
+    openNotchHoverMenu(for: request)
   }
 
   private func updateNotchPointer(localPoint point: NSPoint) {

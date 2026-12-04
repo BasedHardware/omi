@@ -157,6 +157,20 @@ enum NotchClickToOpenPolicy {
     !opensOnClick || menuVisible
   }
 
+  /// Where a request to open the menu came from.
+  enum OpenRequest: Equatable, Sendable {
+    /// The pointer arrived at the closed notch or its logo.
+    case pointer
+    /// The user asked for it: a tap on the logo, Back to agent rows, a click on the notch.
+    case explicit
+  }
+
+  /// Whether a request opens the full menu. Explicit opens always do; with
+  /// click-to-open on, a pointer arriving at a closed notch only peeks it.
+  static func opensMenu(for request: OpenRequest, opensOnClick: Bool, menuVisible: Bool) -> Bool {
+    request == .explicit || hoverDrivesMenu(opensOnClick: opensOnClick, menuVisible: menuVisible)
+  }
+
   /// Whether a click on the closed notch should expand it instead of running
   /// the lobe's own action. The logo keeps opening agent chats. `menuAllowed` is
   /// `canShowNotchHoverMenu`: during voice, a conversation or a notification the

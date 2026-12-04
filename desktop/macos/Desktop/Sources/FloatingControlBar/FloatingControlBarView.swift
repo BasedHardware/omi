@@ -1015,7 +1015,7 @@ struct FloatingControlBarView: View {
     agentSwitcherCollapseWorkItem = nil
 
     if hovering {
-      (window as? FloatingControlBarWindow)?.openNotchHoverMenuUntilExit()
+      (window as? FloatingControlBarWindow)?.openNotchHoverMenuUntilExit(for: .pointer)
       return
     }
 
