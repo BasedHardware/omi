@@ -2973,3 +2973,64 @@ def test_backend_traffic_repair_prod_dispatch_needs_a_requester(tmp_path):
 
     development = run_repair('development', '')
     assert development.returncode == 0, development.stderr
+
+
+DETECT_CHANGES_WORKFLOWS = ("backend-checks", "desktop-checks", "mobile-app-checks", "repo-checks", "web-checks")
+
+
+def _detect_job_sparse_paths(workflow: str) -> set[str]:
+    path = BACKEND_DIR.parent / ".github" / "workflows" / f"{workflow}.yml"
+    job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["changes"]
+    checkout = next(step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@"))
+    options = checkout.get("with", {})
+    assert options.get("sparse-checkout-cone-mode") is False, workflow
+    assert options.get("filter") == "blob:none", workflow
+    return {line.strip().lstrip("/") for line in str(options["sparse-checkout"]).splitlines() if line.strip()}
+
+
+def test_detect_changes_sparse_checkout_covers_every_file_the_action_loads():
+    """SCA-6656: detect jobs check out only what detection reads.
+
+    Static tripwire: the file closure is derived from the action's run script
+    and the prediction script's import-time loads, so adding a dependency
+    without widening the five sparse lists fails here instead of failing every
+    Detect Changes job in CI (panel review-20261204t032053-cf2e F1).
+    """
+    repo = BACKEND_DIR.parent
+    action = (repo / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+    predictor = (repo / "scripts/pre_push_ci_prediction.py").read_text(encoding="utf-8")
+    required = {".github/actions/detect-changes/"}
+    required |= set(re.findall(r"(?<![\w./-])(scripts/[\w.-]+)", action))
+    required |= set(re.findall(r'REPO_ROOT / "([^"]+)"', predictor))
+    assert {"scripts/changed-files", "scripts/pre_push_ci_prediction.py"} <= required
+    for workflow in DETECT_CHANGES_WORKFLOWS:
+        missing = sorted(required - _detect_job_sparse_paths(workflow))
+        assert not missing, f"{workflow} Detect Changes sparse checkout omits {missing}"
+
+
+def test_detect_changes_reads_changed_files_from_head_in_a_sparse_worktree(tmp_path):
+    """A changed file outside the sparse set must classify as it does in a full checkout.
+
+    Before SCA-6656's fix the worktree read returned None for an absent file,
+    which _is_codegen_input treats as a deleted codegen input, so every plain
+    Dart change would wake Flutter Codegen.
+    """
+    resolver = _load_repo_script("pre_push_ci_prediction")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    dart = tmp_path / "app/lib/utils/date_formats.dart"
+    dart.parent.mkdir(parents=True)
+    dart.write_text("class DateFormats {}\n", encoding="utf-8")
+    (tmp_path / "keep.txt").write_text("x\n", encoding="utf-8")
+    subprocess.run([*git, "-C", str(tmp_path), "add", "-A"], check=True)
+    subprocess.run([*git, "-C", str(tmp_path), "commit", "-qm", "seed"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "sparse-checkout", "set", "--no-cone", "/keep.txt"], check=True)
+    assert not dart.exists()
+
+    read = resolver.current_text_reader(tmp_path)
+    assert read("app/lib/utils/date_formats.dart") == "class DateFormats {}\n"
+    plan = resolver.resolve_impact(["app/lib/utils/date_formats.dart"], read_text=read, read_base_text=read)
+    assert resolver.github_outputs(plan)["has_app_codegen"] == "false"
+
+    subprocess.run(["git", "-C", str(tmp_path), "sparse-checkout", "disable"], check=True)
+    assert resolver.current_text_reader(tmp_path) is resolver._default_read_text
