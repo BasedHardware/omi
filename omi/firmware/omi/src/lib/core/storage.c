@@ -180,10 +180,11 @@ static uint64_t current_read_seq;
 static uint32_t remaining_packets;
 static uint8_t transfer_end_status;
 
-/* Bytes of audio the phone has confirmed receiving, accumulated in the
- * TX-completion callback. Telemetry only: freeing audio is app-owned via the
- * ADVANCE command, never implied by delivery. */
-static atomic_t sync_confirmed_bytes = ATOMIC_INIT(0);
+/* Bytes of audio queued to the BLE stack for the phone, counted when the
+ * notify is accepted (the completion callback's user_data now carries the
+ * TX permit generation, not a length). Telemetry only: freeing audio is
+ * app-owned via the ADVANCE command, never implied by delivery. */
+static atomic_t sync_queued_bytes = ATOMIC_INIT(0);
 
 static atomic_t storage_status_used_bytes = ATOMIC_INIT(0);
 static atomic_t storage_status_unread_packets = ATOMIC_INIT(0);
@@ -363,7 +364,7 @@ static int storage_notify_data(struct bt_conn *conn, const void *data, uint16_t 
         /* Callback will not fire -> release the permit we just took. */
         transport_bulk_tx_release_gen(tx_gen);
     } else if (len > 0U) {
-        atomic_add(&sync_confirmed_bytes, (atomic_val_t) (len - 1U));
+        atomic_add(&sync_queued_bytes, (atomic_val_t) (len - 1U));
     }
     return err;
 }
@@ -482,7 +483,7 @@ static void reset_transfer_state(void)
     current_read_seq = 0;
     remaining_packets = 0;
     transfer_end_status = 0;
-    atomic_set(&sync_confirmed_bytes, 0);
+    atomic_set(&sync_queued_bytes, 0);
 }
 
 void storage_connection_changed(void)
@@ -582,7 +583,7 @@ static int start_pending_read(uint32_t bound_epoch)
     current_read_seq = pending_start_seq;
     remaining_packets = requested_packets;
     transfer_end_status = 0;
-    atomic_set(&sync_confirmed_bytes, 0);
+    atomic_set(&sync_queued_bytes, 0);
     sync_speed_reset(SYNC_SPEED_MODE_NONE);
 
     return 0;
