@@ -547,6 +547,8 @@ jobs:
           location: ${{ env.REGION }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
+      # A Listen roll observed during qualification fails the run by design.
+      # Release re-dispatches qualification after the Listen roll completes.
       - name: Preflight the active production Listen slot
         if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
         run: |
@@ -867,6 +869,7 @@ jobs:
             --namespace prod-omi-backend \
             --run-id "$GITHUB_RUN_ID" \
             --output pusher-prod-canary-semantic-probe.json
+          # record-canary rechecks the live Listen route before writing qualification evidence.
           PYTHONPATH=backend python3 backend/scripts/pusher_prod_canary.py record-canary \
             --semantic-evidence pusher-prod-canary-semantic-probe.json \
             --pusher-receipt pusher-prod-canary-deployment-receipt.json \

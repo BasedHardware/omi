@@ -1,5 +1,7 @@
 """Exercise the production listener source gate with a simulated live route."""
 
+import json
+
 import pytest
 
 from scripts import pusher_prod_canary
@@ -15,6 +17,17 @@ def listen_route(**target):
         'hostRules': [{'hosts': [HOST], 'pathMatcher': 'api'}],
         'pathMatchers': [{'name': 'api', 'pathRules': [{'paths': sorted(PATHS), **target}]}],
     }
+
+
+def split_listen_route():
+    return listen_route(
+        routeAction={
+            'weightedBackendServices': [
+                {'backendService': INCUMBENT, 'weight': 90},
+                {'backendService': SECOND_SLOT, 'weight': 10},
+            ]
+        }
+    )
 
 
 def mock_reads(monkeypatch, route, *, ready=True):
@@ -67,19 +80,7 @@ def test_source_reads_the_active_deployment_and_service(monkeypatch, backend, re
 @pytest.mark.parametrize(
     'route,ready,read_count,message',
     [
-        (
-            listen_route(
-                routeAction={
-                    'weightedBackendServices': [
-                        {'backendService': INCUMBENT, 'weight': 90},
-                        {'backendService': SECOND_SLOT, 'weight': 10},
-                    ]
-                }
-            ),
-            True,
-            1,
-            'Listen route is split',
-        ),
+        (split_listen_route(), True, 1, 'Listen route is split'),
         ({'name': URL_MAP}, True, 1, 'cannot resolve active Listen slot'),
         (listen_route(service=SECOND_SLOT), False, 4, 'has no ready pod'),
     ],
@@ -111,3 +112,78 @@ def test_listener_refuses_before_writing(monkeypatch, tmp_path, capsys, route, r
     assert len(calls) == read_count
     assert not receipt.exists()
     assert message in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    'route,refusal',
+    [
+        (listen_route(service=INCUMBENT), None),
+        (split_listen_route(), 'Listen route is split'),
+        (listen_route(service=SECOND_SLOT), 'active Listen slot changed during qualification'),
+    ],
+    ids=['unchanged', 'split-after-clone', 'other-slot-after-clone'],
+)
+def test_record_canary_rechecks_listener_source_before_writing(monkeypatch, tmp_path, capsys, route, refusal):
+    calls = mock_reads(monkeypatch, route)
+    digest = 'sha256:' + 'a' * 64
+    source_sha = 'b' * 40
+    pusher = {
+        'environment': 'prod',
+        'source_sha': source_sha,
+        'image': {'digest': digest},
+        'expected_pod_template_sha256': digest,
+        'live_pod_template_sha256': digest,
+        'live_identity': {'replicas': 1, 'ready_replicas': 1},
+    }
+    semantic = {
+        'status': 'PASS',
+        'candidate': {
+            'source_sha': source_sha,
+            'image_digest': digest,
+            'deployment_receipt_sha256': pusher_prod_canary.canonical_sha256(pusher),
+        },
+    }
+    listener = {
+        'source_deployment_name': 'prod-omi-backend-listen',
+        'source_deployment_uid': 'source',
+        'deployment_uid': 'listener',
+        'pod_uid': 'pod',
+        'runtime_image': f'listen@{digest}',
+        'pusher_url_class': 'isolated_cluster_service',
+        'ordinary_service_selector_excluded': True,
+        'service_selectors_evaluated': 1,
+        'service_selector_snapshot_sha256': digest,
+    }
+    output = tmp_path / 'evidence.json'
+    command = [
+        'record-canary',
+        '--source-sha',
+        source_sha,
+        '--digest',
+        digest,
+        '--run-id',
+        '1',
+        '--output',
+        str(output),
+    ]
+    for flag, receipt in {
+        'semantic-evidence': semantic,
+        'pusher-receipt': pusher,
+        'listener-receipt': listener,
+        'qualification-deployment-receipt': {},
+    }.items():
+        path = tmp_path / f'{flag}.json'
+        path.write_text(json.dumps(receipt), encoding='utf-8')
+        command.extend([f'--{flag}', str(path)])
+
+    result = pusher_prod_canary.main(command)
+
+    assert len(calls) == 1
+    assert calls[0][:5] == ['gcloud', 'compute', 'url-maps', 'describe', URL_MAP]
+    if refusal:
+        assert result == 1
+        assert refusal in capsys.readouterr().out
+        assert not output.exists()
+    else:
+        assert result == 0
+        assert json.loads(output.read_text(encoding='utf-8'))['status'] == 'PASS'

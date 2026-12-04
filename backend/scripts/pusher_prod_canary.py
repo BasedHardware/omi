@@ -243,15 +243,18 @@ def build_listener_resources(
     return canary_deployment, canary_service, runtime_image
 
 
-def read_listener_source(namespace: str) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+def read_active_listen_release() -> str:
     snapshot = _run_json(
         ["gcloud", "compute", "url-maps", "describe", URL_MAP, "--project", PROJECT, "--global", "--format=json"]
     )
     try:
-        release = LISTEN_RELEASES[active_backend(snapshot)]
+        return LISTEN_RELEASES[active_backend(snapshot)]
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise CanaryError(f"cannot resolve active Listen slot: {exc}") from exc
 
+
+def read_listener_source(namespace: str) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    release = read_active_listen_release()
     read = ["kubectl", "-n", namespace, "get"]
     deployment = _run_json([*read, "deployment", release, "-o", "json"])
     service = _run_json([*read, "service", release, "-o", "json"])
@@ -398,6 +401,9 @@ def record_canary(args: argparse.Namespace) -> dict[str, Any]:
         or not DIGEST_RE.fullmatch(listener["service_selector_snapshot_sha256"])
     ):
         raise CanaryError("listener receipt does not prove an isolated digest-pinned clone")
+    active_release = read_active_listen_release()
+    if listener.get("source_deployment_name") != active_release:
+        raise CanaryError(f"active Listen slot changed during qualification; now serving {active_release}")
     return {
         "schema_version": 1,
         "status": "PASS",
