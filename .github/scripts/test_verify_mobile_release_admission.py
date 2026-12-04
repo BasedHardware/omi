@@ -326,7 +326,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
 
         workflow = (ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
         self.assertIn("name: Mobile Release Eligibility", workflow)
-        self.assertIn("if: ${{ always() }}", workflow)
+        self.assertIn("if: ${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}", workflow)
         self.assertIn("success|skipped", workflow)
         for job_id in (
             "changes",
@@ -345,7 +345,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
         parsed = yaml.safe_load(workflow)
         triggers = parsed.get("on", parsed.get(True, {}))
         self.assertNotIn("push", triggers)
-        self.assertTrue({"pull_request", "merge_group", "schedule", "workflow_call", "workflow_dispatch"}.issubset(triggers))
+        self.assertTrue({"merge_group", "schedule", "workflow_call", "workflow_dispatch"}.issubset(triggers))
         for job_id in (
             "journeys-hermetic",
             "android-compile-smoke",

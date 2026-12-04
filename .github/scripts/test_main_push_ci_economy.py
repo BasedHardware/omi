@@ -209,8 +209,12 @@ class MainPushCICollapseContractTests(unittest.TestCase):
         doc = load_workflow("mobile-app-checks.yml")
         on = doc.get("on") or {}
         self.assertNotIn("push", on)
-        self.assertTrue({"pull_request", "merge_group", "schedule", "workflow_call", "workflow_dispatch"}.issubset(on))
-        self.assertEqual("${{ always() }}", doc["jobs"]["mobile-release-eligibility"]["if"])
+        self.assertTrue({"merge_group", "schedule", "workflow_call", "workflow_dispatch"}.issubset(on))
+        self.assertNotIn("pull_request", on)
+        self.assertEqual(
+            "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}",
+            doc["jobs"]["mobile-release-eligibility"]["if"],
+        )
         self.assertIn("merge_group", doc["jobs"]["dart-tests-kiritimati"]["if"])
         self.assertIn("merge_group", doc["jobs"]["dart-tests-pago-pago"]["if"])
 

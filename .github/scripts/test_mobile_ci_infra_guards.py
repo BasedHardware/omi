@@ -102,7 +102,8 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertIn("PUSH_BEFORE_SHA: ${{ github.event.before }}", action)
         self.assertIn("DIFF_BASE=\"$PUSH_BEFORE_SHA\"", action)
         self.assertIn("DIFF_BASE=\"$MERGE_GROUP_BASE_SHA\"", action)
-        self.assertEqual(str(self.jobs["mobile-release-eligibility"].get("if")), "${{ always() }}")
+        self.assertEqual(self.jobs["mobile-release-eligibility"]["if"],
+                         "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}")
 
     def test_gradle_jobs_pin_java_before_flutter_setup(self) -> None:
         for job_id in NDK_JOBS:
@@ -172,25 +173,26 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                     "elsewhere keeps post-job saves off the compile-smoke wall); a second "
                     "writer also races the shared key",
                 )
-        writer_condition = str(self.jobs[NDK_CACHE_WRITER].get("if", ""))
+        def selected_events(job_id):
+            condition = str(self.jobs[job_id]["if"])
+            prefix = "!cancelled() && needs.changes.result == 'success' && ("
+            self.assertTrue(condition.startswith(prefix) and condition.endswith(")"), job_id)
+            return condition[len(prefix):-1]
+
+        writer_condition = selected_events(NDK_CACHE_WRITER)
         for job_id in NDK_JOBS:
             if job_id == NDK_CACHE_WRITER:
                 continue
             with self.subTest(reader=job_id):
-                reader_condition = str(self.jobs[job_id].get("if", ""))
-                # Manual re-mint runs the writer unconditionally. Compare the
-                # remaining event/path selectors after removing that extra
-                # dispatch coverage; for all other events, any reader must
-                # have the cache writer on the same path.
-                def without_dispatch(condition: str) -> str:
-                    return condition.replace("github.event_name == 'workflow_dispatch' || ", "").replace(
-                        " || github.event_name == 'workflow_dispatch'", ""
-                    )
-
+                reader_condition = selected_events(job_id)
+                # Manual re-mint always runs the writer. For the other events,
+                # readers and the writer must use the same path selectors.
+                manual = "github.event_name == 'workflow_dispatch'"
+                self.assertTrue(writer_condition.startswith(manual + " || "))
                 self.assertEqual(
-                    without_dispatch(reader_condition),
-                    without_dispatch(writer_condition),
-                    f"{job_id}: its non-manual `if` selectors differ from {NDK_CACHE_WRITER}'s",
+                    reader_condition.replace(" || " + manual, ""),
+                    writer_condition.removeprefix(manual + " || "),
+                    f"{job_id}: its non-manual selectors differ from {NDK_CACHE_WRITER}'s",
                 )
 
     def test_ios_compile_timeout_covers_the_measured_cold_path(self) -> None:

@@ -13,7 +13,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Kira-kira setiap 12 jam, kongsi waktu rakaman tepat bagi setiap segmen, status muat naik dan pengesahan serta keadaan peranti dengan sokongan Omi. Laporan dipautkan kepada akaun anda dan disimpan selama 30 hari, tanpa audio atau teks perbualan. Laporan juga dihantar apabila anda membuka skrin ini, paling kerap sekali seminit.';
+      'Hantar waktu rakaman, status muat naik dan keadaan peranti kepada sokongan Omi untuk membantu menyiasat rakaman yang hilang. Laporan tidak mengandungi audio atau transkrip.';
 
   @override
   String get sessionExpiredSignInAgain => 'Sesi tamat tempoh — log masuk semula.';
