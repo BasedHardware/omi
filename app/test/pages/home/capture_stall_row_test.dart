@@ -39,7 +39,7 @@ class _SpyMonitor extends CaptureWedgeMonitor {
   void onRecoveryActioned({required String surface}) => calls.add('actioned:$surface');
 
   @override
-  void retryVisibleEpisode() => calls.add('retry');
+  void retryCaptureStall() => calls.add('retry');
 }
 
 Widget _app(Widget child) => MaterialApp(

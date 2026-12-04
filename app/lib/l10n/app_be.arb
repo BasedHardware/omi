@@ -12521,7 +12521,7 @@
     "newOwnerOfferRowMinutesMeta": "Першы год Pro за {price} да {date}",
     "newOwnerOfferLastDayTitle": "Апошні дзень цаны для новых уладальнікаў",
     "newOwnerOfferLastDayMeta": "Прапанова {price} за першы год Pro заканчваецца {date}",
-    "captureStallPhoneTitle": "Запісы не загрузжаюцца",
+    "captureStallPhoneTitle": "Запісы не загружаюцца",
     "captureStallPhoneMessage": "{minutes} хв чакаюць на вашым тэлефоне і ўжо {hours} г. не загружаюцца.",
     "captureStallPhoneFix": "Выправіць",
     "captureStallDeviceTitle": "Аўдыё затрымалася на вашым Omi",

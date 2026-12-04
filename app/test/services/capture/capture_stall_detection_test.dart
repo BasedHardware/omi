@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/capture/capture_stall_notice.dart';
@@ -151,13 +154,39 @@ void main() {
       expect(monitor.captureStallNotice, isNull, reason: 'the 6 h accrues again from the offline observation');
     });
 
-    test('the window survives a restart through the ledger', () async {
-      await makeMonitor().observeCaptureStall(phoneStuck());
-      now = now.add(const Duration(hours: 6, minutes: 30));
+    test('an offline observation followed by a long quiet gap restarts the window when online', () async {
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(phoneStuck(network: false));
+      now = now.add(const Duration(hours: 7));
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(monitor.captureStallNotice, isNull, reason: 'the offline hours never count');
+      now = now.add(const Duration(hours: 6));
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(monitor.captureStallNotice?.stalledFor, const Duration(hours: 6));
+    });
+
+    test('the window survives a short restart through the ledger', () async {
+      final first = makeMonitor();
+      await first.observeCaptureStall(phoneStuck());
+      now = now.add(const Duration(hours: 6, minutes: 10));
+      await first.observeCaptureStall(phoneStuck());
+      now = now.add(const Duration(minutes: 20));
       final restarted = makeMonitor();
       await restarted.observeCaptureStall(phoneStuck());
       expect(restarted.captureStallNotice?.condition, CaptureStallCondition.phoneQueueNotUploading);
       expect(restarted.captureStallNotice?.stalledFor, const Duration(hours: 6, minutes: 30));
+    });
+
+    test('a restart after a long unobserved gap starts the window again', () async {
+      await makeMonitor().observeCaptureStall(phoneStuck());
+      // Killed for 6.5 h: the phone may have been offline all that time, unseen.
+      now = now.add(const Duration(hours: 6, minutes: 30));
+      final restarted = makeMonitor();
+      await restarted.observeCaptureStall(phoneStuck());
+      expect(restarted.captureStallNotice, isNull);
+      now = now.add(const Duration(hours: 6));
+      await restarted.observeCaptureStall(phoneStuck());
+      expect(restarted.captureStallNotice?.stalledFor, const Duration(hours: 6));
     });
   });
 
@@ -188,6 +217,44 @@ void main() {
       expect(monitor.captureStallNotice?.condition, CaptureStallCondition.audioStuckOnDevice);
       await monitor.observeCaptureStall(deviceStuck(seconds: 2000));
       expect(monitor.captureStallNotice, isNull);
+    });
+
+    test('a download whose fraction rises is progress even with seconds and offsets fixed', () async {
+      final monitor = makeMonitor();
+      CaptureStallSnapshot downloading(double fraction) => CaptureStallSnapshot(
+            phonePendingSeconds: 0,
+            phoneWalStates: const {},
+            hasNetwork: true,
+            connectedDeviceId: 'omi-1',
+            devicePendingSeconds: 2400,
+            deviceOffsets: const {'sdcard:1': 0},
+            deviceDownloadFractions: {'sdcard:1': fraction},
+          );
+      for (var hour = 0; hour <= 12; hour++) {
+        await monitor.observeCaptureStall(downloading(hour / 20));
+        expect(monitor.captureStallNotice, isNull, reason: 'hour $hour');
+        now = now.add(const Duration(hours: 1));
+      }
+      await monitor.observeCaptureStall(downloading(12 / 20));
+      now = now.add(const Duration(hours: 6));
+      await monitor.observeCaptureStall(downloading(12 / 20));
+      expect(monitor.captureStallNotice?.condition, CaptureStallCondition.audioStuckOnDevice,
+          reason: 'a fraction that stops rising is a stall again');
+    });
+
+    test('a ring re-listed with a new WAL id keeps its slot key, so a stuck ring still fires', () {
+      Wal ring(int timerStart) => Wal(
+            timerStart: timerStart,
+            codec: BleAudioCodec.opus,
+            seconds: 2400,
+            storage: WalStorage.sdcard,
+            fileNum: -1,
+            device: 'omi-1',
+          );
+      final first = ring(1000);
+      final relisted = ring(1015);
+      expect(first.id, isNot(relisted.id));
+      expect(SyncProvider.captureStallDeviceSlot(first), SyncProvider.captureStallDeviceSlot(relisted));
     });
 
     test('a draining device is catching up and never fires', () async {
@@ -252,7 +319,7 @@ void main() {
     });
   });
 
-  group('Home Retry (retryVisibleEpisode)', () {
+  group('Home Retry (retryCaptureStall)', () {
     test('with condition B active it runs the injected transfer retry, once at a time', () async {
       var transfers = 0;
       final bleRetries = <String>[];
@@ -270,12 +337,12 @@ void main() {
       expect(monitor.captureStallNotice?.condition, CaptureStallCondition.audioStuckOnDevice);
       expect(monitor.visiblePrompt, isNull, reason: 'the stall never takes an episode slot');
 
-      monitor.retryVisibleEpisode();
-      monitor.retryVisibleEpisode();
+      monitor.retryCaptureStall();
+      monitor.retryCaptureStall();
       expect(transfers, 1, reason: 'a second tap while the first runs is ignored');
       gate.complete();
       await Future<void>.delayed(Duration.zero);
-      monitor.retryVisibleEpisode();
+      monitor.retryCaptureStall();
       expect(transfers, 2);
       expect(bleRetries, isEmpty);
     });
@@ -283,12 +350,12 @@ void main() {
     test('without a condition B notice it does nothing', () async {
       var transfers = 0;
       final monitor = makeMonitor(transferRetry: () async => transfers++);
-      monitor.retryVisibleEpisode();
+      monitor.retryCaptureStall();
       await monitor.observeCaptureStall(phoneStuck());
       now = now.add(const Duration(hours: 6));
       await monitor.observeCaptureStall(phoneStuck());
       expect(monitor.captureStallNotice?.condition, CaptureStallCondition.phoneQueueNotUploading);
-      monitor.retryVisibleEpisode();
+      monitor.retryCaptureStall();
       expect(transfers, 0);
     });
 
@@ -299,7 +366,7 @@ void main() {
       await monitor.observeCaptureStall(deviceStuck());
       now = now.add(const Duration(hours: 6));
       await monitor.observeCaptureStall(deviceStuck());
-      monitor.retryVisibleEpisode();
+      monitor.retryCaptureStall();
       expect(transfers, 0);
     });
   });

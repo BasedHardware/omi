@@ -47,7 +47,7 @@ class CaptureStallRow extends StatelessWidget {
     if (retry != null) return retry();
     final wedge = monitor ?? CaptureWedgeMonitor.instance;
     wedge.onRecoveryActioned(surface: captureStallRowSurface);
-    wedge.retryVisibleEpisode();
+    wedge.retryCaptureStall();
   }
 
   @override

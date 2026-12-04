@@ -1,4 +1,4 @@
 {
-  "change": "Home now tells you when recordings aren't uploading or audio is stuck on your Omi, with one tap to fix it.",
+  "change": "Home can now tell you when recordings haven't uploaded for hours or audio is stuck on your Omi, and how to fix it.",
   "platforms": ["ios", "android"]
 }

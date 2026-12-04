@@ -856,10 +856,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   void retryVisibleEpisode() {
     final episode = visiblePrompt;
-    if (episode == null) {
-      _retryCaptureStall();
-      return;
-    }
+    if (episode == null) return;
     if (episode.trigger == triggerIngressRecoveryFailed || _retryInFlightDevices.contains(episode.deviceId)) {
       return;
     }
@@ -871,11 +868,13 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   bool _captureStallRetryInFlight = false;
 
   /// SCA-6567: Home's Retry for condition B (audio stuck on a connected device) has no episode to
-  /// retry: the stall is slow-burn and deliberately never takes the acute or storage slot. It runs
+  /// retry: the stall is slow-burn and deliberately never takes the acute or storage slot. The row
+  /// calls this directly, never [retryVisibleEpisode], so a separate acute episode on screen can't
+  /// take the tap. It runs
   /// the existing transfer retry, the same drain wake an upload-silence episode uses. One at a
   /// time; no timer and no BLE read beyond what that wake already does. Condition A's row opens
   /// Offline Sync instead, so it never lands here.
-  void _retryCaptureStall() {
+  void retryCaptureStall() {
     final transferRetry = _transferRetry;
     if (transferRetry == null ||
         _captureStallRetryInFlight ||

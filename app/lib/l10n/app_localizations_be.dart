@@ -16732,7 +16732,7 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String get captureStallPhoneTitle => 'Запісы не загрузжаюцца';
+  String get captureStallPhoneTitle => 'Запісы не загружаюцца';
 
   @override
   String captureStallPhoneMessage(int minutes, int hours) {

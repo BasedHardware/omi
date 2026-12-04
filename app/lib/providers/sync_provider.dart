@@ -783,6 +783,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// SCA-6567: the in-memory slice the capture-stall detector judges, built from the inventory this
   /// refresh already loaded. No BLE read, no request: device state is what the drains last listed.
+  /// A stable key for an on-device WAL's storage slot: the ring's virtual WAL is rebuilt with a
+  /// new timerStart (and so a new id) on every probe.
+  @visibleForTesting
+  static String captureStallDeviceSlot(Wal wal) => '${wal.storage.name}:${wal.fileNum}';
+
   CaptureStallSnapshot _captureStallSnapshot(List<Wal> uploadEligible, int pendingSeconds) {
     final deviceId = _deviceSyncs?.attachedDeviceId;
     final onDevice = deviceId == null ? const <Wal>[] : missingWalsOnDevice.where((w) => w.device == deviceId);
@@ -792,7 +797,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       hasNetwork: ConnectivityService().isConnected,
       connectedDeviceId: deviceId,
       devicePendingSeconds: onDevice.fold<int>(0, (sum, wal) => sum + (wal.seconds > 0 ? wal.seconds : 0)),
-      deviceOffsets: {for (final wal in onDevice) wal.id: wal.storageOffset},
+      deviceOffsets: {for (final wal in onDevice) captureStallDeviceSlot(wal): wal.storageOffset},
+      deviceDownloadFractions: {
+        for (final wal in onDevice)
+          if (wal.deviceDownloadFraction != null) captureStallDeviceSlot(wal): wal.deviceDownloadFraction!,
+      },
     );
   }
 

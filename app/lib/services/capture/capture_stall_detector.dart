@@ -16,6 +16,7 @@ class CaptureStallSnapshot {
     required this.connectedDeviceId,
     required this.devicePendingSeconds,
     required this.deviceOffsets,
+    this.deviceDownloadFractions = const {},
   });
 
   /// Kept audio waiting to upload from the phone (`_isUploadStallCandidate` WALs).
@@ -33,8 +34,14 @@ class CaptureStallSnapshot {
   /// Audio still on the connected device (`missingWalsOnDevice`: sdcard and flashPage).
   final int devicePendingSeconds;
 
-  /// Per on-device WAL id, its `storageOffset`. Any offset advancing is drain progress.
+  /// Per on-device storage slot (`storage:fileNum`, stable across re-listings: the ring's virtual
+  /// WAL gets a new id every probe), its `storageOffset`. Any offset advancing is drain progress.
   final Map<String, int> deviceOffsets;
+
+  /// Per on-device storage slot, the running download's fraction. A multi-file or legacy SD
+  /// download keeps its listed seconds and offset until the whole file lands, so a rising
+  /// fraction is the only sign it is moving.
+  final Map<String, double> deviceDownloadFractions;
 }
 
 /// The persisted part of the detector: when each queue last moved, and when each condition first
@@ -48,6 +55,7 @@ class CaptureStallClocks {
     this.deviceId,
     this.phoneFiredAt,
     this.deviceFiredAt,
+    this.observedAt,
   });
 
   final DateTime phoneProgressAt;
@@ -56,12 +64,18 @@ class CaptureStallClocks {
   final DateTime? phoneFiredAt;
   final DateTime? deviceFiredAt;
 
+  /// The last evaluation. A restart whose gap since then exceeds
+  /// [CaptureStallDetector.maxUnobservedGap] restarts both windows: what happened while the app
+  /// was not running (offline, device away) is unknown, so it never counts toward a stall.
+  final DateTime? observedAt;
+
   Map<String, Object?> toJson() => {
         'phone_progress_at': phoneProgressAt.millisecondsSinceEpoch,
         'device_progress_at': deviceProgressAt.millisecondsSinceEpoch,
         'device_id': deviceId,
         'phone_fired_at': phoneFiredAt?.millisecondsSinceEpoch,
         'device_fired_at': deviceFiredAt?.millisecondsSinceEpoch,
+        'observed_at': observedAt?.millisecondsSinceEpoch,
       };
 
   static CaptureStallClocks? fromJson(Map<dynamic, dynamic> json) {
@@ -76,6 +90,7 @@ class CaptureStallClocks {
       deviceId: deviceId is String ? deviceId : null,
       phoneFiredAt: at(json['phone_fired_at']),
       deviceFiredAt: at(json['device_fired_at']),
+      observedAt: at(json['observed_at']),
     );
   }
 
@@ -86,10 +101,11 @@ class CaptureStallClocks {
       other.deviceProgressAt == deviceProgressAt &&
       other.deviceId == deviceId &&
       other.phoneFiredAt == phoneFiredAt &&
-      other.deviceFiredAt == deviceFiredAt;
+      other.deviceFiredAt == deviceFiredAt &&
+      other.observedAt == observedAt;
 
   @override
-  int get hashCode => Object.hash(phoneProgressAt, deviceProgressAt, deviceId, phoneFiredAt, deviceFiredAt);
+  int get hashCode => Object.hash(phoneProgressAt, deviceProgressAt, deviceId, phoneFiredAt, deviceFiredAt, observedAt);
 }
 
 /// One evaluation's verdict. A fired condition carries how much audio waits and for how long
@@ -130,6 +146,10 @@ class CaptureStallDetector {
   /// series yet). A later SCA-4753 baseline supersedes it without a new flag or event.
   static const Duration stallWindow = Duration(hours: 6);
 
+  /// The longest gap between restored clocks' last evaluation and this process's first one that
+  /// still counts as observed. Longer, and both windows start again.
+  static const Duration maxUnobservedGap = Duration(minutes: 30);
+
   CaptureStallClocks? _clocks;
 
   // In memory only: the previous snapshot's per-WAL state. After a restart the first snapshot
@@ -139,6 +159,8 @@ class CaptureStallDetector {
   Map<String, String>? _previousPhone;
   int? _previousDevicePending;
   Map<String, int>? _previousOffsets;
+  Map<String, double>? _previousFractions;
+  bool? _previousHadNetwork;
 
   CaptureStallClocks? get clocks => _clocks;
 
@@ -157,6 +179,7 @@ class CaptureStallDetector {
       deviceId: clocks.deviceId,
       phoneFiredAt: clocks.phoneFiredAt,
       deviceFiredAt: clocks.deviceFiredAt,
+      observedAt: clocks.observedAt,
     );
   }
 
@@ -165,20 +188,40 @@ class CaptureStallDetector {
     _previousPhone = null;
     _previousDevicePending = null;
     _previousOffsets = null;
+    _previousFractions = null;
+    _previousHadNetwork = null;
   }
 
   CaptureStallVerdict evaluate(CaptureStallSnapshot snapshot, DateTime now) {
-    final prior = _clocks ??
+    var prior = _clocks ??
         CaptureStallClocks(phoneProgressAt: now, deviceProgressAt: now, deviceId: snapshot.connectedDeviceId);
+    final lastObserved = prior.observedAt;
+    if (_previousPhone == null && lastObserved != null && now.difference(lastObserved) > maxUnobservedGap) {
+      // First evaluation since restored clocks, after the app was not running long enough that
+      // the phone may have been offline or the device away unseen: restart both windows, keeping
+      // the fired episodes so this evaluation still closes them. Within a live process every WAL
+      // change and connectivity-driven drain refreshes, so the window keeps accruing.
+      prior = CaptureStallClocks(
+        phoneProgressAt: now,
+        deviceProgressAt: now,
+        deviceId: prior.deviceId,
+        phoneFiredAt: prior.phoneFiredAt,
+        deviceFiredAt: prior.deviceFiredAt,
+      );
+    }
 
     // ---- Condition A: phone queue not uploading.
     var phoneProgressAt = prior.phoneProgressAt;
     final phoneBelowFloor = snapshot.phonePendingSeconds < phonePendingFloor.inSeconds;
     // Nothing worth waiting for, or no network to upload over: the window starts again. Waiting
     // offline is expected, so a stall must accrue its 6 h while the phone could upload.
-    if (phoneBelowFloor || !snapshot.hasNetwork || _phoneMoved(snapshot.phoneWalStates)) {
+    // The first online observation after an offline one also restarts it: the phone may have been
+    // offline for the whole gap between the two.
+    final networkReturned = snapshot.hasNetwork && _previousHadNetwork == false;
+    if (phoneBelowFloor || !snapshot.hasNetwork || networkReturned || _phoneMoved(snapshot.phoneWalStates)) {
       phoneProgressAt = now;
     }
+    _previousHadNetwork = snapshot.hasNetwork;
     if (phoneProgressAt.isAfter(now)) phoneProgressAt = now; // a clock set ahead never fires early
     _previousPhone = Map.of(snapshot.phoneWalStates);
     final phoneStalledFor = now.difference(phoneProgressAt);
@@ -194,6 +237,7 @@ class CaptureStallDetector {
       deviceProgressAt = now;
       _previousDevicePending = null;
       _previousOffsets = null;
+      _previousFractions = null;
     } else if (deviceBelowFloor || _deviceMoved(snapshot)) {
       deviceProgressAt = now;
     }
@@ -201,6 +245,7 @@ class CaptureStallDetector {
     if (deviceId != null) {
       _previousDevicePending = snapshot.devicePendingSeconds;
       _previousOffsets = Map.of(snapshot.deviceOffsets);
+      _previousFractions = Map.of(snapshot.deviceDownloadFractions);
     }
     final deviceStalledFor = now.difference(deviceProgressAt);
     final deviceFired = deviceId != null && !deviceBelowFloor && deviceStalledFor >= stallWindow;
@@ -214,6 +259,7 @@ class CaptureStallDetector {
       deviceId: deviceId,
       phoneFiredAt: phoneFiredAt,
       deviceFiredAt: deviceFiredAt,
+      observedAt: now,
     );
     return CaptureStallVerdict(
       phoneFired: phoneFired,
@@ -239,8 +285,9 @@ class CaptureStallDetector {
     return false;
   }
 
-  /// Fewer seconds on the device, a WAL leaving it, or any storage offset advancing is drain
-  /// progress. New audio recorded onto the device is not.
+  /// Fewer seconds on the device, a storage slot leaving it, any storage offset advancing, or a
+  /// running download's fraction rising is drain progress. New audio recorded onto the device is
+  /// not.
   bool _deviceMoved(CaptureStallSnapshot snapshot) {
     final previousPending = _previousDevicePending;
     if (previousPending != null && snapshot.devicePendingSeconds < previousPending) return true;
@@ -249,6 +296,13 @@ class CaptureStallDetector {
     for (final entry in previous.entries) {
       final offset = snapshot.deviceOffsets[entry.key];
       if (offset == null || offset > entry.value) return true;
+    }
+    final previousFractions = _previousFractions;
+    if (previousFractions != null) {
+      for (final entry in snapshot.deviceDownloadFractions.entries) {
+        final before = previousFractions[entry.key];
+        if (before != null && entry.value > before) return true;
+      }
     }
     return false;
   }
