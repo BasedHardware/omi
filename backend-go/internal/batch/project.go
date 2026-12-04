@@ -27,6 +27,7 @@ type ProjectWorker struct {
 	Inputs        ProjectionInputs
 	Conversations ProjectionConversations
 	Writes        ProjectionWrites
+	AtomicAssign  AtomicProjectionAssignment
 	Followup      ProjectionFollowup
 	// FollowupJob is the durable asynchronous alternative to Followup.
 	// It returns a job outside the ordered lane, such as NewFollowupJob.
@@ -55,6 +56,7 @@ type projectionProgress struct {
 	delay    time.Duration
 }
 
+// Work resumes the next ordered projection step.
 func (p ProjectWorker) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 	queued := run.Job()
 	job, err := DecodeJob(queued)
@@ -70,12 +72,11 @@ func (p ProjectWorker) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 		return p.workAssignment(ctx, run, job)
 	case ProjectComplete:
 		return p.Completion.work(ctx, run, job)
-	case ProjectFollowup:
-		return queue.Fail(CauseInvalidJob)
 	}
 	return queue.Fail(CauseInvalidJob)
 }
 
+// Exhausted parks an unresolved ordered obligation for explicit recovery.
 func (p ProjectWorker) Exhausted(context.Context, *queue.Reconcile) queue.Resolution {
 	return queue.Park()
 }
@@ -117,7 +118,7 @@ func orderedCompletion(parentKey string, job Job) (queue.NewJob, error) {
 		return queue.NewJob{}, err
 	}
 	meta := projectionJobMeta{
-		jobInput: jobInput{Epoch: job.Epoch, UploadID: job.UploadID, LogSequence: job.LogSequence},
+		jobInput: {Epoch: job.Epoch, UploadID: job.UploadID, LogSequence: job.LogSequence},
 		Stage:    ProjectComplete,
 	}
 	data, err := json.Marshal(meta)
@@ -144,7 +145,7 @@ func (p ProjectWorker) apply(ctx context.Context, g queue.Guarded, job Job) (pro
 	if err != nil {
 		return projectionProgress{}, "", err
 	}
-	if err := validProjectionSnapshot(g, job, snapshot); err != nil {
+	if err = validProjectionSnapshot(g, job, snapshot); err != nil {
 		return projectionProgress{}, "", err
 	}
 	progress, err := p.projectHead(ctx, g, snapshot)
@@ -257,18 +258,12 @@ func (p ProjectWorker) assignPart(ctx context.Context, g queue.Guarded, input As
 	id := EffectID{Authority: snapshot.Authority, SegmentID: snapshot.Unit.Key.SegmentID, PartID: part.ID}
 	id.Authority.ConversationIDs = slices.Concat(id.Authority.ConversationIDs, part.PrivacyConversationIDs)
 	for range maxReplans {
-		receipt, found, err := p.Writes.ReadAssignment(ctx, g, id)
+		receipt, err := p.readOrAssignPart(ctx, g, input, id)
+		if errors.Is(err, ErrProjectionConflict) {
+			continue
+		}
 		if err != nil {
 			return AssignmentReceipt{}, err
-		}
-		if !found {
-			receipt, err = p.writePart(ctx, g, input, id)
-			if errors.Is(err, ErrProjectionConflict) {
-				continue
-			}
-			if err != nil {
-				return AssignmentReceipt{}, err
-			}
 		}
 		if !matchingPart(id, receipt.ID) || receipt.PartIndex != part.Index || receipt.PartCount != part.Count || receipt.Digest == "" {
 			return AssignmentReceipt{}, ErrProjectionInvariant
@@ -278,22 +273,43 @@ func (p ProjectWorker) assignPart(ctx context.Context, g queue.Guarded, input As
 	return AssignmentReceipt{}, ErrProjectionConflict
 }
 
-func (p ProjectWorker) writePart(ctx context.Context, g queue.Guarded, input AssignmentInput, id EffectID) (AssignmentReceipt, error) {
-	part := input.Part
-	var plan AssignmentPlan
-	if part.Disposition == "" {
-		var err error
+func (p ProjectWorker) readOrAssignPart(ctx context.Context, g queue.Guarded, input AssignmentInput, id EffectID) (AssignmentReceipt, error) {
+	if p.AtomicAssign != nil && input.Part.Disposition == "" {
+		return p.AtomicAssign.AssignPart(ctx, g, input, func(observed AssignmentInput) (AssignmentPlan, error) {
+			plan, err := p.Assign(observed)
+			if err != nil {
+				return AssignmentPlan{}, err
+			}
+			return prepareAssignment(observed, id, plan)
+		})
+	}
+	receipt, found, err := p.Writes.ReadAssignment(ctx, g, id)
+	if err != nil || found {
+		return receipt, err
+	}
+	plan := AssignmentPlan{Group: ConversationWriteGroup{Receipt: AssignmentReceipt{Disposition: input.Part.Disposition}}}
+	if input.Part.Disposition == "" {
 		plan, err = p.planPart(ctx, g, input, id.Authority)
 		if err != nil {
 			return AssignmentReceipt{}, err
 		}
-	} else {
-		plan.Group.Receipt.Disposition = part.Disposition
 	}
+	prepared, err := prepareAssignment(input, id, plan)
+	if err != nil {
+		return AssignmentReceipt{}, err
+	}
+	return p.Writes.ApplyWriteGroup(ctx, g, prepared.Group)
+}
+
+func prepareAssignment(input AssignmentInput, id EffectID, plan AssignmentPlan) (AssignmentPlan, error) {
 	if plan.RetryAt.After(input.Snapshot.Input.Now) {
-		return AssignmentReceipt{}, projectionWait(input.Snapshot.Input.Now, plan.RetryAt)
+		return AssignmentPlan{}, projectionWait(input.Snapshot.Input.Now, plan.RetryAt)
 	}
-	group := plan.Group
+	if len(plan.PointReads) > 0 {
+		return plan, nil
+	}
+	part := input.Part
+	group := &plan.Group
 	if plan.HoldReason != "" {
 		group.Mutations = nil
 		group.Receipt.Disposition = PartHeld
@@ -303,10 +319,10 @@ func (p ProjectWorker) writePart(ctx context.Context, g queue.Guarded, input Ass
 	group.Receipt.ID = id
 	group.Receipt.PartIndex, group.Receipt.PartCount = part.Index, part.Count
 	group.Receipt.Audio, group.Receipt.CaptureAt, group.Receipt.AudioEnd = part.Audio, part.CaptureAt, part.AudioEnd
-	if err := bindWriteGroup(&group); err != nil {
-		return AssignmentReceipt{}, err
+	if err := bindWriteGroup(group); err != nil {
+		return AssignmentPlan{}, err
 	}
-	return p.Writes.ApplyWriteGroup(ctx, g, group)
+	return plan, nil
 }
 
 func (p ProjectWorker) planPart(ctx context.Context, g queue.Guarded, input AssignmentInput, authority Authority) (AssignmentPlan, error) {
@@ -372,8 +388,10 @@ func projectDelay(now, due time.Time) time.Duration {
 	return max(priorProjectDelay, due.Sub(now))
 }
 
+var errProjectionWaiting = errors.New("batch: waiting for projection readiness")
+
 func projectionWait(now, at time.Time) error {
-	return queue.Classify(ErrProjectionConflict, queue.Yield(CausePriorProject, projectDelay(now, at)))
+	return queue.Classify(errProjectionWaiting, queue.Yield(CausePriorProject, projectDelay(now, at)))
 }
 
 // bindWriteGroup hashes the exact output and preconditions. The receipt carries
@@ -400,11 +418,53 @@ func bindWriteGroup(group *ConversationWriteGroup) error {
 	default:
 		return ErrProjectionInvariant
 	}
-	data, err := json.Marshal(group)
+	data, err := json.Marshal(assignmentDigestFields(*group))
 	if err != nil {
 		return fmt.Errorf("encode assignment digest: %w", err)
 	}
 	digest := sha256.Sum256(data)
 	receipt.Digest = hex.EncodeToString(digest[:])
 	return nil
+}
+
+func assignmentDigestFields(group ConversationWriteGroup) map[string]any {
+	id, r := group.ID, group.Receipt
+	auth := id.Authority
+	readRows := make([][3]string, 0, len(group.ReadSet.Documents))
+	for _, doc := range group.ReadSet.Documents {
+		readRows = append(readRows, [3]string{doc.Row.Collection, doc.Row.ID, doc.Revision})
+	}
+	writes := make([]map[string]any, 0, len(group.Mutations))
+	for _, write := range group.Mutations {
+		writes = append(writes, map[string]any{
+			"collection": write.Row.Collection, "id": write.Row.ID, "fields": write.Fields,
+			"remove": write.RemoveFields, "delete": write.Delete,
+		})
+	}
+	return map[string]any{
+		"owner": auth.Owner.ID, "epoch": auth.Owner.Epoch, "generation": auth.PrivacyGeneration,
+		"upload": auth.UploadID, "content": auth.ContentID, "conversation_ids": auth.ConversationIDs,
+		"segment": id.SegmentID, "part": id.PartID, "reads": readRows,
+		"candidate_ids": group.ReadSet.CandidateIDs, "candidate_version": group.ReadSet.CandidateRevision,
+		"writes": writes, "disposition": r.Disposition, "hold_reason": r.HoldReason,
+		"index": r.PartIndex, "count": r.PartCount, "speech": r.SpeechSeconds,
+		"audio_uri": r.Audio.URI, "audio_generation": r.Audio.Generation,
+		"capture_at": r.CaptureAt, "audio_end": r.AudioEnd, "outputs": assignmentDigestOutputs(r.Outputs),
+	}
+}
+
+func assignmentDigestOutputs(outputs []ProjectionOutput) []map[string]any {
+	fields := make([]map[string]any, 0, len(outputs))
+	for _, out := range outputs {
+		intervals := make([][2]float64, 0, len(out.Survivors))
+		for _, span := range out.Survivors {
+			intervals = append(intervals, [2]float64{span.Start, span.End})
+		}
+		fields = append(fields, map[string]any{
+			"id": out.ConversationID, "revision": out.ContentRevision, "language": out.Language,
+			"created": out.Created, "playback": out.PlaybackRequired, "enrichment": out.EnrichmentRequired,
+			"end_tail": out.EndTail, "survivors": intervals,
+		})
+	}
+	return fields
 }

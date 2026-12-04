@@ -3,7 +3,9 @@
 //   - Predecessor order, multipart continuation and holds: TestProjectPartsKeepsOrderAndHold.
 //   - Empty recovery, supersession, deletion, payload and poison dispositions: TestProjectionDisposition.
 //   - Capture age, structural ambiguity and hold policy: TestProjectionConflictHoldPolicy.
-//   - Whole upload, partial custody and strict silence: TestSettleSiblings and TestSettleSiblingsZeroSpeechShortcut.
+//   - Whole upload, partial custody and strict silence: TestSettleSiblings, TestSettlePartialReplayKeepsChargeChain,
+//     TestSettleCompletedReplayRepairsDeletedOutputs
+//     and TestSettleSiblingsZeroSpeechShortcut.
 //   - Usage reservation and fair-use once-keys: TestSettleUsageIdempotence.
 //   - Phone poll, deletion and held/allowance hints: TestPhonePollCustodyShapes,
 //     TestPhonePollPrecedenceAndFields and TestPhonePollAllowanceAndOperatorWait.

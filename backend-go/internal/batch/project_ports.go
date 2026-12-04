@@ -14,13 +14,13 @@ import (
 // legacy and Python batch handles. Admission must return the first bound handle.
 const GoStatusJobPrefix = "bp_go_"
 
-// Projection steps share the batch_project order lane. The queue's settled step
+// ProjectionStep names work in the batch_project order lane. The queue's settled step
 // checkpoints each completed obligation together with its successor.
 type ProjectionStep string
 
+// Ordered projection stages.
 const (
 	ProjectAssign   ProjectionStep = "assign"
-	ProjectFollowup ProjectionStep = "followup"
 	ProjectComplete ProjectionStep = "completion"
 )
 
@@ -148,6 +148,7 @@ type ConversationWriteGroup struct {
 // PartDisposition describes the assignment effect independent of follow-up.
 type PartDisposition string
 
+// Assignment dispositions recorded on part receipts.
 const (
 	PartAssigned   PartDisposition = "assigned"
 	PartEmpty      PartDisposition = "empty"
@@ -203,6 +204,14 @@ type ProjectionWrites interface {
 // The shell passes prior receipts in part order and calls it again after reads.
 type ProjectionAssignment func(input AssignmentInput) (AssignmentPlan, error)
 
+// AtomicProjectionAssignment runs the pure assignment rule with incremental
+// reads and the protected write in one attempt. It recovers existing receipts
+// before discovery and avoids rereading the detached plan's witnesses.
+type AtomicProjectionAssignment interface {
+	AssignPart(ctx context.Context, g queue.Guarded, input AssignmentInput, assign ProjectionAssignment) (AssignmentReceipt, error)
+}
+
+// AssignmentInput is the pure rule's transient one-part snapshot.
 type AssignmentInput struct {
 	Snapshot ProjectionSnapshot
 	Part     ProjectionPartInput
@@ -211,6 +220,7 @@ type AssignmentInput struct {
 	Prior    []AssignmentReceipt
 }
 
+// AssignmentPlan requests more reads or supplies the effect and its disposition.
 type AssignmentPlan struct {
 	PointReads []ConversationRow
 	Group      ConversationWriteGroup

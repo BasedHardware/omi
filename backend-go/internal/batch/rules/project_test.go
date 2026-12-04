@@ -2,7 +2,7 @@ package rules
 
 import (
 	"math"
-	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -107,7 +107,9 @@ func TestProjectPartsKeepsOrderAndHold(t *testing.T) {
 			t.Parallel()
 			in := ProjectionInput{Entry: LogEntry{Sequence: 10}, Head: Head{ProjectedSequence: tt.cursor},
 				State: tt.state, PlannedPartIDs: []string{"a", "b"}, AppliedParts: tt.parts, HoldReason: tt.want.HoldReason}
-			if got := ProjectParts(in); !reflect.DeepEqual(got, tt.want) {
+			got := ProjectParts(in)
+			if got.State != tt.want.State || got.Advance != tt.want.Advance || got.HoldReason != tt.want.HoldReason ||
+				!got.WakeAt.Equal(tt.want.WakeAt) || !slices.Equal(got.ApplyPartIDs, tt.want.ApplyPartIDs) {
 				t.Fatalf("progress = %+v, want %+v", got, tt.want)
 			}
 		})
