@@ -523,8 +523,11 @@
     "EQSs6AZn",
     "klKcLINq",
     "iooG6yDn",
-    "kJwJcJBo"
-   ]
+    "kJwJcJBo",
+    "yvbGT9lZ",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Action Item Completed": {
    "est_events_per_day": 268,
@@ -985,8 +988,10 @@
     "ym8miKtQ",
     "xkycBQGR",
     "nX4yHJZR",
-    "Ljh22BGA"
-   ]
+    "Ljh22BGA",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Chat Message Shared": {
    "est_events_per_day": 5,
@@ -1064,8 +1069,11 @@
     "xkycBQGR",
     "nX4yHJZR",
     "Ljh22BGA",
-    "S9ejqxZf"
-   ]
+    "S9ejqxZf",
+    "yvbGT9lZ",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Conversation Detail Search Query Entered": {
    "est_events_per_day": 10,
@@ -1095,8 +1103,11 @@
     "XZ1qwpqK",
     "p5559RUx",
     "xkycBQGR",
-    "nX4yHJZR"
-   ]
+    "nX4yHJZR",
+    "yvbGT9lZ",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Conversation Memories Extracted": {
    "est_events_per_day": 71,
@@ -1204,8 +1215,10 @@
     "p5559RUx",
     "qUHlVokl",
     "xkycBQGR",
-    "nX4yHJZR"
-   ]
+    "nX4yHJZR",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Daily Summary Notification Opened": {
    "est_events_per_day": 78,
@@ -1213,8 +1226,10 @@
    "purpose": "product",
    "reader": [
     "XmB2HA7t",
-    "qUHlVokl"
-   ]
+    "qUHlVokl",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Daily Summary Settings Opened": {
    "est_events_per_day": 61,
@@ -1756,8 +1771,10 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "p5559RUx"
-   ]
+    "p5559RUx",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Integration Disconnected": {
    "est_events_per_day": 7,
@@ -3507,9 +3524,11 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "web/admin/lib/wall-mcp.ts"
+    "web/admin/lib/wall-mcp.ts",
+    "clUvNw5z"
    ],
-   "note": "Server rollup (backend/utils/mcp_daily_rollup.py): cumulative snapshot per uid/client/UTC day at most once per 30 min, plus one after the day ends. Estimate is an upper bound from 7 days to 2026-11-23: 44,553 active 30-minute windows (6,365/day) plus 1,310 actor-client-days of final snapshots. Sent with $process_person_profile false, but uids with a person bill as identified."
+   "note": "Server rollup (backend/utils/mcp_daily_rollup.py): cumulative snapshot per uid/client/UTC day at most once per 30 min, plus one after the day ends. Estimate is an upper bound from 7 days to 2026-11-23: 44,553 active 30-minute windows (6,365/day) plus 1,310 actor-client-days of final snapshots. Sent with $process_person_profile false, but uids with a person bill as identified.",
+   "preserve_coverage": true
   },
   "Battery Reading Hidden": {
    "est_events_per_day": 300,
@@ -3543,6 +3562,16 @@
    "reader": [
     "contracts/analytics/consumers/pendant-stop-question.sql"
    ]
+  },
+  "Capture Day Marked": {
+   "est_events_per_day": 3000,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "2oBtdgQk"
+   ],
+   "sampled": "2% by the keep-list default until the cost owner approves full collection. Its reader counts captured days per account, so it needs every account: list the event in the keep-list and mark it preserve_coverage in one change. At 100% the estimate rises about 1.4%, which is above the waiver cap of 2026-11-23.",
+   "note": "Server mark (backend/utils/capture_day_mark.py): at most one row per account per captured UTC day, sent when the account's first kept live, sync or desktop conversation from that day is stored. The estimate is an upper bound made before first data: the daily number of accounts that sent phone capture events (Memory Created, Device Session Ended) over 2026-11-21..27, the last full week before the keep-list default sampled them at 2%, plus an allowance for desktop-only accounts. Replace it with a 7-day count once live."
   }
  }
 }

@@ -250,6 +250,14 @@ keep-list and take the 2% default, like the rest of the recording journey
 `Device Connected`), on the same `distinct_id` hash. Readers that count them
 weight by `omi_sample_pct`:
 
+Per-account capture frequency does not survive this sampling: reweighting
+restores counts, not which days one account captured. The server's
+`Capture Day Marked` (`backend/docs/server-product-telemetry.md`) exists for
+that: one row per account per captured UTC day. Readers that need "captured on
+N days" use it; readers that count captures keep the weights below. It answers
+per account only once the keep-list lists it. Until the cost owner approves
+that line it takes the 2% default like any unlisted event.
+
 - Omi TV qualified actors (`activityQuery`, `mauOffsetsQuery` in
   `lib/wall-posthog.ts`): an actor seen only through saved captures counts
   100/pct; one with foreground or MCP activity counts once. Saved creators,
