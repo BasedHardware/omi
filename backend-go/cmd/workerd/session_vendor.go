@@ -46,7 +46,7 @@ func (s sessionGPU) vendorPass(ctx context.Context, route session.Route, vendor 
 		if err != nil {
 			// A lost vendor response offers no evidence that another call is
 			// safe. Record the attempt and never send this chunk again.
-			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
+			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: speech.ReservedSendMayBePaid(err), Failed: true})
 			return errors.Join(err, settleErr)
 		}
 		result, err := vendorResult(transcript, duration, speechSeconds, m.VendorSpans, string(route))
