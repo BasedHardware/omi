@@ -108,12 +108,15 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          # Full history is required: detect-changes diffs against the merge
-          # base. blob:none keeps the commit graph but skips file contents,
-          # which is what made the unfiltered clone of this ~1.25GB repo take
-          # 7-13 minutes.
+          # Keep the merge-base history and materialize only detector inputs.
           fetch-depth: 0
-          filter: blob:none
+          sparse-checkout: |
+            /.github/
+            /app/lib/**/*.dart
+            /desktop/macos/Desktop/Sources/DesktopAutomationBridge*.swift
+            /desktop/macos/scripts/desktop_flow_contract.py
+            /scripts/
+          sparse-checkout-cone-mode: false
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''

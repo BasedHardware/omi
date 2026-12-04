@@ -59,7 +59,13 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
-          filter: blob:none
+          sparse-checkout: |
+            /.github/
+            /app/lib/**/*.dart
+            /desktop/macos/Desktop/Sources/DesktopAutomationBridge*.swift
+            /desktop/macos/scripts/desktop_flow_contract.py
+            /scripts/
+          sparse-checkout-cone-mode: false
 
       - name: Detect changed paths
         id: changes
