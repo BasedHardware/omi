@@ -17,6 +17,7 @@ UID = 'uid-ai-profile-refresh'
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
 REAL_PROFILE_WRITE = refresh.users_db.write_ai_user_profile_if_unchanged
 REAL_COLLECT_SOURCES = refresh.collect_sources
+REAL_PROFILE_SYNTHESIZE = refresh.profile_llm.synthesize_ai_user_profile
 
 
 class FakeStore:
@@ -210,10 +211,13 @@ def test_stage2_credit_refusal_does_not_replace_a_user_edited_profile(wired, mon
             raise GatewayQuotaError('provider request failed: provider_402_omi_paid')
 
     llm = FakeLLM()
+    monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', REAL_PROFILE_SYNTHESIZE)
     monkeypatch.setattr(refresh.profile_llm, 'get_llm', lambda feature: llm)
     monkeypatch.setattr(refresh.profile_llm, 'track_usage', lambda *args, **kwargs: nullcontext())
 
-    assert refresh.refresh_if_stale(UID) == 'ai_profile_synthesis_insufficient_credits'
+    outcome = refresh.refresh_if_stale(UID)
+    assert llm.calls == 2
+    assert outcome == 'ai_profile_synthesis_insufficient_credits'
     assert store.writes == []
     assert store.profile == original_profile
 

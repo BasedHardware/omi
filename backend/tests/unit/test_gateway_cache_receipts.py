@@ -51,7 +51,7 @@ def test_per_attempt_receipts_preserve_unknown_and_reported_zero():
     )
     summary = with_dream_usage({}, 'omi:auto:dream-reasoning', trace)['dream_usage']
     assert summary['prompt_tokens'] == 14000 and summary['completion_tokens'] == 7
-    assert [x['cache_field_reported'] for x in summary['attempt_usage']] == [False, True, False]
+    assert [x['cache_field_reported'] for x in summary['attempt_usage']] == [False, True, False, False]
     assert summary['attempt_usage'][2]['model'] == 'gpt-6-luna'
     assert summary['unknown_attempts'] == 1
     assert 'cached_tokens' not in _openai_usage_payload(trace.attempts[0].usage)['prompt_tokens_details']
