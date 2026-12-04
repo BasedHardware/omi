@@ -409,6 +409,31 @@ void main() {
       expect(r.resyncs, 0);
     });
 
+    Uint8List shiftedClock(int fromRecord, int seconds) {
+      final shifted = Uint8List.fromList(_records);
+      final bd = ByteData.sublistView(shifted);
+      for (var o = fromRecord * RingProtocol.recordSize; o < shifted.length; o += RingProtocol.recordSize) {
+        bd.setUint32(o, bd.getUint32(o) + seconds);
+      }
+      return shifted;
+    }
+
+    test('a pendant clock ahead of the phone still reads after the first notification is lost', () {
+      final shifted = shiftedClock(0, 30 * 86400);
+      final r = LegacyRingRecordResync(phoneNowSeconds: _phoneNow)..append(shifted.sublist(243));
+      final got = r.drainRecords();
+      expect(r.resyncs, 1);
+      // Only the record the lost notification cut into is gone.
+      expect(got.length, shifted.length ~/ RingProtocol.recordSize - 1);
+    });
+
+    test('a pendant clock that jumps a month forward mid-read costs no record', () {
+      final shifted = shiftedClock(200, 30 * 86400);
+      final r = LegacyRingRecordResync(phoneNowSeconds: _phoneNow)..append(shifted);
+      expect(r.drainRecords().length, shifted.length ~/ RingProtocol.recordSize);
+      expect(r.resyncs, 0);
+    });
+
     test('a wrong phone clock does not refuse a clean read', () {
       final r = LegacyRingRecordResync(phoneNowSeconds: 0)..append(_records);
       expect(r.drainRecords().length, _records.length ~/ RingProtocol.recordSize);

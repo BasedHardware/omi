@@ -283,17 +283,19 @@ class LegacyRingRecord {
 /// passes [LegacyRingFrames.audioPlausible]; otherwise the window slides one
 /// byte. Clean streams yield exactly the records [RingRecordReassembler] does.
 ///
-/// Timestamp rule: at least [LegacyRingFrames.minRecordTimestamp], below the
-/// uptime flag, and no later than [LegacyRingFrames.futureSlackSeconds] past
-/// the later of the phone clock and the newest record accepted in this read.
-/// The first window of a read is aligned by the protocol, so it is held only to
-/// the lower bound; that anchors a pendant whose clock runs ahead of the phone.
+/// Timestamp rule: every record is at least
+/// [LegacyRingFrames.minRecordTimestamp] and below the uptime flag. A window
+/// that continues the stride of the stream (the read's first window, or the
+/// one right after an accepted record) needs nothing more, so a pendant clock
+/// that runs ahead of the phone or jumps mid-read never costs a record. Only
+/// while realigning, once a record has anchored the read, must a window also be
+/// no later than [LegacyRingFrames.futureSlackSeconds] past the later of the
+/// phone clock and the newest record accepted in this read.
 class LegacyRingRecordResync {
   LegacyRingRecordResync({required this.phoneNowSeconds});
 
   final int phoneNowSeconds;
   final List<int> _buffer = [];
-  bool _atStreamStart = true;
   int _newestTimestamp = 0;
   int _skipping = 0;
 
@@ -319,7 +321,6 @@ class LegacyRingRecordResync {
         skippedBytes++;
         pos++;
       }
-      _atStreamStart = false;
     }
     _buffer.removeRange(0, pos);
     return out;
@@ -327,7 +328,7 @@ class LegacyRingRecordResync {
 
   bool _timestampPlausible(int ts) {
     if (ts < LegacyRingFrames.minRecordTimestamp || ts & RingProtocol.recordTimestampUptimeFlag != 0) return false;
-    if (_atStreamStart) return true;
+    if (_skipping == 0 || _newestTimestamp == 0) return true;
     final newest = phoneNowSeconds > _newestTimestamp ? phoneNowSeconds : _newestTimestamp;
     return ts <= newest + LegacyRingFrames.futureSlackSeconds;
   }
