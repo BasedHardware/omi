@@ -145,7 +145,7 @@ func testProvider(t *testing.T, allowed, recoverable bool, attempts int) {
 		}
 		result := *memory.reservation.Receipt
 		memory.mu.Unlock()
-		assertCommitSuccessor(t, h.Store, unit, result)
+		assertProviderCommitSuccessor(t, h.Store, unit, result)
 	} else {
 		h.Until(job.Key, "waits with retained custody", func(j queue.Job) bool {
 			memory.mu.Lock()
@@ -163,7 +163,7 @@ func testProvider(t *testing.T, allowed, recoverable bool, attempts int) {
 	}
 }
 
-func assertCommitSuccessor(t *testing.T, store *queue.Store, unit Unit, result ResultReceipt) {
+func assertProviderCommitSuccessor(t *testing.T, store *queue.Store, unit Unit, result ResultReceipt) {
 	t.Helper()
 	next, err := NewJob(Job{
 		Kind: KindCommit, OwnerID: unit.Key.OwnerID, Epoch: unit.Key.Epoch,

@@ -127,7 +127,7 @@ func TestExternalComputeRequiresGrantAndSettlesExactlyOnce(t *testing.T) {
 		t.Fatalf("grant = %+v, %v", grant, err)
 	}
 	assertSettlement(t, compute, report, rules.ComputeReady, true, nil)
-	assertCommitSuccessor(t, h.Store, unit, result)
+	assertProviderCommitSuccessor(t, h.Store, unit, result)
 	assertSettlement(t, compute, report, rules.ComputeReplay, false, nil)
 	changed := result
 	changed.Object.Generation++
