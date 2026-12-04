@@ -163,6 +163,8 @@ def test_partial_projection_counts_include_only_finished_markers(monkeypatch):
             )
         )
     client = Mock()
+    client.collection.return_value.limit.return_value.count.return_value.get.return_value = [[SimpleNamespace(value=3)]]
+    monkeypatch.setattr(projection.jobs, 'retire_terminal', lambda *args, **kwargs: False)
     client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = docs
     monkeypatch.setattr(projection, 'get_firestore_client', lambda: client)
 

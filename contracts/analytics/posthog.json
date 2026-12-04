@@ -3230,6 +3230,11 @@
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
    ]
   },
+  "WAL Receipt Recovery": {
+   "est_events_per_day": 1000,
+   "identified": true,
+   "purpose": "debug"
+  },
   "WAL Reconcile Poll Summary": {
    "est_events_per_day": 177871,
    "identified": true,

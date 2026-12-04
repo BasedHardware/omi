@@ -1835,7 +1835,7 @@ class ListenReceiver(ReplayFilterMixin):
             except ProviderChainUnavailable as error:
                 if managed_chain_enabled(self.host):
                     self.host.stt_service, self.host.stt_language, self.host.stt_model = previous_selection
-                hop.note_failure(None)
+                hop.note_never_dialed()
                 await terminate_live_stt_backoff(
                     self.host.request.websocket,
                     self.host.state,
@@ -1857,7 +1857,7 @@ class ListenReceiver(ReplayFilterMixin):
                 if managed_chain_enabled(self.host):
                     self.host.stt_service, self.host.stt_language, self.host.stt_model = previous_selection
                 logger.error('STT failover chain exhausted (%s)', error)
-                hop.note_failure(None)
+                hop.note_never_dialed()
                 settle_terminal_socket(self.stt_socket, self._serving_provider(), 'connection_lost')
                 self.recovery.exhaust()
                 return False

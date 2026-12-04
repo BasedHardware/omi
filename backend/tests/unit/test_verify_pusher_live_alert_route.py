@@ -1751,7 +1751,7 @@ def test_batch_receipt_uses_evaluated_rule_state(verifier, rule_fields, expected
     assert actual == {uid: expected}
 
 
-def test_batch_receipt_output_is_limited_to_nine_uids(verifier, monkeypatch):
+def test_batch_receipt_output_is_limited_to_the_batch_pager_uids(verifier, monkeypatch):
     committed = verifier.load_all_committed_rules()
     uids = verifier.load_gated_uids(committed)
     coverage = verifier.classify_fleet_coverage(committed, committed)

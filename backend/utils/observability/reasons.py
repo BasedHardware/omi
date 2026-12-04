@@ -539,7 +539,7 @@ class AdmissionHoldReason(StrEnum):
     """Closed reasons a compute-admission lease was held at defer time.
 
     Owner: `utils/batch_pipeline/admission.py`. The literals are that module's
-    fair-use/ceiling/reservation/privacy holds; the spend-gate members mirror
+    fair-use/ceiling/reservation/privacy/intake-missing holds; the spend-gate members mirror
     the refusal subset of `utils.observability.stt_cap_dispatch.DispatchReason`.
     Anything else folds to `unknown` by `reason_label`, never free text.
     """
@@ -554,6 +554,8 @@ class AdmissionHoldReason(StrEnum):
     BUDGET_EXHAUSTED = 'budget_exhausted'
     ALLOWANCE_UNAVAILABLE = 'allowance_unavailable'
     ACCESS_DENIED = 'access_denied'
+    # The upload intake is gone and the unit has no positive duration of its own: nothing can price it.
+    INTAKE_MISSING = 'intake_missing'
 
 
 class WorkOutcome(StrEnum):
