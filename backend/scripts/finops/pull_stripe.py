@@ -70,6 +70,11 @@ FEE_MAX_PAGES = 2000
 # year before the window still lands slices inside it, so the fee pull reaches
 # back this far for subscription charges only.
 RECOGNITION_HISTORY_DAYS = 366
+# Charges created before this UTC day keep cash timing. spend_daily days before the
+# rollout's restated window already hold those fees on their charge day; spreading
+# them as well would count them twice in any sum across the boundary. The rollout's
+# spend backfill must start on or before this day (panel F1, 2026-12-04).
+RECOGNITION_FROM = "2026-10-15"
 MAX_PERIOD_DAYS = 400  # longer than any plan interval: a wider period is booked on its charge day
 SCOPE_HINT = (
     "Stripe fee line unavailable: the restricted key lacks read access to balance "
@@ -407,7 +412,7 @@ def aggregate_fees(
                 fee = fee_minor(txn) or standalone_fee_minor(txn)
                 is_sub = split and subscription_fee(txn, charges)
                 if recognize and is_sub:
-                    period = charge_period(txn, charges)
+                    period = charge_period(txn, charges) if day >= RECOGNITION_FROM else None
                     if period is None:
                         if bucket is not None:
                             bucket["recognized"] += fee

@@ -902,11 +902,14 @@ recognized; on 2026-12-02, $497.46 against $183.60. A paid invoice whose line pe
 (not a plan interval) is booked on its charge day rather than failing the leg.
 
 Restating: only the days a spend run loads move to the recognized basis; older
-`spend_daily` days keep cash timing. Each day is right on its own basis, but a sum
-across the boundary counts a charge's cash fee (old day) and its later slices
-(new days) twice. The 2026-12-04 rollout restates the longest spend backfill the job
-allows (`SPEND_BACKFILL_CAP`, 60 days: 2026-10-04..2026-12-02), so the boundary sits at
-2026-10-04 and no 7-day margin after 2026-10-10 mixes bases.
+`spend_daily` days keep cash timing. So that no fee is counted twice in a sum across
+that boundary, charges created before `RECOGNITION_FROM` (2026-10-15) keep cash timing
+in the recognized figure too: their fee is on their charge day, restated or not. Only
+charges from 2026-10-15 on are spread. The rollout's spend backfill must start on or
+before 2026-10-15; the 2026-12-04 rollout restates the job's 60-day maximum
+(`SPEND_BACKFILL_CAP`), frontier minus 59 days. Annual charges from before the cutover
+stay front-loaded on their cash day, so recognized fees read low until those periods
+end; that is a timing understatement, never a double count.
 
 **margin_daily.** Every spend load replaces the view `omi_finops.margin_daily`
 (`load_bigquery.MARGIN_DAILY_VIEW`): per settled date the variable, all-in and

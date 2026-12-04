@@ -360,14 +360,18 @@ def test_subscription_fee_is_recognized_over_the_period_it_paid_for(stripe):
     annual = dict(txn(epoch("2026-12-02"), 36500, 1000000), source="ch_year")
     monthly = dict(txn(epoch("2026-12-02"), 3000, 20000), source="ch_month")
     # An annual charge from before the window still lands its daily slice in it.
-    earlier = dict(txn(epoch("2026-08-01"), 73000, 2000000), source="ch_old")
+    earlier = dict(txn(epoch("2026-10-20"), 73000, 2000000), source="ch_old")
+    # A charge before RECOGNITION_FROM keeps cash timing: its fee sits on an older,
+    # unrestated ledger day already, so it adds no slices here (never counted twice).
+    legacy = dict(txn(epoch("2026-10-01"), 36500, 1000000), source="ch_legacy")
     invoices = [invoice("ch_year", "2026-12-02", 365), invoice("ch_month", "2026-12-02", 30)]
-    invoices.append(invoice("ch_old", "2026-08-01", 365))
+    invoices.append(invoice("ch_old", "2026-10-20", 365))
+    invoices.append(invoice("ch_legacy", "2026-10-01", 365))
 
     def get(path, **params):
         if path == "/invoices":
             return {"has_more": False, "data": invoices}
-        return {"has_more": False, "data": [earlier, annual, monthly]}
+        return {"has_more": False, "data": [legacy, earlier, annual, monthly]}
 
     rows, split = stripe.split_fees(get, window)
     assert split == "invoice_charges"
@@ -375,7 +379,7 @@ def test_subscription_fee_is_recognized_over_the_period_it_paid_for(stripe):
     # Cash: the window days only, the whole fee on the charge day.
     assert by_day["2026-12-02"]["subscription_fee_usd"] == 395.0
     assert by_day["2026-12-01"]["fee_usd"] == 0 and by_day["2026-12-01"]["transaction_count"] == 0
-    # Recognized: $730/365 = $2/day from August, then +$1/day (annual) and +$1/day (monthly).
+    # Recognized: $730/365 = $2/day from 10-20 (none from the 10-01 legacy charge), then +$1/day (annual) and +$1/day (monthly).
     assert by_day["2026-12-01"]["subscription_fee_recognized_usd"] == 2.0
     assert by_day["2026-12-02"]["subscription_fee_recognized_usd"] == 4.0
     assert by_day["2026-12-03"]["subscription_fee_recognized_usd"] == 4.0
