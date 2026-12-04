@@ -52,6 +52,15 @@ read or LIST cut on the caller that makes the calls, not on the reader.
 Each process keeps at most 64 caller values; extra ones report `overflow`.
 Calls made from worker threads with no first-party frame report `unknown`.
 
+Coverage (should be at least 90% of the native ReadObject + GetObjectMetadata +
+ListObjects rate from instrumented services):
+
 ```promql
-topk(15, sum by (service_name, reader, caller, kind) (rate(omi_private_sync_call_total[1h])))
+sum(rate(omi_private_sync_call_total[1h]))
+```
+
+Top callers:
+
+```promql
+topk(15, sum by (caller, kind) (rate(omi_private_sync_call_total[1h])))
 ```

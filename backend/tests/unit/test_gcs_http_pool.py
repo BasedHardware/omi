@@ -209,9 +209,8 @@ def test_private_sync_caller_skips_sdk_frames_through_a_real_client(monkeypatch)
         return response
 
     monkeypatch.setattr(client._http, 'send', Mock(side_effect=respond))
-    local_storage._configure_storage_transport(client)
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', bucket.name)
-    usage.instrument_storage_session(client._http, bucket.name)
+    local_storage._configure_storage_transport(client)
 
     def list_raw_live():
         return list(bucket.list_blobs(prefix='raw-live/u/c/', retry=None))
