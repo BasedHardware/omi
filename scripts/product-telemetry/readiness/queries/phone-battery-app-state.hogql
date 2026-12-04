@@ -7,7 +7,7 @@ WITH intervals AS (
  SELECT *, multiIf(fg IS NULL,'Unknown',fg<0 OR fg>seconds+1,'Invalid',fg<=seconds*0.1,'Mostly background',fg>=seconds*0.9,'Mostly open','Mixed') AS activity
  FROM intervals WHERE usable
 ), daily AS (
- SELECT multiIf(multiIf({variables.timeline} = 'Daily · 30 days', 'day', {variables.timeline} = 'Weekly · 12 weeks', 'week', {variables.timeline} = 'Monthly · 6 months', 'month', 'day') = 'month', toDate(toStartOfMonth(timestamp)), multiIf({variables.timeline} = 'Daily · 30 days', 'day', {variables.timeline} = 'Weekly · 12 weeks', 'week', {variables.timeline} = 'Monthly · 6 months', 'month', 'day') = 'week', toDate(toStartOfWeek(timestamp, 1)), toDate(timestamp)) AS period, os, activity, count() AS n, round(@@rate@@, 2) AS rate
+ SELECT multiIf(@@timeline_grain@@ = 'month', toDate(toStartOfMonth(timestamp)), @@timeline_grain@@ = 'week', toDate(toStartOfWeek(timestamp, 1)), toDate(timestamp)) AS period, os, activity, count() AS n, round(@@rate@@, 2) AS rate
  FROM classified WHERE activity IN ('Mostly open','Mostly background','Mixed')
  GROUP BY period, os, activity
 )

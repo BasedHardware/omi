@@ -1,6 +1,6 @@
 # Churn factors dashboard
 
-The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness, User Behavior and Phone resources sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read seven saved views generated from the same read-only Firestore snapshot.
+The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness, User Behavior and Phone resources sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read eight saved views generated from the same read-only Firestore snapshot.
 
 ## Refresh the readiness views
 
@@ -16,7 +16,7 @@ python3 build.py views "$OUT/series.json" "$OUT/checkpoints.json" "$OUT/latency.
 
 To reproduce a particular read, add `--snapshot YYYY-MM-DDTHH:MM:00Z` to the first command within Firestore's supported read-time window. Every collector uses that read time. The cutoff is the last whole hour at least 20 minutes before the snapshot. Daily bins use New York time. The trailing-week distribution pools observations across the window.
 
-Each line emitted by `build.py` contains a PostHog connector tool name and its input. For a refresh, look up the seven views by name and use `view-update` with the existing ID, current `edited_history_id` and rendered query. Create only missing views. Update the cutoff in the selector text after all seven views are current. The collector writes anonymous aggregates. Keep these files and cohort memberships outside Git.
+Each line emitted by `build.py` contains a PostHog connector tool name and its input. For a refresh, look up the eight views by name and use `view-update` with the existing ID, current `edited_history_id` and rendered query. Create only missing views. Update the cutoff in the selector text after all eight views are current. The collector writes anonymous aggregates. Keep these files and cohort memberships outside Git.
 
 ## Rebuild the panel
 
@@ -33,6 +33,12 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
 
    Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links. When upgrading a dashboard with a single **Conversation readiness within 5 minutes** tile, update that insight in place with the Fresh audio definition and create the Old audio insight if missing. Apply the new layout to place them side by side.
 4. Fetch the dashboard with `dashboard-get`. Save the dashboard object containing its ID, complete tile list and customization to `$OUT/dashboard.json`. Run `python3 build.py layout "$OUT/dashboard.json"` and apply the emitted `dashboard-update` after all insights have tiles. Grouped text tiles also receive group membership in this step. Run each section's insights to verify data access.
+
+## Timeline
+
+Choose **Daily · 30 days**, **Weekly · 12 weeks**, or **Monthly · 6 months** to set the time scale across the dashboard. **Chart default** restores the original windows. A bounded dashboard date override selects a custom range. The three recording-mode comparisons follow the time window. Cards labeled Today or Trailing 7 days retain their named windows.
+
+Firestore charts cover the dates of the supplied snapshot. The calendar view pools raw observations into New York calendar weeks starting Monday and calendar months. The first and last buckets can be partial. Readiness percentages use conversation counts for the period. The legacy account median applies the five-record threshold within each period. Refresh all collectors when upgrading older snapshot files to generate the calendar distributions.
 
 ## Restore the Phone resources layout
 

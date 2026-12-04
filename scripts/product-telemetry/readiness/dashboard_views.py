@@ -36,6 +36,8 @@ def periods(data):
     ]
     rows = []
     for r in data["rows"]:
+        if r["period"] in ("week", "month"):
+            continue  # Published by calendar_view with the pooled distributions.
         if r["audio"] not in ("fresh", "old", "all"):
             continue
         if r["period"] == "hour" and (r["start"] < data["cutoff"] - 48 * 3600 or r["group"] != "all"):

@@ -105,6 +105,10 @@ class ReadinessTest(unittest.TestCase):
             self.assertEqual(week["stage_timings"]["interval_recognized"]["p99"], 495)
             self.assertEqual(week["checkpoints"]["total_seconds"], 6 * 300)
             self.assertEqual(week["checkpoints"]["both5"], 1)
+            self.assertEqual(len(data["calendar"]["week"]), 1)
+            month = next(iter(data["calendar"]["month"].values()))
+            self.assertEqual(month["interval_medians_by_audio"]["old"]["recognized"], 20)
+            self.assertEqual(month["stage_timings"]["interval_recognized"]["p50"], 495)
             daily = data["periods"]["2025-01-02"]
             self.assertEqual(daily["interval_medians_by_audio"]["fresh"]["recognized"], 495)
             self.assertEqual(daily["interval_medians_by_audio"]["old"]["recognized"], 20)
@@ -113,7 +117,7 @@ class ReadinessTest(unittest.TestCase):
             self.assertIn("'old', 600", sql)
             self.assertIn("'fresh', 5", sql)
             self.assertEqual(
-                len(saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)), 7
+                len(saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)), 8
             )
 
 

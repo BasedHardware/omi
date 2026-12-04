@@ -2,7 +2,7 @@
   "display": "ActionsLineGraph",
   "chartSettings": {
     "xAxis": {
-      "column": "week"
+      "column": "period"
     },
     "yAxis": [
       {
@@ -34,12 +34,21 @@
             "decimalPlaces": 1
           }
         }
-      }
-    ],
-    "goalLines": [
+      },
       {
-        "label": "Target: 1.93% a week (8% a month)",
-        "value": 1.93
+        "column": "target_pct",
+        "settings": {
+          "display": {
+            "color": "#898781",
+            "label": "Target (8% per month)",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 2
+          }
+        }
       }
     ],
     "showLegend": true,

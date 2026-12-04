@@ -3,11 +3,12 @@
 import argparse
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from batch_quantile_view import daily_stage_medians, make_view
+from calendar_view import calendar_view
 from checkpoint_view import checkpoint_view
 from dashboard_latency_views import make_views
 from dashboard_views import causes, periods
@@ -46,6 +47,7 @@ def saved_views(series, checkpoints, latency):
         raise ValueError("Checkpoint snapshot differs from the series snapshot")
     daily = make_views(latency, series)
     return {
+        "conversation_readiness_calendar": calendar_view(series, latency),
         "conversation_readiness_periods": periods(series),
         "conversation_readiness_miss_reasons": causes(series),
         "conversation_readiness_checkpoints": checkpoint_view(checkpoints, series),
@@ -58,11 +60,16 @@ def saved_views(series, checkpoints, latency):
 
 def tile_definitions(manifest, args):
     bindings = dict(treatment=args.treatment, control=args.control)
-    label = datetime.fromtimestamp(read(args.series)["cutoff"], ZoneInfo("America/New_York"))
+    series = read(args.series)
+    label = datetime.fromtimestamp(series["cutoff"], ZoneInfo("America/New_York"))
+    first = min((datetime.fromtimestamp(r["start"], label.tzinfo) for r in series.get("rows", []) if r["period"] == "day"), default=label - timedelta(days=7))
     bindings.update(
+        coverage=first.strftime("%b %-d" if first.year == label.year else "%b %-d, %Y") + "–" + label.strftime("%b %-d, %Y"),
+        churn_periods=(HERE / "queries/churn-periods.hogql").read_text().strip(),
         cutoff_label=label.strftime("%B %-d, %Y at %-I:%M %p New York time"),
         dashboard_url=f"{args.host.rstrip('/')}/project/{args.project}/dashboard/{args.dashboard}",
     )
+    grain_sql = (HERE / "queries/timeline-grain.hogql").read_text().strip()
     variable = manifest["variable"]
     for tile in manifest["tiles"]:
         if "body" in tile:
@@ -77,7 +84,9 @@ def tile_definitions(manifest, args):
             )
             continue
         sql = (HERE / "queries" / (tile["sql"] + ".hogql")).read_text().rstrip()
-        source = {"kind": "HogQLQuery", "query": substitute(sql, {**bindings, **tile.get("parameters", {})})}
+        parameters = {"default_grain": "day", **bindings, **tile.get("parameters", {})}
+        parameters["timeline_grain"] = substitute(grain_sql, parameters)
+        source = {"kind": "HogQLQuery", "query": substitute(sql, parameters)}
         if "filters" in tile:
             source["filters"] = tile["filters"]
         if tile.get("timeline"):
@@ -89,19 +98,17 @@ def tile_definitions(manifest, args):
                 }
             }
         if tile.get("selector"):
-            source["variables"] = {
-                args.variable: {
-                    "variableId": args.variable,
-                    "code_name": "conversation_readiness",
-                    "value": variable["default_value"],
-                }
+            source.setdefault("variables", {})[args.variable] = {
+                "variableId": args.variable,
+                "code_name": "conversation_readiness",
+                "value": variable["default_value"],
             }
         visual = read(HERE / "visuals" / (tile["visual"] + ".json"))
         yield (
             "insight-create",
             dict(
                 name=tile["name"],
-                description=tile["description"],
+                description=substitute(tile["description"], bindings),
                 dashboards=[args.dashboard],
                 query={"kind": "DataVisualizationNode", "source": source, **visual},
             ),

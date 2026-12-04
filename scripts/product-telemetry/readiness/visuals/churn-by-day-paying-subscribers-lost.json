@@ -2,7 +2,7 @@
   "display": "ActionsLineGraph",
   "chartSettings": {
     "xAxis": {
-      "column": "day"
+      "column": "period"
     },
     "yAxis": [
       {
@@ -25,7 +25,7 @@
         "settings": {
           "display": {
             "color": "#b4b2a9",
-            "label": "Each day",
+            "label": "Paying subscribers lost",
             "displayType": "line"
           },
           "formatting": {
@@ -34,12 +34,21 @@
             "decimalPlaces": 2
           }
         }
-      }
-    ],
-    "goalLines": [
+      },
       {
-        "label": "Target: 0.28% a day (8% a month)",
-        "value": 0.278
+        "column": "target_pct",
+        "settings": {
+          "display": {
+            "color": "#898781",
+            "label": "Target (8% per month)",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 2
+          }
+        }
       }
     ],
     "showLegend": true,
