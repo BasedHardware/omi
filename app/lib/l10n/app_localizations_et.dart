@@ -16623,4 +16623,22 @@ class AppLocalizationsEt extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Pole lähedal ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Salvestatud';
+
+  @override
+  String get recapRecordedExplainer => 'Selle kokkuvõtte vestlustes salvestatud kõne.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekraaniaeg';
+
+  @override
+  String get recapScreenTimeExplainer => 'Pärineb rakendusest Omi for Mac. Üle 5 minuti kestvaid pause ei arvestata.';
+
+  @override
+  String get recapNoMemories => 'Selles kokkuvõttes pole uusi mälestusi.';
+
+  @override
+  String get recapNoTasks => 'Selles kokkuvõttes pole uusi ülesandeid.';
 }

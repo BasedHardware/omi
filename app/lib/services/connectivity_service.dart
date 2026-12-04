@@ -54,6 +54,14 @@ class ConnectivityService {
   final _networkChangeController = StreamController<void>.broadcast();
   Stream<void> get onNetworkChange => _networkChangeController.stream;
   String? _networkSignature;
+  String get observedInterface => switch (_networkSignature) {
+        'wifi' => 'wifi',
+        'mobile' => 'cellular',
+        'none' => 'offline',
+        null => 'unknown',
+        final signature when signature.contains(',') => 'mixed',
+        _ => 'other',
+      };
 
   /// Order-independent identity of the active interfaces.
   @visibleForTesting

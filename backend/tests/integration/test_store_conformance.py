@@ -800,6 +800,11 @@ def test_pl666_projection_due_page_filters_before_limiting(h, monkeypatch):
     b_tie = outbox.DueObligation(outbox.Obligation('b-tie', 1), 10)
 
     assert h.store.projection_outbox_page(10, 2) == [first, a_tie]
+    # Both range bounds apply in the due index before the page cap, preserving
+    # document-name order for equal times without admitting other writers or future work.
+    assert h.store.projection_outbox_page(10, 2, due_after=8) == [a_tie, b_tie]
+    assert h.store.projection_outbox_page(10, 1, due_after=8) == [a_tie]
+    assert not h.store.projection_outbox_page(10, 2, due_after=10)
     assert outbox.claim(h.store, first.key, lambda: 10)
     assert h.store.projection_outbox_page(10, 2) == [a_tie, b_tie]
     assert outbox.claim(h.store, a_tie.key, lambda: 10)

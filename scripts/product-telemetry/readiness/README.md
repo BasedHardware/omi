@@ -1,0 +1,41 @@
+# Churn factors dashboard
+
+The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness and User Behavior sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read six saved views generated from the same read-only Firestore snapshot.
+
+## Refresh the readiness views
+
+Run these commands from this directory with Python 3.10+ and Firestore read access. Set `OUT` to a private working directory outside the checkout. Set `COHORT_DIR` to a private directory containing `treatment-ids.txt` and `control-ids.txt`, one Firestore account ID per line, matching the two PostHog rollout cohorts. Set `FIRESTORE_PROJECT` and select the corresponding gcloud configuration or supply `--gcloud-configuration NAME` to all three collectors. The underlying reader also accepts `FIRESTORE_ACCESS_TOKEN`.
+
+```sh
+mkdir -p "$OUT"
+python3 dashboard_series.py "$OUT/series.json" --cohort-dir "$COHORT_DIR" --project "$FIRESTORE_PROJECT"
+python3 dashboard_checkpoints.py "$OUT/series.json" "$OUT/checkpoints.json" --project "$FIRESTORE_PROJECT"
+python3 dashboard_latency.py "$OUT/series.json" "$OUT/latency.json" --project "$FIRESTORE_PROJECT"
+python3 build.py views "$OUT/series.json" "$OUT/checkpoints.json" "$OUT/latency.json" > "$OUT/views.jsonl"
+```
+
+To reproduce a particular read, add `--snapshot YYYY-MM-DDTHH:MM:00Z` to the first command within Firestore's supported read-time window. Every collector uses that read time. The cutoff is the last whole hour at least 20 minutes before the snapshot. Daily bins use New York time. The trailing-week distribution pools observations across the window.
+
+Each line emitted by `build.py` contains a PostHog connector tool name and its input. For a refresh, look up the six views by name and use `view-update` with the existing ID, current `edited_history_id` and rendered query. Create only missing views. Update the cutoff in the selector text after all six views are current. The collector writes anonymous aggregates. Keep these files and cohort memberships outside Git.
+
+## Rebuild the panel
+
+1. Run `python3 build.py setup`. Use the generated dashboard and SQL variable definitions to create missing entities. Reuse the project variable named **Conversation readiness** if it exists. Note its UUID and the dashboard ID.
+2. Install the views above. The live churn queries require `stripe.stripe.subscription`, the two rollout cohorts, and the subscription metadata UID mapping to PostHog distinct IDs. PostHog supplies release annotations from the target project.
+3. Render the text tiles and saved insights using the cutoff saved in `series.json`.
+
+   ```sh
+   python3 build.py tiles --project "$POSTHOG_PROJECT" --dashboard "$DASHBOARD_ID" \
+     --variable "$VARIABLE_UUID" --treatment "$TREATMENT_COHORT_ID" --control "$CONTROL_COHORT_ID" \
+     --series "$OUT/series.json" > "$OUT/tiles.jsonl"
+   ```
+
+   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links.
+4. Fetch the dashboard with `dashboard-get`. Save the dashboard object containing its ID and tiles to `$OUT/dashboard.json`. Run `python3 build.py layout "$OUT/dashboard.json"` and apply the emitted `dashboard-update` after all insights have tiles. Text tiles receive their layout at creation. Run each section's insights to verify data access.
+
+## Reading the charts
+
+- All three readiness clocks start at the last recorded speech. Record creation uses Firestore document creation time. Its historical five-minute rate takes the median account rate among accounts with at least five qualifying records. Its duration lines pool individual records from those accounts. A record already created when speech ends contributes zero seconds.
+- Transcript readiness requires persisted speech coverage for an automatically ended v3 conversation eventually visible on Home. Unmatched conversations use their speech-landed timestamp. Combined readiness takes the later of transcript readiness and document creation. The selector applies to seven speed charts. The three-way comparison, stage funnel and percentile lines have fixed definitions.
+- The time budget stacks only ordered, fully traced conversations, capped at five minutes. The percentile charts use uncapped elapsed times and valid adjacent intervals, with separate sample sizes for conversations and deduplicated audio units. Missing completion timestamps reduce coverage. Recent observations have less follow-up.
+- Diagnostic opens count every mobile `Diagnostics Opened` event. The churn-analysis ratio divides distinct openers by distinct `Conversation List Item Clicked` users in the same calendar period, counting each group independently. The OS filter includes iOS, iPadOS and Android. Weeks start on Monday. The selected date range can cut off the first or last period.

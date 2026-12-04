@@ -16654,4 +16654,22 @@ class AppLocalizationsBs extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Nisu u blizini ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Snimljeno';
+
+  @override
+  String get recapRecordedExplainer => 'Govor snimljen u razgovorima ovog pregleda.';
+
+  @override
+  String get recapScreenTimeTitle => 'Vrijeme ispred ekrana';
+
+  @override
+  String get recapScreenTimeExplainer => 'Iz aplikacije Omi za Mac. Pauze duže od 5 minuta se ne računaju.';
+
+  @override
+  String get recapNoMemories => 'Nema novih uspomena u ovom pregledu.';
+
+  @override
+  String get recapNoTasks => 'Nema novih zadataka u ovom pregledu.';
 }

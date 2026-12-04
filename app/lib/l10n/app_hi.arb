@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "अभी भी कनेक्ट हो रहा है · इसे अपने फ़ोन के पास रखें",
     "pairingDeviceTapToRetry": "फिर से प्रयास करने के लिए टैप करें",
     "pairingStopConnecting": "कनेक्ट करना रोकें",
-    "pairingNotNearbyCount": "पास में नहीं ({count})"
+    "pairingNotNearbyCount": "पास में नहीं ({count})",
+    "recapRecordedTitle": "रिकॉर्ड किया गया",
+    "recapRecordedExplainer": "इस सारांश की बातचीत में रिकॉर्ड की गई आवाज़।",
+    "recapScreenTimeTitle": "स्क्रीन टाइम",
+    "recapScreenTimeExplainer": "Omi for Mac से। 5 मिनट से लंबे ब्रेक गिने नहीं जाते।",
+    "recapNoMemories": "इस सारांश में कोई नई याद नहीं।",
+    "recapNoTasks": "इस सारांश में कोई नया कार्य नहीं।"
 }

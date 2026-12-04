@@ -1054,5 +1054,9 @@
   "backend/database/notifications.py:collection": {
     "policy": "both",
     "reason": "The silent-device push reads only created_at of an owner's newest row and whether any row has an Omi source: a recording and a conversation both mean the Omi was heard. No content, model or derived work."
+  },
+  "backend/utils/other/recap_window.py:get_conversations_by_id": {
+    "policy": "conversations",
+    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   }
 }
