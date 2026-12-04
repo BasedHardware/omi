@@ -114,6 +114,7 @@ func closeJob(tx *docstore.Tx, ref jobTarget, job document, state finalization.T
 	delta[status]++
 	delta[outcome]++
 	job["status"], job["terminal_outcome"] = status, outcome
+	job["expires_at"] = now.Add(terminalRetention)
 	job["updated_at"], job["lease_expires_at"] = now, now
 	delete(job, "reconcile_after_at")
 	if err := addProjection(tx, job, delta); err != nil {

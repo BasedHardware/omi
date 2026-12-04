@@ -5,6 +5,7 @@ Discovery scans at most 128 batch-live rows per page, including refused rows.
 """
 
 from collections import Counter
+from utils.observability.queue_flow import record_queue_rows
 from config.record_seal_rules import overlap_trim_enabled
 from utils.batch_pipeline.record_seal_reasons import proof_diagnostics
 import math
@@ -278,6 +279,8 @@ def apply_backfill(store, plan, approved_digest):
         try:
             result = run_transactional(store.client, commit, transient=True)
             outcomes[result] += 1
+            if result in {'sealed_registered', 'upload_failed_cleared'} and not entry['row'].get('record_audio_closed'):
+                record_queue_rows('record_seal', 'done')
             if (
                 result in {'sealed_registered', 'upload_failed_cleared'}
                 and lease.token_lease_serving(uid)
