@@ -81,6 +81,7 @@ class HomeRowShell extends StatelessWidget {
         label: semanticsLabel ?? [title, if (subtitle != null) subtitle].join(', '),
         hint: semanticsHint,
         excludeSemantics: !actionTrailing,
+        onTap: actionTrailing ? null : onTap,
         child: Material(
           color: OmiColors.surface1,
           shape: RoundedRectangleBorder(borderRadius: OmiRadius.xlAll, side: border ?? BorderSide.none),

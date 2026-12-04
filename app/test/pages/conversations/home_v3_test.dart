@@ -258,8 +258,15 @@ class _LiveCapture extends CaptureProvider {
           localSegmentStore: LocalSegmentStore.disabled(),
         );
 
+  String source = 'omi';
   @override
-  String? get liveCaptureSource => streaming ? 'omi' : null;
+  String? get liveCaptureSource => streaming ? source : null;
+
+  @override
+  bool get showPhoneMicStart => canStartPhoneMic;
+
+  @override
+  bool get canStartPhoneMic => !streaming;
 
   bool streaming = true;
 
@@ -804,6 +811,21 @@ void main() {
     Env.clearApiBaseUrlOverrideForTesting();
     AnalyticsManager.resetForTesting();
     VisibilityDetectorController.instance.updateInterval = const Duration(milliseconds: 500);
+  });
+
+  // The phone's Start is the device pill's sheet, gated only by the capture layer, so a stale server
+  // row cannot hide it; Home's list just has to hand the live slot to the local microphone.
+  testWidgets('a stale server row gives way to the local microphone, which can still Finish', (tester) async {
+    final home = await _pumpHome(tester, v3: true, prepare: (h) => h.capture.streaming = false);
+    expect(find.byKey(const Key('conversation_tile_live')), findsOneWidget);
+    home.capture
+      ..source = 'phone'
+      ..streaming = true
+      ..ping();
+    await tester.pump();
+    expect(_placeholder, findsOneWidget);
+    expect(find.byKey(const Key('conversation_tile_live')), findsNothing);
+    await _dispose(tester, home);
   });
 
   testWidgets('v3: one flat list, the conversation in progress on top, tiles show the pipeline', (tester) async {
