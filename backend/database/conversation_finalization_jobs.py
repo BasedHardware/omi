@@ -26,6 +26,7 @@ from config.listen_quiet_finalization import enabled as quiet_finalization_enabl
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
 from config.refactor_modes import cohort_configured
 from database import conversations as conversations_db
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import account_cutover as account_cutover_db
 from database.read_boundary import MalformedDocError
 from database.conversation_finalization_values import parse_timestamp, uid_from_conversation_path
@@ -900,12 +901,13 @@ def create_or_get_finalization_intent(
             require_expired_recording_lease=require_expired_recording_lease,
         )
 
-    intent = transcript_pointer.run_preloaded_operation(
-        run_with_transaction_contention_retry,
-        client.transaction,
-        create_intent_in_transaction,
-        operation_name='conversation_finalization_intent',
-    )
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.FINALIZATION_ADMISSION):
+        intent = transcript_pointer.run_preloaded_operation(
+            run_with_transaction_contention_retry,
+            client.transaction,
+            create_intent_in_transaction,
+            operation_name='conversation_finalization_intent',
+        )
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
     if intent['created']:
         invalidate_people_stats_cache(uid)

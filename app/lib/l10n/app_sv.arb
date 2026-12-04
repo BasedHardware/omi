@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Dela rapporter om inspelningarnas tillförlitlighet",
-    "chunkTimelineSharingDescription": "Dela ungefär var tolfte timme de exakta inspelningstiderna för varje segment, status för uppladdning och bekräftelse samt enhetens hälsa med Omi-supporten. Rapporterna kopplas till ditt konto, sparas i 30 dagar och innehåller varken ljud eller samtalstext. En rapport skickas även när du öppnar den här skärmen, högst en gång per minut.",
+    "chunkTimelineSharingDescription": "Skicka inspelningstider, uppladdningsstatus och enhetens skick till Omi-supporten för att undersöka saknade inspelningar. Rapporterna innehåller varken ljud eller transkriptioner.",
     "@@locale": "sv",
     "sessionExpiredSignInAgain": "Sessionen har gått ut — logga in igen.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Skärmtid",
     "recapScreenTimeExplainer": "Från Omi för Mac. Pausar över 5 minuter räknas inte.",
     "recapNoMemories": "Inga nya minnen i den här sammanfattningen.",
-    "recapNoTasks": "Inga nya uppgifter i den här sammanfattningen."
+    "recapNoTasks": "Inga nya uppgifter i den här sammanfattningen.",
+    "newOwnerOfferTitle": "Innan du går",
+    "newOwnerOfferSubtitle": "Få ditt första år med Omi Pro till ett engångspris för nya ägare.",
+    "newOwnerOfferPeriod": "första året",
+    "newOwnerOfferThen": "Sedan {regular}/år. Avsluta när som helst.",
+    "newOwnerOfferEnds": "Erbjudandet slutar {date}",
+    "newOwnerOfferCta": "Ta erbjudandet",
+    "newOwnerOfferFinePrint": "{price} dras i dag. Förnyas till {regular}/år om du inte avslutar under Inställningar > Plan och användning.",
+    "newOwnerOfferRowMinutesMeta": "Första året med Pro för {price} fram till {date}",
+    "newOwnerOfferLastDayTitle": "Sista dagen för ditt pris för nya ägare",
+    "newOwnerOfferLastDayMeta": "Erbjudandet på {price} för första året med Pro slutar {date}"
 }

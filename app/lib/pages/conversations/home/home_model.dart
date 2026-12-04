@@ -132,6 +132,7 @@ class HomeInputs {
     this.defaultView = true,
     this.live,
     this.streaming = false,
+    this.preferLocalCapture = false,
     this.callActive = false,
     this.listeningSuppressed = false,
     this.finishing,
@@ -152,6 +153,7 @@ class HomeInputs {
   /// The server's conversation in progress (already excluding one the reader removed).
   final ServerConversation? live;
   final bool streaming;
+  final bool preferLocalCapture;
   final bool callActive;
 
   /// Right after End, until speech or a new conversation brings the live row back.
@@ -278,7 +280,7 @@ HomeModel buildHome(HomeInputs i) {
 
   if (i.defaultView) {
     final kind = homeLiveKind(
-      live: i.live,
+      live: i.preferLocalCapture && i.streaming ? null : i.live,
       streaming: i.streaming,
       callActive: i.callActive,
       listeningSuppressed: i.listeningSuppressed,

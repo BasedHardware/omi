@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:omi/widgets/transcript.dart' show TranscriptWidget;
 
 import 'package:flutter_provider_utilities/flutter_provider_utilities.dart' hide NotificationListener;
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -143,6 +144,10 @@ class ConversationDetailPage extends StatefulWidget {
   final double? initialSeekStart;
   final double? initialSeekEnd;
 
+  /// Latest speech on the Home live card that was tapped. Cache evidence is local to that card.
+  final DateTime? homeSpeechEnd;
+  final ({String id, DateTime end, int ageMs})? cachedHomePassage;
+
   const ConversationDetailPage({
     super.key,
     this.isFromOnboarding = false,
@@ -150,6 +155,8 @@ class ConversationDetailPage extends StatefulWidget {
     this.openShareToContactsOnLoad = false,
     this.initialTab,
     this.initialSeekStart,
+    this.homeSpeechEnd,
+    this.cachedHomePassage,
     this.initialSeekEnd,
     this.revealTabs = false,
     this.primed = false,
@@ -207,6 +214,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   final focusTitleField = FocusNode();
   final focusOverviewField = FocusNode();
   final GlobalKey _shareButtonKey = GlobalKey();
+  late final GlobalKey _homeTranscriptKey = GlobalKey();
   TabController? _controller;
   ConversationTab selectedTab = ConversationTab.summary;
 
@@ -682,8 +690,33 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           (usage == null || ValueMomentPaywall.mayOffer(usage, PaywallMoment.ahaFirstSummary))) {
         _summaryShownAt = DateTime.now();
       }
+      final end = widget.homeSpeechEnd;
+      int? passageMs;
+      int? readyMs;
+      if (end != null && conversation.startedAt != null) {
+        final age = DateTime.now().difference(end).inMilliseconds;
+        final offset = end.difference(conversation.startedAt!).inMicroseconds / Duration.microsecondsPerSecond;
+        // -1 marks a first detail result for which the tapped passage could not be verified.
+        final visibleId = age >= 0 &&
+                offset >= 0 &&
+                selectedTab == ConversationTab.transcript &&
+                !provider.hasRecordingSiblings &&
+                !provider.detailAccessUnavailable &&
+                !conversation.isLocked &&
+                WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed
+            ? TranscriptWidget.visiblePassageEndId(_homeTranscriptKey, offset)
+            : null;
+        passageMs = visibleId == null ? -1 : age;
+        if (visibleId != null) {
+          final cached = widget.cachedHomePassage;
+          readyMs =
+              cached != null && cached.end == end && cached.id == visibleId && cached.ageMs <= age ? cached.ageMs : age;
+        }
+      }
       ProductTelemetry.instance.value(
         ProductValue.resultViewed,
+        homePassageMs: passageMs,
+        homePassageReadyMs: readyMs,
         surface: ProductSurface.conversationDetail,
         objectId: RecordReference.fromId(conversation.id),
       );
@@ -1997,6 +2030,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                             Padding(
                               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
                               child: TranscriptWidgets(
+                                transcriptKey: widget.homeSpeechEnd == null ? null : _homeTranscriptKey,
                                 searchQuery: _searchQuery,
                                 currentResultIndex: getCurrentResultIndexForHighlighting(),
                                 onTapWhenSearchEmpty: _closeSearchIfEmpty,

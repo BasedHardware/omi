@@ -11,6 +11,7 @@ backend/docs/storing-conversations.md).
 from utils.conversations import phase_shadow
 
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
@@ -2299,10 +2300,11 @@ def persist_processing_result_with_lifecycle(
 
     v3_processing = conversations_v3_fence.current() is not None
     try:
-        if v3_processing:
-            outcome = run_preloaded_transaction_with_contention_retry(db, _persist)
-        else:
-            outcome = run_preloaded_transactional(db, _persist)
+        with bump_conversation_epoch(uid, conversation_data.get('id'), writer=EpochWriter.FINALIZATION_JOB):
+            if v3_processing:
+                outcome = run_preloaded_transaction_with_contention_retry(db, _persist)
+            else:
+                outcome = run_preloaded_transactional(db, _persist)
     except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
         return False
     if repairs:
@@ -3794,7 +3796,8 @@ def delete_conversation(uid, conversation_id):
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
     for sub in conversation_ref.collections():
         delete_collection_recursive(sub, client=db)
-    conversation_ref.delete()
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
+        conversation_ref.delete()
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     from config.stt_cap_dispatch import any_execution_admission_enabled
 
@@ -4193,7 +4196,8 @@ def link_duplicate_capture(uid: str, primary: Any, secondary: Any, overlap: dict
 def transition_conversation_status(uid: str, conversation_id: str, status: str):
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-    conversation_ref.update({'status': status})
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.STATUS_TRANSITION):
+        conversation_ref.update({'status': status})
     if status != 'in_progress':
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     invalidate_people_stats_cache(uid)
@@ -4354,7 +4358,8 @@ def claim_conversation_status(
         transaction.update(conversation_ref, updates)
         return True
 
-    claimed = run_transactional(db, _claim)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.STATUS_TRANSITION):
+        claimed = run_transactional(db, _claim)
     if claimed:
         if claimed_status != ConversationStatus.in_progress:
             stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
@@ -4367,7 +4372,8 @@ def claim_conversation_status(
 def set_conversation_as_discarded(uid: str, conversation_id: str):
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-    conversation_ref.update({'discarded': True, 'sync_relevance_user_kept': False})
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.DISCARD):
+        conversation_ref.update({'discarded': True, 'sync_relevance_user_kept': False})
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     invalidate_people_stats_cache(uid)
     _sync_conversation_search_index(uid, conversation_id)
@@ -4498,7 +4504,8 @@ def restore_conversation_from_discarded(uid: str, conversation_id: str, *, retur
         transaction.update(conversation_ref, updates)
         return restored
 
-    restored = run_transactional(db, _restore)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.DISCARD):
+        restored = run_transactional(db, _restore)
     if restored:
         invalidate_people_stats_cache(uid)
         _sync_conversation_search_index(uid, conversation_id)
@@ -6048,7 +6055,10 @@ def assign_sync_conversation(
             (incoming.get('client_device_id') and live_overlap_enabled()) or shadow_or_serve('CAPTURE_COVERAGE_MODE')
         ):
             discover_live_candidates()
-        with clock.timed('transaction'):
+        # Donors (deleted/discarded redirects) and the canonical row are known only after the commit.
+        with clock.timed('transaction'), bump_conversation_epochs(
+            uid, [target_id, candidate_id, *discovery.candidate_ids], writer=EpochWriter.SYNC
+        ) as epoch:
             result = discovery.run(
                 lambda full_ids: run_sync_assignment(
                     client,
@@ -6064,7 +6074,8 @@ def assign_sync_conversation(
                 lambda: attempted.get('canonical'),
                 discover_live_candidates,
             )
-        conversation, created, _ = result
+            conversation, created, _ = result
+            epoch.add(conversation.get('id'), *absorbed)
         log_assignment_observations(conversation, lineage_eligible=lineage_eligible)
         output_ids = [conversation['id'], *(row['id'] for row, _ in conversation.get('_sync_size_rollover_rows', []))]
         retired_ids = {*output_ids, *absorbed}

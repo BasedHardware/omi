@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "রেকর্ডিংয়ের নির্ভরযোগ্যতার রিপোর্ট শেয়ার করুন",
-    "chunkTimelineSharingDescription": "প্রায় ১২ ঘণ্টা পরপর Omi সাপোর্টকে প্রতিটি অংশ রেকর্ডের সঠিক সময়, আপলোড ও নিশ্চিতকরণের অবস্থা এবং ডিভাইসের অবস্থা জানান। রিপোর্ট আপনার অ্যাকাউন্টের সঙ্গে যুক্ত থাকে এবং ৩০ দিন রাখা হয়। এতে অডিও বা কথোপকথনের লেখা থাকে না। এই স্ক্রিন খুললেও রিপোর্ট পাঠানো হয়, প্রতি মিনিটে সর্বোচ্চ একবার।",
+    "chunkTimelineSharingDescription": "হারিয়ে যাওয়া রেকর্ডিংয়ের কারণ খুঁজতে Omi সাপোর্টে রেকর্ডিংয়ের সময়, আপলোডের অবস্থা ও ডিভাইসের অবস্থা পাঠান। রিপোর্টে অডিও বা প্রতিলিপি থাকে না।",
     "@@locale": "bn",
     "sessionExpiredSignInAgain": "সেশনের মেয়াদ শেষ হয়েছে — আবার সাইন ইন করুন।",
     "@@last_modified": "2024-12-26",
@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "স্ক্রিন টাইম",
     "recapScreenTimeExplainer": "Mac-এর জন্য Omi থেকে। 5 মিনিটের বেশি বিরতি গণনা করা হয় না।",
     "recapNoMemories": "এই রিক্যাপে কোনো নতুন স্মৃতি নেই।",
-    "recapNoTasks": "এই রিক্যাপে কোনো নতুন কাজ নেই।"
+    "recapNoTasks": "এই রিক্যাপে কোনো নতুন কাজ নেই।",
+    "newOwnerOfferTitle": "যাওয়ার আগে",
+    "newOwnerOfferSubtitle": "নতুন মালিকদের জন্য এককালীন দামে Omi Pro-র প্রথম বছর নিন।",
+    "newOwnerOfferPeriod": "প্রথম বছরের জন্য",
+    "newOwnerOfferThen": "তারপর {regular}/বছর। যেকোনো সময় বাতিল করুন।",
+    "newOwnerOfferEnds": "অফার শেষ হবে {date}",
+    "newOwnerOfferCta": "অফারটি নিন",
+    "newOwnerOfferFinePrint": "আজ {price} চার্জ করা হবে। সেটিংস > পরিকল্পনা এবং ব্যবহার থেকে বাতিল না করলে {regular}/বছর দামে নবায়ন হবে।",
+    "newOwnerOfferRowMinutesMeta": "Pro-র প্রথম বছর {price}-এ, {date} পর্যন্ত",
+    "newOwnerOfferLastDayTitle": "নতুন মালিকের দামের শেষ দিন",
+    "newOwnerOfferLastDayMeta": "{price}-এ Pro-র প্রথম বছরের অফার শেষ হবে {date}"
 }

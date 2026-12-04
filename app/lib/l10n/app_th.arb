@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "แชร์รายงานความน่าเชื่อถือของการบันทึก",
-    "chunkTimelineSharingDescription": "แชร์เวลาบันทึกที่แน่นอนของแต่ละช่วง สถานะการอัปโหลดและการยืนยัน รวมถึงสถานะอุปกรณ์กับฝ่ายสนับสนุน Omi ทุกประมาณ 12 ชั่วโมง รายงานจะเชื่อมโยงกับบัญชีของคุณและเก็บไว้ 30 วัน โดยไม่มีเสียงหรือข้อความสนทนา เมื่อเปิดหน้าจอนี้ ระบบจะส่งรายงานด้วย โดยส่งไม่เกินหนึ่งครั้งต่อนาที",
+    "chunkTimelineSharingDescription": "ส่งเวลาบันทึก สถานะการอัปโหลด และสถานะอุปกรณ์ให้ฝ่ายสนับสนุน Omi เพื่อช่วยตรวจสอบรายการบันทึกที่หายไป รายงานไม่มีเสียงหรือข้อความถอดเสียง",
     "@@locale": "th",
     "sessionExpiredSignInAgain": "เซสชันหมดอายุ — ลงชื่อเข้าใช้อีกครั้ง",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "เวลาหน้าจอ",
     "recapScreenTimeExplainer": "จาก Omi สำหรับ Mac ช่วงพักที่ยาวเกิน 5 นาทีจะไม่นับ",
     "recapNoMemories": "ไม่มีความทรงจำใหม่ในสรุปนี้",
-    "recapNoTasks": "ไม่มีงานใหม่ในสรุปนี้"
+    "recapNoTasks": "ไม่มีงานใหม่ในสรุปนี้",
+    "newOwnerOfferTitle": "ก่อนจะไป",
+    "newOwnerOfferSubtitle": "รับ Omi Pro ปีแรกในราคาพิเศษสำหรับเจ้าของใหม่ ครั้งเดียวเท่านั้น",
+    "newOwnerOfferPeriod": "สำหรับปีแรก",
+    "newOwnerOfferThen": "จากนั้น {regular}/ปี ยกเลิกได้ทุกเมื่อ",
+    "newOwnerOfferEnds": "ข้อเสนอสิ้นสุด {date}",
+    "newOwnerOfferCta": "รับข้อเสนอ",
+    "newOwnerOfferFinePrint": "เรียกเก็บ {price} วันนี้ ต่ออายุที่ {regular}/ปี เว้นแต่คุณยกเลิกที่ การตั้งค่า > แผนและการใช้งาน",
+    "newOwnerOfferRowMinutesMeta": "Pro ปีแรกในราคา {price} ถึง {date}",
+    "newOwnerOfferLastDayTitle": "วันสุดท้ายของราคาเจ้าของใหม่",
+    "newOwnerOfferLastDayMeta": "ราคา {price} สำหรับ Pro ปีแรกสิ้นสุด {date}"
 }

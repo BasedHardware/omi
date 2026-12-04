@@ -5,6 +5,8 @@ contracts/analytics/posthog.json is the single source of truth for PostHog
 sampling and warehouse syncs. This check fails when:
   - an active typed event is missing a config row and was not already missing at the merge base;
   - an event the config keeps at 100% has no measured est_events_per_day or no reader;
+  - a PR lowers effective sampling coverage or removes protection for an event
+    marked preserve_coverage at the merge base;
   - a debug/ops event (by purpose or by name) is kept above 2% without an
     unexpired waiver signed by David Zhang;
   - the estimated monthly cost exceeds budget.monthly_usd, or the higher
@@ -244,6 +246,20 @@ def missing_active_events(registry, config):
             if event['status'] == 'active' and event['wire_name'] not in events}
 
 
+def protected_coverage_errors(prior, doc):
+    errors = []
+    for name, entry in prior['events'].items():
+        if entry.get('preserve_coverage') is not True:
+            continue
+        if doc['events'].get(name, {}).get('preserve_coverage') is not True:
+            errors.append(f'{name}: preserve_coverage was removed. Review the affected readers {entry.get("reader", [])}')
+            continue
+        before, after = effective(prior, name)[0], effective(doc, name)[0]
+        if after < before:
+            errors.append(f'{name}: effective coverage fell from {before:g}% to {after:g}% for readers {entry.get("reader", [])}')
+    return errors
+
+
 def owned_change(ref):
     diff = subprocess.run(['git', 'diff', '--name-only', ref, '--', *OWNED_PATHS], cwd=ROOT, capture_output=True, text=True)
     new = subprocess.run(['git', 'ls-files', '--others', '--exclude-standard', '--', *OWNED_PATHS], cwd=ROOT, capture_output=True, text=True)
@@ -256,6 +272,8 @@ def run(path, base, today, enforce=None):
     ref = merge_base(base) if base else None
     prior = base_doc(ref) if ref else None
     errors = validate(doc, today)
+    if prior:
+        errors.extend(protected_coverage_errors(prior, doc))
     cost = estimate(doc)
     old = estimate(prior)['total'] if prior else 0.0
     if enforce is None:
