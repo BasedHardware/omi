@@ -5,7 +5,6 @@ import json
 import os
 import re
 from collections.abc import Mapping
-from typing import Any
 from urllib.parse import urlsplit
 
 import requests
@@ -18,9 +17,10 @@ from config.batch_pipeline import (
     provider_merge_membership_enabled,
 )
 from config.batch_pipeline_retention import TERMINAL_SECONDS
+from config.policy import BatchUnitPolicy
 from database.batch_engine_pin import EnginePin, GoAdmissionRequired, read_pin, require_python_admission
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
-from utils.batch_pipeline.provider_stt_admission import PARAKEET_MODEL
+from utils.batch_pipeline.provider_stt_admission import PARAKEET_MODEL, SttRoute
 
 RESPONSES = {
     'accepted': 200,
@@ -120,8 +120,9 @@ def admission_envelope(
     now: float,
     languages: Mapping[str, dict],
     default_language: str,
-    policy: Any,
-    unit_routes: Mapping,
+    policy: BatchUnitPolicy,
+    upload_route: SttRoute | None = None,
+    unit_routes: Mapping[str, SttRoute],
     usage_period: str | None,
 ) -> dict:
     if not pin.admits_go or not 0 < pin.epoch < 2**63 or binding.privacy_generation is None:
@@ -134,14 +135,16 @@ def admission_envelope(
         or tuple(item.segment_id for item in items) != binding.segment_ids
     ):
         raise GoAdmissionUnavailable('unsupported Go admission input')
-    if not total_files or total_files != len(archive) or not 1 <= len(items) <= 128:
+    if total_files <= 0 or total_files != len(archive) or not 1 <= len(items) <= 128:
         raise GoAdmissionUnavailable('Go admission requires all immutable originals and siblings')
 
+    if (policy.stt_route == 'provider') != (upload_route is not None):
+        raise GoAdmissionUnavailable('provider admission requires the frozen upload route')
     units = []
     custody_deadline = datetime.fromtimestamp(now + TERMINAL_SECONDS, timezone.utc).isoformat().replace('+00:00', 'Z')
     for ordinal, item in enumerate(items):
-        route = unit_routes.get(item.segment_id)
-        provider = route is not None or policy.stt_route == 'provider'
+        route = unit_routes.get(item.segment_id, upload_route)
+        provider = route is not None
         lag = now - item.capture_at - item.duration_seconds
         fresh = (
             provider_merge_membership_enabled() and lag <= provider_fresh_capture_lag_seconds()
@@ -162,9 +165,7 @@ def admission_envelope(
                 'requires_compute_admission': item.requires_compute_admission,
                 'route': 'provider' if provider else 'parakeet',
                 'funding': 'platform',
-                'recognizer': (
-                    route.provider_service if route else policy.provider_service if provider else PARAKEET_MODEL
-                ),
+                'recognizer': route.provider_service if route else PARAKEET_MODEL,
                 'language': (
                     route.language
                     if route

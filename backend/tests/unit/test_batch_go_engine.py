@@ -221,3 +221,38 @@ def test_untrusted_or_uncertain_upstream_never_acknowledges_custody(monkeypatch,
     response.raw.read.return_value = raw
     with pytest.raises(go_engine.GoAdmissionUnavailable, match='^unusable workerd admission receipt$'):
         go_engine.submit(envelope(), send=lambda *a, **kw: response, token=lambda _: 'synthetic-oidc')
+
+
+def test_provider_admission_is_fenced_before_enqueuing_or_waking_work():
+    store = MemoryStore()
+    store.rows['owners', KEY] = {'batch_engine': 'go', 'batch_engine_epoch': 4}
+    item = staged_work()[1]
+    binding = ProjectionBinding(OWNER, 'bp_original', 'content', ('second',), privacy_generation=0)
+    outbox = MagicMock()
+    route = SttRoute('provider', 'unsupported_language', 'modulate', 'ja')
+    wakes = {}
+    outcome = go_engine.attempt_python_admission(
+        admit,
+        store,
+        [item],
+        binding,
+        110,
+        namespace=NAMESPACE,
+        policy=POLICY,
+        enqueue=provider_enqueue(route, outbox, wakes),
+    )
+    assert outcome == EnginePin('go', 4)
+    assert set(store.rows) == {('owners', KEY)}
+    outbox.enqueue.assert_not_called()
+    assert wakes == {}
+
+
+@pytest.mark.parametrize('value,expected', [(100, True), (99, False), (0, False), (None, False)])
+def test_ramp_requires_exact_full_open(monkeypatch, value, expected):
+    from database import rollout_cohorts
+    from utils.rollout import runtime_percent
+
+    ramp = {'envs': {'dev': {'percents': {'go-batch': value}}}} if value is not None else None
+    monkeypatch.setattr(runtime_percent, 'deployment_env', lambda: 'dev')
+    monkeypatch.setattr(rollout_cohorts, 'read_ramp', lambda: ramp)
+    assert go_engine.switch_open() is expected

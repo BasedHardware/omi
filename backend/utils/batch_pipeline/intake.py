@@ -575,6 +575,7 @@ async def _admit_go(
     language: str,
     languages: dict[str, dict],
     unit_routes: dict[str, SttRoute],
+    upload_route: SttRoute | None,
     usage_period: str | None,
     unsupported: bool,
     evidence: IntakeRouteEvidence | None,
@@ -596,6 +597,7 @@ async def _admit_go(
         default_language=language,
         policy=policy,
         unit_routes=unit_routes,
+        upload_route=upload_route,
         usage_period=usage_period,
     )
     receipt = await run_blocking(sync_executor, go_engine.submit, envelope)
@@ -1442,6 +1444,7 @@ async def accept_upload(
                 language=language,
                 languages=repair_languages,
                 unit_routes=unit_routes,
+                upload_route=route if provider else None,
                 usage_period=usage_period,
                 evidence=evidence,
                 unsupported=bool(adopt is not None or _coalescing_group is not None or source_aliases or byok_enabled),
