@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "接続中です · スマホの近くに置いてください",
     "pairingDeviceTapToRetry": "タップして再試行",
     "pairingStopConnecting": "接続を停止",
-    "pairingNotNearbyCount": "近くにない（{count}）"
+    "pairingNotNearbyCount": "近くにない（{count}）",
+    "recapRecordedTitle": "録音時間",
+    "recapRecordedExplainer": "このまとめの会話で録音された音声。",
+    "recapScreenTimeTitle": "スクリーンタイム",
+    "recapScreenTimeExplainer": "Mac版Omiから。5分を超える休憩はカウントされません。",
+    "recapNoMemories": "このまとめに新しい記憶はありません。",
+    "recapNoTasks": "このまとめに新しいタスクはありません。"
 }

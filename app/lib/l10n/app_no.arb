@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Kobler fortsatt · hold enheten nær telefonen din",
     "pairingDeviceTapToRetry": "Trykk for å prøve igjen",
     "pairingStopConnecting": "Stopp tilkoblingen",
-    "pairingNotNearbyCount": "Ikke i nærheten ({count})"
+    "pairingNotNearbyCount": "Ikke i nærheten ({count})",
+    "recapRecordedTitle": "Opptakstid",
+    "recapRecordedExplainer": "Tale spilt inn i samtalene i denne oppsummeringen.",
+    "recapScreenTimeTitle": "Skjermtid",
+    "recapScreenTimeExplainer": "Fra Omi for Mac. Pauser over 5 minutter telles ikke.",
+    "recapNoMemories": "Ingen nye minner i denne oppsummeringen.",
+    "recapNoTasks": "Ingen nye oppgaver i denne oppsummeringen."
 }

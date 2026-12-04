@@ -12504,5 +12504,11 @@
     "pairingDeviceStillConnecting": "Усё яшчэ падключаем · трымаеце побач з тэлефонам",
     "pairingDeviceTapToRetry": "Націсніце, каб паспрабаваць яшчэ раз",
     "pairingStopConnecting": "Спыніць падключэнне",
-    "pairingNotNearbyCount": "Не поблизу ({count})"
+    "pairingNotNearbyCount": "Не поблизу ({count})",
+    "recapRecordedTitle": "Запісана",
+    "recapRecordedExplainer": "Маўленне, запісанае ў размовах гэтай зводкі.",
+    "recapScreenTimeTitle": "Экранны час",
+    "recapScreenTimeExplainer": "З Omi для Mac. Паўзы даўжэй за 5 хвілін не ўлічваюцца.",
+    "recapNoMemories": "Няма новых успамінаў у гэтай зводцы.",
+    "recapNoTasks": "Няма новых задач у гэтай зводцы."
 }

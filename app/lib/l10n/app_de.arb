@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Verbindung wird noch hergestellt · Gerät neben dem Telefon behalten",
     "pairingDeviceTapToRetry": "Zum Wiederholen tippen",
     "pairingStopConnecting": "Verbindungsaufbau stoppen",
-    "pairingNotNearbyCount": "Nicht in der Nähe ({count})"
+    "pairingNotNearbyCount": "Nicht in der Nähe ({count})",
+    "recapRecordedTitle": "Aufgenommen",
+    "recapRecordedExplainer": "Aufgenommene Sprache in den Unterhaltungen dieses Recaps.",
+    "recapScreenTimeTitle": "Bildschirmzeit",
+    "recapScreenTimeExplainer": "Von Omi für Mac. Pausen über 5 Minuten werden nicht mitgezählt.",
+    "recapNoMemories": "Keine neuen Erinnerungen in diesem Recap.",
+    "recapNoTasks": "Keine neuen Aufgaben in diesem Recap."
 }

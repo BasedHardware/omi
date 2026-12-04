@@ -1,0 +1,10 @@
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS day,
+    batch AS eligible_batch, traced AS traced_batch, round(100.0 * traced / nullIf(batch, 0), 1) AS trace_coverage_pct,
+    seconds_admitted / nullIf(traced, 0) AS admitted_seconds,
+    seconds_recognized / nullIf(traced, 0) AS recognized_seconds,
+    seconds_ordered / nullIf(traced, 0) AS ordered_seconds,
+    seconds_written / nullIf(traced, 0) AS written_seconds,
+    seconds_record_tail / nullIf(traced, 0) AS record_tail_seconds
+FROM conversation_readiness_daily_stages
+WHERE window_kind = 'day' AND {filters(toDateTime(start_epoch) AS timestamp)}
+ORDER BY day LIMIT 500

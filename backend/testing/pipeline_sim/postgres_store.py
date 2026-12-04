@@ -225,8 +225,8 @@ class PgSimStore(SimStore):
             followup_due_before=followup_due_before,
         )
 
-    def projection_outbox_page(self, now: float, limit: int):
-        return self.pg.projection_outbox_page(now, limit)
+    def projection_outbox_page(self, now: float, limit: int, *, due_after: float | None = None):
+        return self.pg.projection_outbox_page(now, limit, due_after=due_after)
 
     def projection_page_with_outbox(self, **scope):
         return self.pg.projection_page_with_outbox(**scope)

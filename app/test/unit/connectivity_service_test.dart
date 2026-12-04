@@ -69,6 +69,18 @@ void main() {
     expect(reads, 1);
   });
 
+  test('passive resource observations distinguish simultaneous network interfaces', () async {
+    expect(service.observedInterface, 'unknown');
+    await boot();
+    expect(service.observedInterface, 'wifi');
+    interfaces.add([ConnectivityResult.vpn, ConnectivityResult.wifi]);
+    expect(service.observedInterface, 'mixed');
+    interfaces.add([ConnectivityResult.wifi, ConnectivityResult.mobile]);
+    expect(service.observedInterface, 'mixed');
+    interfaces.add([ConnectivityResult.none]);
+    expect(service.observedInterface, 'offline');
+  });
+
   test('handover during startup wins over an older interface snapshot', () async {
     final snapshot = Completer<List<ConnectivityResult>>();
     read = () => snapshot.future;

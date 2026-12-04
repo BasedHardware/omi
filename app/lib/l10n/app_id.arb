@@ -5033,5 +5033,11 @@
     "pairingDeviceStillConnecting": "Masih menghubungkan · jaga agar tetap di dekat ponsel Anda",
     "pairingDeviceTapToRetry": "Ketuk untuk mencoba lagi",
     "pairingStopConnecting": "Hentikan penghubungan",
-    "pairingNotNearbyCount": "Tidak di dekat ({count})"
+    "pairingNotNearbyCount": "Tidak di dekat ({count})",
+    "recapRecordedTitle": "Terekam",
+    "recapRecordedExplainer": "Suara yang terekam dalam percakapan di rekap ini.",
+    "recapScreenTimeTitle": "Waktu layar",
+    "recapScreenTimeExplainer": "Dari Omi untuk Mac. Jeda lebih dari 5 menit tidak dihitung.",
+    "recapNoMemories": "Tidak ada kenangan baru di rekap ini.",
+    "recapNoTasks": "Tidak ada tugas baru di rekap ini."
 }

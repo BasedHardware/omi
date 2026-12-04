@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "연결 중입니다 · 휴대폰 가까이에 두세요",
     "pairingDeviceTapToRetry": "탭하여 다시 시도",
     "pairingStopConnecting": "연결 중지",
-    "pairingNotNearbyCount": "근처에 없음({count})"
+    "pairingNotNearbyCount": "근처에 없음({count})",
+    "recapRecordedTitle": "녹음 시간",
+    "recapRecordedExplainer": "이 리캡의 대화에서 녹음된 음성입니다.",
+    "recapScreenTimeTitle": "스크린 타임",
+    "recapScreenTimeExplainer": "Mac용 Omi에서 제공. 5분 이상의 휴식은 포함되지 않습니다.",
+    "recapNoMemories": "이 리캡에 새로운 기억이 없습니다.",
+    "recapNoTasks": "이 리캡에 새로운 작업이 없습니다."
 }
