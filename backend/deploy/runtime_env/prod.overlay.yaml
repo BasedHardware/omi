@@ -1099,20 +1099,6 @@ overlay:
           --timeout: 3600s
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
-        # The legacy fresh Sync rollout was retired without a replacement.
-        - SYNC_LEGACY_FRESH_ENABLED
-        # The legacy fresh Sync rollout percentage was retired.
-        - SYNC_LEGACY_FRESH_PERCENT
-        # The legacy fresh Sync burst token budget was retired.
-        - SYNC_LEGACY_FRESH_BURST_TOKENS
-        # The legacy fresh Sync hourly token budget was retired.
-        - SYNC_LEGACY_FRESH_HOURLY_TOKENS
-        # The Sync poll-backoff rollout was retired in SCA-4464.
-        - SYNC_POLL_BACKOFF_ENABLED
-        # The Sync poll-backoff rollout percentage was retired in SCA-4464.
-        - SYNC_POLL_BACKOFF_PERCENT
-        # Speaker-span resolution graduated in PR #22846, retiring its rollout flag.
-        - LIVE_SPEAKER_SPAN_RESOLUTION
         - SONIOX_ORDERED_FINALIZE
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -1612,20 +1598,6 @@ overlay:
             version: latest
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
-        # The legacy fresh Sync rollout was retired without a replacement.
-        - SYNC_LEGACY_FRESH_ENABLED
-        # The legacy fresh Sync rollout percentage was retired.
-        - SYNC_LEGACY_FRESH_PERCENT
-        # The legacy fresh Sync burst token budget was retired.
-        - SYNC_LEGACY_FRESH_BURST_TOKENS
-        # The legacy fresh Sync hourly token budget was retired.
-        - SYNC_LEGACY_FRESH_HOURLY_TOKENS
-        # The Sync poll-backoff rollout was retired in SCA-4464.
-        - SYNC_POLL_BACKOFF_ENABLED
-        # The Sync poll-backoff rollout percentage was retired in SCA-4464.
-        - SYNC_POLL_BACKOFF_PERCENT
-        # Speaker-span resolution graduated in PR #22846, retiring its rollout flag.
-        - LIVE_SPEAKER_SPAN_RESOLUTION
         - SONIOX_ORDERED_FINALIZE
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED

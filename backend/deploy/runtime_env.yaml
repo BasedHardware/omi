@@ -5389,13 +5389,6 @@ environments:
           flags:
             --timeout: 3600s
           forbidden_env:
-          - SYNC_LEGACY_FRESH_ENABLED
-          - SYNC_LEGACY_FRESH_PERCENT
-          - SYNC_LEGACY_FRESH_BURST_TOKENS
-          - SYNC_LEGACY_FRESH_HOURLY_TOKENS
-          - SYNC_POLL_BACKOFF_ENABLED
-          - SYNC_POLL_BACKOFF_PERCENT
-          - LIVE_SPEAKER_SPAN_RESOLUTION
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -6015,13 +6008,6 @@ environments:
               category: reliability
           provisional: true
           forbidden_env:
-          - SYNC_LEGACY_FRESH_ENABLED
-          - SYNC_LEGACY_FRESH_PERCENT
-          - SYNC_LEGACY_FRESH_BURST_TOKENS
-          - SYNC_LEGACY_FRESH_HOURLY_TOKENS
-          - SYNC_POLL_BACKOFF_ENABLED
-          - SYNC_POLL_BACKOFF_PERCENT
-          - LIVE_SPEAKER_SPAN_RESOLUTION
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
