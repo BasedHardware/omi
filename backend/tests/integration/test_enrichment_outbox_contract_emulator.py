@@ -963,7 +963,7 @@ def test_completed_go_summary_settles_under_claim_fence(outbox, monkeypatch, sou
         assert released_fields.keys().isdisjoint(latest)
 
 
-@pytest.mark.parametrize('change', [None, 'deletion', 'purge', 'tombstone', 'new_revision'])
+@pytest.mark.parametrize('change', [None, 'deletion', 'purge', 'tombstone', 'new_revision', 'rotated_wake'])
 @pytest.mark.parametrize('minimum_discard', [False, True])
 def test_sweep_settles_current_go_hold_without_rearming(outbox, monkeypatch, change, minimum_discard):
     from google.cloud.firestore_v1.document import DocumentReference
@@ -1013,11 +1013,19 @@ def test_sweep_settles_current_go_hold_without_rearming(outbox, monkeypatch, cha
 
     privacy_path = f'{batch_pipeline_privacy.PRIVACY_COLLECTION}/{batch_pipeline_privacy.privacy_owner_key(uid)}'
     privacy_reads = []
+    outbox_reads = []
     get = DocumentReference.get
+    replacement = 'a' * 32
 
     def count_get(document, *args, **kwargs):
         if document.path == privacy_path:
             privacy_reads.append(kwargs.get('transaction'))
+        if document.path == ref.path:
+            outbox_reads.append(document.path)
+        if change == 'rotated_wake' and document.path == source.path and kwargs.get('field_paths'):
+            # The scan saw the old wake. The newer wake must survive both
+            # the discard and receipt writes attempted by the sweep.
+            ref.update({'task_token': replacement, 'version': 5})
         return get(document, *args, **kwargs)
 
     monkeypatch.setattr(DocumentReference, 'get', count_get)
@@ -1026,15 +1034,20 @@ def test_sweep_settles_current_go_hold_without_rearming(outbox, monkeypatch, cha
             now=parked['due_at']
         )
         assert swept.errors == 0 and swept.rewoken == 0 and not tasks
-        saved = ref.get().to_dict()
+        saved = get(ref).to_dict()
         if change == 'new_revision':
             assert swept.discarded == 0 and reprocess.ownership_parked(saved)
             assert saved['due_at'] > parked['due_at'] and saved['task_token'] == parked['task_token']
+        elif change == 'rotated_wake':
+            assert swept.discarded == 0 and reprocess.ownership_parked(saved)
+            assert saved['task_token'] == replacement and saved['version'] == 5
         elif change:
             assert swept.discarded == 1 and saved is None
+            assert not outbox_reads
         else:
             assert len(privacy_reads) == 1 and privacy_reads[0] is not None
             assert swept.discarded == 0
+            assert not outbox_reads
             if minimum_discard:
                 assert saved is None
                 return

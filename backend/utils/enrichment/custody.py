@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any, Callable, TypeVar
 import uuid
 
+from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 from google.cloud.firestore_v1.document import DocumentReference
 
@@ -48,6 +49,7 @@ def mutate_with_privacy_fence(
     committed_version: list[tuple[DocumentReference, datetime]] | None = None,
     lease_owner: str | None = None,
     live_user_out: list[firestore.DocumentSnapshot] | None = None,
+    scanned: firestore.DocumentSnapshot | None = None,
 ) -> ResultT | GateResultT:
     """Apply the row update in the same transaction that authorizes it."""
     from utils.enrichment import age_gate, outbox
@@ -57,10 +59,11 @@ def mutate_with_privacy_fence(
     ref = client.collection(outbox.COLLECTION).document(document_id)
 
     @firestore.transactional
-    def discard(transaction):
+    def discard(transaction, snapshot):
         if live_user_out is not None:
             live_user_out.clear()
-        row = ref.get(transaction=transaction).to_dict()
+        row = (snapshot if snapshot is not None else ref.get(transaction=transaction)).to_dict()
+        write_fence = {'option': firestore.LastUpdateOption(snapshot.update_time)} if snapshot is not None else {}
         # A superseded push has no authority over the current obligation.
         # The active wake and sweeper still check privacy before acting.
         if (
@@ -86,7 +89,7 @@ def mutate_with_privacy_fence(
                 # Invalid topology is not evidence of user deletion. The real
                 # callback defers unresolved redirects without forgetting debt.
                 if error.reason not in STRUCTURAL_REASONS:
-                    transaction.delete(ref)
+                    transaction.delete(ref, **write_fence)
                     return blocked
 
         def load_created_at():
@@ -98,21 +101,39 @@ def mutate_with_privacy_fence(
 
         updated, result = operation(row, load_created_at, source, transaction)
         if updated is None:
-            transaction.delete(ref)
+            transaction.delete(ref, **write_fence)
         elif updated != row:
-            transaction.update(ref, updated)
+            transaction.update(ref, updated, **write_fence)
         return result
 
-    def apply(transaction):
-        result = discard(transaction)
-        # The outbox update is staged last, after any pending source pin.
-        if committed_version is not None and transaction.write_results:
-            committed_version.append((ref, transaction.write_results[-1].update_time))
-        return result
+    def run(snapshot):
+        def apply(transaction):
+            result = discard(transaction, snapshot)
+            # The outbox update is staged last, after any pending source pin.
+            if committed_version is not None and transaction.write_results:
+                committed_version.append((ref, transaction.write_results[-1].update_time))
+            return result, snapshot is not None and bool(transaction.write_results)
 
-    return run_with_transaction_contention_retry(
-        lambda: client.transaction(max_attempts=1), apply, operation_name='enrichment_custody_discard', max_attempts=3
-    )
+        return run_with_transaction_contention_retry(
+            lambda: client.transaction(max_attempts=1),
+            apply,
+            operation_name='enrichment_custody_discard',
+            max_attempts=3,
+        )
+
+    if scanned is not None:
+        # The sweep already read the row. The conditional write enforces
+        # that version while the transaction checks current privacy authority.
+        try:
+            result, wrote = run(scanned)
+        except (FailedPrecondition, NotFound):
+            pass
+        else:
+            # A no-op commit didn't validate the row version. Confirm it before
+            # passing the privacy decision back to the sweep's fallback.
+            if wrote or ref.get().update_time == scanned.update_time:
+                return result
+    return run(None)[0]
 
 
 def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, *, now: float) -> dict | None:

@@ -988,6 +988,7 @@ class FirestoreEnrichmentOutbox:
             stale='stale',
             blocked='discarded',
             client=self._bound_client,
+            scanned=snapshot,
         )
 
     def sweep(self, *, now: float, limit: int = 100) -> SweepCounts:
