@@ -27,16 +27,43 @@ func (s *Store) Commit(ctx context.Context, g queue.Guarded, request batch.Commi
 	if request.Key.SegmentID == "" || request.Receipt.Operation == "" || decide == nil {
 		return batch.CommitResult{}, ErrScope
 	}
+	job, err := batch.NewJob(batch.Job{Kind: batch.KindCommit, OwnerID: owner.ID, Epoch: owner.Epoch,
+		SegmentID: request.Key.SegmentID, CommitReceipt: &request.Receipt})
+	if err != nil || g.Operation(batch.StepCommit) != queue.OperationID(job.Key, batch.StepCommit) {
+		return batch.CommitResult{}, ErrScope
+	}
 	var result batch.CommitResult
-	err := s.ownerTx(ctx, owner, false, func(tx pgx.Tx) error {
-		var err error
-		result, err = commit(ctx, tx, owner, request, decide)
-		return err
+	err = s.ownerTx(ctx, owner, false, func(tx pgx.Tx) error {
+		if fenceErr := checkCommitJob(ctx, tx, job, request); fenceErr != nil {
+			return fenceErr
+		}
+		var commitErr error
+		result, commitErr = commit(ctx, tx, owner, request, decide)
+		return commitErr
 	})
 	if err != nil {
 		return batch.CommitResult{}, err
 	}
 	return result, nil
+}
+
+func checkCommitJob(ctx context.Context, tx pgx.Tx, expected queue.NewJob, request batch.CommitRequest) error {
+	var job queue.Job
+	err := tx.QueryRow(ctx, `SELECT uid,kind,subject,format,meta FROM queue_jobs
+        WHERE uid=$1 AND job_key=$2 AND state='leased' AND lease_until > clock_timestamp() FOR UPDATE`,
+		expected.Tenant, expected.Key).Scan(&job.Tenant, &job.Kind, &job.Subject, &job.Format, &job.Meta)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return queue.ErrLease
+	}
+	if err != nil {
+		return fmt.Errorf("check batch commit claim: %w", err)
+	}
+	decoded, err := batch.DecodeJob(job)
+	if err != nil || decoded.Kind != batch.KindCommit || decoded.Epoch != request.Key.Epoch ||
+		decoded.SegmentID != request.Key.SegmentID || !sameReceipt(*decoded.CommitReceipt, request.Receipt) {
+		return ErrConflict
+	}
+	return nil
 }
 
 func commit(ctx context.Context, tx pgx.Tx, owner batch.Owner, request batch.CommitRequest, decide batch.CommitRule) (batch.CommitResult, error) {
@@ -69,7 +96,33 @@ func commit(ctx context.Context, tx pgx.Tx, owner batch.Owner, request batch.Com
 	if err := appendLog(ctx, tx, owner, input, decision); err != nil {
 		return batch.CommitResult{}, err
 	}
-	return batch.CommitResult{Decision: decision}, nil
+	entries, err := committedEntries(ctx, tx, request.Key, decision.Head.ProjectedSequence)
+	return batch.CommitResult{Decision: decision, PendingProjection: entries}, err
+}
+
+// Return bounded log receipts and always include the requested committed unit,
+// even if another worker advanced it earlier or it falls outside the first page.
+func committedEntries(ctx context.Context, tx pgx.Tx, key batch.UnitKey, projected int64) ([]rules.LogEntry, error) {
+	rows, err := tx.Query(ctx, `WITH due AS (
+        SELECT unit_id,capture_at_s,log_sequence,previous_unit,late_capture,committed_at,result
+        FROM batch_units WHERE uid=$1 AND engine_epoch=$2 AND log_sequence>$4 AND unit_id<>$3
+        ORDER BY log_sequence LIMIT $5
+    )
+    SELECT unit_id,capture_at_s,log_sequence,previous_unit,late_capture,committed_at,result FROM due
+    UNION ALL
+    SELECT unit_id,capture_at_s,log_sequence,previous_unit,late_capture,committed_at,result
+    FROM batch_units WHERE uid=$1 AND engine_epoch=$2 AND unit_id=$3 AND log_sequence IS NOT NULL
+    ORDER BY log_sequence`, key.OwnerID, key.Epoch, key.SegmentID, projected, drainLimit)
+	if err != nil {
+		return nil, fmt.Errorf("read committed batch entries: %w", err)
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (rules.LogEntry, error) {
+		entry := rules.LogEntry{Unit: key}
+		err := r.Scan(&entry.Unit.SegmentID, &entry.Position.CaptureAt, &entry.Sequence, &entry.Previous,
+			&entry.Late, &entry.CommitAt, &entry.Result)
+		entry.Position.SegmentID = entry.Unit.SegmentID
+		return entry, err
+	})
 }
 
 func readHead(ctx context.Context, tx pgx.Tx, owner batch.Owner) (rules.Head, error) {
@@ -90,6 +143,9 @@ func readHead(ctx context.Context, tx pgx.Tx, owner batch.Owner) (rules.Head, er
 
 func markResultReady(ctx context.Context, tx pgx.Tx, request batch.CommitRequest) error {
 	key := request.Key
+	if err := unitWriteFence(ctx, tx, key); err != nil {
+		return err
+	}
 	var state rules.UnitState
 	var generation int64
 	var prior *batch.ResultReceipt
@@ -121,7 +177,7 @@ func markResultReady(ctx context.Context, tx pgx.Tx, request batch.CommitRequest
 func pendingUnits(ctx context.Context, tx pgx.Tx, owner batch.Owner) ([]rules.MergeCandidate, error) {
 	// Match the stable queue key across epochs. Keep all capture comparisons in
 	// float8 and use the C-collated ID as the second half of the position.
-	rows, err := tx.Query(ctx, `SELECT u.envelope,u.state,u.result,u.ready_at,u.head_since,
+	rows, err := tx.Query(ctx, `SELECT u.envelope,u.capture_at_s,u.state,u.result,u.ready_at,u.head_since,
         q.ready_at,q.lease_until,q.custody_deadline,
         COALESCE(q.intent IS NOT NULL AND q.outcome IS NULL,false),
         COALESCE(q.initializing AND q.state IN ('ready','blocked'),false),
@@ -146,8 +202,10 @@ func pendingUnits(ctx context.Context, tx pgx.Tx, owner batch.Owner) ([]rules.Me
 func scanCandidate(row pgx.CollectableRow) (rules.MergeCandidate, error) {
 	var item rules.MergeCandidate
 	var ready, headSince, available, lease, deadline pgtype.Timestamptz
-	err := row.Scan(&item.Unit, &item.State, &item.Result, &ready, &headSince, &available, &lease, &deadline,
+	var capture float64
+	err := row.Scan(&item.Unit, &capture, &item.State, &item.Result, &ready, &headSince, &available, &lease, &deadline,
 		&item.RecoveryPending, &item.Promotable, &item.BacklogHeld)
+	item.Unit.Position.CaptureAt = capture
 	item.ReadyAt, item.HeadSince = ready.Time, headSince.Time
 	item.AvailableAt, item.LeaseUntil, item.RecoveryDeadline = available.Time, lease.Time, deadline.Time
 	return item, err
@@ -199,7 +257,7 @@ func sameHead(a, b rules.Head) bool {
 
 func validateAppend(head rules.Head, item rules.MergeCandidate, entry rules.LogEntry) error {
 	if item.State != rules.ResultReady || item.Result == nil || entry.Position != item.Unit.Position ||
-		entry.Sequence != head.Sequence+1 || entry.Previous != head.Tail || !sameReceipt(entry.Result, *item.Result) {
+		entry.Sequence != head.Sequence+1 || entry.Previous != predecessor(head) || !sameReceipt(entry.Result, *item.Result) {
 		return ErrConflict
 	}
 	late := head.Watermark != nil && (entry.Position.CaptureAt < head.Watermark.CaptureAt ||
@@ -208,6 +266,13 @@ func validateAppend(head rules.Head, item rules.MergeCandidate, entry rules.LogE
 		return ErrConflict
 	}
 	return nil
+}
+
+func predecessor(head rules.Head) string {
+	if head.Tail == "" && head.Watermark != nil {
+		return head.Watermark.SegmentID
+	}
+	return head.Tail
 }
 
 // ErrProjectionUnavailable marks the intentionally unwired post-commit boundary.

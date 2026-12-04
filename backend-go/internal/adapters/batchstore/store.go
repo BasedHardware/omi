@@ -158,7 +158,7 @@ func seedOwner(ctx context.Context, tx pgx.Tx, owner batch.Owner, head rules.Hea
 	at, id := watermark(head.Watermark)
 	tag, err := tx.Exec(ctx, `INSERT INTO batch_owners
         (uid,engine_epoch,log_sequence,log_tail,watermark_at_s,watermark_unit,projected_sequence,seed,erased_generation)
-        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE $2 >= $10
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE $2::bigint >= $10::bigint
         ON CONFLICT (uid,engine_epoch) DO NOTHING`, owner.ID, owner.Epoch, head.Sequence,
 		head.Tail, at, id, head.ProjectedSequence, head, floor, latest)
 	if err != nil {

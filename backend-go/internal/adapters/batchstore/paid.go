@@ -21,12 +21,12 @@ func (s *Store) Reserve(ctx context.Context, g queue.Guarded, request batch.Paid
 	}
 	var operation batch.PaidOperation
 	err = s.ownerTx(ctx, ownerOf(request.Unit.Key), false, func(tx pgx.Tx) error {
-		if err := lockPaidUnit(ctx, tx, request, jobKey); err != nil {
-			return err
+		if lockErr := lockPaidUnit(ctx, tx, request, jobKey); lockErr != nil {
+			return lockErr
 		}
-		var err error
-		operation, err = reservePaid(ctx, tx, request)
-		return err
+		var reserveErr error
+		operation, reserveErr = reservePaid(ctx, tx, request)
+		return reserveErr
 	})
 	if err != nil {
 		return batch.PaidOperation{}, err
@@ -71,7 +71,7 @@ func lockPaidUnit(ctx context.Context, tx pgx.Tx, request batch.PaidRequest, job
 	if route != rules.Provider {
 		return ErrScope
 	}
-	return nil
+	return unitWriteFence(ctx, tx, key)
 }
 
 func reservePaid(ctx context.Context, tx pgx.Tx, request batch.PaidRequest) (batch.PaidOperation, error) {
@@ -148,7 +148,7 @@ func settlePaid(ctx context.Context, tx pgx.Tx, request batch.PaidRequest, opera
 	var receipt any
 	if operation.Receipt != nil {
 		receipt = *operation.Receipt
-		if err := insertArtifact(ctx, tx, key, request.Unit.PrivacyGeneration, operation.Receipt.Object, "result"); err != nil {
+		if err = insertArtifact(ctx, tx, key, request.Unit.PrivacyGeneration, operation.Receipt.Object, "result"); err != nil {
 			return err
 		}
 	}
