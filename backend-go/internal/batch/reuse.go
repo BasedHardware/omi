@@ -57,10 +57,10 @@ type SourceAliasProposal struct {
 // StageSourceAlias checks exact-source evidence before language probing, route
 // selection per unit, or allowance evaluation. The trusted decoder supplies a
 // source key only for eligible, independently decoded original files. Pass its
-// already staged own audio. found=false is the only ordinary compute fallback.
+// already staged own audio. A false match with no error continues to compute.
 // backend/utils/batch_pipeline/intake.py:1140-1157,1193-1232,1287;
 // backend/utils/batch_pipeline/source_reuse_intake.py:15-53.
-func StageSourceAlias(ctx context.Context, a queue.Admitting, lookup SourceLookup, objects SourceAliasObjects, source rules.SourceIdentity, now time.Time, enabled bool) (proposal SourceAliasProposal, found bool, err error) {
+func StageSourceAlias(ctx context.Context, a queue.Admitting, lookup SourceLookup, objects SourceAliasObjects, source rules.SourceIdentity, now time.Time, enabled bool) (SourceAliasProposal, bool, error) {
 	if !enabled || source.Key == "" {
 		return SourceAliasProposal{}, false, nil
 	}

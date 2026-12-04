@@ -41,9 +41,12 @@ func TestCoalescingWindow(t *testing.T) {
 
 func TestCoalescingSwitchAndDeadline(t *testing.T) {
 	t.Parallel()
-	for raw, want := range map[string]bool{"": false, "1": false, "on": false, " TrUE ": true} {
-		if CoalescingEnabled(raw) != want {
-			t.Errorf("coalescing flag %q, want %v", raw, want)
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{{"", false}, {"1", false}, {"on", false}, {" TrUE ", true}} {
+		if CoalescingEnabled(tc.raw) != tc.want {
+			t.Errorf("coalescing flag %q, want %v", tc.raw, tc.want)
 		}
 	}
 	deadline, reserve, invalid := 200.0, 30.0, math.Inf(1)

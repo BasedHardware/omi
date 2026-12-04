@@ -11,9 +11,12 @@ func TestSourceReuseSwitchAndDecoderEligibility(t *testing.T) {
 	if !SourceReuseEnabled(nil) {
 		t.Fatal("unset source reuse is on")
 	}
-	for raw, want := range map[string]bool{"": false, " True ": true, "1": true, "on": true, "yes": true, "off": false, "2": false} {
-		if SourceReuseEnabled(&raw) != want {
-			t.Errorf("source flag %q, want %v", raw, want)
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{{"", false}, {" True ", true}, {"1", true}, {"on", true}, {"yes", true}, {"off", false}, {"2", false}} {
+		if SourceReuseEnabled(&tc.raw) != tc.want {
+			t.Errorf("source flag %q, want %v", tc.raw, tc.want)
 		}
 	}
 	base := SourceDecodeFacts{FileCount: 64, Device: "device", AllFilenamesProveClock: true}

@@ -43,7 +43,8 @@ func TestCoalescingDrainBatchesPreserveOrderAndPythonIDs(t *testing.T) {
 		t.Fatalf("source identity = %q, %v", sourceID, err)
 	}
 	member := func(content, job string, start float64) CoalescingMember {
-		return CoalescingMember{Authority: Authority{UploadID: job, ContentID: content}, Packing: rules.CoalescePacking{Start: start}}
+		authority := Authority{UploadID: job, ContentID: content}
+		return CoalescingMember{Authority: authority, Packing: rules.CoalescePacking{Start: start}}
 	}
 	claim := CoalescingDrain{
 		GroupID: groupID, Token: "token", State: rules.CoalesceSealed, Mode: rules.CoalesceMerged,
