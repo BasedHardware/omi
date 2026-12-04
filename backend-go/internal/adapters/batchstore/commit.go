@@ -307,14 +307,10 @@ func predecessor(head rules.Head) string {
 // ErrProjectionUnavailable marks the intentionally unwired post-commit boundary.
 var ErrProjectionUnavailable = errors.New("batchstore: post-commit port unavailable")
 
-// Projection is reserved for the post-commit lane.
-func (s *Store) Projection(context.Context, queue.Guarded, batch.UnitKey) (batch.Unit, rules.ProjectionInput, error) {
-	return batch.Unit{}, rules.ProjectionInput{}, ErrProjectionUnavailable
-}
-
-// SettleProjection is reserved for the post-commit lane.
-func (s *Store) SettleProjection(context.Context, queue.Guarded, batch.UnitKey, int64, []batch.EffectReceipt, rules.ProjectionDecision) error {
-	return ErrProjectionUnavailable
+// Projection loads the committed entry and its ordered settlement facts.
+func (s *Store) Projection(ctx context.Context, g queue.Guarded, key batch.UnitKey) (batch.Unit, rules.ProjectionInput, error) {
+	snapshot, err := s.LoadProjection(ctx, g, key)
+	return snapshot.Unit, snapshot.Input, err
 }
 
 // Completion is reserved for the post-commit lane.

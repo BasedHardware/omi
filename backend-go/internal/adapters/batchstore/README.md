@@ -15,8 +15,8 @@ wiring fails closed when activation requires jobs.
 
 Commit receives the immutable receipt from the queue job, then records it,
 reads a bounded snapshot and applies the merge rule under the owner row lock.
-The return includes durable log receipts for replay. Projection, completion,
-and their corresponding effects are outside this kernel cut.
+The return includes durable log receipts for replay. Projection loads the frozen
+intake envelope and persists reference-only settlements under the same owner lock.
 
 Scoped erasure requires an independently verified authority before
 `FenceErase`. Artifacts are listed after the fence. Each object deletion
@@ -36,3 +36,4 @@ predecessor edges. The account-wipe coordinator deletes objects before
 | Every tenant table has a direct cascading queue tenant FK. | `TestEveryBatchTableCascadesFromQueueTenants` |
 | Erasing one tenant removes each populated batch table row and prevents reseeding. | `TestEraseQueueLeavesZeroRowsInEveryBatchTable` |
 | Scoped erasure requires a fence and retains rows until the exact object generation is acknowledged. | `TestScopedEraseRequiresFenceAndExactObjectGeneration` |
+| Projection advances in order and accepts only identical settlement replays. | `TestProjectionSettlesAndReplaysCommittedEntry` |
