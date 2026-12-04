@@ -21,26 +21,26 @@ type AdmissionPreparer interface {
 
 // Admission coordinates inert preparation, ledger binding and sibling activation.
 type Admission struct {
-	Queue   *queue.Store
-	Prepare AdmissionPreparer
-	Intake  Intake
-	Facts   PreparedAdmissionFacts
-	Ledger  AdmissionLedger
-	Clock   Clock
+	Queue            *queue.Store
+	Prepare          AdmissionPreparer
+	Intake           Intake
+	Facts            PreparedAdmissionFacts
+	Ledger           AdmissionLedger
+	Clock            Clock
+	IngressLedger    IngressLedger
+	Coalescing       CoalescingIngress
+	CoalescingPolicy CoalescingPolicy
 }
 
 // Admit processes the immutable envelope under the tenant and content fences.
 func (s Admission) Admit(ctx context.Context, request Upload) (rules.AdmissionDecision, error) {
-	upload, valid := rules.NormalizeAdmission(request)
-	if !valid {
-		return rules.AdmissionDecision{Disposition: rules.Refused422}, nil
-	}
-	canonical, err := rules.CanonicalAdmission(upload)
+	upload, digest, err := admissionEnvelope(request)
 	if err != nil {
+		if errors.Is(err, errAdmissionEnvelope) {
+			err = nil
+		}
 		return rules.AdmissionDecision{Disposition: rules.Refused422}, err
 	}
-	hash := sha256.Sum256(canonical)
-	digest := hex.EncodeToString(hash[:])
 	decision := rules.AdmissionDecision{Disposition: rules.Retry503}
 	err = s.Queue.Tenant(ctx, upload.OwnerID, func(sc *queue.Scope) error {
 		return sc.Subject(ctx, admissionSubject, upload.ContentID, func() error {
@@ -52,11 +52,37 @@ func (s Admission) Admit(ctx context.Context, request Upload) (rules.AdmissionDe
 	return decision, err
 }
 
+var errAdmissionEnvelope = errors.New("batch: invalid admission envelope")
+
+func admissionEnvelope(request Upload) (Upload, string, error) {
+	upload, valid := rules.NormalizeAdmission(request)
+	if !valid {
+		return Upload{}, "", errAdmissionEnvelope
+	}
+	canonical, err := rules.CanonicalAdmission(upload)
+	if err != nil {
+		return Upload{}, "", err
+	}
+	hash := sha256.Sum256(canonical)
+	return upload, hex.EncodeToString(hash[:]), nil
+}
+
 func (s Admission) admitScoped(ctx context.Context, sc *queue.Scope, upload Upload, digest string) (rules.AdmissionDecision, error) {
+	return s.admitScopedWith(ctx, sc, upload, digest, nil, nil)
+}
+
+func (s Admission) admitScopedWith(ctx context.Context, sc *queue.Scope, upload Upload, digest string, drain *CoalescingDrain, conversion *AdmissionReceipt) (rules.AdmissionDecision, error) {
 	retry := rules.AdmissionDecision{Disposition: rules.Retry503}
 	a := sc.Admitting()
 	authority := uploadAuthority(upload)
 	facts, err := s.Ledger.ObserveAdmission(ctx, a, authority)
+	if err == nil && conversion != nil && facts.Existing != nil && facts.Existing.Digest == conversion.Digest {
+		if funding, ok := s.IngressLedger.(IngressFunding); ok {
+			facts, err = funding.FundIngress(ctx, a, authority)
+		} else {
+			err = ErrCoalescingCustody
+		}
+	}
 	if err != nil {
 		return retry, fmt.Errorf("observe batch admission: %w", err)
 	}
@@ -80,7 +106,7 @@ func (s Admission) admitScoped(ctx context.Context, sc *queue.Scope, upload Uplo
 			return retry, fmt.Errorf("observe batch entitlement: %w", err)
 		}
 	}
-	prepared, err := s.Prepare.PrepareUpload(ctx, a, upload, decision, admissionRecoveryJob(upload))
+	prepared, err := s.prepareAdmission(ctx, a, upload, decision, drain)
 	if err != nil {
 		return retry, fmt.Errorf("prepare batch upload: %w", err)
 	}
@@ -90,13 +116,20 @@ func (s Admission) admitScoped(ctx context.Context, sc *queue.Scope, upload Uplo
 	if prepared.UploadID == "" || prepared.Digest != digest || len(prepared.Units) != len(upload.Units) {
 		return retry, ErrAdmissionReceipt
 	}
-	return s.bind(ctx, a, authority, prepared, now)
+	return s.bind(ctx, a, authority, prepared, now, conversion)
 }
 
-func (s Admission) bind(ctx context.Context, a queue.Admitting, authority Authority, preparation rules.AdmissionDecision, now time.Time) (rules.AdmissionDecision, error) {
+func (s Admission) bind(ctx context.Context, a queue.Admitting, authority Authority, preparation rules.AdmissionDecision, now time.Time, conversion *AdmissionReceipt) (rules.AdmissionDecision, error) {
 	retry := rules.AdmissionDecision{Disposition: rules.Retry503, UploadID: preparation.UploadID}
 	authority.UploadID = preparation.UploadID
-	receipt, err := s.Ledger.BindAdmission(ctx, a, AdmissionReceipt{Authority: authority, Digest: preparation.Digest, Accepted: now})
+	next := AdmissionReceipt{Authority: authority, Digest: preparation.Digest, Accepted: now}
+	var receipt AdmissionReceipt
+	var err error
+	if conversion != nil {
+		receipt, err = s.IngressLedger.ConvertAdmission(ctx, a, *conversion, next)
+	} else {
+		receipt, err = s.Ledger.BindAdmission(ctx, a, next)
+	}
 	if err != nil {
 		return retry, fmt.Errorf("bind batch upload: %w", err)
 	}
