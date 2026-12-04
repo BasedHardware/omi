@@ -52,6 +52,8 @@ def conversation_notes_static_instructions(
     return f'''{SHARED_CONVERSATION_PREAMBLE}
 
 Create the canonical conversation note and return JSON matching the schema below.
+Use the supplied response_language for the title, overview, headings, note text, action items and events.
+Follow that language even when the transcript or examples use another language. Preserve names and exact quotes.
 
 {NOTE_QUALITY_RULES}
 

@@ -90,6 +90,7 @@ PINNED: dict[str, dict[str, str]] = {
         # from the sources and a prompt swap in conversation_processing.py that never ran for any account (no mode
         # or cohort was ever bound), so prompt inputs and output are unchanged.
         'notes-11': 'ad4467431b6707c53ec21fa11e69573834d30a61a12532aa232cf51d998a96c3',
+        'notes-12': '165e14013b699464148b74170386f61b951e546e598599154d5fdc8a8a34582a',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
