@@ -735,13 +735,14 @@ FIELD_SITES = {
         )
     ],
     'database/apps.py': [
-        ('change_app_approval_status', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),
+        ('_oauth_completion_status', 'status', "'under-review'", ('approved', 'status')),
         (
-            'complete_mcp_oauth_authorization._complete',
+            '_oauth_completion_status',
             'status',
-            "'approved'",
-            ('chat_tools', 'external_integration', 'status'),
+            "'under-review' if current.get('private') is False and (not current.get('approved')) else 'approved'",
+            ('status',),
         ),
+        ('change_app_approval_status', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),
     ],
     'database/batch_pipeline_artifact_missing.py': [
         (
