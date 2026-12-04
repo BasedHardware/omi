@@ -351,18 +351,57 @@ async function main() {
     location.hash = '#/settings'
   })
   await sleep(1500)
-  const tabLabels = await page.evaluate(() => {
-    const rail = [...document.querySelectorAll('nav')].find((n) => n.textContent?.includes('Back'))
-    return rail
-      ? [...rail.querySelectorAll('button')]
-          .map((b) => (b.textContent || '').trim())
-          .filter((t) => t && t !== 'Back')
-      : []
-  })
+  const rail = page
+    .locator('nav')
+    .filter({ has: page.getByRole('button', { name: 'Back', exact: true }) })
+    .first()
+  let tabLabels = []
+  try {
+    await rail.waitFor({ state: 'visible', timeout: 20_000 })
+    await page.waitForFunction(() => {
+      const nav = [...document.querySelectorAll('nav')].find((n) =>
+        [...n.querySelectorAll('button')].some((b) => (b.textContent || '').trim() === 'Back')
+      )
+      return !!nav && [...nav.querySelectorAll('button')].some(
+        (b) => (b.textContent || '').trim() !== 'Back' && !b.disabled
+      )
+    }, { timeout: 20_000 })
+    tabLabels = await rail.locator('button').evaluateAll((buttons) =>
+      buttons.map((b) => (b.textContent || '').trim()).filter((t) => t && t !== 'Back')
+    )
+  } catch (error) {
+    failures.push(`settings rail did not become ready: ${error.message}`)
+  }
   if (!tabLabels.length) failures.push('settings rail rendered no tabs')
   const tabRows = []
   for (const label of tabLabels) {
-    await page.getByRole('button', { name: label, exact: true }).first().click({ timeout: 5000 })
+    const button = rail.locator('button', { hasText: label }).first()
+    let clickError = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await button.waitFor({ state: 'visible', timeout: 20_000 })
+        await page.waitForFunction((text) => {
+          const nav = [...document.querySelectorAll('nav')].find((n) =>
+            [...n.querySelectorAll('button')].some((b) => (b.textContent || '').trim() === 'Back')
+          )
+          return !!nav && [...nav.querySelectorAll('button')].some((b) =>
+            (b.textContent || '').includes(text) && !b.disabled
+          )
+        }, label, { timeout: 20_000 })
+        await button.click({ timeout: 15_000 })
+        clickError = null
+        break
+      } catch (error) {
+        clickError = error
+      }
+    }
+    if (clickError) {
+      const info = { chars: 0, snippet: '', bad: '' }
+      tabRows.push({ label, ...info, failure: clickError.message })
+      assertOk(false, `settings tab ${label}: click failed after retry (${clickError.message})`)
+      console.log(`[self-hosted-ui-sweep] settings tab ${label} click failed; continuing`)
+      continue
+    }
     await sleep(2200)
     const info = await page.evaluate(() => {
       const re =
@@ -421,6 +460,12 @@ async function main() {
     console.log(
       `${r.route.padEnd(28)} ${String(r.chars).padStart(5)} ${r.broken ? 'YES ' : '    '}   ${r.head.slice(0, 88)}${r.broken ? ` ⟪${r.broken}⟫` : ''}`
     )
+  }
+  if (tabRows.length) {
+    console.log('\nSETTINGS TAB                 chars errcopy  result')
+    for (const r of tabRows) {
+      console.log(`${r.label.padEnd(28)} ${String(r.chars).padStart(5)} ${r.bad ? 'YES ' : '    '}   ${r.failure ? `FAIL: ${r.failure.slice(0, 80)}` : r.snippet}`)
+    }
   }
   console.log(
     `\nCONVERSATION DETAIL           chars errcopy  transcript\n${detailRow.id.padEnd(28)} ${String(detailRow.chars).padStart(5)} ${detailRow.broken ? 'YES ' : '    '}   ${detailRow.transcript} — ${detailRow.head.slice(0, 70)}`
