@@ -1923,6 +1923,7 @@ def persist_processing_result_with_lifecycle(
     smart_merge_refresh: tuple[int, str] | None = None,
     expected_capture_group: tuple[str, int] | None = None,
     capture_group_notes_refresh: tuple[str, str] | None = None,
+    interrupted_notes_fence: tuple[str, int, int] | None = None,
 ) -> bool:
     """Merge a processor result into its conversation.
 
@@ -1936,6 +1937,15 @@ def persist_processing_result_with_lifecycle(
     independent of observers.
     """
     from database.conversations_v3_fence import permits, wake_repairs
+    from database.interrupted_notes_handback import interrupted_notes_resume
+    from database.conversation_effect_fence import (
+        ConversationEffectFenced,
+        require_active_account,
+        require_conversation_not_tombstoned,
+    )
+    from models.finalization_owner import CUSTODY_FIELD
+    from utils.llm.finalization_notes_operation import INTERRUPTED_APPLIED_REVISION_FIELD
+    from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
     from database.conversation_processing_result import privacy_neutral_update, stamp_native_visibility, update_fields
     from database.recurring_voice_privacy import filter_processing_write
 
@@ -2000,6 +2010,26 @@ def persist_processing_result_with_lifecycle(
         existing = existing_snapshot.to_dict() or {}
         if not python_owns_finalization(existing):
             return declined('foreign_owner')
+        if interrupted_notes_fence is not None:
+            job_id, dispatch_generation, lease_epoch = interrupted_notes_fence
+            job = (
+                db.collection(FINALIZATION_JOBS_COLLECTION).document(job_id).get(transaction=transaction).to_dict()
+                or {}
+            )
+            if (
+                job.get('uid') != uid
+                or job.get('conversation_id') != conversation_data['id']
+                or job.get('dispatch_generation') != dispatch_generation
+                or job.get('lease_epoch') != lease_epoch
+                or job.get('status') != 'leased'
+                or interrupted_notes_resume(job_id, job, existing) is None
+            ):
+                return declined('interrupted_notes_owner_changed')
+            try:
+                require_active_account(transaction, db, uid)
+                require_conversation_not_tombstoned(transaction, db, uid, conversation_data['id'])
+            except ConversationEffectFenced:
+                return declined('interrupted_notes_source_unavailable')
         multipart = transcript_multipart.is_multipart(existing.get('transcript_segments'))
         if multipart and existing.get('is_locked'):
             return declined('locked', transient=True)
@@ -2257,6 +2287,11 @@ def persist_processing_result_with_lifecycle(
             transaction.update(conversation_ref, update_fields(write_data))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
+        if interrupted_notes_fence is not None:
+            transaction.update(
+                conversation_ref,
+                {f'{CUSTODY_FIELD}.{INTERRUPTED_APPLIED_REVISION_FIELD}': existing['sync_content_revision']},
+            )
         if notes_refresh_state_write is not None:
             state_document, state_update = notes_refresh_state_write
             transaction.set(state_document, state_update)

@@ -95,6 +95,7 @@ except ImportError:  # pragma: no cover - file-loading harnesses exec this modul
     _serve_agentic_notes = None
     _serve_agentic_notes_steps = None
 from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
+from utils.llm.finalization_notes_operation import notes_operation_active, recovered_notes_content
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
 from utils.llm.prompt_cache import (
@@ -523,26 +524,8 @@ def _observed_notes_steps(prefix: ConversationPromptPrefix, **kwargs: Any) -> St
         return result
 
 
-def _shaped_conversation_notes_steps(
-    prefix: ConversationPromptPrefix,
-    *,
-    uid: Optional[str] = None,
-    open_loop_out: Optional[dict[str, Any]] = None,
-    async_agent: bool = False,
-    **kwargs: Any,
-) -> Steps[Structured]:
-    frames = kwargs.get('screen_frames') or ()
-    # Never reuse the old prefix metadata: it may already have bound a roster.
-    context = prefix.shaped_context or ('FULL TRANSCRIPT\n' + prefix.context.split('FULL TRANSCRIPT\n', 1)[-1])
-    words = _word_count(context)
-    rich_mode = kwargs.get('rich_context_enabled', False)
-    # Approved-frame volume, not attached images: reads can fail or hit the budget
-    # cap, and the escalation gate must still see the screen-heavy meeting.
-    screen_count = max(kwargs.get('screen_frame_count') or 0, len(frames))
-    escalated, escalation_reason = _shaped_notes_tier(words, screen_count)
-    _record_shaped_notes_tier(escalated, escalation_reason, words, screen_count)
-    if not prefix.has_usable_content and not frames:
-        return Structured()
+def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwargs):
+    """Assemble the serving packet before selecting agentic or one-shot transport."""
     mount = notes_mount()
     if kwargs.get('task_intelligence_capture'):
         mount = replace(mount, instructions=reminder_policy.instructions(mount.instructions))
@@ -585,11 +568,75 @@ def _shaped_conversation_notes_steps(
         legacy_packet, prefix=prefix, uid=uid, capture_evidence=context, words=words, inputs=kwargs
     )
     kwargs['notes_identity'] = notes_identity(prefix, kwargs, packet)
+    packet_v2 = False
     if serving_for('NOTES_PACKET_V2_MODE', uid):
+        packet_v2 = True
         evidence[0]['content'] = json.dumps(packet, ensure_ascii=False, default=str)
         mount = replace(mount, instructions=mount.instructions + '\n\n' + PACKET_RULES + '\n\n' + OUTPUT_RULES)
     if frames:
         evidence.append(screen_frames_message(frames))
+    return mount, evidence, packet if packet_v2 else legacy_packet, packet_v2
+
+
+def _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, rich_mode, kwargs):
+    """Finalize the same serving instructions and parser for one provider turn."""
+    packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
+    evidence[0]['content'] = json.dumps(packet, ensure_ascii=False, default=str)
+    extraction_parser = PydanticOutputParser(pydantic_object=_notes_output_schema(uid))
+    format_instructions = extraction_parser.get_format_instructions()
+    static_instructions = mount.instructions + '\n\n' + format_instructions
+    if not rich_mode and not packet_v2:
+        static_instructions = general_title_static_instructions(mount.instructions, format_instructions)
+    mount = Mount(
+        instructions=static_instructions,
+        budget=mount.budget,
+    )
+    return mount, extraction_parser
+
+
+def one_shot_notes_plan(prefix: ConversationPromptPrefix, uid: str, **inputs: Any) -> dict[str, Any] | None:
+    """Render the serving text-only notes turn without constructing a provider client."""
+    from utils.llm.notes_agent_policy import plan_notes_agent
+
+    if route_for_uid(uid) != 'new' or not prefix.has_usable_content:
+        return None
+    context = prefix.shaped_context or ('FULL TRANSCRIPT\n' + prefix.context.split('FULL TRANSCRIPT\n', 1)[-1])
+    words = _word_count(context)
+    escalated, _ = _shaped_notes_tier(words, 0)
+    if escalated or plan_notes_agent(uid=uid, conversation_id=prefix.conversation_id, words=words).run:
+        return None
+    mount, evidence, packet, packet_v2 = _shaped_notes_evidence(prefix, uid, context, words, False, (), inputs)
+    mount, _ = _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, False, inputs)
+    return {
+        'messages': [
+            {'role': 'system', 'text': mount.prefix()},
+            {'role': 'user', 'text': evidence[0]['content']},
+        ],
+        'rich_sections': packet_v2,
+    }
+
+
+def _shaped_conversation_notes_steps(
+    prefix: ConversationPromptPrefix,
+    *,
+    uid: Optional[str] = None,
+    open_loop_out: Optional[dict[str, Any]] = None,
+    async_agent: bool = False,
+    **kwargs: Any,
+) -> Steps[Structured]:
+    frames = kwargs.get('screen_frames') or ()
+    # Never reuse the old prefix metadata: it may already have bound a roster.
+    context = prefix.shaped_context or ('FULL TRANSCRIPT\n' + prefix.context.split('FULL TRANSCRIPT\n', 1)[-1])
+    words = _word_count(context)
+    rich_mode = kwargs.get('rich_context_enabled', False)
+    # Approved-frame volume, not attached images: reads can fail or hit the budget
+    # cap, and the escalation gate must still see the screen-heavy meeting.
+    screen_count = max(kwargs.get('screen_frame_count') or 0, len(frames))
+    escalated, escalation_reason = _shaped_notes_tier(words, screen_count)
+    _record_shaped_notes_tier(escalated, escalation_reason, words, screen_count)
+    if not prefix.has_usable_content and not frames:
+        return Structured()
+    mount, evidence, packet, packet_v2 = _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwargs)
     # The notes lane can be Anthropic (main default); it rejects both
     # response_format and prompt_cache_breakpoint. The shaped notes mount never
     # carries a cache breakpoint; parser-based extraction needs no provider
@@ -602,7 +649,9 @@ def _shaped_conversation_notes_steps(
     # Long or meeting-like conversations get the agentic writer; it returns None
     # (one-shot below, unchanged) when ineligible, disabled, or on any failure.
     agent_payload = None
-    if not v3_models.active():
+    managed_one_shot = notes_operation_active() and not v3_models.active()
+    # A pinned job keeps its one-shot lane even if the agent is re-enabled.
+    if not v3_models.active() and not managed_one_shot:
         agent_inputs = dict(
             uid=uid, prefix=prefix, model=model, capture_evidence=context, words=words, frames=frames, kwargs=kwargs
         )
@@ -632,21 +681,17 @@ def _shaped_conversation_notes_steps(
         # answer the retryable 503 instead of buying a second stalled call.
         raise RequestDeadlineExceeded('notes fallback started after the request budget was spent')
     mark_notes_stage('one_shot_notes')
-    one_shot_packet = packet if serving_for('NOTES_PACKET_V2_MODE', uid) else legacy_packet
-    one_shot_packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
-    evidence[0]['content'] = json.dumps(one_shot_packet, ensure_ascii=False, default=str)
-    extraction_parser = PydanticOutputParser(pydantic_object=_notes_output_schema(uid))
-    format_instructions = extraction_parser.get_format_instructions()
-    static_instructions = mount.instructions + '\n\n' + format_instructions
-    if not rich_mode and not serving_for('NOTES_PACKET_V2_MODE', uid):
-        static_instructions = general_title_static_instructions(mount.instructions, format_instructions)
-    mount = Mount(
-        instructions=static_instructions,
-        budget=mount.budget,
-    )
+    mount, extraction_parser = _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, rich_mode, kwargs)
 
     async def invoke():
-        async with isolated_notes_model(model) as isolated_model:
+        recovered = recovered_notes_content()
+        if recovered is not None:
+            return Turn(value=_parse_notes_model_output(extraction_parser, recovered))
+        if managed_one_shot:
+            manager = isolated_notes_model(model, finalization_notes=True)
+        else:
+            manager = isolated_notes_model(model)
+        async with manager as isolated_model:
             # Isolate first so the cloner sees the notes model; unsupported models keep their options.
             if v3_models.active():
                 call_model = bind_notes_effort(isolated_model, 'low')
