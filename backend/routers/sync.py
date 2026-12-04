@@ -2542,7 +2542,7 @@ async def wait_for_sync_receipts(
     body: SyncReceiptsWaitRequest, request: Request, uid: str = Depends(auth.get_current_user_uid)
 ):
     # Experiment receipt_long_poll. For an account it is off for, the path answers as an unknown route does.
-    await warm_experiments(uid)
+    await warm_experiments(uid, 'receipt_long_poll')
     if not experiment('receipt_long_poll', uid):
         raise HTTPException(status_code=404, detail='Not Found')
     if not await run_blocking(db_executor, admit_sync_job_poll, uid):
@@ -2551,16 +2551,15 @@ async def wait_for_sync_receipts(
             detail='Receipt requests too frequent',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    noted = experiment('receipt_finished_note', uid)
     transport_failure = None
     try:
-        result = await _wait_for_sync_receipts(body, request, uid, noted=noted)
+        result = await _wait_for_sync_receipts(body, request, uid)
     except (RedisConnectionError, RedisTimeoutError, RuntimeError) as error:
         # uvloop reports a closed TCP handle as RuntimeError when redis-py writes to it.
         closed_transport = isinstance(error, RuntimeError) and 'TCPTransport closed=True' in str(error)
         # Redis subclasses ConnectionError for ACL, startup and pool failures as well.
         redis_transport = type(error) in (RedisConnectionError, RedisTimeoutError)
-        if not noted or not (redis_transport or closed_transport):
+        if not (redis_transport or closed_transport):
             raise
         transport_failure = 'timeout' if isinstance(error, RedisTimeoutError) else 'connection_error'
         result = {'receipts': [], 'fallback': sorted(set(body.job_ids))}
@@ -2591,17 +2590,15 @@ async def wait_for_sync_receipts(
     return result
 
 
-async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str, *, noted: bool) -> dict:
+async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str) -> dict:
     from database.redis_db import get_async_redis_client
     from database.sync_jobs import receipt_channel, receipt_note_key, TERMINAL_STATUSES
 
     jobs = set(body.job_ids)
 
-    # Experiment receipt_finished_note: job state is read only for a job that a note or a wake
-    # says finished. Off, every start, wake and expiry reads every listed job.
-    def snapshot(named=None):
+    def snapshot(named):
         receipts, fallback = [], []
-        for job_id in jobs if named is None else named:
+        for job_id in named:
             try:
                 status = _read_sync_job_status(job_id, uid, None)
             except HTTPException as error:
@@ -2617,7 +2614,7 @@ async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Reques
                 fallback.append(job_id)
             elif status.get('status') in TERMINAL_STATUSES:
                 receipts.append(status)
-            elif named is not None:
+            else:
                 # Named as finished but not final: the paced status polls own this handle.
                 fallback.append(job_id)
         return {'receipts': receipts, 'fallback': fallback}
@@ -2630,27 +2627,22 @@ async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Reques
         message = await sub.get_message(timeout=3)
         if not message or message['type'] != 'subscribe':
             raise HTTPException(status_code=503, detail='Receipt waiter unavailable')
-        if noted:
-            # A job that finished before the subscription left a note; a later one publishes a wake.
-            listed = sorted(jobs)
-            keys = await run_blocking(db_executor, lambda: [receipt_note_key(uid, job_id) for job_id in listed])
-            notes = await redis.mget(keys)
-            finished = [job_id for job_id, note in zip(listed, notes) if note]
-            result = (
-                await run_blocking(db_executor, snapshot, finished) if finished else {'receipts': [], 'fallback': []}
-            )
-        else:
-            result = await run_blocking(db_executor, snapshot)
+        # A job that finished before subscription left a note; later completions publish a wake.
+        listed = sorted(jobs)
+        keys = await run_blocking(db_executor, lambda: [receipt_note_key(uid, job_id) for job_id in listed])
+        notes = await redis.mget(keys)
+        finished = [job_id for job_id, note in zip(listed, notes) if note]
+        result = await run_blocking(db_executor, snapshot, finished) if finished else {'receipts': [], 'fallback': []}
         deadline = time.monotonic() + 20
         while not result['receipts'] and not result['fallback']:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return result if noted else await run_blocking(db_executor, snapshot)
+                return result
             if await request.is_disconnected():
                 return result
             message = await sub.get_message(ignore_subscribe_messages=True, timeout=min(1, remaining))
             if message and message['data'] in jobs:
-                result = await run_blocking(db_executor, snapshot, [message['data']] if noted else None)
+                result = await run_blocking(db_executor, snapshot, [message['data']])
         return result
 
 

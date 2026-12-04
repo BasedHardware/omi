@@ -34,6 +34,9 @@ STORE_POLL_SECONDS = 60.0
 _LONG_SCALE = float(0xFFFFFFFFFFFFFFF)
 CLIENT_SURFACES = ('macos', 'mobile', 'web-app', 'windows')
 MOBILE_BATCH_UPLOAD_HOLD = 'mobile-batch-upload-hold'
+# Released phones read both names from GET /v1/flags. Only the master owns a rollout rule.
+RECEIPT_LONG_POLL = 'receipt_long_poll'
+LEGACY_RECEIPT_FINISHED_NOTE = 'receipt_finished_note'
 
 
 @dataclass(frozen=True)
@@ -214,7 +217,7 @@ def resolve_surface(
     snap = snapshot()
     resolved = {}
     for key, rule in sorted(snap.rules.items()):
-        if surface not in rule.surfaces:
+        if surface not in rule.surfaces or key == LEGACY_RECEIPT_FINISHED_NOTE:
             continue
         if key == MOBILE_BATCH_UPLOAD_HOLD and platform == 'ios':
             minimum = _build_number(os.getenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD'))
@@ -223,4 +226,6 @@ def resolve_surface(
                 resolved[key] = Resolved(False)
                 continue
         resolved[key] = evaluate(rule, uid, platform)
+    if surface == 'mobile' and RECEIPT_LONG_POLL in resolved:
+        resolved[LEGACY_RECEIPT_FINISHED_NOTE] = resolved[RECEIPT_LONG_POLL]
     return snap.version, resolved
