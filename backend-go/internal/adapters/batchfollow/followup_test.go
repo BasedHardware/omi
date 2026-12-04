@@ -175,9 +175,12 @@ func fixture(t *testing.T) rig {
 		Policy: EnrichmentPolicy{Backfill: dispatch, BackfillRouting: true, Settle: time.Minute, FirstSummaryDeadline: time.Hour},
 	}
 	r.put(t, "users/"+owner, document{"data_protection_level": "standard", "private_cloud_sync_enabled": true})
-	r.put(t, r.adapter.OwnersCollection+"/"+digest(owner), document{"engine": "go", "engine_epoch": 2})
-	r.put(t, "batch_pipeline_privacy/"+digest(owner), document{"generation": 4})
-	r.put(t, ledgerPath, document{"batch_go": document{}})
+	r.put(t, r.adapter.OwnersCollection+"/"+digest(owner), document{"batch_engine": "go", "batch_engine_epoch": 2})
+	r.put(t, "batch_pipeline_privacy_global/epoch", document{"value": "emulator-epoch-0001", "seq": 1, "frozen": false})
+	r.put(t, "batch_pipeline_privacy/"+digest(owner), document{
+		"generation": 4, "memo_schema": 1, "memo_token": "00112233445566778899aabbccddeeff", "blocked": false, "purging": false,
+	})
+	r.putLedger(t, document{})
 	r.put(t, conversationPath(sourceCID), document{"status": "completed"})
 	r.put(t, conversationPath(primary), recordedRow())
 	return r
@@ -200,6 +203,15 @@ func (r rig) put(t *testing.T, path string, row document) {
 	if _, err := r.Raw.Doc(path).Set(t.Context(), row); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (r rig) putLedger(t *testing.T, goState document) {
+	t.Helper()
+	goState["admission_digest"] = "admitted"
+	goState["accepted_at"] = time.Unix(1, 0).UTC()
+	r.put(t, ledgerPath, document{
+		"engine": "go", "engine_epoch": 2, "privacy_generation": 4, "job_id": "upload", "batch_go": goState,
+	})
 }
 
 func (r rig) read(t *testing.T, path string) document {
@@ -379,7 +391,7 @@ func TestLoadPartRequiresAllAssignmentReceipts(t *testing.T) {
 		"outputs": []document{{"conversation_id": primary, "audio_required": true}},
 	}
 	parts := document{"segment:head": start}
-	r.put(t, ledgerPath, document{"batch_go": document{"parts": parts}})
+	r.putLedger(t, document{"parts": parts})
 	snapshot := batch.ProjectionSnapshot{
 		Authority: r.source.part.ID.Authority,
 		Unit:      batch.Unit{Key: batch.UnitKey{OwnerID: owner, Epoch: 2, SegmentID: "segment"}},
@@ -389,7 +401,7 @@ func TestLoadPartRequiresAllAssignmentReceipts(t *testing.T) {
 		t.Fatalf("incomplete assignment: %v", err)
 	}
 	parts["segment:tail"] = document{"digest": "digest", "part_index": 1, "part_count": 2, "state": "ready"}
-	r.put(t, ledgerPath, document{"batch_go": document{"parts": parts}})
+	r.putLedger(t, document{"parts": parts})
 	part, err := r.adapter.LoadPart(t.Context(), g, snapshot, 0)
 	if err != nil || !part.More || part.ID.PartID != "head" || part.IncomingSegments != 2 || !part.Playback {
 		t.Fatalf("load ordered assignment: %+v, %v", part, err)

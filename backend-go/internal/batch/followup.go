@@ -22,6 +22,7 @@ const (
 	followBridge         = "bridge"
 	followCopy           = "copy"
 	followPublish        = "publish"
+	followPlaybackV3     = "playback_v3"
 	followArm            = "arm"
 	followWake           = "wake"
 	followComplete       = "complete"
@@ -32,7 +33,7 @@ const (
 func FollowupDeclaration() queue.Kind {
 	return queue.Kind{
 		Name: FollowupKind, Formats: []int{Format},
-		Steps:  []string{followQuiet, followIndex, followV3, followBridge, followCopy, followPublish, followArm, followWake, followComplete, StepSettled},
+		Steps:  []string{followQuiet, followIndex, followV3, followBridge, followCopy, followPublish, followPlaybackV3, followArm, followWake, followComplete, StepSettled},
 		Causes: []queue.Cause{CauseInvalidJob, CauseStepFailed},
 	}
 }
@@ -153,6 +154,7 @@ type FollowupPlaybackEffects interface {
 	ResolveRedirect(ctx context.Context, g queue.Guarded, part FollowupPart, from string) (string, error)
 	CopyPlayback(ctx context.Context, g queue.Guarded, part FollowupPart, target, previousCopy string) (string, error)
 	PublishPlayback(ctx context.Context, g queue.Guarded, part FollowupPart, target, copyReceipt string) (canonical string, err error)
+	WakePlaybackV3(ctx context.Context, g queue.Guarded, part FollowupPart, target, copyReceipt string) (canonical string, err error)
 }
 
 // FollowupEnrichment commits a Python task obligation and the part's ready
@@ -262,7 +264,7 @@ func (f Followup) advance(ctx context.Context, g queue.Guarded, part FollowupPar
 		return followV3, f.Assignment.ConvergeIndex(ctx, g, part)
 	case followV3:
 		return followBridge, f.Assignment.DispatchV3(ctx, g, part)
-	case followBridge, followCopy, followPublish:
+	case followBridge, followCopy, followPublish, followPlaybackV3:
 		return f.playbackStep(ctx, g, part, step, c)
 	case followArm:
 		c.ArmOperation = g.Operation(followArm)
@@ -307,22 +309,32 @@ func (f Followup) playbackStep(ctx context.Context, g queue.Guarded, part Follow
 		return followPublish, err
 	case followPublish:
 		canonical, err := f.Playback.PublishPlayback(ctx, g, part, c.Target, c.Copy)
-		if err != nil {
-			return "", err
+		return c.afterPlayback(canonical, followPlaybackV3, err)
+	case followPlaybackV3:
+		canonical, err := f.Playback.WakePlaybackV3(ctx, g, part, c.Target, c.Copy)
+		next, err := c.afterPlayback(canonical, followBridge, err)
+		if err == nil && next == followBridge {
+			c.nextOutput()
 		}
-		if canonical != c.Target {
-			c.Hop++
-			if c.Hop > maxFollowupRedirects || canonical == "" {
-				return "", ErrInvalidJob
-			}
-			c.Target = canonical
-			return followCopy, nil
-		}
-		c.nextOutput()
-		return followBridge, nil
+		return next, err
 	default:
 		return "", ErrInvalidJob
 	}
+}
+
+func (c *followupCursor) afterPlayback(canonical, next string, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	if canonical == c.Target {
+		return next, nil
+	}
+	c.Hop++
+	if c.Hop > maxFollowupRedirects || canonical == "" {
+		return "", ErrInvalidJob
+	}
+	c.Target = canonical
+	return followCopy, nil
 }
 
 func (c *followupCursor) nextOutput() {

@@ -14,17 +14,10 @@ import (
 // the transcript result to recreate follow-up input.
 func (s Store) LoadPart(ctx context.Context, g queue.Guarded, snapshot batch.ProjectionSnapshot, index int) (batch.FollowupPart, error) {
 	part := batch.FollowupPart{ID: batch.EffectID{Authority: snapshot.Authority, SegmentID: snapshot.Unit.Key.SegmentID}}
-	ledger, err := s.ledger(part)
-	if err != nil {
-		return batch.FollowupPart{}, err
-	}
 	var assignment batch.AssignmentReceipt
 	var raw document
-	err = s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
-		row, err := readLedger(tx, ledger)
-		if err != nil {
-			return err
-		}
+	err := s.fenced(ctx, g, part, func(_ *docstore.Tx, _ docstore.Ref, row document) error {
+		var err error
 		parts := field[document](field[document](row, "batch_go"), "parts")
 		assignment, raw, err = assignmentPart(parts, part.ID, index)
 		return err

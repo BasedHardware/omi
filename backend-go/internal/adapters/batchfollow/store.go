@@ -19,6 +19,7 @@ import (
 
 var (
 	ErrConfiguration   = errors.New("batch follow-up: missing configuration")
+	ErrAuthority       = errors.New("batch follow-up: custody authority refused")
 	ErrRedirect        = errors.New("batch follow-up: invalid redirect chain")
 	ErrPlaybackChanged = errors.New("batch follow-up: playback changed")
 )
@@ -70,16 +71,27 @@ func (s Store) ledger(part batch.FollowupPart) (docstore.Ref, error) {
 	return docstore.Doc("users", part.ID.Authority.Owner.ID, s.LedgerCollection, part.ID.Authority.ContentID)
 }
 
-func (s Store) fenced(ctx context.Context, g queue.Guarded, part batch.FollowupPart, fn func(*docstore.Tx) error) error {
+func (s Store) fenced(ctx context.Context, g queue.Guarded, part batch.FollowupPart, fn func(*docstore.Tx, docstore.Ref, document) error) error {
 	auth := part.ID.Authority
 	if s.Docs == nil || s.OwnersCollection == "" || auth.Owner.Epoch < 1 {
 		return ErrConfiguration
 	}
-	err := s.Docs.Fenced(ctx, g, auth.Owner.ID, func(tx *docstore.Tx) error {
+	ledger, err := s.ledger(part)
+	if err != nil {
+		return err
+	}
+	err = s.Docs.Fenced(ctx, g, auth.Owner.ID, func(tx *docstore.Tx) error {
 		if err := s.checkAuthority(tx, part); err != nil {
 			return err
 		}
-		return fn(tx)
+		row, err := readLedger(tx, ledger)
+		if err != nil {
+			return err
+		}
+		if err := boundLedger(row, auth); err != nil {
+			return err
+		}
+		return fn(tx, ledger, row)
 	})
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		return batch.ErrFollowupGone
@@ -97,28 +109,28 @@ func (s Store) checkAuthority(tx *docstore.Tx, part batch.FollowupPart) error {
 	if err != nil {
 		return err
 	}
-	if pin["engine"] != "go" || pin["engine_epoch"] != auth.Owner.Epoch {
-		return batch.ErrFollowupGone
+	if pin["batch_engine"] != "go" || pin["batch_engine_epoch"] != auth.Owner.Epoch {
+		return ErrAuthority
 	}
-	privacy, err := get(tx, "batch_pipeline_privacy", key)
-	if err != nil {
+	if err := s.checkPrivacy(tx, key, auth.PrivacyGeneration); err != nil {
 		return err
-	}
-	gen, valid := privacy["generation"].(int64)
-	if privacy["generation"] != nil && !valid || gen != auth.PrivacyGeneration || privacy["blocked"] == true || privacy["purging"] == true {
-		return batch.ErrFollowupGone
 	}
 	user, err := get(tx, "users", uid)
 	if err != nil {
 		return err
 	}
-	if user == nil || user["migration_status"] != nil ||
-		user["data_protection_level"] != nil && user["data_protection_level"] != "standard" && user["data_protection_level"] != "enhanced" {
+	if user == nil {
 		return batch.ErrFollowupGone
 	}
-	if part.Playback && (user["private_cloud_sync_enabled"] == false ||
-		user["data_protection_level"] != nil && user["data_protection_level"] != part.Protection) {
-		return batch.ErrFollowupGone
+	level, ok := user["data_protection_level"]
+	if !ok {
+		level = "enhanced"
+	}
+	if user["migration_status"] != nil || level != "standard" && level != "enhanced" {
+		return ErrAuthority
+	}
+	if part.Playback && (user["private_cloud_sync_enabled"] == false || level != part.Protection) {
+		return ErrAuthority
 	}
 	for _, cid := range unique(part.SourceConversationIDs) {
 		if _, _, err := resolve(tx, uid, cid, true); err != nil {
@@ -131,6 +143,43 @@ func (s Store) checkAuthority(tx *docstore.Tx, part batch.FollowupPart) error {
 		if _, _, err := resolve(tx, uid, cid, false); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (s Store) checkPrivacy(tx *docstore.Tx, key string, generation int64) error {
+	global, err := get(tx, "batch_pipeline_privacy_global", "epoch")
+	if err != nil {
+		return err
+	}
+	epoch := field[string](global, "value")
+	sequence, hasSequence := global["seq"].(int64)
+	if len(epoch) < 16 || len(epoch) > 64 || !hasSequence || sequence < 0 || global["frozen"] != false {
+		return ErrAuthority
+	}
+	row, err := get(tx, "batch_pipeline_privacy", key)
+	if err != nil {
+		return err
+	}
+	token := field[string](row, "memo_token")
+	_, tokenErr := hex.DecodeString(token)
+	if row["generation"] != generation || row["memo_schema"] != int64(1) || len(token) != 32 || tokenErr != nil ||
+		row["blocked"] != false || row["purging"] != false ||
+		row["memo_blocked"] != nil && row["memo_blocked"] != false {
+		return ErrAuthority
+	}
+	return nil
+}
+
+func boundLedger(row document, auth batch.Authority) error {
+	if row["status"] == "owner_cancelled" {
+		return batch.ErrFollowupGone
+	}
+	goState := field[document](row, "batch_go")
+	if row["engine"] != "go" || row["engine_epoch"] != auth.Owner.Epoch || row["privacy_generation"] != auth.PrivacyGeneration ||
+		row["job_id"] != auth.UploadID || field[string](goState, "admission_digest") == "" ||
+		field[time.Time](goState, "accepted_at").IsZero() {
+		return ErrAuthority
 	}
 	return nil
 }
@@ -164,7 +213,7 @@ func resolve(tx *docstore.Tx, uid, cid string, required bool) (string, document,
 func (s Store) ResolveRedirect(ctx context.Context, g queue.Guarded, part batch.FollowupPart, from string) (string, error) {
 	uid := g.Tenant()
 	var canonical string
-	err := s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
+	err := s.fenced(ctx, g, part, func(tx *docstore.Tx, _ docstore.Ref, _ document) error {
 		var err error
 		canonical, _, err = resolve(tx, uid, from, true)
 		return err

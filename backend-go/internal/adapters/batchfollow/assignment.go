@@ -43,7 +43,7 @@ func (s Store) StopQuiet(ctx context.Context, g queue.Guarded, part batch.Follow
 func (s Store) stopQuiet(ctx context.Context, g queue.Guarded, part batch.FollowupPart, cid string, now time.Time) error {
 	uid := part.ID.Authority.Owner.ID
 	id := "quiet-" + digest(uid+"\x00"+cid)
-	return s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
+	return s.fenced(ctx, g, part, func(tx *docstore.Tx, _ docstore.Ref, _ document) error {
 		job, err := get(tx, "conversation_finalization_jobs", id)
 		if err != nil || job["kind"] != "listen_quiet_check" {
 			return err
@@ -101,7 +101,7 @@ func (s Store) ConvergeIndex(ctx context.Context, g queue.Guarded, part batch.Fo
 func (s Store) donors(ctx context.Context, g queue.Guarded, part batch.FollowupPart) ([]string, error) {
 	uid := g.Tenant()
 	var donors []string
-	err := s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
+	err := s.fenced(ctx, g, part, func(tx *docstore.Tx, _ docstore.Ref, _ document) error {
 		donors = slices.Clone(part.Donors)
 		for _, id := range part.Outputs {
 			_, row, err := resolve(tx, uid, id, true)
@@ -142,17 +142,9 @@ func (s Store) DispatchV3(ctx context.Context, g queue.Guarded, part batch.Follo
 
 func (s Store) markV3(ctx context.Context, g queue.Guarded, part batch.FollowupPart, from, op string, playback bool) (string, error) {
 	uid := g.Tenant()
-	ledger, err := s.ledger(part)
-	if err != nil {
-		return "", err
-	}
 	now := s.Clock.Now().UTC()
 	var name string
-	err = s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
-		row, err := readLedger(tx, ledger)
-		if err != nil {
-			return err
-		}
+	err := s.fenced(ctx, g, part, func(tx *docstore.Tx, ledger docstore.Ref, row document) error {
 		cid, current, err := resolve(tx, uid, from, true)
 		if err != nil {
 			return err

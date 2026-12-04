@@ -94,17 +94,9 @@ func lookupReady(row document, id batch.EffectID) document {
 // completion adapter. The assignment receipt is a separate fact.
 func (s Store) ReadReady(ctx context.Context, g queue.Guarded, part batch.FollowupPart) ([]string, bool, error) {
 	uid := g.Tenant()
-	ledger, err := s.ledger(part)
-	if err != nil {
-		return nil, false, err
-	}
 	var outputs []string
 	var ready bool
-	err = s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
-		row, err := readLedger(tx, ledger)
-		if err != nil {
-			return err
-		}
+	err := s.fenced(ctx, g, part, func(tx *docstore.Tx, _ docstore.Ref, row document) error {
 		receipt := lookupReady(row, part.ID)
 		ready = receipt["ready"] == true
 		outputs = nil
@@ -132,16 +124,8 @@ func (s Store) Arm(ctx context.Context, g queue.Guarded, part batch.FollowupPart
 	if op == "" || part.ID.SegmentID == "" || part.ID.PartID == "" {
 		return batch.ErrInvalidJob
 	}
-	ledger, err := s.ledger(part)
-	if err != nil {
-		return err
-	}
 	now := epochSeconds(s.Clock.Now())
-	return s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
-		row, err := readLedger(tx, ledger)
-		if err != nil {
-			return err
-		}
+	return s.fenced(ctx, g, part, func(tx *docstore.Tx, ledger docstore.Ref, row document) error {
 		if previous := lookupReady(row, part.ID); previous["ready"] == true {
 			if previous["operation"] != op {
 				return batch.ErrProjectionConflict
@@ -207,16 +191,9 @@ func (s Store) planArm(tx *docstore.Tx, part batch.FollowupPart, op string, now 
 // named tasks. A later task version, dormancy or deletion suppresses an old wake.
 func (s Store) Wake(ctx context.Context, g queue.Guarded, part batch.FollowupPart, op string) error {
 	uid := g.Tenant()
-	ledger, err := s.ledger(part)
-	if err != nil {
-		return err
-	}
 	var tasks []EnrichmentTask
-	err = s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
-		row, err := readLedger(tx, ledger)
-		if err != nil {
-			return err
-		}
+	err := s.fenced(ctx, g, part, func(tx *docstore.Tx, _ docstore.Ref, row document) error {
+		var err error
 		receipt := lookupReady(row, part.ID)
 		if receipt["ready"] != true || receipt["operation"] != op {
 			return batch.ErrProjectionInvariant

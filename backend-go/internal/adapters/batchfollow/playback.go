@@ -79,16 +79,9 @@ func readCopy(row document, id string) (copyReceipt, error) {
 
 func (s Store) playbackSnapshot(ctx context.Context, g queue.Guarded, part batch.FollowupPart, target, previous, op string) (playbackSnapshot, error) {
 	uid := g.Tenant()
-	ledger, err := s.ledger(part)
-	if err != nil {
-		return playbackSnapshot{}, err
-	}
 	var state playbackSnapshot
-	err = s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
-		row, err := readLedger(tx, ledger)
-		if err != nil {
-			return err
-		}
+	err := s.fenced(ctx, g, part, func(tx *docstore.Tx, _ docstore.Ref, row document) error {
+		var err error
 		state = playbackSnapshot{}
 		state.canonical, state.row, err = resolve(tx, uid, target, true)
 		if err != nil {
@@ -168,15 +161,7 @@ func objectGone(err error) error {
 
 func (s Store) commitCopy(ctx context.Context, g queue.Guarded, part batch.FollowupPart, op string, copy copyReceipt) error {
 	uid := g.Tenant()
-	ledger, err := s.ledger(part)
-	if err != nil {
-		return err
-	}
-	return s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
-		row, err := readLedger(tx, ledger)
-		if err != nil {
-			return err
-		}
+	return s.fenced(ctx, g, part, func(tx *docstore.Tx, ledger docstore.Ref, row document) error {
 		previous, err := readCopy(row, op)
 		if err != nil || previous.Target != "" {
 			return err
@@ -220,25 +205,33 @@ func (s Store) PublishPlayback(ctx context.Context, g queue.Guarded, part batch.
 	if len(files) == 0 {
 		return "", ErrPlaybackChanged
 	}
-	canonical, err := s.updateManifest(ctx, g, part, target, state.row["audio_files"], files)
-	if err != nil || canonical != target || state.row["recording"] != true {
-		return canonical, err
+	return s.updateManifest(ctx, g, part, target, state.row["audio_files"], files)
+}
+
+// WakePlaybackV3 is the durable successor of a playback manifest commit.
+// A later redirect goes back through copy/publish before the builder is woken.
+func (s Store) WakePlaybackV3(ctx context.Context, g queue.Guarded, part batch.FollowupPart, target, copyID string) (string, error) {
+	state, err := s.playbackSnapshot(ctx, g, part, target, copyID, "")
+	if err != nil || state.canonical != target {
+		return state.canonical, err
 	}
-	op := g.Operation("playback-v3")
-	name, err := s.markV3(ctx, g, part, target, op, true)
+	if !part.PublishAudioFiles || state.row["recording"] != true || state.row["v3_derived"] == true || len(state.previous.Chunks) == 0 {
+		return target, nil
+	}
+	name, err := s.markV3(ctx, g, part, target, g.Operation("playback-v3"), true)
 	if err != nil || name == "" {
-		return canonical, err
+		return target, err
 	}
 	if s.Tasks == nil {
 		return "", ErrConfiguration
 	}
-	return canonical, s.Tasks.WakeV3(ctx, g, g.Tenant(), name)
+	return target, s.Tasks.WakeV3(ctx, g, g.Tenant(), name)
 }
 
 func (s Store) updateManifest(ctx context.Context, g queue.Guarded, part batch.FollowupPart, target string, expected any, files []document) (string, error) {
 	uid := g.Tenant()
 	var canonical string
-	err := s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
+	err := s.fenced(ctx, g, part, func(tx *docstore.Tx, _ docstore.Ref, _ document) error {
 		var row document
 		var err error
 		canonical, row, err = resolve(tx, uid, target, true)
