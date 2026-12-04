@@ -654,6 +654,7 @@ def test_both_kinds_of_account_get_the_same_row_stamps_and_the_same_samples(
     with pytest.raises(HTTPException):
         conversations.process_in_progress_conversation(None, UID, None, None, None, after(5), tap and header(tap))
     extra = {planner.CUT_FIELD: after(3)} if experiments else {}
+    before = datetime.now(timezone.utc)
     row = summary_pass.run(derived(manual_end=True, **extra))
     assert row['v3_notes_written'] is True and row['tile_state'] == 'done'
     assert row[metrics.END_REQUESTED_FIELD] == summary_pass.settles[-1]['end_requested_at'] == after(5)
@@ -668,10 +669,14 @@ def test_both_kinds_of_account_get_the_same_row_stamps_and_the_same_samples(
         | {'tap_title_sum'}
     )
     assert set(moved) == {'matched', 'summary', 'summary_sum', 'title', 'title_sum'} | tap_side
-    # One sample each, the same for both accounts: from the request (55 s ago) to the summary stored just
-    # now, and to the title that summary brought. The tap-based ones start 2 s earlier.
+    # One sample each, the same for both accounts: the real wait from the request to the summary stored in
+    # this test, and to the title that summary brought. The tap-based ones start 2 s earlier. The wait is
+    # bracketed by this test's own clock reads, never by a fixed window: the shared ``AT`` is set when the
+    # file is imported, so a long session would age any absolute bound and fail here for no product change.
     assert (moved['matched'], moved['summary'], moved['title']) == (1, 1, 1)
-    assert 55 <= moved['summary_sum'] < 85 and moved['title_sum'] == pytest.approx(moved['summary_sum'])
+    at_least, at_most = (before - after(5)).total_seconds(), (datetime.now(timezone.utc) - after(5)).total_seconds()
+    assert at_least <= moved['summary_sum'] <= at_most
+    assert moved['title_sum'] == pytest.approx(moved['summary_sum'])
     if tap is not None:
         assert (moved['tap_accepted'], moved['tap_request'], moved['tap_summary'], moved['tap_title']) == (1, 1, 1, 1)
         assert moved['tap_request_sum'] == pytest.approx(2.0)
