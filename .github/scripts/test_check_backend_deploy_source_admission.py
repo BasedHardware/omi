@@ -445,6 +445,21 @@ class WorkflowContractTests(unittest.TestCase):
                 'workerd helm must retain if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
             ),
             (
+                "printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
+                "true",
+                "workerd helm must retain printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
+            ),
+            (
+                'render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -',
+                "true",
+                'workerd helm must retain render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -',
+            ),
+            (
+                "      - name: Install chart\n        id: install\n        if: env.ACTION == 'install'\n",
+                "      - name: Install chart\n        id: install\n        if: env.ACTION == 'install'\n        env:\n          RELEASE: ${{ inputs.workerd_identity }}\n",
+                "workerd helm must set RELEASE exactly once, in the job env",
+            ),
+            (
                 "version: v4.2.4",
                 "version: latest",
                 "workerd helm must retain version: v4.2.4",

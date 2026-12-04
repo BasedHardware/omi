@@ -812,6 +812,10 @@ WORKERD_HELM_FRAGMENTS = (
     'if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
     '[[ "${ready%/*}" == "${ready#*/}" ]]',
     '--revision "$REVISION" --all -o json | jq -r \'.intake.enabled // false\')"',
+    # Batchshadow-only install steps (SCA-6758).
+    "printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
+    'render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -',
+    '[[ "$job" == "$RELEASE"-migrate* ]] || { echo "::error::Unexpected migration Job name: $job" >&2; exit 1; }',
 )
 
 
@@ -824,6 +828,10 @@ def validate_workerd_helm_job(text: str) -> list[str]:
         errors.append("workerd helm must run only for normal admitted main-ref production install or rollback")
     for fragment in WORKERD_HELM_FRAGMENTS:
         require_fragment(errors, job, fragment, f"workerd helm must retain {fragment}")
+    # The job env is the only place the release and chart are chosen: no step may reassign them.
+    for name in ("RELEASE", "CHART", "ACTION"):
+        if len(re.findall(rf"(?m)^\s+{name}:", job)) != 1:
+            errors.append(f"workerd helm must set {name} exactly once, in the job env")
     migrate = job.find("name: Run migration Job")
     install = job.find("name: Install chart")
     identity = job.find("name: Verify release identity")
