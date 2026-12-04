@@ -101,6 +101,14 @@ class OmiDateFormat {
     return '$startText – $endText';
   }
 
+  /// A recap window: [timeRange] within one day, otherwise "Wed 10:02 PM – Thu 10:03 PM", with
+  /// the month and day instead of the weekday once the window is a week or longer.
+  String windowRange(DateTime start, DateTime end) {
+    if (_dayOnly(start) == _dayOnly(end)) return timeRange(start, end);
+    final day = end.difference(start).inDays >= 6 ? DateFormat.MMMd(localeName) : DateFormat.E(localeName);
+    return '${day.format(start)} ${time(start)} – ${day.format(end)} ${time(end)}';
+  }
+
   DateFormat _timeFormat() => use24HourFormat ? DateFormat.Hm(localeName) : DateFormat.jm(localeName);
 
   static final RegExp _trailingPeriod = RegExp(r'[\s\u00a0\u202f]*a$');

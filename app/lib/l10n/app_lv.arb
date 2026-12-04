@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Vēl savienojas · turiet to blakus tālrunim",
     "pairingDeviceTapToRetry": "Pieskarieties, lai mēģinātu vēlreiz",
     "pairingStopConnecting": "Pārtraukt savienošanu",
-    "pairingNotNearbyCount": "Nav tuvumā ({count})"
+    "pairingNotNearbyCount": "Nav tuvumā ({count})",
+    "recapRecordedTitle": "Ierakstīts",
+    "recapRecordedExplainer": "Šī kopsavilkuma sarunās ierakstītā runa.",
+    "recapScreenTimeTitle": "Ekrāna laiks",
+    "recapScreenTimeExplainer": "No „Omi for Mac“. Pauzes, kas pārsniedz 5 minūtes, netiek ieskaitītas.",
+    "recapNoMemories": "Šajā kopsavilkumā nav jaunu atmiņu.",
+    "recapNoTasks": "Šajā kopsavilkumā nav jaunu uzdevumu."
 }

@@ -16693,4 +16693,22 @@ class AppLocalizationsHu extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Nincs a közelben ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Rögzítve';
+
+  @override
+  String get recapRecordedExplainer => 'Az összefoglaló beszélgetéseiben rögzített beszéd.';
+
+  @override
+  String get recapScreenTimeTitle => 'Képernyőidő';
+
+  @override
+  String get recapScreenTimeExplainer => 'Az Omi for Macből. Az 5 percnél hosszabb szünetek nem számítanak bele.';
+
+  @override
+  String get recapNoMemories => 'Nincsenek új emlékek ebben az összefoglalóban.';
+
+  @override
+  String get recapNoTasks => 'Nincsenek új feladatok ebben az összefoglalóban.';
 }

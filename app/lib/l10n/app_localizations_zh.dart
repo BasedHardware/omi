@@ -16348,4 +16348,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return '不在附近（$count）';
   }
+
+  @override
+  String get recapRecordedTitle => '已录制';
+
+  @override
+  String get recapRecordedExplainer => '本总结的对话中录制的语音。';
+
+  @override
+  String get recapScreenTimeTitle => '屏幕使用时间';
+
+  @override
+  String get recapScreenTimeExplainer => '来自 Mac 版 Omi。超过 5 分钟的休息不计入。';
+
+  @override
+  String get recapNoMemories => '本总结中没有新的记忆。';
+
+  @override
+  String get recapNoTasks => '本总结中没有新的任务。';
 }
