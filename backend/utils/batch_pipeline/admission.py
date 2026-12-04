@@ -212,7 +212,10 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # priority: fresh-lane catch-up leases at RECENT after fresh
             # uploads but keeps the fresh-audio fair-use checks.
             fresh_lane = intake['lane'] == 'fresh' if intake.get('lane') else int(job['priority']) == 0
-            if fresh_lane:
+            # Without its intake a unit's lane is unknown (fresh catch-up also
+            # leases at RECENT), so it gets the fresh checks and, unless its
+            # priority proves it fresh, the backfill reservation as well.
+            if fresh_lane or intake_missing:
                 # Known overshoot, intentionally unchanged: these fair-use reads
                 # are check-then-act with no reservation, and the meter advances
                 # only at projection, so in-flight audio is invisible. Each
@@ -227,7 +230,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     retries[segment] = await stage('retry_day', retry_after_next_utc_day)
                     held_reason[segment] = 'daily_audio_ceiling'
                     continue
-            else:
+            if not fresh_lane:
                 # Speech is unknown before GPU VAD. Reserve an upper bound
                 # once per content key using the exact existing Redis guard.
                 if intake_missing:

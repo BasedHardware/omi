@@ -1332,7 +1332,7 @@
       },
       "id": 27,
       "panels": [],
-      "title": "Pipeline \u2014 p90 time to finish, last 24 h (click a tile for Pipeline queues)",
+      "title": "Pipeline \u2014 p90 time per stage, last 24 h (click a tile for Pipeline queues)",
       "type": "row"
     },
     {
@@ -2018,12 +2018,12 @@
     {
       "id": 148,
       "type": "stat",
-      "title": "Deletion",
+      "title": "Delete wait",
       "datasource": {
         "type": "prometheus",
         "uid": "gmp-cloud-run"
       },
-      "description": "p90 of deletion task due \u2192 attempted (Cloud Tasks), over the last 24 h, from cloudtasks_googleapis_com:queue_task_attempt_delays. Only finished work is counted, so stuck work does not pull it up; Pipeline queues shows p50/p99, 7-day trends and what is still waiting. \"\u2265\" means the value is at the histogram's top bucket and the true value is higher. The line beneath is the p90 in 6-hour windows over the last 7 days.",
+      "description": "p90 of the delay from a deletion task's scheduled time to its attempt (Cloud Tasks queue delay, every attempt including retries), over the last 24 h, from cloudtasks_googleapis_com:queue_task_attempt_delays. This is how long deletions wait to start, not how long a purge takes to finish: there is no deletion completion histogram yet. The line beneath is the p90 in 6-hour windows over the last 7 days.",
       "targets": [
         {
           "refId": "A",
@@ -2101,7 +2101,7 @@
         "type": "prometheus",
         "uid": "gmp-cloud-run"
       },
-      "description": "Deletion: p90 in 6-hour windows over the last 7 days.",
+      "description": "Delete wait: p90 in 6-hour windows over the last 7 days.",
       "fieldConfig": {
         "defaults": {
           "color": {

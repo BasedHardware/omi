@@ -611,10 +611,29 @@ def test_missing_intake_prices_backfill_from_the_unit_duration(monkeypatch, capl
     assert receipt == {'allowed': ['segment'], 'retry_after': {}, 'held_reason': {}}
     # The non-fresh lane by the same priority fallback, reserving the unit's own length.
     reserve.assert_called_once_with('synthetic-owner', 'content', duration * 1000)
-    admission.get_hard_restriction_status.assert_not_called()
+    # The lane is unknown without the intake, so the fresh fair-use checks run too.
+    admission.get_hard_restriction_status.assert_called_once()
     assert store.rows['jobs', 'segment']['compute_decision']['outcome'] == 'allowed'
     assert 'batch_compute_admission_unevaluated' not in caplog.text
     assert queue.complete(WorkResult('segment', 'gs://synthetic/result'), lease.token, 2)
+
+
+def test_missing_intake_at_recent_priority_keeps_fresh_fair_use_checks(monkeypatch):
+    # A fresh-lane catch-up unit leases at RECENT; without its intake the lane cannot be proven,
+    # so a fresh restriction or daily ceiling must still hold it before any backfill reservation.
+    store, _, lease, reserve = setup(monkeypatch, priority=1, lane='fresh')
+    _drop_intake(store)
+    admission.get_hard_restriction_status.return_value = (True, 900)
+    assert authorize(store, tokens(lease), now=1) == {
+        'allowed': [],
+        'retry_after': {'segment': 900},
+        'held_reason': {'segment': 'fair_use_restricted'},
+    }
+    admission.get_hard_restriction_status.return_value = (False, None)
+    admission.is_daily_audio_ceiling_exceeded.return_value = True
+    daily = authorize(store, tokens(lease), now=1)
+    assert daily['allowed'] == [] and daily['held_reason'] == {'segment': 'daily_audio_ceiling'}
+    reserve.assert_not_called()
 
 
 def test_missing_intake_at_fresh_priority_keeps_the_fresh_checks(monkeypatch):
