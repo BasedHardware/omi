@@ -44,7 +44,8 @@ def store(monkeypatch):
     monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: client)
     from database import _client
 
-    monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
+    # Keep the getter stable for modules first imported while this fixture is active.
+    monkeypatch.setattr(_client, '_firestore_client', client)
     monkeypatch.setenv('SYNC_REPROCESS_SETTLE_SECONDS', '600')
     monkeypatch.setenv('SYNC_TASKS_QUEUE', 'sync-jobs')
     monkeypatch.setenv('SYNC_TASKS_HANDLER_URL', 'https://fresh.invalid/v2/sync-jobs/run')
