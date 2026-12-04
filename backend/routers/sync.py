@@ -2414,6 +2414,17 @@ def _go_poll_privacy_blocked(client, user, uid, row, transaction) -> bool:
 def _read_go_sync_job_status(job_id: str, uid: str, *, artifact_retry: bool) -> dict | JSONResponse:
     if len(job_id) > 128 or '/' in job_id:
         raise HTTPException(status_code=404, detail='Sync job not found')
+    from utils.batch_pipeline import go_session
+    from utils.batch_pipeline.go_engine import GoAdmissionUnavailable
+
+    if go_session.is_handle(job_id):
+        try:
+            status = go_session.status(uid, job_id)
+        except GoAdmissionUnavailable:
+            raise sync_finalization_retrying() from None
+        if status is None:
+            raise HTTPException(status_code=404, detail='Sync job not found')
+        return status
     row = _go_status_ledger_row(job_id, uid)
     epoch = row.get('engine_epoch')
     if row.get('engine') != 'go' or type(epoch) is not int or epoch < 1 or row.get('job_id') != job_id:

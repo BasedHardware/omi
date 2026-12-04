@@ -65,18 +65,19 @@ func validChunk(a queue.Admitting, c session.Chunk) bool {
 }
 
 func (s *Store) Admit(ctx context.Context, a queue.Admitting, c session.Chunk) (session.Chunk, bool, error) {
-	rows, inserted, err := s.AdmitUpload(ctx, a, c.Key.UploadID(), []session.Chunk{c})
+	rows, inserted, err := s.AdmitUpload(ctx, a, c.Key.UploadID(), []session.Chunk{c}, session.UploadDetails{Files: 1, Lane: "fresh"})
 	if err != nil {
 		return session.Chunk{}, false, err
 	}
 	return rows[0], inserted, nil
 }
 
-func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk) ([]session.Chunk, bool, error) {
+func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) ([]session.Chunk, bool, error) {
 	if err := a.Err(); err != nil {
 		return nil, false, err
 	}
-	if handle == "" || len(chunks) == 0 || len(chunks) > 128 {
+	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
+		(details.Lane != "fresh" && details.Lane != "backfill") {
 		return nil, false, session.ErrInvalid
 	}
 	for _, c := range chunks {
@@ -94,7 +95,7 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 			return err
 		}
 		for _, c := range chunks {
-			row, fresh, err := admitChunk(ctx, tx, handle, c)
+			row, fresh, err := admitChunk(ctx, tx, handle, c, details)
 			if err != nil {
 				return err
 			}
@@ -106,12 +107,13 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	return out, inserted && err == nil, err
 }
 
-func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk) (session.Chunk, bool, error) {
+func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
 	out, err := lookup(ctx, tx, c.UID, c.Key)
 	switch {
 	case err == nil:
-		_, err := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3)
-			WHERE uid=$1 AND chunk_key=$2 AND NOT upload_ids @> ARRAY[$3::text]`, c.UID, c.Key, handle)
+		_, err := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
+ upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
+			WHERE uid=$1 AND chunk_key=$2 AND NOT upload_ids @> ARRAY[$3::text]`, c.UID, c.Key, handle, details.Files, details.Lane)
 		return out, false, err
 	case !errors.Is(err, session.ErrAbsent):
 		return session.Chunk{}, false, err
@@ -126,10 +128,10 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk) 
 		}
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
-		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids)
-		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),$10,ARRAY[$11::text])
+		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details)
+		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),$10,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)))
 		RETURNING `+chunkColumns, c.UID, c.Key, c.SessionID, c.CaptureStart, c.CaptureEnd,
-		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle).Scan(chunkFields(&out)...)
+		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane).Scan(chunkFields(&out)...)
 	return out, err == nil, err
 }
 

@@ -1,0 +1,93 @@
+package sessionstore
+
+import (
+	"context"
+	"slices"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+type UploadStatus struct {
+	JobID      string        `json:"job_id"`
+	Status     string        `json:"status"`
+	Files      int           `json:"total_files"`
+	Total      int           `json:"total_segments"`
+	Processed  int           `json:"processed_segments"`
+	Successful int           `json:"successful_segments"`
+	Failed     int           `json:"failed_segments"`
+	Lane       string        `json:"lane"`
+	PollAfter  int           `json:"poll_after_ms"`
+	Result     *UploadResult `json:"result,omitempty"`
+}
+
+type UploadResult struct {
+	New     []string `json:"new_memories"`
+	Updated []string `json:"updated_memories"`
+	Failed  int      `json:"failed_segments"`
+	Total   int      `json:"total_segments"`
+	Errors  []string `json:"errors"`
+}
+
+func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (UploadStatus, error) {
+	if err := a.Err(); err != nil {
+		return UploadStatus{}, err
+	}
+	status := UploadStatus{JobID: handle, Status: "queued", PollAfter: 3000}
+	rows, err := s.pool.Query(ctx, `SELECT c.state,
+		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
+		c.result IS NOT NULL,COALESCE(s.conversation_id,''),COALESCE(s.live,false),
+		COALESCE((c.upload_details->$2->>0)::integer,1), COALESCE(c.upload_details->$2->>1,'fresh')
+		FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
+		WHERE c.uid=$1 AND c.upload_ids @> ARRAY[$2::text]`, a.Tenant(), handle)
+	if err != nil {
+		return UploadStatus{}, err
+	}
+	defer rows.Close()
+	result := &UploadResult{New: []string{}, Updated: []string{}, Errors: []string{}}
+	for rows.Next() {
+		var state session.State
+		var deleted, dirty, hasResult, live bool
+		var cid string
+		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &cid, &live, &status.Files, &status.Lane); err != nil {
+			return UploadStatus{}, err
+		}
+		status.Total++
+		switch {
+		case deleted || state == session.Failed:
+			status.Failed++
+			status.Processed++
+		case state == session.Silent || state == session.Complete && (!hasResult || !dirty && cid != ""):
+			status.Successful++
+			status.Processed++
+			if hasResult && live {
+				result.Updated = append(result.Updated, cid)
+			} else if hasResult {
+				result.New = append(result.New, cid)
+			}
+		case state == session.Reserved || state == session.Complete:
+			status.Status = "processing"
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return UploadStatus{}, err
+	}
+	if status.Total == 0 {
+		return UploadStatus{}, session.ErrAbsent
+	}
+	if status.Processed == status.Total {
+		status.Status = "completed"
+		if status.Failed == status.Total {
+			status.Status = "failed"
+		}
+		status.PollAfter = 0
+		slices.Sort(result.New)
+		slices.Sort(result.Updated)
+		result.New, result.Updated = slices.Compact(result.New), slices.Compact(result.Updated)
+		result.Failed, result.Total = status.Failed, status.Total
+		status.Result = result
+	} else if status.Processed > 0 {
+		status.Status = "processing"
+	}
+	return status, nil
+}

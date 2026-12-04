@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
+	sessionHandler                       http.Handler
 	policy                               queue.Config
 	erase                                eraseConfig
 	gateway                              llmgateway.Config

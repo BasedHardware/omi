@@ -23,13 +23,18 @@ type Audio struct {
 
 type UploadStore interface {
 	Store
-	AdmitUpload(context.Context, queue.Admitting, string, []Chunk) ([]Chunk, bool, error)
+	AdmitUpload(context.Context, queue.Admitting, string, []Chunk, UploadDetails) ([]Chunk, bool, error)
 }
 
 type Intake struct {
 	Queue   *queue.Store
 	Store   UploadStore
 	Objects ObjectStore
+}
+
+type UploadDetails struct {
+	Files int
+	Lane  string
 }
 
 type UploadReceipt struct {
@@ -39,7 +44,7 @@ type UploadReceipt struct {
 }
 
 func (s Intake) Admit(ctx context.Context, uid string, in Audio) (Chunk, bool, error) {
-	receipt, err := s.AdmitUpload(ctx, uid, []Audio{in})
+	receipt, err := s.AdmitUpload(ctx, uid, []Audio{in}, UploadDetails{Files: 1, Lane: "fresh"})
 	if err != nil {
 		return Chunk{}, false, err
 	}
@@ -48,7 +53,7 @@ func (s Intake) Admit(ctx context.Context, uid string, in Audio) (Chunk, bool, e
 
 // AdmitUpload stages speech at deterministic, create-only keys and commits
 // all resulting chunks in one transaction under the tenant's erasure barrier.
-func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio) (UploadReceipt, error) {
+func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, details UploadDetails) (UploadReceipt, error) {
 	if uid == "" || len(input) == 0 || len(input) > 128 {
 		return UploadReceipt{}, ErrInvalid
 	}
@@ -79,7 +84,7 @@ func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio) (Upl
 				}
 			}
 			var err error
-			receipt.Chunks, receipt.Inserted, err = s.Store.AdmitUpload(ctx, a, handle, chunks)
+			receipt.Chunks, receipt.Inserted, err = s.Store.AdmitUpload(ctx, a, handle, chunks, details)
 			return err
 		})
 	})
