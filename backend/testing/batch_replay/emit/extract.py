@@ -1,12 +1,12 @@
 """Translate committed logical row transitions into batch decision records."""
 
-from .canonical import seconds
+from .canonical import instant, seconds
 from .records import decision
 
 # Scheduler, discovery and projection scheduling state has no durable effect of
 # its own. Restrict exceptions to known tables or known bookkeeping fields.
 BOOKKEEPING_TABLES = frozenset(
-    {'owners', 'queues', 'control', 'pull_claims', 'gpus', 'allowance_owners', 'merge_holds', 'backlog_release'}
+    {'owners', 'queues', 'control', 'pull_claims', 'gpus', 'allowance_holds', 'merge_holds', 'backlog_release'}
 )
 JOB_BOOKKEEPING = frozenset(
     {
@@ -66,16 +66,18 @@ def _job(key, before, after, now):
             'admission',
             disposition,
             shared={
-                'kind': after.get('unit_kind', 'conversation'),
-                'priority': after.get('admitted_priority', after.get('priority')),
+                'kind': 'record' if binding.get('record_origin') else 'sync_v2',
+                'priority': {0: 'fresh', 1: 'recent', 2: 'deep'}.get(
+                    after.get('admitted_priority', after.get('priority'))
+                ),
                 'privacy_generation': after.get('privacy_generation'),
                 'route': policy.get('stt_route'),
                 'own_key': policy.get('provider_reason') == 'byok',
-                'order_key': key,
+                'order_key': f"{binding.get('segment_ids', (key,)).index(key):04d}",
+                'duration': seconds(after['duration_seconds']),
             },
             issued=_issued(job=binding.get('job_id')),
-            duration={'duration_s': seconds(after['duration_seconds'])},
-            instant={'capture_at': after['capture_at']},
+            instant={'capture_at': instant(after['capture_at'])},
         )
     if state == 'leased' and after.get('token') != before.get('token'):
         yield record(
@@ -84,7 +86,7 @@ def _job(key, before, after, now):
             shared={'attempt': after['attempt']},
             issued=_issued(lease=after['token']),
             duration={'lease_s': seconds(after['lease_until'] - now)},
-            instant={'issued_at': now, 'lease_until': after['lease_until']},
+            instant={'issued_at': instant(now), 'expires_at': instant(after['lease_until'])},
         )
     if state == 'result_ready' and previous != state:
         result = after.get('result') or {}
@@ -99,8 +101,12 @@ def _job(key, before, after, now):
         available = after.get('available_at')
         yield record(
             boundary,
-            state,
-            shared={'attempt': after.get('attempt'), 'held': state == 'quarantined'},
+            {'retry': 'retry_scheduled', 'quarantined': 'held', 'dead_letter': 'dead_lettered'}[state],
+            shared={
+                'attempt': after.get('attempt'),
+                'held': state != 'retry',
+                'cause': after.get('dead_letter_reason') or after.get('quarantine_reason') or after.get('failure'),
+            },
             issued=_issued(lease=before.get('token')),
             duration={'retry_delay_s': seconds(available - now)} if state == 'retry' and available is not None else {},
         )
@@ -138,7 +144,7 @@ def _result(key, before, after):
                 'predecessor': after.get('previous_segment_id'),
                 'late': bool(after.get('late_capture')),
             },
-            instant={'capture_at': after['capture_at']},
+            instant={'capture_at': instant(after['capture_at'])},
         )
     state = after.get('projection_state')
     parts = after.get('projection_parts') or {}
@@ -155,7 +161,12 @@ def _result(key, before, after):
             speech = projection.get('speech_seconds')
             yield record(
                 boundary,
-                state,
+                {
+                    'projection_assign': 'assigned',
+                    'projection_part': 'appended',
+                    'projection_hold': 'held',
+                    'purge': 'purged',
+                }[boundary],
                 shared={'part_ids': sorted(parts)},
                 issued=_issued(outbox=after.get('projection_outbox_token')),
                 duration={'speech_s': seconds(speech)} if speech is not None else {},
@@ -208,17 +219,38 @@ def extract(table, key, before, after, now) -> tuple[list[dict], bool]:
                 new['owner_id'],
                 'accepted' if siblings else 'cache_hit',
                 issued={'job': key},
-                shared={'sibling_count': len(siblings), 'ledger_outcome': 'processing' if siblings else 'completed'},
+                shared={'sibling_count': len(siblings), 'ledger_outcome': 'created' if siblings else 'reused'},
             )
         ], True
     if table == 'content':
         owner, _, content = key.partition('/')
         status = new.get('status')
+        events = []
         if status != old.get('status') and status == 'completed':
-            return [
-                decision('upload_complete', 'upload', content, owner, status, shared={'completion_state': status})
-            ], True
-        return [], status == 'processing' and 'job_id' in new
+            events.append(
+                decision(
+                    'upload_complete',
+                    'upload',
+                    content,
+                    owner,
+                    status,
+                    shared={'completion_state': status, 'erased_siblings': 0},
+                )
+            )
+        if 'usage_committed_seconds' in new and new.get('usage_committed_seconds') != old.get(
+            'usage_committed_seconds'
+        ):
+            events.append(
+                decision(
+                    'usage_commit',
+                    'upload',
+                    content,
+                    owner,
+                    'committed',
+                    shared={'charged_s': seconds(new['usage_committed_seconds'])},
+                )
+            )
+        return events, bool(events or (status == 'processing' and 'job_id' in new))
     if table == 'conversations' and changed == {'record_lane_owner'}:
         owner, _, conversation = key.partition('/')
         return [

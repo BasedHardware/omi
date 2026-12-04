@@ -1,5 +1,6 @@
 """Canonical bytes for the batch-decision/v1 wire format."""
 
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_EVEN
 import hashlib
 import hmac
@@ -65,3 +66,7 @@ def transcript_digest(secret: bytes, owner: str, segments: list[dict]) -> str:
         for segment in segments
     ]
     return hmac.new(owner_digest_key(secret, owner), canonical(normalized), hashlib.sha256).hexdigest()
+
+
+def instant(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat().replace('+00:00', 'Z')

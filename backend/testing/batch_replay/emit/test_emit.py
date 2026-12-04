@@ -107,3 +107,15 @@ def test_extracts_boundary(table, before, after, boundary):
 
 def test_unknown_write_has_no_attribution():
     assert extract('new_table', 'id', {}, {'state': 'unknown'}, 3) == ([], False)
+
+
+def test_go_golden_wire_bytes():
+    golden = Path(__file__).resolve().parents[4] / 'backend-go/internal/batchcompare/testdata/golden'
+    paths = sorted(golden.glob('*.events.json'))
+    assert paths, 'merge the batchcompare wire contract before checking goldens'
+    count = 0
+    for path in paths:
+        for fixture in json.loads(path.read_bytes()):
+            assert canonical(fixture['record']) == fixture['canonical'].encode()
+            count += 1
+    assert count >= 30
