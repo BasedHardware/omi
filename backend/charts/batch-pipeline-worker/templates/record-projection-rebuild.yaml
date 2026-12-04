@@ -53,6 +53,8 @@ spec:
                 - {name: OMI_FIRESTORE_DATA_PLANE_PROJECT, value: {{ $root.Values.dataPlaneProject | quote }}}
                 {{- with $root.Values.firestoreDatabaseId }}
                 - {name: FIRESTORE_DATABASE_ID, value: {{ . | quote }}}
+                # Named Firestore databases require an explicit customer project.
+                - {name: OMI_CUSTOMER_DATA_PROJECT, value: {{ $root.Values.dataPlaneProject | quote }}}
                 {{- end }}
                 - {name: PUSHER_PROJECTION_DEBT_DURABLE_ENABLED, value: {{ $repair.projectionDebtDurableEnabled | quote }}}
                 - {name: RECORD_PROJECTION_SWEEP_ENABLED, value: {{ $root.Values.recordProjectionRebuild.sweepEnabled | quote }}}
