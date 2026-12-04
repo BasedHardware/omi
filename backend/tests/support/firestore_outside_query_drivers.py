@@ -69,6 +69,15 @@ def _driver(
 
 
 _driver(
+    'llm_gateway.gateway.notes_result_sweep.sweep_expired_notes_results',
+    neutrals={'now': NOW},
+    patchers=(lambda _: unittest.mock.patch.dict(os.environ, {'LLM_GATEWAY_NOTES_RESULT_SWEEP_ENABLED': 'on'}),),
+    profile='maintenance-keyed-notes-payload-expiry',
+    serving=False,
+)
+
+
+_driver(
     'utils.batch_pipeline.record_seal_nojob.discover',
     domains={'after': [None, f'users/{UID}/conversations/record']},
     neutrals={'limit': (128, 'bounds the operator discovery page only')},
