@@ -275,3 +275,23 @@ def test_relabelled_intent_still_blocks_custody_on_rerun(monkeypatch, capsys):
     store.pop('intent'), store.pop('retry')
     assert run() == 0
     assert _report(capsys)['unresolved'] == 0
+
+
+def test_reverse_synced_source_receipt_is_read_at_the_epoch(monkeypatch):
+    """A receipt that source TTL removed, then reverse sync re-created after the flip, has no genuine source time."""
+    original = EPOCH - timedelta(days=2)
+    path = 'batch_pipeline_prod_artifacts/owed'
+    reference = SimpleNamespace(path=path)
+    source = MagicMock()
+    source.document.return_value = reference
+    source.get_all.return_value = [SimpleNamespace(exists=True, reference=reference, create_time=COPIED)]
+    at_epoch = []
+
+    def historical(client, references, fields, read_time):
+        at_epoch.append(read_time)
+        return [SimpleNamespace(exists=True, reference=reference, create_time=original)]
+
+    monkeypatch.setattr(late_sweeps, '_historical_get_all', historical)
+    origin = late_sweeps.MigrationOrigin(source, EPOCH - timedelta(days=3), EPOCH)
+    assert origin.receipt_create_times([SimpleNamespace(reference=reference)]) == {path: original}
+    assert at_epoch == [EPOCH]

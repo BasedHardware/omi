@@ -110,7 +110,9 @@ class MigrationOrigin:
         times = {}
         for snapshot in self.client.get_all(references, field_paths=['owner_id']):
             self.reads += 1
-            if snapshot.exists:
+            # Reverse sync (target to source after the flip) can re-create a
+            # document on the source; only a create before the epoch is evidence.
+            if snapshot.exists and (self.epoch is None or snapshot.create_time < self.epoch):
                 times[snapshot.reference.path] = snapshot.create_time
         missing = [reference for reference in references if reference.path not in times]
         if missing and self.epoch is not None:
