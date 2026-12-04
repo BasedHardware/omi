@@ -229,7 +229,7 @@ def _spool_export_memories_json(uid: str) -> IO[str]:
             if not first:
                 spool.write(",\n")
             first = False
-            spool.write("    " + _dumps_record(memory.model_dump(mode="json"), indent=4))
+            spool.write("    " + _dumps_record(memory.model_dump(mode="python"), indent=4))
         spool.write("\n  ]")
         spool.seek(0)
         return spool
@@ -340,7 +340,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
             MemoryService().iter_portability_export_memories(uid, include_archive=True)
         )
         try:
-            yield from _yield_json_array(memory.model_dump(mode="json") for memory in memory_items)
+            yield from _yield_json_array(memory.model_dump(mode="python") for memory in memory_items)
         finally:
             memory_items.close()
     else:

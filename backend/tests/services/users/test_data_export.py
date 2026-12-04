@@ -736,6 +736,24 @@ def test_memory_spool_is_streamed_in_bounded_chunks(monkeypatch):
     assert json.loads("".join(chunks)) == [{"id": "large", "content": large_content}]
 
 
+def test_memory_spool_encodes_bytes_from_python_values(monkeypatch):
+    memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-bytes", "arguments": {"raw": b"\xff"}}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([memory])))),
+    )
+
+    spool = data_export._spool_export_memories_json("uid1")
+    try:
+        payload = json.loads(spool.read())
+    finally:
+        spool.close()
+
+    memory.model_dump.assert_called_once_with(mode="python")
+    assert payload == [{"id": "mem-bytes", "arguments": {"raw": {"$bytes_base64": "/w=="}}}]
+
+
 def test_frame_export_pulls_incrementally_instead_of_materializing_collection(monkeypatch):
     monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
