@@ -89,6 +89,11 @@ class CITierTests(unittest.TestCase):
                 HAS_JOURNEYS="false",
                 HAS_ANDROID="false",
                 HAS_IOS="false",
+                GENERATED_EXPECTED="false",
+                JOURNEYS_EXPECTED="false",
+                ANDROID_COMPILE_EXPECTED="false",
+                ANDROID_UNIT_EXPECTED="false",
+                IOS_EXPECTED="false",
                 GENERATED_FILES_RESULT="skipped",
                 ANALYZE_AND_TEST_RESULT="skipped",
                 DART_TIMEZONE_KIRITIMATI_RESULT="skipped",
@@ -158,6 +163,11 @@ class CITierTests(unittest.TestCase):
                 DART_TIMEZONE_KIRITIMATI_RESULT="success",
                 DART_TIMEZONE_PAGO_PAGO_RESULT="success",
                 DART_TIMEZONE_EXPECTED="true",
+                GENERATED_EXPECTED="false",
+                JOURNEYS_EXPECTED="false",
+                ANDROID_COMPILE_EXPECTED="false",
+                ANDROID_UNIT_EXPECTED="false",
+                IOS_EXPECTED="false",
                 GITHUB_STEP_SUMMARY=str(Path(temp) / "summary"),
             )
             result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
@@ -170,7 +180,7 @@ class CITierTests(unittest.TestCase):
                         env[zone] = conclusion
                         result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
                         self.assertEqual(result.returncode, 1)
-                        self.assertIn("Required Dart far-timezone suite did not pass", result.stderr)
+                        self.assertIn("Required Dart Tests Pacific/", result.stderr)
                 env[zone] = "success"
 
     def run_issue_bot(self, result: str, expected: str, title: str):
