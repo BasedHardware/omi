@@ -168,7 +168,9 @@ func assertSettlement(t *testing.T, compute Compute, report Settlement, want rul
 
 func TestVoluntaryReleaseKeepsBatchAttemptAndUsesRuleDueTime(t *testing.T) {
 	t.Parallel()
-	h := queuetest.Open(t, queuetest.Policy(), Declarations()...)
+	policy := queuetest.Policy()
+	policy.MaxAttempts = 1
+	h := queuetest.Open(t, policy, Declarations()...)
 	compute, memory := newComputeTest(h.Store)
 	lease := claimGPU(t, compute, memory.unit).Lease
 	assertSettlement(t, compute, Settlement{Lease: lease, Action: rules.ComputeRelease}, rules.ComputeRetry, true, nil)
@@ -202,6 +204,7 @@ func testReclaimedLease(t *testing.T, attemptsCap int, want rules.ComputeDisposi
 	t.Helper()
 	policy := queuetest.Policy()
 	policy.Lease = time.Second
+	policy.MaxAttempts = 1
 	h := queuetest.Open(t, policy, Declarations()...)
 	compute, memory := newComputeTest(h.Store)
 	before := claimGPU(t, compute, memory.unit)
