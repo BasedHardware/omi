@@ -37,3 +37,4 @@ predecessor edges. The account-wipe coordinator deletes objects before
 | Erasing one tenant removes each populated batch table row and prevents reseeding. | `TestEraseQueueLeavesZeroRowsInEveryBatchTable` |
 | Scoped erasure requires a fence and retains rows until the exact object generation is acknowledged. | `TestScopedEraseRequiresFenceAndExactObjectGeneration` |
 | Projection advances in order and accepts only identical settlement replays. | `TestProjectionSettlesAndReplaysCommittedEntry` |
+| External settlement rolls back the result and attempt when the queue transition fails. | `TestExternalSettlementRollsBackWhenQueueRefuses` |
