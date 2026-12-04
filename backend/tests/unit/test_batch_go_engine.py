@@ -10,7 +10,7 @@ from config.policy import BatchUnitPolicy
 from database.batch_engine_pin import EnginePin
 from database.batch_pipeline_intake import admit
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
-from utils.batch_pipeline import go_engine, intake
+from utils.batch_pipeline import go_engine, intake, scheduler
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.scheduler import owner_key
@@ -172,7 +172,9 @@ def test_unpinned_intake_has_identical_documents_response_bytes_and_reads(monkey
         response = intake.start_response(intake.durable_status(store, OWNER, 'bp_original'))
         return (response.body, dict(response.headers), store.rows, reads[:])
 
-    baseline = run(admit)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(scheduler, 'require_python_admission', lambda owner: None)
+        baseline = run(admit)
     edge = run(lambda *a, **kw: go_engine.attempt_python_admission(admit, *a, **kw))
     assert baseline == edge
     assert baseline[3].count(('owners', KEY)) == 1

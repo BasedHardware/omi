@@ -5,6 +5,7 @@ import json
 import os
 import struct
 from threading import Event
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -35,7 +36,10 @@ def plane(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_intake_racing_pin_flip_has_one_engine_and_follows_bound_handle(plane, monkeypatch, tmp_path):
+@pytest.mark.parametrize('lost_response', [False, True])
+async def test_intake_racing_pin_flip_has_one_engine_and_follows_bound_handle(
+    plane, monkeypatch, tmp_path, lost_response
+):
     from config.policy import BatchUnitPolicy
     from database.batch_pipeline_store import FirestoreTransaction
     from tests.unit.test_batch_pipeline_artifacts import ObjectClient
@@ -59,6 +63,14 @@ async def test_intake_racing_pin_flip_has_one_engine_and_follows_bound_handle(pl
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: LegacySyncMode.DARK)
     monkeypatch.setattr(intake, 'admission_language_exclusion_enabled', lambda: False)
     monkeypatch.setattr(go_engine, 'switch_open', lambda: True)
+
+    async def classify_without_model(*args, **kwargs):
+        return (
+            SimpleNamespace(language='en', parakeet_safe=True, evidence='declared', confidence=None, probe_seconds=0),
+            None,
+        )
+
+    monkeypatch.setattr(intake, '_classify_unit', classify_without_model)
     monkeypatch.setattr(
         go_engine,
         'archive_references',
@@ -82,7 +94,9 @@ async def test_intake_racing_pin_flip_has_one_engine_and_follows_bound_handle(pl
         assert not list(client.collection(f'{store.namespace}_jobs').stream())
         content = f"{uid}/{envelope['content_id']}"
         store.run(lambda tx: tx.put('content', content, {'engine': 'go', 'job_id': envelope['upload_id']}))
-        raise go_engine.GoAdmissionUnavailable('synthetic lost reply after binding')
+        if lost_response:
+            raise go_engine.GoAdmissionUnavailable('synthetic lost reply after binding')
+        return {'version': 1, 'disposition': 'accepted', 'upload_id': envelope['upload_id']}
 
     monkeypatch.setattr(go_engine, 'submit', workerd)
     args = {
@@ -113,7 +127,16 @@ async def test_intake_racing_pin_flip_has_one_engine_and_follows_bound_handle(pl
     finally:
         flipped.set()
         first = await client_request
-    assert first.status_code == 503
+    assert first.status_code == (503 if lost_response else 202)
+    if not lost_response:
+        assert json.loads(first.body) == {
+            'job_id': 'bp_first_handle',
+            'status': 'queued',
+            'total_files': 1,
+            'total_segments': 1,
+            'poll_after_ms': 3000,
+            'lane': 'backfill',
+        }
     second = await intake.accept_upload(job_id='different_handle', **args)
     assert second.status_code == 409
     assert json.loads(second.body)['job_id'] == 'bp_first_handle'
