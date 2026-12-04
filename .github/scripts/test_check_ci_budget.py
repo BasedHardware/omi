@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_ci_budget import refresh, totals, validate
+from check_ci_budget import inventory, refresh, totals, validate
 
 WORKFLOW = """name: Fixture
 on:
@@ -18,6 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     steps: []
 """
+MERGE_GROUP_WORKFLOW = WORKFLOW.replace(
+    "  pull_request:\n    branches: main\n",
+    "  pull_request:\n    branches: main\n  merge_group:\n    types: [checks_requested]\n",
+)
 
 
 class BudgetTests(unittest.TestCase):
@@ -61,6 +65,16 @@ class BudgetTests(unittest.TestCase):
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
 
+    def test_dynamic_matrix_uses_its_declared_runner_bound(self):
+        workflow = WORKFLOW.replace(
+            "    steps: []",
+            "    strategy:\n      max-parallel: 8\n      matrix:\n        shard: ${{ fromJSON(needs.plan.outputs.shards) }}\n    steps: []",
+        )
+        (self.path.parent / "fixture.yml").write_text(workflow)
+        job = inventory(self.root)["jobs"]["fixture.yml/test"]
+        self.assertEqual(job["matrix_size"], 8)
+        self.assertEqual(job["runner_counts"], {"linux": 8})
+
     def test_runner_upgrade_needs_budget_and_rationale(self):
         self.path.write_text(WORKFLOW.replace("ubuntu-latest", "macos-latest"))
         refresh(self.root)
@@ -82,6 +96,42 @@ class BudgetTests(unittest.TestCase):
         data["caps_rationale"] = "Intentional fixture"
         self.save(data)
         self.assertIn("exceeds cap", " ".join(validate(self.root, self.base)))
+
+    def test_pr_dispatcher_preserves_reusable_worker_cost(self):
+        data = copy.deepcopy(self.base)
+        expected = totals(data)[0]
+        data["workflows"]["fixture.yml"]["triggers"] = {"workflow_call": {}}
+        data["workflows"]["dispatcher.yml"] = {"triggers": {"pull_request": {}}}
+        call = dict(data["jobs"]["fixture.yml/test"], reusable="./.github/workflows/fixture.yml",
+                    runner_counts={"reusable": 1})
+        data["jobs"]["dispatcher.yml/call"] = call
+        self.assertEqual(totals(data)[0], expected)
+
+    def test_dispatcher_sample_and_critical_path_include_called_jobs(self):
+        self.path.write_text(WORKFLOW.replace("pull_request:", "workflow_call:").replace("    branches: main\n", ""))
+        dispatcher = self.path.parent / "dispatcher.yml"
+        dispatcher.write_text("""name: Dispatcher
+on: pull_request
+jobs:
+  route:
+    runs-on: ubuntu-slim
+    steps: []
+  call:
+    name: Priority
+    needs: route
+    uses: BasedHardware/omi/.github/workflows/fixture.yml@main
+  gate:
+    runs-on: ubuntu-slim
+    needs: call
+    steps: []
+""")
+        runs, jobs = self.root / "runs", self.root / "jobs"
+        runs.write_text("1\tDispatcher\n2\tDispatcher\n")
+        jobs.write_text("".join(f"{run}\tPriority / test\tsuccess\t2026-01-01T00:00:00Z\t2026-01-01T00:04:00Z\n"
+                                for run in (1, 2)))
+        data = refresh(self.root, (runs, jobs), reseed=True)
+        self.assertEqual(data["jobs"]["fixture.yml/test"]["expected_runs_per_day"], 2)
+        self.assertEqual(totals(data)[1], 15)
 
     def test_refresh_preserves_human_fields(self):
         data = copy.deepcopy(self.base)
@@ -116,6 +166,48 @@ class BudgetTests(unittest.TestCase):
         reseeded = refresh(self.root, reseed=True)
         self.assertEqual(reseeded["jobs"]["fixture.yml/test"]["expected_runs_per_day"], 2)
         self.assertEqual(totals(reseeded), before)
+
+    def test_merge_group_forecast_is_separate_from_pr_frequency(self):
+        self.path.write_text(MERGE_GROUP_WORKFLOW)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_merge_group_runs_per_day"] = 4
+        row["rationale"] = "Forecast four merge-group checks per day separately from PR events"
+        data["workflows"]["fixture.yml"]["rationale"] = "Fixture workflow with a reviewed merge-group forecast"
+        self.save(data)
+
+        self.assertEqual(validate(self.root, self.base), [])
+        self.assertEqual(totals(data)[0]["linux"], row["budget_p50_minutes"] * 5)
+        self.assertEqual(refresh(self.root)["jobs"]["fixture.yml/test"]["expected_merge_group_runs_per_day"], 4)
+
+    def test_queue_inactive_job_can_record_zero_merge_group_runs(self):
+        manual_workflow = WORKFLOW.replace(
+            "    steps: []", "    if: github.event_name == 'workflow_dispatch'\n    steps: []"
+        )
+        self.path.write_text(manual_workflow)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(manual_workflow.replace(
+            "  pull_request:\n    branches: main\n",
+            "  pull_request:\n    branches: main\n  merge_group:\n    types: [checks_requested]\n",
+        ))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_merge_group_runs_per_day"] = 0
+        row["rationale"] = "This manual-only job remains skipped on merge groups"
+        data["workflows"]["fixture.yml"]["rationale"] = "Fixture workflow with a reviewed merge-group forecast"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_merge_group_trigger_requires_a_forecast_or_explicit_rationale(self):
+        self.path.write_text(MERGE_GROUP_WORKFLOW)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["rationale"] = self.base["jobs"]["fixture.yml/test"]["rationale"]
+        self.save(data)
+        self.assertIn("merge_group trigger needs", " ".join(validate(self.root, self.base)))
 
     def test_nightly_attribution_cannot_hide_existing_pr_cost(self):
         data = copy.deepcopy(self.base)

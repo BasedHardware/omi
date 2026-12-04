@@ -5,6 +5,7 @@
 #include <math.h> // For float conversion in logs
 #include <shell/shell_bt_nus.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/hci.h>
@@ -18,6 +19,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/ring_buffer.h>
 
 #include "accel.h"
@@ -621,6 +623,22 @@ static const struct bt_data bt_ad[] = {
 
 /* BLE RX publishes only pending bytes. HCI calls consume a worker-local snapshot. */
 static char adv_device_name[MAX_DEVICE_NAME_LEN] = CONFIG_BT_DEVICE_NAME;
+/* Initialized once at boot, before advertising or accepting a rename. */
+#define SHORT_UNIT_ID_LEN 4
+static char default_device_name[sizeof(CONFIG_BT_DEVICE_NAME " 0000")] = CONFIG_BT_DEVICE_NAME;
+BUILD_ASSERT(sizeof(default_device_name) <= MAX_DEVICE_NAME_LEN, "Default name must fit alongside DIS");
+
+static void prepare_default_device_name(void)
+{
+    char unit_id[UNIT_ID_HEX_LEN + 1];
+    if (unit_id_get(unit_id, sizeof(unit_id)) == 0) {
+        snprintf(default_device_name,
+                 sizeof(default_device_name),
+                 CONFIG_BT_DEVICE_NAME " %.4s",
+                 &unit_id[UNIT_ID_HEX_LEN - SHORT_UNIT_ID_LEN]);
+    }
+}
+
 static struct k_spinlock adv_name_lock;
 static struct k_work_delayable adv_name_update_work;
 static uint32_t adv_name_generation;
@@ -688,7 +706,7 @@ static void adv_name_update_work_handler(struct k_work *work)
 
 static void stage_advertising_name(const char *name)
 {
-    const char *resolved = (name != NULL && name[0] != '\0') ? name : CONFIG_BT_DEVICE_NAME;
+    const char *resolved = (name != NULL && name[0] != '\0') ? name : default_device_name;
     k_spinlock_key_t key = k_spin_lock(&adv_name_lock);
     strncpy(adv_device_name, resolved, sizeof(adv_device_name) - 1);
     adv_device_name[sizeof(adv_device_name) - 1] = '\0';
@@ -1517,7 +1535,7 @@ static int ensure_local_ble_identity(void)
 
 #define NET_BUFFER_HEADER_SIZE 3
 #define ATT_NOTIFICATION_HEADER_SIZE 3 // ATT opcode (1 byte) and attribute handle (2 bytes)
-#define RING_BUFFER_HEADER_SIZE 2
+#define RING_BUFFER_HEADER_SIZE 6      // encoded length + DMA frame ordinal
 static uint8_t tx_queue[NETWORK_RING_BUF_SIZE * (CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE)];
 static uint8_t tx_buffer[CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE];
 static uint8_t tx_buffer_2[CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE];
@@ -1525,7 +1543,7 @@ static uint32_t tx_buffer_size = 0;
 static struct ring_buf ring_buf;
 K_SEM_DEFINE(tx_queue_sem, 0, NETWORK_RING_BUF_SIZE);
 
-static bool write_to_tx_queue(uint8_t *data, size_t size)
+static bool write_to_tx_queue(uint8_t *data, size_t size, uint32_t frame)
 {
 #ifdef CONFIG_OMI_ENABLE_MONITOR
     // Increment the counter
@@ -1540,6 +1558,7 @@ static bool write_to_tx_queue(uint8_t *data, size_t size)
     // Copy data (TODO: Avoid this copy)
     tx_buffer_2[0] = size & 0xFF;
     tx_buffer_2[1] = (size >> 8) & 0xFF;
+    sys_put_le32(frame, tx_buffer_2 + 2);
     memcpy(tx_buffer_2 + RING_BUFFER_HEADER_SIZE, data, size);
 
     // Write to ring buffer
@@ -1610,6 +1629,12 @@ static uint16_t packet_next_index = 0;
 // Define buffer sizes based on configuration and potential MTU
 #define MAX_POSSIBLE_MTU 517
 static uint8_t pusher_temp_data[MAX_POSSIBLE_MTU];
+
+bool transport_audio_streaming(struct bt_conn *conn)
+{
+    return conn && capture_mute_should_capture() && current_mtu >= MINIMAL_PACKET_SIZE &&
+           bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+}
 
 static bool push_to_gatt(struct bt_conn *conn)
 {
@@ -1829,6 +1854,7 @@ void pusher(void)
                 sent = push_to_gatt(conn);
             }
 
+            button_audio_frame(conn, sys_get_le32(tx_buffer + 2), sent, packet_next_index);
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
             uint32_t live_session = storage_live_session();
             if (live_session != last_pack_session) {
@@ -1984,9 +2010,12 @@ int transport_start_safe(void)
     if (err) {
         return err;
     }
+    /* Recovery skips settings_load(), but the DIS runtime setter only updates RAM. */
+    (void) unit_id_publish();
+    prepare_default_device_name();
     const struct bt_data bt_sd[] = {
         BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(BT_UUID_DIS_VAL)),
-        BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
+        BT_DATA(BT_DATA_NAME_COMPLETE, default_device_name, strlen(default_device_name)),
     };
     err = bt_le_adv_start(BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONNECTABLE, 1600, 3200, NULL),
                           bt_ad,
@@ -2101,6 +2130,7 @@ int transport_start()
     bt_gatt_service_register(&storage_service);
 #endif
     bt_gatt_service_register(&diagnostics_service);
+    prepare_default_device_name();
     stage_advertising_name(app_settings_get_device_name());
     err = apply_advertising_name(true);
     if (err) {
@@ -2165,9 +2195,9 @@ struct bt_conn *get_current_connection_ref(void)
     return conn;
 }
 
-int broadcast_audio_packets(uint8_t *buffer, size_t size)
+int broadcast_audio_packets(uint8_t *buffer, size_t size, uint32_t frame)
 {
-    if (!write_to_tx_queue(buffer, size)) {
+    if (!write_to_tx_queue(buffer, size, frame)) {
         return -1;
     }
     return 0;

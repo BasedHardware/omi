@@ -124,6 +124,12 @@ Run service, traffic, runtime env, GKE workload, or the `:latest` tag. If the
 re-push it. The run summary prints the follow-up
 `gcp_backend_listen_helm.yml ... image_tag=<sha7>` dispatch.
 
+In prod, the same workflow also takes `image_reference` in place of `image_tag`: one
+`gcr.io/<project>/backend@sha256:<digest>` reference, such as the digest the
+`build-only` summary records. It deploys that exact image instead of whatever
+the `<sha7>` tag points at. The digest must be labelled with a commit the
+checked-out source contains, and the two inputs are never given together.
+
 ## Runtime env source of truth
 
 Cloud Run env and secret bindings are declared in `backend/deploy/runtime_env.yaml` and rendered by `backend/scripts/render_backend_runtime_env.py`. After changing the manifest, run `./scripts/pre-deploy-check.sh`.

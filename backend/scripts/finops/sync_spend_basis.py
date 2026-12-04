@@ -37,6 +37,7 @@ TAXONOMY = {
     'pinecone': (True, True, 'pinecone'),
     'saas_product_runtime': (True, False, None),
     'saas_engineering_tooling': (True, False, None),
+    'saas_coding_plans': (False, False, None),
     'saas_unknown': (True, False, None),
     'saas_posthog': (True, False, None),
     'saas_company_overhead': (False, False, None),  # ruling 18 class memo

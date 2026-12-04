@@ -8,6 +8,7 @@ from typing import Protocol, Sequence
 
 
 from config.batch_pipeline import Priority
+from config.batch_pipeline_protected_share import MAX_DURATION_SECONDS
 from config.batch_language_recovery import language_guarded, below_silence_threshold, guarded_exhausted
 from config.batch_pipeline_empty_asr import language_guarded_empty_close_enabled
 from utils.batch_pipeline.capacity import PoolCapacity as PoolCapacity
@@ -15,6 +16,7 @@ from utils.batch_pipeline.errors import validate_worker_failure
 from utils.observability.reasons import WorkerValidationReason, WorkOutcome, reason_values
 
 MAX_PROJECTION_PARTS = 128
+MAX_CAPTURE_DURATION_SECONDS = MAX_DURATION_SECONDS
 
 # The worker's fetch_decode check admits decoded audio up to 0.1s longer than
 # the admitted capture, and its span edges ride that decoded sample clock, so
@@ -70,6 +72,12 @@ def projection_speech_spans(payload: dict, duration: float) -> list[dict[str, fl
     return spans
 
 
+TAIL_PRIORITY_ARM = 'tail_priority_arm'
+TAIL_PRIORITY_CONTROL = 'control'
+TAIL_PRIORITY_SERVED = 'served'
+TAIL_PRIORITY_ARMS = (TAIL_PRIORITY_CONTROL, TAIL_PRIORITY_SERVED)
+
+
 @dataclass(frozen=True)
 class WorkItem:
     segment_id: str
@@ -95,6 +103,7 @@ class WorkItem:
     source_reuse_key: str | None = None
     source_alias_of: str | None = None
     source_conversation_ids: tuple[str, ...] = ()
+    receipt_clock_group: str | None = None  # Relative Home placement within a single estimated-time upload.
 
     @classmethod
     def from_dict(cls, value: dict) -> 'WorkItem':
@@ -112,6 +121,8 @@ class WorkItem:
             value.pop('capture_time_trust')
         if self.capture_source_conversation_id is None:
             value.pop('capture_source_conversation_id')
+        if self.receipt_clock_group is None:
+            value.pop('receipt_clock_group')
         if self.source_reuse_key is None:
             value.pop('source_reuse_key')
         if self.source_alias_of is None:
@@ -147,7 +158,7 @@ class WorkItem:
             raise ValueError('audio_uri must be a bounded durable reference')
         if not math.isfinite(self.capture_at) or self.capture_at < 0:
             raise ValueError('capture_at must be a UTC epoch timestamp')
-        if not math.isfinite(self.duration_seconds) or not 0 < self.duration_seconds <= 7200:
+        if not math.isfinite(self.duration_seconds) or not 0 < self.duration_seconds <= MAX_CAPTURE_DURATION_SECONDS:
             raise ValueError('audio duration must be in (0, 7200]')
         if self.conversation_id is not None and (
             not self.conversation_id or len(self.conversation_id) > 128 or '/' in self.conversation_id
@@ -169,6 +180,13 @@ class WorkItem:
             raise ValueError('shadow must be boolean')
         if self.language_receipt_enabled is not None and self.language_receipt_enabled is not True:
             raise ValueError('language_receipt_enabled must be true or absent')
+        if self.receipt_clock_group is not None and (
+            self.capture_time_trust != 'untrusted'
+            or type(self.receipt_clock_group) is not str
+            or len(self.receipt_clock_group) != 64
+            or any(c not in '0123456789abcdef' for c in self.receipt_clock_group)
+        ):
+            raise ValueError('receipt clock group requires an untrusted span and a bounded digest')
         if self.capture_time_trust not in (None, 'untrusted'):
             raise ValueError('capture_time_trust must be untrusted or absent')
         Priority(self.priority)

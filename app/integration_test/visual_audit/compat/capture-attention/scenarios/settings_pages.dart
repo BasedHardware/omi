@@ -1,6 +1,6 @@
 // Settings subpages reached from the settings group pages: developer, plan and usage, account
-// deletion, transcription, language, notifications, integrations, phone calls, people, payments
-// and the guided voice profile.
+// deletion, transcription, language, notifications, integrations, phone calls, people and
+// payments.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,8 +13,6 @@ import 'package:omi/backend/http/api/goals.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/pages/goals/goals_page.dart';
 import 'package:omi/providers/goals_provider.dart';
-import 'package:omi/pages/onboarding/guided_voice_controller.dart';
-import 'package:omi/pages/onboarding/speech_profile_widget.dart';
 import 'package:omi/pages/payments/payments_page.dart';
 import 'package:omi/pages/payments/stripe_connect_setup.dart';
 import 'package:omi/pages/settings/delete_account.dart';
@@ -321,61 +319,7 @@ final settingsPagesScenarios = <AuditScenario>[
       );
     },
   ),
-  AuditScenario(
-    id: 'settings-voice-profile',
-    title: 'Voice profile guided introduction, first prompt',
-    page: 'lib/pages/onboarding/speech_profile_widget.dart (SpeechProfileWidget)',
-    state: 'Guided voice controller opened from Settings with a no-op microphone and network',
-    run: (a) async {
-      await a.pump(
-        _voiceProfile(
-          GuidedVoiceController(_SilentGuidedVoiceIO(), flowSource: 'settings'),
-        ),
-        scaffold: false,
-      );
-      await a.shot(
-        'Open Voice Profile from Settings: first prompt, progress and Start',
-      );
-    },
-  ),
-  AuditScenario(
-    id: 'settings-voice-profile-review',
-    title: 'Voice profile guided introduction, review step',
-    page: 'lib/pages/onboarding/speech_profile_widget.dart (SpeechProfileWidget)',
-    state: 'Guided voice controller past the last prompt holding one answer and one goal',
-    run: (a) async {
-      final flow = GuidedVoiceController(_SilentGuidedVoiceIO(), flowSource: 'settings')
-        ..promptIndex = GuidedVoiceController.promptCount
-        ..answers.addAll([
-          IntroductionAnswer(
-            'I live in Austin and work on developer tools.',
-            Uint8List(0),
-            'answer-1',
-          ),
-          IntroductionAnswer(
-            'Launch my own studio next year.',
-            Uint8List(0),
-            'answer-2',
-            isGoal: true,
-          ),
-        ]);
-      await a.pump(_voiceProfile(flow), scaffold: false);
-      await a.shot(
-        'Every prompt answered: the review lists each answer, editable, with Save & Finish',
-      );
-    },
-  ),
 ];
-
-Widget _voiceProfile(GuidedVoiceController flow) => Scaffold(
-      appBar: AppBar(leading: const OmiBackButton()),
-      body: SpeechProfileWidget(
-        flowSource: 'settings',
-        controller: flow,
-        goNext: () {},
-        onSkip: () {},
-      ),
-    );
 
 class _NoNumbersPhoneCallProvider extends PhoneCallProvider {
   _NoNumbersPhoneCallProvider() : super.forTesting();
@@ -385,31 +329,6 @@ class _NoNumbersPhoneCallProvider extends PhoneCallProvider {
   List<VerifiedPhoneNumber> get verifiedNumbers => const [];
   @override
   Future<void> loadVerifiedNumbers() async {}
-}
-
-/// No microphone, network or on-device transcription behind the guided introduction.
-class _SilentGuidedVoiceIO implements GuidedVoiceIO {
-  @override
-  bool get livePreview => false;
-  @override
-  Future<void> prepare() async {}
-  @override
-  Future<void> start(
-    void Function(Uint8List) onAudio,
-    VoidCallback onInterrupted,
-  ) async {}
-  @override
-  Future<void> stop() async {}
-  @override
-  Future<String> transcribe(Uint8List pcm) async => '';
-  @override
-  Future<bool> enroll(Uint8List pcm) async => true;
-  @override
-  Future<bool> remember(String text) async => true;
-  @override
-  Future<bool> saveGoal(String text, String idempotencyKey) async => true;
-  @override
-  Future<void> close() async {}
 }
 
 /// PlansSheet borrows its animation controllers from the page that opens it.

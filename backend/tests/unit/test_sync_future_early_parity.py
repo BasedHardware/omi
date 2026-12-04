@@ -114,6 +114,11 @@ def test_early_upload_job_and_context_documents_equal_main(
     baseline.WorkItem = main_module('backend/utils/batch_pipeline/contracts.py', monkeypatch).WorkItem
     records = []
     for module, endpoint in [(baseline, main_endpoint()), (intake, router.sync_local_files_v2)]:
+        # The replay pins the UUID for document parity. Give each service its
+        # own writable filesystem so both requests own a fresh staging directory.
+        service_directory = tmp_path / ('baseline' if module is baseline else 'candidate')
+        service_directory.mkdir()
+        monkeypatch.chdir(service_directory)
         store = MemoryStore()
         store.namespace = 'batch_pipeline_dev'
         contexts = []
@@ -193,15 +198,17 @@ def test_early_upload_job_and_context_documents_equal_main(
                 'ledgers': {key: row for (table, key), row in store.rows.items() if table == 'content'},
             }
         )
-    # Preserve exact parity for every old field; assert the two approved server
-    # measurement fields explicitly instead of discarding them from actual data.
+    # Preserve exact parity for every old field and assert the additive upload
+    # measurements and owner-cancel receipt fields explicitly.
     expected = deepcopy(records[0])
     for context in expected['contexts']:
-        context.update(upload_arrived_at=NOW, upload_entitlement='unknown')
+        context.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     for receipt in expected['intakes'].values():
-        receipt.update(upload_arrived_at=NOW, upload_entitlement='unknown')
+        receipt.update(
+            upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios', raw_capture_paths=[]
+        )
     for ledger in expected['ledgers'].values():
-        ledger.update(upload_arrived_at=NOW, upload_entitlement='unknown')
+        ledger.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     if expected_hold is not None:
         for row in [*expected['contexts'], *expected['intakes'].values(), *expected['ledgers'].values()]:
             row['upload_hold_state'] = expected_hold
@@ -296,6 +303,12 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
                 )
             else:
                 actual, baseline = without_unrelated_functions(actual), without_unrelated_functions(baseline)
+                # Owner cancellation needs the original archive paths on legacy hold receipts.
+                # Placement and all surrounding behavior still compare byte for byte.
+                for holds in ('cap_hold_receipts', 'cap_holds'):
+                    original = f"ledger_extra = {{'hold_ids': list({holds})}}"
+                    assert baseline.count(original) == 1
+                    baseline = baseline.replace(original, original[:-1] + ", 'raw_capture_paths': raw_capture_paths}")
         assert actual == baseline, path
 
 

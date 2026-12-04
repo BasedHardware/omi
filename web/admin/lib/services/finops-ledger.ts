@@ -21,12 +21,15 @@ export const LEDGER_BASIS = "2026-11-28.1";
 export const LEDGER_READ_DAYS = 70;
 
 const WINDOW = `date BETWEEN DATE_SUB(@today, INTERVAL @days DAY) AND DATE_SUB(@today, INTERVAL 1 DAY)`;
+const PLAN_WINDOW = `date BETWEEN DATE_SUB(@today, INTERVAL 34 DAY) AND DATE_SUB(@today, INTERVAL 1 DAY)`;
 
 /**
  * ONE statement, so the line rows and margin_daily's totals come from the same
  * table snapshot: two jobs could straddle a producer load and stack one run's
- * lines against another run's totals (review r1 P1). margin_daily is a view
- * over spend_daily; BigQuery reads every table of a statement at one time.
+ * lines against another run's totals. BigQuery reads all tables in a statement
+ * from one snapshot. The revision hashes the selected accounting rows and
+ * plan MRR. Mercury can rewrite an identical row under a new run ID without
+ * invalidating the allocation.
  */
 export const LEDGER_QUERY = `
 WITH latest AS (
@@ -36,6 +39,35 @@ WITH latest AS (
     AND status != 'provisional'
   QUALIFY run_id = FIRST_VALUE(run_id) OVER (
     PARTITION BY date, source ORDER BY computed_at DESC, run_id DESC)
+), book AS (
+  SELECT date, plan, mrr_usd
+  FROM \`based-hardware.omi_finops.plan_revenue_daily\`
+  WHERE ${PLAN_WINDOW}
+  QUALIFY run_id = FIRST_VALUE(run_id) OVER (
+    PARTITION BY date ORDER BY computed_at DESC, run_id DESC)
+), revisions AS (
+  SELECT date, TO_HEX(SHA256(TO_JSON_STRING(ARRAY_AGG(payload ORDER BY payload)))) AS revision
+  FROM (
+    SELECT date, TO_JSON_STRING(STRUCT('spend' AS kind, source, line, status, basis_version,
+      basis_class, in_margin_basis, in_all_in, CAST(usd AS STRING) AS usd)) AS payload FROM latest
+    UNION ALL
+    SELECT date, TO_JSON_STRING(STRUCT('revenue' AS kind, plan,
+      CAST(mrr_usd AS STRING) AS mrr_usd)) AS payload FROM book
+  )
+  GROUP BY date
+), plan_rows AS (
+  -- These nullable fields may not exist yet in a reader-first rollout.
+  SELECT date, segment, component, usd, run_id, inputs_settled,
+    JSON_VALUE(TO_JSON_STRING(unit), '$.basis_version') AS basis_version,
+    JSON_VALUE(TO_JSON_STRING(unit), '$.settlement_revision') AS revision
+  FROM \`based-hardware.omi_finops.unit_cost_daily\` AS unit
+  WHERE ${PLAN_WINDOW} AND segment_type = 'plan'
+  QUALIFY DENSE_RANK() OVER (
+    PARTITION BY date ORDER BY computed_at DESC, run_id DESC) = 1
+), plan_segments AS (
+  SELECT DISTINCT date, segment FROM plan_rows WHERE component = 'variable_total'
+  UNION DISTINCT SELECT date, plan FROM book
+  UNION DISTINCT SELECT date, 'unattributed' FROM plan_rows
 ), lines AS (
   SELECT FORMAT_DATE('%F', date) AS day, line, in_all_in, in_margin_basis, basis_class,
     SUM(usd) AS usd,
@@ -48,11 +80,21 @@ WITH latest AS (
 ), margin AS (
   SELECT FORMAT_DATE('%F', date) AS day, basis_version, current_basis, complete,
     variable_usd, all_in_usd, memo_usd, mrr_usd, revenue_day_usd,
+    CAST(ROUND(CAST(variable_usd AS NUMERIC) * 100) AS INT64) AS variable_cents,
+    CAST(ROUND(CAST(all_in_usd AS NUMERIC) * 100) AS INT64) AS all_in_cents,
     variable_margin_pct, all_in_margin_pct,
     variable_usd_7d, all_in_usd_7d, revenue_day_usd_7d,
     variable_margin_pct_7d, all_in_margin_pct_7d
   FROM \`based-hardware.omi_finops.margin_daily\`
   WHERE ${WINDOW}
+), matched_plans AS (
+  SELECT FORMAT_DATE('%F', p.date) AS day, p.segment, p.component, p.usd, p.run_id
+  FROM plan_rows AS p
+  JOIN revisions AS r USING (date)
+  JOIN margin AS m ON m.day = FORMAT_DATE('%F', p.date)
+    AND m.current_basis AND m.complete AND m.basis_version = p.basis_version
+  WHERE p.inputs_settled AND p.revision = r.revision
+    AND p.component IN ('ledger_variable_total', 'ledger_all_in_total')
 )
 SELECT TO_JSON_STRING(STRUCT(
   ARRAY(SELECT AS STRUCT day, line, in_all_in, in_margin_basis, basis_class, usd,
@@ -60,10 +102,15 @@ SELECT TO_JSON_STRING(STRUCT(
         FROM lines ORDER BY day, line) AS lines,
   ARRAY(SELECT AS STRUCT day, basis_version, current_basis, complete,
           variable_usd, all_in_usd, memo_usd, mrr_usd, revenue_day_usd,
-          variable_margin_pct, all_in_margin_pct,
+          variable_cents, all_in_cents, variable_margin_pct, all_in_margin_pct,
           variable_usd_7d, all_in_usd_7d, revenue_day_usd_7d,
           variable_margin_pct_7d, all_in_margin_pct_7d
-        FROM margin ORDER BY day) AS margin
+        FROM margin ORDER BY day) AS margin,
+  ARRAY(SELECT AS STRUCT day, segment, component, usd, run_id
+        FROM matched_plans ORDER BY day, segment, component) AS plans,
+  ARRAY(SELECT AS STRUCT FORMAT_DATE('%F', s.date) AS day, segment,
+          ARRAY(SELECT AS STRUCT mrr_usd FROM book WHERE date = s.date AND plan = s.segment) AS revenue
+        FROM plan_segments AS s ORDER BY day, segment) AS planSegments
 )) AS ledger`;
 
 /** One ledger line on one day, newest run per source, provisional dropped. */
@@ -89,6 +136,8 @@ export interface LedgerMarginDay {
   complete: boolean;
   variableUsd: number | null;
   allInUsd: number | null;
+  variableCents?: number | null;
+  allInCents?: number | null;
   memoUsd: number | null;
   mrrUsd: number | null;
   revenueDayUsd: number | null;
@@ -101,9 +150,25 @@ export interface LedgerMarginDay {
   allInMarginPct7d: number | null;
 }
 
+export interface LedgerPlanCost {
+  day: string;
+  segment: string;
+  component: string;
+  usd: number;
+  runId: string;
+}
+
+export interface LedgerPlanSegment {
+  day: string;
+  segment: string;
+  mrrUsd: number;
+}
+
 export interface LedgerHistory {
   lines: LedgerLine[];
   margin: LedgerMarginDay[];
+  plans?: LedgerPlanCost[];
+  planSegments?: LedgerPlanSegment[];
 }
 
 type Raw = Record<string, unknown>;
@@ -155,6 +220,8 @@ export function parseMarginDaily(rows: Raw[]): LedgerMarginDay[] {
         complete: bool(r.complete),
         variableUsd: num(r.variable_usd),
         allInUsd: num(r.all_in_usd),
+        variableCents: num(r.variable_cents),
+        allInCents: num(r.all_in_cents),
         memoUsd: num(r.memo_usd),
         mrrUsd: num(r.mrr_usd),
         revenueDayUsd: num(r.revenue_day_usd),
@@ -172,10 +239,35 @@ export function parseMarginDaily(rows: Raw[]): LedgerMarginDay[] {
 
 /** Parse the one-statement result (`LEDGER_QUERY`'s single JSON cell). */
 export function parseLedger(json: string): LedgerHistory {
-  const parsed = JSON.parse(json || "{}") as { lines?: Raw[]; margin?: Raw[] };
+  const parsed = JSON.parse(json || "{}") as {
+    lines?: Raw[];
+    margin?: Raw[];
+    plans?: Raw[];
+    planSegments?: (Raw & { revenue?: Raw[] })[];
+  };
   return {
     lines: parseLedgerLines(parsed.lines ?? []),
     margin: parseMarginDaily(parsed.margin ?? []),
+    plans: (parsed.plans ?? []).flatMap((r) => {
+      const day = str(r.day);
+      const segment = str(r.segment);
+      const component = str(r.component);
+      const runId = str(r.run_id);
+      const usd = num(r.usd);
+      return day && segment && component && runId && usd != null
+        ? [{ day, segment, component, runId, usd }]
+        : [];
+    }),
+    planSegments: (parsed.planSegments ?? []).flatMap((r) => {
+      const day = str(r.day);
+      const segment = str(r.segment);
+      const revenue = r.revenue ?? [];
+      // Duplicate book rows invalidate the whole day's plan result.
+      const mrrUsd = revenue.length === 1 ? num(revenue[0].mrr_usd) : 0;
+      return day && segment && mrrUsd != null && revenue.length <= 1
+        ? [{ day, segment, mrrUsd }]
+        : [];
+    }),
   };
 }
 
@@ -200,7 +292,11 @@ export async function fetchLedgerHistory(
   } catch (error) {
     throw bigQueryFailure(
       error,
-      ["omi_finops.spend_daily", "omi_finops.margin_daily"],
+      [
+        "omi_finops.spend_daily",
+        "omi_finops.margin_daily",
+        "omi_finops.unit_cost_daily",
+      ],
       "Margin ledger read failed",
       true
     );

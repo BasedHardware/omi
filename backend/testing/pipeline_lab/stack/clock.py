@@ -349,6 +349,18 @@ def _monotonic_now() -> float:
     return clock.monotonic()
 
 
+def product_monotonic() -> float:
+    """What product code reads from ``time.monotonic`` right now, for lab stand-ins of product calls.
+
+    Under ``product_monotonic`` that is the replay's clock; otherwise it is the real one. Lab code
+    calling ``time.monotonic`` itself always gets the real clock, so a stand-in comparing a product
+    deadline must use this instead."""
+    clock = _clock()
+    if clock is None or _time.monotonic is not _monotonic_now:
+        return _REAL_MONOTONIC()
+    return clock.monotonic()
+
+
 def _monotonic_now_ns() -> int:
     clock = _clock()
     if clock is None or not _product_caller():

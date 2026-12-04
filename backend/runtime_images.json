@@ -601,6 +601,7 @@
       "workdir": "/app",
       "entrypoints": [
         "diarizer.batch_pipeline_runtime",
+        "diarizer.staging_privacy_probe",
         "scripts.record_seal_sweep",
         "scripts.record_seal_repair_job",
         "scripts.record_seal_worker"
@@ -608,6 +609,7 @@
       "image_import_smoke": false,
       "smoke_entrypoints": [
         "diarizer.batch_pipeline_runtime",
+        "diarizer.staging_privacy_probe",
         "scripts.record_seal_sweep",
         "scripts.record_seal_repair_job",
         "scripts.record_seal_worker"
@@ -671,6 +673,9 @@
         "main"
       ],
       "image_import_smoke": true,
+      "smoke_environment": {
+        "OPENAI_API_KEY": "sk-runtime-image-contract-test"
+      },
       "dependency_probe_smoke": true,
       "pull_request_smoke": true,
       "outside_role_split": "Plugins service outside backend/; not part of the backend role split."

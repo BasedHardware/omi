@@ -129,6 +129,7 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
                     self.recoveryError = String(localized: "watch.recovery.storageError")
                 }
             } else {
+                self.recoveryError = String(localized: "watch.recovery.microphoneDenied")
                 self.session.sendMessage(["method": "recordingError", "error": "Microphone permission denied"], replyHandler: nil)
             }
         }

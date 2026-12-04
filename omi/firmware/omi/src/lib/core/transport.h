@@ -30,9 +30,10 @@ int transport_off();
  *
  * @param buffer Buffer containing audio data
  * @param size Size of the audio data
+ * @param frame Capture-frame ordinal used to correlate the End checkpoint
  * @return 0 if successful, negative errno code if error
  */
-int broadcast_audio_packets(uint8_t *buffer, size_t size);
+int broadcast_audio_packets(uint8_t *buffer, size_t size, uint32_t frame);
 
 /**
  * @brief Get the current BLE connection
@@ -42,6 +43,7 @@ int broadcast_audio_packets(uint8_t *buffer, size_t size);
 struct bt_conn *get_current_connection();
 
 struct bt_conn *get_current_connection_ref(void);
+bool transport_audio_streaming(struct bt_conn *conn);
 
 /**
  * @brief Acquire / release a shared BLE TX-throttle slot.

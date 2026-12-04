@@ -53,7 +53,7 @@ class CaptureCommittedJournal {
     final transcriptOnly = event is CaptureCommittedEvent && event.audioCustody == null;
     if (runs.isEmpty && !transcriptOnly) return const [];
     return _lock.withResource(() async {
-      final ownerHash = sha256.convert(utf8.encode(owner)).toString();
+      final ownerHash = _ownerHash(owner);
       final file = await _file(ownerHash);
       final proof = await _read(file, ownerHash);
       final fresh = runs.where(proof.hasNewEvidence).toList();
@@ -120,7 +120,7 @@ class CaptureCommittedJournal {
     if (identity == null) return unknown;
     try {
       return await _lock.withResource(() async {
-        final ownerHash = sha256.convert(utf8.encode(owner)).toString();
+        final ownerHash = _ownerHash(owner);
         final file = await _file(ownerHash);
         if (_failedWrites.contains(file.path)) return unknown;
         final proof = await _read(file, ownerHash);
@@ -143,7 +143,32 @@ class CaptureCommittedJournal {
     }
   }
 
-  Future<File> _file(String ownerHash) async => File('${(await directory()).path}/capture_committed_$ownerHash.jsonl');
+  Future<File> _file(String ownerHash) async => File('${(await _directory()).path}/capture_committed_$ownerHash.jsonl');
+
+  // Evaluated for every pending WAL on each flush. The documents directory is
+  // fixed for the process, so resolve it once instead of one platform-channel
+  // round trip per WAL; a failed lookup is retried on the next call.
+  Future<Directory>? _resolvedDirectory;
+  Future<Directory> _directory() {
+    final cached = _resolvedDirectory;
+    if (cached != null) return cached;
+    final pending = directory();
+    _resolvedDirectory = pending;
+    pending.then<void>((_) {}, onError: (Object _) {
+      if (identical(_resolvedDirectory, pending)) _resolvedDirectory = null;
+    });
+    return pending;
+  }
+
+  String? _hashedOwner;
+  String? _hashedOwnerValue;
+  String _ownerHash(String owner) {
+    if (owner != _hashedOwner) {
+      _hashedOwnerValue = sha256.convert(utf8.encode(owner)).toString();
+      _hashedOwner = owner;
+    }
+    return _hashedOwnerValue!;
+  }
 
   Future<_ProofLog> _read(File file, String ownerHash) async {
     final stat = await file.stat();

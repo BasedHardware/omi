@@ -108,7 +108,7 @@ class NumericVectorIndex:
                 'lsn': dict(self._lsn),
                 'namespaces': {ns: list(records.values()) for ns, records in self._namespaces.items()},
             }
-        return write_json(target, payload)
+        return write_json(target, payload, compact=True)
 
     @classmethod
     def load(cls, path: Path) -> 'NumericVectorIndex':

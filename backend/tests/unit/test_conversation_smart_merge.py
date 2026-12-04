@@ -552,11 +552,12 @@ def test_refresh_that_did_not_persist_keeps_donor_job_retryable(world):
     assert world.raw('p')['smart_merge']['refreshed_revision'] == 1
 
 
-def test_failed_survivor_vector_write_keeps_refresh_retryable(world):
+@pytest.mark.parametrize('error_type', [RuntimeError, DestructiveOperationInProgress])
+def test_failed_survivor_vector_write_keeps_refresh_retryable(world, error_type):
     world.add('p', 0, 10)
     world.add('n', 15, 10)
-    world.vector_error = RuntimeError('vector unavailable')
-    with pytest.raises(smart_merge.SmartMergeIncomplete):
+    world.vector_error = error_type('vector unavailable')
+    with pytest.raises(smart_merge.SmartMergeIncomplete, match='survivor_vector_failed'):
         world.finish('n')
     assert world.raw('p')['smart_merge']['refreshed_revision'] == 0
     world.vector_error = None

@@ -1,0 +1,7 @@
+SELECT toDateTime(start_epoch) AS period,
+    round(max(if(audio_kind = 'all', multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', 100.0 * transcript_count / nullIf(eligible, 0), 100.0 * combined_count / nullIf(eligible, 0)), NULL)), 1) AS all_audio,
+    round(max(if(audio_kind = 'fresh', multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', 100.0 * transcript_count / nullIf(eligible, 0), 100.0 * combined_count / nullIf(eligible, 0)), NULL)), 1) AS fresh,
+    round(max(if(audio_kind = 'old', multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', 100.0 * transcript_count / nullIf(eligible, 0), 100.0 * combined_count / nullIf(eligible, 0)), NULL)), 1) AS old_audio
+FROM (SELECT period_kind, start_epoch, cohort_name, audio_kind, eligible, legacy_pct, transcript_count, combined_count FROM conversation_readiness_periods WHERE period_kind IN ('hour','day') UNION ALL SELECT grain AS period_kind,start_epoch,cohort_name,audio_kind,v1 AS eligible,v5 AS legacy_pct,v3 AS transcript_count,v4 AS combined_count FROM conversation_readiness_calendar WHERE metric='readiness')
+WHERE period_kind = @@timeline_grain@@ AND cohort_name = 'all' AND {filters(toDateTime(start_epoch) AS timestamp)}
+GROUP BY period ORDER BY period LIMIT 500

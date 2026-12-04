@@ -136,11 +136,84 @@ void main() {
     await lane.pendingInitialization;
   }
 
+  test('a delayed close supplies the seal stamp before the publication callback', () async {
+    final sealed = <int?>[];
+    final recorder = MobileBatchBuffer(
+      directory: directory,
+      now: () => clock,
+      onSealed: (wal) => sealed.add(wal.sealedAtMs),
+      publish: (wal) async => published.add(wal),
+    );
+    expect(recorder.append([1], uid: 'owner', codec: BleAudioCodec.opus, now: clock), isTrue);
+    clock = clock.add(const Duration(minutes: 2));
+    await recorder.close();
+
+    final wal = published.single;
+    final stamp = clock.millisecondsSinceEpoch;
+    expect(stamp, greaterThan((wal.timerStart + wal.seconds) * 1000));
+    expect(sealed, [stamp]);
+    final index = wal.toJson();
+    final stamped = Wal.fromJson(index);
+    expect(stamped.sealedAtMs, stamp);
+    expect(Wal.fromJson({...index, 'sealed_at_ms': 'invalid'}).sealedAtMs, isNull);
+    final legacy = Wal.fromJson(index..remove('sealed_at_ms'));
+    expect(legacy.sealedAtMs, isNull);
+    expect(legacy.persistentFingerprint, isNot(stamped.persistentFingerprint));
+  });
+
   test('old servers and missing capability stay streaming', () async {
     final old = MessageServiceStatusEvent.fromJson({'type': 'service_status', 'status': 'ready'});
     lane.authorize(old.mobileStandardBatch);
     expect(route(1), false);
     expect(directory.listSync(), isEmpty);
+  });
+
+  test('account-switch preservation journals held frames at capacity during reauthorization', () async {
+    final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin');
+    await retained.writeAsBytes(List.filled(10, 1));
+    final cappedBuffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 1,
+      maxBytes: 10,
+      publish: (wal) async => published.add(wal),
+    );
+    final cappedLane = MobileStandardBatch(
+      buffer: cappedBuffer,
+      loadVad: () async => vad,
+      freeDiskBytes: () async => 0, // The journal is ready, but authorization will retry initialization.
+      visibility: state,
+      ownerUid: () => uid,
+      now: () => clock,
+    );
+    addTearDown(cappedLane.close);
+    cappedLane.authorize(true);
+    await cappedLane.pendingInitialization;
+    expect(cappedBuffer.append([9], uid: uid, codec: BleAudioCodec.opus, now: clock), isFalse);
+
+    cappedLane.authorize(true);
+    expect(cappedLane.warmingUp, isTrue);
+    expect(
+      cappedLane.preserveForOwner(
+        [
+          ([1], clock),
+          ([2], clock.add(const Duration(milliseconds: 20)))
+        ],
+        codec: BleAudioCodec.opus,
+        recordingSessionId: 'old-recording',
+      ),
+      isTrue,
+    );
+    final sealed = cappedBuffer.pendingSeals.single;
+    expect(readFrames(File('${directory.path}/${sealed.filePath}')), [
+      [1],
+      [2]
+    ]);
+    uid = 'new-owner';
+    await cappedLane.pendingInitialization;
+    await cappedBuffer.pending;
+    expect(published.single.ownerUid, 'owner');
+    expect(published.single.recordingSessionId, 'old-recording');
+    expect(cappedBuffer.append([9], uid: uid, codec: BleAudioCodec.opus, now: clock), isFalse);
   });
 
   test('hidden batch retains original speech AND silence; visible frames never replay', () async {
@@ -238,6 +311,18 @@ void main() {
     expect(published.last.totalFrames, 1);
   });
 
+  test('a sealed prefix still awaiting publication prevents a batch checkpoint wait', () async {
+    await enable();
+    bool append() => buffer.append([1], uid: uid, codec: BleAudioCodec.opus, now: clock, recordingSessionId: 'capture');
+    expect(append(), true);
+    buffer.seal();
+    clock = clock.add(const Duration(seconds: 1));
+    expect(append(), true);
+    expect(lane.sealForEnd(endId: 'end', recordingId: 'capture'), false);
+    await buffer.pending;
+    expect(published, hasLength(2));
+  });
+
   test('a 15-second cap seals four files where the default seals one, losing no frame', () async {
     buffer.maxFileSeconds = MobileBatchFileCapGate.shortFileSeconds;
     await enable();
@@ -305,7 +390,7 @@ void main() {
 
   test('speech is reported with its capture time, and the two-second seal does not un-report it', () async {
     final heard = <(String?, DateTime)>[];
-    lane.onSpeech = (recording, at) => heard.add((recording, at));
+    lane.onSpeech = (recording, at, _) => heard.add((recording, at));
     lane.authorize(true);
     await lane.pendingInitialization;
     vad.value = 0.9;
@@ -536,6 +621,29 @@ void main() {
     final again = await MobileBatchBuffer.recover(directory, recovered);
     expect(again.length, 1);
     expect(again.single.status, WalStatus.miss);
+  });
+
+  test('the shared batch writer keeps phone origin and splits a padded or discontinuous sample range', () async {
+    await buffer.initialize();
+    for (final sample in <int?>[0, 160, null]) {
+      expect(
+          buffer.append([1],
+              uid: uid,
+              codec: BleAudioCodec.opus,
+              now: clock,
+              recordingSessionId: 'mic',
+              microphone: true,
+              micEpoch: sample == null ? null : 'tap',
+              micSampleStart: sample),
+          isTrue);
+    }
+    await buffer.close();
+    expect(published.map((w) => w.totalFrames), [2, 1]);
+    expect(published.map((w) => w.micSampleStart), [0, null]);
+    expect(published.map((w) => w.filePath), everyElement(contains('omimobilebatchphonemic')));
+    final mic = Wal(timerStart: 1000, codec: BleAudioCodec.opus, seconds: 1, device: 'phone-mic');
+    final pendant = Wal(timerStart: 1000, codec: BleAudioCodec.opus, seconds: 1, device: 'omi');
+    expect(nextSyncUploadBatch([mic, pendant], 1001), [mic]);
   });
 
   test('batch files preserve recording origin and cannot disable stream repair evidence', () async {

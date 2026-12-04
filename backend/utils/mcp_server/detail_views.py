@@ -17,6 +17,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from prometheus_client import REGISTRY, Counter
 
 from utils.mcp_server.errors import ToolExecutionError
+from utils.mcp_server.constants import (
+    MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
+    MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
+    MCP_CONVERSATION_FETCH_MAX_CHARS,
+    MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
+)
 
 FORMATS = ('segments', 'lines')
 VIEWS = ('transcript', 'outline')
@@ -69,6 +75,45 @@ RANGE_OUTPUT: Dict[str, Any] = {
     'type': ['array', 'null'],
     'items': {'type': 'integer'},
     'description': 'First and last segment index on this page, null when the page is empty (format=lines)',
+}
+
+
+def transcript_bounds_input(segments_description: str, chars_description: str) -> Dict[str, Any]:
+    """The shared max_segments/max_chars inputs of every transcript-reading tool."""
+    return {
+        'max_segments': {
+            'type': 'integer',
+            'description': segments_description,
+            'default': MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
+            'minimum': 1,
+            'maximum': MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
+        },
+        'max_chars': {
+            'type': 'integer',
+            'description': chars_description,
+            'default': MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
+            'minimum': 1,
+            'maximum': MCP_CONVERSATION_FETCH_MAX_CHARS,
+        },
+    }
+
+
+# get_conversations(include_transcript=true): per-card transcript paging fields.
+LIST_TRANSCRIPT_OUTPUT: Dict[str, Any] = {
+    'total_segments': {'type': 'integer', 'minimum': 0, 'description': 'With include_transcript: readable segments'},
+    'transcript_truncated': {
+        'type': 'boolean',
+        'description': 'With include_transcript: more transcript remains; continue with transcript_next_cursor',
+    },
+    'transcript_next_cursor': {
+        'type': ['string', 'null'],
+        'description': 'Pass as cursor to get_conversation_by_id with this id and the same format/max_segments/max_chars',
+    },
+    'transcript_error': {
+        'type': 'object',
+        'properties': {'code': {'type': 'string'}, 'message': {'type': 'string'}},
+        'description': 'With include_transcript: why this card has no transcript (paid_plan_required, not_found)',
+    },
 }
 
 _PAGES_LABELS = ['tool', 'view', 'format', 'position', 'more']

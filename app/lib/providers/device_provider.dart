@@ -10,6 +10,7 @@ import 'package:omi/services/devices/battery_display_policy.dart';
 import 'package:omi/services/devices/battery_stuck_store.dart';
 import 'package:omi/services/devices/charge_start_tracker.dart';
 import 'package:omi/services/experiments/battery_display_guard_gate.dart';
+import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/devices/fully_charged_alert_gate.dart';
@@ -36,10 +37,12 @@ import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/battery_widget_service.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
@@ -168,8 +171,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   Timer? _batteryDisplayTimer;
   final Set<BatteryHideReason> _reportedHideReasons = {};
 
-  /// Whether listeners were last told the number is hidden; null before this connection's first.
-  bool? _publishedBatteryHidden;
+  /// The hide reason listeners were last told (null: shown); [_batteryDisplayUnpublished] before
+  /// this connection's first. A reason change matters even while the number stays hidden: unconfirmed
+  /// turning flat brings up the restart hint in Device Settings.
+  static const Object _batteryDisplayUnpublished = Object();
+  Object? _publishedBatteryHideReason = _batteryDisplayUnpublished;
   bool isCharging = false;
   bool? _observedChargingStatus;
   bool? get observedChargingStatus => _observedChargingStatus;
@@ -327,7 +333,6 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       final syncs = ServiceManager.instance().wal.getSyncs();
       syncs.setDevice(null);
       syncs.flashPage.setDevice(null);
-      syncs.storage.setDevice(null);
     } catch (_) {
       // Tests and early construction may not have WAL ready.
     }
@@ -737,9 +742,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     _batteryDisplay.onSample(value, charging: isCharging);
     final notified = _updateBatteryLevel(value, refresh: refresh);
     _noteLowBattery(value);
-    // Ordinary changes keep the level throttle; only a number appearing or disappearing forces a rebuild.
-    final visibilityChanged = _noteBatteryDisplay();
-    if ((firstChargeResolved || visibilityChanged) && !notified) notifyListeners();
+    // Ordinary changes keep the level throttle; a number appearing or disappearing, or its hide
+    // reason changing, forces a rebuild.
+    final displayChanged = _noteBatteryDisplay();
+    if ((firstChargeResolved || displayChanged) && !notified) notifyListeners();
   }
 
   void _beginBatteryDisplay(String deviceId, int session) {
@@ -749,7 +755,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     _batteryDisplayTimer?.cancel();
     _batteryDisplayTimer = null;
     _reportedHideReasons.clear();
-    _publishedBatteryHidden = null;
+    _publishedBatteryHideReason = _batteryDisplayUnpublished;
     _batteryDisplay.beginConnection(deviceId);
     if (!_batteryDisplayGuardLoaded) {
       _batteryDisplayGuardLoaded = true;
@@ -766,8 +772,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   }
 
   /// Publishes the shown battery to the iOS widget, reports a newly hidden reading
-  /// once per connection, and wakes the UI when a flat reading turns stale. Returns
-  /// true when the number's visibility differs from what listeners were last told.
+  /// once per connection, and wakes the UI when an unconfirmed reading turns flat. Returns
+  /// true when the shown number or its hide reason differs from what listeners were last told.
   bool _noteBatteryDisplay() {
     final device = connectedDevice;
     if (device == null) return false;
@@ -782,9 +788,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (reason != null && _chargingStatusReady && _reportedHideReasons.add(reason)) {
       _reportBatteryHidden(reason);
     }
-    final hidden = reason != null;
-    final visibilityChanged = _publishedBatteryHidden != hidden;
-    _publishedBatteryHidden = hidden;
+    final displayChanged = _publishedBatteryHideReason != reason;
+    _publishedBatteryHideReason = reason;
     _batteryDisplayTimer?.cancel();
     _batteryDisplayTimer = null;
     final wait = _batteryDisplay.untilFlat(batteryLevel, charging: isCharging);
@@ -796,7 +801,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         if (_noteBatteryDisplay()) notifyListeners();
       });
     }
-    return visibilityChanged;
+    return displayChanged;
   }
 
   static void _emitBatteryHidden(BatteryHideReason reason) =>
@@ -807,15 +812,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         BatteryHideReason.firstPairing => BatteryReadingHiddenReason.firstPairing,
         BatteryHideReason.longCharge => BatteryReadingHiddenReason.longCharge,
         BatteryHideReason.flat => BatteryReadingHiddenReason.flat,
+        BatteryHideReason.unconfirmed => BatteryReadingHiddenReason.unconfirmed,
       };
 
   void _noteLowBattery(int value) {
     if (value > 20) _hasLowBatteryAlerted = false;
     if (value >= 20 || _hasLowBatteryAlerted || _firstChargeDeviceId != null) return;
-    // A stuck or charging reading is not a low battery; alert once it shows. A near-empty reading
-    // that may still turn out flat waits too: a real one falls and then alerts.
+    // A stuck, charging or not-yet-falling near-empty reading is not a low battery; a real one
+    // falls, shows, and then alerts.
     if (batteryHideReason != null) return;
-    if (_batteryGuardApplies && _batteryDisplay.untilFlat(value, charging: isCharging) != null) return;
     _hasLowBatteryAlerted = true;
     final ctx = globalNavigatorKey.currentContext;
     unawaited(NotificationService.instance.createNotification(
@@ -980,8 +985,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     final deviceId = connectedDevice?.id;
     if (deviceId != null) _batteryDisplay.onCharging(deviceId, charging);
     isCharging = charging;
-    final visibilityChanged = _noteBatteryDisplay();
-    if (changed || visibilityChanged) notifyListeners();
+    final displayChanged = _noteBatteryDisplay();
+    if (changed || displayChanged) notifyListeners();
   }
 
   Future<void> _presentFullyChargedNotification(String deviceId) async {
@@ -1266,6 +1271,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     final generation = _sessionGeneration;
     // Capture before setConnectedDevice(null) clears both device references.
     final disconnectedDeviceId = pairedDevice?.id ?? connectedDevice?.id;
+    if (PendantAbsence.isPendant(pairedDevice ?? connectedDevice)) {
+      PendantAbsence.instance.observeAbsence(SharedPreferencesUtil().uid);
+    }
     Logger.debug('onDisconnected inside: $connectedDevice');
     _havingNewFirmware = false;
     _firmwareUpdatePromptCoordinator.invalidatePresentation();
@@ -1292,7 +1300,6 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     try {
       final syncs = ServiceManager.instance().wal.getSyncs();
       syncs.setDevice(null);
-      syncs.storage.setDevice(null);
       syncs.flashPage.setDevice(null);
     } catch (_) {
       // Tests and early construction may not have WAL ready.
@@ -1414,6 +1421,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
 
     final normalizedDevice = pairedDevice ?? device;
+    if (PendantAbsence.isPendant(normalizedDevice)) {
+      PendantAbsence.instance.recordConnection(SharedPreferencesUtil().uid);
+    }
     if (captureProvider != null) {
       captureProvider?.updateRecordingDevice(normalizedDevice);
     }
@@ -1434,7 +1444,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       return;
     }
     if (currentLevel >= 0 && currentLevel <= 100) {
-      _batteryDisplay.onSample(currentLevel, charging: isCharging);
+      _batteryDisplay.onSample(currentLevel, charging: isCharging, opening: true);
       _updateBatteryLevel(currentLevel);
       _noteBatteryDisplay();
     }
@@ -1479,9 +1489,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (!_isCurrent(generation) || _admittedConnectGeneration != generation) return;
     final syncs = ServiceManager.instance().wal.getSyncs();
     syncs.setDevice(device, firmwareVersion: currentFirmwareVersion);
-    // WalSyncs attaches legacy SD only for confirmed legacy firmware.
     syncs.flashPage.setDevice(device);
-    syncs.storage.setDevice(device);
 
     // Device connection and inventory are a recovery wake, even when the
     // home page is not mounted. The coordinator serializes it with every
@@ -1513,27 +1521,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     captureProvider?.deviceOnboardingProvider?.onDeviceReconnected();
   }
 
-  /// Check firmware version to determine multi-file sync support.
-  /// Firmware >= 3.0.17 supports the new LittleFS multi-file protocol.
-  static bool _isFirmwareVersionSupported(String? version) {
-    if (version == null || version.isEmpty || version == 'Unknown') return false;
-    final parts = version.split('.').map((p) => int.tryParse(p) ?? 0).toList();
-    if (parts.length < 3) return false;
-    // Compare against 3.0.17
-    if (parts[0] > 3) return true;
-    if (parts[0] < 3) return false;
-    if (parts[1] > 0) return true;
-    if (parts[1] < 0) return false;
-    return parts[2] >= 17;
-  }
-
   Future<void> _checkAndStartAutoSync(BtDevice device, int generation) async {
     if (!_isCurrent(generation)) return;
     try {
       // Use firmware version as the reliable signal for multi-file support
       // Read from pairedDevice which has firmwareRevision populated by getDeviceInfo()
       final fwVersion = pairedDevice?.firmwareRevision ?? device.firmwareRevision;
-      supportsMultiFileSync = _isFirmwareVersionSupported(fwVersion);
+      final protocol = RingProtocol.storageProtocolForFirmware(fwVersion);
+      supportsMultiFileSync =
+          protocol == DeviceStorageProtocol.multiFile || protocol == DeviceStorageProtocol.ringBuffer;
       SharedPreferencesUtil().deviceSupportsMultiFileSync = supportsMultiFileSync;
       notifyListeners();
 
@@ -1546,7 +1542,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       // fw >= 3.0.20 speaks the ring-buffer protocol; auto-detect via the 16-byte
       // ring status read instead of the multi-file file-list endpoint (which the
       // ring firmware no longer serves).
-      if (WalSyncs.isRingBufferFirmware(fwVersion)) {
+      if (protocol == DeviceStorageProtocol.ringBuffer) {
         final ringStatus = await connection.getRingStatus();
         if (!_isCurrent(generation)) return;
         final info = connection.lastRingInfo;
@@ -1844,6 +1840,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   }
 
   void showFirmwareUpdateDialog(BuildContext context) {
+    // First-run launch: pairing and the first conversation come first; the next launch prompts.
+    if (FirstRunLaunch.deferred) return;
     if (!_allowsFirmwareUpdateForPairedDevice ||
         !_havingNewFirmware ||
         !SharedPreferencesUtil().showFirmwareUpdateDialog ||

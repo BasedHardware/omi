@@ -372,6 +372,39 @@ void main() {
       }
     });
 
+    for (final foreground in [true, false]) {
+      test('durable live tails drain only phone audio with foreground=$foreground', () async {
+        var discoveries = 0;
+        var backlogDrains = 0;
+        var liveDrains = 0;
+        final coordinator = RecordingTransferCoordinator(
+          reconcile: () async {},
+          discover: () async {
+            discoveries++;
+          },
+          refreshPending: () async {},
+          drain: () async {
+            backlogDrains++;
+            return const RecordingTransferDrainResult.skipped();
+          },
+          drainLiveCapture: () async {
+            expect(SyncWakeScope.syncOnly, isFalse);
+            liveDrains++;
+            return const RecordingTransferDrainResult.skipped();
+          },
+          autoUploadEnabled: () => true,
+        );
+        addTearDown(coordinator.dispose);
+        coordinator.setForeground(foreground);
+
+        await coordinator.wake(WakeTrigger.liveTailDurable);
+
+        expect(discoveries, 0);
+        expect(backlogDrains, 0);
+        expect(liveDrains, 1);
+      });
+    }
+
     test('an in-flight drain finishes after the screen turns off (#5221)', () async {
       final harness = _TransferHarness();
       addTearDown(harness.dispose);
@@ -603,6 +636,44 @@ void main() {
       expect(harness.liveCaptureDrainPasses, 2);
       expect(harness.drainedWalIds, ['wal-1', 'due-mobile-batch']);
     });
+
+    for (final trigger in [WakeTrigger.mobileBatchReady, WakeTrigger.liveTailDurable, WakeTrigger.periodic]) {
+      test('${trigger.name}: a phone file that closes during the second background pass', () async {
+        final harness = _TransferHarness(backlog: ['file-1']);
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+        int passes() => harness.liveCaptureDrainPasses + harness.drainPasses;
+
+        final firstGate = harness.drainGate = Completer<void>();
+        final first = harness.coordinator.wake(trigger);
+        while (passes() < 1) {
+          await _settle();
+        }
+        harness.backlog.add('file-2');
+        unawaited(harness.coordinator.wake(trigger));
+        final secondGate = harness.drainGate = Completer<void>();
+        firstGate.complete();
+        while (passes() < 2) {
+          await _settle();
+        }
+        // The last file of the recording: nothing closes after it to wake the coordinator again.
+        harness.backlog.add('file-3');
+        unawaited(harness.coordinator.wake(trigger));
+        harness.drainGate = null;
+        secondGate.complete();
+        await first;
+        await harness.coordinator.waitUntilIdle();
+
+        if (trigger != WakeTrigger.periodic) {
+          expect(harness.drainedWalIds, ['file-1', 'file-2', 'file-3']);
+          expect(harness.discoveryPasses, 0, reason: 'a ready phone file never starts device discovery');
+        } else {
+          // Why a ready phone file is never announced with the periodic wake: its third pass is dropped.
+          expect(harness.drainedWalIds, ['file-1', 'file-2']);
+          expect(harness.backlog, ['file-3']);
+        }
+      });
+    }
 
     test('startup resumes a pending backlog once without loss or duplication', () async {
       final sharedBacklog = <String>['pending-wal'];

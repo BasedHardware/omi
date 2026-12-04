@@ -14,17 +14,15 @@ import 'package:omi/widgets/footer_glass.dart';
 const FaIconData kAskOmiGlyph = FontAwesomeIcons.comments;
 
 /// The Home shell has no tab bar: Home and Tasks are switched at the top of the screen, and the only
-/// thing at the bottom is Home's floating [Ask Omi | record] row. These helpers are the one source
-/// of the space that row and the system inset take, so nothing positions itself with a literal.
+/// thing at the bottom is Home's floating Ask Omi bar. These helpers are the one source of the space
+/// that bar and the system inset take, so nothing positions itself with a literal.
 
 /// Height of the fade that dissolves list content just above the chat bar. Paint only.
 const double kHomeBottomFadeHeight = 20;
 
-/// Gap between the chat bar and the system inset (or the screen edge when there is none).
-const double kHomeChatBarBottomGap = 8;
-
-/// Height of Home's floating chat bar.
-const double kHomeChatBarHeight = 62;
+/// Height of Home's floating chat bar: as tall as the bar of the Listening and conversation pages
+/// (`detailFloatingBarHeight`), so the bottom bar is one bar across the three.
+const double kHomeChatBarHeight = 56;
 
 /// Space every Home-shell page leaves below its last row so it can scroll clear of the screen edge.
 const double kHomeScrollEndPadding = 24;
@@ -39,13 +37,10 @@ double homeBottomInset(BuildContext context) => MediaQuery.viewPaddingOf(context
 /// clears: the system inset plus a little air.
 double homeBottomClearance(BuildContext context) => homeBottomInset(context) + kHomeScrollEndPadding;
 
-/// Offset from the bottom of the screen to the bottom edge of Home's chat bar.
-///
-/// In the experimental design the row rests where a conversation's floating bar does
-/// (`detailFloatingBarBottom`), so the footer buttons do not jump between the two pages.
-double homeChatBarOffset(BuildContext context) => ExperimentalDesign.of(context)
-    ? math.max(32, homeBottomInset(context))
-    : homeBottomInset(context) + kHomeChatBarBottomGap;
+/// Offset from the bottom of the screen to the bottom edge of Home's chat bar: where the Listening
+/// and conversation pages' bar rests (`detailFloatingBarBottom`), so Ask Omi does not jump between
+/// Home and those pages.
+double homeChatBarOffset(BuildContext context) => math.max(32, homeBottomInset(context));
 
 /// Distance from the bottom of the screen that Home content clears to stay out from under the
 /// floating chat bar, with a little air above it.
@@ -91,44 +86,33 @@ class HomeChatBarBackdrop extends StatelessWidget {
   }
 }
 
-/// Centred "Ask anything" button in Home's bottom bar (#19854).
-class HomeAskAnythingButton extends StatelessWidget {
+/// Home's bottom bar: the Listening page's Ask Omi pill at full width, with no Pause or End beside
+/// it (a live recording's controls stay behind its Home row). Opens the chat.
+class HomeAskOmiButton extends StatelessWidget {
   final VoidCallback? onTap;
 
-  const HomeAskAnythingButton({super.key, this.onTap});
+  const HomeAskOmiButton({super.key, this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final label = context.l10n.askAnything;
-    final text = Text(
-      label,
-      // Experimental design: the conversation page's Ask Omi label style.
-      style: ExperimentalDesign.of(context)
-          ? OmiType.headline
-          : OmiType.subhead.copyWith(color: OmiColors.textPrimary, fontWeight: FontWeight.w500),
-      textAlign: TextAlign.center,
-      overflow: TextOverflow.ellipsis,
-    );
+    final label = context.l10n.askOmi;
+    // One button node with the label once: the Text inside would repeat it.
     return Semantics(
       container: true,
       button: true,
       label: label,
+      onTap: onTap,
+      excludeSemantics: true,
       child: GestureDetector(
         key: const ValueKey('home_ask_omi_bar'),
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: ExperimentalDesign.of(context)
-            ? FooterGlassSurface(height: kHomeChatBarHeight, onTap: onTap, child: text)
-            : Container(
-                height: kHomeChatBarHeight,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: OmiColors.surface1,
-                  borderRadius: OmiRadius.pillAll,
-                  border: Border.all(color: OmiColors.border, width: 1),
-                ),
-                child: text,
-              ),
+        child: FooterGlassSurface(
+          height: kHomeChatBarHeight,
+          raised: true,
+          onTap: onTap,
+          child: Text(label, maxLines: 1, style: OmiType.headline, textAlign: TextAlign.center),
+        ),
       ),
     );
   }

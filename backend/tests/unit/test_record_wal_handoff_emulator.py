@@ -447,6 +447,87 @@ def duplicate_world(world, monkeypatch):
     job_ref.delete()
 
 
+@pytest.mark.asyncio
+async def test_positioned_upload_commits_and_replays_before_handoff(duplicate_world, monkeypatch, tmp_path):
+    from hashlib import sha256
+    from utils.batch_pipeline import record_wal_duplicate as proof
+    from utils.batch_pipeline.record_wal_alignment import Packet
+    from utils.batch_pipeline.record_wal_positions import observe_upload
+    from utils.sync.content_id import compute_sync_content_id
+
+    case = duplicate_world
+    request = case.request('scope')
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
+    # The fence qualifies; an explicit cohort enables settlement (review F3).
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_PERCENT', '100')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'fixture')
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: case.store)
+    path = tmp_path / 'audio_fixture_opus_16000_1_fs320_1700000000.bin'
+    raw = b'\xf8\x00'
+    path.write_bytes(struct.pack('<I', len(raw)) + raw)
+    device = sha256(b'pendant').hexdigest()
+    root = '00000000-0000-4000-8000-000000000001'
+    track = (root, 1)
+    audio = Packet(sha256(raw).hexdigest(), 960, 0, 2, (*track, 0))
+    witness = Packet('c' * 64, 960, 960, 2, (*track, 1), (device, '7', 30, 0, (1,)))
+    inventory = proof.Inventory([[audio, witness]], {(0, 0)}, [], ('socket',), ('generations',))
+    read = Mock(return_value=inventory)
+    monkeypatch.setattr(proof, '_inventory', read)
+    monkeypatch.setattr(proof, '_recheck', Mock())
+    unexpected = AsyncMock(side_effect=AssertionError('settled original reached handoff'))
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff', unexpected)
+    args = dict(
+        uid=request.uid,
+        conversation_id=case.cid,
+        content_id=compute_sync_content_id(request.uid, [str(path)]),
+        paths=[str(path)],
+        source='omi',
+        client_device_id=request.device,
+        loaded_conversation=case.conversation.get().to_dict(),
+        capture_claims={},
+    )
+    position = dict(
+        kind='drain',
+        device=device,
+        ring='7',
+        seq=30,
+        offset=0,
+        counts=[1],
+        samples_per_frame=320,
+        sha256=sha256(path.read_bytes()).hexdigest(),
+    )
+    header = json.dumps(
+        {
+            'version': 1,
+            'files': [
+                dict(name=path.name, position=position, rate_hz=16000, codec='opus', channel='mono', frame_count=1)
+            ],
+        }
+    )
+    first = await observe_upload(live_upload.registered_record_response, header, [path.name], **args)
+    assert json.loads(first.body)['status'] == 'completed'
+    monkeypatch.setenv('RECORD_WAL_SOURCE_POSITIONS_ENABLED', 'false')
+    for replay_header in (header, None):
+        replay = await observe_upload(live_upload.registered_record_response, replay_header, [path.name], **args)
+        assert replay.body == first.body
+    # A different original has no receipt. With the switch off, both forms
+    # must reach the original registered-upload path with the same arguments.
+    path.write_bytes(struct.pack('<I', 2) + b'\xf8\x01')
+    args['content_id'] = compute_sync_content_id(request.uid, [str(path)])
+    fallback = AsyncMock(return_value=live_upload.JSONResponse({'status': 'processing'}))
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', fallback)
+    monkeypatch.setattr(record_wal_sample, 'observe', AsyncMock())
+    for fresh_header in (header, None):
+        response = await observe_upload(live_upload.registered_record_response, fresh_header, [path.name], **args)
+        assert response is fallback.return_value
+    assert fallback.await_count == 2
+    assert fallback.await_args_list[0] == fallback.await_args_list[1]
+    read.assert_called_once()
+    unexpected.assert_not_awaited()
+
+
 @pytest.mark.parametrize('privacy_shadow', (False, True))
 def test_duplicate_cas_replay_while_disabled_and_rebundle(duplicate_world, monkeypatch, privacy_shadow):
     from config.record_wal_duplicate import mode

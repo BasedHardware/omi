@@ -209,10 +209,11 @@ class FragmentationRepro(unittest.TestCase):
         recordings = {'live': live, 'synced': synced}
         groups, windows = plan(recordings, existing, 390)
         assert [group['finished'] for group in groups] == [False]
+        # The published row's lines are another recording's concurrent speech: the late turns around it stay one
+        # finished card, and the live continuation after it on its own recording stays the open edge.
         assert [(w.get('existing_id'), w['finished']) for w in windows] == [
             (None, True),
             (published['id'], True),
-            (None, True),
             (None, False),
         ]
         # No speech is lost or moved, and the open edge holds the stretch's latest line.
@@ -228,9 +229,9 @@ class FragmentationRepro(unittest.TestCase):
                 used.add(prior['id'])
             rows.append(planner.build('synthetic', window, recordings, prior))
         # commit_projection refuses more than one in-progress row; the stored open row keeps its id.
-        assert [row['status'] == 'in_progress' for row in rows] == [False, False, False, True]
+        assert [row['status'] == 'in_progress' for row in rows] == [False, False, True]
         assert rows[-1]['id'] == open_row['id']
-        assert len({row['id'] for row in rows}) == 4
+        assert len({row['id'] for row in rows}) == 3
         # The retained row keeps its claims and audio; the open edge claims only unpublished audio.
         assert rows[1]['_v3_claims']['live'] == held
         assert rows[1]['recording_pieces'] == published['recording_pieces']
@@ -296,3 +297,86 @@ class FragmentationRepro(unittest.TestCase):
         entry = {'first_line': 1, 'kind': 'conversation', 'title': '', 'line': ''}
         windows = planner.windows(groups, [[entry] for _ in groups], cohesion=True)
         assert [window['finished'] for window in windows] == [True, True, False]
+
+    def test_late_speech_of_another_recording_never_joins_the_open_row_across_a_published_card(self):
+        # Late synced turns before and inside a 30-minute published card of the live recording stay one finished card.
+        # They never stretch across that card into the live recording's open row after it, so the open row keeps its
+        # own start, and a deletion tombstone inside the card's minutes cannot be matched to it and drop it (#26965
+        # review; 3db0387dd1 F3).
+        origin = datetime(2026, 11, 19, tzinfo=timezone.utc)
+        entry = {'first_line': 1, 'kind': 'conversation', 'title': '', 'line': ''}
+
+        def segment(start, end):
+            return {'id': str(start), 'start': start, 'end': end, 'text': f'synthetic speech {start}'}
+
+        def at(seconds):
+            return origin + timedelta(seconds=seconds)
+
+        live = {
+            'id': 'live',
+            'started_at': origin,
+            'claims': [{'conversation_id': 'published', 'start': at(60), 'end': at(1870)}],
+            'transcript_segments': [segment(60 + 60 * i, 70 + 60 * i) for i in range(31)] + [segment(1900, 1910)],
+        }
+        published = {
+            'id': 'published',
+            'status': 'completed',
+            'v3_recording_ids': ['live'],
+            'v3_rewrites': 1,
+            'started_at': at(60),
+            'finished_at': at(1870),
+            'transcript_segments': [segment(60 * i, 10 + 60 * i) for i in range(31)],
+        }
+        open_row = {
+            'id': 'open-row',
+            'status': 'in_progress',
+            'v3_unlocked': True,
+            'v3_recording_ids': ['live'],
+            'started_at': at(1900),
+            'finished_at': at(1910),
+        }
+        tombstone = {
+            'id': 'tombstone',
+            'deleted': True,
+            'status': 'completed',
+            'started_at': at(72),
+            'finished_at': at(88),
+        }
+        synced = {
+            'id': 'synced',
+            'started_at': origin,
+            'claims': [],
+            'transcript_segments': [segment(0, 10), segment(75, 85)],
+        }
+        recordings = {'live': live, 'synced': synced}
+        existing = {row['id']: row for row in (published, open_row, tombstone)}
+
+        groups = outline.stretches(list(recordings.values()), at(1915))
+        self.assertEqual([group['finished'] for group in groups], [False])
+        windows = planner.preserve_finished_windows(planner.windows(groups, [[entry]]), existing, recordings)
+
+        def shape(window):
+            return (
+                window.get('existing_id'),
+                window['finished'],
+                sorted({line['conversation_id'] for line in window['lines']}),
+                (window['lines'][0]['start'], window['lines'][-1]['end']),
+            )
+
+        self.assertEqual(
+            [shape(w) for w in windows],
+            [
+                (None, True, ['synced'], (at(0), at(85))),
+                ('published', True, ['live'], (at(60), at(1870))),
+                (None, False, ['live'], (at(1900), at(1910))),
+            ],
+        )
+        # The open edge matches the stored open row, not the tombstone inside the published card's minutes.
+        prior = service._match(windows[-1], existing, {'published'})
+        self.assertEqual(prior['id'], 'open-row')
+        self.assertEqual(planner.build('synthetic', windows[-1], recordings, prior)['id'], 'open-row')
+        # No speech is lost or moved.
+        self.assertEqual(
+            sorted(line['start'] for w in windows for line in w['lines']),
+            sorted(line['start'] for line in groups[0]['lines']),
+        )

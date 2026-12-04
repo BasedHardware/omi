@@ -4,11 +4,13 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import 'package:omi/pages/episodes/live_episode_clock.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// The device page's numbers: battery, how much Omi heard today, and audio still on the device —
-/// or, while recordings are catching up, how much is still on its way. A dash marks a value
-/// that has yet to be confirmed.
+/// or, while audio is moving from the pendant to this phone, how much is still catching up. Upload
+/// trouble reads as its own plain status, never as catching up (ruling David 2026-11-29). A dash
+/// marks a value that has yet to be confirmed.
 class DeviceStatsRow extends StatelessWidget {
   const DeviceStatsRow({
     super.key,
@@ -16,10 +18,7 @@ class DeviceStatsRow extends StatelessWidget {
     required this.isCharging,
     required this.heardTodaySeconds,
     required this.onDeviceSeconds,
-    this.phoneQueueSeconds = 0,
-    this.catchUpSeconds,
-    this.checkingSeconds = 0,
-    this.catchUpCaption,
+    this.pipeline = AudioPipelineStatus.calm,
     this.onOpenCatchUp,
     this.showUnknownBattery = false,
     this.batteryStuck = false,
@@ -35,21 +34,12 @@ class DeviceStatsRow extends StatelessWidget {
   final int heardTodaySeconds;
   final int onDeviceSeconds;
 
-  /// Audio recorded on the phone still waiting for its upload: the On Device
-  /// tile names it so hours of phone queue never read as nothing to sync.
-  final int phoneQueueSeconds;
+  /// What the audio pipeline is doing ([AudioPipelineStatus]). The third tile reads "Catching up"
+  /// only while audio moves from the pendant; "Not uploading" or "Waiting for internet" while phone
+  /// audio cannot upload; otherwise On Device, naming phone audio that is uploading normally.
+  final AudioPipelineStatus pipeline;
 
-  /// Audio still on its way to becoming conversations. While set, the third tile reads
-  /// "Catching up" with this duration (a dash when the work has no measured length yet) and
-  /// opens On the Way; null when nothing is pending, and the tile is On Device again.
-  final int? catchUpSeconds;
-
-  /// Copies of conversations the server already created, being checked. Never part of
-  /// [catchUpSeconds]: a phone holding only copies reads "Checking", not hours catching up.
-  final int checkingSeconds;
-
-  /// What the catch-up is waiting on ("when online"); the tile adds the chevron.
-  final String? catchUpCaption;
+  /// Opens On the Way. Set only when there is something there to see.
   final VoidCallback? onOpenCatchUp;
 
   @override
@@ -73,34 +63,48 @@ class DeviceStatsRow extends StatelessWidget {
         label: l10n.deviceHeardToday,
         value: OmiDuration.compact(_minutes(heardTodaySeconds), l10n),
       ),
-      if (catchUpSeconds case final seconds? when seconds <= 0 && checkingSeconds > 0)
-        _StatTile(
-          key: const Key('device_stat_checking'),
-          label: l10n.deviceCheckingCopies,
-          value: OmiDuration.compact(_minutes(checkingSeconds), l10n),
-          caption: l10n.deviceCheckingCopiesCaption,
-          onTap: onOpenCatchUp,
-        )
-      else if (catchUpSeconds case final seconds?)
-        _StatTile(
-          key: const Key('device_stat_catching_up'),
-          label: l10n.deviceCatchingUp,
-          value: seconds > 0 ? OmiDuration.compact(_minutes(seconds), l10n) : '—',
-          caption: catchUpCaption,
-          secondCaption: checkingSeconds > 0
-              ? l10n.deviceCatchUpAlsoChecking(OmiDuration.compact(_minutes(checkingSeconds), l10n))
-              : null,
-          onTap: onOpenCatchUp,
-        )
-      else
-        _StatTile(
-          key: const Key('device_stat_on_device'),
-          label: l10n.onDevice,
-          value: OmiDuration.compact(_minutes(onDeviceSeconds), l10n),
-          caption: onDeviceSeconds > 0 ? l10n.deviceToSync : null,
-          secondCaption:
-              phoneQueueSeconds > 0 ? l10n.deviceOnPhoneQueue(OmiDuration.compact(phoneQueueSeconds, l10n)) : null,
-        ),
+      switch (pipeline.state) {
+        AudioPipelineState.catchingUp => _StatTile(
+            key: const Key('device_stat_catching_up'),
+            label: l10n.deviceCatchingUp,
+            value: pipeline.deviceSeconds > 0 ? OmiDuration.compact(_minutes(pipeline.deviceSeconds), l10n) : '—',
+            caption: l10n.deviceCatchUpFromOmi,
+            onTap: onOpenCatchUp,
+          ),
+        AudioPipelineState.notUploading => _StatTile(
+            key: const Key('device_stat_not_uploading'),
+            label: l10n.deviceNotUploading,
+            value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
+            caption: l10n.deviceSafeOnPhone,
+            // The pendant transfer still runs; the failure never hides it, nor it the failure.
+            secondCaption: pipeline.transferring ? l10n.deviceAlsoCatchingUp : null,
+            onTap: onOpenCatchUp,
+          ),
+        AudioPipelineState.waitingForInternet => _StatTile(
+            key: const Key('device_stat_waiting_internet'),
+            label: l10n.syncCardWaitingInternet,
+            value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
+            caption: l10n.deviceSafeOnPhone,
+            onTap: onOpenCatchUp,
+          ),
+        // Nothing on the pendant: the phone's normal uploads are the figure, not "On Device 0s".
+        AudioPipelineState.uploading when onDeviceSeconds <= 0 => _StatTile(
+            key: const Key('device_stat_uploading'),
+            label: l10n.onTheWayDayUploading,
+            value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
+            onTap: onOpenCatchUp,
+          ),
+        AudioPipelineState.uploading || AudioPipelineState.onDevice || AudioPipelineState.calm => _StatTile(
+            key: const Key('device_stat_on_device'),
+            label: l10n.onDevice,
+            value: OmiDuration.compact(_minutes(onDeviceSeconds), l10n),
+            caption: onDeviceSeconds > 0 ? l10n.deviceToSync : null,
+            secondCaption: pipeline.state == AudioPipelineState.uploading
+                ? l10n.deviceUploadingQueue(OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n))
+                : null,
+            onTap: onOpenCatchUp,
+          ),
+      },
     ];
     // One plain line, battery · on device: no boxes, so the numbers read as text.
     return Wrap(

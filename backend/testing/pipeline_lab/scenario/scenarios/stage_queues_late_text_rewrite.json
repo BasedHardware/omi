@@ -1,0 +1,160 @@
+{
+  "name": "stage_queues_late_text_rewrite",
+  "description": "Builder stages on their own queues (rollout switch stage_queues), late text after the summary. Recording B closes on silence and its summary is written by a task on conversations-v3-summary; the memory task it leaves owed waits, because other owners' work (filler) holds the one slot of conversations-v3-memory. Forty minutes later a device sync delivers F, speech from just before B, which joins B's conversation: the summary is owed again. Nobody waits for the rewrite of an automatic conversation's summary, so its task goes to the lowest-priority queue, conversations-v3-memory, behind the filler too, and the summary queue gets nothing. When that queue frees, the first memory task finds a rewrite owed and leaves the conversation alone; the rewrite runs and leaves memory owed for the final text; the memory task it creates extracts once, from that text.",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "stage_queues"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        600,
+        1200
+      ],
+      "transcript_at": 1260,
+      "speech": [
+        {
+          "fill": [
+            600.5,
+            1195
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F",
+      "origin": "O",
+      "audio": [
+        300,
+        595
+      ],
+      "arrives_at": 3600,
+      "speech": [
+        {
+          "fill": [
+            300.5,
+            594
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "queues": {
+    "limits": {
+      "conversations-v3-memory": {
+        "slots": 1
+      }
+    },
+    "filler": [
+      {
+        "queue": "conversations-v3-memory",
+        "at": 0,
+        "tasks": 1,
+        "seconds": 4200
+      }
+    ]
+  },
+  "expect": [
+    {
+      "at": 3000,
+      "label": "first_summary_written_memory_waiting",
+      "conversation_of": "B",
+      "recordings": [
+        "B"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 0
+    },
+    {
+      "at": 3000,
+      "label": "first_memory_task_queued",
+      "queue": "conversations-v3-memory",
+      "created": 1,
+      "ran": 0
+    },
+    {
+      "at": 4000,
+      "label": "rewrite_waiting_on_the_low_priority_queue",
+      "conversation_of": "F",
+      "recordings": [
+        "B",
+        "F"
+      ],
+      "summary_owed": true,
+      "memory_runs": 0
+    },
+    {
+      "at": 4000,
+      "label": "rewrite_task_queued_behind_the_backlog",
+      "queue": "conversations-v3-memory",
+      "created": 2,
+      "ran": 0
+    },
+    {
+      "label": "memory_once_from_the_final_text",
+      "conversation_of": "F",
+      "recordings": [
+        "B",
+        "F"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 1,
+      "memory_final": true,
+      "holders": 1
+    },
+    {
+      "label": "only_the_first_summary_on_the_summary_queue",
+      "queue": "conversations-v3-summary",
+      "created": 1,
+      "ran": 1,
+      "retries": 0
+    },
+    {
+      "label": "rewrite_and_both_memory_tasks_on_the_low_priority_queue",
+      "queue": "conversations-v3-memory",
+      "created": 3,
+      "ran": 3,
+      "retries": 0
+    },
+    {
+      "no_hidden_with": "F"
+    }
+  ],
+  "budget": {
+    "reads": 338,
+    "writes": 87,
+    "deletes": 2,
+    "noop_writes": 7,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 10
+    },
+    "note": "Measured 2026-11-30 at the head that added it (307 reads, 79 writes, 2 delete(s), 7 no-op, 0 STT, 9 LLM; reads and writes capped about +10%). noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event)."
+  }
+}

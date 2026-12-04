@@ -12,6 +12,7 @@ from typing import Any, Optional
 import stripe
 
 from config import prepaid_code_redeem
+from utils import local_currency
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +93,14 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     if _get(recurring, 'interval') != 'month' or int(_get(recurring, 'interval_count', 1) or 1) != 1:
         return _ineligible('not_monthly')
     amount = _get(price, 'unit_amount')
+    currency = _get(price, 'currency')
+    try:
+        option = local_currency.billed_option_amount(price, _get(sub, 'currency'))
+    except local_currency.OptionLookupFailed:
+        return _ineligible('unavailable')
+    if option is not None:
+        # Billed through a currency option of the Price: show that amount, never the base USD one.
+        amount, currency = option, _get(sub, 'currency')
     if not amount:
         return _ineligible('free_price')
     quantity = int(_get(items[0], 'quantity', 1) or 1)
@@ -101,7 +110,7 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
         reason='eligible',
         regular_amount=regular,
         discounted_amount=regular * (100 - PERCENT_OFF) // 100,
-        currency=_get(price, 'currency'),
+        currency=currency,
     )
 
 

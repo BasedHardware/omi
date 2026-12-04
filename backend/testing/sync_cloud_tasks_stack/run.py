@@ -308,7 +308,6 @@ class Stack:
                 'STT_SERVICE_MODELS': 'parakeet',
                 'HOSTED_PARAKEET_API_URL': 'http://127.0.0.1:1',
                 'BUCKET_TEMPORAL_SYNC_LOCAL': 'sync-temporal',
-                'AUDIO_ARCHIVE_SYNC_ENABLED': 'true',
                 'AUDIO_ARCHIVE_PERCENT': '100',
                 'BUCKET_SPEECH_PROFILES': 'speech-profiles',
                 'BUCKET_POSTPROCESSING': 'postprocessing',
@@ -552,8 +551,10 @@ def _pcm16_upload_bytes() -> bytes:
     return b''.join(struct.pack('<I', len(frame)) + frame for _ in range(10))
 
 
-def _fresh_pcm_filename() -> str:
-    return f'audio_omi_pcm16_16000_1_fs160_{int(time.time()) - 60}.bin'
+def _fresh_pcm_filename(*, mobile_batch: bool = False) -> str:
+    # Only phone batch originals are archived before decode.
+    device = 'omimobilebatch' if mobile_batch else 'omi'
+    return f'audio_{device}_pcm16_16000_1_fs160_{int(time.time()) - 60}.bin'
 
 
 def _record_job_event(event: dict[str, Any]) -> None:
@@ -582,7 +583,7 @@ def _submit_and_capture_task(stack: Stack, uid: str, *, archive: bool = False) -
     stack.seed_user(uid)
     if archive:
         stack.firestore.collection('users').document(uid).update({'private_cloud_sync_enabled': True})
-    filename = _fresh_pcm_filename()
+    filename = _fresh_pcm_filename(mobile_batch=archive)
     audio = _pcm16_upload_bytes()
     capture_conversation_id = f'sync-stack-capture-{uuid.uuid4().hex}'
     _seed_capture_conversation(stack, uid, capture_conversation_id)

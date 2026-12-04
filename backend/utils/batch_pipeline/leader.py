@@ -81,6 +81,7 @@ class LeaderLease:
         self.holder = holder or uuid.uuid4().hex
         self.clock = clock
         self.token: str | None = None
+        self._expires_at: float | None = None
         self._lock = threading.Lock()
 
     def acquire(self) -> bool:
@@ -96,6 +97,7 @@ class LeaderLease:
     def _acquire(self) -> bool:
         LEASE_EVENTS.labels(role=self.role, outcome='attempt').inc()
         current, candidate = self.token, uuid.uuid4().hex  # Minted outside the retryable body.
+        expiry: list[float | None] = [None]
 
         def body(tx):
             LEASE_EVENTS.labels(role=self.role, outcome='transaction_attempt').inc()
@@ -109,7 +111,9 @@ class LeaderLease:
             # token was lost (ambiguous commit acknowledgement): adopt it.
             token = (row.get('token') or candidate) if live else candidate
             if live and token == row.get('token') and expires_at - now > self.ttl_seconds / 2:
+                expiry[0] = expires_at
                 return token  # Still well inside our TTL: read-only renewal.
+            expiry[0] = now + self.ttl_seconds
             tx.put(
                 TABLE,
                 self.role,
@@ -117,7 +121,7 @@ class LeaderLease:
                     'role': self.role,
                     'holder': self.holder,
                     'token': token,
-                    'expires_at': now + self.ttl_seconds,
+                    'expires_at': expiry[0],
                     'renewed_at': now,
                 },
             )
@@ -136,6 +140,7 @@ class LeaderLease:
             )
             if strict:
                 self.token = None
+                self._expires_at = None
             return not strict
         LEASE_EVENTS.labels(role=self.role, outcome='leader' if token is not None else 'follower').inc()
         if token != current:
@@ -145,7 +150,14 @@ class LeaderLease:
                 'acquired' if token is not None else 'follower',
             )
         self.token = token
+        self._expires_at = expiry[0] if token is not None else None
         return token is not None
+
+    def is_current_holder(self) -> bool:
+        """Check the last acquired lease locally without renewing or writing it."""
+        if self.role not in STRICT_ROLES and not leader_lease_enabled():
+            return True
+        return self.token is not None and self._expires_at is not None and self.clock() < self._expires_at
 
     def guard(self) -> LeaseGuard:
         """Immutable token for a strict scan, never the mutable next acquisition."""

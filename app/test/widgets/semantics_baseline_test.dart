@@ -600,6 +600,10 @@ class _StubTaskIntegrationProvider extends ChangeNotifier implements TaskIntegra
 }
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
+  @override
+  bool get hasRememberedDevice => true;
+
   _StubDeviceProvider({this.connected = false});
 
   final bool connected;

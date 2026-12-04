@@ -29,7 +29,7 @@ import {
   deviceFunnelQuery,
   CHURNED_ROW,
   cohortQuery,
-  DAYS_ROW_PREFIX,
+  FG_DAYS_ROW_PREFIX,
   establishedQuery,
   mauOffsetsQuery,
   periodQueries,
@@ -86,6 +86,7 @@ import {
   ledgerVariableMargin,
   tvCostSource,
 } from "./wall-ledger";
+import { settledLedgerPlans, planRevenue } from "./wall-ledger-plans";
 import { readLiveDoc } from "./wall-live-store";
 import {
   liveCostDays,
@@ -637,12 +638,12 @@ export function growthFrames(
     );
     const unsampled =
       isoDay(shiftDay(end, -7 * p)) <= PRODUCT_SAMPLING_FIRST_DAY;
-    if (unsampled) {
-      lcurve[p] = {};
-      for (const r of rows)
-        if (Number(r[0]) === p && String(r[1]).startsWith(DAYS_ROW_PREFIX))
-          lcurve[p][String(r[1]).slice(DAYS_ROW_PREFIX.length)] = Number(r[2]);
-    }
+    // Days active counts foreground app and MCP days only: saved captures are
+    // sampled from 2026-11-23, so a capture-only day is mostly unseen after it.
+    for (const r of rows)
+      if (Number(r[0]) === p && String(r[1]).startsWith(FG_DAYS_ROW_PREFIX))
+        (lcurve[p] ||= {})[String(r[1]).slice(FG_DAYS_ROW_PREFIX.length)] =
+          Number(r[2]);
     // Growth accounting compares against the prior period. When that period
     // starts before full telemetry, its users are undercounted: "lost" shrinks
     // and "back after a break" swells (the 2026-05-14 quick ratio read 3.9).
@@ -1309,7 +1310,9 @@ export function healthFrames(
             ]
           : []
       ),
-    variableMarginSource: [{ text: marginSource }],
+    variableMarginSource: [
+      { text: marginSource, costTitle: "Cost vs revenue" },
+    ],
     marginLive: liveHead
       ? [
           {
@@ -1360,7 +1363,7 @@ function ledgerHealthFrames(
     days: VARIABLE_MARGIN_SERIES_DAYS,
     targetPct: VARIABLE_MARGIN_TARGET * 100,
   });
-  const marginByPlan = marginFramesFromTotals(legs, allInByDay, now);
+  const marginByPlan = ledgerMarginFrames(legs.ledger, allInByDay);
   const through = marginByPlan.length
     ? String(marginByPlan.at(-1)!.date).slice(0, 10)
     : null;
@@ -1384,7 +1387,15 @@ function ledgerHealthFrames(
     // The ledger carries no dated constants to age out.
     estimates: [] as Row[],
     variableMargin: margin.rows,
-    variableMarginSource: [{ text: margin.source }],
+    variableMarginSource: [
+      {
+        text: margin.source,
+        costTitle:
+          margin.source === "Ledger unavailable"
+            ? "Ledger unavailable"
+            : "Cost vs revenue",
+      },
+    ],
     // Settled ledger days only: no live estimate, no meter.
     marginLive: [] as Row[],
     marginLiveStatus: [
@@ -1476,6 +1487,37 @@ function marginFramesFromTotals(
     rows.push(row);
   }
   return rows;
+}
+
+/** Same warehouse snapshot as the headline. A missing or revised plan run gaps the day. */
+function ledgerMarginFrames(
+  ledger: LedgerHistory | undefined,
+  allInByDay: ReadonlyMap<string, number>
+): Row[] {
+  const known = new Set<string>(MARGIN_PLANS);
+  const settled = settledLedgerPlans(ledger, allInByDay);
+  return Array.from(settled.entries()).map(([day, plans]) => {
+    const row: Row = { date: ts(day), allInTotal: round(allInByDay.get(day)!) };
+    for (const plan of MARGIN_PLANS) {
+      const allocation = plans.get(plan);
+      const cost = (allocation?.allIn ?? 0) / 100;
+      const revenue = planRevenue(allocation?.mrr ?? 0);
+      row[`${plan}Revenue`] = round(revenue);
+      row[`${plan}Cost`] = cost;
+      row[`${plan}VariableCost`] = (allocation?.variable ?? 0) / 100;
+      row[`${plan}Margin`] = round(revenue - cost);
+      row[`${plan}Pct`] =
+        revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
+    }
+    const other = Array.from(plans).filter(([plan]) => !known.has(plan));
+    row.unattributedCost = other.reduce((sum, [, p]) => sum + p.allIn, 0) / 100;
+    row.unattributedVariableCost =
+      other.reduce((sum, [, p]) => sum + p.variable, 0) / 100;
+    row.unattributedRevenue = round(
+      planRevenue(other.reduce((sum, [, p]) => sum + p.mrr, 0))
+    );
+    return row;
+  });
 }
 
 const shortDay = (day: string) =>
@@ -1789,8 +1831,14 @@ interface LegEntry {
   retryAt: number;
   /** Consecutive incomplete refreshes; drives exponential backoff. */
   failures: number;
+  /** LEG_VERSIONS value the rows were read under (absent = 1). */
+  version?: number;
 }
 type Doc = LegDoc<LegEntry>;
+/** Bump a leg's version when its rows change shape, so a deploy refills it
+ * that day instead of serving the old rows until the next UTC day.
+ * growth 2: FG_DAYS_ROW_PREFIX rows for Power users. */
+const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2 };
 interface LocalLeg {
   doc: Doc | null;
   readAt: number;
@@ -1897,7 +1945,8 @@ function nextEntry(
   previous: LegEntry | null,
   result: { value: unknown; complete: boolean; reason?: string },
   day: string,
-  now: number
+  now: number,
+  version: number
 ): LegEntry {
   const { value, complete, reason } = result;
   // A partial read with nothing in it is a failure, not an empty chart.
@@ -1921,6 +1970,7 @@ function nextEntry(
     complete: complete && !failed,
     reason,
     failures: complete && !failed ? 0 : failures + 1,
+    version: keep ? previous!.version : version,
     retryAt:
       now +
       Math.min(
@@ -1941,6 +1991,7 @@ function legSettled(
   now: number
 ) {
   if (!(entry?.day === day && entry.complete)) return false;
+  if ((entry.version ?? 1) !== (LEG_VERSIONS[name] ?? 1)) return false;
   if (name !== "ledger") return true;
   return now - entry.at < LEDGER_REFRESH_MS;
 }
@@ -2117,7 +2168,13 @@ async function startLeg(
     .then(async (result) => {
       clearInterval(renew);
       await saving;
-      const next = nextEntry(previous, result, day, now);
+      const next = nextEntry(
+        previous,
+        result,
+        day,
+        now,
+        LEG_VERSIONS[name] ?? 1
+      );
       // The final write is awaited (off the request path, inside after())
       // before the lease is released, and only lands while my token holds.
       let outcome: WriteResult | "lease_lost" = "lease_lost";

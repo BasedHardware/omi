@@ -25,6 +25,7 @@ enum WakeTrigger {
   cooldownElapsed,
   userRetry,
   ringChunkDurable,
+  liveTailDurable,
   manualRingUpload,
 
   /// Periodic in-process wake while recordings wait to upload. Wake sources
@@ -354,7 +355,7 @@ class RecordingTransferCoordinator {
   /// running in the background while the process is alive (bounded by
   /// [_maxBackgroundRetries]); a coalesced extra pass stays foreground-only (#5221).
   void setForeground(bool isForeground) {
-    if (!isForeground && _pendingWake != WakeTrigger.mobileBatchReady) {
+    if (!isForeground && !_announcesReadyPhoneFile(_pendingWake)) {
       _pendingWake = null;
     }
     _foregroundState.value = isForeground;
@@ -434,17 +435,23 @@ class RecordingTransferCoordinator {
       _inFlight = null;
       final lateWake = _pendingWake;
       _pendingWake = null;
-      if (lateWake != null && (_foreground || lateWake == WakeTrigger.mobileBatchReady)) {
+      if (lateWake != null && (_foreground || _announcesReadyPhoneFile(lateWake))) {
         unawaited(_wakeUpload(lateWake));
       }
     }).ignore();
     return pass;
   }
 
+  /// The wakes for one phone file that has just become uploadable. Nothing wakes the coordinator for that
+  /// file again, so a pending one outlives the background pass limit; its pass drains phone audio only.
+  static bool _announcesReadyPhoneFile(WakeTrigger? trigger) =>
+      trigger == WakeTrigger.mobileBatchReady || trigger == WakeTrigger.liveTailDurable;
+
   bool _isBackgroundEligible(WakeTrigger trigger) =>
       trigger == WakeTrigger.periodic ||
       trigger == WakeTrigger.mobileBatchReady ||
       trigger == WakeTrigger.ringChunkDurable ||
+      trigger == WakeTrigger.liveTailDurable ||
       trigger == WakeTrigger.manualRingUpload ||
       trigger == WakeTrigger.deviceConnected ||
       trigger == WakeTrigger.connectivityRestored ||
@@ -465,7 +472,8 @@ class RecordingTransferCoordinator {
         WakeTrigger.deviceConnected ||
         WakeTrigger.connectivityRestored ||
         WakeTrigger.watchdog ||
-        WakeTrigger.ringChunkDurable =>
+        WakeTrigger.ringChunkDurable ||
+        WakeTrigger.liveTailDurable =>
           2,
         WakeTrigger.socketReconnected || WakeTrigger.dataStalled => 1,
         _ => 0,
@@ -488,9 +496,9 @@ class RecordingTransferCoordinator {
         if (!_foreground) {
           final pending = _pendingWake;
           if (pending == null || passes >= 2 || !_isBackgroundEligible(pending)) {
-            // A newly due phone batch still needs a pass if it arrived after
+            // A newly ready phone file still needs a pass if it arrived after
             // the second background drain took its final pending snapshot.
-            if (pending != WakeTrigger.mobileBatchReady) _pendingWake = null;
+            if (!_announcesReadyPhoneFile(pending)) _pendingWake = null;
             break;
           }
         }
@@ -604,9 +612,12 @@ class RecordingTransferCoordinator {
         trigger == WakeTrigger.ringChunkDurable ||
         trigger == WakeTrigger.manualRingUpload ||
         trigger == WakeTrigger.watchdog;
-    // A hold expires on a freshly indexed phone WAL. Keep that wake off the
-    // pendant discovery/download path while its capture may still be live.
-    bool canDrainBacklog() => trigger != WakeTrigger.mobileBatchReady && (_foreground || backlogWake);
+    // A newly ready phone WAL can wake us while the pendant is still
+    // capturing. Only drain phone audio on those wakes.
+    bool canDrainBacklog() =>
+        trigger != WakeTrigger.mobileBatchReady &&
+        trigger != WakeTrigger.liveTailDurable &&
+        (_foreground || backlogWake);
     try {
       if (trigger == WakeTrigger.connectivityRestored) {
         await _onConnectivityRestored?.call();

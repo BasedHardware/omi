@@ -23,6 +23,10 @@ logger = logging.getLogger(__name__)
 ENABLED_ENV = 'BATCH_VENDOR_HEALTH_ENABLED'
 THRESHOLDS_ENV = 'BATCH_VENDOR_HEALTH_THRESHOLDS'
 _VENDORS = frozenset({'modulate', 'soniox'})
+# Fleet-wide in-flight calls per vendor, below each vendor's observed trouble point (11-30, ro-prod,
+# Little's law on attempts x wall time): Modulate's breaker opened near 35-45 in flight (about 10
+# before the ramp); Soniox answered 429s near 7. Runtime-tunable through ``max_in_flight``.
+DEFAULT_MAX_IN_FLIGHT = {'modulate': 16, 'soniox': 6}
 
 
 def health_enabled() -> bool:
@@ -55,8 +59,12 @@ class Thresholds:
     empty_window_s: float = 1800
     empty_min_n: int = 50
     # Latency tail: more than ``latency_tail_fraction`` of timed calls slower than the bound is a p95 breach.
+    # A call's bound is the flat part plus the per-audio-minute part times its audio length, so a long
+    # recording is not read as a slow vendor (11-30: units averaged 27 s; overflow now sends any length).
     latency_degraded_s: float = 30.0
     latency_open_s: float = 120.0
+    latency_degraded_per_audio_min_s: float = 15.0
+    latency_open_per_audio_min_s: float = 60.0
     latency_window_s: float = 300
     latency_min_n: int = 20
     latency_tail_fraction: float = 0.05
@@ -74,6 +82,10 @@ class Thresholds:
     # Cross-pod snapshot cadence; an older snapshot falls back to process-local state.
     refresh_seconds: float = 5.0
     stale_seconds: float = 60.0
+    # Fleet-wide vendor calls in flight (minted, not yet settled). Unset (0) is the vendor's
+    # DEFAULT_MAX_IN_FLIGHT; set it per vendor under "vendors". A unit that finds every candidate
+    # vendor full waits in provider_pending for a slot; it is never held or failed for it.
+    max_in_flight: int = 0
 
     def max_window_s(self) -> float:
         return max(
@@ -126,6 +138,11 @@ class HealthSettings:
 DEFAULT_SETTINGS = HealthSettings(Thresholds(), {}, {})
 
 
+def in_flight_limit(service: str, t: Thresholds) -> int:
+    """The vendor's fleet-wide in-flight bound; 0 for a service with none (never a callable vendor)."""
+    return t.max_in_flight or DEFAULT_MAX_IN_FLIGHT.get(service, 0)
+
+
 class ThresholdsInvalid(ValueError):
     """Fixed messages only; config content never reaches logs."""
 
@@ -148,7 +165,11 @@ def _overrides(base: Thresholds, raw: Any) -> Thresholds:
     if not isinstance(raw, Mapping) or not set(raw) <= set(_FIELDS):
         raise ThresholdsInvalid('unknown threshold field')
     merged = replace(base, **{name: _number(name, value) for name, value in raw.items()})
-    if merged.error_open_rate < merged.error_degraded_rate or merged.latency_open_s < merged.latency_degraded_s:
+    if (
+        merged.error_open_rate < merged.error_degraded_rate
+        or merged.latency_open_s < merged.latency_degraded_s
+        or merged.latency_open_per_audio_min_s < merged.latency_degraded_per_audio_min_s
+    ):
         raise ThresholdsInvalid('open bound below degraded bound')
     if merged.stale_seconds < merged.refresh_seconds:
         raise ThresholdsInvalid('stale bound below refresh cadence')

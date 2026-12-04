@@ -127,6 +127,17 @@ def context_zone(profile):
         return timezone.utc
 
 
+def lines_key(group, messages, preceding):
+    """Key of a stretch's outline by what was said alone: its lines and the conversation before it.
+
+    Everything here is also part of ``cache_key``'s input, so an outline stored under both keys that matches
+    by fingerprint always matches by lines. The account background (``outline_block``) is left out, which
+    is what lets a stored outline be found without reading it (experiment outline_context_on_demand)."""
+    return hashlib.sha256(
+        json.dumps([CONTEXT_VERSION, 'lines', group['fingerprint'], messages, preceding], ensure_ascii=False).encode()
+    ).hexdigest()
+
+
 def cache_key(group, messages):
     return hashlib.sha256(
         json.dumps([CONTEXT_VERSION, group['fingerprint'], messages], ensure_ascii=False).encode()

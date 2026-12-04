@@ -40,7 +40,7 @@ class _DoublePressConfigStepState extends State<DoublePressConfigStep> {
                 provider: provider,
                 action: 1,
                 icon: Icons.mic_off,
-                title: context.l10n.deviceOnboardingMuteUnmute,
+                title: context.l10n.deviceOnboardingDoubleTapMute,
                 description: context.l10n.deviceOnboardingMuteUnmuteDesc,
               ),
               const SizedBox(height: 12),

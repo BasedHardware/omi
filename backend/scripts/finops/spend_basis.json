@@ -331,6 +331,12 @@
       "in_all_in": false,
       "in_margin_basis": false
     },
+    "saas_coding_plans": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
     "saas_company_overhead": {
       "basis_class": "memo",
       "class_rule": null,

@@ -41,6 +41,10 @@ HOLD_FIELD = 'sync_processing_hold'
 LEDGER_TRANSCRIBED = 'transcribed'
 # Key in the hold state: the ``record_sealed_at`` whose units all landed or are held for recovery.
 UNITS_SETTLED_FIELD = 'units_settled_seal_at'
+# On the recording, stamped by the transaction that completes its projection after every sibling unit's receipt
+# (database/batch_pipeline_projection.py): the ``record_sealed_at`` whose units all landed. Durable, unlike the
+# ledger's best-effort ``transcribed``; a reseal moves ``record_sealed_at``, so an older stamp proves nothing.
+UNITS_LANDED_FIELD = 'record_units_landed_seal_at'
 CLOCK_END_MATCH_SECONDS = 1.0
 MAX_CLOCK_SPAN_SECONDS = 7 * 86400
 CLIENT_END_TYPES = {'user_initiated': 'user_initiated', 'silence_backstop': 'silence_backstop', 'disconnect': 'unknown'}
@@ -120,6 +124,55 @@ def _seal_to_accept() -> Histogram:
             604800,
         ),
     )
+
+
+# Seven allowed pairs and nine finite buckets. Keep the gate histogram above
+# compatible with its existing dashboard and avoid multiplying it by provenance.
+_UPLOAD_PROVENANCE = {
+    f'{source}:{freshness}': (source, freshness)
+    for source in ('batch_journal', 'safety_wal')
+    for freshness in ('fresh', 'recovery', 'mixed')
+} | {'device_storage:recovery': ('device_storage', 'recovery')}
+ADMISSION_LATENCY_BUCKETS = (5, 15, 30, 60, 120, 300, 1800, 21600, 604800)
+
+
+@cache
+def _admission_latency() -> Histogram:
+    return _collector(
+        Histogram,
+        'omi_sync_admitted_seal_to_accept_seconds',
+        'First durable batch admissions from journal seal or, for other sources, estimated audio end',
+        ['source', 'freshness'],
+        buckets=ADMISSION_LATENCY_BUCKETS,
+    )
+
+
+def admission_measurement(
+    provenance: str | None,
+    journal_age_ms: int | None,
+    trace: str | None,
+    *,
+    arrived_at: float,
+    fresh_lane: bool,
+) -> tuple[str, str, float] | None:
+    labels = _UPLOAD_PROVENANCE.get(provenance) if isinstance(provenance, str) else None
+    if labels is None:
+        return None
+    source, freshness = labels
+    if freshness == 'fresh' and not fresh_lane:
+        freshness = 'recovery'
+    if source == 'batch_journal':
+        if journal_age_ms is None:
+            return None
+        return source, freshness, journal_age_ms / 1000
+    parsed = parse_trace(trace, received_at=arrived_at)
+    return (source, freshness, parsed[1]) if parsed is not None else None
+
+
+def observe_admission(measurement: tuple[str, str, float] | None, handler_seconds: float) -> None:
+    if measurement is not None:
+        source, freshness, age = measurement
+        _admission_latency().labels(source=source, freshness=freshness).observe(age + max(0, handler_seconds))
 
 
 @cache
@@ -271,6 +324,12 @@ def units_settled(row: Mapping[str, Any]) -> bool:
     state = row.get(HOLD_FIELD)
     sealed_at = _seconds(row.get('record_sealed_at'))
     return isinstance(state, Mapping) and sealed_at > 0 and _seconds(state.get(UNITS_SETTLED_FIELD)) == sealed_at
+
+
+def units_landed(row: Mapping[str, Any]) -> bool:
+    """Whether projection stamped every unit of the row's latest seal landed (``UNITS_LANDED_FIELD``)."""
+    sealed_at = _seconds(row.get('record_sealed_at'))
+    return sealed_at > 0 and _seconds(row.get(UNITS_LANDED_FIELD)) == sealed_at
 
 
 def seal_proof(row: Mapping[str, Any], ledger: Mapping[str, Any] | None) -> str:

@@ -314,7 +314,7 @@ input `pusher_image_only_evidence`, a JSON object of ids only (schema 2):
   "schema": 2,
   "mode": "promote",
   "source_sha": "<full qualified source SHA>",
-  "prior_image": "gcr.io/based-hardware/pusher@sha256:fd5fb969da159ef1fad24acf521b6271c99c7a3ec108c2a82368102a65726bf2",
+  "prior_image": "gcr.io/based-hardware/pusher@sha256:b2e9996b9304cb0f35904549a712e83839f6da9979e6d16d8e4cb540c5556d6f",
   "candidate_image": "gcr.io/based-hardware/pusher@sha256:<candidate digest>",
   "qualification_run_id": 1234,
   "reviewed_preview": {"run_id": 5678},
@@ -492,7 +492,7 @@ python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-s
 ```
 
 Required serving readback: the Pusher container image reads
-`gcr.io/based-hardware/pusher@sha256:fd5fb969da159ef1fad24acf521b6271c99c7a3ec108c2a82368102a65726bf2`,
+`gcr.io/based-hardware/pusher@sha256:b2e9996b9304cb0f35904549a712e83839f6da9979e6d16d8e4cb540c5556d6f`,
 the rollout reports the new ReplicaSet ready with no active old-replicaset pods,
 and `deploy_status_report.py` exits clean. If the restore is refused or the
 readback does not match, leave traffic as it is and escalate to Release; do not
