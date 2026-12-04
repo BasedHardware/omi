@@ -11,3 +11,8 @@ provider outbox keeps 14 days, finalization keeps 90, enrichment receipts keep
 30, and delivered memory events keep 7. Activation of TTL policies belongs to
 the separate infrastructure rollout. Unresolved empty-output blocks retain
 their recovery guard.
+
+Completed rows with a verified admission clock publish their drain age. An
+hourly census counts waiting rows older than 1, 7 and 30 days for stocks with an
+indexed immutable clock. Operators can compare the age of work leaving a
+queue with the age of work still waiting.

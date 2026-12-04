@@ -397,7 +397,7 @@ class ProjectionStore:
             if session.ledger.get('status') != 'completed':
                 raise ProjectionBlocked('client publication preceded durable completion')
             first_applied = session.entry.get('projection_state') != 'completed'
-            flow.stage_projection(transaction, session.entry.get('projection_state'), 'completed')
+            flow.stage_projection(transaction, session.entry, 'completed')
             delivered_at, delivered_in_target = delivery_stamp(session.job, now)
             transaction.update(
                 session.result_ref,

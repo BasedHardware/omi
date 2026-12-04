@@ -101,7 +101,7 @@ def hold(store, segment_id, binding, now, reason, *, policy):
                 'obligation_due_at': entry['committed_at'] + 900,
             },
         )
-        flow.stage_projection(transaction, session.entry.get('projection_state'), entry.get('projection_state'))
+        flow.stage_projection(transaction, session.entry, entry.get('projection_state'))
         transaction.set(session.result_ref, entry)
         if not settled and not existing:
             transaction.update(session.owner_ref, {'projection_watermark': segment_id})
@@ -154,7 +154,7 @@ def resume(store, segment_id, binding, now, *, policy):
             # ever moving the owner's watermark back to an older result.
             entry['projection_state'] = 'pending'
         entry.update(arm_projection(entry, now))
-        flow.stage_projection(transaction, session.entry.get('projection_state'), entry.get('projection_state'))
+        flow.stage_projection(transaction, session.entry, entry.get('projection_state'))
         transaction.set(session.result_ref, entry)
         return entry
 

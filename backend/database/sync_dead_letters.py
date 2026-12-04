@@ -159,7 +159,9 @@ def confirm_dead_letter(job_id: str, *, firestore_client: Any = None) -> Optiona
 
     confirmed, did_transition = firestore.transactional(_txn)(client.transaction())
     if confirmed is not None and did_transition:
-        record_queue_rows('sync_dead_letters', 'done')
+        record_queue_rows(
+            'sync_dead_letters', 'done', accepted_at=confirmed.get('created_at'), disposition='dead_letter'
+        )
         _emit_confirmed(confirmed)
     return confirmed
 

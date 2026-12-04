@@ -251,7 +251,13 @@ def settle_audio_purge(uid: str, conversation_id: str, *, revision: str, source_
             return False
         if not {str(source) for source in owed.get('audio_source_ids') or []} <= set(source_ids):
             return False
-        stage_queue_rows(transaction, 'conversation_erasure', 'done')
+        stage_queue_rows(
+            transaction,
+            'conversation_erasure',
+            'done',
+            accepted_at=getattr(snapshot, 'create_time', None),
+            disposition='deleted',
+        )
         transaction.delete(obligation_ref)
         return True
 

@@ -210,7 +210,7 @@ class ProjectionSession:
                         'quarantine_held', self.now, async_projection=self.policy.async_projection
                     ),
                 )
-                flow.stage_projection(transaction, self.entry.get('projection_state'), 'quarantine_held')
+                flow.stage_projection(transaction, self.entry, 'quarantine_held')
                 transaction.update(self.result_ref, changes)
                 return sibling_hold_changed
             summary['state'] = 'ready'
@@ -731,11 +731,11 @@ class ProjectionSession:
             changes.update(completed_checkpoint_fields(self.entry, quarantined=held))
             if not held and self.entry.get('projection_redriven_at'):
                 changes['projection_release_attempts'] = 0
-            flow.stage_projection(transaction, self.entry.get('projection_state'), summary_state)
+            flow.stage_projection(transaction, self.entry, summary_state)
             transaction.update(self.result_ref, changes)
         else:
             state = 'quarantine_held' if quarantined else receipt['state']
-            flow.stage_projection(transaction, self.entry.get('projection_state'), state)
+            flow.stage_projection(transaction, self.entry, state)
             transaction.update(
                 self.result_ref,
                 {

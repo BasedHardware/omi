@@ -655,7 +655,9 @@ def checkpoint(uid: str, ref: Any, token: str, updates: dict) -> bool:
         count_delta = int(after > 0) - int(before > 0)
         summary_snapshot = summary_ref(uid).get(transaction=tx) if delta or count_delta else None
         if row.get('state') == 'held' and updated.get('state') in {'completed', 'batch_admitted'}:
-            stage_queue_rows(tx, 'cap_hold', 'released')
+            # Staged live uploads retained their staging creation time through compose.
+            accepted_at = None if row.get('stage_parts') else row.get('created_at')
+            stage_queue_rows(tx, 'cap_hold', 'released', accepted_at=accepted_at, disposition='released')
         tx.update(ref, updates)
         if summary_snapshot is not None:
             current = summary_snapshot.to_dict() if summary_snapshot.exists else None

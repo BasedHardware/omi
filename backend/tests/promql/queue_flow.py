@@ -52,10 +52,37 @@ def fixture():
     # Parse every generated Grafana expression as well as executing the replay.
     other = [{'alert': 'Check' + str(i), 'expr': r['data'][0]['model']['expr']} for i, r in enumerate(rules())]
     groups = recording_rules()['spec']['groups'] + [{'name': 'grafana', 'rules': alerts + other}]
+    # Two disjoint producers, one 1-second native drain per second and one
+    # 10-second logged drain per second. The merged median lands on 1 second.
+    age_checks = []
+    labels = 'queue="memory_outbox",disposition="done",project_id="based-hardware"'
+    for bound, native, logged in [('1.0', 60, 0), ('10.0', 60, 60), ('+Inf', 60, 60)]:
+        samples.extend(
+            [
+                {
+                    'series': f'omi_queue_drain_age_seconds_bucket{{{labels},le="{bound}",namespace="prod-omi-backend"}}',
+                    'values': f'0+{native}x240',
+                },
+                {
+                    'series': f'logging_googleapis_com:user_omi_queue_drain_age_bucket_rows_sum{{{labels},upper="{bound}",monitored_resource="cloud_run_revision"}}',
+                    'values': f'0+{logged}x240',
+                },
+            ]
+        )
+    for quantile, expected in [(0.5, 1), (0.9, 8.2), (0.99, 9.82)]:
+        age_checks.append(
+            {
+                'eval_time': '2h',
+                'expr': f'round(100 * histogram_quantile({quantile}, sum by(queue,le)(omi_queue_drain_age_bucket_rate_1h)))',
+                'exp_samples': [{'labels': '{queue="memory_outbox"}', 'value': round(100 * expected)}],
+            }
+        )
     return {'groups': groups}, {
         'rule_files': ['rules.yml'],
         'evaluation_interval': '1m',
-        'tests': [{'interval': '1m', 'input_series': samples, 'alert_rule_test': checks}],
+        'tests': [
+            {'interval': '1m', 'input_series': samples, 'alert_rule_test': checks, 'promql_expr_test': age_checks}
+        ],
     }
 
 

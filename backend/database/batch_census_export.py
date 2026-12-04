@@ -18,13 +18,20 @@ from __future__ import annotations
 import logging
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from config.batch_census import COLLECTION_GROUP, COLLECTIONS, AgeCutoff, CensusEntry
+from config.batch_census import (
+    AGE_THRESHOLDS_DAYS,
+    COLLECTION_GROUP,
+    COLLECTIONS,
+    WAITING_CLOCKS,
+    AgeCutoff,
+    CensusEntry,
+)
 
 logger = logging.getLogger(__name__)
 DEFAULT_RPC_TIMEOUT_SECONDS = 60.0
@@ -125,10 +132,39 @@ def sample_entry(client: Any, entry: CensusEntry, *, now: float, timeout: float)
     return StockSample(units=max(0, units), oldest_at=oldest)
 
 
+def sample_waiting_ages(client: Any, entry: CensusEntry, *, now: float, timeout: float) -> dict[int, int]:
+    """Range COUNTs only. Equal cutoffs in the deep-backlog view share a query."""
+    clock = WAITING_CLOCKS[entry.key]
+    min_age = 0.0
+    filters = []
+    for field, op, value in entry.filters:
+        if field == clock and op == '<' and isinstance(value, AgeCutoff):
+            min_age = max(min_age, value.seconds)
+        else:
+            filters.append((field, op, value))
+    stamp = entry.key == 'privacy_late_erasure:account_deleted'
+    by_days: dict[int, int] = {days: 0 for days in AGE_THRESHOLDS_DAYS}
+    for name in collection_names(entry):
+        base = _filtered(_scope(client, entry, name), replace(entry, filters=tuple(filters)), now)
+        counts = {}
+        for days in AGE_THRESHOLDS_DAYS:
+            age = max(days * 86400, min_age)
+            if age not in counts:
+                cutoff = _resolved(AgeCutoff(age, timestamp=stamp), now)
+                # Bound both ends to exclude incompatible Firestore types, nulls
+                # and zero placeholders. Only valid acceptance clocks contribute.
+                epoch = datetime.fromtimestamp(0, timezone.utc) if stamp else 0.0
+                query = base.where(filter=FieldFilter(clock, '>', epoch)).where(filter=FieldFilter(clock, '<', cutoff))
+                counts[age] = int(query.count().get(timeout=timeout)[0][0].value)
+            by_days[days] += counts[age]
+    return by_days
+
+
 __all__ = [
     'StockSample',
     'collection_names',
     'enabled',
     'rpc_timeout_seconds',
     'sample_entry',
+    'sample_waiting_ages',
 ]

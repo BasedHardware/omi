@@ -112,7 +112,9 @@ def erase_file(client, reference, uid, *, fence=None):
         if row.get('owner_id') != uid:
             raise ValueError('WAL reservation erase owner mismatch')
         if 'wal_pending_since' in row:
-            stage_queue_rows(tx, 'record_wal_handoff', 'done')
+            stage_queue_rows(
+                tx, 'record_wal_handoff', 'done', accepted_at=row.get('wal_pending_since'), disposition='deleted'
+            )
         charge = row.get('quota_bytes')
         if charge is None:  # Reader compatibility with pre-budget receipts.
             tx.delete(reference)

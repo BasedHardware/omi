@@ -60,6 +60,18 @@ def test_retire_latest_generation_for_nonlive_owner(patch):
     assert_retired(store)
 
 
+@pytest.mark.parametrize('generation', [1, 7])
+def test_only_initial_quiet_obligation_uses_the_document_creation_clock(monkeypatch, generation):
+    from utils.observability import queue_flow_transaction
+
+    store = seeded({'status': 'completed'})
+    store.rows[JOB].update(dispatch_generation=generation, created_at=NOW - timedelta(days=5))
+    ages = []
+    monkeypatch.setattr(queue_flow_transaction, 'observe_drain_age', lambda *args: ages.append(args))
+    assert retirement.stop_quiet_check_for_conversation('synthetic', 'capture', firestore_client=store)
+    assert ages == ([('conversation_finalization', NOW - timedelta(days=5), 'retired')] if generation == 1 else [])
+
+
 def test_missing_owner_retires_without_creating_missing_jobs():
     store = seeded()
     del store.rows[ROW]

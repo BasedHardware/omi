@@ -207,7 +207,7 @@ def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
         if not owned(row, epoch, _now()):
             return False
         now = _now()
-        stage_queue_rows(transaction, 'conversation_finalization', 'done')
+        stage_queue_rows(transaction, 'conversation_finalization', 'done', accepted_at=row.get('created_at'))
         transaction.update(
             ref,
             dict(
@@ -253,7 +253,13 @@ def begin_recovery(job_id: str, *, firestore_client: Any = None) -> dict | None:
                         reconcile_after_at=firestore.DELETE_FIELD,
                     ),
                 )
-                stage_queue_rows(transaction, 'conversation_finalization', 'done')
+                stage_queue_rows(
+                    transaction,
+                    'conversation_finalization',
+                    'done',
+                    accepted_at=row.get('created_at'),
+                    disposition='dead_letter',
+                )
                 stage_queue_rows(transaction, 'finalization_dead_letters', 'parked')
                 return row | {'recovery': 'manual', 'job_id': job_id}
             patch = dict(
@@ -310,7 +316,13 @@ def finish_recovery(job_id: str, epoch: int, *, firestore_client: Any = None) ->
                         **terminal_settled.settle(data, now=_now(), enabled=terminal_settled.serving(row['uid'])),
                     },
                 )
-        stage_queue_rows(transaction, 'conversation_finalization', 'done')
+        stage_queue_rows(
+            transaction,
+            'conversation_finalization',
+            'done',
+            accepted_at=row.get('created_at'),
+            disposition='dead_letter',
+        )
         stage_queue_rows(transaction, 'finalization_dead_letters', 'parked')
         transaction.update(
             ref,

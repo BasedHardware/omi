@@ -196,13 +196,22 @@ class FirestoreProviderSttOutbox:
 
         def planned(old):
             new, result = operation(old)
-            return new, (result, _flow_events(old, new))
+            return new, (
+                result,
+                _flow_events(old, new),
+                (old or {}).get('created_at'),
+                (new or {}).get('closed_reason'),
+            )
 
-        result, events = mutate(self._ref(row_id), planned)
+        result, events, created_at, closed_reason = mutate(self._ref(row_id), planned)
         if deferred_visit and result and not events:
             events = ('noop',)
         for event in events:
-            record_queue_rows('provider_stt_outbox', event)
+            if event == 'done':
+                disposition = {'privacy_blocked': 'deleted', 'superseded': 'retired'}.get(closed_reason, 'done')
+                record_queue_rows('provider_stt_outbox', event, accepted_at=created_at, disposition=disposition)
+            else:
+                record_queue_rows('provider_stt_outbox', event)
         return result
 
     def _wake(self, row: Mapping[str, Any]) -> None:

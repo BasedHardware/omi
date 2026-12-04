@@ -23,6 +23,26 @@ class Hold:
 
 
 EVENTS = frozenset({'in', 'done', 'noop', 'parked', 'released'})
+DRAIN_DISPOSITIONS = frozenset({'done', 'retired', 'deleted', 'released', 'dead_letter'})
+DRAIN_AGE_BUCKETS = (
+    1,
+    10,
+    60,
+    300,
+    900,
+    3600,
+    10800,
+    21600,
+    43200,
+    86400,
+    172800,
+    345600,
+    604800,
+    1209600,
+    2592000,
+    5184000,
+    7776000,
+)
 QUEUES = {
     'record_wal_handoff': Queue(),
     'record_seal': Queue(),

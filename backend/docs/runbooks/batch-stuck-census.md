@@ -122,6 +122,39 @@ telemetry silence. Staged transcript loss and account erasure have separate
 deadlines. The account erasure census uses the original `changed_at` for
 unresolved `account_deleted` late-sweep rows, including retained dead letters.
 
+## Hourly waiting-age distribution
+
+`batch-stock-census-ages` runs at minute five UTC. Its authenticated request
+sets `age_distribution=true` on the census endpoint. A fleet-wide Redis
+reservation admits one attempt per UTC hour. Redis failure prevents the range
+queries. Set `BATCH_CENSUS_EXPORT_ENABLED=false` on backend-sync to stop both
+censuses. The ten-minute job continues to publish the total population when
+enabled.
+
+`omi_batch_pipeline_census_state_units_older_than{machine,state,age}` counts
+rows strictly older than `1d`, `7d` and `30d`. All three use the same cutoff
+instant and stock predicate. A missing or nonpositive timestamp contributes
+only to the ten-minute total. Each stock's last valid bucket set and
+`omi_batch_pipeline_census_state_age_observed_at_seconds` survive partial
+failures on that process. Choose the latest observed timestamp per stock
+across scraped instances. An observation older than 75 minutes is stale.
+
+| Waiting population | Clock origin |
+|---|---|
+| Batch jobs, ready splits, allowance refusals, deep backlog and nonterminal recovery | `enqueued_at` records reservation for record-pending work and admission for compute jobs. Promotion of a recording reservation starts a new compute obligation. After admission, time spent in earlier stages contributes to each stock's age, including `result_ready`. |
+| Pending, persisted, ready or quarantined projection slots, including the committed-hidden view | `committed_at` on the original ordered result slot, preserved by re-drives. |
+| Open provider outbox | `created_at` of the current open obligation, preserved on coalescing, lease and retry. |
+| Pipeline ledger in capturing, sealed, transcribed or noted | First `admitted_at` of the item, including its lifetime before a later revision reopens it. |
+| Account-deletion late erasure | Server-stamped `changed_at` on the original privacy event. |
+
+All six physical cap-hold states omit age buckets because the rows mix free
+and paid accounts. Separate stocks for the allowance, provider and quarantine
+holds have review dates. The memory and speaker outboxes, Dream, playback
+markers, frame deletion, vector repair and conversation purge lack a stable
+queryable enqueue clock. Enrichment re-stamps `first_pending_at` on
+supersession or transfer. Terminal job, recovery and projection outcomes and
+the undated legacy claimed projection have no waiting-age buckets.
+
 ## Cost
 
 At the ten-minute schedule, each count costs
@@ -131,6 +164,17 @@ and Dream stocks use only COUNT. At two million playback markers the marker
 stock costs approximately 288,000 reads per day. Closed provider receipts and
 delivered memory events incur zero census reads. The account-deletion cohort
 costs 288 reads/day while at or below 1,000 matching rows.
+
+The hourly scan adds 89 range COUNTs over 30 waiting stocks. The deep-backlog
+predicate already requires age over seven days, so its one-day and seven-day
+buckets use one COUNT. The estimated daily read cost is
+`24 × Σ max(1, ceil(matching rows / 1000))` over those 89 queries, with
+2,136 reads/day at empty stock. The December 3 inventory accounts for about
+8.42 million memberships across measured eligible stocks, including overlaps.
+Those memberships would cost at most about 607,000 reads/day at the reported
+depths if every row exceeded all three thresholds. Unreported stocks add at
+most about 72,000 reads/day per million memberships, or 48,000 for deep
+backlog. Actual billing depends on the age mix and index entries scanned.
 
 ## Responding to a breach
 
@@ -158,7 +202,10 @@ alert or dashboard to production.
    queries need no composite; each oldest-age query needs the
    `(state, clock)` composite for its stock, and `stt_cap_holds` /
    `pipeline_ledger` / `memory_outbox` need their collection-group twins.
-2. Apply the scheduler job `batch-stock-census` (enabled every 10 minutes).
+2. Apply the scheduler jobs `batch-stock-census` (every ten minutes) and
+   `batch-stock-census-ages` (hourly) after the reviewed indexes and backend-sync
+   revision are serving. Select the planned hourly job explicitly with
+   `--jobs batch-stock-census-ages` in scheduler reconciliation.
 3. Apply the Grafana alert export and the `omi-batch-stuck-census` dashboard
    through the normal monitoring workflow. A full production dispatch also
    applies unrelated boards and rules, so the census is provisioned with the

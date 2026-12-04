@@ -103,7 +103,9 @@ def stage_transition(
     if row and not prior:
         stage_queue_rows(tx, 'processing_backlog', 'parked')
     elif prior and not row:
-        stage_queue_rows(tx, 'processing_backlog', 'released')
+        stage_queue_rows(
+            tx, 'processing_backlog', 'released', accepted_at=prior.get('queued_at'), disposition='released'
+        )
     if row:
         tx.set(ref, row)
     else:

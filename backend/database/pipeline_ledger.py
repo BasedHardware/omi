@@ -375,6 +375,22 @@ def source_revision(snapshot: Any) -> int:
     return 0
 
 
+def _queue_admitted_at(row: dict) -> Any:
+    if not row.get('terminal_reason'):
+        return row.get('admitted_at')
+    # The capture's first admitted_at survives reopening. Its latest live
+    # episode starts with the transition immediately after the prior terminal.
+    history = row.get('transitions')
+    if not isinstance(history, list):
+        return None
+    for i in range(len(history) - 2, -1, -1):
+        entry = history[i]
+        if isinstance(entry, dict) and isinstance(entry.get('stage'), str) and is_terminal(entry['stage']):
+            following = history[i + 1]
+            return following.get('at') if isinstance(following, dict) else None
+    return None  # The bounded transition history no longer contains this admission.
+
+
 def _commit(
     client: Any,
     ref: Any,
@@ -433,7 +449,7 @@ def _commit(
             return first.outcome
         doc['owner_key'] = owner_key(uid)
         transaction.set(ref, doc)
-        hops[-1].update(terminal=doc['terminal'], end_type=doc['end_type'])
+        hops[-1].update(terminal=doc['terminal'], end_type=doc['end_type'], queue_preimage=current)
         return 'written'
 
     outcome = run_transactional(client, commit, transient=True)
@@ -443,7 +459,12 @@ def _commit(
             was_live = previous is not None and not is_terminal(previous)
             live = not hops[-1]['terminal']
             if was_live != live:
-                record_queue_rows('pipeline_ledger', 'in' if live else 'done')
+                if live:
+                    record_queue_rows('pipeline_ledger', 'in')
+                else:
+                    record_queue_rows(
+                        'pipeline_ledger', 'done', accepted_at=_queue_admitted_at(hops[-1]['queue_preimage'])
+                    )
             for hop in hops:
                 previous = hop['from']
                 _TRANSITION.labels(**{'from': stage_label(previous or 'none'), 'to': stage_label(hop['to'])}).inc()

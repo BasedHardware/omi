@@ -130,7 +130,7 @@ def _delete_job(
         result_ref = result_document(client, namespace, snapshot.id)
         result = result_ref.get(transaction=transaction).to_dict() or {}
         flow.stage_job(transaction, job, {})
-        flow.stage_projection(transaction, result.get('projection_state'), 'erased')
+        flow.stage_projection(transaction, result, 'erased')
         if retain_ordering and not result:
             result = (job.get('source_alias_fallback') or {}).get('log_slot') or {}
         owner_ref = client.collection(f'{namespace}_owners').document(key)
@@ -442,7 +442,7 @@ def _erase_result(client: Any, namespace: str, snapshot: Any, fence: Callable[[A
             return
         owner_ref = client.collection(f'{namespace}_owners').document(result['owner_key'])
         owner = owner_ref.get(transaction=transaction).to_dict() or {}
-        flow.stage_projection(transaction, result.get('projection_state'), 'erased')
+        flow.stage_projection(transaction, result, 'erased')
         _write_erased_result(transaction, snapshot.reference, result, owner_ref, owner)
 
     erase(client.transaction())

@@ -315,7 +315,9 @@ def test_terminal_ttl_and_flow_are_fenced_across_reopen_and_hold(box, monkeypatc
     from database import outbox_provider_stt
 
     events = []
-    monkeypatch.setattr(outbox_provider_stt, 'record_queue_rows', lambda queue, event: events.append((queue, event)))
+    monkeypatch.setattr(
+        outbox_provider_stt, 'record_queue_rows', lambda queue, event, **age: events.append((event, age))
+    )
     token = enqueue(box).wake_token
     enqueue(box)
     claim = box.outbox.claim_key(ROW, token, 100, now=101)
@@ -331,7 +333,14 @@ def test_terminal_ttl_and_flow_are_fenced_across_reopen_and_hold(box, monkeypatc
     box.blocked.add(ROW)
     assert box.outbox.claim_key(ROW, token, 100, now=160) is Outcome.DISCARDED
     assert row(box)['expires_at'] == datetime.fromtimestamp(160, timezone.utc) + timedelta(days=14)
-    assert events == [('provider_stt_outbox', event) for event in ('in', 'parked', 'released', 'done', 'in', 'done')]
+    assert events == [
+        ('in', {}),
+        ('parked', {}),
+        ('released', {}),
+        ('done', {'accepted_at': 100.0, 'disposition': 'done'}),
+        ('in', {}),
+        ('done', {'accepted_at': 150, 'disposition': 'deleted'}),
+    ]
 
 
 @pytest.mark.parametrize('hold', ['funding_hold', 'vendor_hold'])
@@ -339,7 +348,7 @@ def test_processed_ack_proves_direct_release_after_held_policy_poll(box, monkeyp
     from database import outbox_provider_stt
 
     events = []
-    monkeypatch.setattr(outbox_provider_stt, 'record_queue_rows', lambda queue, event: events.append(event))
+    monkeypatch.setattr(outbox_provider_stt, 'record_queue_rows', lambda queue, event, **kwargs: events.append(event))
     token = enqueue(box).wake_token
     first = box.outbox.claim_key(ROW, token, 100, now=101)
     token = box.outbox.defer(first, 110, hold, now=102)
@@ -360,7 +369,7 @@ def test_administrative_closure_of_parked_work_does_not_claim_runnable_progress(
     from database import outbox_provider_stt
 
     events = []
-    monkeypatch.setattr(outbox_provider_stt, 'record_queue_rows', lambda queue, event: events.append(event))
+    monkeypatch.setattr(outbox_provider_stt, 'record_queue_rows', lambda queue, event, **kwargs: events.append(event))
     first = box.outbox.claim_key(ROW, enqueue(box).wake_token, 100, now=101)
     token = box.outbox.defer(first, 110, 'funding_hold', now=102)
     final = box.outbox.claim_key(ROW, token, 100, now=110)

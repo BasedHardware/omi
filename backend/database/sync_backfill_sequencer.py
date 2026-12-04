@@ -393,7 +393,7 @@ def retire_expired(
                 return False
             job = _data(pending.get(transaction=transaction))
             payload = job.get('payload') or {}
-            accepted = job.get('accepted_at', current)
+            admission, clock_field = job, 'accepted_at'
             if job.get('uid') != uid or job.get('job_id') != job_id:
                 return False
         else:
@@ -404,7 +404,7 @@ def retire_expired(
             ):
                 return False
             payload = owner.get('active_payload') or {}
-            accepted = owner.get('active_accepted_at', current)
+            admission, clock_field = owner, 'active_accepted_at'
         content_id = payload.get('content_id')
         ledger = None
         claim = {}
@@ -434,7 +434,9 @@ def retire_expired(
                 or claim.get('ledger_run_epoch') is not None
             ):
                 return False
-            prepared = sync_redrive.prepare(transaction, client, uid, job_id, payload, accepted)
+            prepared = sync_redrive.prepare(
+                transaction, client, uid, job_id, payload, admission.get(clock_field, current)
+            )
         if claim.get('job_id') == job_id and not durable_completed:
             if (
                 claim.get('status') != 'processing'
@@ -456,7 +458,13 @@ def retire_expired(
             _release_owner(transaction, root, owner, current, has_pending=has_pending)
         if epoch is None:
             transaction.delete(pending)
-        stage_queue_rows(transaction, 'sync_backfill_pending', 'done')
+        stage_queue_rows(
+            transaction,
+            'sync_backfill_pending',
+            'done',
+            accepted_at=admission.get(clock_field),
+            disposition='retired',
+        )
         return True
 
     return commit(client.transaction())
@@ -622,18 +630,18 @@ def finish_job(
     root = _root(client, uid)
     current = now or _now()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> bool:
         owner = _data(root.get(transaction=transaction))
         if not _execution_matches(owner, job_id, epoch, worker_token, current):
             return False
         has_pending = _has_pending(client, uid, transaction=transaction)
+        stage_queue_rows(transaction, 'sync_backfill_pending', 'done', accepted_at=owner.get('active_accepted_at'))
         _release_owner(transaction, root, owner, current, has_pending=has_pending)
         return True
 
     released = commit(client.transaction())
     if released:
-        record_queue_rows('sync_backfill_pending', 'done')
         logger.info('event=sync_uid_sequencer action=finished outcome=%s', outcome)
     return released
 
@@ -861,7 +869,7 @@ def finish_expired_job(
     root = _root(client, uid)
     current = now or _now()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> bool:
         owner = _data(root.get(transaction=transaction))
         if owner.get('active_job_id') != job_id or owner.get('active_epoch') != epoch:
@@ -871,6 +879,7 @@ def finish_expired_job(
         if not isinstance(deadline, datetime) or deadline > current:
             return False
         has_pending = _has_pending(client, uid, transaction=transaction)
+        stage_queue_rows(transaction, 'sync_backfill_pending', 'done', accepted_at=owner.get('active_accepted_at'))
         _release_owner(transaction, root, owner, current, has_pending=has_pending)
         return True
 
@@ -880,7 +889,6 @@ def finish_expired_job(
     except NotFound:
         return False
     if released:
-        record_queue_rows('sync_backfill_pending', 'done')
         logger.info('event=sync_uid_sequencer action=finished outcome=%s', outcome)
     return released
 

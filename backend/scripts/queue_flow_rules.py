@@ -125,6 +125,18 @@ def recording_rules():
         _stock('batch_allowance', 'batch:allowance_held', 'omi_batch_pipeline_census_state_units'),
     ]
     rules.append(dict(record=SIGNAL, expr='count by (queue) (' + ' or '.join(signals) + ')'))
+    # Native GKE and batched log distributions measure disjoint producer sets.
+    # Set the Prometheus le label before combining weighted bucket increments.
+    age_rates = [f'rate(omi_queue_drain_age_seconds_bucket{{{PROJECT},namespace=~"prod-.*"}}[1h] offset 10m)']
+    for resource in LOG_RESOURCES:
+        raw = f'logging_googleapis_com:user_omi_queue_drain_age_bucket_rows_sum{{{PROJECT},monitored_resource="{resource}"}}'
+        age_rates.append(f'label_replace(rate({raw}[1h] offset 10m), "le", "$1", "upper", "(.+)")')
+    rules.append(
+        dict(
+            record='omi_queue_drain_age_bucket_rate_1h',
+            expr='sum by(queue, disposition, le) (' + ' or '.join(age_rates) + ')',
+        )
+    )
     return {
         'apiVersion': 'monitoring.googleapis.com/v1',
         'kind': 'GlobalRules',

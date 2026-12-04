@@ -175,7 +175,13 @@ def _update_outbox(tx, ref, previous, patch):
     elif state == 'dead_letter':
         stage_queue_rows(tx, 'candidate_integration_outbox', 'parked')
     elif state in ('completed', 'suppressed'):
-        stage_queue_rows(tx, 'candidate_integration_outbox', 'done')
+        stage_queue_rows(
+            tx,
+            'candidate_integration_outbox',
+            'done',
+            accepted_at=previous.get('redriven_at') or previous.get('created_at'),
+            disposition='retired' if state == 'suppressed' else 'done',
+        )
     elif state == 'failed':
         stage_queue_rows(tx, 'candidate_integration_outbox', 'noop')
 

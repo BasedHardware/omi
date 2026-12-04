@@ -391,7 +391,13 @@ def finish_run(
                 transaction.update(ref, {**release, 'due_at': current, 'last_outcome': 'rearmed'})
                 return False
             if not row.get('post_window'):
-                stage_queue_rows(transaction, queue, 'done')
+                stage_queue_rows(
+                    transaction,
+                    queue,
+                    'done',
+                    accepted_at=getattr(snapshot, 'create_time', None),
+                    disposition='deleted',
+                )
             transaction.delete(ref)
             return True
         if outcome == 'checkpointed':

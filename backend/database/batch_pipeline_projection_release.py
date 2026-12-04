@@ -308,7 +308,7 @@ class ProjectionReleaseStore:
                                 ),
                             },
                         )
-                        flow.stage_projection(transaction, entry.get('projection_state'), 'ready')
+                        flow.stage_projection(transaction, entry, 'ready')
                         return ('ghost_settled', bucket, invalid_cohort)
                     return (classification, bucket)
                 # Ready receipts blocked only by recovery/age fences still owe
@@ -385,7 +385,7 @@ class ProjectionReleaseStore:
                     for index, part in entry['projection_parts'].items()
                     if part.get('state') != 'quarantined'
                 }
-            flow.stage_projection(transaction, entry.get('projection_state'), 'pending')
+            flow.stage_projection(transaction, entry, 'pending')
             flow.stage_job(transaction, job, {**job, 'recovery_state': None})
             transaction.update(self.store.ref('results', segment_id), reset)
             transaction.update(

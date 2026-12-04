@@ -235,7 +235,7 @@ def _advance(
         if reason == 'account_deleted' and not _account_is_erased(client, uid, transaction):
             if complete and artifact is None:
                 transaction.delete(reference)
-                return True
+                return 'retired'
             return False
         if artifact is not None:
             current = artifact.reference.get(transaction=transaction)
@@ -264,10 +264,15 @@ def _advance(
     advanced = apply(client.transaction())
     if advanced:
         if complete:
-            record_queue_rows('privacy_late_erasure', 'done')
+            record_queue_rows(
+                'privacy_late_erasure',
+                'done',
+                accepted_at=event.create_time,
+                disposition='retired' if advanced == 'retired' else 'done',
+            )
         elif receipt_retry is not None and 'execute_at' in receipt_retry:
             record_queue_rows('privacy_late_erasure', 'in')
-    return advanced
+    return bool(advanced)
 
 
 def _historical_scope(client, reference, fields, read_time):
@@ -310,7 +315,7 @@ def _certify_scope(client, event, uid, reason, source, changed_at, now):
     option = firestore.LastUpdateOption(event.update_time)
     if not denies(snapshot.to_dict() or {}):
         event.reference.delete(option=option)
-        record_queue_rows('privacy_late_erasure', 'done')
+        record_queue_rows('privacy_late_erasure', 'done', accepted_at=event.create_time, disposition='retired')
         return 'superseded'
     event.reference.update(
         {'scope_verified': True, 'due_at': firestore.DELETE_FIELD, 'execute_at': max(now, changed_at + DELAY)},

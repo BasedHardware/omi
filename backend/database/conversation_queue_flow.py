@@ -8,7 +8,12 @@ def stage_conversation_flow(transaction, prior, patch):
         owed = prior.get('summary_due_at') is not None
         owes = patch['summary_due_at'] is not None
         if owed != owes:
-            stage_queue_rows(transaction, 'summary_debt', 'in' if owes else 'done')
+            stage_queue_rows(
+                transaction,
+                'summary_debt',
+                'in' if owes else 'done',
+                accepted_at=None if owes else prior.get('summary_first_pending_at'),
+            )
     if 'v3_pending' in patch:
         pending = patch['v3_pending'] is True
         if pending != (prior.get('v3_pending') is True):

@@ -330,7 +330,15 @@ def _record_projection_delta(
             stage_queue_rows(transaction, 'conversation_finalization', 'parked')
     elif deltas.get('completed') or deltas.get('dead_letter'):
         if job.get('status') != 'blocked_byok':
-            stage_queue_rows(transaction, 'conversation_finalization', 'done')
+            stage_queue_rows(
+                transaction,
+                'conversation_finalization',
+                'done',
+                accepted_at=job.get('created_at'),
+                disposition=(
+                    'dead_letter' if deltas.get('dead_letter') else 'retired' if deltas.get('stale') else 'done'
+                ),
+            )
     elif deltas.get('blocked_byok') == -1:
         stage_queue_rows(transaction, 'conversation_finalization', 'released')
     elif deltas.get('blocked_byok') == 1:

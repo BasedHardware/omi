@@ -28,11 +28,17 @@ def quiet_done_fields(now: datetime, *, already_terminal: bool = False) -> dict[
     }
 
 
+def stage_quiet_retirement(transaction: Any, job: dict) -> None:
+    # A reopened quiet check reuses its document and keeps its original created_at.
+    accepted = job.get('created_at') if job.get('dispatch_generation') == 1 else None
+    stage_queue_rows(transaction, 'conversation_finalization', 'done', accepted_at=accepted, disposition='retired')
+
+
 def _retire(transaction: Any, ref: Any, job: dict, *, failure_code: str | None = None) -> None:
     # A repeated delivery may update a failure code, but cannot extend terminal retention.
     updates = quiet_done_fields(datetime.now(timezone.utc), already_terminal=job.get('status') == 'quiet_done')
     if job.get('status') == 'waiting_quiet':
-        stage_queue_rows(transaction, 'conversation_finalization', 'done')
+        stage_quiet_retirement(transaction, job)
     if failure_code is not None:
         updates['last_failure_code'] = failure_code
     transaction.update(ref, updates)

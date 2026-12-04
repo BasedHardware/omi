@@ -202,8 +202,10 @@ def trim_dirty(uid, *, firestore_client=None):
             victims = [s for s, row in current if row.get('version') == s.to_dict()['version']][:excess_now]
             for snapshot in victims:
                 tx.delete(snapshot.reference)
+                stage_queue_rows(
+                    tx, 'dream_dirty', 'done', accepted_at=getattr(snapshot, 'create_time', None), disposition='retired'
+                )
             if victims:
-                stage_queue_rows(tx, 'dream_dirty', 'done', len(victims))
                 tx.set(state, {'dirty_dropped': firestore.Increment(len(victims))}, merge=True)
 
         trim(database.transaction())
@@ -619,11 +621,11 @@ def finish(
                     frontier = min(frontier, min(remaining_times) - timedelta(microseconds=1))
             watermark = max(watermark, frontier)
         encoded = _review_store().encode_doc(uid, {'source': settled})
-        stage_queue_rows(tx, 'dream_dirty', 'done', len(acknowledged))
         stage_queue_rows(
             tx, 'dream_dirty', 'noop', len(waiting) - sum(s.reference.path in acknowledged_paths for s in waiting)
         )
         for snapshot in acknowledged:
+            stage_queue_rows(tx, 'dream_dirty', 'done', accepted_at=getattr(snapshot, 'create_time', None))
             tx.delete(snapshot.reference)
         for snapshot in waiting:
             if snapshot.reference.path not in acknowledged_paths:

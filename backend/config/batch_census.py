@@ -554,8 +554,8 @@ MEMORY_OUTBOX_ENTRIES = tuple(
 )
 
 # --- enrichment outbox ------------------------------------------------------
-# Dormant receipts, blocks and parked rows share the collection with runnable work. ``first_pending_at`` is stamped on every
-# durable obligation and is not reset by an append or a retry.
+# Dormant receipts, blocks and parked rows share the collection with runnable work.
+# first_pending_at can reset on supersession, reactivation or transfer.
 ENRICHMENT_OUTBOX_ENTRIES = (
     _stock(
         'enrichment_outbox',
@@ -849,6 +849,63 @@ RUNNABLE_STOCKS = frozenset(
         'memory_outbox:retryable_failure',
     }
 )
+
+# An immutable clock is specific to the waiting obligation. clock_verified above
+# only proves an existing oldest-row selector has a writer. In particular
+# enrichment's first_pending_at resets on supersession and cap holds mix plans.
+# Keep terminal receipts out: their age describes retention, not waiting work.
+AGE_THRESHOLDS_DAYS = (1, 7, 30)
+WAITING_CLOCKS = {
+    # Scheduler / provider admission replaces a record reservation with actual
+    # work. Each has a fixed admission within its own lifetime. Retries, lease
+    # recovery, policy release and source-alias fallback preserve that stamp.
+    **dict.fromkeys(
+        (
+            'batch:record_pending',
+            'batch:ready',
+            'batch:leased',
+            'batch:retry',
+            'batch:allowance_held',
+            'batch:result_ready',
+            'batch:vendor_held',
+            'batch:quarantined',
+            'batch:provider_pending',
+            'batch:provider_running',
+            'batch:record_recovery_waiting',
+            'batch_recovery:held',
+            'batch_recovery:prepared',
+            'batch_recovery:running',
+            'batch_recovery:failed_held',
+            'batch:ready_runnable',
+            'batch:ready_parked',
+            'batch:allowance_refused',
+            'batch:deep_backlog',
+        ),
+        'enqueued_at',
+    ),
+    # OrderedMerge writes the original log slot once. Source alias fallback
+    # carries its existing committed_at through merge_ready and re-drives.
+    **dict.fromkeys(
+        (
+            'batch_projection:pending',
+            'batch_projection:persisted',
+            'batch_projection:ready',
+            'batch_projection:quarantine_held',
+            'batch:committed_hidden',
+        ),
+        'committed_at',
+    ),
+    # The open episode keeps created_at on coalescing, retry and re-wake.
+    'provider_outbox:open': 'created_at',
+    # pipeline_ledger.plan_advance preserves admission across every stage projection.
+    **dict.fromkeys(
+        ('pipeline_ledger:capturing', 'pipeline_ledger:sealed', 'pipeline_ledger:transcribed', 'pipeline_ledger:noted'),
+        'admitted_at',
+    ),
+    # Fresh UUID and server REQUEST_TIME, untouched by proof/execute retries.
+    'privacy_late_erasure:account_deleted': 'changed_at',
+}
+
 
 # The job vocabulary the merge-pending complement census treats as known. It is
 # the registry's job states, not a hand-maintained list.

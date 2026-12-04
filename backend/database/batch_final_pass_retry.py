@@ -190,21 +190,22 @@ class FinalPassRetries:
 
         @firestore.transactional
         def report(transaction):
-            old = receipt.get(transaction=transaction, retry=None, timeout=3).to_dict()
+            snapshot = receipt.get(transaction=transaction, retry=None, timeout=3)
+            old = snapshot.to_dict()
             if not old or old['token'] != token or not old.get('terminal_pending'):
-                return False
+                return False, None
             counts = counter.get(transaction=transaction, retry=None, timeout=3).to_dict() or {}
             plan = terminal_plan(old, counts, token)
             if plan is None:
-                return False
+                return False, None
             row, counts = plan
             transaction.set(receipt, row)
             transaction.set(counter, counts)
-            return True
+            return True, getattr(snapshot, 'create_time', None)
 
-        reported = report(self._client().transaction(max_attempts=1))
+        reported, accepted_at = report(self._client().transaction(max_attempts=1))
         if reported:
-            record_queue_rows('speaker_final_pass', 'done')
+            record_queue_rows('speaker_final_pass', 'done', accepted_at=accepted_at)
         return reported
 
     def terminal_counts(self):

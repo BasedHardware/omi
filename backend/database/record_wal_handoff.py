@@ -369,11 +369,11 @@ def settle(client, namespace, uid, job_id, method):
             kept = {k: v for k, v in data.items() if k not in {'outbox', 'wal_pending_since', 'quota_bytes'}}
             obligation = {**data['obligation'], 'state': 'settled', 'settled_at': now, 'settlement': method}
             tx.set(file_ref, {**kept, 'obligation': obligation})
+            stage_queue_rows(tx, 'record_wal_handoff', 'done', accepted_at=data.get('wal_pending_since'))
         if ledgers is not None:
             capacity.write_release(tx, *ledgers, charges)
         settled = {**bundle, 'settled_at': now, 'settlement': method}
         tx.set(ref, settled)
-        stage_queue_rows(tx, 'record_wal_handoff', 'done', len(pending))
         return settled
 
     return run_transactional(client, run, transient=True)

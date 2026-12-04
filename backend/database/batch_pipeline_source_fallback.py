@@ -138,7 +138,7 @@ def enqueue(session, view, item, now):
     # The dormant slot lives on the job while ordinary worker/provider recovery
     # expects no committed result. Both changes commit atomically.
     view.transaction.delete(session.result_ref)
-    flow.stage_projection(view.transaction, session.entry.get('projection_state'), None)
+    flow.stage_projection(view.transaction, session.entry, None)
 
 
 def merge_ready(tx, job, now):

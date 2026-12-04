@@ -4514,8 +4514,18 @@ _add(
 # W3 stuck-state census (SCA-2119): the exporter samples every registered stock.
 # Every entry is a domain member, so one driver iteration per stock proves its
 # count and oldest-age query shape is served by the generated manifest.
-from config.batch_census import ENTRIES as _CENSUS_ENTRIES
+from config.batch_census import ENTRIES as _CENSUS_ENTRIES, WAITING_CLOCKS as _WAITING_CLOCKS
 
+_add(
+    DriverEntry(
+        'database.batch_census_export.sample_waiting_ages',
+        domains={'entry': [entry for entry in _CENSUS_ENTRIES if entry.key in _WAITING_CLOCKS]},
+        neutrals={
+            'now': (1_700_000_000.0, 'fixed observation used only to resolve age thresholds'),
+            'timeout': (60.0, 'per-RPC budget'),
+        },
+    )
+)
 _add(
     DriverEntry(
         'database.batch_census_export.sample_entry',

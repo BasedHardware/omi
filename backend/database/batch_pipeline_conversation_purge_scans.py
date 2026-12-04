@@ -103,8 +103,16 @@ def _delegated(row: dict[str, Any], scan: dict[str, Any], member: dict[str, Any]
     )
 
 
-def _read_members(client: Any, transaction: Any, scan: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {job: (_ref(client, job).get(transaction=transaction).to_dict() or {}) for job in scan['members']}
+def _read_members(
+    client: Any, transaction: Any, scan: dict[str, Any], *, creation_times=None
+) -> dict[str, dict[str, Any]]:
+    rows = {}
+    for job in scan['members']:
+        snapshot = _ref(client, job).get(transaction=transaction)
+        rows[job] = snapshot.to_dict() or {}
+        if creation_times is not None:
+            creation_times.append(getattr(snapshot, 'create_time', None))
+    return rows
 
 
 def handback(client: Any, leader: str, epoch: str, token: str) -> bool:
@@ -310,10 +318,10 @@ class ScanProgress(jobs.RunProgress):
         super().__init__(client, leader, member['generation'], scan['token'], scan['uid'], scan['position'], **kwargs)
         self.scan = scan
 
-    def _owned(self, transaction: Any) -> None:
+    def _owned(self, transaction: Any, *, creation_times: list | None = None) -> None:
         if not enabled():
             raise jobs.RunSuperseded()
-        rows = _read_members(self.client, transaction, self.scan)
+        rows = _read_members(self.client, transaction, self.scan, creation_times=creation_times)
         for job, member in self.scan['members'].items():
             row = rows[job]
             if not _delegated(row, self.scan, member) or not _same_arm(row, member):
@@ -426,13 +434,14 @@ class ScanProgress(jobs.RunProgress):
 
     def finish(self, outcome: str) -> bool:
         def body(transaction):
-            self._owned(transaction)
+            creation_times = []
+            self._owned(transaction, creation_times=creation_times if outcome == 'completed' else None)
             if outcome == 'completed':
                 if int(self.position.get('ns') or 0) < len(NAMESPACES):
                     raise RuntimeError('owner scan phases are not complete')
                 for job in self.scan['members']:
                     transaction.delete(_ref(self.client, job))
-                return True
+                return creation_times
             wait = {
                 'held': jobs.HOLD_RECHECK_SECONDS,
                 'failed': jobs.REDRIVE_SECONDS,
@@ -455,14 +464,15 @@ class ScanProgress(jobs.RunProgress):
                     **({'attempts': 0} if outcome in {'checkpointed', 'busy', 'artifact_pending'} else {}),
                 },
             )
-            return False
+            return None
 
-        finished = _in_transaction(self.client, body)
-        if finished:
-            record_queue_rows('conversation_batch_purge', 'done', len(self.scan['members']))
+        clocks = _in_transaction(self.client, body)
+        if clocks is not None:
+            for created_at in clocks:
+                record_queue_rows('conversation_batch_purge', 'done', accepted_at=created_at)
         elif outcome != 'checkpointed':
             record_queue_rows('conversation_batch_purge', 'noop')
-        return finished
+        return clocks is not None
 
 
 class _MemberProgress:

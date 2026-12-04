@@ -591,3 +591,138 @@ def test_census_series_survive_the_sync_scrape_and_ingestion_allowlist():
 def test_staged_transcript_deadline_uses_nested_settlement_clock():
     client = FakeClient(counts={'batch_pipeline_prod_jobs': 2}, oldest={'batch_pipeline_prod_jobs': 123})
     assert sample_entry(client, BY_KEY['batch:result_ready'], now=1000, timeout=1) == StockSample(2, 123)
+
+
+def test_hourly_census_uses_only_verified_waiting_clocks():
+    from config.batch_census import WAITING_CLOCKS
+
+    assert WAITING_CLOCKS.keys() <= BY_KEY.keys()
+    assert WAITING_CLOCKS['batch:ready_parked'] == 'enqueued_at'
+    assert WAITING_CLOCKS['batch:result_ready'] == 'enqueued_at'
+    assert WAITING_CLOCKS['batch_projection:ready'] == 'committed_at'
+    assert {key for key in WAITING_CLOCKS if key.startswith('pipeline_ledger:')} == {
+        entry.key for entry in ENTRIES if entry.machine == 'pipeline_ledger'
+    }
+    assert not {key for key in WAITING_CLOCKS if key.startswith(('cap_hold:', 'memory_outbox:', 'enrichment_outbox:'))}
+    assert set(WAITING_CLOCKS).isdisjoint(
+        {
+            'record_projection_rebuild:pending',
+            'dream_due:ready',
+            'conversation_batch_purge:ready',
+            'batch_projection:completed',
+            'speaker_outbox:open',
+            'vector_repair_outbox:active',
+        }
+    )
+
+
+def test_hourly_range_counts_stock_predicates_and_clock_types():
+    from datetime import datetime, timezone
+
+    now = 1_800_000_000.0
+    for key, clock, timestamp in [
+        ('batch:allowance_refused', 'enqueued_at', False),
+        ('pipeline_ledger:sealed', 'admitted_at', False),
+        ('privacy_late_erasure:account_deleted', 'changed_at', True),
+    ]:
+        entry = BY_KEY[key]
+        client = FakeClient()
+        assert batch_census_export.sample_waiting_ages(client, entry, now=now, timeout=5) == {1: 0, 7: 0, 30: 0}
+        assert len(client.calls) == 3
+        for day, (kind, _, scope, filters, budget) in zip((1, 7, 30), client.calls):
+            assert (kind, scope, budget) == ('count', entry.scope, 5)
+            assert [(field, op) for field, op, _ in filters[:-2]] == [(field, op) for field, op, _ in entry.filters]
+            cutoff = now - day * 86400
+            epoch = datetime.fromtimestamp(0, timezone.utc) if timestamp else 0
+            expected = datetime.fromtimestamp(cutoff, timezone.utc) if timestamp else cutoff
+            assert filters[-2:] == ((clock, '>', epoch), (clock, '<', expected))
+
+    client = FakeClient()
+    batch_census_export.sample_waiting_ages(client, BY_KEY['batch:deep_backlog'], now=now, timeout=5)
+    assert [call[3][-1] for call in client.calls] == [('enqueued_at', '<', now - days * 86400) for days in (7, 30)]
+
+
+def test_hourly_schedule_is_fleet_wide_and_keeps_a_failed_stocks_last_observation(monkeypatch):
+    import asyncio
+    import yaml
+    from unittest.mock import Mock
+    from database import redis_db
+    from utils.sync import batch_census as sweep
+
+    jobs = yaml.safe_load(SCHEDULER.read_text())['environments']['prod']['jobs']
+    hourly = [j for j in jobs if 'age_distribution=true' in j['target']['uri']]
+    assert [(j['name'], j['schedule'], j['time_zone']) for j in hourly] == [
+        ('batch-stock-census-ages', '5 * * * *', 'UTC')
+    ]
+    claimed = set()
+
+    def claim(key, value, *, nx, ex):
+        assert value == '1' and nx and ex >= 3600
+        if key in claimed:
+            return False
+        claimed.add(key)
+        return True
+
+    redis = Mock()
+    redis.set.side_effect = claim
+    monkeypatch.setattr(redis_db, 'r', redis)
+    monkeypatch.setattr(sweep, 'WAITING_CLOCKS', {'batch:leased': 'enqueued_at', 'batch:retry': 'enqueued_at'})
+    now = 1_800_000_000.0
+    early = {1: 5, 7: 3, 30: 1}
+
+    def counts(client, entry, *, now: float, timeout: float):
+        if now >= 1_800_003_600 and entry.key == 'batch:leased':
+            raise TimeoutError
+        return early if now < 1_800_003_600 else {1: 0, 7: 0, 30: 0}
+
+    monkeypatch.setattr(batch_census_export, 'sample_waiting_ages', counts)
+    for moment, expected in [(now, 'ok'), (now + 600, 'already_run'), (now + 3600, 'partial')]:
+        result = asyncio.run(sweep.hourly_waiting_ages(firestore_client=FakeClient(), now=moment))
+        assert result['outcome'] == expected
+    assert metrics.AGE_OBSERVED_AT.labels('batch', 'leased')._value.get() == now
+    assert metrics.AGE_OBSERVED_AT.labels('batch', 'retry')._value.get() == now + 3600
+    for day, value in early.items():
+        assert metrics.OLDER_UNITS.labels('batch', 'leased', f'{day}d')._value.get() == value
+        assert metrics.OLDER_UNITS.labels('batch', 'retry', f'{day}d')._value.get() == 0
+    redis.set.reset_mock()
+    monkeypatch.setenv('BATCH_CENSUS_EXPORT_ENABLED', 'false')
+    assert asyncio.run(sweep.hourly_waiting_ages(firestore_client=FakeClient()))['outcome'] == 'disabled'
+    redis.set.assert_not_called()
+
+
+def test_hourly_age_scrape_selects_same_workers_clock_and_counts_per_stock(monkeypatch, tmp_path):
+    from prometheus_client.metrics_core import GaugeMetricFamily
+    from utils.sync import worker_metrics
+
+    workers = {}
+    for name, readings in [('maintenance', [(11, 8), (5, 3)]), ('http', [(10, 20), (15, 0)])]:
+        path = tmp_path / f'{name}.sock'
+        path.touch()
+        clock = GaugeMetricFamily(metrics.AGE_OBSERVED_AT._name, 'clock', labels=['machine', 'state'])
+        buckets = GaugeMetricFamily(metrics.OLDER_UNITS._name, 'units', labels=['machine', 'state', 'age'])
+        for state, (observed, count) in zip(('ready', 'retry'), readings):
+            clock.add_metric(['batch', state], observed)
+            for age in ('1d', '7d', '30d'):
+                buckets.add_metric(['batch', state, age], count)
+        workers[path] = [clock, buckets]
+    (tmp_path / 'maintenance.owner').write_text('maintenance')
+    monkeypatch.setattr(worker_metrics, '_scrape', workers.__getitem__)
+    result = {f.name: f for f in worker_metrics.WorkerGroupCollector(str(tmp_path)).collect()}
+    for name, expected in [
+        (metrics.AGE_OBSERVED_AT._name, {'ready': 11, 'retry': 15}),
+        (metrics.OLDER_UNITS._name, {'ready': 8, 'retry': 0}),
+    ]:
+        assert all(sample.value == expected[sample.labels['state']] for sample in result[name].samples)
+    assert len(result[metrics.OLDER_UNITS._name].samples) == 6
+
+
+def test_hourly_age_families_fit_both_backend_sync_profiles():
+    import re
+    import yaml
+
+    for profile in ('cloud_run_gmp_backend_sync.yaml', 'cloud_run_gmp_sync.yaml'):
+        spec = yaml.safe_load((REPO / 'backend/deploy' / profile).read_text())['spec']
+        for name in (metrics.OLDER_UNITS._name, metrics.AGE_OBSERVED_AT._name):
+            for rule in spec['endpoints'][0]['metricRelabeling']:
+                value = ';'.join(name if source == '__name__' else '' for source in rule['sourceLabels'])
+                assert bool(re.fullmatch(rule['regex'], value)) == (rule['action'] == 'keep')

@@ -163,10 +163,11 @@ def complete_recurrence_receipt(
             account_generation=account_generation,
         )
         snapshot = ref.get(transaction=write_transaction)
-        if not snapshot.exists or _from_snapshot(snapshot).account_generation != account_generation:
+        receipt = _from_snapshot(snapshot) if snapshot.exists else None
+        if receipt is None or receipt.account_generation != account_generation:
             raise RecurrenceGenerationMismatchError('recurrence receipt generation mismatch')
-        if _from_snapshot(snapshot).status == RecurrenceInboxStatus.pending:
-            stage_queue_rows(write_transaction, 'task_recurrence_inbox', 'done')
+        if receipt.status == RecurrenceInboxStatus.pending:
+            stage_queue_rows(write_transaction, 'task_recurrence_inbox', 'done', accepted_at=receipt.created_at)
         write_transaction.update(
             ref,
             {
