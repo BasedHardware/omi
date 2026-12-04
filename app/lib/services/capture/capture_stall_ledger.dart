@@ -1,0 +1,249 @@
+// SCA-6567: the capture-stall detector's local state. Two kinds of SharedPreferences rows, both
+// fenced by `AnalyticsManager.identityEpoch` and dropped at identity retirement with the other
+// `device_health_*` rows (DeviceHealthTelemetry.syncPolicy):
+//
+// - one progress-clock row, so the 6 h window survives process death;
+// - one row per local day (pruned to 8 days), read by `Mobile Device Health Daily` at rollup.
+//
+// Nothing here leaves the device except through that existing daily event.
+
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/services/capture/capture_stall_detector.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+
+/// How the day's evaluations ran: `live` and `shadow` are flag-resolved; `unresolved` is the
+/// `live` fallback of a process that never read the flag, which the shadow read must not count.
+enum CaptureStallDayVariant { live, shadow, unresolved }
+
+/// What one local day saw. Merged monotonically: a flag never goes back to false within a day.
+@immutable
+class CaptureStallDay {
+  const CaptureStallDay({
+    required this.variant,
+    this.phoneFired = false,
+    this.deviceFired = false,
+    this.shown = false,
+    this.cleared24h = false,
+  });
+
+  final CaptureStallDayVariant variant;
+
+  /// Condition A held at an evaluation that day (detected, shown or not).
+  final bool phoneFired;
+
+  /// Condition B held at an evaluation that day.
+  final bool deviceFired;
+
+  /// A notice was set for Home that day; only possible while `live`. Distinct from fired, so a
+  /// shadow day's detection is never reported as a stall shown.
+  final bool shown;
+
+  /// An episode that started this day ended within 24 h of starting, as known by the day's emit.
+  final bool cleared24h;
+
+  CaptureStallDay merge(CaptureStallDay other) => CaptureStallDay(
+        // The strongest resolution seen wins, so one fallback evaluation does not hide a live day.
+        variant: variant.index <= other.variant.index ? variant : other.variant,
+        phoneFired: phoneFired || other.phoneFired,
+        deviceFired: deviceFired || other.deviceFired,
+        shown: shown || other.shown,
+        cleared24h: cleared24h || other.cleared24h,
+      );
+
+  Map<String, Object> toJson() => {
+        'variant': variant.name,
+        'phone': phoneFired,
+        'device': deviceFired,
+        'shown': shown,
+        'cleared_24h': cleared24h,
+      };
+
+  static CaptureStallDay? fromJson(Map<dynamic, dynamic> json) {
+    final variant = CaptureStallDayVariant.values.where((v) => v.name == json['variant']).firstOrNull;
+    if (variant == null) return null;
+    return CaptureStallDay(
+      variant: variant,
+      phoneFired: json['phone'] == true,
+      deviceFired: json['device'] == true,
+      shown: json['shown'] == true,
+      cleared24h: json['cleared_24h'] == true,
+    );
+  }
+
+  /// Properties merged into `Mobile Device Health Daily` (legacy map fields on the existing
+  /// envelope; the typed registry refuses a second row on that wire name).
+  Map<String, Object> toDailyProperties() => {
+        'capture_stall_variant': variant.name,
+        'capture_stall_phone_fired': phoneFired,
+        'capture_stall_device_fired': deviceFired,
+        'capture_stall_shown': shown,
+        'capture_stall_cleared_24h': cleared24h,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is CaptureStallDay &&
+      other.variant == variant &&
+      other.phoneFired == phoneFired &&
+      other.deviceFired == deviceFired &&
+      other.shown == shown &&
+      other.cleared24h == cleared24h;
+
+  @override
+  int get hashCode => Object.hash(variant, phoneFired, deviceFired, shown, cleared24h);
+}
+
+/// The detector's persistence. [memory] for tests and platforms without preferences.
+abstract class CaptureStallLedger {
+  factory CaptureStallLedger.memory() = _MemoryCaptureStallLedger;
+  factory CaptureStallLedger.preferences() = _PreferencesCaptureStallLedger;
+
+  Future<CaptureStallClocks?> loadClocks();
+  Future<void> saveClocks(CaptureStallClocks clocks);
+  Future<void> markDay(DateTime day, CaptureStallDay mark);
+  Future<CaptureStallDay?> dayRecord(DateTime day);
+  Future<void> clear();
+
+  static const String keyPrefix = 'device_health_capture_stall_';
+  static const String clocksKey = '${keyPrefix}clocks';
+  static const String dayKeyPrefix = '${keyPrefix}day_';
+  static const int keptDays = 8;
+
+  static String dayKey(DateTime day) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '$dayKeyPrefix${day.year}-${two(day.month)}-${two(day.day)}';
+  }
+
+  /// The rollup's read: the day row for [day] written under [identityEpoch], or null when that
+  /// day was never evaluated (flag off, no event, another identity) — unobserved, never false.
+  static CaptureStallDay? readDay(SharedPreferences prefs, DateTime day, int identityEpoch) {
+    try {
+      final raw = prefs.getString(dayKey(day));
+      if (raw == null) return null;
+      final json = jsonDecode(raw);
+      if (json is! Map || json['identity_epoch'] != identityEpoch) return null;
+      return CaptureStallDay.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class _MemoryCaptureStallLedger implements CaptureStallLedger {
+  CaptureStallClocks? _clocks;
+  final Map<String, CaptureStallDay> _days = {};
+
+  @override
+  Future<CaptureStallClocks?> loadClocks() async => _clocks;
+
+  @override
+  Future<void> saveClocks(CaptureStallClocks clocks) async => _clocks = clocks;
+
+  @override
+  Future<void> markDay(DateTime day, CaptureStallDay mark) async {
+    final key = CaptureStallLedger.dayKey(day);
+    final existing = _days[key];
+    _days[key] = existing == null ? mark : existing.merge(mark);
+  }
+
+  @override
+  Future<CaptureStallDay?> dayRecord(DateTime day) async => _days[CaptureStallLedger.dayKey(day)];
+
+  @override
+  Future<void> clear() async {
+    _clocks = null;
+    _days.clear();
+  }
+}
+
+class _PreferencesCaptureStallLedger implements CaptureStallLedger {
+  // Last value written per key in this process: repeated evaluations that change nothing write nothing.
+  final Map<String, String> _written = {};
+
+  static Future<SharedPreferences?> _prefs() async {
+    try {
+      ServicesBinding.instance;
+      return await SharedPreferences.getInstance();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _write(SharedPreferences prefs, String key, Map<String, Object?> value, int epoch) async {
+    final encoded = jsonEncode({...value, 'identity_epoch': epoch});
+    if (_written[key] == encoded) return;
+    // A retirement between the read and this write must not leave the old identity's row behind.
+    if (epoch != AnalyticsManager.identityEpoch) return;
+    await prefs.setString(key, encoded);
+    _written[key] = encoded;
+  }
+
+  @override
+  Future<CaptureStallClocks?> loadClocks() async {
+    final prefs = await _prefs();
+    if (prefs == null) return null;
+    try {
+      final raw = prefs.getString(CaptureStallLedger.clocksKey);
+      if (raw == null) return null;
+      final json = jsonDecode(raw);
+      if (json is! Map || json['identity_epoch'] != AnalyticsManager.identityEpoch) return null;
+      return CaptureStallClocks.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveClocks(CaptureStallClocks clocks) async {
+    final epoch = AnalyticsManager.identityEpoch;
+    final prefs = await _prefs();
+    if (prefs == null) return;
+    await _write(prefs, CaptureStallLedger.clocksKey, clocks.toJson(), epoch);
+  }
+
+  @override
+  Future<void> markDay(DateTime day, CaptureStallDay mark) async {
+    final epoch = AnalyticsManager.identityEpoch;
+    final prefs = await _prefs();
+    if (prefs == null) return;
+    final key = CaptureStallLedger.dayKey(day);
+    final existing = CaptureStallLedger.readDay(prefs, day, epoch);
+    final merged = existing == null ? mark : existing.merge(mark);
+    if (existing == null) _prune(prefs, day);
+    await _write(prefs, key, merged.toJson(), epoch);
+  }
+
+  @override
+  Future<CaptureStallDay?> dayRecord(DateTime day) async {
+    final prefs = await _prefs();
+    if (prefs == null) return null;
+    return CaptureStallLedger.readDay(prefs, day, AnalyticsManager.identityEpoch);
+  }
+
+  /// Keeps [CaptureStallLedger.keptDays] local days, the daily event's catch-up window plus one.
+  void _prune(SharedPreferences prefs, DateTime today) {
+    final oldest =
+        CaptureStallLedger.dayKey(DateTime(today.year, today.month, today.day - CaptureStallLedger.keptDays));
+    for (final key in prefs.getKeys().where((k) => k.startsWith(CaptureStallLedger.dayKeyPrefix)).toList()) {
+      if (key.compareTo(oldest) <= 0) {
+        prefs.remove(key);
+        _written.remove(key);
+      }
+    }
+  }
+
+  @override
+  Future<void> clear() async {
+    _written.clear();
+    final prefs = await _prefs();
+    if (prefs == null) return;
+    for (final key in prefs.getKeys().where((k) => k.startsWith(CaptureStallLedger.keyPrefix)).toList()) {
+      await prefs.remove(key);
+    }
+  }
+}
