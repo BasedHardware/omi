@@ -87,13 +87,17 @@ func (r Results) ReadProjectionResult(ctx context.Context, g queue.Guarded, snap
 }
 
 func decodeSpeech(raw []byte, snapshot batch.ProjectionSnapshot) (rules.AssignmentMedia, error) {
+	return decodeSpeechFor(raw, snapshot, false)
+}
+
+func decodeSpeechFor(raw []byte, snapshot batch.ProjectionSnapshot, recovery bool) (rules.AssignmentMedia, error) {
 	var p speechPayload
 	unit, receipt := snapshot.Unit, snapshot.Input.Entry.Result
 	if json.Unmarshal(raw, &p) != nil || !(p.AudioSeconds > 0 && p.AudioSeconds <= 7200) ||
 		math.Abs(p.AudioSeconds-unit.DurationSeconds) > 0.1+1.0/16000+1e-9 ||
 		!(p.SpeechSeconds > 0 && p.SpeechSeconds <= p.AudioSeconds) ||
 		receipt.SpeechSeconds == nil || math.Abs(p.SpeechSeconds-*receipt.SpeechSeconds) > 1.0/16000 ||
-		p.RecoveryVersion != 0 {
+		p.RecoveryVersion != 0 && !(recovery && p.RecoveryVersion == 1) {
 		return rules.AssignmentMedia{}, ErrPlan
 	}
 	target := unit.TargetConversationID
@@ -103,7 +107,7 @@ func decodeSpeech(raw []byte, snapshot batch.ProjectionSnapshot) (rules.Assignme
 	m := rules.AssignmentMedia{SegmentID: unit.Key.SegmentID, OwnerID: unit.Key.OwnerID, ConversationID: target,
 		CaptureAt: unit.Position.CaptureAt, Duration: unit.DurationSeconds, AudioSeconds: p.AudioSeconds,
 		SpeechSeconds: p.SpeechSeconds, TimingStore: unit.TimingStore, RequiresAdmission: unit.RequiresAdmission,
-		Provider: p.WordsProvider, Language: p.Language}
+		Provider: p.WordsProvider, Language: p.Language, RecoveryVersion: p.RecoveryVersion}
 	if unit.UntrustedCapture {
 		m.CaptureTrust = "untrusted"
 	}

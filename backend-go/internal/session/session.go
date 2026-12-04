@@ -120,13 +120,33 @@ const CaptureGap = 2 * time.Minute
 // Metadata carries edge facts needed by compute and conversation publication.
 // The owner comes exclusively from the tenant scope.
 type Metadata struct {
-	EngineEpoch       int64  `json:"engine_epoch"`
-	PrivacyGeneration int64  `json:"privacy_generation"`
-	Language          string `json:"language"`
-	Source            string `json:"source"`
-	ClientDeviceID    string `json:"client_device_id"`
-	ConversationID    string `json:"conversation_id"`
-	Locked            bool   `json:"is_locked"`
-	Fresh             bool   `json:"fresh"`
-	UntrustedCapture  bool   `json:"untrusted_capture"`
+	EngineEpoch       int64        `json:"engine_epoch"`
+	PrivacyGeneration int64        `json:"privacy_generation"`
+	Language          string       `json:"language"`
+	Source            string       `json:"source"`
+	ClientDeviceID    string       `json:"client_device_id"`
+	ConversationID    string       `json:"conversation_id"`
+	Locked            bool         `json:"is_locked"`
+	Fresh             bool         `json:"fresh"`
+	UntrustedCapture  bool         `json:"untrusted_capture"`
+	VendorSpans       []SpeechSpan `json:"vendor_spans,omitempty"`
+	VendorSkip        bool         `json:"vendor_skip,omitempty"`
+}
+
+// SpeechSpan is a strict local VAD interval on a normalized chunk's clock.
+type SpeechSpan struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+}
+
+func SpeechLength(spans []SpeechSpan, duration float64) (float64, error) {
+	var seconds, previous float64
+	for _, span := range spans {
+		if !(span.Start >= previous && span.End > span.Start && span.End <= duration+1.0/16000) {
+			return 0, ErrInvalid
+		}
+		seconds += span.End - span.Start
+		previous = span.End
+	}
+	return seconds, nil
 }

@@ -350,12 +350,12 @@ func sessionSpans(row session.Session, chunks []session.Chunk) ([]rules.SessionS
 				TargetConversationID: row.ConversationID, UntrustedCapture: meta.UntrustedCapture},
 		}
 		snapshot.Input.Entry.Result.SpeechSeconds = &c.SpeechSeconds
-		media, err := decodeSpeech(c.Result, snapshot)
+		media, err := decodeSpeechFor(c.Result, snapshot, true)
 		if err != nil {
 			return nil, err
 		}
 		incoming, err := rules.BuildAssignmentIncoming(rules.AssignmentBuildInput{
-			Media: media, UUIDv5URL: urlUUID, AuthoritativeLabels: true,
+			Media: media, UUIDv5URL: urlUUID, AuthoritativeLabels: true, VendorTurns: true,
 			Binding: rules.ProjectionBinding{Source: meta.Source, ClientDeviceID: meta.ClientDeviceID, Language: meta.Language},
 		})
 		if err != nil {
