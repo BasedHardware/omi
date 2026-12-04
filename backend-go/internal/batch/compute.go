@@ -70,12 +70,12 @@ func (s Compute) ClaimGPU(ctx context.Context, request PullRequest) ([]queue.Lea
 	}
 	remaining := min(request.Limit-len(fresh), request.BackfillSlots)
 	recent, err := s.Queue.LeaseExternal(ctx, []string{string(KindComputeRecent)}, remaining)
-	claimed := append(fresh, recent...)
+	fresh = append(fresh, recent...)
 	if err != nil {
-		return claimed, err
+		return fresh, err
 	}
 	deep, err := s.Queue.LeaseExternal(ctx, []string{string(KindComputeDeep)}, remaining-len(recent))
-	return append(claimed, deep...), err
+	return append(fresh, deep...), err
 }
 
 // ErrExternalDurationFilter means the queue cannot prefilter a narrow GPU pool.
@@ -83,8 +83,8 @@ var ErrExternalDurationFilter = errors.New("batch: external duration filter unav
 
 // Delivered verifies a claim issued by LeaseExternal and loads the staged input.
 func (s Compute) Delivered(ctx context.Context, claim queue.Leased) (ComputeLease, error) {
-	job, err := DecodeJob(claim.Job)
-	if err != nil || !gpuKind(job.Kind) || claim.Initializing ||
+	job, decodeErr := DecodeJob(claim.Job)
+	if decodeErr != nil || !gpuKind(job.Kind) || claim.Initializing ||
 		(claim.ReconcileCause != nil && *claim.ReconcileCause != queue.CauseLeaseExpired) {
 		return ComputeLease{}, queue.ErrState
 	}
@@ -93,7 +93,7 @@ func (s Compute) Delivered(ctx context.Context, claim queue.Leased) (ComputeLeas
 		JobKey: claim.Key, Token: claim.Token, Attempt: claim.Attempts,
 	}
 	var delivered ComputeLease
-	err = s.Queue.Tenant(ctx, job.OwnerID, func(sc *queue.Scope) error {
+	scopeErr := s.Queue.Tenant(ctx, job.OwnerID, func(sc *queue.Scope) error {
 		a := sc.Admitting()
 		input, err := s.inspect(ctx, a, lease)
 		if err != nil {
@@ -102,8 +102,8 @@ func (s Compute) Delivered(ctx context.Context, claim queue.Leased) (ComputeLeas
 		if !liveExternal(input, lease) || job.Kind != computeKind(input.Unit) {
 			return queue.ErrLease
 		}
-		if _, _, err := s.externalFacts(ctx, a, lease, input.Unit); err != nil {
-			return err
+		if _, _, factsErr := s.externalFacts(ctx, a, lease, input.Unit); factsErr != nil {
+			return factsErr
 		}
 		lease.LeasedUntil = input.LeaseUntil
 		history, err := s.History.ObserveComputeClaim(ctx, a, lease, claim.ReconcileCause != nil)
@@ -120,7 +120,7 @@ func (s Compute) Delivered(ctx context.Context, claim queue.Leased) (ComputeLeas
 		delivered = ComputeLease{Lease: lease, Unit: input.Unit, Operation: queue.OperationID(lease.JobKey, StepCompute)}
 		return nil
 	})
-	return delivered, err
+	return delivered, scopeErr
 }
 
 // ErrComputeReconciled tells the pull caller that the new claim was consumed
@@ -159,8 +159,8 @@ func (s Compute) Heartbeat(ctx context.Context, lease ExternalLease) (ExternalLe
 		if !liveExternal(input, lease) {
 			return queue.ErrLease
 		}
-		if _, _, err := s.externalFacts(ctx, a, lease, input.Unit); err != nil {
-			return err
+		if _, _, factsErr := s.externalFacts(ctx, a, lease, input.Unit); factsErr != nil {
+			return factsErr
 		}
 		renewed, err = s.Leases.RenewExternal(ctx, a, lease)
 		return err
@@ -238,16 +238,16 @@ func (s Compute) settle(ctx context.Context, a queue.Admitting, report Settlemen
 	if err != nil {
 		return SettlementReceipt{Disposition: decision.Disposition}, err
 	}
+	if decision.Disposition == rules.ComputeReplay {
+		return SettlementReceipt{Disposition: rules.ComputeReplay}, nil
+	}
 	outcome, err := computeOutcome(input, decision)
 	if err != nil {
 		return SettlementReceipt{Disposition: decision.Disposition}, err
 	}
-	if decision.Disposition == rules.ComputeReplay {
-		return SettlementReceipt{Disposition: rules.ComputeReplay}, nil
-	}
 	if decision.Disposition == rules.ComputeReady {
-		if err := s.Ledger.CheckExternalResult(ctx, a, authority, *decision.Result); err != nil {
-			return SettlementReceipt{}, err
+		if checkErr := s.Ledger.CheckExternalResult(ctx, a, authority, *decision.Result); checkErr != nil {
+			return SettlementReceipt{}, checkErr
 		}
 	}
 	receipt, err := s.Leases.SettleExternal(ctx, a, report, decision, outcome)
@@ -351,7 +351,7 @@ func computeOutcome(input rules.ComputeInput, decision rules.ComputeDecision) (q
 	case rules.ComputeQuarantine, rules.ComputeDeadLetter:
 		return queue.DoneWith(CauseStepFailed), nil
 	case rules.ComputeReplay:
-		return nil, nil
+		return nil, queue.ErrState
 	case rules.ComputeStale:
 		return nil, queue.ErrLease
 	}

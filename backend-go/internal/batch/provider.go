@@ -93,8 +93,8 @@ type providerGuard interface {
 }
 
 func (s ProviderWorker) run(ctx context.Context, guard providerGuard, claim queue.Job, maySubmit bool) (providerProgress, error) {
-	job, err := DecodeJob(claim)
-	if err != nil || job.Kind != KindProvider || claim.Initializing {
+	job, decodeErr := DecodeJob(claim)
+	if decodeErr != nil || job.Kind != KindProvider || claim.Initializing {
 		return providerProgress{}, queue.Classify(ErrInvalidJob, queue.Fail(CauseInvalidJob))
 	}
 	key := UnitKey{OwnerID: job.OwnerID, Epoch: job.Epoch, SegmentID: job.SegmentID}
@@ -102,7 +102,7 @@ func (s ProviderWorker) run(ctx context.Context, guard providerGuard, claim queu
 		return providerProgress{}, queue.Classify(ErrInvalidJob, queue.Fail(CauseInvalidJob))
 	}
 	var progress providerProgress
-	err = guard.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
+	guardErr := guard.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
 		unit, authority, err := s.State.ProviderUnit(ctx, g, key)
 		if err != nil {
 			return err
@@ -111,14 +111,14 @@ func (s ProviderWorker) run(ctx context.Context, guard providerGuard, claim queu
 			unit.Recognizer == "" || g.Tenant() != key.OwnerID || !unitAuthority(unit, authority) {
 			return queue.Classify(ErrInvalidJob, queue.Fail(CauseInvalidJob))
 		}
-		if err := s.Fence.CheckPaid(ctx, g, authority); err != nil {
-			return err
+		if checkErr := s.Fence.CheckPaid(ctx, g, authority); checkErr != nil {
+			return checkErr
 		}
 		request := PaidRequest{Unit: unit, Operation: g.Operation(StepSpeech), Service: unit.Recognizer}
 		progress, err = s.advance(ctx, g, request, authority, maySubmit)
 		return err
 	})
-	return progress, err
+	return progress, guardErr
 }
 
 func (s ProviderWorker) advance(ctx context.Context, g queue.Guarded, request PaidRequest, authority Authority, maySubmit bool) (providerProgress, error) {
@@ -150,8 +150,8 @@ func (s ProviderWorker) submitPaid(ctx context.Context, g queue.Guarded, request
 	if rules.DecidePaidAttempt(operation.Created, operation.State == PaidReserved, false, false) != rules.PaidSubmit {
 		return s.recoverPaid(ctx, g, request, operation)
 	}
-	if err := s.Fence.CheckPaid(ctx, g, authority); err != nil {
-		return providerProgress{}, err
+	if checkErr := s.Fence.CheckPaid(ctx, g, authority); checkErr != nil {
+		return providerProgress{}, checkErr
 	}
 	result, err := s.Vendor.Transcribe(ctx, g, request)
 	if err != nil {

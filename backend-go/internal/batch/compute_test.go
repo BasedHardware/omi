@@ -141,11 +141,11 @@ func claimGPU(t *testing.T, compute Compute, unit Unit) ComputeLease {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := compute.Queue.Enqueue(t.Context(), job); err != nil {
-		t.Fatal(err)
+	if _, enqueueErr := compute.Queue.Enqueue(t.Context(), job); enqueueErr != nil {
+		t.Fatal(enqueueErr)
 	}
-	if _, err := compute.ClaimGPU(t.Context(), PullRequest{Limit: 1, MaxItemSeconds: 10}); !errors.Is(err, ErrExternalDurationFilter) {
-		t.Fatalf("narrow pull returned %v", err)
+	if _, claimErr := compute.ClaimGPU(t.Context(), PullRequest{Limit: 1, MaxItemSeconds: 10}); !errors.Is(claimErr, ErrExternalDurationFilter) {
+		t.Fatalf("narrow pull returned %v", claimErr)
 	}
 	claims, err := compute.ClaimGPU(t.Context(), PullRequest{Limit: 1, MaxItemSeconds: 7200})
 	if err != nil || len(claims) != 1 {
