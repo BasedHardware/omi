@@ -15,7 +15,7 @@ import (
 // same transaction as the fanout claim. A committed fanout is replayable.
 func (s Store) ClaimFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim) (finalization.Fanout, error) {
 	var fanout finalization.Fanout
-	err := s.withJob(ctx, g, claim, "fanout_claim", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(docstore.WithCaller(ctx, docstore.ClaimFanout), g, claim, "fanout_claim", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		var readErr error
 		fanout, readErr = claimFanout(tx, ref, job, claim, now, bound)
 		return readErr
@@ -163,7 +163,7 @@ func fanoutSnapshot(row document) finalization.Conversation {
 func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, dropped, summaryLedgerObserved bool) (finalization.TerminalState, error) {
 	state := finalization.TerminalPending
 	var ledgerRevision int64
-	err := s.withJob(ctx, g, claim, "fanout_complete", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(docstore.WithCaller(ctx, docstore.CompleteFanout), g, claim, "fanout_complete", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		state = finalization.TerminalPending
 		ledgerRevision = 0
 		if !owns(job, claim) {

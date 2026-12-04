@@ -2,9 +2,11 @@ package docstore
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"cloud.google.com/go/firestore"
+	"google.golang.org/api/iterator"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -99,14 +101,30 @@ func (s *Store) scanProjected(ctx context.Context, scan GroupScan, group bool) (
 		values := append(append([]any(nil), scan.After...), ref)
 		q = q.StartAfter(values...)
 	}
-	rows, err := q.Limit(scan.Limit).Documents(ctx).GetAll()
-	if err != nil {
-		return nil, classify(err)
+	collection := scan.Collection
+	if group && collection == "conversations" {
+		// Python resolves an empty collection-group query to its unique known pattern.
+		collection = "users/conversations"
 	}
-	result := make([]ScanRow, 0, len(rows))
-	for _, row := range rows {
+	return s.readProjected(q.Limit(scan.Limit).Documents(ctx), collectionPattern(collection), callerLabel(ctx, false))
+}
+
+func (s *Store) readProjected(docs *firestore.DocumentIterator, collection, caller string) ([]ScanRow, error) {
+	defer docs.Stop()
+	result := make([]ScanRow, 0)
+	for {
+		row, err := docs.Next()
+		if err != nil {
+			if len(result) == 0 {
+				s.recordQuery(collection, caller)
+			}
+			if errors.Is(err, iterator.Done) {
+				return result, nil
+			}
+			return nil, classify(err)
+		}
 		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
+		s.recordQuery(collectionPattern(path), caller)
 		result = append(result, ScanRow{Path: path, Fields: row.Data()})
 	}
-	return result, nil
 }

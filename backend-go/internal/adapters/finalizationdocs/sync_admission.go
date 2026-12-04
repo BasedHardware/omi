@@ -27,7 +27,7 @@ var ErrFoldedSize = errors.New("finalization documents: folded admission exceeds
 // transaction as the bind. The SQL reservation remains initializing until commit.
 func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, ref finalization.Ref, reserve func(finalization.Intent, bool) error) (finalization.Intent, error) {
 	var reserved finalization.Intent
-	err := s.foldedAdmissionTxn(ctx, a, ref, "admission", func(tx *docstore.Tx, path docstore.Ref, row document, version time.Time) error {
+	err := s.foldedAdmissionTxn(docstore.WithCaller(ctx, docstore.AdmitFinalization), a, ref, "admission", func(tx *docstore.Tx, path docstore.Ref, row document, version time.Time) error {
 		intent := plannedSyncIntent(ref, row)
 		// An aborted attempt may already have reserved SQL. Do not switch
 		// to another input or bind after the original input becomes ineligible.

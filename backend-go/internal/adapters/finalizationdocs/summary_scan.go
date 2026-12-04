@@ -154,7 +154,7 @@ func (s SummaryScan) scanSummaryPhase(ctx context.Context, phase summaryPhase, a
 		limit := min(16, summaryScanLimit-walk.counts.Scanned)
 		query := s.summaryQuery(phase, after, walk.now)
 		query.Limit = limit
-		rows, err := s.Docs.ScanGroup(ctx, query)
+		rows, err := s.Docs.ScanGroup(docstore.WithCaller(ctx, docstore.ScanSummaryDebt), query)
 		if err != nil {
 			return after, errSummaryScan
 		}

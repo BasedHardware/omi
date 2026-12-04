@@ -58,12 +58,12 @@ type finalizationRuntime struct {
 	gateway   llmgateway.Replayable
 }
 
-func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger) (finalizationRuntime, error) {
+func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger, billing *docstore.BillingMetrics) (finalizationRuntime, error) {
 	if !cfg.quietRecovery && !cfg.summaryRepair && cfg.privateArchive == "" && cfg.retractionOrigin == "" && cfg.objectBucket == "" &&
 		cfg.gateway.BaseURL == "" {
 		return finalizationRuntime{}, nil
 	}
-	docs, err := docstore.Open(startup, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase})
+	docs, err := docstore.Open(startup, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase, Billing: billing})
 	if err != nil {
 		return finalizationRuntime{}, errors.New("could not open finalization document store")
 	}

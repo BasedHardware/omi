@@ -25,6 +25,8 @@ func (t *Tx) HasChildMatching(parent Ref, collection string, filters ...Filter) 
 	docs := t.tx.Documents(query.Limit(1))
 	defer docs.Stop()
 	_, err := docs.Next()
+	// A limit-one query bills one read for either its row or the query floor.
+	t.store.recordQuery(collectionPattern(parent.path+"/"+collection), t.readCaller)
 	if errors.Is(err, iterator.Done) {
 		return false, nil
 	}

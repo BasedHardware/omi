@@ -106,7 +106,7 @@ func (s Store) Admit(ctx context.Context, a queue.Admitting, req finalization.Ad
 	}
 	now := s.Clock.Now().UTC()
 	var intent finalization.Intent
-	err = s.Docs.Fenced(ctx, a, req.Ref.Owner, func(tx *docstore.Tx) error {
+	err = s.Docs.Fenced(docstore.WithCaller(ctx, docstore.AdmitFinalization), a, req.Ref.Owner, func(tx *docstore.Tx) error {
 		var txnErr error
 		intent, txnErr = s.admit(tx, ref, req, now, decide)
 		return txnErr

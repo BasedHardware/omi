@@ -177,7 +177,7 @@ func (s Store) CheckLive(ctx context.Context, g queue.Guarded, ref Ref, jobID st
 // A subsequent paid call or write independently checks deletion authority.
 func (s Store) CheckSyncNotesRecoverySource(ctx context.Context, g queue.Guarded, ref Ref, jobID string, revision int64) error {
 	var row map[string]any
-	found, err := s.Docs.ReadGuarded(ctx, g, ref.Owner, "conversations", ref.ID, &row)
+	found, err := s.Docs.ReadGuarded(docstore.WithCaller(ctx, docstore.RawConversation), g, ref.Owner, "conversations", ref.ID, &row)
 	if err != nil {
 		return classify(err)
 	}

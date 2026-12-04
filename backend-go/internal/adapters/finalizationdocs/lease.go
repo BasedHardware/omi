@@ -49,7 +49,7 @@ func (s Store) BeginSync(ctx context.Context, g queue.Guarded, claim finalizatio
 func (s Store) beginJob(ctx context.Context, g queue.Guarded, claim finalization.Claim) (bool, map[string]any, error) {
 	var reconcile bool
 	var source document
-	err := s.withJob(ctx, g, claim, "lease", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(docstore.WithCaller(ctx, docstore.ClaimFinalization), g, claim, "lease", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		source = nil
 		reconcile = !s.SyncOnly || field[string](job, "fanout_status") == completed
 		if terminal(job) != finalization.TerminalPending {
