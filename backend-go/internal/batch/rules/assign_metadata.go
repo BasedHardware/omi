@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -120,10 +121,8 @@ func assignRepeatedOutros(rows []AssignmentRow) bool {
 func assignFragmentName(rows []AssignmentRow) bool {
 	for _, row := range rows {
 		sentences := strings.FieldsFunc(assignText(row, "text"), func(r rune) bool { return strings.ContainsRune(".!?。！？…", r) })
-		for _, sentence := range sentences {
-			if assignSentenceName(sentence) {
-				return true
-			}
+		if slices.ContainsFunc(sentences, assignSentenceName) {
+			return true
 		}
 	}
 	return false
@@ -131,10 +130,13 @@ func assignFragmentName(rows []AssignmentRow) bool {
 
 func assignSentenceName(sentence string) bool {
 	for i, word := range strings.FieldsFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' }) {
-		if strings.Contains(" May Will Bill Mark Sue Pat ", " "+word+" ") {
+		switch word {
+		case "May", "Will", "Bill", "Mark", "Sue", "Pat":
 			return true
+		case "I", "I'm", "I've", "I'll", "I'd", "OK", "Okay":
+			continue
 		}
-		if i == 0 || strings.Contains(" I I'm I've I'll I'd OK Okay ", " "+word+" ") {
+		if i == 0 {
 			continue
 		}
 		if word[0] >= 'A' && word[0] <= 'Z' && !strings.ContainsFunc(word, func(r rune) bool { return r > 127 }) {
@@ -154,10 +156,13 @@ func assignMicCheck(tokens []string) bool {
 		if !strings.Contains(mic, " "+word+" ") && !assignFiller(word) && !assignFunctionWord(word) {
 			return false
 		}
-		marked = marked || strings.Contains(" test testing mic microphone ", " "+word+" ")
-		hearMe = hearMe || i > 0 && tokens[i-1] == "hear" && word == "me"
-		if strings.Contains(" one two three 1 2 3 ", " "+word+" ") {
+		switch word {
+		case "test", "testing", "mic", "microphone":
+			marked = true
+		case "one", "two", "three", "1", "2", "3":
 			counting++
+		case "me":
+			hearMe = hearMe || i > 0 && tokens[i-1] == "hear"
 		}
 	}
 	return marked && (hearMe || counting >= 2)
