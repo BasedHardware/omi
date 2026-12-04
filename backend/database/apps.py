@@ -6,13 +6,16 @@ from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
 
-from models.app import App, UsageHistoryType, has_mcp_integration, redact_app_credentials
+from pydantic import TypeAdapter, ValidationError
+
+from models.app import App, ChatTool, UsageHistoryType, has_mcp_integration, redact_app_credentials
 from .redis_db import (
     PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CACHE_KEY,
     get_generic_cache,
     set_generic_cache,
 )
 from ._client import db, get_firestore_client
+import json
 import logging
 
 logger = logging.getLogger(__name__)
@@ -264,6 +267,35 @@ def set_mcp_code_verifier(app_id: str, code_verifier: str, *, firestore_client: 
     )
 
 
+_CHAT_TOOL_LIST = TypeAdapter(List[ChatTool])
+
+
+def _tool_list_key(chat_tools: Any) -> str:
+    try:
+        normalized = _CHAT_TOOL_LIST.dump_python(_CHAT_TOOL_LIST.validate_python(chat_tools or []), mode='json')
+    except ValidationError:
+        normalized = chat_tools
+    return json.dumps(normalized, sort_keys=True, default=str)
+
+
+def _oauth_completion_status(current: Dict[str, Any], chat_tools: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Status fields an OAuth completion writes alongside the discovered tools."""
+    if (
+        current.get('private') is False
+        and current.get('approved')
+        and _tool_list_key(current.get('chat_tools')) != _tool_list_key(chat_tools)
+    ):
+        # A reconnect replaced the reviewed tool surface of a public app.
+        return {'approved': False, 'status': 'under-review'}
+    if current.get('status') == 'pending_mcp_auth':
+        # Released clients use this status to detect that a private connection is ready.
+        # Marketplace approval is tracked separately by the approved flag.
+        return {
+            'status': 'under-review' if current.get('private') is False and not current.get('approved') else 'approved'
+        }
+    return {}
+
+
 def complete_mcp_oauth_authorization(
     app_id: str,
     uid: str,
@@ -301,12 +333,7 @@ def complete_mcp_oauth_authorization(
             },
             'chat_tools': chat_tools,
         }
-        if current.get('status') == 'pending_mcp_auth':
-            # Released clients use this status to detect that a private connection is ready.
-            # Marketplace approval is tracked separately by the approved flag.
-            updates['status'] = (
-                'under-review' if current.get('private') is False and not current.get('approved') else 'approved'
-            )
+        updates.update(_oauth_completion_status(current, chat_tools))
         transaction.update(app_ref, updates)
         return True
 

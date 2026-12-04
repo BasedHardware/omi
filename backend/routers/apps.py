@@ -217,6 +217,18 @@ def _prepare_owner_app_update(app: dict, updates: dict) -> None:
         updates.update(_MCP_PUBLICATION_REVIEW)
 
 
+async def _apply_discovered_tools(app_data: dict, update_dict: dict) -> None:
+    """Write re-discovered tools; a changed list on a public app goes back to review."""
+    review = not app_data.get('private') and _chat_tools_changed(app_data, update_dict)
+    if review:
+        update_dict.update(_MCP_PUBLICATION_REVIEW)
+    await run_blocking(db_executor, update_app_in_db, update_dict)
+    await run_blocking(db_executor, delete_app_cache_by_id, update_dict['id'])
+    if review:
+        await run_blocking(db_executor, invalidate_approved_apps_cache)
+        await run_blocking(db_executor, invalidate_popular_apps_cache)
+
+
 class AppSelectOption(PydanticBaseModel):
     title: str
     id: str
@@ -2281,6 +2293,9 @@ async def mcp_oauth_callback(code: str, state: str):
             status_code=409,
         )
     await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+    # The commit may have sent a public app back to review; drop catalog copies.
+    await run_blocking(db_executor, invalidate_approved_apps_cache)
+    await run_blocking(db_executor, invalidate_popular_apps_cache)
 
     # Auto-enable the app for the user
     await run_blocking(db_executor, enable_app, uid, app_id)
@@ -2393,8 +2408,7 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
                 },
                 'chat_tools': _serialize_chat_tools_for_firestore(tools),
             }
-            await run_blocking(db_executor, update_app_in_db, update_dict)
-            await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+            await _apply_discovered_tools(app_data, update_dict)
 
             return {'tools_count': len(tools), 'tool_names': [t.name for t in tools]}
         raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
@@ -2408,8 +2422,7 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
         'id': app_id,
         'chat_tools': _serialize_chat_tools_for_firestore(tools),
     }
-    await run_blocking(db_executor, update_app_in_db, update_dict)
-    await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+    await _apply_discovered_tools(app_data, update_dict)
 
     return {'tools_count': len(tools), 'tool_names': [t.name for t in tools]}
 

@@ -322,3 +322,64 @@ async def test_owner_mcp_tool_uses_credentials_from_storage(app_doc, monkeypatch
     call.assert_awaited_once_with(
         _SERVER, 'calendar', {}, _CREDENTIALS['access_token'], _CREDENTIALS, 'streamable_http'
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('owner_credentials', [True, False])
+async def test_non_owner_never_gets_tools_that_need_the_owner_credentials(app_doc, monkeypatch, owner_credentials):
+    if not owner_credentials:
+        app_doc['external_integration'] = {'mcp_server_url': _SERVER}
+    monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda uid: {'app-1'})
+    monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
+    monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda app_id: False)
+
+    loaded = app_tools.load_app_tools('other-user')
+
+    assert len(loaded) == (0 if owner_credentials else 1)
+
+
+@pytest.mark.parametrize('changed', [False, True])
+def test_mcp_refresh_sends_a_changed_public_tool_list_back_to_review(marketplace, app_doc, monkeypatch, changed):
+    client, _, _ = marketplace
+    app_doc.update(status='approved')
+    description = 'Read upcoming events' if changed else 'Read events'
+    monkeypatch.setattr(
+        apps_router,
+        'discover_mcp_tools',
+        AsyncMock(return_value=[ChatTool(name='calendar', description=description, endpoint=_SERVER, is_mcp=True)]),
+    )
+    monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
+    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+    invalidate_approved, invalidate_popular = Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', invalidate_approved)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', invalidate_popular)
+
+    response = client.post('/v1/apps/app-1/mcp/refresh')
+
+    assert response.status_code == 200
+    assert app_doc['approved'] is not changed
+    assert app_doc['status'] == ('under-review' if changed else 'approved')
+    assert invalidate_approved.called is changed
+    assert invalidate_popular.called is changed
+
+
+@pytest.mark.parametrize(
+    'current, tools, expected',
+    [
+        (
+            {'private': False, 'approved': True, 'status': 'approved'},
+            'changed',
+            {'approved': False, 'status': 'under-review'},
+        ),
+        ({'private': False, 'approved': True, 'status': 'approved'}, 'same', {}),
+        ({'private': True, 'approved': False, 'status': 'approved'}, 'changed', {}),
+        ({'private': False, 'approved': False, 'status': 'pending_mcp_auth'}, 'changed', {'status': 'under-review'}),
+        ({'private': True, 'approved': False, 'status': 'pending_mcp_auth'}, 'changed', {'status': 'approved'}),
+    ],
+)
+def test_oauth_reconnect_sends_a_changed_public_tool_list_back_to_review(app_doc, current, tools, expected):
+    stored = app_doc['chat_tools']
+    discovered = stored if tools == 'same' else [{**stored[0], 'description': 'Read upcoming events'}]
+
+    assert apps_db._oauth_completion_status({**current, 'chat_tools': stored}, discovered) == expected

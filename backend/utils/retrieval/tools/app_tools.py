@@ -508,6 +508,10 @@ def load_app_tools(uid: str) -> List[BaseTool]:
                     mcp_oauth_tokens = app_data['external_integration'].get('mcp_oauth_tokens')
                 elif app.private or not app.approved:
                     continue
+                elif app_data['external_integration'].get('mcp_oauth_tokens'):
+                    # Credentials belong to the owner. A non-owner call can only fail
+                    # with 401, and those failures would count toward auto-disable.
+                    continue
 
             for app_tool in app.chat_tools:
                 try:
