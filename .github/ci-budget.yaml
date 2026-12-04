@@ -500,6 +500,47 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "codeql.yml/analyze": {
+      "budget_p50_minutes": 8,
+      "display_name": "Analyze (${{ matrix.language }})",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": null,
+      "matrix": {
+        "include": [
+          {
+            "build-mode": "none",
+            "language": "actions"
+          },
+          {
+            "build-mode": "none",
+            "language": "c-cpp"
+          },
+          {
+            "build-mode": "autobuild",
+            "language": "go"
+          },
+          {
+            "build-mode": "none",
+            "language": "javascript-typescript"
+          },
+          {
+            "build-mode": "none",
+            "language": "python"
+          }
+        ]
+      },
+      "matrix_size": 5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "SCA-6657 (David 2026-12-04): one nightly scan of main replaces CodeQL default setup on every PR and main push. On 2026-12-02 default setup used 12,655 Linux runner-minutes (19.3%); main-push analyses of these five languages averaged python 7.7, javascript-typescript 2.6, go 1.7, c-cpp 1.3 and actions 1.2 minutes, so 8 minutes per matrix job is a conservative p50 for one run a day. Not a PR workflow.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 5
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "config_train.yml/config-train": {
       "budget_p50_minutes": 5,
       "display_name": "config-train",
@@ -4721,6 +4762,19 @@
         "schedule": [
           {
             "cron": "13 7 * * 1"
+          }
+        ],
+        "workflow_dispatch": ""
+      }
+    },
+    "codeql.yml": {
+      "name": "CodeQL",
+      "owner": "CI maintainers",
+      "rationale": "SCA-6657: nightly CodeQL scan of main plus manual dispatch; owned results go to the Security executive (leads/security/charter.md).",
+      "triggers": {
+        "schedule": [
+          {
+            "cron": "17 6 * * *"
           }
         ],
         "workflow_dispatch": ""
