@@ -43,6 +43,7 @@ _QUOTA_ERROR_NAMES = frozenset({'RateLimitError'})
 # markers at the conversation-processing composition boundary.
 _ANTHROPIC_QUOTA_MARKERS = ('credit balance is too low', 'reached your specified api usage limits')
 _OPENROUTER_CREDIT_MARKERS = ('requires more credits', 'openrouter_credits')
+_GATEWAY_PAID_QUOTA_FAILURE_CLASSES = ('provider_402_omi_paid', 'provider_429_omi_paid')
 
 # Firebase Admin SDK rejects messaging.send_each() with more than 500 messages.
 _FCM_SEND_EACH_LIMIT = 500
@@ -65,6 +66,11 @@ def classify_byok_llm_error(error: Exception) -> Optional[str]:
         return 'invalid'
     if status_code == 403 or error_name == 'PermissionDeniedError':
         return 'permission'
+    # The managed Omi gateway normalizes upstream status codes, but preserves its
+    # bounded failure_class in the response body. Classify those codes regardless
+    # of the gateway's outward 400/429/502 status.
+    if any(failure_class in error_text for failure_class in _GATEWAY_PAID_QUOTA_FAILURE_CLASSES):
+        return 'quota'
     if status_code == 429 or error_name in _QUOTA_ERROR_NAMES:
         if 'insufficient_quota' in error_text or 'quota' in error_text:
             return 'quota'

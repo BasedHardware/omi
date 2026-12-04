@@ -13,6 +13,7 @@ from typing import Any, List, Optional, cast
 
 from pydantic import BaseModel, Field
 
+from utils.llm.byok_errors import classify_byok_llm_error
 from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.ai_profile import INSUFFICIENT_CREDITS
 from .clients import get_llm
@@ -152,14 +153,6 @@ class ProfileSynthesisInsufficientCredits(Exception):
     """
 
 
-_INSUFFICIENT_CREDITS_MARKERS = (
-    'requires more credits',
-    'fewer max_tokens',
-    'openrouter_credits',
-    'insufficient_quota',
-)
-
-
 def _bounded(text: str, cap: int) -> str:
     if cap <= 0:
         return ''
@@ -167,20 +160,8 @@ def _bounded(text: str, cap: int) -> str:
 
 
 def _is_insufficient_credits_error(error: Exception) -> bool:
-    """Return whether the provider rejected the request for lack of credit/quota.
-
-    OpenRouter answers 402 with "requires more credits, or fewer max_tokens" and a
-    ``limit_source=openrouter_credits`` metadata value; OpenAI's spent quota is a 429
-    with ``insufficient_quota``. The wording is the only stable classifier across the
-    provider SDK shapes, so match on it together with the status code.
-    """
-    status_code = getattr(error, 'status_code', None)
-    if not isinstance(status_code, int):
-        status_code = getattr(getattr(error, 'response', None), 'status_code', None)
-    if status_code not in (402, 429):
-        return False
-    text = str(error).lower()
-    return any(marker in text for marker in _INSUFFICIENT_CREDITS_MARKERS)
+    """Return whether the provider or managed gateway reported exhausted quota."""
+    return classify_byok_llm_error(error) == 'quota'
 
 
 def _stage1_user_prompt(sources: ProfileSources, max_chars: int = MAX_PROMPT_CHARS) -> str:
@@ -281,7 +262,7 @@ def synthesize_ai_user_profile(
     if item_count == 0:
         return None
 
-    past = [p.strip()[:MAX_PAST_PROFILE_CHARS] for p in (past_profiles or []) if p.strip()][:MAX_PAST_PROFILES]
+    past = [p.strip()[-MAX_PAST_PROFILE_CHARS:] for p in (past_profiles or []) if p.strip()][:MAX_PAST_PROFILES]
 
     try:
         profile_text = _invoke(uid, _STAGE1_SYSTEM_PROMPT, _stage1_user_prompt(cleaned))
@@ -304,9 +285,9 @@ def synthesize_ai_user_profile(
                 _stage2_user_prompt(profile_text, past, latest_past_user_edited=latest_past_user_edited),
             )
         except ProfileSynthesisInsufficientCredits:
-            # Stage 1 is already a valid fresh profile; keep it rather than losing
-            # it to an unaffordable merge. ``_invoke`` already counted and logged it.
-            logger.warning("AI user profile stage 2 was unaffordable for uid=%s; keeping stage 1", uid)
+            # Stage 1 omits history and may replace a user-edited profile. Let the
+            # refresh boundary record the failure and preserve the stored profile.
+            raise
         except Exception:
             logger.exception("Error synthesizing AI user profile for uid=%s", uid)
             return None

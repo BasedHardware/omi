@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from importlib.util import module_from_spec, spec_from_file_location
+from types import SimpleNamespace
 
 import fakeredis
 import pytest
@@ -184,6 +186,36 @@ def test_failures_never_write_or_raise(wired, monkeypatch):
     monkeypatch.setattr(refresh, 'collect_sources', lambda uid, now=None: 1 / 0)
     assert refresh.refresh_if_stale(UID) == 'error'
     assert store.writes == []
+
+
+def test_stage2_credit_refusal_does_not_replace_a_user_edited_profile(wired, monkeypatch):
+    store, _, _ = wired
+    original_profile = {'profile_text': '- user-edited fact', 'source': 'user_edit'}
+    store.profile = original_profile.copy()
+
+    class GatewayQuotaError(Exception):
+        status_code = 502
+
+    class FakeLLM:
+        def __init__(self):
+            self.calls = 0
+
+        def bind(self, **kwargs):
+            return self
+
+        def invoke(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                return SimpleNamespace(content='- fresh source fact')
+            raise GatewayQuotaError('provider request failed: provider_402_omi_paid')
+
+    llm = FakeLLM()
+    monkeypatch.setattr(refresh.profile_llm, 'get_llm', lambda feature: llm)
+    monkeypatch.setattr(refresh.profile_llm, 'track_usage', lambda *args, **kwargs: nullcontext())
+
+    assert refresh.refresh_if_stale(UID) == 'ai_profile_synthesis_insufficient_credits'
+    assert store.writes == []
+    assert store.profile == original_profile
 
 
 def test_refresh_now_ignores_cadence_and_cooldown_and_releases_lock(wired):

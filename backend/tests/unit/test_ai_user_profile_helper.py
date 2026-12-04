@@ -178,6 +178,21 @@ def test_stage2_prompt_is_bounded_with_maximum_past_profiles(monkeypatch):
     assert len(captured[1][1][1]) <= ai_user_profile.MAX_PROMPT_CHARS
 
 
+def test_stage2_keeps_the_newest_end_of_a_long_past_profile(monkeypatch):
+    captured: list[list[tuple[str, str]]] = []
+    _patch(monkeypatch, ['- fresh fact', '- merged fact'], captured)
+    past_profile = 'old prefix fact\n' + ('x' * ai_user_profile.MAX_PAST_PROFILE_CHARS) + '\nnewest suffix fact'
+
+    ai_user_profile.synthesize_ai_user_profile(
+        'uid',
+        ai_user_profile.ProfileSources(memories=['[work] engineer']),
+        past_profiles=[past_profile],
+    )
+
+    assert 'newest suffix fact' in captured[1][1][1]
+    assert 'old prefix fact' not in captured[1][1][1]
+
+
 class _InsufficientCreditsError(Exception):
     status_code = 402
 
@@ -205,3 +220,33 @@ def test_bounded_request_refused_for_credits_raises_a_typed_outcome(monkeypatch)
         ai_user_profile.synthesize_ai_user_profile('uid', ai_user_profile.ProfileSources(memories=['[work] engineer']))
 
     assert ai_user_profile.INSUFFICIENT_CREDITS._value.get() == before + 1
+
+
+def test_gateway_credit_refusal_during_stage2_preserves_the_existing_profile(monkeypatch):
+    class GatewayQuotaError(Exception):
+        status_code = 502
+
+    class FakeLLM:
+        def __init__(self):
+            self.calls = 0
+
+        def bind(self, **kwargs):
+            return self
+
+        def invoke(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                return SimpleNamespace(content='- fresh fact')
+            raise GatewayQuotaError('provider request failed: provider_402_omi_paid')
+
+    llm = FakeLLM()
+    monkeypatch.setattr(ai_user_profile, 'get_llm', lambda feature: llm)
+    monkeypatch.setattr(ai_user_profile, 'track_usage', _fake_track_usage)
+
+    with pytest.raises(ai_user_profile.ProfileSynthesisInsufficientCredits):
+        ai_user_profile.synthesize_ai_user_profile(
+            'uid',
+            ai_user_profile.ProfileSources(memories=['[work] engineer']),
+            past_profiles=['- user-edited fact'],
+            latest_past_user_edited=True,
+        )
