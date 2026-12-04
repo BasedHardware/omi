@@ -1196,25 +1196,6 @@ bool syncWalCoverageIsPaced(String? filePath) =>
     filePath.isNotEmpty &&
     _walCoverageWaits.isPaced(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
 
-Future<List<Map<String, String>>> _syncFileClaims(List<File> files) async {
-  final claims = <Map<String, String>>[];
-  for (final file in files) {
-    final digest = await sha256.bind(file.openRead()).first;
-    claims.add({'name': file.uri.pathSegments.last, 'sha256': digest.toString()});
-  }
-  return claims;
-}
-
-String _syncProbeBody(String target, List<Map<String, String>> claims) => jsonEncode(
-      wire.GeneratedSyncCaptureManifestRequest(
-        conversationId: target,
-        files: [
-          for (final claim in claims)
-            wire.GeneratedSyncCaptureManifestFile(name: claim['name']!, sha256: claim['sha256']!),
-        ],
-      ).toJson(),
-    );
-
 Future<String?> _probeWalCoverage(
     String owner, String target, List<Map<String, String>> claims, String bundleKey, String? recordingSessionId) async {
   final nowMs = DateTime.now().millisecondsSinceEpoch;

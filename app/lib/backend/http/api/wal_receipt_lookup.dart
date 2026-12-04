@@ -1,3 +1,4 @@
+// Reconcile an ambiguous multipart upload against its owner-scoped batch admission.
 part of 'conversations.dart';
 
 /// Persist a hint before sending. It can only cause a metadata lookup. The
@@ -31,7 +32,7 @@ class _WalUploadAttempt {
 
   Future<UploadFilesResult?> lookup(String target) async {
     final claims = await _syncFileClaims(files);
-    final response = await makeApiCall(
+    final response = await sendUncaughtApiCall(
       url: '${Env.apiBaseUrl}v2/sync-local-files',
       method: 'PUT',
       headers: {_header: 'lookup'},
@@ -42,7 +43,6 @@ class _WalUploadAttempt {
       timeout: const Duration(seconds: 10),
     );
     if (SharedPreferencesUtil().uid != owner) throw const SyncUploadHttpException(401, 'Upload account changed');
-    if (response == null) throw const SyncUploadHttpException(503, 'Upload receipt unavailable');
     // An older service returns 204 or has no PUT route. Use ordinary admission.
     if ([204, 404, 405].contains(response.statusCode)) return null;
     if (response.statusCode == 429) {
@@ -59,3 +59,22 @@ class _WalUploadAttempt {
     return UploadFilesResult.queued(receipt.jobId, pollAfterMs: receipt.pollAfterMs);
   }
 }
+
+Future<List<Map<String, String>>> _syncFileClaims(List<File> files) async {
+  final claims = <Map<String, String>>[];
+  for (final file in files) {
+    final digest = await sha256.bind(file.openRead()).first;
+    claims.add({'name': file.uri.pathSegments.last, 'sha256': digest.toString()});
+  }
+  return claims;
+}
+
+String _syncProbeBody(String target, List<Map<String, String>> claims) => jsonEncode(
+      wire.GeneratedSyncCaptureManifestRequest(
+        conversationId: target,
+        files: [
+          for (final claim in claims)
+            wire.GeneratedSyncCaptureManifestFile(name: claim['name']!, sha256: claim['sha256']!),
+        ],
+      ).toJson(),
+    );
