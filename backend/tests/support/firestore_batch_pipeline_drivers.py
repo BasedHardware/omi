@@ -401,7 +401,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.projection_outbox_page',
-            domains={'namespace': namespaces},
+            domains={'namespace': namespaces, 'due_after': [None, 2999700.0]},
             neutrals={'now': (3000000.0, 'due cutoff operand only'), 'limit': (100, 'bounded page size only')},
         ),
         DriverEntry(
@@ -441,11 +441,18 @@ def entries():
             body_digest='f13299101963feeb96452b98bd9efa5df4d171133ecbf8179ea00ef2fee69140',
         ),
         CoveredByEntry(
+            'database.batch_pipeline_projection_outbox.due_query',
+            covered_by=('database.batch_pipeline_store.projection_outbox_page',),
+            reason='builds the bounded due query consumed by the page driver under both due-time ranges',
+            expect_observed=False,
+            body_digest='093cc4ed40804c3a6ba19cfa4daf25e98d3751b0205abad00eecf9bd35a06917',
+        ),
+        CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.projection_outbox_page',
             covered_by=('database.batch_pipeline_store.projection_outbox_page',),
-            reason='store adapter forwards namespace, time and page size unchanged',
+            reason='store adapter forwards namespace, inclusive upper due time, exclusive optional lower due time and page size',
             expect_observed=False,
-            body_digest='d14bfb2b36919dacd8c818eeaadb5c21120d7de1cd77c7a082b73e09ad0242c5',
+            body_digest='939b87e8f80f0643f1c90384f175b04e65e97a8f33c9c86d92d5500b572ef091',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.projection_pending',
