@@ -581,3 +581,11 @@ tests/unit/test_listen_canary_guard.py::TestListenCanaryGuard::test_at_most_one_
 # 30 delayed short-topic segments, one reconcile pass each; after main's v3 telemetry additions
 # CI measured 1.05-1.09s CPU in isolation against the 1.0s guard (1.48-1.62s in the shard) at 8148b6e607.
 tests/unit/test_conversations_v3_live_passes.py::test_delayed_short_topics_across_recordings[switch_off]
+# v3 end-request metric tests drive the real metric and time-series path per case; CI at 113896b35d
+# measured 1.19-2.96 s CPU in the call phase across shards 1, 2 and 4 (main 47233959848 and 47237076613
+# fail the same nodes) against the 1.00 s guard. Not a contract-(d) path: the PR changes only the task routes.
+tests/unit/test_conversations_v3_end_requests.py::test_tap_counts_every_request_and_times_an_accepted_tap_for_both_kinds_of_account[]
+tests/unit/test_conversations_v3_end_requests.py::test_tap_counts_every_request_and_times_an_accepted_tap_for_both_kinds_of_account[end_open_conversation]
+tests/unit/test_conversations_v3_end_requests.py::test_the_by_arm_twins_carry_the_arm_as_a_label_only[]
+tests/unit/test_conversations_v3_end_requests.py::test_the_by_arm_twins_carry_the_arm_as_a_label_only[end_open_conversation]
+tests/unit/test_conversations_v3_end_requests.py::test_the_stamps_are_written_once_and_a_retried_pass_observes_nothing_again
