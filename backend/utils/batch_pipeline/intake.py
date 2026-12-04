@@ -22,7 +22,6 @@ from config.batch_pipeline_language import (
     admission_language_sample_enabled,
     batch_admission_language,
     declared_language,
-    declared_unsupported_language,
     guarded_unit_provider_enabled,
     profile_inherited_language,
     unsupported_declaration_kept,
@@ -766,10 +765,6 @@ async def _upload_languages(
         language = input_language = 'multi'
     if admission_language is not None:
         language = input_language = admission_language
-    elif not sampled and (target.get('record_lane_owner') == 'batch_sync_v1' or keep_unsupported):
-        unsupported = declared_unsupported_language(target, user)
-        if unsupported and known_unsupported_batch_language(unsupported):
-            language = input_language = unsupported
     if sampled or admission_language == 'multi':
         # The user's declared language (or a multilingual profile's supported pin, admitted unsampled
         # while legacy drains or is dark) is not capability proof without single-language mode.
