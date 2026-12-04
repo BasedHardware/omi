@@ -36,8 +36,9 @@ abstract final class SummaryOrderGuard {
     if (!ReliabilityExperiments.enabled(experiment)) return null;
     final storedOverview =
         conversation.v3?.summaryCoversThrough != null || (conversation.v3?.userOverview?.trim().isNotEmpty ?? false);
-    if (!storedOverview && ConversationSummarySelection.renderSections(conversation.structured.sections).isEmpty)
+    if (!storedOverview && ConversationSummarySelection.renderSections(conversation.structured.sections).isEmpty) {
       return null;
+    }
     final body = ConversationSummarySelection.firstParty(conversation).content.trim();
     return body.isEmpty ? null : body;
   }
