@@ -1,6 +1,5 @@
 """Ordinary-sync serving bindings, loaded after pinning and emulator isolation."""
 
-from collections.abc import Mapping
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -15,7 +14,6 @@ from uuid import UUID
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from database import episode_attach_memo, episode_timeline
 from database.apps import PUBLIC_APPROVED_APPS_CACHE_KEY
 from database.cache import get_memory_cache
 from database.redis_db import delete_generic_cache
@@ -31,10 +29,8 @@ from testing.finalization_replay.ordinary_sync_retry import UNREADABLE, check_ci
 from testing.finalization_replay.speaker_trace import record_speaker_trace
 from testing.replay_harness.env import emulator_endpoint
 from utils import ai_profile_refresh, analytics, executors
-from utils.conversations.episode_attach_key import content_key
 from utils.conversations.llm_input_dedupe import output_fingerprint
 from utils.enrichment import callback
-from utils.episodes import client_gate, finalize
 
 HOURLY_USAGE_REPLAY_TIME = FIXED_DATE.replace(minute=30)
 
@@ -44,14 +40,6 @@ class HourlyUsageReplayClock(datetime):
     def now(cls, tz=None):
         midhour = HOURLY_USAGE_REPLAY_TIME
         return midhour.astimezone(tz) if tz is not None else midhour.replace(tzinfo=None)
-
-
-def remember_python_memo(state, key):
-    if key:
-        with suspend_meter():
-            link = state.client.document(state.home_dirty_receipt_path).get().to_dict() or {}
-        if link.get('attach_revision') == key:
-            state.episode_attach_memo_writer_keys.append(key)
 
 
 def _reset_fixture_caches():
@@ -98,7 +86,6 @@ class UnexpectedGoOutcome(RuntimeError):
 
 def _apply_go_checkpoint(state, lifecycle, proxy):
     if lifecycle == 'fence':
-        state.capture_memo_before_worker_delete()
         state.conversation.delete()
         return
 
@@ -277,7 +264,6 @@ def _observe_sync(state, run, leaves, url):
         return future
 
     leaves.enter_context(patch.object(callback, 'submit_with_context', track))
-    leaves.enter_context(patch.object(finalize, 'submit_with_context', track))
     leaves.enter_context(patch.object(ai_profile_refresh, 'submit_with_context', track))
 
     def wait_for_background():
@@ -288,26 +274,6 @@ def _observe_sync(state, run, leaves, url):
         return run(target, wait_for_background)
 
     leaves.enter_context(patch.object(reference_module, '_run', run_finalization))
-    if state.replay_side == 'python':
-        original_attach_recorded = episode_timeline.attach_recorded
-        original_complete = episode_attach_memo.complete
-
-        def attach_recorded(*args, **kwargs):
-            row = kwargs.get('attach_row')
-            key = content_key(row) if isinstance(row, Mapping) else None
-            result = original_attach_recorded(*args, **kwargs)
-            remember_python_memo(state, key)
-            return result
-
-        def complete(uid, cid, row, owner, *args, **kwargs):
-            key = content_key(row) if isinstance(row, Mapping) else None
-            result = original_complete(uid, cid, row, owner, *args, **kwargs)
-            if uid == state.uid and cid == state.cid:
-                remember_python_memo(state, key)
-            return result
-
-        leaves.enter_context(patch.object(episode_timeline, 'attach_recorded', attach_recorded))
-        leaves.enter_context(patch.object(episode_attach_memo, 'complete', complete))
     try:
         if state.replay_side == 'python' and state.case['name'] == UNREADABLE:
             # The route drives its own durable outbox. The direct callback
@@ -330,21 +296,11 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
                     state.python_retry = retry_to_park(state, worker_backend)
                     return state.python_retry['outcome']
                 if state.replay_fence:
-                    return _run_python_job(state, before_worker_delete=state.capture_memo_before_worker_delete)
+                    return _run_python_job(state)
                 return _python_sync(state)
             privacy_document_path = f"batch_pipeline_privacy/{sha256(state.uid.encode('utf-8')).hexdigest()}"
             with FirestoreProxy(emulator_endpoint(), privacy_document_path, state.home_dirty_receipt_path) as proxy:
                 return _go_sync(state, binary, database, key, url, proxy, wait_for_background)
-
-        def attach_at_intake(target):
-            row = target.conversation.get().to_dict() or {}
-            key = episode_attach_memo.current_key(target.uid, row) if side == 'python' or target.replay_fence else None
-            result = finalize.attach_synced_at_intake(target.uid, target.cid, row)
-            if target.replay_fence:
-                target.fence_intake_memo_key = key
-            if side == 'python':
-                remember_python_memo(target, key)
-            return result
 
         outputs = []
         for state in states:
@@ -354,7 +310,6 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
             server.state = state
             server.errors.clear()
             state.replay_side = side
-            client_gate.note_client_seen(state.uid)
             with ExitStack() as leaves:
 
                 def run_paired_lifecycle(target):
@@ -367,13 +322,7 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
                         target.effects['erasure'] = reference_module.erase_reference(target)
                     return status
 
-                _observe(
-                    state,
-                    run_paired_lifecycle,
-                    out,
-                    side,
-                    setup=attach_at_intake,
-                )
+                _observe(state, run_paired_lifecycle, out, side)
             if getattr(state, 'diag_missing_module', None):
                 out['errors'][side] = f'ModuleNotFoundError: {state.diag_missing_module}'
             if side in out:

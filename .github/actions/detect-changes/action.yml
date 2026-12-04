@@ -67,12 +67,35 @@ runs:
     - name: Get changed files
       id: changed
       shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
+        PUSH_BEFORE_SHA: ${{ github.event.before }}
+        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
       run: |
-        if [ "${{ github.event_name }}" = "pull_request" ]; then
-          DIFF_BASE="origin/${{ github.base_ref }}"
-        else
-          DIFF_BASE="HEAD~1"
-        fi
+        case "$EVENT_NAME" in
+          pull_request)
+            DIFF_BASE="origin/$BASE_REF"
+            ;;
+          merge_group)
+            if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "Invalid merge-group base SHA: $MERGE_GROUP_BASE_SHA" >&2
+              exit 1
+            fi
+            git fetch --no-tags origin "$MERGE_GROUP_BASE_SHA"
+            DIFF_BASE="$MERGE_GROUP_BASE_SHA"
+            ;;
+          push)
+            if [[ "$PUSH_BEFORE_SHA" =~ ^[a-f0-9]{40}$ && ! "$PUSH_BEFORE_SHA" =~ ^0+$ ]]; then
+              DIFF_BASE="$PUSH_BEFORE_SHA"
+            else
+              DIFF_BASE="HEAD~1"
+            fi
+            ;;
+          *)
+            DIFF_BASE="HEAD~1"
+            ;;
+        esac
 
         FILES=$(scripts/changed-files "$DIFF_BASE"...HEAD)
         echo "$FILES"

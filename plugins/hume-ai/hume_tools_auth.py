@@ -8,8 +8,8 @@ the app-level shared secret either as an `Authorization: Bearer <secret>` header
 or a `hume_tools_token` query parameter.
 
 Fails closed (503) when HUME_TOOLS_SECRET is unset so the service surface
-is never silently unauthenticated in production. Mirrors
-`plugins/basic/mentor_webhook_auth.py`.
+is never silently unauthenticated in production. Same pattern as
+`plugins/omi-github-app/github_tools_auth.py`.
 """
 
 import hmac

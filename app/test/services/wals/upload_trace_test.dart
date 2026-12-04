@@ -39,6 +39,44 @@ void main() {
     expect(trace.holdHeadersAtSend(upload, holdEnabled: false), {'X-Omi-Upload-Hold': 'none'});
   });
 
+  for (final state in ['none', 'bg300', 'fg_preview300', 'fg60']) {
+    test('WAL seal age for $state matches the reported state at each send', () {
+      final wasHeld = state != 'none';
+      trace.prepare(
+        firstFilePath: '/a.bin',
+        oldestId: 'w1',
+        sealedAtSeconds: 1900,
+        holdState: state,
+        holdSealedAtMs: wasHeld ? 1999600 : null,
+        sealedAtMs: 1999500,
+      );
+      final upload = trace.take('/a.bin');
+      expect(trace.holdHeadersAtSend(upload, holdEnabled: true), {
+        'X-Omi-Upload-Hold': state,
+        if (wasHeld) 'X-Omi-Upload-Hold-Age-Ms': '400',
+        'X-Omi-Upload-Wal-Seal-Age-Ms': '500',
+      });
+      expect(trace.holdHeadersAtSend(upload, holdEnabled: false), {
+        'X-Omi-Upload-Hold': 'none',
+        if (!wasHeld) 'X-Omi-Upload-Wal-Seal-Age-Ms': '500',
+      });
+    });
+  }
+
+  test('WAL seal age is omitted for missing, invalid, future or overage stamps', () {
+    clock = at(86401);
+    for (final stamp in [null, 0, -1, 999, 86401001]) {
+      trace.prepare(
+        firstFilePath: '/a.bin',
+        oldestId: 'w1',
+        sealedAtSeconds: 1900,
+        holdState: 'none',
+        sealedAtMs: stamp,
+      );
+      expect(trace.holdHeadersAtSend(trace.take('/a.bin'), holdEnabled: false), {'X-Omi-Upload-Hold': 'none'});
+    }
+  });
+
   test('recovered uploads keep their marker across retries and flag-off', () {
     trace.prepare(
       firstFilePath: '/recovered.bin',
@@ -84,8 +122,10 @@ void main() {
       trace: 'trace',
       holdState: 'fg60',
       holdSealedAtMs: 2010000,
+      sealedAtMs: null,
       recovered: false,
       journalRecovery: null,
+      provenance: null,
     );
     expect(trace.holdHeadersAtSend(held, holdEnabled: true)['X-Omi-Upload-Hold-Age-Ms'], '0');
     clock = at(200000);
@@ -94,10 +134,29 @@ void main() {
       trace: 'trace',
       holdState: 'none',
       holdSealedAtMs: 2010000,
+      sealedAtMs: null,
       recovered: false,
       journalRecovery: null,
+      provenance: null,
     );
     expect(trace.holdHeadersAtSend(unheld, holdEnabled: true), {'X-Omi-Upload-Hold': 'none'});
+  });
+
+  test('measurement uses the journal seal even when upload hold is disabled', () {
+    trace.prepare(
+      firstFilePath: '/a.bin',
+      oldestId: 'w1',
+      sealedAtSeconds: 1900,
+      sealedAtMs: 1999500,
+      provenance: 'batch_journal:fresh',
+    );
+    final upload = trace.take('/a.bin');
+    expect(trace.measurementHeadersAtSend(upload), {
+      'X-Omi-Upload-Provenance': 'batch_journal:fresh',
+      'X-Omi-Upload-Measurement-Seal-Age-Ms': '500',
+    });
+    clock = at(2002);
+    expect(trace.measurementHeadersAtSend(upload)['X-Omi-Upload-Measurement-Seal-Age-Ms'], '2500');
   });
 
   test('a first attempt with no gate reports none and one attempt', () {

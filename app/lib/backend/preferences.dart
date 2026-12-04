@@ -694,19 +694,10 @@ class SharedPreferencesUtil {
 
   set backgroundModeEnabled(bool value) => saveBool('backgroundModeEnabled', value);
 
-  // Batch (offline) capture mode: when on, BLE audio is stored to local .bin files
-  // by the native layer instead of being transcribed in real time. Mutually
-  // exclusive with the realtime transcription socket (see CaptureProvider).
+  // Retired Transcribe Later (batch) mode; read natively. Always off after [retireTranscribeLater].
   bool get batchModeEnabled => getBool('batchModeEnabled');
 
   set batchModeEnabled(bool value) => saveBool('batchModeEnabled', value);
-
-  // Phone-mic batch capture marker. false = explicit Transcribe Later (files
-  // named audio_omibatchphone_...), true = automatic offline fallback (files
-  // named audio_omibatchphoneauto_...). Read natively as flutter.phoneBatchAuto.
-  bool get phoneBatchAuto => getBool('phoneBatchAuto');
-
-  set phoneBatchAuto(bool value) => saveBool('phoneBatchAuto', value);
 
   // Transcribe Later: one-shot flag — when set, the native writer finalizes the
   // current file and starts a fresh one (manual "New recording" cut), then clears it.
@@ -719,6 +710,15 @@ class SharedPreferencesUtil {
   bool get batchModeSuspendedForOnboarding => getBool('batchModeSuspendedForOnboarding');
 
   set batchModeSuspendedForOnboarding(bool value) => saveBool('batchModeSuspendedForOnboarding', value);
+
+  /// Transcribe Later is retired (SCA-4440): turns the opt-in off once, before capture starts. What it
+  /// kept stays held by its file marker (`BatchRecordingInfo.holdForUser`). Returns whether it was on.
+  bool retireTranscribeLater() {
+    final wasOn = batchModeEnabled || batchModeSuspendedForOnboarding;
+    if (batchModeEnabled) batchModeEnabled = false;
+    if (batchModeSuspendedForOnboarding) batchModeSuspendedForOnboarding = false;
+    return wasOn;
+  }
 
   // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation
   int get doubleTapAction => getInt('doubleTapAction');
@@ -748,6 +748,11 @@ class SharedPreferencesUtil {
   }
 
   bool get useCustomStt => customSttConfig.isEnabled;
+
+  /// The user chose on-device transcription (not another custom provider). Pendant audio
+  /// stored while offline then drains to the phone as phone-only custody and is transcribed
+  /// there; other custom providers keep today's behaviour (no automatic drain or upload).
+  bool get onDeviceSttSelected => useCustomStt && customSttConfig.provider == SttProvider.onDeviceWhisper;
 
   /// sttConfigId of the on-device config the paywall's "switch to free" saved, or ''.
   /// Lets a later paid plan release exactly that pin and never a user's own Custom STT.
@@ -960,10 +965,6 @@ class SharedPreferencesUtil {
   bool get onboardingCompleted => getBool('onboardingCompleted');
   set onboardingCompleted(bool value) => saveBool('onboardingCompleted', value);
 
-  bool get permissionsCompleted => getBool('permissionsCompleted');
-
-  set permissionsCompleted(bool value) => saveBool('permissionsCompleted', value);
-
   bool get aiConsentGiven => getBool('aiConsentGiven');
 
   set aiConsentGiven(bool value) => saveBool('aiConsentGiven', value);
@@ -1039,6 +1040,32 @@ class SharedPreferencesUtil {
     if (pinned) {
       await prefs.setBool(markerKey, true);
     }
+  }
+
+  /// The on-phone audio policy (ruling David 2026-11-29). [localAudioRecent] keeps the last 7 days
+  /// of confirmed audio, up to 2 GB, so recent conversations play from the phone. Empty is the
+  /// legacy behaviour (Auto-Remove Synced Copies) that upgraded installs keep. "Always" is
+  /// [unlimitedLocalStorageEnabled], under either policy.
+  static const localAudioRecent = 'recent';
+  String get localAudioRetention => getString('localAudioRetention');
+  set localAudioRetention(String value) => saveString('localAudioRetention', value);
+
+  /// The 7-day / 2 GB policy governs this install's confirmed audio ("Always" is off).
+  bool get localAudioRecentPolicy => localAudioRetention == localAudioRecent && !unlimitedLocalStorageEnabled;
+
+  /// New installs only: decided on the first launch that runs this build, like
+  /// [migrateAutoRemoveSyncedCopiesDefault]. Not yet onboarded means a new install, which gets the
+  /// 7-day policy; an onboarded install is an upgrade and keeps its current behaviour.
+  Future<void> migrateLocalAudioRetentionDefault() async {
+    const markerKey = 'localAudioRetentionDefaultMigrated';
+    final prefs = _preferences;
+    if (prefs == null) return;
+    if (prefs.getBool(markerKey) ?? false) return;
+    if (!(prefs.getBool('onboardingCompleted') ?? false)) {
+      // Policy first, marker second, so a crash re-runs instead of half-applying.
+      if (!await prefs.setString('localAudioRetention', localAudioRecent)) return;
+    }
+    await prefs.setBool(markerKey, true);
   }
 
   /// Retention window, in days, for synced phone-local copies.
@@ -1227,6 +1254,23 @@ class SharedPreferencesUtil {
   static final _confirmedConversationDeletes = <String>{};
 
   int get conversationCacheSession => _conversationCacheReadSession;
+
+  /// Equal (`==`) between two reads only if [cachedConversations] would return the same rows: every
+  /// write stores a new list object, the counters cover clear and init, and the owner's persisted
+  /// evictions are the deletion filter's input.
+  Object get cachedConversationsRevision {
+    final ownerUid = uid;
+    final p = _preferences;
+    return (
+      _cachedConversationsGeneration,
+      _conversationCacheReadSession,
+      ownerUid,
+      p?.get(_conversationCacheEvictionKey(ownerUid)),
+      p?.get('cachedConversations'),
+      p?.get('cachedMemories'),
+      p?.get('migratedMemories'),
+    );
+  }
 
   bool isConversationDeleteConfirmed(String id) => _confirmedConversationDeletes.contains(id);
 
@@ -1508,6 +1552,12 @@ class SharedPreferencesUtil {
   set speakerLabelLastUsedMs(Map<String, int> value) {
     saveString('speaker_label_last_used_ms', jsonEncode(value));
   }
+
+  /// The conversation player's speed (1×, 1.5× or 2×), kept across conversations. Any other stored
+  /// value plays at 1×.
+  double get playbackSpeed => getDouble('playbackSpeed', defaultValue: 1.0);
+
+  set playbackSpeed(double value) => saveDouble('playbackSpeed', value);
 
   /// The one-time "label all speakers, then tap Done" tip has been shown on this install.
   bool get speakerLabelingTipShown => getBool('speakerLabelingTipShown');

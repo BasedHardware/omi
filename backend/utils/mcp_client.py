@@ -9,6 +9,7 @@ Handles:
 """
 
 import asyncio
+import contextlib
 import base64
 import hashlib
 import json
@@ -21,6 +22,7 @@ import httpx
 
 from database import redis_db
 from models.app import ChatTool
+from utils.http_client import PINNED_FALLBACK_ERRORS, pinned_request, safe_request_targets_async
 from utils.log_sanitizer import sanitize
 import logging
 
@@ -29,6 +31,40 @@ logger = logging.getLogger(__name__)
 MCP_CLIENT_NAME = "Omi"
 MCP_CLIENT_VERSION = "1.0.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
+
+
+# ---------------------------------------------------------------------------
+# Outbound guard
+# ---------------------------------------------------------------------------
+
+_MAX_METADATA_REDIRECTS = 3
+
+
+@contextlib.asynccontextmanager
+async def _pinned_stream(client: httpx.AsyncClient, url: str, headers: dict[str, str]):
+    """Open a GET stream to a user-supplied URL through the public-address guard,
+    trying each checked address in order (see `pinned_request`)."""
+    last_error: Optional[Exception] = None
+    for pinned_url, pin in await safe_request_targets_async(url):
+        cm = client.stream(
+            "GET",
+            pinned_url,
+            headers={**headers, **pin["headers"]},
+            extensions=pin["extensions"],
+            follow_redirects=False,
+        )
+        try:
+            stream = await cm.__aenter__()
+        except PINNED_FALLBACK_ERRORS as e:
+            last_error = e
+            continue
+        try:
+            yield stream
+        finally:
+            await cm.__aexit__(None, None, None)
+        return
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
 
 
 # ---------------------------------------------------------------------------
@@ -48,8 +84,15 @@ async def discover_oauth_metadata(server_url: str) -> Optional[dict[str, Any]]:
 
     async with httpx.AsyncClient(timeout=15.0) as client:
         try:
-            resp = await client.get(metadata_url, follow_redirects=True)
-            if resp.status_code == 200:
+            # Follow redirects by hand so every hop is re-checked and pinned.
+            resp: Optional[httpx.Response] = None
+            for _ in range(_MAX_METADATA_REDIRECTS + 1):
+                resp = await pinned_request(client, "GET", metadata_url)
+                if resp.is_redirect and resp.headers.get("location"):
+                    metadata_url = urljoin(metadata_url, resp.headers["location"])
+                    continue
+                break
+            if resp is not None and resp.status_code == 200:
                 data = resp.json()
                 return {
                     "authorization_endpoint": data.get("authorization_endpoint"),
@@ -80,7 +123,7 @@ async def register_oauth_client(
         payload["scope"] = " ".join(scopes)
 
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(registration_endpoint, json=payload)
+        resp = await pinned_request(client, "POST", registration_endpoint, json=payload)
         resp.raise_for_status()
         data = resp.json()
         logger.info(f"[MCP OAuth] Registration response: {sanitize(data)}")
@@ -145,7 +188,7 @@ async def exchange_oauth_code(
         payload["code_verifier"] = code_verifier
 
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(token_endpoint, data=payload)
+        resp = await pinned_request(client, "POST", token_endpoint, data=payload)
         resp.raise_for_status()
         data = resp.json()
         token_type = data.get("token_type", "Bearer")
@@ -179,7 +222,7 @@ async def refresh_oauth_token(
         payload["client_secret"] = client_secret
 
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(token_endpoint, data=payload)
+        resp = await pinned_request(client, "POST", token_endpoint, data=payload)
         resp.raise_for_status()
         data = resp.json()
         return {
@@ -247,7 +290,7 @@ async def _mcp_post(
         headers["Mcp-Session-Id"] = session_id
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-        resp = await client.post(server_url, json=payload, headers=headers, follow_redirects=False)
+        resp = await pinned_request(client, "POST", server_url, json=payload, headers=headers)
 
         if resp.status_code == 401:
             raise PermissionError("MCP server returned 401 Unauthorized")
@@ -330,8 +373,12 @@ async def _sse_send_and_receive_inner(
     responses: list[dict[str, Any]] = []
     post_endpoint: Optional[str] = None
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-        async with client.stream("GET", sse_url, headers=headers, follow_redirects=False) as stream:
+    # No keep-alive: pinned connections present another hostname, so a pooled
+    # connection must never be reused for the (possibly different) POST host.
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(30.0, connect=10.0), limits=httpx.Limits(max_keepalive_connections=0)
+    ) as client:
+        async with _pinned_stream(client, sse_url, headers) as stream:
             if stream.status_code == 401:
                 raise PermissionError("MCP server returned 401 Unauthorized")
             if stream.status_code >= 400 or 300 <= stream.status_code < 400:
@@ -375,11 +422,8 @@ async def _sse_send_and_receive_inner(
                             if access_token:
                                 post_headers["Authorization"] = f"Bearer {access_token}"
                             for payload in payloads:
-                                post_response = await client.post(
-                                    post_endpoint,
-                                    json=payload,
-                                    headers=post_headers,
-                                    follow_redirects=False,
+                                post_response = await pinned_request(
+                                    client, "POST", post_endpoint, json=payload, headers=post_headers
                                 )
                                 if 300 <= post_response.status_code < 400:
                                     raise httpx.HTTPStatusError(

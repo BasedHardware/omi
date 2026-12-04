@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import pytest_asyncio
 
+from config import reliability_experiments
 from config.batch_pipeline import projection_drain_claim_aware_enabled, projection_prefetch_depth
 from config.policy.kill_switches import KILL_SWITCHES
 from database import conversations as conversations_db
@@ -635,6 +636,80 @@ async def test_recent_single_record_followup_wakes_at_persist_without_discovery(
         assert projector.chain_followups == ([] if case == 'recent' else ids)
     finally:
         drains.close()
+
+
+def paced_followups(monkeypatch, interval):
+    """The follow-up read paced by its setting ('300'), by rule batch_scan_pace ('rule'), or not paced."""
+    name = 'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS'
+    if interval in (None, 'rule'):
+        monkeypatch.delenv(name, raising=False)
+    else:
+        monkeypatch.setenv(name, interval)
+    if interval == 'rule':
+        key = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
+        monkeypatch.setattr(reliability_experiments, '_everyone', lambda rule: rule == key)
+
+
+async def stop_followups(projector):
+    followups = projector.followups
+    if followups is not None:
+        tasks = list(followups.tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('interval, started', [(None, False), ('0', False), ('300', True), ('rule', True)])
+async def test_a_paced_followup_read_starts_the_rows_a_drain_owes_at_once(monkeypatch, interval, started):
+    """With the follow-up read paced (by its setting or by rule batch_scan_pace), the rows a drain wrote
+    do not wait for the next serving pass. Unpaced, they wait for it as before."""
+    paced_followups(monkeypatch, interval)
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
+    log = ResultLog()
+    ids = chain(log, BURST, 'a', 3)
+    projector = projector_for(log)
+    drains = projection_drain.OwnerDrains(projector)
+    try:
+        await drains.run(BURST)
+        assert log.persist_order == ids
+        followups = projector.followups
+        if not started:
+            assert projector.chain_followups == ids and followups is None
+            return
+        # Handed over with the scheduler's own label and order, behind its one slot; no discovery read.
+        assert projector.chain_followups == [] and followups.last_discovery is None
+        assert list(followups.tasks) == ids[:1] and list(followups.pending) == ids[1:]
+        assert all(followups.pending_sources[sid] == 'owed' for sid in ids[1:])
+        assert not followups.targeted_pending and not followups.owed
+    finally:
+        drains.close()
+        await stop_followups(projector)
+
+
+@pytest.mark.asyncio
+async def test_rows_a_drain_owes_stay_within_the_schedulers_owed_bound(monkeypatch):
+    paced_followups(monkeypatch, 'rule')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
+    log = ResultLog()
+    chain(log, BURST, 'a', 1)
+    projector = projector_for(log)
+    drains = projection_drain.OwnerDrains(projector)
+    try:
+        await drains.run(BURST)
+        followups = projector.followups
+        followups.discovery.after = ('somewhere', 'mid-log')
+        # Rows other walks owe (the sweep's among them) arrive faster than the one slot clears them.
+        projector.owe_followups([f'row-{n}' for n in range(projection_followup.MAX_OWED + 40)])
+        await drains.start_owed()
+        assert projector.chain_followups == []
+        assert len(followups.pending) + len(followups.tasks) <= projection_followup.MAX_OWED + 1
+        assert not followups.targeted_pending
+        # Past the bound the durable rows are left to discovery, which restarts at the head.
+        assert followups.discovery.after is None
+    finally:
+        drains.close()
+        await stop_followups(projector)
 
 
 def test_drain_off_walk_keeps_every_pre_check(monkeypatch):

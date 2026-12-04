@@ -27,6 +27,7 @@ moving them is the A4 outbox + receipt-fence seam, not this PR.
 from __future__ import annotations
 
 from config.batch_pipeline import control_candidate_fanout
+from config.batch_ready_count_cap import effective as ready_count_cap
 
 import re
 import hashlib
@@ -45,6 +46,7 @@ from database.batch_pipeline_projection_followup_backfill import (
 )
 from database.batch_pipeline_store import (
     ADMISSIBLE_READY_SCAN_LIMIT,
+    AGED_READY_SCAN_LIMIT,
     OLDEST_POLICY_HOLD_SCAN_LIMIT,
     PROJECTION_DISCOVERY_STATES,
     PROJECTION_OBLIGATION_STATES,
@@ -54,6 +56,7 @@ from database.batch_pipeline_store import (
 )
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from config import batch_pipeline_packing as batch_packing
+from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
@@ -365,7 +368,8 @@ class PostgresStore:
             "capture_at <= %s",
             "doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed')",
         ]
-        params = [self.namespace, state, now - 14400, now]
+        capture_start_floor = protected_share.lower_bound(now) - protected_share.MAX_DURATION_SECONDS
+        params = [self.namespace, state, capture_start_floor, now]
         if owner_key is not None:
             predicates.extend(["owner_key = %s", "priority = %s"])
             params.extend([owner_key, priority])
@@ -400,14 +404,17 @@ class PostgresStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
-        """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count."""
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+        """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count.
+
+        ``cap`` counts at most that many rows, as the Firestore limited aggregation does (LIMIT NULL is none).
+        """
         with self._read_conn() as conn:
             row = conn.execute(
-                "SELECT count(*) FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
+                "SELECT count(*) FROM (SELECT 1 FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
                 "AND merge_pending AND available_at <= %s "
-                "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed')",
-                (self.namespace, priority, now),
+                "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed') LIMIT %s) AS capped",
+                (self.namespace, priority, now, ready_count_cap(cap)),
             ).fetchone()
         return int(row[0])
 
@@ -420,6 +427,18 @@ class PostgresStore:
                 (self.namespace, priority, ADMISSIBLE_READY_SCAN_LIMIT),
             ).fetchall()
         return next((enqueued_at for enqueued_at, doc in rows if is_admissible_ready(doc, now)), None)
+
+    def aged_ready(self, now: float, limit: int) -> list[dict]:
+        """Overflow-stamped unattempted ready jobs with ``overflow_due_at`` <= ``now``, oldest first, as on Firestore."""
+        with self._read_conn() as conn:
+            rows = conn.execute(
+                "SELECT doc FROM jobs WHERE namespace = %s AND state = 'ready' "
+                "AND doc->'compute_decision'->>'outcome' = 'unattempted' "
+                "AND jsonb_typeof(doc->'overflow_due_at') = 'number' AND (doc->>'overflow_due_at')::float8 <= %s "
+                "ORDER BY (doc->>'overflow_due_at')::float8, key COLLATE \"C\" LIMIT %s",
+                (self.namespace, now, max(1, min(limit, AGED_READY_SCAN_LIMIT))),
+            ).fetchall()
+        return [row[0] for row in rows]
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         # A hint read outside any transaction; rows without ready_at never match (Firestore order_by semantics).
@@ -647,7 +666,9 @@ class PostgresStore:
 
         return self.run(defer)
 
-    def projection_pending(self, limit: int = 100) -> list[str]:
+    def projection_pending(self, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
+        # ``snapshots`` matches the Firestore surface. This backend leaves it
+        # empty, so follow-up attempts keep their own ``store.read``.
         return self.projection_page(limit)[0]
 
     def projection_finish_backfill_complete(self) -> bool:
@@ -668,6 +689,7 @@ class PostgresStore:
         due_before: float | None = None,
         exclude_async: bool = False,
         followup_due_before: float | None = None,
+        snapshots: dict | None = None,
     ) -> tuple[list[str], Any]:
         page = self._projection_page(
             limit,
@@ -746,22 +768,29 @@ class PostgresStore:
         return ids, cursor
 
     def projection_page_with_outbox(self, **scope):
+        scope.pop('snapshots', None)  # Firestore-only hint output; this backend has none.
         return self._projection_page(include_outbox=True, **scope)
 
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:
-        # The partial index has the same numeric-type predicate as the query.
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]:
+        psycopg_sql = sql()
+        lower = psycopg_sql.SQL('')
+        params = [self.namespace, now]
+        if due_after is not None:
+            lower = psycopg_sql.SQL("AND (doc->>'projection_outbox_due_at')::float8 > %s")
+            params.append(due_after)
+        params.append(max(1, min(limit, 200)))
+        query = psycopg_sql.SQL("""
+            SELECT key, doc->'log_sequence', (doc->>'projection_outbox_due_at')::float8 AS due_at
+            FROM results
+            WHERE namespace = %s AND doc->>'projection_outbox_kind' = 'project_conversation_v1'
+              AND jsonb_typeof(doc->'projection_outbox_due_at') = 'number'
+              AND (doc->>'projection_outbox_due_at')::float8 <= %s {}
+            ORDER BY due_at, key COLLATE "C" LIMIT %s
+            """).format(lower)
         with self._read_conn() as conn:
-            rows = conn.execute(
-                """
-                SELECT key, doc->'log_sequence', (doc->>'projection_outbox_due_at')::float8 AS due_at
-                FROM results
-                WHERE namespace = %s AND doc->>'projection_outbox_kind' = 'project_conversation_v1'
-                  AND jsonb_typeof(doc->'projection_outbox_due_at') = 'number'
-                  AND (doc->>'projection_outbox_due_at')::float8 <= %s
-                ORDER BY due_at, key COLLATE "C" LIMIT %s
-                """,
-                (self.namespace, now, max(1, min(limit, 200))),
-            ).fetchall()
+            rows = conn.execute(query, params).fetchall()
         return [
             due
             for segment, revision, at in rows

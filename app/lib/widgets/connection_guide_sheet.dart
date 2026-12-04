@@ -31,7 +31,8 @@ class ConnectionGuideSheet extends StatelessWidget {
         name: 'Omi',
         pairingTitle: l10n.pairingTitleOmi,
         pairingDescription: l10n.pairingDescOmi,
-        localImagePath: Assets.images.omiWithoutRope.path,
+        // Red: what a switched-on Omi shows before it connects.
+        localImagePath: Assets.images.omiWithoutRopeRed.path,
       ),
       DeviceGuideProduct(
         id: 'omi_devkit',

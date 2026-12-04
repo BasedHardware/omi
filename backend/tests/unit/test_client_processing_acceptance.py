@@ -163,7 +163,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         'database.redis_db',
         'database.conversations',
         'database.notifications',
-        'database.tasks',
         'database.trends',
         'database.action_items',
         'database.folders',
@@ -238,8 +237,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     add('utils.llm.chat', AutoMockModule('utils.llm.chat'))
     add('utils.llm.clients', AutoMockModule('utils.llm.clients'))
     add('utils.notifications', AutoMockModule('utils.notifications'))
-    add('utils.other.hume', AutoMockModule('utils.other.hume'))
-    add('utils.retrieval.rag', AutoMockModule('utils.retrieval.rag'))
     add('utils.webhooks', AutoMockModule('utils.webhooks'))
     add('utils.task_sync', AutoMockModule('utils.task_sync'))
     add('utils.other.storage', AutoMockModule('utils.other.storage'))

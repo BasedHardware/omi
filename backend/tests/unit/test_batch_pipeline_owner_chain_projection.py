@@ -265,7 +265,7 @@ class ResultLog:
             return True
         return False
 
-    def check(self, session):
+    def check(self, session, *, precheck=False):
         row = self.results[session.segment_id]
         if row.get('projection'):
             raise ProjectionReplay(row['projection'])
@@ -786,7 +786,7 @@ async def test_priority_followups_jump_discovered_queue_within_slot_bound(monkey
     runner = projection_followup.ProjectionFollowups(Mock())
     started = []
 
-    async def run(segment):
+    async def run(segment, *, source='discovered'):
         started.append(segment)
         await release.wait()
 
@@ -810,14 +810,14 @@ async def test_suspended_discovery_read_keeps_wake_rows_queued_behind_full_slots
     release, reading, resume = asyncio.Event(), threading.Event(), threading.Event()
     runner = projection_followup.ProjectionFollowups(Mock())
 
-    def candidates():
+    def candidates(hints=None):
         reading.set()
         assert resume.wait(5)
         return ['busy-0', 'page-a', 'page-b']
 
     runner.candidates = candidates
 
-    async def run(segment):
+    async def run(segment, *, source='discovered'):
         await release.wait()
 
     runner.run = run
@@ -890,7 +890,7 @@ async def passes_until_recovered_followup(monkeypatch, *, owner_chain, sweep_cha
     service = Serving(MemoryStore(), projector=projector)
     started, gates, stopping = [], [], []
 
-    async def run(self, segment):
+    async def run(self, segment, *, source='discovered'):
         if stopping:
             return
         started.append(segment)

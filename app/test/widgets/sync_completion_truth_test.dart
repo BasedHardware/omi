@@ -20,6 +20,7 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/ui/ui.dart';
 import '../helpers/sfpro_font_fixtures.dart';
@@ -36,8 +37,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   ({int seconds, int bytes})? freshRingBacklog;
   @override
-  ({int processed, int total}) get offlineServerProcessingCounts => (processed: 0, total: 0);
-  @override
   bool get isRateLimited => false;
   @override
   bool get isSyncing => false;
@@ -50,8 +49,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> get allWals => wals;
   @override
-  List<Wal> get uploadedWals => wals.where((w) => w.status == WalStatus.uploaded).toList();
-  @override
   List<Wal> get missingWals => wals.where((w) => w.status == WalStatus.miss).toList();
   @override
   int get missingWalsInSeconds => missingWals.fold(0, (sum, wal) => sum + wal.seconds);
@@ -62,8 +59,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   List<Wal> get displaySortedWals => wals;
   @override
   int get needsAttentionWalsCount => wals.where((w) => w.status == WalStatus.corrupted).length;
-  @override
-  int get clearableWalsCount => wals.length;
   @override
   List<Wal> get syncedWals => wals.where((wal) => wal.status == WalStatus.synced).toList();
   @override
@@ -79,10 +74,20 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   List<Wal>? discoveredWals;
 
   @override
-  Future<void> deleteAllPendingWals() async {
-    final targets = pendingDeletableWals.map((wal) => wal.id).toSet();
-    wals.removeWhere((wal) => targets.contains(wal.id) && wal.id != retainedPendingId);
+  StorageAmounts get storageAmounts => StorageAmounts.of(wals);
+  @override
+  Future<StorageClearOutcome> clearStorage(
+    StorageClearScope scope, {
+    String? firmwareVersion,
+    void Function(StorageClearProgress progress)? onProgress,
+    Duration settleTimeout = const Duration(seconds: 20),
+  }) async {
+    final targets = storageClearTargets(wals, scope);
+    final ids = targets.map((wal) => wal.id).toSet();
+    wals.removeWhere((wal) => ids.contains(wal.id) && wal.id != retainedPendingId);
+    if (targets.any(isDeviceStoredWal)) await discoverDeviceWals(firmwareVersion: firmwareVersion);
     notifyListeners();
+    return verifyStorageClear(targets: targets, current: wals, elapsed: Duration.zero, failed: false);
   }
 
   @override
@@ -216,14 +221,14 @@ Future<void> _capture(WidgetTester tester, String name) async {
   });
 }
 
-Future<AppLocalizations> _clearPending(WidgetTester tester) async {
+Future<AppLocalizations> _clearPending(WidgetTester tester, {bool onOmi = false}) async {
   final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
   await tester.tap(find.byTooltip(l.manageStorage));
   await tester.pumpAndSettle();
-  await tester.tap(find.text(l.clear));
+  await tester.tap(find.text(onOmi ? l.storageDeleteFromOmi : l.storageDeleteFromPhone));
   await tester.pumpAndSettle();
-  expect(find.text(l.deletePendingFiles), findsOneWidget);
-  await tester.tap(find.text(l.clear));
+  expect(find.text(l.storageDeletePendingMessage), findsOneWidget);
+  await tester.tap(find.text(l.delete).last);
   await tester.pumpAndSettle();
   return l;
 }
@@ -277,7 +282,7 @@ void main() {
       await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded, recordings: [wal]);
       // Card header and per-row label share one predicate (stalledUploadsAt), so they share one meaning.
       expect(find.text('Uploads waiting on the server'), findsOneWidget);
-      expect(find.text('Uploaded, awaiting server'), findsWidgets);
+      expect(find.text('Transcribing'), findsWidgets);
       expect(find.text('Transcription unavailable'), findsNothing);
       expect(find.byType(OmiSpinner), findsNothing);
       expect(find.textContaining('Turning'), findsNothing);
@@ -350,6 +355,85 @@ void main() {
     await _capture(tester, '003-mobile-ios-unknown-ring-backlog.png');
   });
 
+  testWidgets('Sync details copies uploaded files awaiting results without inferring completed jobs', (tester) async {
+    String? copied;
+    OmiClipboard.debugSystemConfirmsCopy = true;
+    addTearDown(() => OmiClipboard.debugSystemConfirmsCopy = null);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    Wal row(int offset, WalStatus status, {String? jobId}) => Wal(
+          timerStart: 1790730000 + offset,
+          codec: BleAudioCodec.opus,
+          seconds: 30,
+          status: status,
+          storage: WalStorage.disk,
+          device: 'phone',
+          jobId: jobId,
+        );
+    final first = Wal.fromJson(row(0, WalStatus.uploaded, jobId: 'shared-receipt').toJson());
+    final second = Wal.fromJson(row(60, WalStatus.uploaded, jobId: 'shared-receipt').toJson());
+    final sync = await _pump(tester, const AutoSyncPage(), WalStatus.uploaded, recordings: [
+      first,
+      second,
+      row(120, WalStatus.miss),
+      row(180, WalStatus.synced, jobId: 'earlier-receipt'),
+      row(240, WalStatus.uploadRejected),
+    ]);
+    final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+    await tester.tap(find.text(l.syncDetailsTitle));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(SyncDetailsSheet), findsOneWidget);
+    await _capture(tester, 'sync-details-default-text.png');
+
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pump();
+    final button = find.text(l.syncDetailsCopy);
+    final help = find.text(l.howSyncingWorks);
+    await tester.ensureVisible(help);
+    await tester.pump();
+    expect(tester.renderObject<RenderParagraph>(button).didExceedMaxLines, isFalse);
+    expect(tester.renderObject<RenderParagraph>(help).didExceedMaxLines, isFalse);
+    expect(tester.takeException(), isNull);
+    await _capture(tester, 'sync-details-compact-large-text.png');
+
+    Future<List<String>> copyLines() async {
+      copied = null;
+      await tester.ensureVisible(button);
+      await tester.tap(button.hitTestable());
+      await tester.pump();
+      expect(copied, isNotNull);
+      return copied!.split('\n');
+    }
+
+    final restored = await copyLines();
+    expect(restored, contains('Uploaded files awaiting results: 2'));
+    expect(restored.where((line) => line.startsWith('Server jobs')), isEmpty);
+
+    first.status = WalStatus.synced;
+    sync.notifyListeners();
+    await tester.pump();
+    expect(await copyLines(), contains('Uploaded files awaiting results: 1'));
+
+    second.status = WalStatus.synced;
+    sync.notifyListeners();
+    await tester.pump();
+    expect((await copyLines()).where((line) => line.startsWith('Uploaded files awaiting results')), isEmpty);
+    await tester.ensureVisible(help);
+    await tester.tap(help.hitTestable());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(l.syncFlowIntro), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Auto Sync reports processing without inventing a conversation result', (tester) async {
     await _pump(tester, const AutoSyncPage(), WalStatus.synced);
     await tester.tap(find.text('Synced'));
@@ -385,7 +469,7 @@ void main() {
   });
 
   for (final retainOne in [true, false]) {
-    testWidgets('Classic Clear Pending reports the actual result (retained: $retainOne)', (tester) async {
+    testWidgets('Classic Delete not-uploaded reports the verified result (retained: $retainOne)', (tester) async {
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       final pending = [
         for (final secondsAgo in [30, 60])
@@ -402,18 +486,19 @@ void main() {
       final l = await _clearPending(tester);
 
       expect(sync.allWals, retainOne ? [retained] : isEmpty);
-      expect(find.text(l.failedToDeleteSomeItems), retainOne ? findsOneWidget : findsNothing);
-      expect(find.text(l.pendingFilesDeleted), retainOne ? findsNothing : findsOneWidget);
+      expect(find.text(l.storageClearPartial('30s', '30s')), retainOne ? findsOneWidget : findsNothing);
+      expect(find.text(l.storageClearDone('1m')), retainOne ? findsNothing : findsOneWidget);
       await _capture(tester, retainOne ? '001-mobile-ios-pending-retained.png' : '002-mobile-ios-pending-cleared.png');
     });
   }
 
-  testWidgets('Classic Clear Pending reports a retained ring after its virtual row is rebuilt', (tester) async {
+  testWidgets('Classic Delete reports a retained pendant ring after its virtual row is rebuilt', (tester) async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    // Two minutes: more than the pendant could record during the clear itself.
     Wal ring(int start) => Wal(
           timerStart: start,
           codec: BleAudioCodec.opus,
-          seconds: 30,
+          seconds: 120,
           storage: WalStorage.sdcard,
           status: WalStatus.miss,
           device: 'synthetic-pendant',
@@ -427,11 +512,11 @@ void main() {
     sync.discoveredWals = [rediscovered];
     expect(rediscovered.id, isNot(original.id));
 
-    final l = await _clearPending(tester);
+    final l = await _clearPending(tester, onOmi: true);
 
     expect(sync.allWals, [rediscovered]);
-    expect(find.text(l.failedToDeleteSomeItems), findsOneWidget);
-    expect(find.text(l.pendingFilesDeleted), findsNothing);
+    expect(find.text(l.storageClearOmiUnreachable('2m')), findsOneWidget);
+    expect(find.textContaining('Deleted'), findsNothing);
   });
 }
 

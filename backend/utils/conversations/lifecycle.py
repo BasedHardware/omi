@@ -11,7 +11,7 @@ from __future__ import annotations
 from utils.observability.sync_phases import sync_phase
 from config.batch_pipeline import live_record_enabled_for, record_capture_eligible
 from config import server_batch
-from config.episodes import home_transcription_deadline_seconds
+from config.home import home_transcription_deadline_seconds
 from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
 
@@ -256,6 +256,7 @@ def persist_processed_conversation(
     smart_merge_refresh: tuple[int, str] | None = None,
     expected_capture_group: tuple[str, int] | None = None,
     capture_group_notes_refresh: tuple[str, str] | None = None,
+    interrupted_notes_fence: tuple[str, int, int] | None = None,
 ) -> bool:
     """Persist a processing result and report whether the conversation still exists.
 
@@ -283,6 +284,8 @@ def persist_processed_conversation(
         kwargs['expected_capture_group'] = expected_capture_group
     if capture_group_notes_refresh is not None:
         kwargs['capture_group_notes_refresh'] = capture_group_notes_refresh
+    if interrupted_notes_fence is not None:
+        kwargs['interrupted_notes_fence'] = interrupted_notes_fence
     return conversations_db.persist_processing_result_with_lifecycle(uid, conversation_data, **kwargs)
 
 
@@ -551,13 +554,17 @@ def _run_processing_lease_heartbeat(
 
 
 @contextmanager
-def processing_admission_guard(uid: str, conversation_id: str, *, rollback_on_failure: bool = True):
+def processing_admission_guard(
+    uid: str, conversation_id: str, *, rollback_on_failure: bool = True, log_errors: bool = True
+):
     """Guard an inline (in-request) processing run against stranding its admission.
 
     Wrap the synchronous ``process_conversation`` call with this; if it raises,
     the lifecycle owner rolls the admission back to ``in_progress`` and re-raises.
     A rollback error (e.g. the conversation was deleted mid-processing) is
     logged instead of replacing the original processing exception.
+    With rollback disabled, a producer that logs its own failure can also
+    disable this guard's error log.
 
     While the guarded block runs, a daemon heartbeat renews the server-owned
     admission lease (``processing_admitted_at``). A live — even slow — processor
@@ -619,7 +626,7 @@ def processing_admission_guard(uid: str, conversation_id: str, *, rollback_on_fa
                 conversation_id,
                 rolled_back,
             )
-        else:
+        elif log_errors:
             log_failure(
                 'synchronous conversation processing failed uid=%s conversation=%s (no rollback: producer owns recovery)',
                 uid,
@@ -1310,6 +1317,36 @@ def get_finalization_status(uid: str, conversation_id: str) -> dict[str, Any] | 
     job = jobs_db.get_finalization_job(job_id)
     if not job or job.get('uid') != uid or job.get('conversation_id') != conversation_id:
         return None
+    fallback = False
+    if conversation.get('finalization_engine') == 'go':
+        from utils.conversations import workerd_finalization_status
+
+        epoch = conversation.get('finalization_owner_epoch')
+        revision = conversation.get('finalization_revision')
+        if (
+            type(epoch) is not int
+            or epoch <= 0
+            or type(revision) is not int
+            or revision <= 0
+            or job.get('finalization_engine') != 'go'
+            or job.get('finalization_owner_epoch') != epoch
+            or job.get('finalization_revision') != revision
+            or job.get('processing_trigger') != 'sync_update'
+        ):
+            return None
+        try:
+            projection = workerd_finalization_status.read_status(uid, conversation_id, job_id, revision)
+        except workerd_finalization_status.StatusUnavailable:
+            projection = None
+        if projection is not None:
+            job = {
+                **job,
+                'status': projection['status'],
+                'attempt_count': projection['attempt_count'],
+                'terminal_outcome': projection['terminal_outcome'],
+            }
+        else:
+            fallback = True
 
     status = str(job.get('status') or 'unknown')
     terminal_outcome = str(job.get('terminal_outcome') or 'unknown')
@@ -1324,7 +1361,7 @@ def get_finalization_status(uid: str, conversation_id: str) -> dict[str, Any] | 
         'terminal': status in jobs_db.TERMINAL_JOB_STATUSES,
         # A queued job may be safely replayed by the reconciler; a leased job
         # is actively owned until its fenced lease expires.
-        'retryable': status == 'queued',
+        'retryable': fallback or status == 'queued',
         'attempt_count': int(job.get('attempt_count') or 0),
         'task_retry_count': int(job.get('task_retry_count') or 0),
         'meeting_treatment_eligible': bool(job.get('meeting_treatment_eligible', False)),

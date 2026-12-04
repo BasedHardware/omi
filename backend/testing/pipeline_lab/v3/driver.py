@@ -8,6 +8,10 @@ Events, earliest first (ties: arrival, then task, then sweep):
 - **task**: a named Cloud Task the product enqueued (``LoopbackTasks``) comes due: the
   reconcile route's handler body (``service.reconcile(uid)``) runs: outline, plan, commit,
   notes drain (``process_conversation`` per finished window), conversation-created delivery.
+  A task of a split builder stage (a reconcile payload with ``stage`` or ``lane``, a landing wake
+  with ``finish_landed_at``, or the memory route) runs through ``ops.stage_task``, the product's own route handler. With a queue model
+  (``v3/tasks.py``) a task starts when its queue has a free slot, holds it for the run's task and
+  model-call cost, and is delivered again after a failure or a "retry" answer.
 - **sweep**: Cloud Scheduler's ``*/5`` UTC sweep (``service.sweep()``), simulated only while
   the owner has pending markers, as production's would be a no-op otherwise.
 
@@ -31,7 +35,7 @@ import traceback
 from typing import Any, Callable, Optional, Protocol, Sequence
 
 from testing.pipeline_lab.v3.feed import Arrival
-from testing.pipeline_lab.v3.tasks import RECONCILE_PATH, LoopbackTasks
+from testing.pipeline_lab.v3.tasks import MEMORY_PATH, RECONCILE_PATH, LoopbackTasks, Task
 
 SWEEP_EVERY = timedelta(minutes=5)
 
@@ -58,6 +62,17 @@ class V3Ops(Protocol):
     def pending(self, uid: str) -> bool: ...
 
     async def settle(self) -> dict[str, Any]: ...
+
+    # Optional: ``async def stage_task(uid, task) -> {'outcome': str, 'retry': bool}`` runs a split-stage
+    # task. Ops without it leave those tasks ``unsupported``, as every non-reconcile task was before.
+
+
+def staged(task: Task) -> bool:
+    """The memory route, or a reconcile payload naming a stage, a lane or a landing wake (``finish_landed_at``)."""
+    return task.path == MEMORY_PATH or (
+        task.path == RECONCILE_PATH
+        and bool(task.payload.get('stage') or task.payload.get('lane') or task.payload.get('finish_landed_at'))
+    )
 
 
 class Clock(Protocol):
@@ -132,6 +147,9 @@ class V3Driver:
         max_events: int = 20000,
         sweeps: bool = True,
         on_event: Optional[Callable[[V3Event], None]] = None,
+        task_seconds: float = 0.0,
+        model_call_seconds: float = 0.0,
+        model_calls: Optional[Callable[[], int]] = None,
     ):
         self.uid = uid
         self.ops = ops
@@ -141,6 +159,11 @@ class V3Driver:
         self.max_events = max_events
         self.sweeps = sweeps
         self.on_event = on_event
+        # What a task costs its queue slot: a fixed part, plus this much per model call it made
+        # (``model_calls`` counts the calls so far). Zero, the default, is a task that takes no time.
+        self.task_seconds = task_seconds
+        self.model_call_seconds = model_call_seconds
+        self.model_calls = model_calls
 
     def _advance(self, due: datetime) -> datetime:
         now = self.clock.now()
@@ -182,6 +205,42 @@ class V3Driver:
             logging.getLogger().removeHandler(notes)
         event.seconds = round(time.monotonic() - started, 3)
 
+    async def _run_task(self, event: V3Event, task: Task, report: V3Report) -> None:
+        """Run one due task and tell the queue how it went (slot time, retry)."""
+        if task.queue != 'conversations-v3':
+            event.detail['queue'] = task.queue
+        if task.attempt:
+            event.detail['attempt'] = task.attempt + 1
+        if task.filler is not None:
+            event.outcome = 'filler'
+            self.tasks.done(task, held=task.filler)
+            return
+        calls_before = self.model_calls() if self.model_calls is not None else 0
+        stage_task = getattr(self.ops, 'stage_task', None)
+        mine = task.payload.get('uid') == self.uid
+        retry = False
+        if mine and staged(task) and stage_task is not None:
+            await self._run(event, lambda: stage_task(self.uid, task))
+            retry = bool(event.detail.pop('retry', False))
+        elif mine and task.path == RECONCILE_PATH and not staged(task):
+            await self._run(event, lambda: self.ops.reconcile(self.uid))
+        else:
+            event.outcome = 'unsupported'
+            event.detail['path'] = task.path
+            report.warnings.append(f'task {task.path} not run by the v3 replay')
+        calls = (self.model_calls() if self.model_calls is not None else 0) - calls_before
+        held = self.task_seconds + self.model_call_seconds * max(0, calls)
+        fate = self.tasks.done(task, held=held, retry=retry or event.outcome == 'error')
+        if fate == 'retry':
+            # Cloud Tasks delivers it again: a failed delivery that will be retried is not a failed run.
+            if event.outcome == 'error':
+                event.detail['failed'] = event.error
+                event.error = None
+            event.outcome = 'retry'
+        elif fate == 'dropped' and event.outcome != 'error':
+            event.outcome = 'error'
+            event.error = 'RetriesExhausted'
+
     async def run(self, arrivals: Sequence[Arrival]) -> V3Report:
         report = V3Report()
         started = time.monotonic()
@@ -213,12 +272,7 @@ class V3Driver:
                 if task is None:  # pragma: no cover - next_due said otherwise; re-plan
                     continue
                 event = V3Event(at=now.isoformat(), kind='task', ref=task.name)
-                if task.path == RECONCILE_PATH and task.payload.get('uid') == self.uid:
-                    await self._run(event, lambda: self.ops.reconcile(self.uid))
-                else:
-                    event.outcome = 'unsupported'
-                    event.detail['path'] = task.path
-                    report.warnings.append(f'task {task.path} not run by the v3 replay')
+                await self._run_task(event, task, report)
             else:
                 event = V3Event(at=now.isoformat(), kind='sweep', ref='sweep')
                 await self._run(event, self.ops.sweep)

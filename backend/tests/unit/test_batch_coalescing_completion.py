@@ -1,5 +1,6 @@
 """Poll-independent receipt fanout: strict Firestore read/write boundary."""
 
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,13 +11,15 @@ from prometheus_client import REGISTRY
 
 from config.policy import BatchUnitPolicy
 from database import batch_pipeline_coalescing_completion as completion
+from database import batch_pipeline_projection as projection
 from database import batch_pipeline_upload_metrics as metrics
 from database.batch_pipeline_staging import artifact_id
 from database.sync_ledger import sync_content_ledger_ref
 from routers import sync as router
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from tests.unit.test_batch_pipeline_audio import pcm
 from tests.unit.test_batch_pipeline_projection import native_finish_completion
+from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
 from tests.unit.test_batch_upload_coalescing import group, member, store
 from tests.unit.test_sync_capture_time_skew import client, _default_skew  # noqa: F401
 from utils.batch_pipeline import intake, upload_coalescing, upload_entitlement
@@ -29,9 +32,38 @@ from utils.sync import legacy_dark
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['merged', 'individual'])
 async def test_mobile_hold_headers_survive_coalescing_and_publication(client, tmp_path, monkeypatch, mode):
+    start = int(router.time.time())
+    counts = []
+    for with_seal_age in (False, True):
+        with monkeypatch.context() as patch:
+            counts.append(await exercise_publication(client, tmp_path, patch, mode, start, with_seal_age))
+    assert counts[0] == counts[1]  # Zero incremental Firestore reads and writes.
+    for phase in counts[1]:
+        assert phase['read'] > 0 and phase['write'] > 0
+
+
+def count_operation(monkeypatch, owner, method, counts, kind):
+    original = getattr(owner, method)
+
+    def counted(*args, **kwargs):
+        counts[kind] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, method, counted)
+
+
+async def exercise_publication(client, tmp_path, monkeypatch, mode, start, with_seal_age):
     db = store()
+    # Android is a supported device binding that adds neither telemetry field.
+    platform = 'ios' if with_seal_age else 'android'
+    intake_ops, publication_ops = Counter(), Counter()
+    for method in ('get', 'get_existing', 'check_privacy'):
+        count_operation(monkeypatch, MemoryTransaction, method, intake_ops, 'read')
+    for method in ('put', 'patch'):
+        count_operation(monkeypatch, MemoryTransaction, method, intake_ops, 'write')
+    count_operation(monkeypatch, StrictFirestoreDocument, 'get', publication_ops, 'read')
     uid, cid = 'synthetic-uid', 'recording'
-    now = int(router.time.time())
+    now = start
     db.rows['coalesce_quota', 'global']['last_scan_at'] = now
     monkeypatch.setattr(router.time, 'time', lambda: now)
     monkeypatch.setenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'true')
@@ -78,7 +110,8 @@ async def test_mobile_hold_headers_survive_coalescing_and_publication(client, tm
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: artifacts)
     monkeypatch.setattr(intake, 'with_context', lambda wav, _: wav)
 
-    states = ['fg60', 'bg300', 'fg_preview300']
+    states = ['fg60', 'bg300', 'fg_preview300', 'none']
+    seal_ages = [60_500, 300_000, 325_000, 50]
 
     def phone_age_count(state):
         return (
@@ -92,25 +125,50 @@ async def test_mobile_hold_headers_survive_coalescing_and_publication(client, tm
     age_counts_before = [phone_age_count(state) for state in states]
     job_ids = []
     for index, state in enumerate(states):
-        path = Path(pcm(tmp_path, now - 30 + index * 2, 16000))
+        now = start + index
+        path = Path(pcm(tmp_path, start - 30 + index * 2, 16000))
         name = path.name.replace('audio_omi_', 'audio_omimobilebatch001_', 1)
         response = client.post(
             '/v2/sync-local-files',
             params={'conversation_id': cid, 'recording_session_id': 'session'},
             headers={
-                'X-App-Platform': 'ios',
+                'X-App-Platform': platform,
                 'X-Device-Id-Hash': 'abcd1234',
                 'X-Omi-Upload-Hold': state,
                 'X-Omi-Upload-Hold-Age-Ms': '000086400',
                 'X-Omi-Upload-Trace': f'sealed={now - 100};gate=none',
                 'X-Omi-Upload-Journal-Recovery': 'fresh',
                 'X-Omi-Upload-Recovered': '0',
+                **({'X-Omi-Upload-Wal-Seal-Age-Ms': str(seal_ages[index])} if with_seal_age else {}),
             },
             files=[('files', (name, path.read_bytes(), 'application/octet-stream'))],
         )
         assert response.status_code == 202, response.text
         job_ids.append(response.json()['job_id'])
     assert [phone_age_count(state) for state in states] == [count + 1 for count in age_counts_before]
+    now = start + 5
+    first = Path(pcm(tmp_path, start - 30, 16000))
+    replay = client.post(
+        '/v2/sync-local-files',
+        params={'conversation_id': cid, 'recording_session_id': 'session'},
+        headers={
+            'X-App-Platform': platform,
+            'X-Device-Id-Hash': 'abcd1234',
+            'X-Omi-Upload-Hold': 'none',
+            **({'X-Omi-Upload-Wal-Seal-Age-Ms': '42'} if with_seal_age else {}),
+        },
+        files=[
+            (
+                'files',
+                (
+                    first.name.replace('audio_omi_', 'audio_omimobilebatch001_', 1),
+                    first.read_bytes(),
+                    'application/octet-stream',
+                ),
+            )
+        ],
+    )
+    assert replay.status_code == 202 and replay.json()['job_id'] == job_ids[0], replay.text
     held = group(db)
     assert [member['job_id'] for member in held['members']] == job_ids
     assert [db.rows['intakes', job]['upload_hold_state'] for job in job_ids] == states
@@ -122,6 +180,13 @@ async def test_mobile_hold_headers_survive_coalescing_and_publication(client, tm
     assert group(db)['mode'] == mode
     originals = [db.rows['intakes', job] for job in job_ids]
     assert [original['upload_hold_state'] for original in originals] == states
+    assert [original['upload_arrived_at'] for original in originals] == list(range(start, start + len(states)))
+    assert [original.get('upload_app_platform') for original in originals] == (
+        ['ios' if with_seal_age else None] * len(states)
+    )
+    assert [original.get('upload_wal_seal_age_ms') for original in originals] == (
+        seal_ages if with_seal_age else [None] * len(states)
+    )
 
     # Hand the real admission rows to the strict transaction fake at the
     # projection boundary. The worker's finished siblings are synthetic.
@@ -136,6 +201,7 @@ async def test_mobile_hold_headers_survive_coalescing_and_publication(client, tm
     assert len(targets) == (1 if mode == 'merged' else len(states))
     delivered = Mock()
     monkeypatch.setattr(metrics, 'DELIVERED', delivered)
+    monkeypatch.setattr(projection, 'time', lambda: now + 22)
     for target in targets:
         segment_ids = db.rows['intakes', target]['segment_ids']
         binding = ProjectionBinding(**db.rows['jobs', segment_ids[0]]['projection_binding'])
@@ -149,10 +215,24 @@ async def test_mobile_hold_headers_survive_coalescing_and_publication(client, tm
             namespace=db.namespace,
         )
         assert publish(now + 20) is not None
-    assert delivered.labels.call_args_list == [call('free', state, 'false') for state in states]
+        assert publish(now + 30) is not None
+    labels, observations = [], []
+    for state, original, age in zip(states, originals, seal_ages):
+        arrival = original['upload_arrived_at']
+        labels.append(call('free', state, 'false', 'ios' if with_seal_age else 'unknown', ''))
+        observations.append(call(now + 20 - arrival))
+        if with_seal_age:
+            labels.append(call('free', state, 'false', 'ios', 'wal_seal'))
+            observations.append(call(age / 1000 + (now + 22 - arrival)))
+    assert delivered.labels.call_args_list == labels
+    assert delivered.labels.return_value.observe.call_args_list == observations
+    publication_ops['write'] = sum(
+        len(tx.creates) + len(tx.sets) + len(tx.updates) + len(tx.deletes) for tx in projected.transactions
+    )
     for original in originals:
         ref = sync_content_ledger_ref(projected, uid, original['content_id'])
         assert projected.rows[ref.path]['status'] == 'completed'
+    return intake_ops, publication_ops
 
 
 @pytest.fixture
@@ -269,7 +349,7 @@ def test_sixteen_originals_complete_with_windows_unset_and_keep_each_original_cl
     monkeypatch.setattr(metrics, 'DELIVERED', delivered)
     metrics.observe_completion({}, members, merged=True, changed=True, result=result, now=400)
     assert delivered.labels.call_args_list == [
-        call('free', state, 'true' if index == 0 else 'false') for index, state in enumerate(states)
+        call('free', state, 'true' if index == 0 else 'false', 'unknown', '') for index, state in enumerate(states)
     ]
     for original in originals:
         ref = sync_content_ledger_ref(client, 'owner', original['content_id'])

@@ -17,15 +17,20 @@ void recordSavedReconnect(String trigger, int attempt, String result, int discon
     'result': result,
     'disconnected_ms': disconnectedMs,
   };
-  const TypedEvents().emit(SavedPendantReconnectObserved(
-    trigger: SavedPendantReconnectObservedTrigger.values.firstWhere((value) => value.wireName == trigger),
-    attempt: attempt,
-    result: SavedPendantReconnectObservedResult.values.firstWhere(
-      (value) => value.wireName == result.replaceAll(':', '_'),
-      orElse: () => SavedPendantReconnectObservedResult.failedConnection,
-    ),
-    disconnectedMs: disconnectedMs,
-  ));
+  // An unregistered trigger skips analytics; it must never throw on the reconnect path.
+  final typedTrigger =
+      SavedPendantReconnectObservedTrigger.values.where((value) => value.wireName == trigger).firstOrNull;
+  if (typedTrigger != null) {
+    const TypedEvents().emit(SavedPendantReconnectObserved(
+      trigger: typedTrigger,
+      attempt: attempt,
+      result: SavedPendantReconnectObservedResult.values.firstWhere(
+        (value) => value.wireName == result.replaceAll(':', '_'),
+        orElse: () => SavedPendantReconnectObservedResult.failedConnection,
+      ),
+      disconnectedMs: disconnectedMs,
+    ));
+  }
   unawaited(DebugLogManager.logEvent('saved_pendant_reconnect', properties));
 }
 

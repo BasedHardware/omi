@@ -314,80 +314,14 @@ def test_projected_get_never_reads_members_transcripts_or_calls_generation(store
     store.put('users/u/conversations/c', conversation())
     drain(store)
     store.reads.clear()
-    monkeypatch.setattr(home_feed, 'content', lambda *args: pytest.fail('GET must not build projections'))
+    monkeypatch.setattr(
+        home_feed, '_conversation_projection', lambda *args: pytest.fail('GET must not build projections')
+    )
     result = home_feed.feed('u', firestore_client=store)
     assert result['items'][0]['title'] == 'A useful conversation'
     source_reads = [(path, fields) for path, fields in store.reads if '/conversations/' in path]
     assert len(source_reads) == 1 and source_reads[0][1] == home_feed.FEED_FIELDS
     assert not any('transcript' in field for field in home_feed.FEED_FIELDS)
-
-
-def test_legacy_episode_redacts_locked_member_and_suppresses_only_when_group_visible(store):
-    store.put('users/u/conversations/c', conversation(is_locked=True, episode_id='e'))
-    store.put('users/u/episode_links/c', {'episode_id': 'e'})
-    store.put(
-        'users/u/episodes/e',
-        {'started_at': AT, 'composed_at': AT, 'status': 'closed', 'conversation_ids': ['c'], 'content': 'untrusted'},
-    )
-    drain(store)
-    result = home_feed.feed('u', firestore_client=store)
-    assert len(result['items']) == 1
-    assert result['items'][0]['kind'] == 'episode'
-    assert result['items'][0]['title'] == '' and result['items'][0]['preview'] == ''
-    assert result['items'][0]['is_locked'] is True
-    unadmitted = home_feed.feed('u', episodes_admitted=False, firestore_client=store)
-    assert unadmitted['items'][0]['kind'] == 'conversation'
-
-
-@pytest.mark.parametrize('unsafe', [None, 'deleted', 'locked', 'edited', 'newer', 'membership', 'invalid_ciphertext'])
-def test_legacy_composed_display_requires_unchanged_visible_members(store, monkeypatch, unsafe):
-    # Migration's metadata-only writes change Firestore update_time; retain the
-    # original source revision across bounded chunks to validate legacy content.
-    monkeypatch.setattr(home_feed, 'MEMBERS_PER_PREPARE', 1)
-    ids = ['a', 'b']
-    for cid in ids:
-        store.put(f'users/u/conversations/{cid}', conversation(f'Member {cid}', episode_id='e'))
-        store.put(f'users/u/episode_links/{cid}', {'episode_id': 'e'})
-    episode = {
-        'started_at': AT,
-        'status': 'closed',
-        'conversation_ids': ids,
-        'composed_member_ids': ids,
-        'composed_membership': ids,
-        'composed_at': AT + timedelta(seconds=1),
-        'content': encrypt(json.dumps({'title': 'Saved episode title', 'lede': 'Saved episode preview'}), 'u'),
-    }
-    member = store.docs['users/u/conversations/b']
-    if unsafe == 'deleted':
-        member['deleted'] = True
-    elif unsafe == 'locked':
-        member['is_locked'] = True
-    elif unsafe == 'edited':
-        member['home_source_version'] = 'changed-after-compose'
-    elif unsafe == 'newer':
-        store.versions['users/u/conversations/b'] = AT + timedelta(seconds=2)
-    elif unsafe == 'membership':
-        episode['composed_member_ids'] = ['a']
-    elif unsafe == 'invalid_ciphertext':
-        episode['content'] = 'invalid-ciphertext'
-    store.put('users/u/episodes/e', episode)
-    drain(store)
-    store.reads.clear()
-    card = home_feed.feed('u', firestore_client=store)['items'][0]
-    if unsafe is None:
-        assert (card['title'], card['preview']) == ('Saved episode title', 'Saved episode preview')
-    else:
-        assert 'Saved episode' not in card['title'] + card['preview']
-    assert not any('content' in (fields or []) for _, fields in store.reads)
-    if unsafe is None:
-        # A later member edit must revoke the newly established legacy proof.
-        member = store.docs['users/u/conversations/b']
-        member['home_source_version'] = 'later-edit'
-        store.docs['users/u/episode_links/b']['home_dirty'] = True
-        store.docs['users/u/episode_links/home_feed_control']['ready'] = False
-        drain(store)
-        card = home_feed.feed('u', firestore_client=store)['items'][0]
-        assert 'Saved episode' not in card['title'] + card['preview']
 
 
 def test_dirty_deleted_member_cannot_leak_old_episode_text(store):
@@ -422,21 +356,6 @@ def test_projection_content_is_encrypted_and_invalid_ciphertext_never_returns_te
     assert reveal_display('u', 'not-ciphertext') is None
 
 
-def test_oversized_episode_finishes_preparation_and_keeps_member_history(store, monkeypatch):
-    monkeypatch.setattr(home_feed, 'MAX_MEMBERS', 2)
-    monkeypatch.setattr(home_feed, 'PREPARE_LIMIT', 2)
-    ids = ['c0', 'c1', 'c2', 'c3', 'c4']
-    for cid in ids:
-        store.put(f'users/u/conversations/{cid}', conversation(cid, episode_id='e'))
-        store.put(f'users/u/episode_links/{cid}', {'episode_id': 'e'})
-    store.put('users/u/episodes/e', {'started_at': AT, 'composed_at': AT, 'status': 'closed', 'conversation_ids': ids})
-    drain(store)
-    result = home_feed.feed('u', firestore_client=store)
-    assert {item['detail_id'] for item in result['items']} == set(ids)
-    assert all(item['kind'] == 'conversation' for item in result['items'])
-    assert store.docs['users/u/episodes/e']['home_compatibility_reason'] == 'membership_budget'
-
-
 def test_prepared_member_migration_skips_rehydrating_its_episode(store, monkeypatch):
     monkeypatch.setattr(home_feed, 'PREPARE_LIMIT', 1)
     for cid in ['a', 'b']:
@@ -464,39 +383,6 @@ def test_deleted_old_cursor_anchor_and_mutation_generation_do_not_invalidate_sco
     assert rest['generation'] == 'new-generation'
 
 
-def test_authoritative_owner_change_does_not_show_old_aggregate(store):
-    store.put('users/u/conversations/c', conversation(episode_id='new'))
-    store.put('users/u/episode_links/c', {'episode_id': 'new'})
-    for eid in ['old', 'new']:
-        store.put(
-            f'users/u/episodes/{eid}',
-            {'started_at': AT, 'composed_at': AT, 'status': 'closed', 'conversation_ids': ['c']},
-        )
-    drain(store)
-    assert [item['detail_id'] for item in home_feed.feed('u', firestore_client=store)['items']] == ['new']
-
-
-def test_normal_large_episode_prepares_in_chunks_and_stays_grouped(store, monkeypatch):
-    monkeypatch.setattr(home_feed, 'MEMBERS_PER_PREPARE', 20)
-    ids = [f'c{i:03d}' for i in range(120)]
-    for cid in ids:
-        store.put(f'users/u/conversations/{cid}', conversation(cid, episode_id='e'))
-        store.put(f'users/u/episode_links/{cid}', {'episode_id': 'e'})
-    store.put('users/u/episodes/e', {'started_at': AT, 'composed_at': AT, 'status': 'closed', 'conversation_ids': ids})
-    for _ in range(100):
-        store.reads.clear()
-        result = home_feed.prepare('u', firestore_client=store)
-        assert len(store.reads) <= 400
-        assert store.last_writes <= 400
-        if result['ready']:
-            break
-    else:
-        pytest.fail('normal large episode never finished')
-    page = home_feed.feed('u', firestore_client=store)
-    assert len(page['items']) == 1 and page['items'][0]['kind'] == 'episode'
-    assert page['items'][0]['member_count'] == 120
-
-
 def test_episode_hard_delete_recovers_member_conversations(store):
     store.put('users/u/conversations/c', conversation(episode_id='e'))
     store.put('users/u/episode_links/c', {'episode_id': 'e'})
@@ -510,19 +396,18 @@ def test_episode_hard_delete_recovers_member_conversations(store):
     assert [item['id'] for item in home_feed.feed('u', firestore_client=store)['items']] == ['conversation:c']
 
 
-@pytest.mark.parametrize('member', [False, True])
-def test_authoritative_visibility_parity_for_failed_short_bridge_and_curated(member):
+def test_authoritative_visibility_parity_for_failed_short_bridge_and_curated():
     failed = conversation()
     failed['status'] = 'failed'
-    assert home_feed._visible(failed, episode_member=member) is member
+    assert home_feed._visible(failed) is False
     hidden = conversation(sync_bridge_pending={'expires_at': 9999999999})
-    assert not home_feed._visible(hidden, episode_member=member)
+    assert not home_feed._visible(hidden)
     hidden['starred'] = True
-    assert home_feed._visible(hidden, episode_member=member)
+    assert home_feed._visible(hidden)
     floor = conversation(relevance_decision={'reason': 'content_below_floor'})
-    assert not home_feed._visible(floor, episode_member=member)
+    assert not home_feed._visible(floor)
     floor['user_title'] = 'User kept title'
-    assert home_feed._visible(floor, episode_member=member)
+    assert home_feed._visible(floor)
 
 
 def test_prepare_reserves_query_limit_before_early_stream_cancel(store, monkeypatch):
@@ -541,66 +426,12 @@ def test_prepare_reserves_query_limit_before_early_stream_cancel(store, monkeypa
     assert requested > len(store.reads)
 
 
-@pytest.mark.parametrize('live', [False, True])
-@pytest.mark.parametrize('composed', [False, True])
-@pytest.mark.parametrize('enabled', [False, True])
-def test_ready_member_cards_replace_atomically_without_detail_reads(store, monkeypatch, live, composed, enabled):
-    monkeypatch.setattr(home_feed, 'home_step_projection_enabled', lambda: enabled)
-    # This test owns representation transitions, not the wall-clock age policy.
-    monkeypatch.setattr(home_feed.home_step, '_older_than', lambda _anchor, _seconds: False)
-    # A one-member prepare budget forces the replacement across chunks. GET
-    # must reject every partial state rather than publish both representations.
-    monkeypatch.setattr(home_feed, 'MEMBERS_PER_PREPARE', 1)
-    for cid, raw in [('ready', conversation()), ('pending', conversation())]:
-        raw['episode_id'] = 'e'
-        if cid == 'pending':
-            raw['status'] = 'processing'
-        store.put(f'users/u/conversations/{cid}', raw)
-        store.put(f'users/u/episode_links/{cid}', {'episode_id': 'e'})
-    episode = {'started_at': AT, 'status': 'live' if live else 'closed', 'conversation_ids': ['ready', 'pending']}
-    if composed:
-        episode['composed_at'] = AT
-    store.put('users/u/episodes/e', episode)
-    drain(store)
-    store.reads.clear()
-    cards = home_feed.feed('u', firestore_client=store)['items']
-    separate = enabled and (live or not composed)
-    assert {c['kind'] for c in cards} == ({'conversation'} if separate else {'episode'})
-    assert len(cards) == (2 if separate else 1)
-    assert all(fields == home_feed.FEED_FIELDS for path, fields in store.reads if '/conversations/' in path)
-    if separate:
-        assert {c['detail_id'] for c in cards} == {'ready', 'pending'}
-        episode.update(status='closed', composed_at=AT)
-        store.docs['users/u/episodes/e'].update(episode, home_needs_prepare=True, home_content_epoch='composed')
-        store.docs['users/u/episode_links/home_feed_control']['ready'] = False
-        result = home_feed.prepare('u', firestore_client=store)
-        assert not result['ready']
-        with pytest.raises(home_feed.PreparationRequired):
-            home_feed.feed('u', firestore_client=store)
-        drain(store)
-        cards = home_feed.feed('u', firestore_client=store)['items']
-        assert [(c['kind'], c['member_count']) for c in cards] == [('episode', 2)]
-
-
-def test_ready_member_policy_rollback_requires_fully_prepared_replacement(store, monkeypatch):
-    store.put('users/u/conversations/c', conversation(episode_id='e'))
-    store.put('users/u/episode_links/c', {'episode_id': 'e'})
-    store.put('users/u/episodes/e', {'started_at': AT, 'status': 'closed', 'conversation_ids': ['c']})
-    drain(store)
-    assert home_feed.feed('u', firestore_client=store)['items'][0]['kind'] == 'conversation'
-    monkeypatch.setattr(home_feed, 'home_step_projection_enabled', lambda: False)
-    with pytest.raises(home_feed.PreparationRequired):
-        home_feed.feed('u', firestore_client=store)
-    drain(store)
-    assert home_feed.feed('u', firestore_client=store)['items'][0]['kind'] == 'episode'
-
-
 @pytest.mark.parametrize('hidden_field', ['recording', 'home_hidden'])
 def test_prepare_excludes_recordings_and_home_hidden_rows(store, hidden_field):
     store.put('users/u/conversations/visible', conversation())
     store.put('users/u/conversations/hidden', conversation(**{hidden_field: True}))
     drain(store)
-    result = home_feed.feed('u', firestore_client=store, episodes_admitted=False)
+    result = home_feed.feed('u', firestore_client=store)
     assert [item['detail_id'] for item in result['items']] == ['visible']
 
 
@@ -620,3 +451,60 @@ def test_v3_failure_and_manual_intent_are_not_hidden_by_legacy_home_step(monkeyp
     assert feed._visible(row)
     assert not feed._visible(dict(row, home_hidden=True))
     assert not feed._visible(dict(row, v3_derived=False))
+
+
+# --- SCA-5535 PR2: Home is conversation-only; mixed revisions converge ---------------------------
+
+CONTROL_PATH = f'users/u/episode_links/{home_feed.CONTROL}'
+
+
+def _episode_reads(store):
+    return [path for path, _ in store.reads if path.startswith('users/u/episodes')]
+
+
+def test_older_revision_episodes_phase_continuation_passes_through_without_episode_reads(store):
+    store.put('users/u/conversations/c', conversation())
+    drain(store)
+    # An older revision left its schema-1 scan in the episodes phase with a cursor, and
+    # its writer stamped a dirty receipt naming an episode during the rollout.
+    store.docs[CONTROL_PATH] = dict(store.docs[CONTROL_PATH], phase='episodes', cursor='e-17', ready=False)
+    store.put('users/u/episodes/e-17', {'started_at': AT, 'status': 'closed', 'conversation_ids': ['c']})
+    store.put('users/u/episode_links/c', {'home_dirty': True, 'episode_id': 'e-17'})
+    store.reads.clear()
+    drain(store)
+    control = store.docs[CONTROL_PATH]
+    assert control['schema'] == home_feed.SCHEMA and control['phase'] == 'dirty' and control['cursor'] is None
+    assert store.docs['users/u/episode_links/c']['home_dirty'] is False
+    assert _episode_reads(store) == []
+    assert 'home_prepare_state' not in store.docs['users/u/episodes/e-17']
+    assert [item['detail_id'] for item in home_feed.feed('u', firestore_client=store)['items']] == ['c']
+
+
+def test_new_revision_persists_only_schema_one_phases_an_older_revision_resumes(store):
+    for n in range(home_feed.PREPARE_LIMIT + 3):
+        store.put(f'users/u/conversations/c{n:03}', conversation())
+    phases = []
+    for _ in range(200):
+        result = home_feed.prepare('u', firestore_client=store)
+        control = store.docs[CONTROL_PATH]
+        assert control['schema'] == home_feed.SCHEMA
+        phases.append(control['phase'])
+        if result['ready']:
+            break
+    assert set(phases) <= {'conversations', 'dirty'} and phases[-1] == 'dirty'
+    assert _episode_reads(store) == []
+    items = home_feed.feed('u', firestore_client=store, limit=100)['items']
+    assert len(items) == home_feed.PREPARE_LIMIT + 3
+
+
+def test_feed_never_reads_episodes_even_when_old_episode_cards_exist(store):
+    store.put('users/u/conversations/c', conversation())
+    store.put(
+        'users/u/episodes/e',
+        {'home_visible': True, 'home_sort_at': AT, 'home_projection_schema': home_feed.SCHEMA, 'status': 'closed'},
+    )
+    drain(store)
+    store.reads.clear()
+    result = home_feed.feed('u', firestore_client=store)
+    assert [item['kind'] for item in result['items']] == ['conversation']
+    assert _episode_reads(store) == []

@@ -14,6 +14,7 @@ enum RingDiagnosticEvent {
   readDone,
   readTimeout,
   readStopped,
+  readAbort,
   chunkDurable,
   advanceAttempt,
   advanceResult,

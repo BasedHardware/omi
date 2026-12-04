@@ -109,6 +109,55 @@ def test_timed_fact_rows_show_the_facts_seen_at_their_checkpoint():
     assert early['actual']['fast_finish'] == 'written' and tap_early['actual'] == {'tap': end_taps[0]}
 
 
+def test_untimed_rows_show_the_routes_and_queues_their_checks_passed_on():
+    # An untimed check is shown against the run's end, rebuilt from result.json. STT routes (under
+    # audio.recordings) and queue counts were left out of that rebuild, so a passing route check showed None
+    # for every field and a passing queue check showed no counts.
+    parsed = load_scenario(stack.SCENARIO_DIR / 'stt_route_declared_unsupported_language_vendor.json')
+    route = {'route': 'multilingual', 'reason': 'vendor:unsupported_language', 'lid_probes': 0, 'gpu_refused': False}
+    run = {
+        'outcome': 'passed',
+        'finish_target': 'B',
+        'checks': [{'check': c.describe(), 'ok': True, 'detail': ''} for c in parsed.checks],
+        'conversations': [],
+        'checkpoints': {},
+        'audio': {'recordings': [{'label': 'B', 'lane': 'batch', 'route': {**route, 'provider': 'modulate'}}]},
+    }
+    row = verdicts.scenario_verdict(parsed.name, run, parsed)['checks'][0]
+    assert row['at'] is None and row['expected'] == {
+        'recording': 'B',
+        'route': 'multilingual',
+        'route_reason': 'vendor:unsupported_language',
+        'lid_probes': 0,
+        'gpu_refused': False,
+    }
+    assert row['actual'] == row['expected']
+    # A recording routing did not answer (routing off, or a scripted transcript) still reads None.
+    run['audio'] = {'recordings': [{'label': 'B', 'lane': 'batch'}]}
+    unanswered = verdicts.scenario_verdict(parsed.name, run, parsed)['checks'][0]['actual']
+    assert unanswered == {'recording': 'B', **dict.fromkeys(('route', 'route_reason', 'lid_probes', 'gpu_refused'))}
+
+    fill = [{'fill': [0, 40], 'every': 4, 'words': 10}]
+    queued = parse_scenario(
+        {
+            'name': 'queue_facts',
+            'origins': [{'id': 'O'}],
+            'recordings': [
+                {'id': 'B', 'origin': 'O', 'session': 'S1', 'audio': [0, 40], 'transcript_at': 90, 'speech': fill}
+            ],
+            'expect': [{'label': 'ran', 'queue': 'conversations-v3', 'created': 3, 'ran': 3}],
+        }
+    )
+    run = {
+        'outcome': 'passed',
+        'checks': [{'check': c.describe(), 'ok': True, 'detail': ''} for c in queued.checks],
+        'conversations': [],
+        'queues': {'conversations-v3': {'created': 3, 'duplicates': 1, 'ran': 3}},
+    }
+    row = verdicts.scenario_verdict('queue_facts', run, queued)['checks'][0]
+    assert row['actual'] == {'queue': 'conversations-v3', 'created': 3, 'duplicates': 1, 'ran': 3}
+
+
 def test_scenario_verdict_of_an_error_has_no_checks():
     row = verdicts.scenario_verdict('x', {'outcome': 'error', 'error': 'RuntimeError', 'seconds': 1.0})
     assert row == {

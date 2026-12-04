@@ -351,7 +351,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                 },
                 child: Column(
                   children: [
-                    if (provider.historyProblem != null)
+                    // Hidden while its retry runs: the loading state below is the one indicator.
+                    if (provider.historyProblem != null && !provider.isLoadingMessages)
                       OmiErrorState(message: context.l10n.somethingWentWrong, onRetry: provider.refreshMessages),
                     if (provider.hasOlderMessages)
                       TextButton(

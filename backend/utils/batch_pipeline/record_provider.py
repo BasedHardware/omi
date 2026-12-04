@@ -1,4 +1,4 @@
-"""Native record units use C8 provider STT for declared unsupported languages.
+"""Canonical native record provider routing for unsupported languages and explicit Finish.
 
 Durable capture admission outlives an allowlist rollback. Routing uses its
 recorded language, never the current env or a learned primary-language hint.
@@ -8,16 +8,41 @@ from dataclasses import replace
 import logging
 
 from config.server_batch import UNSUPPORTED
-from config.stt_provider_policy import normalized_stt_language
+from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
 from config.record_drain import record_intake_priority
 from database.batch_pipeline_intake import admit
 from utils.batch_pipeline.language_metrics import record_route
-from utils.batch_pipeline.provider_stt_admission import provider_enqueue, resolve_route
+from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
 
 logger = logging.getLogger(__name__)
 
 
-def admit_record_units(store, items, binding, now, *, policy, provider_outbox_factory=None, **kwargs):
+def native_finish_route(uid, row):
+    """Select the canonical vendor lane only for an explicit, complete native Finish."""
+    if not row.get('v3_native_manual_stop') or row.get('record_audio_partial'):
+        return None
+    language = normalized_stt_language(row.get('language'))
+    if language not in {'', 'multi'} and not soniox_accepts_language_hint(language):
+        return None
+    from utils.conversations.v3 import fast_finish, fast_finish_soniox
+
+    if not fast_finish.enabled(uid) or not fast_finish_soniox.first(uid):
+        return None
+    start, end = row.get('started_at'), row.get('finished_at')
+    if not start or not end:
+        return None
+    seconds = (end - start).total_seconds()
+    if not 0 < seconds <= fast_finish.LONG_MAX_CHUNKS * fast_finish.CHUNK_SECONDS:
+        return None
+    if seconds > fast_finish.MAX_SECONDS and not fast_finish.long_admitted(uid):
+        return None
+    logger.info('event=batch_native_finish_route provider=soniox')
+    return SttRoute('provider', 'none', 'soniox', language or 'multi')
+
+
+def admit_record_units(
+    store, items, binding, now, *, policy, provider_outbox_factory=None, finish_route=None, **kwargs
+):
     if getattr(binding, 'native_record', False):
         # Both full captures and partial pages pass the canonical barrier.
         # Admission rechecks that exact finish snapshot transactionally.
@@ -25,9 +50,15 @@ def admit_record_units(store, items, binding, now, *, policy, provider_outbox_fa
         priority = record_intake_priority((kwargs.get('record_barrier') or {}).get('finished_at'), now)
         items = [replace(item, priority=max(item.priority, priority)) for item in items]
     language = normalized_stt_language(binding.language)
-    if language not in UNSUPPORTED:
-        return admit(store, items, binding, now, policy=policy, **kwargs)
-    route = resolve_route(language, byok=policy.provider_reason == 'byok')
+    # The native preview writer cannot satisfy whole-record completion. Canonical
+    # vendor jobs keep the ordinary privacy, funding, merge and all-sibling proof.
+    route = finish_route if finish_route is not None and binding.native_record and not binding.partial_record else None
+    if route is None:
+        if language not in UNSUPPORTED:
+            return admit(store, items, binding, now, policy=policy, **kwargs)
+        route = resolve_route(language, byok=policy.provider_reason == 'byok')
+    if policy.provider_reason == 'byok' and route.provider_reason != 'byok':
+        route = replace(route, provider_reason='byok')
     if provider_outbox_factory is None:
         raise ValueError('native provider outbox factory required')
     outbox = provider_outbox_factory()

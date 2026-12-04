@@ -185,6 +185,9 @@ def target_state(obj):
     require(meta.get("namespace") == NAMESPACE and meta.get("name") == TARGET, "wrong deployment target")
     require(meta.get("uid") and meta.get("resourceVersion") and not meta.get("deletionTimestamp"), "unstable target")
     require(no_surge_strategy(obj["spec"].get("strategy", {})), "worker must roll without surge GPUs")
+    # A paused Deployment accepts the image patch but never rolls it, so the rollout wait times out with
+    # nothing replaced (runs 46850478357 and 46866344691, 2026-12-02). Resume it before any image move.
+    require(not obj["spec"].get("paused"), "worker Deployment is paused; resume it before an image roll")
     containers = pod_spec(obj)["containers"]
     matches = [i for i, c in enumerate(containers) if c.get("name") == "worker"]
     require(len(matches) == 1, "ambiguous worker container")

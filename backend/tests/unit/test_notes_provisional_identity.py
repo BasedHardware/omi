@@ -149,11 +149,16 @@ def test_provisional_person_email_and_alias_do_not_label_or_teach():
     person = db.rows[('users', UID, 'people', pid)]
     assert person['name'] == NAME and person['email'] == EMAIL and person['aliases'] == ['Mo']
     assert person['confidence'] == 'unverified' and person['speech_samples'] == []
+    assert db.rows[('users', UID, 'people_meta', 'generation')] == {'generation': 1}
     assert segments[0].get('person_id') is None
     assert segments[0].get('speaker_match_source') is None
     assert note['structured']['participants'][0]['name'] == NAME
     assert authorized_teaching_segments(note, pid) == []
-    assert len(transaction.creates) == 1 and len(transaction.sets) == 1
+    assert len(transaction.creates) == 1
+    assert [path for path, _ in transaction.sets] == [
+        ('users', UID, 'people_meta', 'generation'),
+        ('users', UID, 'conversations', CID),
+    ]
     assert all(path[-2] != 'speaker_learning_jobs' for path in db.rows)
     assert '_notes_identity' not in note
 

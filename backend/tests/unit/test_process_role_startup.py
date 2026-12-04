@@ -32,7 +32,6 @@ FULL_TASKS = [
     'live_stt_fleet_health',
     'held_content_cohort_refresh',
     'executor_health',
-    'episode_compose_settle',
     'mcp_daily_rollup',
     'startup_deletion_wipe_reconcile',
     'periodic_deletion_wipe_reconcile',
@@ -46,8 +45,8 @@ FULL_TASKS = [
     'periodic_durable_queue_age_publish',
     'proactive_message_dispatcher',
 ]
-PUMP_DARK_TASKS = ['stt_cap_cohort_refresh', 'executor_health', 'episode_compose_settle']
-PUMP_ACTIVE_TASKS = ['stt_cap_cohort_refresh', 'batch_projection_pump', 'executor_health', 'episode_compose_settle']
+PUMP_DARK_TASKS = ['stt_cap_cohort_refresh', 'executor_health']
+PUMP_ACTIVE_TASKS = ['stt_cap_cohort_refresh', 'batch_projection_pump', 'executor_health']
 SKIPPED_ON_PUMP = (
     'start_mutations',
     'install_shutdown_drain',
@@ -103,7 +102,6 @@ def startup(monkeypatch):
     monkeypatch.setattr(main, 'validate_account_deletion_dispatch_configuration', calls['validate_account_deletion'])
     monkeypatch.setattr(main, 'validate_streaming_stt_env', calls['validate_streaming_stt'])
     monkeypatch.setattr(main, 'log_executor_health', Mock(return_value='health'))
-    monkeypatch.setattr(main, 'retry_settled_composes', Mock(return_value='compose'))
     monkeypatch.setattr(main, 'run_blocking', calls['run_blocking'])
     monkeypatch.setattr(main, 'proactive_message_dispatcher', calls['proactive_message_dispatcher'])
     monkeypatch.setattr(main, 'OMI_APP_ROLE', AppRole.ALL)

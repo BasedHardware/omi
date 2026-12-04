@@ -355,6 +355,7 @@ PYEOF
   if [[ "$GMP" == 1 && -n "$current" ]]; then
     gmp_config=cloud_run_gmp_sync.yaml ingress=backend-1
     [[ "$svc" == backend ]] && gmp_config=cloud_run_gmp_sidecar.yaml
+    [[ "$svc" == backend-sync ]] && gmp_config=cloud_run_gmp_backend_sync.yaml
     [[ "$svc" == backend-integration ]] && ingress=backend-integration
     # The attach re-checks the ingress env against what was rendered (names and values stay in $WORK).
     "$PY" -c 'import json, sys, yaml

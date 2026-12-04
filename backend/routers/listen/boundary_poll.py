@@ -1,6 +1,6 @@
 """Bounded calendar discovery for shared meeting evidence."""
 
-from utils.episodes.boundaries import ingest_context
+from utils.boundary_evidence.boundaries import ingest_context
 
 POLL_SECONDS = 60
 

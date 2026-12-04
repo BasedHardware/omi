@@ -306,23 +306,6 @@ def test_missing_live_target_keeps_legacy_fallback_without_batch_marker():
 
 
 @pytest.mark.parametrize('target', [False, True])
-def test_batch_transcript_marker_commits_with_assignment_and_exact_retry_preserves_it(target):
-    store = StrictFirestore()
-    target_id = None
-    if target:
-        target_id = 'existing'
-        intake(store, chunk(target_id, 1000))
-    incoming = dict(chunk('batch', 1060), _episode_transcript_receipt=True)
-    first, _, speech = intake(store, incoming, target_id=target_id)
-    marker = _row(store, first['id'])['episode_transcript_updated_at']
-    assert speech and marker == first['episode_transcript_updated_at']
-    assert '_episode_transcript_receipt' not in _row(store, first['id'])
-    retried, _, speech = intake(store, incoming, target_id=target_id)
-    assert not speech and retried['episode_transcript_updated_at'] == marker
-    assert _row(store, first['id'])['episode_transcript_updated_at'] == marker
-
-
-@pytest.mark.parametrize('target', [False, True])
 def test_v3_landing_time_commits_with_assigned_speech_and_exact_retry_preserves_it(target):
     # Custom v3 lock timing counts from this stamp; a reconcile can run before the post-commit re-arm,
     # so the assignment transaction itself must write it, and only when speech lands.

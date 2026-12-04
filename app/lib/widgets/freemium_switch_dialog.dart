@@ -55,7 +55,7 @@ class FreemiumSwitchHandler {
     if (!context.mounted) return false;
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return false;
-    if (OnDeviceTranscriptionController.instance.isActive && usage.isOutOfCredits) return true;
+    if (OnDeviceTranscriptionController.instance.storefrontActive && usage.isOutOfCredits) return true;
     if (freeCapEligible(usage)) return true;
     return FreemiumThresholdTracker.shouldShowPlusMeterPaywall(
       reached: captureProvider.freemiumThresholdReached,
@@ -135,7 +135,7 @@ class FreemiumSwitchHandler {
     PaywallPacing.markShown();
     PlatformManager.instance.analytics
         .paywallOpened(source, currentPlan: usage.subscription?.subscription.plan.wireName ?? 'unknown');
-    final choice = await showFreeCapSheet(context, capMinutes: (limit / 60).round());
+    final choice = await showFreeCapSheet(context, capMinutes: (limit / 60).round(), subscription: usage.subscription);
     const TypedEvents().emit(FreeCapSheetChoice(
       choice: switch (choice) {
         FreeCapChoice.upgrade => FreeCapSheetChoiceChoice.upgrade,
@@ -204,6 +204,7 @@ class FreemiumSwitchHandler {
       choice = await showOnDeviceAtCapSheet(context,
           liveHoursReturnOn: onDeviceUsageResetsOn(DateTime.now()),
           copy: copy,
+          subscription: context.read<UsageProvider>().subscription,
           onDontAskAgain: (value) => dontAskAgain = value);
       if (!context.mounted || choice == null) return true;
       if (copy == null || current is! ApiSuccess<GeneratedBudgetChoiceResponse>) break;

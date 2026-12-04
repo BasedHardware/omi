@@ -36,6 +36,8 @@ def test_pusher_auto_deploy_tracks_its_shared_lifecycle_and_observability_import
         'backend/scripts/pusher_release_receipt.py',
         'backend/scripts/pusher_semantic_probe.py',
         'backend/scripts/pusher_prod_canary.py',
+        'backend/scripts/listen_canary_routes.py',
+        'backend/scripts/listen_canary_guard.py',
         'backend/scripts/verify_pusher_live_alert_route.py',
         'backend/scripts/runtime_env_capability_contracts.py',
         'backend/scripts/runtime_env_validation/**',
@@ -47,6 +49,8 @@ def test_pusher_auto_deploy_tracks_its_shared_lifecycle_and_observability_import
         # Bound by source admission; a change requires a fresh qualification.
         '.github/scripts/pusher_canary_inverse.py',
         '.github/scripts/pusher_image_rehearsal.py',
+        '.github/scripts/pusher_image_only.py',
+        'backend/scripts/pusher_canary_from_live.py',
         '.github/workflows/gcp_backend_pusher_auto_deploy.yml',
         '.github/workflows/gcp_backend_pusher.yml',
     }

@@ -47,8 +47,30 @@ fair-use call. In-flight external calls rely on the existing idempotency keys.
 Binding, ordering, privacy, receipt and ledger checks still govern canonical
 mutations and replays.
 
+When three consecutive oldest-first polls fill every available slot with work more than
+60 seconds overdue, the leader spends its fourth poll on recently due obligations.
+It uses the available page budget on the same due index in ascending order,
+starting after both the last old page and the five-minute lookback. The next poll
+returns to oldest work even if the recent page was empty or its read failed.
+This also applies with one free slot. A new lease starts with oldest work.
+The recent poll cannot certify coverage for legacy readers.
+
+There is still one due-page query per poll, within its existing row limit. While
+old pages stay saturated, the reader spends three polls on the oldest work and
+one on the recent range. Healthy and partially filled oldest pages keep their usual cadence.
+The five-minute lookback covers ordinary scan-lease failover. This is a share
+of scan capacity. At 200 free slots and a five-second poll interval, its nominal
+cold-mode ceilings are 30 oldest candidates/s and 10 recent candidates/s before
+query time. A full worker queue delays scans, restamped obligations can return,
+and older debt remains on the oldest path.
+Rows from writers without an indexed obligation still need legacy discovery.
+
 ## Compatibility and release
 
+- Check the number and age of due rows before starting the first reader. A
+  single replica can win the shared lease and process work for every owner in
+  the namespace. To measure recovery on its own, use an isolated namespace
+  with representative backlog and keep the normal scan interval for the comparison.
 - A live lease and a due query that succeeded recently and is keeping up
   certify the backstop. The mark expires within 30 seconds of a stalled scan.
   A row needs its own valid obligation before a compatibility page skips
@@ -76,6 +98,9 @@ mutations and replays.
 Result-row stamps add zero document writes to a merge transaction. A delivered
 row normally adds one claim and one scheduling settlement, inferred at about
 3.03 million writes per day at the design record's 1.516 million daily commits.
+When a direct wake or compatibility worker completes an unclaimed result first,
+the normal completion transaction also clears its due marker. This avoids a
+later cleanup write. A dispatcher that already holds a token still settles it.
 Retries, index-entry maintenance, scan leases and coverage reads add cost. Earlier binaries'
 compatibility pages still return stamped documents, and new readers also pay
 for raw pages. The avoided work is the downstream policy, assignment and
@@ -87,3 +112,34 @@ For release qualification, compare matched read origins, writes, completed
 units and audio, projection age, partial latency, and transaction failures
 across the full writer/reader roster. The local outbox outcome counter
 `omi_batch_pipeline_projection_outbox_total` uses bounded disposition labels.
+
+### Follow-up read reduction
+
+Both `FIRESTORE_READ_LEVERS` entries default to 100 and use the owner for
+percentage rollout. Set either entry to `0` in the serving role's JSON map to
+restore its previous reads. Preserve the other entries when editing the map.
+
+- `projection_attempt_hint_reuse` reuses the discovery job and result snapshots
+  for a page-stamped attempt unless the binding has a completed privacy proof
+  on that page or claimed-sibling skipping is enabled. The check transaction
+  decides whether to capture a new proof from its own snapshots. A pinned
+  policy on a raw Firestore job can serve later steps directly. Owed, targeted
+  and requeued attempts still fetch their initial job and result.
+- `projection_check_lazy_owner` defers the owners read in read-only checks
+  until the predecessor check needs it. Assignment, empty receipt persistence
+  and source aliases retain their eager reads.
+
+Compare `omi_firestore_billed_reads_by_caller_total` for the projection `read`
+and `prepare` call sites and for `database.batch_pipeline_policy:commit`.
+Transaction reads previously attributed to `database.batch_pipeline_store:get`
+now use the callback's module and function. The batch cost rules include the old
+label and the new batch, record recovery and sync hold callbacks. Use `omi_firestore_transaction_attempts_total`
+to compare attempts started by `run_transactional`, including fresh-transaction
+retries and SDK replays within the same invocation.
+
+Use `omi_batch_pipeline_projection_followup_outcomes_by_source_total` for
+`discovered`, `owed`, `targeted` and `requeued` attempts. The existing outcome
+counter retains its original labels and also covers discovery skips. The
+`omi_batch_pipeline_projection_hold_field_changes_total` counter records changes
+to `projection_state`, `projection_finish_due_at`, `projection_finish_backoff_step`
+and `projection_followup_due_at` after each successful quarantine hold commit.

@@ -2,6 +2,7 @@
 
 Synthetic inputs only (no network, no real audio): a fake LID answer and a generated tone."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -370,3 +371,162 @@ def test_a_single_language_legacy_upload_is_selected_without_a_probe():
         selected = routing._service('ja')
     assert route.reason == 'legacy:known_unsupported_language' and probe.calls == []
     assert (route.provider, route.model, route.lid_probes) == (*selected[:2], 0)
+
+
+# --- Owners without legacy sync (draining or dark): where the vendor route exists ------------------------------
+
+JAPANESE_USER = {
+    'language': 'ja',
+    'transcription_preferences': {'single_language_mode': False},
+    'live_stt_language_sessions': [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}],
+}
+DECLARED_ROUTE = {'OMI_RELIABILITY_EXPERIMENTS': 'declared_unsupported_language_route'}
+
+
+def without_legacy(user, conversation, env, answer):
+    with routing.patched_environ({**LEGACY, **env}):
+        return decide(user, conversation, PCM, lid=answer, legacy_sync='dark')
+
+
+def test_declared_japanese_of_a_profile_user_is_refused_on_the_gpu_until_the_experiment_keeps_it():
+    # Off (main): the declaration is dropped, the upload is 'multi' on the GPU, one probe hears Japanese and
+    # the worker refuses the unit; a vendor transcribes it only after the recovery sweep.
+    probe = lid('ja')
+    off = without_legacy(JAPANESE_USER, {}, {}, probe)
+    assert (off.route, off.reason) == ('multilingual', 'gpu_refused:unsupported_language')
+    assert off.gpu_refused is True and off.lid_probes == 1 and len(probe.calls) == 1
+    assert off.admission_language == 'multi' and off.lid_language == 'ja'
+    # On: the declaration is kept, the vendor has the upload from admission, nothing is probed or refused.
+    probe = lid('ja')
+    on = without_legacy(JAPANESE_USER, {}, DECLARED_ROUTE, probe)
+    assert (on.route, on.reason) == ('multilingual', 'vendor:unsupported_language')
+    assert on.gpu_refused is False and on.lid_probes == 0 and probe.calls == []
+    assert on.admission_language == 'ja' and on.language == 'ja'
+    assert on.summary()['gpu_refused'] is False and off.summary()['gpu_refused'] is True
+
+
+@pytest.mark.parametrize('env', [{}, DECLARED_ROUTE])
+def test_without_legacy_every_other_upload_routes_the_same_with_and_without_the_experiment(env):
+    # A supported conversation pin over the Japanese preference (PR 26431's case): classified on audio.
+    pinned = without_legacy(JAPANESE_USER, {'language': 'en'}, env, lid('ja'))
+    assert (pinned.reason, pinned.lid_probes, pinned.gpu_refused) == ('gpu_refused:unsupported_language', 1, True)
+    spoke_english = without_legacy(JAPANESE_USER, {'language': 'en'}, env, lid('en'))
+    assert (spoke_english.route, spoke_english.reason) == ('parakeet', 'gpu:probed')
+    assert spoke_english.gpu_refused is False and spoke_english.language == 'en'
+    # No profile hits: the declaration was never dropped, so the vendor already had this upload.
+    plain = {**JAPANESE_USER, 'live_stt_language_sessions': []}
+    probe = lid('ja')
+    assert without_legacy(plain, {}, env, probe).reason == 'vendor:unsupported_language' and probe.calls == []
+    # An English speaker with an English pin keeps Parakeet without a probe.
+    english = {'language': 'en', 'transcription_preferences': {'single_language_mode': False}}
+    probe = lid('en')
+    route = without_legacy(english, {'language': 'en'}, env, probe)
+    assert (route.route, route.reason, route.lid_probes) == ('parakeet', 'gpu:pinned', 0) and probe.calls == []
+    # An uncertain probe is frozen 'und': the worker's barrier holds, so it is a refusal too.
+    unsure = without_legacy(JAPANESE_USER, {'language': 'en'}, env, lid('en', confidence=0.5))
+    assert unsure.reason == 'gpu_refused:unsupported_language'
+
+
+def test_legacy_on_is_untouched_by_the_experiment(speech):
+    # With legacy sync on the upload never reaches the declaration: the admission exclusion sends it to legacy.
+    for env in ({}, DECLARED_ROUTE):
+        with routing.patched_environ({**LEGACY, **env}):
+            route = decide(JAPANESE_USER, {}, PCM, lid=lid('ja'), self_lid=self_lid('ja'))
+        assert route.reason == 'legacy:known_unsupported_language' and route.gpu_refused is None
+
+
+def test_an_ambient_experiment_never_stands_in_for_the_arm(monkeypatch):
+    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'declared_unsupported_language_route')
+    assert without_legacy(JAPANESE_USER, {}, {}, lid('ja')).reason == 'gpu_refused:unsupported_language'
+
+
+def test_inputs_carry_the_legacy_mode(tmp_path):
+    path = tmp_path / 'inputs.json'
+    path.write_text(json.dumps({'user': JAPANESE_USER, 'legacy_sync': 'dark'}))
+    assert routing.Inputs.load({routing.INPUTS_ENV: str(path)}).legacy_sync == 'dark'
+    path.write_text(json.dumps({'user': JAPANESE_USER}))
+    assert routing.Inputs.load({routing.INPUTS_ENV: str(path)}).legacy_sync == 'on'
+    path.write_text(json.dumps({'user': JAPANESE_USER, 'legacy_sync': 'off'}))
+    with pytest.raises(routing.RoutingError):
+        routing.Inputs.load({routing.INPUTS_ENV: str(path)})
+
+
+def test_a_committed_synthetic_lid_answer_replays_without_a_private_root(tmp_path):
+    fixtures = tmp_path / 'fixtures'
+    fixtures.mkdir()
+    body, _ = routing._probe(PCM)
+    digest = hashlib.sha256(body).hexdigest()
+    (fixtures / f'{digest}.json').write_text(
+        json.dumps({'language': 'ja', 'confidence': 0.99, 'evidence': 'audio_lid'})
+    )
+    cache = routing.LidCache(tmp_path / 'root', record=False, fixtures=fixtures)
+    decision = cache.decision(PCM)
+    assert (decision.language, decision.parakeet_safe, cache.calls) == ('ja', False, 0)
+    with pytest.raises(routing.RoutingError):
+        routing.LidCache(tmp_path / 'root', record=False, fixtures=None).decision(PCM)
+
+
+def test_compare_metric_counts_gpu_refusals_and_vendor_admissions(tmp_path):
+    run = tmp_path / 'arm'
+    (run / 'story').mkdir(parents=True)
+    (run / 'verdict.json').write_text(json.dumps({'scenarios': [{'name': 'story'}]}))
+    rows = [
+        {
+            'audio_seconds': 9.0,
+            'route': {
+                'route': 'multilingual',
+                'reason': 'vendor:unsupported_language',
+                'lid_probes': 0,
+                'gpu_refused': False,
+            },
+        },
+        {
+            'audio_seconds': 9.0,
+            'route': {
+                'route': 'multilingual',
+                'reason': 'gpu_refused:unsupported_language',
+                'lid_probes': 1,
+                'gpu_refused': True,
+            },
+        },
+        {
+            'audio_seconds': 9.0,
+            'route': {'route': 'parakeet', 'reason': 'gpu:probed', 'lid_probes': 1, 'gpu_refused': False},
+        },
+    ]
+    (run / 'story' / 'result.json').write_text(json.dumps({'audio': {'recordings': rows}}))
+    out = compare_metrics.stt_routing_metrics(Path(run))
+    assert out['gpu_refused_recordings'] == 1 and out['vendor_at_admission_recordings'] == 1
+    assert out['lid_probes'] == 2 and out['recordings'] == 3
+
+
+# --- A scenario's route expectation is checked when the scenario is loaded ---------------------------------------
+
+
+def _route_scenario(**fields):
+    fill = [{'fill': [0, 40], 'every': 4, 'words': 10}]
+    return {
+        'name': 'route_expectation',
+        'origins': [{'id': 'O'}],
+        'recordings': [
+            {'id': 'B', 'origin': 'O', 'session': 'S1', 'audio': [0, 40], 'transcript_at': 90, 'speech': fill}
+        ],
+        'expect': [{'label': 'routed', 'recording': 'B', **fields}],
+    }
+
+
+def test_a_scenario_route_expectation_names_one_of_the_routing_values():
+    from testing.pipeline_lab.scenario.spec import ROUTE_NAMES, ScenarioError, parse_scenario
+
+    # The parser is stdlib only, so it keeps its own copy of the three names; this pins the copy.
+    assert ROUTE_NAMES == (PARAKEET, MULTILINGUAL, routing.MIXED)
+    for name in ROUTE_NAMES:
+        check = parse_scenario(_route_scenario(route=name, route_reason='gpu:pinned')).checks[0]
+        assert check.fields == {'route': name, 'route_reason': 'gpu:pinned'}
+    # A misspelt or malformed route fails when the scenario is loaded, not as a run-time check mismatch.
+    for bad in ('vendor', 'Parakeet', 'multi', '', None, 3, ['parakeet']):
+        with pytest.raises(ScenarioError, match=r'expect\[0\]\.route: one of'):
+            parse_scenario(_route_scenario(route=bad))
+    for bad in ('', 3):
+        with pytest.raises(ScenarioError, match=r'expect\[0\]\.route_reason: a route reason'):
+            parse_scenario(_route_scenario(route_reason=bad))

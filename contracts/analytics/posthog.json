@@ -288,7 +288,10 @@
     "quiz_screen_viewed",
     "quiz_started",
     "MCP Daily Activity",
-    "Battery Reading Hidden"
+    "Battery Reading Hidden",
+    "Pendant Stop Question Shown",
+    "Pendant Stop Question Answered",
+    "Pendant Stop Question Dismissed"
    ],
    "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
   },
@@ -343,6 +346,8 @@
     "Mobile Render Observation",
     "Native Custody Observed",
     "Orphan Audio Reclaim",
+    "Orphan Reclaim Dry Run",
+    "WAL Index Mix",
     "Orphan Audio Recovery",
     "Pendant Frames Dropped",
     "Recording Upload Completed",
@@ -1478,8 +1483,19 @@
    "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
   },
   "Diagnostics Opened": {
-   "est_events_per_day": 147,
-   "identified": true
+   "est_events_per_day": 176,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "dBArvDmg",
+    "8DN8vh4m",
+    "qE64hrrm",
+    "jJIyLEHM",
+    "IpHHQUJQ",
+    "Mvg5MnDK"
+   ],
+   "preserve_coverage": true,
+   "note": "The six daily, weekly and monthly charts on dashboard 2448778 currently see opens from a 2% sample of distinct IDs. Full capture recorded 4,215 opens over 24 UTC days (2026-11-04 through 2026-11-27). At 176/day and the modeled tiers in December 2026, moving to 100% would add about 5,174 identified events and $0.54 per 30 days. Restore full capture for absolute counts when the project budget allows."
   },
   "Diagnostics Send Failed": {
    "est_events_per_day": 7,
@@ -2221,6 +2237,16 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Orphan Reclaim Dry Run": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug"
+  },
+  "WAL Index Mix": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug"
+  },
   "Orphan Audio Recovery": {
    "est_events_per_day": 2050,
    "identified": true,
@@ -2267,6 +2293,14 @@
     "tl5c8d1z",
     "v205aRRH",
     "contracts/analytics/consumers/subscription-funnel.sql"
+   ]
+  },
+  "Paywall Proof Shown": {
+   "est_events_per_day": 253,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
    ]
   },
   "Paywall Variant Shown": {
@@ -2776,6 +2810,14 @@
     "contracts/analytics/consumers/subscription-funnel.sql"
    ]
   },
+  "Subscription Cancel Help Tapped": {
+   "est_events_per_day": 1,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/subscription-funnel.sql"
+   ]
+  },
   "Subscription Cancel Kept Plan": {
    "est_events_per_day": 1,
    "identified": true,
@@ -3117,6 +3159,23 @@
     "v205aRRH"
    ]
   },
+  "Checkout Opened": {
+   "est_events_per_day": 282,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/subscription-funnel.sql"
+   ]
+  },
+  "Allowance Block Shown": {
+   "est_events_per_day": 300,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/eligible-allowance-blocks.sql"
+   ],
+   "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
+  },
   "Upgrade Succeeded Attributed": {
    "est_events_per_day": 90,
    "identified": true,
@@ -3453,6 +3512,31 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/battery-reading-hidden.sql"
+   ]
+  },
+  "Pendant Stop Question Shown": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-stop-question.sql"
+   ],
+   "note": "Pre-release sizing assumption of 500 eligible presentations per day. Each presentation can yield at most one answer or dismissal."
+  },
+  "Pendant Stop Question Answered": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-stop-question.sql"
+   ]
+  },
+  "Pendant Stop Question Dismissed": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-stop-question.sql"
    ]
   }
  }

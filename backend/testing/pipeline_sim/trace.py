@@ -51,7 +51,6 @@ _DROP_FIELDS = frozenset(
         'owner_key',
         'next',
         'previous',
-        'shared_gpu_key',
         'projection_binding',
         # Scheduling metadata is pinned by outbox conformance and replay tests.
         'projection_outbox_kind',
@@ -62,6 +61,8 @@ _DROP_FIELDS = frozenset(
         # Slice D's per-vendor attempt ledger (tokens, timings): metadata like 'policy'. Its rules
         # are pinned by test_batch_provider_failover.py; provider_intent stays in the trace.
         'provider_attempts',
+        'provider_eligibility_source',
+        'eligibility_source',
         'segment_id',
         'segment_ids',
         'log_tail',

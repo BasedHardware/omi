@@ -16,7 +16,8 @@ from google.cloud import firestore
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 
-from database import conversations as conversations_db, transcript_pointer, episode_empty_members
+from database import conversations as conversations_db, transcript_pointer
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 from database._client import get_firestore_client
 from database.people_stats_cache import invalidate_people_stats_cache
@@ -55,6 +56,16 @@ class RecordingSessionEvent(TypedDict):
     lifecycle_sequence: int
     accepted: bool
     discard_reason: str | None
+
+
+def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
+    """An empty-row cleanup never authorizes deleting a registered recording."""
+    return bool(
+        conversation.get('audio_files')
+        or conversation.get('server_batch_audio_received') is True
+        or conversation.get('server_batch_audio_start') is not None
+        or conversation.get('server_batch_audio_end') is not None
+    )
 
 
 def _now() -> datetime:
@@ -308,7 +319,7 @@ def tombstone_and_delete_empty_conversation(
             or conversation.get('is_locked')
             or conversation.get('sync_content_revision')
             or (server_batch_owned(conversation) and not closed_empty_batch)
-            or episode_empty_members.preserve_registered_audio(conversation)
+            or _preserve_registered_audio(conversation)
             or conversations_db.raw_conversation_has_content(uid, conversation)
         ):
             return False
@@ -337,7 +348,6 @@ def tombstone_and_delete_empty_conversation(
             ):
                 return False
 
-        episode_removal = episode_empty_members.prepare(transaction, client, uid, conversation_id, conversation)
         if session_ref is not None:
             session_snapshot = session_ref.get(transaction=transaction)
             if getattr(session_snapshot, 'exists', False):
@@ -362,11 +372,11 @@ def tombstone_and_delete_empty_conversation(
             # snapshot that belongs to the attempt that actually commits.
             deleted_conversation.clear()
             deleted_conversation.update(conversation)
-        episode_empty_members.apply(transaction, episode_removal)
         transaction.delete(conversation_ref)
         return True
 
-    deleted = transcript_pointer.run_preloaded_transactional(client, _delete_empty)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.EMPTY_DELETE):
+        deleted = transcript_pointer.run_preloaded_transactional(client, _delete_empty)
     if deleted:
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
         invalidate_people_stats_cache(uid)

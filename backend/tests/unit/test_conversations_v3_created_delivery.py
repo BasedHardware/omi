@@ -14,7 +14,9 @@ from database import conversations_v3 as store, conversations_v3_leases as lease
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
 from utils.conversations.v3 import created, outline, planner, processing, service
+from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
+from utils.other.request_deadline import RequestDeadlineExceeded
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
 
@@ -34,10 +36,10 @@ def derived(**updates):
     }
 
 
-def settle(strict, *, notes=True):
-    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
-    armed = writers.settle_processing('synthetic', 'c', token, 1, AT, notes=notes, firestore_client=strict)
-    leases.release('synthetic', 'summary-c', token, firestore_client=strict)
+def settle(strict, *, notes=True, cid='c'):
+    token = leases.acquire('synthetic', f'summary-{cid}', firestore_client=strict)
+    armed = writers.settle_processing('synthetic', cid, token, 1, AT, notes=notes, firestore_client=strict)
+    leases.release('synthetic', f'summary-{cid}', token, firestore_client=strict)
     return armed
 
 
@@ -214,6 +216,54 @@ def test_finish_to_visible_dual_card_samples_only_the_response_target(strict, mo
 
     histogram.labels.assert_called_once_with('newer_dual')
     assert strict.rows[b_card]['v3_manual_end_home_counted'] is True
+
+
+def test_finalization_finish_samples_first_visible_summary_across_rows_and_reprocessing(strict, monkeypatch):
+    now = datetime.now(timezone.utc)
+    requested = now - timedelta(seconds=42)
+    stamp = {'at': requested, 'path': FINALIZATION_JOB_PATH}
+    recording = source(v3_manual_end=True, **{FINISH_STAMP_FIELD: stamp})
+    raw = (*C[:-1], 'r')
+    strict.rows[raw] = recording
+    [stretch] = outline.stretches([recording], now)
+    [window] = planner.windows([stretch], [[{'first_line': 1, 'kind': 'conversation', 'title': 'Plan', 'line': ''}]])
+    row = planner.build('synthetic', window, {'r': recording})
+    assert row[FINISH_STAMP_FIELD] == {**stamp, 'recording_id': 'r'}
+    histogram = _finish_latency(monkeypatch)
+
+    for cid, hidden, notes in [('hidden', True, True), ('other', False, False), ('c', False, True)]:
+        strict.rows[(*C[:-1], cid)] = {
+            **row,
+            'id': cid,
+            'status': 'completed',
+            'home_hidden': hidden,
+            'v3_process_pending': True,
+        }
+        settle(strict, cid=cid, notes=notes)
+    for cid in ('c', 'other'):
+        strict.rows[(*C[:-1], cid)]['v3_process_pending'] = True
+        settle(strict, cid=cid)
+
+    assert strict.rows[raw][FINALIZATION_FINISH_OBSERVED_AT] == requested
+    histogram.labels.assert_called_once_with(FINALIZATION_JOB_PATH)
+    histogram.labels.return_value.observe.assert_called_once()
+    (seconds,), _ = histogram.labels.return_value.observe.call_args
+    assert 42 <= seconds < 120
+
+
+@pytest.mark.parametrize('offset', [None, timedelta(hours=-3), timedelta(minutes=5)])
+def test_finalization_finish_does_not_claim_missing_stale_or_future_anchors(strict, monkeypatch, offset):
+    at = datetime.now(timezone.utc) + offset if offset is not None else None
+    stamp = {'at': at, 'path': FINALIZATION_JOB_PATH}
+    raw = (*C[:-1], 'r')
+    strict.rows[raw] = source(v3_manual_end=True, **{FINISH_STAMP_FIELD: stamp})
+    strict.rows[C] = derived(
+        manual_end=True, v3_process_pending=True, **{FINISH_STAMP_FIELD: {**stamp, 'recording_id': 'r'}}
+    )
+    histogram = _finish_latency(monkeypatch)
+    settle(strict)
+    assert FINALIZATION_FINISH_OBSERVED_AT not in strict.rows[raw]
+    histogram.labels.assert_not_called()
 
 
 def test_cloud_run_sync_scrapes_finish_to_visible():
@@ -465,6 +515,38 @@ def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     assert len(wakes) == 1 and wakes[0][0] == 'u'
 
 
+def test_persisted_summary_deadline_settles_processing_and_preserves_retry(monkeypatch):
+    monkeypatch.setattr(processing.leases, 'acquire', lambda *a: 'token')
+    monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())
+    monkeypatch.setattr(processing.leases, 'release', lambda *a: None)
+    monkeypatch.setattr(processing.fence, 'writer', lambda *a: nullcontext())
+    monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(processing.writers, 'begin_processing', lambda *a, **kw: True)
+    settles = []
+    monkeypatch.setattr(processing.writers, 'settle_processing', lambda *a, **kw: settles.append(kw) or True)
+    monkeypatch.setattr(
+        processing.writers,
+        'fail_processing',
+        lambda *a, **kw: pytest.fail('persisted summary must not be marked failed'),
+    )
+    monkeypatch.setattr(processing, 'enqueue', lambda *a, **kw: None)
+    conversation = SimpleNamespace(
+        id='c',
+        is_locked=False,
+        finished_at=AT,
+        model_dump=lambda: {'id': 'c', 'sync_content_revision': 1},
+    )
+
+    def fn(uid, language, conversation, *, persistence_observer, **kwargs):
+        persistence_observer(True)
+        raise RequestDeadlineExceeded('request budget spent after summary persistence')
+
+    with pytest.raises(RequestDeadlineExceeded, match='after summary persistence'):
+        processing.run_external(fn, 'u', 'en', conversation)
+
+    assert len(settles) == 1 and settles[0]['notes'] is True
+
+
 def test_exhausted_row_settles_as_a_no_op_instead_of_raising(monkeypatch):
     monkeypatch.setattr(processing.leases, 'acquire', lambda *a: 'token')
     monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())
@@ -596,3 +678,46 @@ def test_recording_finish_counts_first_settlement_of_its_derived_window(strict, 
         strict.rows[path]['v3_process_pending'] = True
     counter.labels.assert_called_once_with('settled')
     counter.labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_finish_to_visible_companion_carries_both_experiment_arms(strict, monkeypatch, enabled):
+    from config import reliability_experiments
+
+    monkeypatch.setenv(reliability_experiments.ENV, 'fast_end_feedback' if enabled else '')
+    requested = datetime.now(timezone.utc) - timedelta(seconds=42)
+    strict.rows[C] = derived(
+        manual_end=True, v3_process_pending=True, **{FINISH_STAMP_FIELD: {'at': requested, 'path': 'tail'}}
+    )
+    legacy = _finish_latency(monkeypatch)
+    by_arm = Mock()
+    monkeypatch.setattr(writers.metrics, 'FINISH_TO_VISIBLE_BY_ARM', by_arm)
+    settle(strict, notes=False)
+    assert [args for args, _ in by_arm.labels.call_args_list] == [
+        ('tail', 'fast_end_feedback', 'on' if enabled else 'off'),
+        ('tail', 'manual_end_landing_wake', 'off'),
+    ]
+    assert by_arm.labels.return_value.observe.call_args_list == [legacy.labels.return_value.observe.call_args] * 2
+
+
+def test_first_on_open_notes_observe_both_clocks_once_after_commit(strict, monkeypatch):
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(writers.conversations, '_prepare_conversation_for_write', lambda row, *a, **kw: {**row})
+    strict.rows[C] = derived(tile_state='failed', v3_process_failed=True, finished_at=AT, **{SPEECH_LANDED_FIELD: AT})
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    events = []
+
+    def observe(name):
+        assert strict.rows[C]['tile_state'] == 'done'
+        assert strict.rows[C]['v3_notes_written']
+        events.append(name)
+
+    monkeypatch.setattr(writers.metrics, 'observe_server_to_summary', lambda *_: observe('stored'))
+    monkeypatch.setattr(writers.metrics, 'observe_end_to_done', lambda _, path: observe(path))
+    for _ in range(2):
+        writers.store_summary(
+            'synthetic', 'c', token, 1, {'title': 'Plan', 'overview': 'Details'}, AT, firestore_client=strict
+        )
+    assert events == ['stored', 'on_open']

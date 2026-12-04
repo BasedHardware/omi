@@ -4,20 +4,28 @@ Internal testing guidance for app contributors — moved out of the public docs
 (docs.omi.me) because it churns with the app. Verify against the current code
 before relying on it; the owning tests are the source of truth.
 
+## Mobile first-run onboarding
+
+After sign-in and consent, [Pocket](../lib/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart)
+owns the permission screens, pairing, and the first conversation. Its first
+conversation uses the shared voice enrollment view below. The separate pendant
+tour starts with a button lesson and is also available from Device Settings.
+Returning users with missing permissions use the permissions interstitial.
+
 ## Testing mobile voice enrollment
 
-First-run speech-profile enrollment asks for a short sample about any topic.
-Its progress uses approximately five seconds of user transcript spans; the
-server still validates the uploaded WAV. Settings redo uses its existing
-sentence target. Run the provider and onboarding widget regressions from `app/`:
+Onboarding, Home's "Teach Omi your voice" card and Settings > Voice Profile
+share one screen (`TeachVoiceView`): free talk with a live transcript; the talk
+becomes a conversation and its audio the voice sample. Run the regressions from
+`app/`:
 
 ```bash
-flutter test test/providers/speech_profile_provider_test.dart test/widgets/speech_profile_onboarding_test.dart
+flutter test test/widgets/teach_voice_view_test.dart
 ```
 
-For device verification, use the dev flavor and dev backend. Check speaking,
-Skip, and upload failure on the actual onboarding step. Advancing through All
-Done is a navigation event; verify the upload result separately.
+For device verification, use the dev flavor and dev backend. Check talking, Skip, and the Connect Device prompt on the onboarding step and from Settings.
+Continue is a navigation event: verify the conversation on Home and the upload
+result (`GET /v3/speech-profile`) separately.
 
 ## Fleet telemetry for app contributors
 

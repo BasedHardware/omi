@@ -228,9 +228,9 @@ void main() {
 
     await tester.pumpWidget(_app(provider: provider, child: AllSetStep(onComplete: () {})));
 
-    expect(find.text("You're All Set"), findsOneWidget);
+    expect(find.text("You're all set"), findsOneWidget);
     expect(find.text('Headphones only'), findsOneWidget);
-    expect(find.text('Star Ongoing Conversation'), findsOneWidget);
+    expect(find.text('Star ongoing conversation'), findsOneWidget);
     expect(
       find.text('Replay this tour anytime in Settings › Device Settings › How to Use Your Omi'),
       findsOneWidget,

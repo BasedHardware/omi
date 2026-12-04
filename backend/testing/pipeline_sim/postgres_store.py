@@ -159,6 +159,9 @@ class PgSimStore(SimStore):
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return self.pg.oldest_admissible_ready(priority, now)
 
+    def aged_ready(self, now: float, limit: int) -> list[dict]:
+        return self.pg.aged_ready(now, limit)
+
     def oldest_retry(self, priority: int) -> float | None:
         return self.pg.oldest_retry(priority)
 
@@ -182,8 +185,8 @@ class PgSimStore(SimStore):
     def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None:
         return self.pg.run(lambda tx: tx.ready_predecessor(owner_key, priority, segment_id))
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
-        return self.pg.ready_for_capacity(priority, now)
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+        return self.pg.ready_for_capacity(priority, now, cap=cap)
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         return self.pg.longest_ready_pending(owner_key)
@@ -211,6 +214,7 @@ class PgSimStore(SimStore):
         due_before: float | None = None,
         exclude_async: bool = False,
         followup_due_before: float | None = None,
+        snapshots: dict | None = None,
     ) -> tuple[list[str], Any]:
         return self.pg.projection_page(
             limit,
@@ -221,8 +225,8 @@ class PgSimStore(SimStore):
             followup_due_before=followup_due_before,
         )
 
-    def projection_outbox_page(self, now: float, limit: int):
-        return self.pg.projection_outbox_page(now, limit)
+    def projection_outbox_page(self, now: float, limit: int, *, due_after: float | None = None):
+        return self.pg.projection_outbox_page(now, limit, due_after=due_after)
 
     def projection_page_with_outbox(self, **scope):
         return self.pg.projection_page_with_outbox(**scope)

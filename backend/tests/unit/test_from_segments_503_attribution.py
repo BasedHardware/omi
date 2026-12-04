@@ -86,6 +86,7 @@ def test_handler_503_logs_one_line_with_site_and_body_bytes(caplog):
     assert record.route == FROM_SEGMENTS_PATH
     assert record.http_status == 503
     assert record.raise_site == 'conversation_processing_retryable'
+    assert record.failure_class == 'other'
     assert record.body_bytes == serialized_detail_bytes(
         gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
     )
@@ -110,13 +111,16 @@ def test_dependency_503_is_attributed_too(caplog):
             lambda: gateway_error_contract.retryable_processing_response('from_segments_processing_in_flight'),
             'other',
         ),
-        (lambda: gateway_error_contract.retryable_processing_response('request_budget_exhausted'), 'timeout'),
+        (
+            lambda: gateway_error_contract.retryable_processing_response('request_budget_exhausted'),
+            'request_budget_exhausted',
+        ),
         (lambda: gateway_error_contract.conversation_processing_http_exception(TimeoutError('slow')), 'timeout'),
         (lambda: gateway_error_contract.conversation_processing_http_exception(httpx.ReadError('lost')), 'transport'),
     ],
     ids=['in-flight', 'request-budget', 'provider-timeout', 'provider-transport'],
 )
-def test_from_segments_counts_each_retryable_response_once(error_factory, failure_class):
+def test_from_segments_counts_each_retryable_response_once(error_factory, failure_class, caplog):
     app = FastAPI()
     router = APIRouter(route_class=FromSegments503Route)
 
@@ -135,6 +139,7 @@ def test_from_segments_counts_each_retryable_response_once(error_factory, failur
     assert response.status_code == 503
     assert response.headers['Retry-After'] == '2'
     assert response.json() == {'detail': gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL}
+    assert _lines(caplog)[0].failure_class == failure_class
     assert metric._value.get() == before + 1
     assert generic._value.get() == generic_before
 
@@ -313,6 +318,9 @@ def _reachable_503_sites() -> dict[str, HTTPException]:
         ),
         'request_budget_exhausted': gateway_error_contract.conversation_processing_http_exception(
             RequestDeadlineExceeded('spent')
+        ),
+        'from_segments_enrichment_saturated': gateway_error_contract.retryable_processing_response(
+            'from_segments_enrichment_saturated'
         ),
         'from_segments_processing_in_flight': gateway_error_contract.retryable_processing_response(
             'from_segments_processing_in_flight'

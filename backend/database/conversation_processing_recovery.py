@@ -12,8 +12,12 @@ from models.finalization_owner import python_owns_finalization
 from database import conversation_finalization_jobs as jobs
 from database._client import get_firestore_client
 from database.conversation_finalization_values import parse_timestamp, uid_from_conversation_path
-from database.conversation_terminal_effects import refresh_terminal_visibility_after_commit
-from database.conversation_terminal_title import kept_row_terminal_update, user_time_zone
+from database.conversation_terminal_effects import (
+    begin_terminal_transaction_attempt,
+    refresh_terminal_visibility_after_commit,
+    terminal_title_drop_after_commit,
+)
+from database.conversation_terminal_title import kept_row_terminal_update, publish_terminal_title_drops, user_time_zone
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 
 
@@ -80,6 +84,7 @@ def _complete_unstampable_orphan_conversation_txn(
     terminalized. Every other ownership fence still applies, and the terminal
     write only shrinks the document, so it fits where the stamp did not.
     """
+    begin_terminal_transaction_attempt()
     snapshot = conversation_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
         return False
@@ -118,12 +123,16 @@ def complete_unstampable_orphan_conversation(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     transaction = client.transaction()
     transactional = firestore.transactional(_complete_unstampable_orphan_conversation_txn)
-    completed = transactional(
-        transaction,
-        client.collection('users').document(uid).collection(jobs.CONVERSATIONS_COLLECTION).document(conversation_id),
-        datetime.now(timezone.utc) - stale_after,
-        lambda job_id: client.collection(jobs.FINALIZATION_JOBS_COLLECTION).document(job_id),
-    )
+    with terminal_title_drop_after_commit(publish_terminal_title_drops):
+        completed = transactional(
+            transaction,
+            client.collection('users')
+            .document(uid)
+            .collection(jobs.CONVERSATIONS_COLLECTION)
+            .document(conversation_id),
+            datetime.now(timezone.utc) - stale_after,
+            lambda job_id: client.collection(jobs.FINALIZATION_JOBS_COLLECTION).document(job_id),
+        )
     if completed:
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
     return completed
@@ -152,6 +161,7 @@ def _complete_orphan_conversation_txn(
     live or durable-owned work. An untitled row also gets its deterministic title
     (``kept_row_terminal_update``) so it never lands in the list untitled.
     """
+    begin_terminal_transaction_attempt()
     del now  # the terminal write carries no timestamp; the fence is the generation
     snapshot = conversation_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
@@ -190,15 +200,19 @@ def complete_orphan_conversation(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     transaction = client.transaction()
     transactional = firestore.transactional(_complete_orphan_conversation_txn)
-    completed = transactional(
-        transaction,
-        client.collection('users').document(uid).collection(jobs.CONVERSATIONS_COLLECTION).document(conversation_id),
-        expected_admitted_at,
-        datetime.now(timezone.utc),
-        uid,
-        lambda zone_uid: user_time_zone(client, zone_uid),
-        lambda job_id: client.collection(jobs.FINALIZATION_JOBS_COLLECTION).document(job_id),
-    )
+    with terminal_title_drop_after_commit(publish_terminal_title_drops):
+        completed = transactional(
+            transaction,
+            client.collection('users')
+            .document(uid)
+            .collection(jobs.CONVERSATIONS_COLLECTION)
+            .document(conversation_id),
+            expected_admitted_at,
+            datetime.now(timezone.utc),
+            uid,
+            lambda zone_uid: user_time_zone(client, zone_uid),
+            lambda job_id: client.collection(jobs.FINALIZATION_JOBS_COLLECTION).document(job_id),
+        )
     if completed:
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
     return completed

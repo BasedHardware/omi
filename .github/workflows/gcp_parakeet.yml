@@ -31,7 +31,9 @@ on:
 # ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
 # Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-gke-parakeet-{0}', github.event.inputs.environment) }}
+  # Per-surface prod locks (David, 2026-12-02): Parakeet writes only its own release, so prod serializes on
+  # deploy-gke-parakeet-prod, not prod-train; the ramp controller still holds while it runs.
+  group: ${{ format('deploy-gke-parakeet-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:

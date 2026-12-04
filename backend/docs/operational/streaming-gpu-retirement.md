@@ -7,7 +7,8 @@ file VAD. Dedicated batch workers load their own models and keep running.
 Preserve hosted VAD, both diarizers, LID, reservations, all audio/PVCs, the
 shared Gateway and every dev load balancer. Lead ruling 17ce24 (2026-11-04):
 LID stays this pass; VAD and its pools stay untouched while its actual endpoint
-dependency remains unproven. Do not pass `--lid-dependency-cleared`.
+dependency remains unproven. Do not pass `--lid-dependency-cleared`. Hosted VAD was later retired once that dependency was proven absent; see
+[Hosted VAD retirement](#hosted-vad-retirement-2026-11-28).
 
 ## Lead order and gates
 
@@ -71,9 +72,10 @@ it before callers drain is unsafe.
 
 6. Apply the reviewed Parakeet chart and its off overlay, preserving the
    serving image tag. Both prod and bare chart defaults set `fleetRetired=true`:
-   deployments stay at zero, HPAs and dedicated ingresses are omitted even with
-   stale positive replica/HPA/ingress overrides, and optional Japanese streaming
-   stays at zero. Dev and the CPU LID release explicitly opt out. Do not apply
+   deployments stay at zero, and HPAs and dedicated ingresses are omitted even
+   with stale positive replica/HPA/ingress overrides. The chart's Japanese
+   window deployment was deleted on 2026-11-30. Dev and the CPU LID release
+   explicitly opt out. Do not apply
    the VAD chart or its off overlay in this pass.
 
 7. Review the offline plan, then execute under the approved `prod-operator` tier:
@@ -136,3 +138,26 @@ Modulate. Dedicated LID is a separate dependency, as described above.
 
 Keep `VAD_GATE_MODE=active`: the streaming gate is local Silero ONNX. Turning it
 off can increase vendor audio and does not save hosted VAD GPU capacity.
+
+## Hosted VAD retirement (2026-11-28)
+
+David approved scaling `prod-omi-vad` to zero on 2026-11-28. The endpoint-dependency condition of lead
+ruling 17ce24 was then proven on ro-prod:
+
+- Every Cloud Run revision with traffic that sets `HOSTED_VAD_API_URL` serves `STT_GPU_FLEET_OFF=true`:
+  `backend`, `backend-integration`, `backend-sync` and `backend-sync-backfill`. So do all 29 running
+  `prod-omi-backend-listen` pods. `utils/stt/vad.py` skips hosted VAD under fleet-off.
+- Over 2026-11-21..28 the `prod-omi-vad` container's GPU duty cycle peaked at 0.0 every day, and its CPU
+  averaged about 0.002 cores. The internal load balancer recorded no VAD requests, and the pod logged
+  nothing in 72 h. Whatever the secret-backed `HOSTED_LID_API_URL` names, this pod served no work.
+
+`prod_omi_vad_values.yaml` sets `maintenanceMode: true`. The prod models deploy
+(`.github/workflows/gcp_models.yml`) renders the Deployment at zero replicas and does not render the HPA, so
+Helm deletes it. The Service, HTTPRoute and ingress stay, and `vad-pool-v2` autoscales to zero nodes.
+
+The first apply (2026-11-28 20:12Z, run 46180244244) kept the HPA. About 10 s later the HPA rescaled the
+explicit zero to its minimum of 2, so the chart no longer renders the HPA in maintenance.
+
+Rollback: set `maintenanceMode: false` (or apply with `--set maintenanceMode=false`) and run the models
+workflow for prod. That re-creates the HPA. A T4 node and the pod are ready in about 5-10 minutes. Flip any caller to
+`STT_GPU_FLEET_OFF=false` only after the pod is ready.

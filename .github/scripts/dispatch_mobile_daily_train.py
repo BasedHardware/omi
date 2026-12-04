@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Start one Codemagic `mobile-daily-train` run on main.
 
-Codemagic schedules exist only in its UI, so the GitHub cron in
-.github/workflows/mobile_daily_train.yml dispatches the train through the builds API. The
-train itself (app/scripts/mobile_daily_train.py) self-drives the release on store approval;
-the operator release gate's audited candidates travel with the dispatch as optional
-TRAIN_PIN_IOS / TRAIN_PIN_ANDROID pins (X.Y.Z/build) and the train fails closed if the
-store no longer matches them.
+The GitHub workflow in .github/workflows/mobile_daily_train.yml dispatches via
+the builds API. A scoped live dispatch carries one exact candidate pin
+(X.Y.Z/build) per selected platform, and the train parks a platform whose
+store candidate no longer matches.
 """
 
 from __future__ import annotations
@@ -21,6 +19,8 @@ from dispatch_mobile_internal_builds import BUILDS_API, DispatchError, _api_post
 
 WORKFLOW_ID = "mobile-daily-train"
 PIN_RE = re.compile(r"^\s*((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\s*/\s*([1-9][0-9]*)\s*$")
+PLATFORMS = ("ios", "android")
+SKIP_PIN = "skip"
 
 
 def _validate_pin(name: str, value: str) -> str:
@@ -35,6 +35,7 @@ def build_payload(
     *,
     dry_run: bool,
     branch: str = "main",
+    platform: str = "",
     pin_ios: str = "",
     pin_android: str = "",
     capture_health_override: str = "",
@@ -43,10 +44,23 @@ def build_payload(
     if not app_id:
         raise DispatchError("Codemagic app id is required")
     variables: dict[str, str] = {"TRAIN_DRY_RUN": "true" if dry_run else "false"}
-    if pin_ios:
-        variables["TRAIN_PIN_IOS"] = _validate_pin("pin_ios", pin_ios)
-    if pin_android:
-        variables["TRAIN_PIN_ANDROID"] = _validate_pin("pin_android", pin_android)
+    if platform:
+        if platform not in (*PLATFORMS, "both"):
+            raise DispatchError("platform must be ios, android, both, or empty")
+        variables["TRAIN_PLATFORM"] = platform
+    for name, pin in (("ios", pin_ios), ("android", pin_android)):
+        key = f"TRAIN_PIN_{name.upper()}"
+        if platform and platform not in (name, "both"):
+            if pin:
+                raise DispatchError(f"pin_{name} supplied for an excluded platform")
+            # Older Codemagic recipes can fall back to --platform both. Their
+            # pin parser rejects this sentinel before reaching any store write.
+            variables[key] = SKIP_PIN
+            continue
+        if platform and (pin or not dry_run) and not PIN_RE.fullmatch(pin):
+            raise DispatchError(f"scoped dispatch requires an exact {name} pin (X.Y.Z/build)")
+        if pin:
+            variables[key] = _validate_pin(f"pin_{name}", pin)
     if capture_health_override.strip():
         # One-shot: lets this run's rollout hops past a capture-health HOLD.
         variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"] = capture_health_override.strip()
@@ -63,6 +77,7 @@ def dispatch(
     token: str,
     *,
     dry_run: bool,
+    platform: str = "",
     pin_ios: str = "",
     pin_android: str = "",
     capture_health_override: str = "",
@@ -70,6 +85,7 @@ def dispatch(
     payload = build_payload(
         app_id,
         dry_run=dry_run,
+        platform=platform,
         pin_ios=pin_ios,
         pin_android=pin_android,
         capture_health_override=capture_health_override,
@@ -85,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app-id", required=True)
     parser.add_argument("--dry-run", choices=("true", "false"), default="false")
+    parser.add_argument("--platform", default="", help="admitted platform scope (ios, android, both; empty = legacy)")
     parser.add_argument(
         "--pin-ios",
         default="",
@@ -110,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
             args.app_id,
             token,
             dry_run=args.dry_run == "true",
+            platform=args.platform,
             pin_ios=args.pin_ios,
             pin_android=args.pin_android,
             capture_health_override=args.capture_health_override,

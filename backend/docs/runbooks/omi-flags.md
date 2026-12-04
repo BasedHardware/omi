@@ -39,6 +39,18 @@ fixed in code by #24370 (Nik's release gate still applies).
   (`lib/omiFlags.ts`) answer only from this store. Failed refreshes retain the
   same-account snapshot on mobile/macOS; account changes clear it. Missing web
   keys fail closed. Refresh cadence is unchanged.
+- **iOS batch upload hold:** The production `cloud_run.services.backend.env`
+  overlay sets `MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD` to `0` until Release
+  pins the first verified qualifying public iOS build in
+  `backend/deploy/runtime_env/prod.overlay.yaml`. Regenerate the deployment
+  manifest with `python3 backend/deploy/compose_runtime_env.py` and read back
+  the value on the next serving revision.
+  For the Omi-owned `mobile-batch-upload-hold` rule, iOS requests must provide
+  exactly one `X-App-Build` header with ASCII decimal digits and a value at or
+  above that floor. A zero, unset, or invalid floor disables the rule on iOS. The
+  route applies the floor before UID overrides and rollout bucketing. Verify
+  both an older and an eligible build against the serving route before raising
+  the rule. The CLI preview covers platform targeting and bucketing only.
 - **SDK traffic:** preloads and explicit reloads are disabled. Swift and Android
   SDKs still attempt flag HTTP requests on identify/reset, so SDK-scoped transports
   answer only `/flags` and `/decide` locally with empty flags. Capture, replay and
@@ -63,6 +75,7 @@ identity (`prod-operator` tier for prod).
 ```bash
 python scripts/omi_flags.py --project <flag-project> list
 python scripts/omi_flags.py --project <flag-project> preview mobile-batch-upload-hold --active --rollout 5 --platforms ios
+python scripts/omi_flags.py --project <flag-project> --database <flag-database> set mobile-batch-upload-hold --rollout 0 --reason "rollback" --dry-run
 python scripts/omi_flags.py --project <flag-project> import-posthog            # dry run
 python scripts/omi_flags.py --project <flag-project> import-posthog --apply --keys screen_task_jev_gate
 python scripts/omi_flags.py --project <flag-project> set screen_activity_lossless_sync --rollout 25 --reason "ramp" --mirror-posthog
@@ -72,6 +85,13 @@ python scripts/omi_flags.py --project <flag-project> delete screen_task_jev_gate
 ```
 
 - Only registry `kind: posthog` keys can be written; `experiment` keys stay on PostHog.
+- `set --dry-run` prints one JSON receipt for the current snapshot. It includes
+  the full flag, metadata, and audit document paths and fields, plus the global
+  version before and after the proposed write. `writes_sha256` hashes the UTF-8
+  JSON `writes` array with sorted keys, compact separators, and ASCII escapes.
+  Each invocation generates its own timestamp and audit ID. Dry-run skips the
+  prompt and leaves Firestore, Redis, and PostHog unchanged. Applicable live
+  preflight checks still run and send their diagnostics to stderr.
 - `import-posthog` converts active rows with one unconditioned group (percentage and
   `true` payload). Inactive rows, targeting conditions and multivariate rows need a
   hand-written rule.

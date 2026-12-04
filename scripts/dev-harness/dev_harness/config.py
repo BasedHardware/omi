@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
 from dotenv import dotenv_values
 
-from . import providers, safety
+from . import local_stt, local_voice, providers, safety
 
 FIRESTORE_PORT = 8085
 AUTH_PORT = 9099
@@ -57,7 +58,7 @@ PORT_OVERRIDE_ENVS = {
 PROVIDER_MODES = providers.PROVIDER_MODES
 CORE_PROVIDER_ENV = (
     "OPENAI_API_KEY",
-    "DEEPGRAM_API_KEY",
+    # Optional: features that stay off without them are named in providers.py.
     "GEMINI_API_KEY",
     "ANTHROPIC_API_KEY",
     # Production's speech-to-text vendors and second LLM route (prod-parity profile).
@@ -371,6 +372,30 @@ def load_config(repo_root: Path, env: Mapping[str, str] | None = None, *, create
     return cfg
 
 
+# Harness-only impersonation prefix: "Bearer <LOCAL_ADMIN_KEY><uid>" signs in as uid on the local backend.
+LOCAL_ADMIN_KEY = "local-dev-admin-key-"
+
+
+# Homebrew keeps libopus outside dyld's default search path, and the allowlisted
+# child environment drops any path the developer's shell exported. Without it
+# opuslib cannot load, and every Opus listen session (the pendant's codec) ends
+# at "Codec decoder initialization failed".
+_HOMEBREW_LIBRARY_DIRS = (Path("/opt/homebrew/lib"), Path("/usr/local/lib"))
+
+
+def native_library_env(env: Mapping[str, str] | None = None, *, platform: str | None = None) -> dict[str, str]:
+    source = os.environ if env is None else env
+    if (platform or sys.platform) != "darwin":
+        return {}
+    inherited = source.get("DYLD_FALLBACK_LIBRARY_PATH", "").strip()
+    if inherited:
+        return {"DYLD_FALLBACK_LIBRARY_PATH": inherited}
+    for directory in _HOMEBREW_LIBRARY_DIRS:
+        if any(directory.glob("libopus.*")):
+            return {"DYLD_FALLBACK_LIBRARY_PATH": str(directory)}
+    return {}
+
+
 def _harness_service_extra(cfg: HarnessConfig) -> dict[str, str]:
     # Offline harness uses direct/stub LLM paths. OMI_ENV_STAGE=offline is not a
     # gateway-local stage, so FEATURE_MODE=gateway would make gateway_client reject
@@ -394,7 +419,7 @@ def _harness_service_extra(cfg: HarnessConfig) -> dict[str, str]:
         "REDIS_DB_PASSWORD": "",
         "ENVIRONMENT": "local-dev-harness",
         "ENCRYPTION_SECRET": "omi_local_dev_harness_32_byte_test_secret_not_prod",
-        "ADMIN_KEY": "local-dev-admin-key-",
+        "ADMIN_KEY": LOCAL_ADMIN_KEY,
         "TYPESENSE_HOST": "127.0.0.1",
         "TYPESENSE_HOST_PORT": str(cfg.typesense_port),
         "TYPESENSE_API_KEY": LOCAL_TYPESENSE_API_KEY,
@@ -417,6 +442,8 @@ def child_env_for(cfg: HarnessConfig) -> dict[str, str]:
         "PORT": str(cfg.backend_port),
         "PYTHONUNBUFFERED": "1",
         "OMI_ENV_STAGE": "offline" if cfg.provider_mode == "offline" else "local",
+        # The pendant streams Opus to /v4/listen.
+        **native_library_env(),
     }
     if cfg.provider_mode != "offline":
         extra.update(provider_secrets_from_file(cfg))
@@ -432,6 +459,8 @@ def child_env_for(cfg: HarnessConfig) -> dict[str, str]:
         # conversations never finalize. Stub output is self-declaring synthetic
         # text and is double-gated to offline stages (utils.stt.prerecorded_stub).
         env["OMI_STT_STUB"] = "1"
+    local_stt.apply_to_backend_env(cfg, env)
+    local_voice.apply_to_backend_env(cfg, env)
     return env
 
 
@@ -449,4 +478,6 @@ def desktop_backend_child_env_for(cfg: HarnessConfig) -> dict[str, str]:
         env.update(safety.offline_provider_placeholders())
         env["OMI_LLM_STUB"] = "1"
         env["STT_SERVICE_MODELS"] = "parakeet"
+    local_stt.apply_to_backend_env(cfg, env)
+    local_voice.apply_to_backend_env(cfg, env)
     return env

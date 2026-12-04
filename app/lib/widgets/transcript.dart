@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart'
         RenderAbstractViewport,
         RenderBox,
         RenderObject,
+        RenderParagraph,
         RenderViewport,
         ViewportOffset,
         RenderSliverMultiBoxAdaptor,
@@ -16,7 +17,7 @@ import 'package:flutter/rendering.dart'
         SliverMultiBoxAdaptorParentData;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/gestures.dart' show kTouchSlop, PointerDownEvent, PointerMoveEvent;
+import 'package:flutter/gestures.dart' show HitTestResult, kTouchSlop, PointerDownEvent, PointerMoveEvent;
 
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -28,6 +29,7 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/utils/constants.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 
 part 'transcript_playback_scroll.dart';
@@ -111,6 +113,11 @@ class TranscriptWidget extends StatefulWidget {
   final Set<String>? selectedSegmentIds;
   final ValueChanged<TranscriptSegment>? onToggleSegmentSelection;
 
+  /// A press held on a line, with where the finger is on screen. When set, holding a line no longer
+  /// selects its text: the caller opens its own menu there (experimental design).
+  /// [lineRect] is where the line is on screen.
+  final void Function(TranscriptSegment segment, Offset globalPosition, Rect lineRect)? onSegmentLongPress;
+
   /// When the conversation started. A saved conversation's lines show their clock time
   /// ("12:40 PM") from it; without it they show the offset into the recording.
   final DateTime? startedAt;
@@ -156,7 +163,42 @@ class TranscriptWidget extends StatefulWidget {
     this.onTopVisibleSegmentChanged,
     this.selectedSegmentIds,
     this.onToggleSegmentSelection,
+    this.onSegmentLongPress,
   }) : assert(leadingItems.length == leadingItemIds.length);
+
+  /// Read after layout on the first detail result. Only inspect mounted rows and count a
+  /// nonempty text paragraph hit on screen, excluding cached or overlay-obscured rows.
+  static String? visiblePassageEndId(GlobalKey key, double endSeconds) {
+    final state = key.currentState;
+    if (state is! _TranscriptWidgetState || !state._scrollController.hasClients) return null;
+    final viewId = View.of(state.context).viewId;
+    for (final entry in state._builtSegmentRows()) {
+      final segment = state.widget.segments[entry.index];
+      if (!segment.start.isFinite ||
+          !segment.end.isFinite ||
+          segment.end <= segment.start ||
+          segment.id.isEmpty ||
+          (segment.end - endSeconds).abs() > 0.05 ||
+          segment.text.trim().isEmpty) {
+        continue;
+      }
+      bool hitText(RenderObject node) {
+        if (node is RenderParagraph && node.hasSize && node.text.toPlainText().contains(segment.text.trim())) {
+          final hit = HitTestResult();
+          WidgetsBinding.instance.hitTestInView(hit, node.localToGlobal(node.size.center(Offset.zero)), viewId);
+          return hit.path.any((entry) => identical(entry.target, node));
+        }
+        var hit = false;
+        node.visitChildren((child) {
+          if (!hit) hit = hitText(child);
+        });
+        return hit;
+      }
+
+      if (hitText(entry.row)) return segment.id;
+    }
+    return null;
+  }
 
   /// The clear space every transcript keeps under its last row, on top of [bottomMargin].
   static const double footerHeight = 120;
@@ -1026,7 +1068,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     );
 
     final list = Opacity(opacity: _placingAtEnd ? 0 : 1, child: transcriptList);
-    if (!widget.followLatest) return list;
+    // Experimental design: no jump-to-latest button over the transcript.
+    if (!widget.followLatest || ExperimentalDesign.of(context)) return list;
 
     return Stack(
       children: [
@@ -1451,21 +1494,24 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     );
     // The tap lives inside the selection area too: its own tap recognizer would otherwise win a tap
     // on the words over the line's. A long press still selects.
+    final hold = selecting ? null : widget.onSegmentLongPress;
+    final Widget tappable = GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: seek == null ? null : play,
+      onDoubleTap: widget.onEditSegmentText == null
+          ? null
+          : () {
+              HapticFeedback.mediumImpact();
+              widget.onEditSegmentText!(segmentIdx);
+            },
+      child: text,
+    );
+    // With a hold menu the hold belongs to the line, so the words are not a text selection.
     final words = selecting
         ? text
-        : SelectionArea(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: seek == null ? null : play,
-              onDoubleTap: widget.onEditSegmentText == null
-                  ? null
-                  : () {
-                      HapticFeedback.mediumImpact();
-                      widget.onEditSegmentText!(segmentIdx);
-                    },
-              child: text,
-            ),
-          );
+        : hold != null
+            ? tappable
+            : SelectionArea(child: tappable);
 
     // 8 above and below, plus the list's 4 between segments: the design's 20 between lines.
     Widget line = Padding(
@@ -1521,6 +1567,21 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
           onTap: play,
           child: line,
         ),
+      );
+    }
+    if (hold != null) {
+      line = GestureDetector(
+        key: ValueKey('transcript_hold_${data.id}'),
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: (details) {
+          HapticFeedback.mediumImpact();
+          final box = _segmentKeys[data.id]?.currentContext?.findRenderObject();
+          final rect = box is RenderBox && box.hasSize
+              ? box.localToGlobal(Offset.zero) & box.size
+              : Rect.fromCenter(center: details.globalPosition, width: 1, height: 1);
+          hold(data, details.globalPosition, rect);
+        },
+        child: line,
       );
     }
     if (isCurrent) {

@@ -3,7 +3,7 @@
 from prometheus_client import Counter, Histogram
 from starlette.datastructures import Headers
 
-from config.request_clock import bounded_hold_state, recovered_label
+from config.request_clock import bounded_hold_state, parse_upload_age_ms, recovered_label
 from utils.observability.fleet import record_upload
 from utils.sync.capture_end import parse_trace
 
@@ -49,14 +49,8 @@ def compare_recovery_label(journal_state: str | None, reported_recovery: str | N
 
 
 def observe_hold_age(age_ms, hold_state, recovered, *, upload_trace, received_at):
-    if not isinstance(age_ms, str) or not age_ms.isascii() or not age_ms.isdecimal():
-        return
-    # Bound the conversion even when the input contains leading zeroes.
-    significant_digits = age_ms.lstrip('0')
-    if len(significant_digits) > 8:
-        return
-    milliseconds = int(significant_digits or '0')
-    if milliseconds <= 86_400_000:
+    milliseconds = parse_upload_age_ms(age_ms)
+    if milliseconds is not None:
         trace = parse_trace(upload_trace, received_at=received_at) if isinstance(upload_trace, str) else None
         gate = trace[0] if trace else 'other'
         HOLD_AGE.labels(bounded_hold_state(hold_state), recovered_label(recovered), gate).observe(milliseconds / 1000)

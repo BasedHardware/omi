@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
@@ -39,7 +40,11 @@ class LeaveFlowExit {
 /// Title, subtitle and [body] scroll together above [actions], which stay on screen at every text
 /// size (cancelling must always be reachable). So [body] must not scroll on its own: pass a
 /// `Column`, not a `ListView`.
-class LeaveFlowStepScaffold extends StatelessWidget {
+///
+/// With [scrollActionsWhenCramped], when the pinned actions would take more than half the height left
+/// (largest text with the keyboard open on a small phone), they move to the end of the scrolling
+/// content instead, so the body keeps room and every action stays readable.
+class LeaveFlowStepScaffold extends StatefulWidget {
   const LeaveFlowStepScaffold({
     super.key,
     required this.step,
@@ -50,6 +55,7 @@ class LeaveFlowStepScaffold extends StatelessWidget {
     required this.actions,
     this.canPop = true,
     this.onPopInvoked,
+    this.scrollActionsWhenCramped = false,
   });
 
   /// Zero-based index of this step.
@@ -63,12 +69,42 @@ class LeaveFlowStepScaffold extends StatelessWidget {
   /// False only while an operation that cannot be cancelled runs.
   final bool canPop;
   final void Function(bool didPop)? onPopInvoked;
+  final bool scrollActionsWhenCramped;
+
+  @override
+  State<LeaveFlowStepScaffold> createState() => _LeaveFlowStepScaffoldState();
+}
+
+class _LeaveFlowStepScaffoldState extends State<LeaveFlowStepScaffold> {
+  /// The actions' own height, the same pinned or scrolled (same width), so the choice cannot flip-flop.
+  double? _actionsHeight;
+
+  void _onActionsHeight(double height) {
+    if (height == _actionsHeight) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && height != _actionsHeight) setState(() => _actionsHeight = height);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final step = widget.step;
+    final stepCount = widget.stepCount;
+    final title = widget.title;
+    final subtitle = widget.subtitle;
+    final canPop = widget.canPop;
+    final actions = SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.sm, OmiSpacing.xl, OmiSpacing.md),
+        child: widget.scrollActionsWhenCramped
+            ? _ReportHeight(onHeight: _onActionsHeight, child: widget.actions)
+            : widget.actions,
+      ),
+    );
     return PopScope(
       canPop: canPop,
-      onPopInvokedWithResult: (didPop, _) => onPopInvoked?.call(didPop),
+      onPopInvokedWithResult: (didPop, _) => widget.onPopInvoked?.call(didPop),
       child: GestureDetector(
         onTap: () => FocusScope.of(context).unfocus(),
         child: Scaffold(
@@ -77,40 +113,45 @@ class LeaveFlowStepScaffold extends StatelessWidget {
             leading: OmiBackButton(onPressed: canPop ? null : () {}),
             title: _StepIndicator(step: step, count: stepCount),
           ),
-          body: Column(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.md, OmiSpacing.xl, 0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Semantics(header: true, child: Text(title, style: OmiType.title2)),
-                            if (subtitle != null) ...[
-                              const SizedBox(height: OmiSpacing.xxs),
-                              Text(subtitle!, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-                            ],
-                          ],
-                        ),
+          body: LayoutBuilder(
+            builder: (context, constraints) {
+              final measured = _actionsHeight;
+              // Padding around the actions: sm above, md below.
+              final cramped = widget.scrollActionsWhenCramped &&
+                  measured != null &&
+                  measured + OmiSpacing.sm + OmiSpacing.md > constraints.maxHeight / 2;
+              // Title and body keep their place in the tree either way, so a focused field keeps focus.
+              return Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.md, OmiSpacing.xl, 0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Semantics(header: true, child: Text(title, style: OmiType.title2)),
+                                if (subtitle != null) ...[
+                                  const SizedBox(height: OmiSpacing.xxs),
+                                  Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: OmiSpacing.lg),
+                          widget.body,
+                          if (cramped) actions,
+                        ],
                       ),
-                      const SizedBox(height: OmiSpacing.lg),
-                      body,
-                    ],
+                    ),
                   ),
-                ),
-              ),
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.sm, OmiSpacing.xl, OmiSpacing.md),
-                  child: actions,
-                ),
-              ),
-            ],
+                  if (!cramped) actions,
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -336,5 +377,30 @@ class _IconBadge extends StatelessWidget {
         child: Center(child: FaIcon(icon, size: 14, color: color)),
       ),
     );
+  }
+}
+
+/// Reports its child's laid-out height.
+class _ReportHeight extends SingleChildRenderObjectWidget {
+  const _ReportHeight({required this.onHeight, required super.child});
+
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderReportHeight(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderReportHeight renderObject) => renderObject.onHeight = onHeight;
+}
+
+class _RenderReportHeight extends RenderProxyBox {
+  _RenderReportHeight(this.onHeight);
+
+  ValueChanged<double> onHeight;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    onHeight(size.height);
   }
 }

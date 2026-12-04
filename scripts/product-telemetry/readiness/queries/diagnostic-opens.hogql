@@ -1,0 +1,9 @@
+SELECT multiIf(@@timeline_grain@@ = 'month', toDate(toStartOfMonth(timestamp)), @@timeline_grain@@ = 'week', toDate(toStartOfWeek(timestamp, 1)), toDate(timestamp)) AS period,
+    countIf(event = 'Diagnostics Opened') AS opens,
+    uniqIf(person_id, event = 'Diagnostics Opened') AS openers,
+    uniqIf(person_id, event = 'Conversation List Item Clicked') AS readers,
+    openers / nullIf(readers, 0) AS opener_ratio
+FROM events
+WHERE event IN ('Diagnostics Opened', 'Conversation List Item Clicked') AND properties.$os IN ('iOS', 'iPadOS', 'Android') AND {filters} AND (NOT (toDateTime(0) >= {filters.dateRange.from}) OR timestamp >= multiIf(dashboard_timeline = 'Daily · 30 days', today() - 29, dashboard_timeline = 'Weekly · 12 weeks', toDate(toStartOfWeek(today(), 1)) - 77, dashboard_timeline = 'Monthly · 6 months', addMonths(toStartOfMonth(today()), -5), @@default_start@@))
+GROUP BY period
+ORDER BY period

@@ -23,9 +23,9 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | --- | --- | --- |
 | `DATABASE_URL` | required | PostgreSQL URL with explicit host, user and database; TLS required except for loopback hosts |
 | `FIRESTORE_PROJECT` | required | Google Cloud project ID |
+| `FIRESTORE_DATABASE_ID` | `(default)` | Finalization docstore database. Only `omi-uc1`, and only with `FIRESTORE_PROJECT=based-hardware`; the chart value `firestoreDatabaseId` sets it in prod (SCA-6184) |
 | `ENCRYPTION_SECRET` | required | At least 32 bytes, per `crypt.Check` |
 | `WORKER_QUIET_RECOVERY_ENABLED` | false | Drive due quiet wakes once the archive and ordinary serving handler are configured |
-| `WORKER_EPISODE_INTAKE_AUDIENCE`, `WORKER_EPISODE_INTAKE_CALLER` | unset | Enable the internal intake repair route for the configured Google workload identity |
 | `WORKER_FINALIZATION_GATEWAY_ENABLED` | false | Configure the keyed finalization notes gateway |
 | `OMI_LLM_GATEWAY_URL`, `OMI_LLM_GATEWAY_SERVICE_TOKEN` | unset | Required when the keyed gateway is enabled. `LLM_GATEWAY_SERVICE_TOKEN` is the token fallback |
 | `WORKER_SUMMARY_REPAIR_ENABLED` | false | Run the due-summary scan in workerd |
@@ -78,11 +78,14 @@ registry still requires the complete set of serving ports.
 | F10. One notes POST across a lost response and a retryable bare 404 during recovery | `TestF10WorkerdRecoversNotesThroughKeyedGateway` |
 | F10. The durable creation time enforces the paid replay cutoff | `TestF10WorkerdRefusesPaidSubmissionAtOriginalJobCutoff` |
 
-## Serving sync episode intake
+## Ordinary sync finalization status
 
-For the serving sync producer, set `SYNC_EPISODE_INTAKE_ORIGIN` to the private HTTPS
-workerd origin and `WORKER_EPISODE_INTAKE_AUDIENCE` to the same audience used by
-workerd. The Python episode hook selects the owner and completes its recovery notes first.
+Set `WORKER_FINALIZATION_STATUS_AUDIENCE` on both workerd and the Python API,
+`WORKER_FINALIZATION_STATUS_CALLER` on workerd to the Python service account email,
+and `WORKER_FINALIZATION_STATUS_ORIGIN` on the Python API to the private HTTPS
+workerd origin. Before opening admission, verify that the Python API can call
+`POST /internal/finalization/status` for a bound job. The private route reports
+queue state and failed attempts. The public route keeps its existing response fields.
 
 ## Private account erase listener
 
@@ -99,3 +102,20 @@ the listener's acceptance and acknowledgement conditions.
 
 The endpoint depends on Lane B's queue-only operation and read-only marker reader. See
 [the deletion rollout](../../docs/account-deletion-erase.md) for activation and rollback.
+
+## Offline ordinary-finalization replay
+
+The oracle invokes the test-only `TestOrdinarySyncReplay` entry point from a
+`go test -c ./cmd/workerd` binary. Set `OMI_ORDINARY_SYNC_REPLAY=1` in that
+process and invoke only that test. Its stdin JSON contains `Project`, `Origin`,
+`Key`, `Owner`, and `Conversation`. The oracle seeds the synthetic
+`sync_update` admission and its conversation in the same `demo-sync-replay-*`
+Firestore emulator project before invoking the test.
+
+The emulator address, disposable Postgres URL and synthetic provider origin
+must use numeric IPv4 loopback addresses with explicit ports. Postgres requires
+`sslmode=disable`. The HTTP origin serves the local reference, fake gateway and
+integration recipient. The test emits `ORDINARY_SYNC_RESULT` and
+`ORDINARY_SYNC_CAUSE` as separate lines using the registered queue vocabulary.
+The oracle reads the resulting state and effects from the emulator. This entry
+point is absent from the serving binary and its HTTP routes.

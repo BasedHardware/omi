@@ -45,6 +45,7 @@ Pending; the primary instance keeps queue sampling and the HPA. */}}
 {{- if eq $t4 (index .nodeSelector "cloud.google.com/gke-nodepool") -}}{{- fail "t4Fallback.nodePool must differ from all primary pools" -}}{{- end -}}
 {{- end -}}
 {{- if lt (int .Values.t4Fallback.replicas) 0 -}}{{- fail "t4Fallback.replicas must be >= 0" -}}{{- end -}}
+{{- if gt (int .Values.t4Fallback.processes) 2 -}}{{- fail "t4Fallback.processes must be in [1,2]: three model chains are not qualified on 16 GB of T4 VRAM" -}}{{- end -}}
 {{- $instances = append $instances (dict "name" (printf "%s-t4" .Release.Name) "nodeSelector" (mergeOverwrite (deepCopy .Values.nodeSelector) (dict "cloud.google.com/gke-nodepool" $t4)) "fixedReplicas" (int .Values.t4Fallback.replicas) "processes" (int .Values.t4Fallback.processes) "pipelineDepth" (int .Values.t4Fallback.pipelineDepth) "preserveLiveEnv" (.Values.t4Fallback.preserveLiveEnv | default list)) -}}
 {{- end -}}
 {{- with .Values.borrowedNodePools -}}
@@ -77,4 +78,23 @@ on nodes the owner left free. The OD instance above is unchanged. */ -}}
 {{- end -}}
 {{- end -}}
 {{- toYaml $instances -}}
+{{- end -}}
+
+{{/* SCA-6363: the cap on the ready count the HPA reads. Every HPA on this release reads the same
+summed count with an AverageValue target, so it recommends ceil(count / capacityTarget) replicas
+unless count / (capacityTarget x current) is within the controller tolerance of 1. At twice
+maxReplicas x capacityTarget that ratio is at least 2 for every current <= maxReplicas, past any
+tolerance below 1, and the recommendation is at least 2 x maxReplicas, clamped to maxReplicas: every
+count at or above the cap gives maxReplicas, as the true count would. The largest such point over
+the HPA instances serves them all. Empty (uncapped) when autoscaling is off. */}}
+{{- define "batch-pipeline-worker.readyCountHpaCap" -}}
+{{- if .Values.autoscaling.enabled -}}
+{{- $cap := 0 -}}
+{{- range (include "batch-pipeline-worker.instances" . | fromYamlArray) -}}
+{{- if not (hasKey . "fixedReplicas") -}}
+{{- $cap = max $cap (mul 2 (int .maxReplicas) (int .capacityTarget)) -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (int $cap) 0 }}{{ $cap }}{{ end -}}
+{{- end -}}
 {{- end -}}

@@ -52,7 +52,7 @@ void main() {
     AccountCutoverRuntime.instance.resetForTesting();
     await tester.runAsync(() async {
       await JourneyHermeticBoot.start(
-        extraPrefs: {'onboardingCompleted': true, 'permissionsCompleted': true, 'aiConsentGiven': true},
+        extraPrefs: {'onboardingCompleted': true, 'aiConsentGiven': true},
       );
       try {
         await ServiceManager.init();

@@ -25,7 +25,13 @@ def jobs(text):
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 
+MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
+
 INTENTIONAL_BUDGET_CHANGES = {
+    ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
+    ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
+    ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
+    ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): MOBILE_PR_RUNNER,
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "runs-on"): "ubuntu-latest",
@@ -47,8 +53,14 @@ INTENTIONAL_BUDGET_CHANGES = {
     # path — main's healthy runs took 27-29.6 min (run 41736391155: 29:36 for
     # 8207 tests) — so run 41693050609 was cancelled at the cap with all 7842
     # executed tests passing and ~360 unexecuted, failing Mobile Release
-    # Eligibility downstream. 40 restores wedge headroom; budget_p50 stays 17.
-    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "40",
+    # Eligibility downstream. 40 restored wedge headroom; budget_p50 stays 17.
+    # 2026-12-02: the healthy path grew to 32:48-39:26 whole-job (suite alone
+    # 26:31-34:51 plus ~1 min far-timezone verification; runs 46847539169,
+    # 46850536550, 46883833443, 46948021123 attempt 2), so 40 sat at the
+    # observed maximum: four attempts were cancelled at 40:11-40:30 with
+    # "All tests passed!" already printed. 50 restores headroom above that
+    # path; budget_p50 stays 17.
+    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "50",
     # SCA-3899 splits the far-timezone pass into one job per zone so each suite
     # owns a 60-minute ceiling. The sequential pair spent 59m51s of steps on
     # top of a 2m36s prelude on the 2026-11-23 scheduled run (45113684750) and
@@ -77,6 +89,10 @@ INTENTIONAL_BUDGET_CHANGES = {
     # the 720s step line and scaled the p50 forecast to 6; the 900s budget
     # still bounds every shard with headroom.
     ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "30",
+    # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
+    # Give the shared PR/nightly job five more minutes with the same proof list.
+    # SCA-4852 (#27077): the proofs were cancelled twice at 25m; raised to 45m.
+    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "45",
     # 2026-11-03 checkout stalls (run 41672443108): a trickling depth-one
     # fetch exceeded 300s without tripping Git's low-speed retry. Increase the
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom
@@ -109,8 +125,31 @@ class WorkflowTests(unittest.TestCase):
             text = path.read_text()
             triggers = text.split("\njobs:\n", 1)[0]
             if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS:
-                expected.add(path.name)
+                if path.name == "mobile-pr-checks.yml":
+                    self.assertIn("uses: ./.github/workflows/mobile-app-checks.yml", text)
+                    expected.add("mobile-app-checks.yml")
+                else:
+                    expected.add(path.name)
         self.assertEqual(set(self.calls.values()), expected)
+
+    def test_priority_author_policy_stays_aligned_and_candidate_has_read_only_access(self):
+        dispatcher = jobs((WORKFLOWS / "mobile-pr-checks.yml").read_text())
+        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
+        ui = jobs((WORKFLOWS / "ui-author-approval.yml").read_text())
+        policies = [re.findall(r"fromJSON\('\[([0-9,]+)\]'\)", job) for job in
+                    (dispatcher["route"], worker["admit"], ui["priority"])]
+        self.assertEqual(policies, [["20745917,43514161,9387252"]] * 3)
+        self.assertNotIn(": write", dispatcher["standard"])
+        self.assertIn("issues: read", dispatcher["standard"])
+        self.assertNotIn("issues: write", (WORKFLOWS / "mobile-app-checks.yml").read_text())
+        for name in ("changes", "mobile-release-eligibility"):
+            self.assertIn("needs.admit.outputs.priority", worker[name])
+
+    def test_skipped_optional_admission_keeps_selected_mobile_suites_runnable(self):
+        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
+        for name, body in worker.items():
+            if "    needs: changes\n" in body:
+                self.assertIn("    if: >-\n      !cancelled() && needs.changes.result == 'success'\n      && (", body, name)
 
     def test_pr_schema_writers_stay_outside_the_offline_nightly_graph(self):
         self.assertTrue(PR_SCHEMA_WRITERS.isdisjoint(self.calls.values()))
@@ -141,6 +180,11 @@ class WorkflowTests(unittest.TestCase):
                     # event-specific. Only the reusable check job participates
                     # in the pinned nightly checkout contract.
                     checkout_scope = jobs(text)["check"]
+                if filename == "mobile-app-checks.yml":
+                    admit = jobs(text)["admit"]
+                    self.assertIn("github.event_name == 'pull_request'", admit)
+                    self.assertIn("ref: ${{ job.workflow_sha }}", admit)
+                    checkout_scope = checkout_scope.replace(admit, "")
                 self.assertEqual(len(re.findall(r"uses: actions/checkout@", checkout_scope)),
                                  checkout_scope.count("ref: ${{ inputs.nightly_main_sha || github.sha }}"))
                 # Scripts that read GITHUB_SHA see the workflow-file commit, not the checkout.

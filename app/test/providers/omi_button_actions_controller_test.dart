@@ -165,7 +165,6 @@ void main() {
 
   test('disabled Omi actions still deliver tutorial button events', () {
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
-    onboarding.advanceStep();
     final provider = _NoSocketCaptureProvider(speakerHaptic: (_, __) async => true);
     provider.deviceOnboardingProvider = onboarding;
     provider.updateRecordingDevice(_device(DeviceType.omi));
@@ -190,7 +189,6 @@ void main() {
 
   test('a tutorial question sent by the 15 s timeout moves the tutorial on (#20786)', () async {
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
-    onboarding.advanceStep();
     final actions = _RecordingCaptureExternalActions();
     final provider = _NoSocketCaptureProvider(
       externalActions: actions,
@@ -369,7 +367,6 @@ void main() {
       speakerHaptic: (_, __) async => true,
     );
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
-    onboarding.advanceStep(); // Step 1: single press
     provider.deviceOnboardingProvider = onboarding;
     provider.updateRecordingDevice(_device(DeviceType.omi));
     SharedPreferencesUtil().omiButtonActionsEnabled = false;
@@ -400,7 +397,6 @@ void main() {
       speakerHaptic: (_, __) async => true,
     );
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
-    onboarding.advanceStep();
     provider.deviceOnboardingProvider = onboarding;
     provider.updateRecordingDevice(_device(DeviceType.omi));
     SharedPreferencesUtil().omiButtonActionsEnabled = false;
@@ -447,7 +443,6 @@ void main() {
 
   test('cancelTutorialOwnedVoiceSession cancels a tutorial-owned session', () {
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
-    onboarding.advanceStep();
     final provider = _NoSocketCaptureProvider(speakerHaptic: (_, __) async => true);
     provider.deviceOnboardingProvider = onboarding;
     provider.updateRecordingDevice(_device(DeviceType.omi));

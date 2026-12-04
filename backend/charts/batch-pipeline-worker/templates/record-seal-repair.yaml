@@ -97,6 +97,7 @@ spec:
               ports:
                 - {name: metrics, containerPort: 9090}
               env:
+                - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
                 - {name: PUSHER_PROJECTION_DEBT_DURABLE_ENABLED, value: {{ .Values.recordSealRepair.projectionDebtDurableEnabled | quote }}}
                 - {name: RECORD_SEAL_REPAIR_JOBS, value: {{ .Values.recordSealRepair.jobsDiscovery | quote }}}
                 - {name: RECORD_SEAL_REPAIR_FRESH_ENABLED, value: {{ if hasKey .Values.recordSealRepair "freshEnabled" }}{{ .Values.recordSealRepair.freshEnabled | quote }}{{ else }}"true"{{ end }}}
@@ -115,6 +116,15 @@ spec:
                 - {name: RECORD_SEAL_REPAIR_SERVER_FLAGS, value: {{ .Values.recordSealRepair.serverFlags | toJson | quote }}}
                 - {name: OMI_ENV_STAGE, value: prod}
                 - {name: OMI_FIRESTORE_DATA_PLANE_PROJECT, value: {{ .Values.dataPlaneProject | quote }}}
+{{- if .Values.firestoreDatabaseId }}
+{{- if eq .Values.stage "dev" }}{{ fail "firestoreDatabaseId would retarget dev-local clients; dev sets firestoreDataPlaneDatabaseId" }}{{ end }}
+                - {name: FIRESTORE_DATABASE_ID, value: {{ .Values.firestoreDatabaseId | quote }}}
+                # The bare-ADC client refuses a named database, so the switch pins the customer project too (SCA-6184).
+                - {name: OMI_CUSTOMER_DATA_PROJECT, value: {{ .Values.dataPlaneProject | quote }}}
+{{- end }}
+{{- if .Values.firestoreDataPlaneDatabaseId }}
+                - {name: OMI_FIRESTORE_DATA_PLANE_DATABASE_ID, value: {{ .Values.firestoreDataPlaneDatabaseId | quote }}}
+{{- end }}
                 - {name: BUCKET_BATCH_PIPELINE, value: {{ .Values.bucket | quote }}}
                 - {name: BATCH_PIPELINE_ENABLED, value: "false"}
                 - {name: BATCH_PIPELINE_WORKER_ENABLED, value: "false"}

@@ -220,40 +220,79 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
         'BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT',
         'BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED',
     }
-    assert pump['forbidden_env'] == [*integration['forbidden_env'], *sorted(integration_only_logging)]
+    # SCA-3508 (c'): the pump has no certificate site, so it drops the certificate binding.
+    no_certificate_site = {'BPP_CERT_MODE'}
+    assert pump['forbidden_env'] == [
+        *integration['forbidden_env'],
+        *sorted(integration_only_logging),
+        *sorted(no_certificate_site),
+    ]
+    assert not no_certificate_site & set(pump['env'])
     assert pump['service_account'] == integration['service_account']
     train_pins = {'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'BATCH_PROJECTION_OUTBOX'}
     live_title_key = 'CONVERSATIONS_V3_LIVE_TITLE'
     fast_finish_key = 'CONVERSATIONS_V3_FAST_FINISH'
+    long_finish_pins = {
+        'CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT': {'value': '25', 'category': 'rollout'},
+        'CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS': {'value': '7200', 'category': 'config'},
+    }
     # The dark pump keeps the dark successor's silence-skip value (SCA-3318).
+    recovery_empty_switches = {
+        'BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED',
+        'BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED',
+    }
+    for name in recovery_empty_switches:
+        assert integration['env'][name] == {'value': 'true', 'category': 'rollout'}
+        assert pump['env'][name] == {'value': 'false', 'category': 'rollout'}
     overridden = (
         set(ACTIVE_OVERRIDES)
         | integration_only_logging
+        | no_certificate_site
+        | recovery_empty_switches
         | {
             'BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED',
             'BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED',
             'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
+            'BATCH_PIPELINE_SERVING_TICK_SECONDS',
+            'BATCH_VENDOR_ROUTE_TABLE',
+            'BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH',
             live_title_key,
             fast_finish_key,
         }
         | train_pins
+        | set(long_finish_pins)
     )
     assert set(pump['env']) - set(integration['env']) <= overridden
     for name in set(integration['env']) - overridden:
         assert pump['env'][name] == integration['env'][name], name
+    # SCA-6173: integration drains at catch-up depth 16; the pump stays pinned at 1.
+    assert integration['env']['BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH']['value'] == '16'
+    assert pump['env']['BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH']['value'] == '1'
+    # SCA-4928: the pump retains its prior tick and full vendor route table.
+    assert pump['env']['BATCH_PIPELINE_SERVING_TICK_SECONDS'] == {'value': '10', 'category': 'rollout'}
+    route_table = pump['env']['BATCH_VENDOR_ROUTE_TABLE']
+    assert route_table['category'] == 'rollout'
+    assert json.loads(route_table['value']) == json.loads(
+        (BACKEND / 'deploy/batch-pipeline/vendor_route_table.prod.json').read_text()
+    )
     # SCA-4316: each lane keeps its serving title setting.
     backfill_env = services['backend-sync-backfill']['env']
     assert integration['env'][live_title_key]['value'] == 'off'
     assert backfill_env[live_title_key]['value'] == 'on'
     assert pump['env'][live_title_key] == {'value': 'on', 'category': 'ops_kill'}
-    # Fast Finish ships to all users on the two API services that serve Finish. Every other
-    # service keeps the cohort code default; the pump, which derives from integration, pins it.
+    # Fast Finish is on for the serving API lanes, Sync, and Sync Backfill.
     fast_finish_on = {'value': 'on', 'category': 'ops_kill'}
     assert services['backend']['env'][fast_finish_key] == fast_finish_on
     assert integration['env'][fast_finish_key] == fast_finish_on
+    assert services['backend-sync']['env'][fast_finish_key] == fast_finish_on
+    assert services['backend-sync-backfill']['env'][fast_finish_key] == fast_finish_on
     assert pump['env'][fast_finish_key] == {'value': 'cohort', 'category': 'ops_kill'}
+    # SCA-5555: the pump retains its long Finish values independently of Integration.
+    for name, entry in long_finish_pins.items():
+        assert pump['env'][name] == entry
+        assert name not in services['backend']['env']
     for name, service in services.items():
-        if name not in {'backend', 'backend-integration', PROJECTION_PUMP}:
+        if name not in {'backend', 'backend-sync', 'backend-integration', 'backend-sync-backfill', PROJECTION_PUMP}:
             assert fast_finish_key not in service.get('env', {}), name
     for env_name, env_config in MANIFEST['environments'].items():
         if env_name == 'prod':
@@ -334,6 +373,12 @@ def prod_state(monkeypatch):
 
     walk(MANIFEST['environments']['prod']['cloud_run'])
     return RENDERER['_render_cloud_run_state'](MANIFEST['environments']['prod'])
+
+
+def test_rendered_integration_keeps_four_literal_followup_slots(prod_state):
+    env = {entry['name']: entry for entry in prod_state['services']['backend-integration']['env']}
+    name = 'BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS'
+    assert env[name] == {'name': name, 'value': '4'}
 
 
 def test_rendered_pump_env_is_dark_and_keeps_only_the_required_secrets(prod_state):

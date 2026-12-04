@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from collections import Counter
 from dataclasses import replace
 from functools import partial
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from config.dream_agent import (
     PASS_TIMEOUT_SECONDS,
     DRAIN_TIMEOUT_SECONDS,
     FINISH_MARGIN_SECONDS,
+    LEASE_RECLAIM_MARGIN_SECONDS,
 )
 from config import dream_levers
 from database import dream_feedback
@@ -39,7 +41,7 @@ from utils.agent_capabilities import tools as dream_tools
 from utils.agent_capabilities import change_view as dream_change_view
 from utils.agent_capabilities import verifiers
 from utils import dream_review_policy, dream_capacity, dream_harness_transport, dream_seed, dream_verify
-from utils import dream_judge, dream_required_intake
+from utils import dream_judge
 from utils.dream_cost import (
     conservative_attempt_micro,
     minute_burndown_tokens,
@@ -210,14 +212,7 @@ async def run_session(
     levers: dict[str, dict[str, Any]] = {}
     session = Session(
         uid,
-        OwnerSearch(
-            uid,
-            required_candidates={
-                ref: row[dream_required_intake.MARKER]
-                for ref, row in records.items()
-                if dream_required_intake.MARKER in row
-            },
-        ),
+        OwnerSearch(uid),
         limits,
         seed,
         authority='dream',
@@ -227,7 +222,6 @@ async def run_session(
         # Dream reviews the owner's day: temporal search defaults to the trailing 24 hours.
         context_window=ContextWindow.trailing_day(label='dream day'),
     )
-    session.counters['search_embedding_token_upper_bound'] += seed.get('required_intake_embedding_tokens', 0)
     stage = 'session'
 
     async def active():
@@ -237,8 +231,6 @@ async def run_session(
             raise ValueError('dream_disabled')
         if lease is not None:
             await run_blocking(db_executor, dream_store.assert_lease, uid, lease['run_id'])
-        if seed.get('required_intake_candidates'):
-            await run_blocking(db_executor, dream_required_intake.assert_owner_active, uid)
         stage = previous
 
     session.check_active = active
@@ -784,10 +776,7 @@ async def run_session(
                     # The default two-verifier path records unverified and does not
                     # enqueue it. A non-default chain's unverified result uses the
                     # same offer path as a split. Disagreement is never offered.
-                    if item.kind == 'resolve_required_memory' and (decision != 'agree' or not auto_allowed):
-                        # A split never spills hidden submissions into Review.
-                        report['outcomes'].append({'key': item.key, 'kind': item.kind, 'status': 'intake_deferred'})
-                    elif decision == 'disagree' or (decision == 'unverified' and default_policy):
+                    if decision == 'disagree' or (decision == 'unverified' and default_policy):
                         report['outcomes'].append(
                             {'key': item.key, 'kind': item.kind, 'status': 'verifier_' + decision}
                         )
@@ -896,6 +885,40 @@ async def run_session(
     return report, session
 
 
+def _require_no_active_manual_lease(uid):
+    state = dream_store.state_ref(dream_store.client(), uid).get().to_dict() or {}
+    lease = state.get('lease')
+    if not lease:
+        return
+    # Match acquire's reclaim window. Its transaction still decides admission.
+    started = lease.get('started_at')
+    if isinstance(started, datetime):
+        started = started.replace(tzinfo=started.tzinfo or timezone.utc)
+        age = (datetime.now(timezone.utc) - started).total_seconds()
+        if age > DRAIN_TIMEOUT_SECONDS + LEASE_RECLAIM_MARGIN_SECONDS:
+            return
+    raise dream_store.AdmissionDenied('dream_run_in_progress')
+
+
+async def _claim_manual_slot(uid, claim, admission_deadline):
+    if asyncio.get_running_loop().time() >= admission_deadline:
+        return None
+    admission = asyncio.timeout_at(admission_deadline)
+    try:
+        async with admission:
+            for attempt in count():
+                slot = await claim()
+                if slot is not None:
+                    return slot
+                # An owner's existing pass can itself be holding the last slot.
+                await run_blocking(db_executor, _require_no_active_manual_lease, uid)
+                await asyncio.sleep(dream_capacity.retry_delay(attempt))
+    except TimeoutError:
+        if not admission.expired():
+            raise
+        return None
+
+
 async def run_pass(
     uid,
     *,
@@ -908,6 +931,7 @@ async def run_pass(
     dry_run=False,
     bootstrap_tools=None,
     judge=None,
+    request_deadline=None,
 ):
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
         report = {'status': 'not_admitted', 'reason': 'account_pending_deletion'}
@@ -956,13 +980,25 @@ async def run_pass(
     pass_started = asyncio.get_running_loop().time()
     arms = {} if canary else dream_levers.arms(uid)
     mode, allowlisted = admission_for(uid)
-    slot = (
-        await dream_capacity.claim(
-            concurrency(), slot_seconds=timeout_seconds + 120, mode=mode, owner_allowlisted=allowlisted
+    pass_deadline = None if request_deadline is None else request_deadline - FINISH_MARGIN_SECONDS
+    slot = None
+    if not dry_run:
+        claim = partial(
+            dream_capacity.claim,
+            concurrency(),
+            slot_seconds=timeout_seconds + 120,
+            mode=mode,
+            owner_allowlisted=allowlisted,
         )
-        if not dry_run
-        else None
-    )
+        if pass_deadline is None:
+            slot = await claim()
+        else:
+            required_seconds = min(MIN_PASS_SECONDS, timeout_seconds)
+            slot = await _claim_manual_slot(uid, claim, pass_deadline - required_seconds)
+            remaining = int(pass_deadline - asyncio.get_running_loop().time())
+            if slot is not None and remaining < required_seconds:
+                await dream_capacity.release(slot)
+                slot = None
     if not dry_run and slot is None:
         report = {'status': 'waiting', 'reason': 'reserved_capacity', 'wait_cause': 'gateway'}
         record_pass(report)
@@ -1001,14 +1037,7 @@ async def run_pass(
                 report = {'status': 'not_admitted', 'reason': denied.get('reason', 'unknown')}
                 record_pass(report)
                 return report
-        if not dry_run and not canary:
-            assert lease is not None
-            intake_scope = ACTIVE_RUN.set((uid, lease['run_id']))
-            try:
-                seed, records = await dream_required_intake.prepare(uid, seed, records, limits, OwnerSearch(uid))
-            finally:
-                ACTIVE_RUN.reset(intake_scope)
-        material = len(dirty) + len(seed.get('required_intake_candidates') or [])
+        material = len(dirty)
         if limits.bucket == 'empty' and not seed.get('targets'):
             report: dict[str, Any] = {
                 'status': 'not_admitted',
@@ -1033,6 +1062,10 @@ async def run_pass(
                 question_policy=lambda item: item.value > 2,
             )
         else:
+            # Seed, lease, and intake setup consume the same request budget.
+            if pass_deadline is not None:
+                remaining = int(pass_deadline - asyncio.get_running_loop().time())
+                timeout_seconds = max(0, min(timeout_seconds, remaining))
             report, session = await run_session(
                 uid,
                 seed,

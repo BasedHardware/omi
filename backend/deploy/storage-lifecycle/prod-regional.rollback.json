@@ -1,0 +1,7 @@
+{
+  "bucket": "omi-audio-derived-uc1",
+  "project": "based-hardware",
+  "lifecycle": {
+    "rule": []
+  }
+}

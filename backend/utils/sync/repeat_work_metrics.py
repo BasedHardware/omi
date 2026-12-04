@@ -45,16 +45,10 @@ LLM_FEATURES = frozenset(
         'conv_structure',
         'conversation_processing',
         'daily_summary',
-        'episode_boundary',
-        'episode_composer',
-        'episode_incremental',
-        'episode_moment',
         'followup',
         'goals',
         'jev_conversation_relevance',
         'jev_conversation_smart_merge',
-        'jev_episode_boundary',
-        'jev_episode_boundary_f',
         'knowledge_graph',
         'memories',
         'notifications',
@@ -105,6 +99,8 @@ DEMAND_PLAYBACK_OUTCOMES = frozenset(
         'retry',
         'locked',
         'destructive_deferred',
+        'piece_readiness_deferred',
+        'piece_readiness_expired',
         'skipped',
         'account_pending_deletion',
         'chunks_missing',
@@ -134,6 +130,10 @@ def record_demand_playback_outcome(payload: Any, response_body: bytes | None) ->
         status = str(fields.get('status') or '')
         if status == 'dropped':
             outcome = str(fields.get('reason') or '')
+        elif status == 'deferred' and fields.get('reason') == 'v3_piece_not_ready':
+            outcome = 'piece_readiness_deferred'
+        elif status == 'unavailable' and fields.get('reason') == 'piece_readiness_expired':
+            outcome = 'piece_readiness_expired'
         else:
             outcome = _DEMAND_STATUS_OUTCOMES.get(status, status)
     PLAYBACK_BUILDS.labels(representation, outcome if outcome in DEMAND_PLAYBACK_OUTCOMES else 'other').inc()

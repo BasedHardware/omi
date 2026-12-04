@@ -668,10 +668,8 @@ def _stored_conversation_with_audio(audio_files: list[dict[str, Any]]) -> dict[s
     )
 
 
-@pytest.mark.parametrize('repair_enabled', [False, True])
 @pytest.mark.parametrize('audio_files', [[], [{'path': 'chunks/uid/conversation/0.wav'}]])
-def test_empty_cleanup_publishes_the_snapshot_it_deleted(recording_store, monkeypatch, repair_enabled, audio_files):
-    monkeypatch.setenv('EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED', str(repair_enabled).lower())
+def test_empty_cleanup_publishes_the_snapshot_it_deleted(recording_store, monkeypatch, audio_files):
     conversation_path = ('users', 'uid', 'conversations', 'conversation')
     recording_store.documents[conversation_path] = _stored_conversation_with_audio(audio_files)
     recording_sessions.create_or_get_recording_session(

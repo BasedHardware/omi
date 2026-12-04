@@ -5,13 +5,20 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/payment.dart' as payment_api;
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
+import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/other/temp.dart';
 
 const _stepCount = 3;
@@ -20,10 +27,13 @@ const _stepCount = 3;
 /// step is its own route, so the iOS edge swipe and system back step back one step. This widget
 /// is step 1 and owns the flow; [show] resolves `true` when the subscription was cancelled.
 class CancelSubscriptionFlow extends StatefulWidget {
-  const CancelSubscriptionFlow({super.key, this.loadOffer});
+  const CancelSubscriptionFlow({super.key, this.loadOffer, this.devicePage});
 
   /// Hermetic preview/test seam; production reads the retention endpoint.
   final Future<wire.GeneratedRetentionOfferResponse?> Function()? loadOffer;
+
+  /// The page Check My Omi opens; tests swap in a plain page. Defaults to [DeviceSettings].
+  final Widget Function()? devicePage;
 
   static Future<bool?> show(BuildContext context) {
     return Navigator.of(context).push<bool>(omiPageRoute(builder: (_) => const CancelSubscriptionFlow()));
@@ -35,8 +45,9 @@ class CancelSubscriptionFlow extends StatefulWidget {
 
 /// What the reader has entered so far, shared by the three steps.
 class _CancelFlow {
-  _CancelFlow({this.loadOffer});
+  _CancelFlow({this.loadOffer, this.devicePage});
   final Future<wire.GeneratedRetentionOfferResponse?> Function()? loadOffer;
+  final Widget Function()? devicePage;
   final exit = LeaveFlowExit();
   final details = TextEditingController();
   String? reason;
@@ -45,7 +56,7 @@ class _CancelFlow {
 }
 
 class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
-  late final _flow = _CancelFlow(loadOffer: widget.loadOffer);
+  late final _flow = _CancelFlow(loadOffer: widget.loadOffer, devicePage: widget.devicePage);
 
   static const _reasons = [
     _Reason('too_expensive', FontAwesomeIcons.wallet),
@@ -130,6 +141,18 @@ class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
   }
 }
 
+/// Reasons a device check might fix; only these offer Check My Omi on the feedback step.
+const _deviceCheckReasons = {'not_using_enough', 'audio_quality'};
+
+/// A connected or remembered Omi. Uses the provider's capability-normalized identity (an OmiGlass that
+/// advertises as Omi resolves as OpenGlass) and falls back to the saved pairing before the provider
+/// hydrates it. Without an Omi, Device Settings has nothing to check.
+bool _hasOmi(DeviceProvider? device) {
+  final normalized = device?.capabilityNormalizedDevice;
+  final identity = normalized != null && normalized.id.isNotEmpty ? normalized : SharedPreferencesUtil().btDevice;
+  return identity.id.isNotEmpty && DeviceConnectionFactory.resolveDeviceType(identity) == DeviceType.omi;
+}
+
 class _CancelFeedbackStep extends StatelessWidget {
   const _CancelFeedbackStep({required this.flow});
 
@@ -157,19 +180,48 @@ class _CancelFeedbackStep extends StatelessWidget {
       _ => l10n.cancelReasonDetailHint,
     };
     void next() => routeToPage(context, _CancelConfirmStep(flow: flow));
+    final reason = flow.reason;
+    final field = LeaveFlowTextField(controller: flow.details, maxLength: 300);
+    final offerCheck =
+        reason != null && _deviceCheckReasons.contains(reason) && context.select<DeviceProvider?, bool>(_hasOmi);
 
     return LeaveFlowStepScaffold(
       step: 1,
       stepCount: _stepCount,
       title: title,
       subtitle: subtitle,
-      body: LeaveFlowTextField(controller: flow.details, maxLength: 300),
+      scrollActionsWhenCramped: true,
+      // The field stays first in one Column, so a change in eligibility never rebuilds it (focus stays).
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          field,
+          // Compact buttons pad their label by md; xs more lines it up with the field's xl gutter.
+          if (offerCheck)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs),
+              child: OmiButton.tertiary(
+                key: const ValueKey('cancel_check_my_omi'),
+                label: l10n.cancelCheckMyOmi,
+                size: OmiButtonSize.compact,
+                maxLines: null,
+                onPressed: () {
+                  const TypedEvents().emit(SubscriptionCancelHelpTapped(
+                      reason: SubscriptionCancelHelpTappedReason.values.firstWhere((r) => r.wireName == reason,
+                          orElse: () => SubscriptionCancelHelpTappedReason.unknown)));
+                  routeToPage(context, flow.devicePage?.call() ?? const DeviceSettings());
+                },
+              ),
+            ),
+        ],
+      ),
       actions: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           OmiButton(label: l10n.continueButton, expand: true, onPressed: next),
           const SizedBox(height: OmiSpacing.xs),
-          OmiButton.tertiary(label: l10n.skipForNow, expand: true, onPressed: next),
+          // Wraps instead of cutting to "Skip for N…" at the largest text size.
+          OmiButton.tertiary(label: l10n.skipForNow, expand: true, maxLines: null, onPressed: next),
         ],
       ),
     );
@@ -301,13 +353,9 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                LeaveFlowConsequenceRow(icon: FontAwesomeIcons.infinity, text: context.l10n.cancelConsequenceNoAccess),
-                LeaveFlowConsequenceRow(icon: FontAwesomeIcons.bolt, text: context.l10n.cancelConsequenceBattery),
+                LeaveFlowConsequenceRow(icon: FontAwesomeIcons.cloud, text: context.l10n.cancelConsequenceNoAccess),
                 LeaveFlowConsequenceRow(
-                  icon: FontAwesomeIcons.solidComments,
-                  text: context.l10n.cancelConsequenceQuality,
-                ),
-                LeaveFlowConsequenceRow(icon: FontAwesomeIcons.gaugeHigh, text: context.l10n.cancelConsequenceDelay),
+                    icon: FontAwesomeIcons.mobileScreen, text: context.l10n.cancelConsequenceBattery),
                 LeaveFlowConsequenceRow(icon: FontAwesomeIcons.userGroup, text: context.l10n.cancelConsequenceSpeakers),
                 LeaveFlowConsequenceRow(
                   icon: FontAwesomeIcons.phone,

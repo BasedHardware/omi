@@ -76,7 +76,7 @@ def seed_group(user, count=2, *, composed=True):
     return ids
 
 
-def test_real_transactions_prepare_group_and_keyset_continuation(world):
+def test_real_transactions_prepare_and_keyset_continuation_ignore_episode_groups(world):
     client, uid, user = world
     seed_group(user)
     for i in range(4):
@@ -87,8 +87,8 @@ def test_real_transactions_prepare_group_and_keyset_continuation(world):
         home_feed.feed(uid, firestore_client=client)
     drain(client, uid)
     first = home_feed.feed(uid, limit=2, firestore_client=client)
-    assert first['items'][0]['id'] == 'episode:episode'
-    assert first['items'][0]['member_count'] == 2
+    # Episodes are retired (SCA-5535): a former episode's members are ordinary rows.
+    assert {card['kind'] for card in first['items']} == {'conversation'}
     assert first['has_more'] is True
     seen = [card['id'] for card in first['items']]
     cursor = first['next_cursor']
@@ -96,8 +96,8 @@ def test_real_transactions_prepare_group_and_keyset_continuation(world):
         page = home_feed.feed(uid, limit=2, cursor=cursor, firestore_client=client)
         seen.extend(card['id'] for card in page['items'])
         cursor = page['next_cursor']
-    assert len(seen) == len(set(seen)) == 5
-    assert not any(cid.startswith('conversation:member-') for cid in seen)
+    assert len(seen) == len(set(seen)) == 6
+    assert not any(cid.startswith('episode:') for cid in seen)
 
 
 def test_acknowledged_remote_deletion_invalidates_and_removes_old_display(world):
@@ -105,14 +105,14 @@ def test_acknowledged_remote_deletion_invalidates_and_removes_old_display(world)
     ids = seed_group(user)
     drain(client, uid)
     before = home_feed.feed(uid, firestore_client=client)
-    assert before['items'][0]['member_count'] == 2
+    assert {card['detail_id'] for card in before['items']} == set(ids)
     user.collection('conversations').document(ids[0]).delete()
     with pytest.raises(home_feed.PreparationRequired):
         home_feed.feed(uid, firestore_client=client)
     drain(client, uid)
     after = home_feed.feed(uid, firestore_client=client)
     assert after['generation'] != before['generation']
-    assert after['items'][0]['member_count'] == 1
+    assert [card['detail_id'] for card in after['items']] == [ids[1]]
     assert 'Synthetic member 0' not in json.dumps(after, default=str)
 
 
@@ -142,32 +142,28 @@ def test_hard_episode_delete_recovers_surviving_member_history(world):
     assert {card['id'] for card in page['items']} == {f'conversation:{cid}' for cid in ids}
 
 
-def test_dense_episode_remains_grouped_across_bounded_preparation_chunks(world):
+def test_dense_former_episode_prepares_in_bounded_chunks_as_conversation_rows(world):
     client, uid, user = world
     seed_group(user, count=120)
     steps = drain(client, uid)
     assert steps > 1
-    page = home_feed.feed(uid, firestore_client=client)
-    assert len(page['items']) == 1
-    assert page['items'][0]['id'] == 'episode:episode'
-    assert page['items'][0]['member_count'] == 120
+    page = home_feed.feed(uid, limit=100, firestore_client=client)
+    assert len(page['items']) == 100 and page['has_more'] is True
+    assert {card['kind'] for card in page['items']} == {'conversation'}
 
 
-def test_ready_member_cards_replace_with_composed_owner_across_real_transactions(world, monkeypatch):
+def test_older_revision_episodes_phase_passes_through_in_real_transactions(world):
+    """SCA-5535 PR2: a schema-1 control an older revision left mid-episodes converges."""
     client, uid, user = world
-    monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
-    monkeypatch.setattr(home_feed, 'MEMBERS_PER_PREPARE', 1)
-    ids = seed_group(user, composed=False)
+    ids = seed_group(user)
     drain(client, uid)
-    before = home_feed.feed(uid, firestore_client=client)
-    assert {card['id'] for card in before['items']} == {f'conversation:{cid}' for cid in ids}
-    user.collection('episodes').document('episode').update({'composed_at': AT})
-    with pytest.raises(home_feed.PreparationRequired):
-        home_feed.feed(uid, firestore_client=client)
-    assert home_feed.prepare(uid, firestore_client=client)['ready'] is False
-    with pytest.raises(home_feed.PreparationRequired):
-        home_feed.feed(uid, firestore_client=client)
+    control = user.collection('episode_links').document(home_feed.CONTROL)
+    control.update({'phase': 'episodes', 'cursor': 'episode', 'ready': False})
+    user.collection('episode_links').document(ids[0]).set({'home_dirty': True}, merge=True)
     drain(client, uid)
-    after = home_feed.feed(uid, firestore_client=client)
-    assert after['generation'] != before['generation']
-    assert [(card['id'], card['member_count']) for card in after['items']] == [('episode:episode', 2)]
+    state = control.get().to_dict()
+    assert state['schema'] == home_feed.SCHEMA and state['phase'] == 'dirty' and state['cursor'] is None
+    assert user.collection('episode_links').document(ids[0]).get().to_dict()['home_dirty'] is False
+    assert 'home_prepare_state' not in (user.collection('episodes').document('episode').get().to_dict() or {})
+    page = home_feed.feed(uid, firestore_client=client)
+    assert {card['detail_id'] for card in page['items']} == set(ids)

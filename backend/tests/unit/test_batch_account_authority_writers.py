@@ -10,9 +10,27 @@ from database.batch_account_authority_schema import ACCOUNT_DELETION_COLLECTION,
 
 BACKEND = Path(__file__).resolve().parents[2]
 OPERATIONS = frozenset({'create', 'set', 'update', 'delete'})
+# Private survey notes are user-root writes worth inventorying even though
+# their field does not participate in the account authority protocol.
+TRACKED_USER_UPDATES = frozenset(ACCOUNT_FIELD_GROUPS['users']) | {'pendant_stop_feedback'}
 # Count sites by enclosing function so adding a raw call to an existing writer
 # still needs review. See the reason on every admitted site.
 KNOWN_RAW = {
+    ('database/apps.py', 'record_paid_app_subscription_id', 'users', 'update'): (
+        1,
+        'Exists-only atomic append to paid-app billing receipts. The update cannot create an account '
+        'or write privacy, entitlement, or deletion authority fields.',
+    ),
+    ('utils/support/transcription_credit.py', 'grant.write', 'users', 'update'): (
+        1,
+        'Operator-only support credit grant: one field (support_transcription_credit) in a transaction that '
+        'rereads the stored map and refuses a concurrent change; audited in support_actions (SCA-5263).',
+    ),
+    ('utils/support/transcription_credit.py', 'revoke.write', 'users', 'update'): (
+        1,
+        'Operator-only support credit revoke: deletes one grant key of support_transcription_credit in a '
+        'transaction guarded by the stored digest; audited in support_actions (SCA-5263).',
+    ),
     ('database/dream_canary.py', 'ensure_synthetic_owner.ensure', 'users', 'set'): (
         1,
         'Provisioning only for the synthetic Dream canary.',
@@ -73,9 +91,23 @@ KNOWN_RAW = {
         1,
         'Client platform registration can provision a profile. Keep its current request-path read/write budget.',
     ),
+    ('database/users.py', 'set_user_pendant_stop_feedback', 'users', 'update'): (
+        1,
+        'Exists-only pendant survey feedback. Replaces one feedback record and cannot provision a profile.',
+    ),
+    ('database/users.py', 'record_user_platform', 'users', 'update'): (
+        1,
+        'Existing profile only: exists-precondition update of last-active telemetry and signup_* set-once '
+        'fields, no privacy field, so it keeps the batch privacy token (SCA-3508 step a).',
+    ),
     ('database/users.py', 'set_user_cancellation_feedback', 'users', 'set'): (
         1,
         'Feedback can provision a profile. Existing observer records the upsert.',
+    ),
+    ('database/users.py', 'update_user_subscription.apply_paid_subscription', 'users', 'update'): (
+        1,
+        'Subscription updates may also write the top-level first-paid epoch when the first-week flag is enabled; '
+        'with the flag off the existing subscription-only update remains. The real writer regression is covered.',
     ),
     ('database/users.py', 'clear_byok_active', 'users', 'set'): (
         1,
@@ -264,9 +296,8 @@ def raw_writes(source):
                 family = _ref_family(node.args[0], definitions)
                 data = node.args[1] if len(node.args) > 1 else None
             fields = _field_roots(data, definitions)
-            if family and (
-                operation != 'update' or fields.intersection(ACCOUNT_FIELD_GROUPS[family]) or None in fields
-            ):
+            tracked_updates = TRACKED_USER_UPDATES if family == 'users' else ACCOUNT_FIELD_GROUPS.get(family, ())
+            if family and (operation != 'update' or fields.intersection(tracked_updates) or None in fields):
                 result[(qualified, family, operation)] += 1
             elif not family and operation in {'set', 'update', 'create'}:
                 # Wipe status is specific to the marker; catch writes in

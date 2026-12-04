@@ -15,6 +15,7 @@ import math
 import re
 import subprocess
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -24,7 +25,20 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 METRIC = re.compile(r'\bomi_[a-z0-9_]+\b')
+# One Prometheus staleness window: a sample older than this cannot testify that a
+# target is up now.
+SCRAPE_STALE_SECONDS = 300
 SHA = re.compile(r'[0-9a-f]{7,40}')
+# OCI-built images are the norm for GKE roles; a Docker-only Accept list makes
+# every one of them read as HTTP 404 MANIFEST_UNKNOWN (`transport_failed`).
+IMAGE_ACCEPT = ', '.join(
+    (
+        'application/vnd.docker.distribution.manifest.v2+json',
+        'application/vnd.docker.distribution.manifest.list.v2+json',
+        'application/vnd.oci.image.manifest.v1+json',
+        'application/vnd.oci.image.index.v1+json',
+    )
+)
 RAMP_NAMES = frozenset(
     {
         'batch-pipeline',
@@ -105,12 +119,18 @@ def image_family(image: str | None) -> str | None:
     return image
 
 
-def serving_revision(service: dict) -> str | None:
-    # Vendored algorithm from omi-workspace infra/rollout/bin/serving_revision.py.
+def serving_arms(service: dict) -> list[dict]:
+    """Every arm that serves traffic, not only a single 100% revision.
+
+    R-20261129-01 lets a deployer hold a split between two revisions (90/10 today),
+    and a routing flag applies to both, so every arm has to be proved. A traffic
+    entry with no revision name, or no traffic at all, is unreadable: the caller
+    refuses rather than proving a subset.
+    """
     traffic = [t for t in service.get('status', {}).get('traffic', []) if t.get('percent')]
-    if len(traffic) == 1 and traffic[0].get('percent') == 100:
-        return traffic[0].get('revisionName')
-    return None
+    if not traffic or any(not t.get('revisionName') for t in traffic):
+        return []
+    return [{'revision': t['revisionName'], 'percent': t['percent']} for t in traffic]
 
 
 class MixedWrite(ValueError):
@@ -197,6 +217,10 @@ class Prover:
     def command(self, argv: list[str], *, empty_ok: bool = False) -> str:
         try:
             result = self.runner(argv, timeout=self.timeout())
+        except subprocess.TimeoutExpired:
+            # A slow read is not a failing read: naming it `command_failed` made a
+            # cold pickaxe look like a broken Git repository.
+            raise Unread(argv[0], 'timeout') from None
         except (OSError, subprocess.SubprocessError):
             raise Unread(argv[0], 'command_failed') from None
         if result.returncode and not (empty_ok and result.returncode == 1):
@@ -207,9 +231,14 @@ class Prover:
         return self.command(['git', '-C', str(self.repo), *args], empty_ok=empty_ok)
 
     def ancestor(self, older: str, newer: str) -> bool:
-        result = self.runner(
-            ['git', '-C', str(self.repo), 'merge-base', '--is-ancestor', older, newer], timeout=self.timeout()
-        )
+        try:
+            result = self.runner(
+                ['git', '-C', str(self.repo), 'merge-base', '--is-ancestor', older, newer], timeout=self.timeout()
+            )
+        except subprocess.TimeoutExpired:
+            raise Unread('git', 'timeout') from None
+        except (OSError, subprocess.SubprocessError):
+            raise Unread('git', 'ancestry_failed') from None
         if result.returncode not in (0, 1):
             raise Unread('git', 'ancestry_failed')
         return result.returncode == 0
@@ -229,17 +258,17 @@ class Prover:
 
     def request(self, url: str, *, registry: bool = False) -> dict:
         auth = 'Bearer ' + self.token()
+        accept = 'application/json'
         if registry:
             auth = 'Basic ' + base64.b64encode(('oauth2accesstoken:' + self.token()).encode()).decode()
-        request = urllib.request.Request(
-            url,
-            headers={
-                'Authorization': auth,
-                'Accept': 'application/vnd.docker.distribution.manifest.v2+json',
-            },
-        )
+            accept = IMAGE_ACCEPT
+        request = urllib.request.Request(url, headers={'Authorization': auth, 'Accept': accept})
         try:
             return self.fetch(request, timeout=self.timeout())
+        except urllib.error.HTTPError as error:
+            # A registry refusal (wrong path, missing manifest, no pull right) is
+            # evidence the read did not answer, not a network fault; keep the code.
+            raise Unread('image' if registry else 'prometheus', f'http_{error.code}') from None
         except (OSError, ValueError, http.client.HTTPException):
             raise Unread('image' if registry else 'prometheus', 'transport_failed') from None
 
@@ -265,7 +294,9 @@ class Prover:
         if not (host == 'gcr.io' or host.endswith('.gcr.io') or host.endswith('-docker.pkg.dev')):
             return None
         manifest = self.request(f'https://{host}/v2/{repository}/manifests/{digest}', registry=True)
-        if 'manifests' in manifest:
+        index = manifest if 'manifests' in manifest else None
+        selected = None
+        if index is not None:
             candidates = [
                 m
                 for m in manifest['manifests']
@@ -273,9 +304,8 @@ class Prover:
             ]
             if len(candidates) != 1:
                 return None
-            manifest = self.request(
-                f"https://{host}/v2/{repository}/manifests/{candidates[0]['digest']}", registry=True
-            )
+            selected = candidates[0]['digest']
+            manifest = self.request(f'https://{host}/v2/{repository}/manifests/{selected}', registry=True)
         config_digest = manifest.get('config', {}).get('digest')
         if not config_digest:
             return None
@@ -291,8 +321,47 @@ class Prover:
                     if line.split()[1] == tree
                 ]
                 sha = witnesses[-1] if witnesses else None
+        if sha is None:
+            sha = self.attested_commit(index, selected, host, repository)
         self.image_commits[image] = sha
         return sha
+
+    def attested_commit(self, index: dict | None, selected: str | None, host: str, repository: str) -> str | None:
+        """Source revision from the image's own build provenance.
+
+        Promoted GKE images are re-tagged digests with no `omi.release.*` labels,
+        so labels cannot bind them. Buildx attaches an in-toto SLSA statement to
+        the index that names the commit it built. A multi-arch index carries one
+        attestation per platform, each annotated with the manifest digest it
+        describes, so the statement must be the one for the selected manifest:
+        a sibling platform's provenance is not evidence about this image, and an
+        unattributed or mismatched statement stays unbound.
+        """
+        if not selected:
+            return None
+        for entry in (index or {}).get('manifests', []):
+            annotations = entry.get('annotations') or {}
+            if annotations.get('vnd.docker.reference.type') != 'attestation-manifest':
+                continue
+            if annotations.get('vnd.docker.reference.digest') != selected:
+                continue
+            attestation = self.request(f'https://{host}/v2/{repository}/manifests/{entry["digest"]}', registry=True)
+            for layer in attestation.get('layers', []):
+                if layer.get('mediaType') != 'application/vnd.in-toto+json':
+                    continue
+                statement = self.request(f'https://{host}/v2/{repository}/blobs/{layer["digest"]}', registry=True)
+                subjects = [(subject.get('digest') or {}).get('sha256') for subject in statement.get('subject') or ()]
+                if selected.split(':', 1)[-1] not in subjects:
+                    continue
+                vcs = (statement.get('predicate') or {}).get('runDetails', {}).get('metadata', {}).get(
+                    'buildkit_metadata', {}
+                ).get('vcs') or {}
+                revision = vcs.get('revision')
+                if isinstance(revision, str) and re.fullmatch(r'[0-9a-f]{40}', revision):
+                    sha = self.commit(revision)
+                    if sha:
+                        return sha
+        return None
 
     @staticmethod
     def cloud_run_format(containers: str) -> str:
@@ -311,21 +380,28 @@ class Prover:
             service = self.json_command(
                 gcloud + ['services', 'describe', name, *options, '--format=json(status.traffic)']
             )
-            revision = serving_revision(service)
-            if not revision:
+            arms = serving_arms(service)
+            if not arms:
                 return [(None, 'unknown')]
-            doc = self.json_command(
-                gcloud + ['revisions', 'describe', revision, *options, self.cloud_run_format('spec.containers')]
-            )
-            container = doc['spec']['containers'][0]
-            env_sha = next(
-                (e.get('value') for e in container.get('env', []) if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'), None
-            )
-            image = container['image']
-            if env_sha:
-                return [(self.commit(env_sha), image)]
-            sha = self.image_commit(image)
-            return [(sha or self.commit(doc.get('metadata', {}).get('labels', {}).get('commit-sha')), image)]
+            commits = []
+            for arm in arms:
+                doc = self.json_command(
+                    gcloud
+                    + ['revisions', 'describe', arm['revision'], *options, self.cloud_run_format('spec.containers')]
+                )
+                container = doc['spec']['containers'][0]
+                env_sha = next(
+                    (e.get('value') for e in container.get('env', []) if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'),
+                    None,
+                )
+                image = container['image']
+                sha = self.commit(env_sha) if env_sha else None
+                if sha is None:
+                    sha = self.image_commit(image)
+                if sha is None:
+                    sha = self.commit(doc.get('metadata', {}).get('labels', {}).get('commit-sha'))
+                commits.append((sha, image))
+            return commits
         if platform == 'cloud-run-job':
             doc = self.json_command(
                 gcloud
@@ -367,17 +443,31 @@ class Prover:
         commits = []
         for pod in pods:
             containers = pod['spec']['containers']
-            images = [
-                c['image']
+            selected = [
+                c
                 for c in containers
                 if c.get('name') == name
                 or c['image'].split('@')[0].rsplit('/', 1)[-1].split(':')[0]
                 in {runtime['current_image'], runtime.get('image'), name}
             ]
-            if not images:
+            if not selected:
                 commits.append((None, 'unknown'))
-            for image in images:
-                commits.append((self.image_commit(image), image))
+            # Cloud Run revisions carry OMI_BACKEND_RELEASE_SHA; GKE pods are
+            # admitted the same way. Prefer it over image labels so an unlabeled
+            # promotion digest does not read as unbound when the pod names its
+            # own release.
+            env_sha = next(
+                (
+                    e.get('value')
+                    for c in selected
+                    for e in c.get('env', []) or []
+                    if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'
+                ),
+                None,
+            )
+            bound = self.commit(env_sha) if env_sha else None
+            for container in selected:
+                commits.append((bound or self.image_commit(container['image']), container['image']))
         return commits
 
     def metric(self, query: str) -> list[list[float]]:
@@ -393,6 +483,138 @@ class Prover:
         if any(not math.isfinite(v) for series in values for v in series):
             raise Unread('prometheus', 'invalid_sample')
         return values
+
+    def matrix(self, query: str, end: float) -> list[dict]:
+        params = urllib.parse.urlencode({'query': query, 'start': end - 1800, 'end': end, 'step': 60})
+        data = self.request(
+            f'https://monitoring.googleapis.com/v1/projects/{self.project}/location/global/'
+            f'prometheus/api/v1/query_range?{params}'
+        )
+        if data.get('status') != 'success' or data.get('data', {}).get('resultType') != 'matrix':
+            raise Unread('prometheus', 'invalid_matrix')
+        return data['data']['result']
+
+    @staticmethod
+    def series_key(metric: dict) -> tuple[tuple[str, Any], ...]:
+        """Pair one series across queries; function results drop the metric name."""
+        return tuple(sorted((name, value) for name, value in metric.items() if name != '__name__'))
+
+    def metric_latest(self, query: str) -> list[dict]:
+        """Latest (value, raw sample age_seconds) per series.
+
+        The write-boundary gate asks whether a target is up now; a single zero
+        sample inside the window is revision churn under R-20261129-01, and the
+        coverage alerts already own sustained outages with a 30m `for`. Returning
+        every sample would make the gate unpassable while a deployer holds 90/10.
+
+        A target that disappears keeps its last value for a staleness window, so
+        the sample's age is part of the answer: anything older than
+        SCRAPE_STALE_SECONDS refuses even when that stale value is 1. The range
+        reply cannot supply that age by itself: every point is stamped with the
+        *evaluation* step and the engine reuses the last raw sample at each step,
+        so a scrape that stopped an hour ago still looks fresh at the current one.
+        `timestamp()` carries the raw sample time for the same series; that is the
+        only stamp this gate trusts, and a series whose raw stamp cannot be paired
+        has an unproved age and is reported stale.
+        """
+        end = time.time()
+        results = self.matrix(query, end)
+        stamps = {
+            self.series_key(series.get('metric') or {}): float(series['values'][-1][1])
+            for series in self.matrix(f'timestamp({query})', end)
+            if series.get('values')
+        }
+        latest = []
+        for series in results:
+            points = series.get('values') or []
+            metric = series.get('metric') or {}
+            if not points:
+                latest.append({'value': float('nan'), 'age': float('inf'), 'metric': metric})
+                continue
+            value = float(points[-1][1])
+            if not math.isfinite(value):
+                raise Unread('prometheus', 'invalid_sample')
+            stamp = stamps.get(self.series_key(metric))
+            age = end - stamp if stamp is not None and math.isfinite(stamp) else float('inf')
+            latest.append({'value': value, 'age': age, 'metric': metric})
+        return latest
+
+    def expected_targets(self, runtime: dict) -> tuple[list[str], dict]:
+        """Scrape targets the runtime currently advertises, plus its waiting pods.
+
+        GKE roles are scraped per pod, so every pod that could serve a scrape is
+        an expected target and a missing one has to be visible by name. A pod
+        that has not started is not a scrape target: the scrape configuration
+        discovers targets from running pods, so an unscheduled (or still
+        starting) Pending pod has no address to scrape and its absence proves no
+        coverage gap. Counting it as expected refuses a healthy job while the
+        deployment waits for capacity (SCA-5183), which says nothing about the
+        evidence the ramp depends on. Those pods are returned separately as
+        capacity so the shortfall stays visible in the output.
+
+        Only `Pending` is excused. `Unknown` means the kubelet stopped reporting
+        for a pod that was serving, which is exactly when its `up` series stops
+        too, so it stays an expected target and must prove coverage. A pod whose
+        phase cannot be read likewise stays expected, so a malformed reply cannot
+        launder a missing target.
+
+        `observed` counts every matching pod that has not finished, including
+        terminating ones, so the caller can tell "the runtime advertises no pod"
+        from "every pod it advertises is on its way out" and refuse the latter.
+
+        The Cloud Run job is a single synthetic exporter whose per-instance
+        series describe ephemeral instances rather than targets, so it reports
+        no names and its presence check is that the exporter answers now.
+        """
+        if runtime['platform'] != 'gke':
+            return [], {'pods': 0, 'unscheduled': 0, 'starting': 0, 'observed': 0}
+        name = runtime.get('deployed_as', runtime['name'])
+        pods = self.json_command(
+            [
+                'kubectl',
+                '--context',
+                f'gke_{self.project}_{self.region}_prod-omi-gke',
+                '-n',
+                'prod-omi-backend',
+                'get',
+                'pods',
+                '-l',
+                f'app.kubernetes.io/name={name}',
+                '-o',
+                'json',
+            ]
+        )['items']
+        targets = []
+        unscheduled = starting = observed = 0
+        for pod in pods:
+            metadata = pod.get('metadata') or {}
+            if not metadata.get('name'):
+                continue
+            phase = (pod.get('status') or {}).get('phase')
+            if phase in ('Succeeded', 'Failed'):
+                continue
+            # Counted before the terminating filter: a runtime whose last pod is
+            # terminating still has a pod the gate must answer for, and its own
+            # scrape target is already gone.
+            observed += 1
+            if metadata.get('deletionTimestamp'):
+                continue
+            if phase == 'Pending':
+                # A bound pod is starting (image pull, init containers); an
+                # unbound one is waiting for capacity. Neither can carry a
+                # scrape series, so neither is evidence that coverage is lost.
+                if (pod.get('spec') or {}).get('nodeName'):
+                    starting += 1
+                else:
+                    unscheduled += 1
+                continue
+            targets.append(metadata['name'])
+        return targets, {
+            'pods': unscheduled + starting,
+            'unscheduled': unscheduled,
+            'starting': starting,
+            'observed': observed,
+        }
 
     def check(self, key: str) -> tuple[bool, str, dict]:
         if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*', key):
@@ -493,21 +715,115 @@ class Prover:
                 print(f"RAMP_PREFLIGHT NOTE scrape_not_applicable runtime={runtime['name']}")
                 continue
             candidates = [
-                job['name']
-                for job in jobs
-                if (runtime['platform'] == 'cloud-run' and job.get('source') == 'prometheus.googleapis.com/omi_')
-                or (runtime['platform'] == 'gke' and job['name'] == runtime['name'] + '-metrics')
+                entry
+                for entry in jobs
+                if (runtime['platform'] == 'cloud-run' and entry.get('source') == 'prometheus.googleapis.com/omi_')
+                or (runtime['platform'] == 'gke' and entry['name'] == runtime['name'] + '-metrics')
             ]
             if len(candidates) != 1:
                 return False, 'scrape_unknown', {'runtime': runtime['name']}
-            job = candidates[0]
-            if job in checked:
+            entry = candidates[0]
+            if entry['name'] in checked:
                 continue
-            checked.add(job)
-            samples = self.metric('min(up{job=' + json.dumps(job) + '})')
-            flat = [v for series in samples for v in series]
-            if not flat or any(not points for points in samples) or any(v != 1 for v in flat):
-                return False, 'scrape_dead', {'key': key, 'job': job, 'up': min(flat) if flat else 'absent'}
+            checked.add(entry['name'])
+            # Routing scope only: an entry whose metrics are not this ramp's
+            # evidence (declared, reviewed) cannot refuse the step. Absence of a
+            # declaration keeps the entry in scope.
+            if entry.get('ramp_coverage') == 'outside':
+                print(
+                    f"RAMP_PREFLIGHT NOTE scrape_out_of_scope job={entry['name']} runtime={runtime['name']}"
+                    f" reason={entry.get('ramp_coverage_reason', '-')}"
+                )
+                continue
+            # An entry may pin the live matcher when the scrape label differs from
+            # its display name (parakeet already does); the name alone can query a
+            # job that never exists and read every healthy scrape as dead.
+            matcher = entry.get('job_matcher') or 'job=' + json.dumps(entry['name'])
+            # Per target, never an aggregate: min(up{...}) collapses the series,
+            # so a dead or stale sibling hides behind a healthy one and the age of
+            # the aggregate says nothing about each expected target.
+            samples = self.metric_latest('up{' + matcher + '}')
+            if not samples:
+                return (
+                    False,
+                    'scrape_dead',
+                    {'key': key, 'job': entry['name'], 'matcher': matcher, 'up': 'absent'},
+                )
+            fresh = [s for s in samples if s['value'] == 1 and s['age'] <= SCRAPE_STALE_SECONDS]
+            expected, capacity = self.expected_targets(runtime)
+            if capacity['pods']:
+                print(
+                    f"RAMP_PREFLIGHT NOTE scrape_capacity job={entry['name']} running={len(expected)}"
+                    f" unscheduled={capacity['unscheduled']} starting={capacity['starting']}"
+                )
+            if not expected and capacity['observed']:
+                # The runtime advertises pods but none of them is a target: they
+                # are all waiting, or all terminating. A job keeps answering from
+                # the last series of a pod that is gone, so the fresh samples
+                # below say nothing here: there is no per-pod coverage to grant.
+                return (
+                    False,
+                    'scrape_no_running_target',
+                    {
+                        'key': key,
+                        'job': entry['name'],
+                        'matcher': matcher,
+                        'pods': capacity['observed'],
+                        'unscheduled': capacity['unscheduled'],
+                        'starting': capacity['starting'],
+                        'series': len(samples),
+                    },
+                )
+            if expected:
+                # Presence per expected pod, matched on the scrape configuration's
+                # `pod` label: `instance` carries the target address (IP:port), not
+                # the pod name, so matching it refuses a healthy scrape. A target
+                # whose series vanished, went down, or aged past the staleness
+                # window is missing by name, so a healthy sibling cannot stand in
+                # for it, and a series without a `pod` label proves no target.
+                missing = [pod for pod in expected if not any(str(s['metric'].get('pod', '')) == pod for s in fresh)]
+                if missing:
+                    return (
+                        False,
+                        'scrape_targets_missing',
+                        {
+                            'key': key,
+                            'job': entry['name'],
+                            'matcher': matcher,
+                            'expected': len(expected),
+                            'missing': len(missing),
+                            'series': len(samples),
+                            'stale': sum(1 for s in samples if s['age'] > SCRAPE_STALE_SECONDS),
+                        },
+                    )
+            else:
+                down = sum(1 for s in samples if s['value'] != 1)
+                if down:
+                    return (
+                        False,
+                        'scrape_dead',
+                        {
+                            'key': key,
+                            'job': entry['name'],
+                            'matcher': matcher,
+                            'down': down,
+                            'stale': sum(1 for s in samples if s['age'] > SCRAPE_STALE_SECONDS),
+                        },
+                    )
+            if not expected and not fresh:
+                return (
+                    False,
+                    'scrape_targets_missing',
+                    {
+                        'key': key,
+                        'job': entry['name'],
+                        'matcher': matcher,
+                        'expected': 1,
+                        'missing': 1,
+                        'series': len(samples),
+                        'stale': sum(1 for s in samples if s['age'] > SCRAPE_STALE_SECONDS),
+                    },
+                )
         rows = self.source('config/feature-flags.yaml')['flags']
         row = next((r for r in rows if r['key'] == key), {})
         clean = (row.get('ramp') or {}).get('clean_metric') or ''

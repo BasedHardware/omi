@@ -32,6 +32,8 @@ class NotificationKind(str, Enum):
     PAYMENT_RECOVERY = 'payment_recovery'
     TRIAL_ENDING = 'trial_ending'
     BILLING_CONFLICT = 'billing_conflict'
+    SILENT_DEVICE = 'silent_device'
+    NEW_OWNER_OFFER = 'new_owner_offer'
 
 
 class NotificationPolicy(str, Enum):

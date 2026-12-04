@@ -14,6 +14,10 @@
 {{- if or (lt $processes 1) (gt $processes 3) }}
 {{- fail "worker.processes must be in [1,3]" }}
 {{- end }}
+{{- /* The worker accepts only ^[1-9][0-9]{0,4}[MG]$ (batch_pipeline_mps) and refuses three clients without it. */}}
+{{- if and (ge $processes 3) (not (regexMatch "^[1-9][0-9]{0,4}[MG]$" (upper (toString (.Values.worker.mpsClientMemoryLimit | default ""))))) }}
+{{- fail "worker.processes 3 runs MPS clients and requires worker.mpsClientMemoryLimit like 7G (digits then M or G; the worker refuses to start without it)" }}
+{{- end }}
 {{- $resources := .Values.resources }}
 {{- if gt $processes 1 }}
 {{- $resources = required (printf "processResources.%d must size the pod for %d worker processes" $processes $processes) (index (.Values.processResources | default dict) (toString $processes)) }}
@@ -86,16 +90,21 @@ spec:
   # unneeded-node timer. Under Recreate, one old pod that hung for its full
   # 1500 s grace kept every replacement from existing while the autoscaler
   # returned nine idle L4 nodes during a stockout (incident SCA-3274, 2026-11-20).
-  # A hung pod now delays only its own replacement.
+  # A hung pod delays only the replacements that wait on it.
+  # maxUnavailable is a pod count (rendered as an integer) or a percentage.
   {{- $maxUnavailable := toString (.Values.rollout | default dict).maxUnavailable }}
-  {{- if not (regexMatch "^([1-9][0-9]?|100)%$" $maxUnavailable) }}
-  {{- fail "rollout.maxUnavailable must be a percentage in [1%, 100%]" }}
+  {{- if not (regexMatch "^([1-9][0-9]?|([1-9][0-9]?|100)%)$" $maxUnavailable) }}
+  {{- fail "rollout.maxUnavailable must be a pod count in [1, 99] or a percentage in [1%, 100%]" }}
   {{- end }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
       maxSurge: 0
+      {{- if hasSuffix "%" $maxUnavailable }}
       maxUnavailable: {{ $maxUnavailable | quote }}
+      {{- else }}
+      maxUnavailable: {{ $maxUnavailable | int }}
+      {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: batch-pipeline-worker
@@ -141,6 +150,7 @@ spec:
           ports:
             - {name: http, containerPort: 8080}
           env:
+            - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
             {{- if not (has "ROLLOUT_POD_TEMPLATE_HASH" $preserveLiveEnv) }}
             # Immutable rollout exporter identity, including supervised GPU children.
             - name: ROLLOUT_POD_TEMPLATE_HASH
@@ -150,7 +160,12 @@ spec:
             - {name: BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS, value: {{ .Values.worker.servingMetricsMinRefreshSeconds | quote }}}
             - {name: BATCH_CONTROL_CANDIDATE_FANOUT, value: {{ .Values.worker.controlCandidateFanout | quote }}}
             - {name: BATCH_ADMISSION_PARALLEL_CALLS, value: {{ .Values.worker.admissionParallelCalls | quote }}}
+            - {name: BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED, value: {{ .Values.worker.dispatchOverlapEnabled | quote }}}
             - {name: BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS, value: {{ .Values.worker.idlePollMaxSeconds | quote }}}
+            # SCA-6363: the queue sampler caps its ready count at the HPA saturation point below; false restores
+            # uncapped counts on every caller in the worker.
+            - {name: BATCH_READY_COUNT_CAP_ENABLED, value: {{ .Values.worker.readyCountCapEnabled | quote }}}
+            - {name: BATCH_READY_COUNT_HPA_CAP, value: {{ include "batch-pipeline-worker.readyCountHpaCap" (dict "Values" .Values "Release" .Release) | quote }}}
             {{- if not (has "FIRESTORE_READ_LEVERS" $preserveLiveEnv) }}
             - {name: FIRESTORE_READ_LEVERS, value: {{ .Values.worker.firestoreReadLevers | quote }}}
             {{- end }}
@@ -207,6 +222,9 @@ spec:
             # Pump processes sharing this pod's GPU; "1" is the single-process kill switch.
             - {name: BATCH_PIPELINE_WORKER_PROCESSES, value: {{ $processes | quote }}}
             - {name: BATCH_PIPELINE_WORKER_IO_CONCURRENCY, value: {{ .Values.worker.ioConcurrency | default 5 | quote }}}
+            {{- with .Values.worker.mpsClientMemoryLimit }}
+            - {name: BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT, value: {{ . | quote }}}
+            {{- end }}
             # Prepare the budgeted flight prefix before the GPU lock; "false" is the kill switch.
             - {name: BATCH_PIPELINE_PREPARE_FLIGHT_ENABLED, value: {{ .Values.worker.prepareFlightEnabled | quote }}}
             - {name: BATCH_PIPELINE_WORKER_ENABLED, value: "true"}
@@ -239,11 +257,19 @@ spec:
               value: ""
               {{- end }}
             {{- end }}
-            - {name: BATCH_PIPELINE_SHARED_LIVE_ENABLED, value: "false"}
             - {name: BATCH_PIPELINE_POOL_KIND, value: dedicated_batch}
             - {name: BATCH_PIPELINE_WORDS_PROVIDER, value: parakeet}
             - {name: BATCH_PIPELINE_DIARIZER, value: pyannote}
             - {name: OMI_FIRESTORE_DATA_PLANE_PROJECT, value: {{ required "explicit customer data plane project required" .Values.dataPlaneProject | quote }}}
+{{- if .Values.firestoreDatabaseId }}
+{{- if eq .Values.stage "dev" }}{{ fail "firestoreDatabaseId would retarget dev-local clients; dev sets firestoreDataPlaneDatabaseId" }}{{ end }}
+            - {name: FIRESTORE_DATABASE_ID, value: {{ .Values.firestoreDatabaseId | quote }}}
+            # The bare-ADC client refuses a named database, so the switch pins the customer project too (SCA-6184).
+            - {name: OMI_CUSTOMER_DATA_PROJECT, value: {{ .Values.dataPlaneProject | quote }}}
+{{- end }}
+{{- if .Values.firestoreDataPlaneDatabaseId }}
+            - {name: OMI_FIRESTORE_DATA_PLANE_DATABASE_ID, value: {{ .Values.firestoreDataPlaneDatabaseId | quote }}}
+{{- end }}
             - {name: OMI_ENV_STAGE, value: {{ .Values.stage | quote }}}
             - {name: BATCH_PIPELINE_NAMESPACE, value: {{ .Values.namespace | quote }}}
             - {name: BUCKET_BATCH_PIPELINE, value: {{ required "dedicated staging bucket required" .Values.bucket | quote }}}

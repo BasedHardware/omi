@@ -18,14 +18,20 @@ from typing import Any, Callable, Literal
 from google.cloud import firestore
 
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database._client import get_firestore_client
-from database.conversation_terminal_effects import refresh_terminal_visibility_after_commit
+from database.conversation_terminal_effects import (
+    begin_terminal_transaction_attempt,
+    refresh_terminal_visibility_after_commit,
+    terminal_title_drop_after_commit,
+)
 from database import conversation_finalization_jobs as jobs_db
 from database import recording_sessions as recording_sessions_db
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.conversation_terminal_title import (
     TERMINAL_SIZE_HEADROOM_BYTES,
     kept_row_terminal_update,
+    publish_terminal_title_drops,
     user_time_zone,
 )
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
@@ -76,6 +82,7 @@ def _complete_oversized_in_progress_conversation_txn(
     a live lease refuses; both refusals resolve without operator action (the
     lease expires or the deletion finishes), leaving the row exactly as it was.
     """
+    begin_terminal_transaction_attempt()
     snapshot = conversation_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
         return 'missing'
@@ -156,19 +163,22 @@ def complete_oversized_in_progress_conversation(
     if quiet_before.tzinfo is None:
         quiet_before = quiet_before.replace(tzinfo=timezone.utc)
     transactional = firestore.transactional(_complete_oversized_in_progress_conversation_txn)
-    outcome = transactional(
-        client.transaction(),
-        conversation_ref,
-        quiet_before,
-        uid,
-        lambda zone_uid: user_time_zone(client, zone_uid),
-        conversation_id=conversation_id if recovery_fences else None,
-        recording_sessions_collection=(
-            user_ref.collection(recording_sessions_db.RECORDING_SESSIONS_COLLECTION) if recovery_fences else None
-        ),
-        account_deletion_ref=(client.collection('account_deletions').document(uid) if recovery_fences else None),
-        now=now,
-    )
+    with terminal_title_drop_after_commit(publish_terminal_title_drops), bump_conversation_epoch(
+        uid, conversation_id, writer=EpochWriter.TERMINAL_REPAIR
+    ):
+        outcome = transactional(
+            client.transaction(),
+            conversation_ref,
+            quiet_before,
+            uid,
+            lambda zone_uid: user_time_zone(client, zone_uid),
+            conversation_id=conversation_id if recovery_fences else None,
+            recording_sessions_collection=(
+                user_ref.collection(recording_sessions_db.RECORDING_SESSIONS_COLLECTION) if recovery_fences else None
+            ),
+            account_deletion_ref=(client.collection('account_deletions').document(uid) if recovery_fences else None),
+            now=now,
+        )
     if outcome == 'closed':
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
     return outcome

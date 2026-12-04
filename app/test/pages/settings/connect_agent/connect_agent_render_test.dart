@@ -12,8 +12,12 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/widgets/ask_agent_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
+import 'package:omi/pages/home/widgets/recap_notification_sheet.dart';
+import 'package:omi/pages/settings/connect_agent/connect_ai_prompt_page.dart';
+import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/ui/ui.dart';
 
+import '../../../helpers/daily_summary_fixtures.dart';
 import '../../../helpers/sfpro_font_fixtures.dart';
 import 'connect_agent_fixture.dart';
 
@@ -59,8 +63,8 @@ Future<void> _loadFonts() async {
 
 /// On a phone, text with no family (the app bar title) uses the system font; the test engine's
 /// default is a placeholder face, so the evidence theme names SF Pro for it.
-ThemeData _evidenceTheme() {
-  final theme = buildOmiTheme(brightness: Brightness.dark);
+ThemeData _evidenceTheme([Brightness brightness = Brightness.dark]) {
+  final theme = buildOmiTheme(brightness: brightness);
   return theme.copyWith(
     appBarTheme: theme.appBarTheme.copyWith(
       titleTextStyle: theme.appBarTheme.titleTextStyle?.copyWith(fontFamily: 'SF Pro Display'),
@@ -86,6 +90,13 @@ void main() {
 
   Future<void> writeFrame(WidgetTester tester, String name) async {
     if (output.isEmpty) return;
+    // Logo PNGs decode off the fake clock: let them land before the frame is captured.
+    await tester.runAsync(() async {
+      for (final element in find.byType(Image).evaluate()) {
+        await precacheImage((element.widget as Image).image, element);
+      }
+    });
+    await tester.pump();
     await tester.runAsync(() async {
       final render = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
       final image = await render.toImage(pixelRatio: 3);
@@ -103,17 +114,22 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   }
 
-  Future<FakeAgentBackend> pump(WidgetTester tester, FakeAgentBackend backend, {Widget? home}) async {
+  Future<FakeAgentBackend> pump(
+    WidgetTester tester,
+    FakeAgentBackend backend, {
+    Widget? home,
+    Brightness brightness = Brightness.dark,
+  }) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+    OmiColors.active = OmiColors.forBrightness(brightness);
     await tester.pumpWidget(RepaintBoundary(
       key: boundary,
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: _evidenceTheme(),
+        theme: _evidenceTheme(brightness),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: home ?? ConnectAgentPage(service: backend.service()),
@@ -122,6 +138,121 @@ void main() {
     await settle(tester);
     return backend;
   }
+
+  testWidgets('P1 Connect AI prompt', (tester) async {
+    final backend = FakeAgentBackend();
+    await pump(tester, backend, home: ConnectAiPromptPage(service: backend.service(), track: (_, __) {}));
+    await shoot(tester, 'p1-connect-ai-prompt');
+  });
+
+  testWidgets('P1L Connect AI prompt, light', (tester) async {
+    final backend = FakeAgentBackend();
+    await pump(
+      tester,
+      backend,
+      home: ConnectAiPromptPage(service: backend.service(), track: (_, __) {}),
+      brightness: Brightness.light,
+    );
+    await shoot(tester, 'p1l-connect-ai-prompt-light');
+  });
+
+  testWidgets('P3L Claude sheet, light', (tester) async {
+    await pump(tester, FakeAgentBackend(), brightness: Brightness.light);
+    await tester.tap(find.byKey(const ValueKey('connect_agent_claude')));
+    await settle(tester);
+    await shoot(tester, 'p3l-claude-connect-sheet-light');
+  });
+
+  testWidgets('P4 gear callout after the X, light', (tester) async {
+    final gear = GlobalKey();
+    final backend = FakeAgentBackend();
+    await pump(
+      tester,
+      backend,
+      brightness: Brightness.light,
+      home: Builder(
+        builder: (context) => Scaffold(
+          appBar: AppBar(
+            title: const Text('Home'),
+            actions: [
+              IconButton(key: gear, icon: Icon(Icons.settings, color: OmiColors.textSecondary), onPressed: () {}),
+            ],
+          ),
+          body: Center(
+            child: TextButton(
+              onPressed: () => ConnectAiPromptPage.present(
+                context,
+                service: backend.service(),
+                track: (_, __) {},
+                settingsAnchor: gear,
+              ),
+              child: const Text('present'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('present'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('connect_ai_prompt_close')));
+    await settle(tester);
+    await shoot(tester, 'p4-gear-callout-light');
+    await tester.tap(find.byKey(const ValueKey('settings_gear_hint_got_it')));
+    await settle(tester);
+  });
+
+  testWidgets('P5 Connect AI prompt scrolled, light', (tester) async {
+    final backend = FakeAgentBackend();
+    await pump(
+      tester,
+      backend,
+      home: ConnectAiPromptPage(service: backend.service(), track: (_, __) {}),
+      brightness: Brightness.light,
+    );
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await settle(tester);
+    await shoot(tester, 'p5-connect-ai-prompt-scrolled-light');
+  });
+
+  testWidgets('R1 recap notification ask, light', (tester) async {
+    await pump(
+      tester,
+      FakeAgentBackend(),
+      brightness: Brightness.light,
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => showRecapNotificationSheet(
+                context,
+                check: RecapNotificationCheck(recap: sampleRecap(), status: OmiPermissionStatus.askable),
+                track: (_, __) {},
+                request: () async => true,
+                openSettings: () async => true,
+              ),
+              child: const Text('ask'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('ask'));
+    await settle(tester);
+    await shoot(tester, 'r1-recap-notification-ask-light');
+  });
+
+  testWidgets('P2 Connect AI prompt with ChatGPT connected and Muse waiting', (tester) async {
+    final backend = FakeAgentBackend(chatGptConnected: true, keys: {'Muse': null});
+    await pump(tester, backend, home: ConnectAiPromptPage(service: backend.service(), track: (_, __) {}));
+    await shoot(tester, 'p2-connect-ai-prompt-connected');
+  });
+
+  testWidgets('P3 Claude sheet', (tester) async {
+    await pump(tester, FakeAgentBackend());
+    await tester.tap(find.byKey(const ValueKey('connect_agent_claude')));
+    await settle(tester);
+    await shoot(tester, 'p3-claude-connect-sheet');
+  });
 
   testWidgets('1 hub', (tester) async {
     await pump(

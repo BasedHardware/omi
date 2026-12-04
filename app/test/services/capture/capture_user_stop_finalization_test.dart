@@ -3,13 +3,14 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/gen/phone_mic_pigeon.g.dart';
 import 'package:omi/services/capture/capture_end.dart';
+import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
@@ -48,42 +49,6 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  group('phone recording', () {
-    Future<void> recordPhone() async {
-      await world.startLiveCapture();
-      final sessionId = world.hostApi.lastStartSessionId!;
-      world.emitNativeState(PhoneMicCaptureState.running);
-      world.injectAudioFrames(50, sessionId: sessionId);
-      await world.settle();
-      expect(world.socket!.sentBinary, isNotEmpty);
-    }
-
-    test('Stop sends one user_stop after the last audio and right before close', () async {
-      await recordPhone();
-      final socket = world.socket!;
-
-      await world.stopLiveCapture();
-
-      expect(socket.closeCalls, 1);
-      expectUserStopThenClose(socket);
-    });
-
-    test('a socket drop and its reconnect send no user_stop; the later Stop sends one', () async {
-      await recordPhone();
-      final dropped = world.socket!;
-
-      dropped.emitClose(1006);
-      await world.settle();
-      await world.elapse(const Duration(seconds: 5));
-      expect(world.sockets.length, greaterThan(1), reason: 'the drop must reconnect');
-      expect(userStops(), 0);
-
-      await world.stopLiveCapture();
-      expect(dropped.wire.where(isUserStop), isEmpty);
-      expectUserStopThenClose(world.socket!);
-    });
-  });
-
   group('pendant', () {
     Future<void> connectPendant() async {
       world.deviceConnection = ScriptedDeviceConnection(orphanDeviceId: pendant.id);
@@ -105,7 +70,7 @@ void main() {
       expectUserStopThenClose(socket);
     });
 
-    test('session roll and capture-end signal both release the active recording before reporting', () async {
+    test('session roll and capture end release before reporting even if speech telemetry throws', () async {
       await connectPendant();
       final controller = world.controller;
       final recording = controller.activeRecordingId;
@@ -119,7 +84,19 @@ void main() {
         now: world.clock.now,
       );
       controller.installMobileStandardBatch(lane);
-      lane.onSpeech!(recording, world.clock.now());
+      var analyticsAttempts = 0;
+      controller.homeRowTelemetry = HomeRowTelemetry(
+        elapsedMs: () => 1000,
+        appState: () => HomeRowClockStartedSurface.foregroundPreviewOff,
+        holdEnabled: () => true,
+        identityEpoch: () => 1,
+        emit: (_) {
+          analyticsAttempts++;
+          throw StateError('analytics failed');
+        },
+      )..batchFrame((recordingId: recording!, windowRevision: 1));
+      lane.onSpeech!(recording, world.clock.now(), 1);
+      expect(analyticsAttempts, 1);
       final events = <(String, String)>[];
       controller.onMobileBatchCaptureEnded = (id) => events.add(('release', id));
       controller.captureEndReporter = _RecordingEndReporter((signal) {

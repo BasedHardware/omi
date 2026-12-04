@@ -12,10 +12,12 @@ EXPECTED_FIELD_KEYS = (
     ('batch_pipeline_prod_jobs', 'packing_observation'),
     ('conversations', 'live_transcript_replay_receipt'),
     ('conversations', 'owner_recognition_diagnostics'),
+    ('llm_gateway_attempts', 'keyed_notes_result'),
     ('screen_activity', 'ocrText'),
     ('screen_activity', 'windowTitle'),
     ('sync_backfill_pending', 'payload'),
     ('sync_backfill_sequencer', 'active_payload'),
+    ('transcript_parts', 'parts'),
 )
 
 
