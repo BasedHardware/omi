@@ -9,6 +9,7 @@ from threading import Lock
 import uuid
 from time import monotonic, time as wall_time
 
+from database.batch_engine_pin import require_python_admission
 from database.batch_pipeline_store import Store, Transaction, pull_operation
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_recovery_fence import RecoveryFence
@@ -448,6 +449,7 @@ class Scheduler:
         policy = policy or resolve_batch_policy(item.owner_id)
         key = owner_key(item.owner_id)
         owner = tx.get('owners', key)
+        require_python_admission(owner)
         watermark = owner.get('watermark')
         job = {
             # Unstamped work keeps the legacy document shape; readers default to None.
