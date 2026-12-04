@@ -27,6 +27,11 @@ if [[ -z "${FIRESTORE_EMULATOR_HOST:-}" ]]; then
   exit 2
 fi
 
+if [[ ! "$FIRESTORE_EMULATOR_HOST" =~ ^(127\.0\.0\.1|localhost|\[::1\]):[0-9]+$ ]]; then
+  echo "A loopback Firestore emulator is required for these proofs" >&2
+  exit 2
+fi
+
 PYTHON="${PYTHON:-python}"
 
 export GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT:-demo-omi-isolated-tests}"
@@ -135,6 +140,18 @@ run_proof "v3 locked-closure allowance (heavy closure custody, kill switches, ba
 # compared after every builder pass. The suite's own docstring lists what is real and what is faked.
 run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_outline_keep_stored_firestore.py
+# Two accounts in one database, one admitted to summary_as_written: the real summary stage (lease, claim, early
+# done, settle) with a stream request at three moments of the pass. The baseline is refused while the builder
+# holds the summary; the experiment's request gets the sections as written and the stored summary; same document.
+run_proof "v3 summary followed while the builder writes it, against the baseline (stream route, lease, feed)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_summary_as_written_firestore.py
+# Three accounts in one database, one admitted to end_lock_priority: a user's End arrives while a background
+# builder pass holds the account's lock in a row of outline model calls (a stand-in model, one second a call).
+# The baseline is answered busy and retried on the queue's backoff; the experiment's End waits, the background
+# pass stops before its next call, and the account ends with the documents main writes when the End's pass
+# plans the same recordings itself. No stretch is put to the model twice. About 25 s.
+run_proof "v3 user End against a background pass on the builder lock, with the baseline (lease, wait, yield, same documents)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_end_lock_priority_firestore.py
 run_proof "desktop screen sync frame request delivery, expiry and quota" \
   "$PYTHON" -m pytest -q tests/integration/test_screen_sync_frame_queue_emulator.py
 
@@ -164,9 +181,10 @@ run_proof "record replay (capture, admission, titling and scoped receipts)" \
   tests/integration/test_replay_harness_titling_firestore.py
 
 # The committed 120-transition privacy smoke plus mutation controls; the full
-# qualification corpus stays on the explicit heavy-lane Make target.
+# qualification corpus stays on the explicit heavy-lane Make target. Each replay owns a synthetic
+# namespace. Two pytest workers share the loopback emulator and run the same cases in less wall time.
 run_proof "privacy cache replay (120-transition smoke and catch proofs)" \
-  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_replay_harness_privacy_firestore.py
+  "$PYTHON" -m pytest -q -n 2 --dist=worksteal -p no:cacheprovider tests/integration/test_replay_harness_privacy_firestore.py
 
 # Job-store conformance (legacy-retire lane 12): sim + Firestore emulator legs here; the Postgres leg
 # skips in CI (no Postgres service, decision S6) and is proven locally/staging.

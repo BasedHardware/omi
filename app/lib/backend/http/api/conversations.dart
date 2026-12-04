@@ -60,6 +60,7 @@ bool isBenignInProgressConversationCreateStatus(int statusCode) => statusCode ==
 /// so this is "result to come", the same outcome as the 404 for a recording the server already
 /// closed, and not "audio not received". Off, the header is not read and the answer is the baseline.
 const endAcceptedHeader = 'x-omi-end-accepted';
+const endCutAtHeader = 'x-omi-end-cut-at';
 
 bool endAcceptedWithNoConversationYet(http.Response response) =>
     ReliabilityExperiments.enabled('end_open_conversation') && response.headers[endAcceptedHeader] == 'pending';
@@ -168,7 +169,8 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   if (response.statusCode == 200) {
     if (endAcceptedWithNoConversationYet(response)) {
       Logger.debug('processInProgressConversation: End stored; its conversation has not landed yet');
-      return InProgressProcessOutcome(absence: ProcessAbsence.notFound, endStoredAt: endedAt);
+      final storedAt = DateTime.tryParse(response.headers[endCutAtHeader] ?? '');
+      return InProgressProcessOutcome(absence: ProcessAbsence.notFound, endStoredAt: storedAt ?? endedAt);
     }
     final parsed = CreateConversationResponse.fromGeneratedWireJson(jsonDecode(response.body) as Map<String, dynamic>);
     if (parsed.conversation == null) {

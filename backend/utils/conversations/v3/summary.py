@@ -13,15 +13,17 @@ import base64
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 from fastapi import HTTPException
 
+from config import reliability_experiments
 from config.conversations_v3 import live_recap_enabled
 from config.llm_spend import background_flex_retry_enabled, v3_summary_first_open_gating_enabled
 from database import conversations_v3 as store
 from models.conversation import Conversation
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
-from utils.conversations.v3 import models, planner, policy, recap_telemetry, visibility
+from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, summary_feed, visibility
 from utils.conversations.v3.triggers import enqueue
 from utils.observability.fallback import record_fallback
 from utils.executors import run_blocking, db_executor, llm_executor
@@ -105,6 +107,39 @@ def paid_notes_refused(uid, row):
 
 
 _LIVE_UNAVAILABLE = 'error: {"detail":"live_recap_unavailable"}\n\n'
+_POLL_DETAIL = 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
+# The app reads this frame as "another writer holds the summary" and polls, keeping the sections it has.
+_IN_PROGRESS = 'error: {"detail":"summary_in_progress"}\n\n'
+_FRAMES = SimpleNamespace(
+    section=section_frame, done=done, unavailable=lambda: _POLL_DETAIL, in_progress=lambda: _IN_PROGRESS
+)
+
+
+async def follow_writer(uid, row, refused, read_row):
+    """Experiment summary_as_written: the stream's answer when ``prepare`` met another summary writer.
+
+    Baseline, and whenever there is nothing to follow, the 409 stands (None is returned and the caller
+    re-raises it). On, the request follows the builder pass that is writing this conversation's summary:
+    its sections as they are generated, then ``done`` with the stored row (summary_feed.py). ``read_row``
+    is the route's own row read.
+    """
+    if refused.status_code != 409 or refused.detail != 'summary_in_progress':
+        return None
+    await reliability_experiments.warm(uid)
+    if not summary_feed.enabled(uid):
+        return None
+
+    async def read():
+        return await run_blocking(db_executor, read_row, uid, row['id'])
+
+    async def current_generation(token):
+        try:
+            await run_blocking(db_executor, leases.require_current, uid, 'summary-' + row['id'], token)
+        except Conflict:
+            return False
+        return True
+
+    return await summary_feed.following(uid, row, read, _FRAMES, current_generation=current_generation)
 
 
 def _record(observation: recap_telemetry.RecapObservation | None, outcome: str) -> None:

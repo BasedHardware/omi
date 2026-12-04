@@ -78,10 +78,14 @@ void main() {
         structured: Structured('', ''),
         status: ConversationStatus.in_progress,
       );
-      http.Response answer(String? accepted) => http.Response(
+      http.Response answer(String? accepted, {DateTime? cut}) => http.Response(
             jsonEncode({'conversation': recording.toJson(), 'messages': []}),
             200,
-            headers: {'content-type': 'application/json', if (accepted != null) endAcceptedHeader: accepted},
+            headers: {
+              'content-type': 'application/json',
+              if (accepted != null) endAcceptedHeader: accepted,
+              if (cut != null) endCutAtHeader: cut.toIso8601String()
+            },
           );
       addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
 
@@ -101,6 +105,10 @@ void main() {
       outcome =
           await processInProgressConversationOutcome(endedAt: endedAt, sendRequest: (_) async => answer('pending'));
       expect(outcome.endStoredAt, endedAt);
+      final serverCut = endedAt.add(const Duration(hours: 1));
+      outcome = await processInProgressConversationOutcome(
+          endedAt: endedAt, sendRequest: (_) async => answer('pending', cut: serverCut));
+      expect(outcome.endStoredAt, serverCut);
       outcome = await processInProgressConversationOutcome(
           endedAt: endedAt, sendRequest: (_) async => answer('conversation'));
       expect(outcome.endStoredAt, isNull);

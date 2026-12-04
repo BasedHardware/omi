@@ -34,6 +34,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_generation.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
+import 'package:omi/pages/conversation_detail/summary_order_guard.dart';
 
 export 'package:omi/pages/conversation_detail/conversation_summary_generation.dart';
 import 'package:omi/utils/logger.dart';
@@ -1366,6 +1367,7 @@ class ConversationDetailProvider extends ChangeNotifier
     }
     final generation = ++_refreshGeneration;
     final speakerGeneration = _speakerEditGeneration;
+    final askedWhileDone = read == null && SummaryOrderGuard.done(conversationOrNull);
     if (trackLoad) {
       detailLoad = ConversationDetailLoad.loading;
       notifyListeners();
@@ -1390,6 +1392,11 @@ class ConversationDetailProvider extends ChangeNotifier
         speakerGeneration != _speakerEditGeneration ||
         conversationOrNull?.id != openedId) {
       return false;
+    }
+    final stale = SummaryOrderGuard.stale(conversationOrNull, updatedConversation, askedWhileDone: askedWhileDone);
+    if (stale) {
+      await refreshConversation(trackLoad: trackLoad);
+      return false; // The requested answer was dropped, even if the retry succeeded.
     }
     if (updatedConversation != null || inaccessible) _detailAccessUnavailable = inaccessible;
     if (updatedConversation != null) {

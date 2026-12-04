@@ -50,6 +50,7 @@ from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactRead
 from utils.batch_pipeline.projection_parts import split_result, bounded_projection_words
 from utils.batch_pipeline.projection_segments import projection_segments
 from utils.conversations.final_pass_assignment import assign_words
+from utils.conversations.v3 import summary_timing
 from utils.conversations.final_pass_errors import error_details
 from utils.conversations import final_pass_split as splitting
 from utils.conversations.final_pass_dependencies import transient_cause
@@ -344,13 +345,13 @@ def clip_turns(turns, spans) -> list[dict]:
 
 
 def read_unit_references(
-    store, uid, conversation, units, read_budget, diagnostics, failure_context: UnitFailureContext
+    store, uid, conversation, units, read_budget, diagnostics, failure_context: UnitFailureContext, load=None
 ):
     references, errors, shared, absent = {}, [], [], []
     for unit in units:
         read_budget.timeout(3)
         try:
-            reference = load_reference(
+            reference = (load or load_reference)(
                 store, uid, unit, conversation.id, read_budget=read_budget, source_ids=receipt_sources(conversation)
             )
             if reference is None:
@@ -626,6 +627,8 @@ def run_batch_final_pass(uid, conversation, receipt, *, load_prints, apply, requ
     from utils.observability.owner_recognition_diagnostics import final_pass_availability
     from config.batch_conversation_speakers import has_batch_authority, final_pass_switch_enabled
 
+    # The summary pass's clock (measurement only): the evidence part of the speaker step ends here.
+    summary_timing.mark('speaker_evidence')
     if not final_pass_enabled_for(uid, conversation.transcript_segments):
         final_pass_availability(
             'disabled'

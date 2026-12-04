@@ -321,6 +321,7 @@ from utils.other.storage import (
 from utils.conversations.v3 import Conflict as V3Conflict
 from utils.conversations.v3 import live_tail as v3_live_tail
 from utils.conversations.v3 import policy as v3_policy, service as v3_service
+from utils.conversations.v3 import summary_timing as v3_summary_timing
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, MIN_TASK_WORDS, text_word_count
 
 logger = logging.getLogger(__name__)
@@ -3090,6 +3091,7 @@ def _process_conversation_steps(
     # Everything below reads speaker_id as one voice; capture only guarantees that per piece.
     yield
     require_request_budget()
+    v3_summary_timing.mark('context')
     with identity_pass(None if already_observed else 'first'):
         speaker_receipt_applied = (
             False
@@ -3098,6 +3100,7 @@ def _process_conversation_steps(
         )
     if speaker_receipt_observer is not None:
         speaker_receipt_observer(speaker_receipt_applied)
+    v3_summary_timing.mark('speaker_final_pass')
 
     yield
     require_request_budget()
@@ -3106,6 +3109,7 @@ def _process_conversation_steps(
     if person_ids:
         people_data = call_from_segments_enrichment(users_db.get_people_by_ids, uid, list(set(person_ids)))
         people = Person.deserialize_many_safe(people_data)
+    v3_summary_timing.mark('people')
 
     decisions: list[RelevanceDecision] = []
     llm_hashes: dict[str, str] = {}
@@ -3141,6 +3145,7 @@ def _process_conversation_steps(
         )
     else:
         structured, discarded = _get_structured(uid, language_code, conversation, **structure_inputs)
+    v3_summary_timing.mark('notes')
     yield
     if revision_checkpoint is not None:
         # The notes agent ran for minutes; a sync write that landed meanwhile makes the persist fence refuse
@@ -3279,6 +3284,8 @@ def _process_conversation_steps(
         persisted = lifecycle_service.create_completed_conversation(uid, payload, idempotent=True)
     else:
         persisted = persist_with_fences(payload)
+    if persisted:
+        v3_summary_timing.mark('persist')
     if persisted and settle_manual_deferral:
         conversation.deferred = False
     if recovery_minimum_fallback or historical or content_excluded or empty_structure_minimum_applied:
@@ -3377,6 +3384,7 @@ def _process_conversation_steps(
             except Exception as e:
                 logger.error(f"Error during folder assignment for conversation {conversation.id}: {e}")
 
+        v3_summary_timing.mark('folder')
         yield
         if not discarded:
             # Analytics tracking
@@ -3436,6 +3444,7 @@ def _process_conversation_steps(
                 'suggested_summarization_apps': conversation.suggested_summarization_apps,
             }
             conversations_db.update_conversation(uid, conversation.id, app_updates)
+            v3_summary_timing.mark('apps')
             if explicit_reprocess:
                 if explicit_selection_failures:
                     # A typed provider failure can replay the request. Leave the
@@ -3564,6 +3573,7 @@ def _process_conversation_steps(
             conversation_id=conversation.id,
         ) from failure
     complete_explicit(uid, conversation, trigger)
+    v3_summary_timing.mark('effects')
     logger.info(f'process_conversation completed conversation.id= {conversation.id}')
     return conversation
 

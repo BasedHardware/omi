@@ -73,7 +73,15 @@ def scenario_overlay(
     payload = {**payload, 'env': env, 'name': f'scenario:{scenario.name}'}
     if arm:
         extra = Overlay.from_mapping(arm)
-        payload['env'] = {**env, **extra.env}
+        merged = {**env, **extra.env}
+        # An arm env name ending in ``+`` adds to the scenario's own comma list instead of replacing it: one
+        # more experiment on top of whatever each scenario already runs with.
+        for name in [name for name in merged if name.endswith('+')]:
+            if not name[:-1].isidentifier() or name[:-1] in extra.env:
+                raise ValueError('invalid or conflicting additive environment key', name)
+            added = merged.pop(name)
+            merged[name[:-1]] = ','.join(part for part in (env.get(name[:-1], ''), added) if part)
+        payload['env'] = merged
         for key in ('serving', 'gates', 'model_config'):
             payload[key] = {**(payload.get(key) or {}), **getattr(extra, key)}
         payload['strict'] = bool(payload.get('strict')) or extra.strict

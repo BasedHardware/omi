@@ -15,6 +15,7 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_markdown_widget.dart';
 import 'package:omi/pages/conversation_detail/live_conversation_refresher.dart';
+import 'package:omi/pages/conversation_detail/summary_order_guard.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -405,7 +406,9 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
       }
       return;
     }
-    if (widget.conversation.v3?.summaryCoversThrough != null) {
+    // Experiment summary_as_written: a rewrite clears the coverage stamp but leaves the stored summary.
+    if (widget.conversation.v3?.summaryCoversThrough != null ||
+        SummaryOrderGuard.storedSummary(widget.conversation) != null) {
       _finish();
       return;
     }
@@ -526,13 +529,16 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
           ),
         ),
       ),
-      if (_sections.isEmpty)
-        const SliverToBoxAdapter(child: _SummarySkeleton())
-      else
+      if (_sections.isNotEmpty)
         ConversationMarkdownSliver(
           key: const Key('live_summary_sections'),
           content: _sections.join('\n\n'),
-        ),
+        )
+      // Experiment summary_as_written: the summary already stored stays until the new one streams in.
+      else if (SummaryOrderGuard.storedSummary(widget.conversation) case final stored?)
+        ConversationMarkdownSliver(key: const Key('live_summary_kept'), content: stored)
+      else
+        const SliverToBoxAdapter(child: _SummarySkeleton()),
     ]);
   }
 

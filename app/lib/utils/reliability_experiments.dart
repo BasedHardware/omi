@@ -131,6 +131,18 @@ class ReliabilityExperiments {
         'phone\'s recogniser\'s phrases are joined into one paragraph of the draft (a new one after a 3 s pause or '
         '600 characters) instead of one line per phrase. Off: the phone\'s recogniser comes first and the vendor fills its holes, an '
         'End leaves the live words as they are, and the End request carries no words.',
+    'summary_as_written': 'The summary reaches the screen as soon as the server has it. (1) An End the server '
+        'stored before its conversation existed (the answer names none) looks for that conversation in the '
+        'recent rows 1.5 s and 4 s after the answer, and on each later Home row re-read, and starts the '
+        'fast_end_feedback waiting requests for the row that carries the same End time; without '
+        'fast_end_feedback it does nothing. (2) While a summary is being written over one already stored '
+        '(a rewrite after late speech, or text stored before the row reads done), the conversation page keeps '
+        'the stored summary under the "writing" line until streamed sections or the new summary arrive, and '
+        'shows it instead of "Something went wrong" when the stream fails. (3) A detail read that was requested '
+        'before the app learned the summary is done cannot put the open conversation back to writing; it is '
+        'dropped and the page reads once more. Off: an '
+        'End without a named conversation starts no waiting request, a conversation being written shows the '
+        'skeleton, and a newer detail request supersedes an older request.',
     'wal_index_journal': 'The index of recorded audio files (wals.json) is saved by appending. Each save adds one '
         'checksummed record with the changed rows to wals.journal and flushes it, instead of writing the whole index. '
         'The whole index is written only at a checkpoint: after the first save for snapshots up to 4 MiB, or when the '

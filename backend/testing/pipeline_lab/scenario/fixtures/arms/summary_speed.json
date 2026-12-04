@@ -1,0 +1,12 @@
+{
+  "baseline": "off",
+  "arms": [
+    {"name": "off"},
+    {
+      "name": "on",
+      "env": {
+        "OMI_RELIABILITY_EXPERIMENTS+": "parallel_speaker_evidence,summary_as_written,busy_task_retry_answer,end_lock_priority"
+      }
+    }
+  ]
+}

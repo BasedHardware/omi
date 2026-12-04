@@ -23,6 +23,7 @@ abstract final class ReliabilityFlags {
     'no_live_player': _NoLivePlayer.enabledFlag,
     'title_at_end': _TitleAtEnd.enabledFlag,
     'live_words_cascade': _LiveWordsCascade.enabledFlag,
+    'summary_as_written': _SummaryAsWritten.enabledFlag,
     'wal_index_journal': _WalIndexJournal.enabledFlag,
   };
 
@@ -86,6 +87,10 @@ abstract final class _TitleAtEnd {
 
 abstract final class _LiveWordsCascade {
   static const enabledFlag = 'live_words_cascade';
+}
+
+abstract final class _SummaryAsWritten {
+  static const enabledFlag = 'summary_as_written';
 }
 
 abstract final class _WalIndexJournal {

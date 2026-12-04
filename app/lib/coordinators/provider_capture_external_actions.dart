@@ -157,6 +157,16 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
       }
     }
     unawaited(v3.refreshAfterManualFinish().catchError((Object _) {}));
+    final endStoredAt = result == null ? outcome?.endStoredAt : null;
+    if (endStoredAt != null) {
+      // Experiment summary_as_written: this End named no conversation; find the one it closed.
+      v3.seekConversationOfStoredEnd(endStoredAt,
+          // Until it is titled, the ended conversation is listed among the processing rows.
+          rows: () => conversationProvider.conversations.followedBy(conversationProvider.processingConversations),
+          readRecent: conversationProvider.forceRefreshConversations,
+          refreshRows: conversationProvider.forceRefreshConversations,
+          showRow: (row) => conversationProvider.upsertConversation(row, preserveHomeStep: false));
+    }
     // A 404 leaves the pending row on Home. Reload once, with transient filters already cleared.
     final refresh = alreadyClosed && !conversationProvider.showsPendingFinishOnHome
         ? conversationProvider.resetToDefaultHome()

@@ -774,13 +774,15 @@ def process_in_progress_conversation(
     # conversation being ended (live_tail); they are kept with the cut for that conversation's summary and
     # nowhere else. A request without them stores its End exactly as before.
     live_tail = getattr(request, 'live_tail', None)
+    cut_clock = datetime.now(timezone.utc)
     end_time = v3_manual_cuts.parse_ended_at(ended_at)
+    cut_at = v3_manual_cuts.cut_instant(end_time, cut_clock)
     if checkpoint:
-        end_time = v3_manual_cuts.cut_instant(end_time, datetime.now(timezone.utc))
+        end_time = cut_at
     if live_tail is None:
-        cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time)
+        cut_id = v3_manual_cuts.record_end(uid, now=cut_clock, ended_at=cut_at)
     else:
-        cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time, live_tail=live_tail)
+        cut_id = v3_manual_cuts.record_end(uid, now=cut_clock, ended_at=cut_at, live_tail=live_tail)
     owner = (checkpoint or {}).get('conversation_id')
     conversation = (
         _get_valid_conversation_by_id(uid, owner, allow_recording=True)
@@ -838,7 +840,7 @@ def process_in_progress_conversation(
         # accepted when none has landed yet, instead of "this recording is still in progress". With no
         # stored cut (off, not on v3, or the store failed) this returns the baseline answer untouched.
         answered = v3_end_answer.answer(
-            uid, cut_id, finalized, request.live_conversation_id if request else None, response=response
+            uid, cut_id, finalized, request.live_conversation_id if request else None, response=response, cut_at=cut_at
         )
         return v3_end_title.answer(uid, cut_id, answered, live_tail, v3_manual_cuts.parse_ended_at(ended_at))
 
@@ -3593,7 +3595,13 @@ async def conversation_summary_stream(
             logger.warning('event=v3_on_open_reconcile outcome=stored exception_type=%s', type(exc).__name__)
         conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
         reject_live_target(conversation)
-    token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
+    try:
+        token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
+    except HTTPException as refused:
+        followed = await v3_summary.follow_writer(uid, conversation, refused, _get_valid_conversation_by_id)
+        if followed is None:
+            raise
+        return StreamingResponse(followed, media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
     return StreamingResponse(
         v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),
         media_type='text/event-stream',

@@ -363,7 +363,7 @@ def test_end_route_wakes_once_per_end(monkeypatch):
     from routers import conversations
 
     woken = []
-    monkeypatch.setattr(conversations.v3_manual_cuts, 'record_end', lambda uid, ended_at=None: 'cut-1')
+    monkeypatch.setattr(conversations.v3_manual_cuts, 'record_end', lambda uid, ended_at=None, now=None: 'cut-1')
     monkeypatch.setattr(conversations.v3_manual_cuts, 'wake', lambda uid, cut_id: woken.append(cut_id))
     monkeypatch.setattr(conversations, 'retrieve_in_progress_conversation', lambda uid: None)
 

@@ -369,8 +369,11 @@ python -m testing.pipeline_lab scenario compare --arm off \
 
 `--arms FILE` holds `[arm, ...]` or `{"baseline": NAME, "arms": [...]}` (overlay paths relative to the file);
 `--arm` takes an arm as JSON or `NAME[@REF]`. The baseline is `--baseline`, else the file's, else the first arm.
+An arm env name that ends in `+` (`"OMI_RELIABILITY_EXPERIMENTS+": "name"`) adds to each scenario's own comma
+list instead of replacing it, so one arm can put an experiment on top of whatever every scenario already runs with.
 Output: `DIR/<arm>/` (a `scenario run` layout per arm: `base/` and `head/` in the two-ref form), `DIR/.arms/`
 (each arm's effective overlay, 0600) and `compare.json` (schema 2):
+The `summary_speed.json` comparison preserves each scenario’s prerequisite flags in both arms. The treatment adds the four summary rules to that same configuration.
 
 ```
 {"schema": 2, "baseline": NAME,

@@ -1051,7 +1051,7 @@ async def test_delayed_short_topics_across_recordings(strict, monkeypatch, deliv
     if delivery == 'switch_off':
         monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'off')
     arrivals = T0 + timedelta(hours=2)
-    segment_count = 30
+    segment_count = 15 if delivery == 'switch_off' else 30  # Three rotations exercise the one-row-per-arrival control.
     for i in range(segment_count):
         rid = f'rotation-{i // 5}'
         at = T0 + timedelta(seconds=50 * i)
@@ -1079,7 +1079,7 @@ async def test_delayed_short_topics_across_recordings(strict, monkeypatch, deliv
     entries = [
         {
             'first_line': i + 1,
-            'kind': {10: 'voice_work', 29: 'media'}.get(i, 'conversation'),
+            'kind': {10: 'voice_work', segment_count - 1: 'media'}.get(i, 'conversation'),
             'title': f'Topic {i}',
             'line': '',
             'people': [f'Speaker {i}'],
