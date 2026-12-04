@@ -6,6 +6,7 @@ import { readAndExtractStickyNotes, importStickyMemories } from '../../../lib/st
 import { toastImportTally } from '../../../lib/importToast'
 import { useMemories } from '../../../hooks/useMemories'
 import { GMAIL_SESSION_ENABLED } from '../../../lib/gmailSessionFeatureFlag'
+import { isSelfHosted } from '../../../lib/selfHosted'
 import { auth } from '../../../lib/firebase'
 import { SettingRow } from '../SettingRow'
 import type { GmailSessionStatus } from '../../../../../shared/types'
@@ -68,7 +69,9 @@ export function IntegrationsTab(): React.JSX.Element {
   const [gmailFetching, setGmailFetching] = useState(false)
 
   useEffect(() => {
-    if (!GMAIL_SESSION_ENABLED) return
+    // Self-hosted builds hide the Gmail row (Omi-side sign-in lane) — skip its
+    // status probe too.
+    if (isSelfHosted() || !GMAIL_SESSION_ENABLED) return
     window.omi
       .gmailSessionStatus()
       .then(setGmailStatus)
@@ -129,14 +132,18 @@ export function IntegrationsTab(): React.JSX.Element {
 
   return (
     <>
-      <SettingRow
-        icon={Calendar}
-        title="Google Calendar"
-        subtitle="Choose which connected calendars Omi reads and uses for meeting context."
-        keywords="calendar selection integration"
-      >
-        <GoogleCalendarSelectionPanel />
-      </SettingRow>
+      {/* Google Calendar needs Omi-side OAuth — hidden on self-hosted builds.
+          Sticky Notes reads locally and stays. */}
+      {!isSelfHosted() && (
+        <SettingRow
+          icon={Calendar}
+          title="Google Calendar"
+          subtitle="Choose which connected calendars Omi reads and uses for meeting context."
+          keywords="calendar selection integration"
+        >
+          <GoogleCalendarSelectionPanel />
+        </SettingRow>
+      )}
       <SettingRow
         icon={StickyNote}
         title="Windows Sticky Notes"
@@ -181,7 +188,7 @@ export function IntegrationsTab(): React.JSX.Element {
         )}
       </SettingRow>
 
-      {GMAIL_SESSION_ENABLED && (
+      {!isSelfHosted() && GMAIL_SESSION_ENABLED && (
         <SettingRow
           icon={Inbox}
           dot={gmailStatus.connected ? 'on' : 'off'}

@@ -15,12 +15,16 @@ vi.mock('../lib/toast', () => ({ toast: vi.fn() }))
 const app = (id: string): unknown => ({ id, name: id, category: 'other' })
 
 beforeEach(() => {
+  // This suite exercises the marketplace path; a developer's private .env may
+  // set VITE_SELF_HOSTED=1, which replaces it with the unavailable state.
+  vi.stubEnv('VITE_SELF_HOSTED', '')
   getMock.mockReset()
   localStorage.clear()
 })
 afterEach(() => {
   cleanup()
   vi.resetModules()
+  vi.unstubAllEnvs()
 })
 
 async function renderApps(): Promise<void> {

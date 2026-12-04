@@ -31,6 +31,7 @@ import type {
   AppSearchResponse
 } from '../lib/omiApi.generated'
 import { getCacheUid, readPersistedValue, writePersistedValue } from '../lib/persistentCache'
+import { isSelfHosted } from '../lib/selfHosted'
 import { toast } from '../lib/toast'
 import { worksExternally, setupUrl, isSetupCompleted, startSetupPolling } from '../lib/appInstall'
 import { AppDetailSheet } from '../components/apps/AppDetailSheet'
@@ -214,7 +215,7 @@ function AppGrid({
   )
 }
 
-export function Apps(): React.JSX.Element {
+export function AppsMarketplace(): React.JSX.Element {
   // Cold-start snapshot: read once (before initial state) so the grid paints the
   // last-known catalog immediately on app restart instead of a spinner. The
   // revalidating load() below still runs and overwrites with fresh data.
@@ -957,4 +958,26 @@ export function Apps(): React.JSX.Element {
       )}
     </div>
   )
+}
+
+// Self-hosted builds point at a private backend with no marketplace: one honest
+// empty state, never a fetch (or retry loop) that can only fail.
+function AppsUnavailable(): React.JSX.Element {
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader title="Apps" subtitle="Marketplace unavailable" />
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 lg:px-10 lg:py-8">
+        <EmptyState
+          icon={LayoutGrid}
+          title="App marketplace unavailable"
+          description="The app marketplace is not available on this build."
+        />
+      </div>
+    </div>
+  )
+}
+
+export function Apps(): React.JSX.Element {
+  if (isSelfHosted()) return <AppsUnavailable />
+  return <AppsMarketplace />
 }

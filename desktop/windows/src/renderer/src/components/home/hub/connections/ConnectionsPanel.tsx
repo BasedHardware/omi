@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ChevronLeft, LayoutGrid, ArrowRight, X } from 'lucide-react'
 import type { HubConnectSlotProps } from '../hubConnectSlot'
+import { isSelfHosted } from '../../../../lib/selfHosted'
 import { CalendarConnector } from './CalendarConnector'
 import { StickyNotesConnector } from './StickyNotesConnector'
 import { XConnector } from './XConnector'
@@ -174,9 +175,10 @@ export function ConnectionsPanel({ onDismiss }: HubConnectSlotProps): React.JSX.
       <DetailShell title="Import sources" onBack={back} onDismiss={onDismiss}>
         <SectionHeader>Imports</SectionHeader>
         <div className="flex flex-col">
-          <CalendarConnector />
+          {/* Calendar/X need Omi-side OAuth — hidden on self-hosted builds. */}
+          {!isSelfHosted() && <CalendarConnector />}
           <StickyNotesConnector />
-          <XConnector />
+          {!isSelfHosted() && <XConnector />}
           <PasteImportConnector source="chatgpt" />
           <PasteImportConnector source="claude" />
         </div>
