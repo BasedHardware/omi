@@ -898,7 +898,15 @@ Billing fees and charges whose invoice has no line period stay on their day. The
 expanded-source fallback has no periods, so the line stays on cash timing and its
 `note` says so. `stripe_fees_other` (memo) stays cash: all fees minus cash
 subscription fees. On 2026-11-30 the cash basis booked $382.00 against $167.11
-recognized; on 2026-12-02, $497.46 against $183.60.
+recognized; on 2026-12-02, $497.46 against $183.60. A paid invoice whose line period exceeds 400 days
+(not a plan interval) is booked on its charge day rather than failing the leg.
+
+Restating: only the days a spend run loads move to the recognized basis; older
+`spend_daily` days keep cash timing. Each day is right on its own basis, but a sum
+across the boundary counts a charge's cash fee (old day) and its later slices
+(new days) twice. The 2026-12-04 rollout restates the longest spend backfill the job
+allows (`SPEND_BACKFILL_CAP`, 60 days: 2026-10-04..2026-12-02), so the boundary sits at
+2026-10-04 and no 7-day margin after 2026-10-10 mixes bases.
 
 **margin_daily.** Every spend load replaces the view `omi_finops.margin_daily`
 (`load_bigquery.MARGIN_DAILY_VIEW`): per settled date the variable, all-in and

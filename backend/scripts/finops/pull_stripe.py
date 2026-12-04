@@ -28,6 +28,9 @@ The fee leg refreshes the trailing 90 posted UTC days ending at --end into
 balance-transaction types, the gross charge volume, the row count, and how many
 rows were non-USD (counted, never summed: no implicit FX). Only aggregates are
 persisted. Fee semantics follow the documented contract (see `fee_minor`).
+For subscription charges the pull reaches back a further RECOGNITION_HISTORY_DAYS
+(366) so `subscription_fee_recognized_usd` can spread each fee over the billing
+period it paid for (David 2026-12-04); those earlier rows never enter the cash columns.
 
 A restricted key without balance-transaction read scope gets 401/403 here. That is
 an UNAVAILABLE state, never a guess: the artifact is written with
@@ -67,7 +70,7 @@ FEE_MAX_PAGES = 2000
 # year before the window still lands slices inside it, so the fee pull reaches
 # back this far for subscription charges only.
 RECOGNITION_HISTORY_DAYS = 366
-MAX_PERIOD_DAYS = 400  # longer than any plan interval: a wider period is a shape failure
+MAX_PERIOD_DAYS = 400  # longer than any plan interval: a wider period is booked on its charge day
 SCOPE_HINT = (
     "Stripe fee line unavailable: the restricted key lacks read access to balance "
     "transactions. Grant Read on the 'Balance' category (GET /v1/balance_transactions) "
@@ -267,7 +270,7 @@ def invoice_period(invoice: dict) -> tuple[str, int] | None:
     last = dt.datetime.fromtimestamp(max(ends), dt.timezone.utc).date()
     span = (last - first).days
     if span > MAX_PERIOD_DAYS:
-        raise FeeUnavailable("stripe invoice period longer than any plan interval")
+        return None  # not a plan interval (a custom or backdated invoice): book on the charge day
     return first.isoformat(), max(1, span)
 
 

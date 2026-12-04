@@ -251,8 +251,9 @@ def run_rate_rows(rows: list[dict], dates: list[str], config: dict, category: st
     the following 12 calendar months (manual override, ~yearly repeat,
     monthly-median outlier, or an ambiguous one-off reported as estimated in
     `annual_estimated_usd`). Older annual aggregates survive refresh.
-    `inputs_complete` covers the 30-posted-day cash window: all 30 days fetched
-    and uncategorized spend at or below the map's threshold.
+    `inputs_complete` covers the 30-posted-day cash window: all 30 days fetched.
+    Uncategorized spend is excluded and reported in `unmapped_usd`; it no longer
+    gates completeness (David 2026-12-04).
     `annual_history_complete` requires a full preceding 365 covered days and
     tolerates no above-threshold uncategorized year-window spend, regardless of
     configured annual vendors: an empty override map no longer implies

@@ -381,14 +381,51 @@ def test_subscription_fee_is_recognized_over_the_period_it_paid_for(stripe):
     assert by_day["2026-12-03"]["subscription_fee_recognized_usd"] == 4.0
 
 
-def test_an_implausible_invoice_period_is_a_shape_failure(stripe):
+def test_an_implausible_invoice_period_books_on_the_charge_day(stripe):
+    """A custom or backdated invoice must not blank the whole fee leg."""
+    charge = dict(txn(epoch("2026-12-01"), 500, 10000), source="ch_1")
+
     def get(path, **params):
         if path == "/invoices":
             return {"has_more": False, "data": [invoice("ch_1", "2026-01-01", 800)]}
-        return {"has_more": False, "data": []}
+        return {"has_more": False, "data": [charge]}
 
-    with pytest.raises(stripe.FeeUnavailable):
-        stripe.split_fees(get, ["2026-12-01"])
+    rows, split = stripe.split_fees(get, ["2026-12-01"])
+    assert split == "invoice_charges" and rows[0]["subscription_fee_recognized_usd"] == 5.0
+
+
+def test_loader_requires_the_recognized_column_exactly_with_invoice_periods(stripe, tmp_path, monkeypatch):
+    loader = load("load_bigquery")
+    row = {
+        "date": "2026-12-01",
+        "fee_usd": 5.0,
+        "subscription_fee_usd": 5.0,
+        "subscription_fee_recognized_usd": 1.5,
+        "volume_usd": 100.0,
+        "transaction_count": 1,
+        "foreign_transaction_count": 0,
+    }
+    artifact = {
+        "status": "ready",
+        "start": "2026-12-01",
+        "end": "2026-12-01",
+        "split": "invoice_charges",
+        "rows": [row],
+    }
+    (tmp_path / "stripe_fee_daily.json").write_text(json.dumps(artifact))
+    loaded = []
+    result = loader.load_stripe_fees(
+        tmp_path,
+        "run",
+        "2026-12-04T00:00:00Z",
+        lambda name: None,
+        lambda name, rows, dates: loaded.extend(rows) or len(rows),
+    )
+    assert result == {"stripe_fee_daily": 1} and loaded[0]["subscription_fee_recognized_usd"] == 1.5
+    del row["subscription_fee_recognized_usd"]
+    (tmp_path / "stripe_fee_daily.json").write_text(json.dumps(artifact))
+    with pytest.raises(SystemExit):
+        loader.load_stripe_fees(tmp_path, "run", "t", lambda name: None, lambda *a: 0)
 
 
 def test_recognized_fee_needs_invoice_periods(stripe):
