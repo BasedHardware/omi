@@ -28,12 +28,14 @@ from utils.batch_pipeline.contracts import (
     TAIL_PRIORITY_ARM,
     TAIL_PRIORITY_SERVED,
     WorkItem,
+    WorkResult,
 )
 from utils.batch_pipeline.end_priority import tail_arm, tail_to_promote
 from utils.batch_pipeline.fresh_class import ended_inside_bar
 from config.batch_pipeline_vendor_overflow import thresholds as overflow_thresholds
 from utils.batch_pipeline.provider_stt_admission import OVERFLOW_DUE_FIELD, OVERFLOW_LANGUAGE_FIELD
 from utils.batch_pipeline.result_protocol import stamp
+from utils.batch_pipeline.retention import ARTIFACT_RETENTION
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.conversations.v3.policy import NATIVE_MANUAL_INPUT_REVISION, NATIVE_MANUAL_STOP
 from database import native_finish_transcript
@@ -59,6 +61,7 @@ def admit(
     policy: BatchUnitPolicy | None = None,
     enqueue: Callable[..., bool] | None = None,
     unit_enqueues: dict[str, Callable[..., bool]] | None = None,
+    silent_results: dict[str, WorkResult] | None = None,
     adopt: Callable[[dict], bool] | None = None,
     record_barrier: dict | None = None,
     coalescing_group: dict | None = None,
@@ -78,6 +81,7 @@ def admit(
     record the admission ``policy`` on the job as the ring does. ``adopt`` lets a caller take over a
     non-batch ledger row it has re-validated inside this transaction (a legacy
     row legacy can no longer finish); the batch ledger write below replaces it.
+    ``silent_results`` attaches staged strict-silence results directly to ordered merge.
     A verified intake refusal can park new GPU units before they reach the ring.
     ``overflow_language`` stamps every new GPU-ring unit a vendor may take after it waits past the
     overflow threshold (``utils.batch_pipeline.overflow_pump``); it survives an allowance park.
@@ -89,6 +93,7 @@ def admit(
     """
     enqueue_item = enqueue or Scheduler.enqueue_in_transaction
     unit_enqueues = unit_enqueues or {}
+    silent_results = silent_results or {}
     # Only the GPU ring has classes to be served in; a provider-stage enqueue takes no such argument.
     ring: dict[str, Any] = (
         {'service_priority': service_priority} if enqueue is None and service_priority is not None else {}
@@ -121,6 +126,7 @@ def admit(
 
     def commit(tx) -> dict[str, Any]:
         created_units = 0
+        silence_drops = 0
         if coalescing_group is not None:
             from database.batch_pipeline_coalescing import guard
 
@@ -239,7 +245,9 @@ def admit(
         parked = 0
         priority_assignments: Counter[tuple[str, str]] = Counter()
         created_tail_candidate = False
+        silence_deadline = datetime.fromtimestamp(now, timezone.utc) + ARTIFACT_RETENTION
         for item in items:
+            silence = silent_results.get(item.segment_id)
             candidate = item.segment_id == tail_candidate and not park_allowance
             promoted = candidate and arm == TAIL_PRIORITY_SERVED
             by_end = bool(fresh_units) and ended_inside_bar(item, now)
@@ -256,10 +264,24 @@ def admit(
                 ):
                     raise ValueError('audio staging reservation missing or reclaimed')
                 retire_upload_reservation(artifact)
+                if silence is not None:
+                    result_key = artifact_id(item.segment_id, silence.result_uri)
+                    result_artifact = tx.get('artifacts', result_key)
+                    if (
+                        result_artifact.get('intake_silence_result') is not True
+                        or result_artifact.get('owner_id') != item.owner_id
+                        or result_artifact.get('privacy_generation') != item.privacy_generation
+                        or result_artifact.get('cleanup_after')
+                        or result_artifact.get('erasure_requested')
+                    ):
+                        raise ValueError('intake silence result reservation missing or reclaimed')
+                    retire_upload_reservation(result_artifact)
+                    tx.put('artifacts', result_key, result_artifact)
+                    artifact.update(intake_silence_audio=True, cleanup_after=silence_deadline)
                 tx.put('artifacts', key, artifact)
             proposal = (source_aliases or {}).get(item.segment_id)
             unit_enqueue = unit_enqueues.get(item.segment_id)
-            ring_unit = enqueue is None and proposal is None and unit_enqueue is None
+            ring_unit = enqueue is None and proposal is None and unit_enqueue is None and silence is None
             unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else item_ring
             if proposal is not None:
                 from database.batch_pipeline_source_reuse import enqueue_alias, attach_alias_artifacts
@@ -267,7 +289,10 @@ def admit(
                 created = enqueue_alias(tx, item, now, policy=admission, proposal=proposal)
                 attach_alias_artifacts(tx, item, proposal)
             else:
-                if unit_enqueue is not None:
+                if silence is not None:
+                    created = Scheduler.enqueue_in_transaction(tx, item, now, policy=admission, silence_result=silence)
+                    silence_drops += int(created)
+                elif unit_enqueue is not None:
                     created = unit_enqueue(tx, item, now, policy=admission)
                 elif park_allowance:
                     created = Scheduler.enqueue_in_transaction(
@@ -377,6 +402,7 @@ def admit(
             '_admitted_seconds': sum(i.duration_seconds for i in items),
             '_reused_seconds': sum(i.duration_seconds for i in items if i.segment_id in (source_aliases or {})),
             '_created_units': created_units,
+            '_silence_drops': silence_drops,
             '_priority_assignments': priority_assignments,
             '_created_tail_candidate': created_tail_candidate,
             '_allowance_parked': parked,
@@ -386,6 +412,9 @@ def admit(
     # even when an admission runs inside a post-intake scope.
     with batch_privacy_cert.intake_scope():
         outcome = store.run(commit)
+    silence_drops = outcome.pop('_silence_drops', 0)
+    if silence_drops:
+        upload_metrics.INTAKE_SILENCE_DROPS.inc(silence_drops)
     created_units = int(outcome.pop('_created_units', 0) or 0)
     if created_units:
         upload_metrics.CREATED.labels(upload_metrics.bounded_class((intake or {}).get('upload_entitlement'))).inc(

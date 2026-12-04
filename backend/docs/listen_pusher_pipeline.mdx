@@ -8274,6 +8274,21 @@ There is no early-silence enablement, new wire contract or job-schema migration.
 Details and rollback custody: [worker runtime](../diarizer/batch_pipeline_runtime.md)
 and [worker contract](./batch-pipeline-worker.md).
 
+### Batch upload intake silence
+
+`BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED` defaults to on. On the sync batch
+intake path, the existing strict local Silero VAD must finish on a complete
+canonical unit and return zero speech spans to skip language probing and STT
+admission for that unit. Setting the variable to `false` restores the previous
+path for new uploads. Errors and timeouts use the previous admission path.
+
+Admission stores the same `silence` result that a worker would return.
+Ordered merge and projection publish the existing `completed` status to the
+phone. An all-silent upload has `result.outcome = expected_silence`, empty
+`new_memories` and `updated_memories`, and zero failed segments. The staged
+encrypted audio becomes due for ordinary artifact cleanup 24 hours after
+admission. See the [change note and replay procedure](./listen_pusher_pipeline/changes/2026-12-04-batch-intake-silence.md).
+
 ### Batch worker MPS clients
 
 A multi-process worker pod's supervisor starts one NVIDIA MPS control daemon

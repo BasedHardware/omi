@@ -238,6 +238,7 @@ async def test_desktop_record_origin_uses_the_escape_language(
 ):
     # Pin record-origin behavior on the original admission path.
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     from utils.batch_pipeline import intake
     from utils.batch_pipeline.artifacts import ProtectionContext
     from utils.batch_pipeline.audio import audio_unit

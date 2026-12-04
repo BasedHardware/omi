@@ -19,6 +19,7 @@ from utils.sync.legacy_dark import LegacySyncMode
 @pytest.fixture
 def world(monkeypatch, tmp_path):
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'true')
     monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GUARD_ENABLED', 'true')
     monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-never-sent')
