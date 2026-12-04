@@ -283,20 +283,29 @@ class LegacyRingRecord {
 /// passes [LegacyRingFrames.audioPlausible]; otherwise the window slides one
 /// byte. Clean streams yield exactly the records [RingRecordReassembler] does.
 ///
-/// Timestamp rule: every record is at least
-/// [LegacyRingFrames.minRecordTimestamp] and below the uptime flag. A window
-/// that continues the stride of the stream (the read's first window, or the
-/// one right after an accepted record) needs nothing more, so a pendant clock
-/// that runs ahead of the phone or jumps mid-read never costs a record. Only
-/// while realigning, once a record has anchored the read, must a window also be
-/// no later than [LegacyRingFrames.futureSlackSeconds] past the later of the
-/// phone clock and the newest record accepted in this read.
+/// Timestamp rule. It narrows realignment and never refuses a window on the
+/// stream's stride (the read's first window, or the one right after an
+/// accepted record), so a pendant clock that is ahead, jumps or is unusable
+/// costs no record there. While realigning, a candidate must have a usable time
+/// (at least [LegacyRingFrames.minRecordTimestamp], uptime flag clear; the
+/// 3.0.21 writer stores nothing else) no later than
+/// [LegacyRingFrames.futureSlackSeconds] past the later of the phone clock and
+/// the newest record accepted in this read. Two exceptions keep a read from
+/// being refused whole: after a record with an unusable time, realignment
+/// relies on the packed audio alone; and before any record is accepted, the
+/// upper bound is dropped once [unanchoredRelaxBytes] have been skipped, so a
+/// pendant clock far ahead of the phone still anchors when the read's first
+/// notification is lost.
 class LegacyRingRecordResync {
   LegacyRingRecordResync({required this.phoneNowSeconds});
 
   final int phoneNowSeconds;
   final List<int> _buffer = [];
+  static const int unanchoredRelaxBytes = 4 * RingProtocol.recordSize;
+
   int _newestTimestamp = 0;
+  bool _accepted = false;
+  bool _lastUsable = false;
   int _skipping = 0;
 
   /// Bytes discarded over the whole read, and the number of separate runs.
@@ -312,7 +321,9 @@ class LegacyRingRecordResync {
       final ts = (_buffer[pos] << 24) | (_buffer[pos + 1] << 16) | (_buffer[pos + 2] << 8) | _buffer[pos + 3];
       if (_timestampPlausible(ts) && LegacyRingFrames.audioPlausible(_buffer, pos)) {
         out.add(LegacyRingRecord(Uint8List.fromList(_buffer.sublist(pos, pos + RingProtocol.recordSize)), _skipping));
-        if (ts > _newestTimestamp) _newestTimestamp = ts;
+        _accepted = true;
+        _lastUsable = _usable(ts);
+        if (_lastUsable && ts > _newestTimestamp) _newestTimestamp = ts;
         _skipping = 0;
         pos += RingProtocol.recordSize;
       } else {
@@ -326,9 +337,13 @@ class LegacyRingRecordResync {
     return out;
   }
 
+  static bool _usable(int ts) =>
+      ts >= LegacyRingFrames.minRecordTimestamp && ts & RingProtocol.recordTimestampUptimeFlag == 0;
+
   bool _timestampPlausible(int ts) {
-    if (ts < LegacyRingFrames.minRecordTimestamp || ts & RingProtocol.recordTimestampUptimeFlag != 0) return false;
-    if (_skipping == 0 || _newestTimestamp == 0) return true;
+    if (_skipping == 0 || (_accepted && !_lastUsable)) return true;
+    if (!_usable(ts)) return false;
+    if (!_accepted && _skipping > unanchoredRelaxBytes) return true;
     final newest = phoneNowSeconds > _newestTimestamp ? phoneNowSeconds : _newestTimestamp;
     return ts <= newest + LegacyRingFrames.futureSlackSeconds;
   }

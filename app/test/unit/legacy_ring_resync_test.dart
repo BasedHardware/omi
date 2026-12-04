@@ -423,8 +423,36 @@ void main() {
       final r = LegacyRingRecordResync(phoneNowSeconds: _phoneNow)..append(shifted.sublist(243));
       final got = r.drainRecords();
       expect(r.resyncs, 1);
-      // Only the record the lost notification cut into is gone.
-      expect(got.length, shifted.length ~/ RingProtocol.recordSize - 1);
+      // The record the lost notification cut into, plus the few skipped before the
+      // clock bound relaxes; every record delivered is one the pendant stored.
+      expect(got.length, greaterThanOrEqualTo(shifted.length ~/ RingProtocol.recordSize - 6));
+      final stored = {
+        for (var o = 0; o < shifted.length; o += RingProtocol.recordSize)
+          base64.encode(shifted.sublist(o, o + RingProtocol.recordSize)),
+      };
+      expect(got.every((e) => stored.contains(base64.encode(e.record))), isTrue);
+    });
+
+    test('records with unusable timestamps read clean and still realign after a drop', () {
+      final zeroed = Uint8List.fromList(_records);
+      for (var o = 0; o < zeroed.length; o += RingProtocol.recordSize) {
+        zeroed.fillRange(o, o + RingProtocol.timestampBytes, 0);
+      }
+      final n = zeroed.length ~/ RingProtocol.recordSize;
+      final clean = LegacyRingRecordResync(phoneNowSeconds: _phoneNow)..append(zeroed);
+      expect(clean.drainRecords().length, n);
+      final dropped = LegacyRingRecordResync(phoneNowSeconds: _phoneNow);
+      const cut = 100 * RingProtocol.recordSize + 100;
+      final got = [
+        ...(dropped..append(zeroed.sublist(0, cut))).drainRecords(),
+        ...(dropped..append(zeroed.sublist(cut + 243))).drainRecords(),
+      ];
+      expect(dropped.resyncs, greaterThanOrEqualTo(1));
+      expect(got.length, greaterThanOrEqualTo(n - 4));
+      final frames = [
+        for (final rec in got) ...RingProtocol.parseAudioPayload(rec.record.sublist(RingProtocol.timestampBytes)),
+      ];
+      expect(frames.every(_frameInvariant), isTrue);
     });
 
     test('a pendant clock that jumps a month forward mid-read costs no record', () {
