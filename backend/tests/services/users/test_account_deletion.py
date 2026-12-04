@@ -2511,7 +2511,11 @@ def test_worker_heartbeats_at_major_operation_boundaries(monkeypatch):
         assert calls[calls.index(operation) - 1] == 'heartbeat'
     # Lake, Play billing records, recovery records and Firestore each have a heartbeat boundary.
     assert calls[calls.index('derived') + 1 : calls.index('firestore')] == [
-        'heartbeat', 'heartbeat', 'heartbeat', 'recovery', 'heartbeat'
+        'heartbeat',
+        'heartbeat',
+        'heartbeat',
+        'recovery',
+        'heartbeat',
     ]
     recovery_purge.assert_called_once_with('uid1')
     account_deletion.users_db.mark_user_deletion_auth_deleted.assert_called_once_with('uid1')

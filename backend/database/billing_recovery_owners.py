@@ -81,10 +81,7 @@ def purge_account_records(uid: str) -> int:
         for field in owner_fields:
             while True:
                 snapshots = list(
-                    client.collection(collection_name)
-                    .where(filter=FieldFilter(field, '==', uid))
-                    .limit(450)
-                    .stream()
+                    client.collection(collection_name).where(filter=FieldFilter(field, '==', uid)).limit(450).stream()
                 )
                 if not snapshots:
                     break
@@ -254,13 +251,15 @@ def require_purchase_owner(client, transaction, uid: str, subscription: dict, pl
 def offer_play_restore(keys: RecoveryKeys, destination_uid: str, purchase_key: str, owner_uid: str) -> None:
     client = get_data_plane_firestore_client()
     ref = client.collection(CHALLENGE_COLLECTION).document(keys.digest('play_restore', destination_uid))
-    ref.set({
-        'purchase_key': purchase_key,
-        'uid': owner_uid,
-        'source_uid': owner_uid,
-        'destination_uid': destination_uid,
-        'expires_at': int(time.time()) + CHALLENGE_TTL_SECONDS,
-    })
+    ref.set(
+        {
+            'purchase_key': purchase_key,
+            'uid': owner_uid,
+            'source_uid': owner_uid,
+            'destination_uid': destination_uid,
+            'expires_at': int(time.time()) + CHALLENGE_TTL_SECONDS,
+        }
+    )
 
 
 def play_restore_offer(keys: RecoveryKeys, destination_uid: str) -> dict | None:

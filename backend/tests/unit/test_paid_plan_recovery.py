@@ -84,9 +84,7 @@ def test_purge_account_records_deletes_all_owned_record_kinds(monkeypatch):
     assert batch.commit.call_count == len(snapshots)
     for name in collection_names:
         queries = collections[name]._expected_queries
-        actual_fields = [
-            mock_call.kwargs['filter'].field_path for mock_call in collections[name].where.call_args_list
-        ]
+        actual_fields = [mock_call.kwargs['filter'].field_path for mock_call in collections[name].where.call_args_list]
         assert actual_fields == [field for field, _, _ in queries]
 
 

@@ -1404,7 +1404,7 @@ def _recovery_identity(authorization: str, uid: str, *, fresh: bool = False) -> 
     return email
 
 
-@router.get('/v1/payments/recovery', response_model=PaidPlanRecoveryStatus, include_in_schema=False)
+@router.get('/v1/payments/recovery', response_model=PaidPlanRecoveryStatus)
 def discover_paid_plan(
     authorization: str = Header(''),
     uid: str = Depends(
@@ -1436,7 +1436,7 @@ def discover_paid_plan(
     return PaidPlanRecoveryStatus(status='none')
 
 
-@router.post('/v1/payments/recovery/email', response_model=PaidPlanRecoveryStatus, include_in_schema=False)
+@router.post('/v1/payments/recovery/email', response_model=PaidPlanRecoveryStatus)
 def begin_paid_plan_email_proof(
     authorization: str = Header(''),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'payments:recovery_enroll', fail_closed=True)),
@@ -1457,7 +1457,7 @@ def begin_paid_plan_email_proof(
     )
 
 
-@router.post('/v1/payments/recovery/email/confirm', response_model=PaidPlanRecoveryStatus, include_in_schema=False)
+@router.post('/v1/payments/recovery/email/confirm', response_model=PaidPlanRecoveryStatus)
 def confirm_paid_plan_email_proof(
     proof: PaidPlanEmailProof,
     authorization: str = Header(''),
@@ -1477,7 +1477,7 @@ def confirm_paid_plan_email_proof(
     return PaidPlanRecoveryStatus(status='verified')
 
 
-@router.post('/v1/payments/recovery/link', response_model=PaidPlanRecoveryStatus, include_in_schema=False)
+@router.post('/v1/payments/recovery/link', response_model=PaidPlanRecoveryStatus)
 @fresh_reader
 def link_paid_plan(
     request: PaidPlanLinkRequest,
