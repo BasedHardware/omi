@@ -9,6 +9,7 @@ import pytest
 from config.policy import BatchUnitPolicy
 from database.batch_engine_pin import EnginePin
 from database.batch_pipeline_intake import admit
+from database.batch_pipeline_staging import artifact_id
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
 from utils.batch_pipeline import go_engine, intake, scheduler
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
@@ -247,6 +248,21 @@ def test_provider_admission_is_fenced_before_enqueuing_or_waking_work():
     assert set(store.rows) == {('owners', KEY)}
     outbox.enqueue.assert_not_called()
     assert wakes == {}
+
+
+def test_dispatch_cannot_reclaim_an_artifact_after_the_orphan_reaper_wins():
+    store = MemoryStore()
+    store.rows['owners', KEY] = {'batch_engine': 'to_go', 'batch_engine_epoch': 3}
+    body = envelope()
+    for unit in body['units']:
+        uri = unit['audio']['uri']
+        key = artifact_id(unit['segment_id'], uri)
+        store.rows['artifacts', key] = {'owner_id': OWNER, 'uri': uri, 'privacy_generation': 0}
+    store.rows['artifacts', key]['cleanup_after'] = 'scheduled for deletion'
+    before = {key: row.copy() for key, row in store.rows.items()}
+    with pytest.raises(go_engine.GoAdmissionUnavailable, match='staged audio'):
+        go_engine.protect_staging(store, body)
+    assert store.rows == before
 
 
 @pytest.mark.parametrize('value,expected', [(100, True), (99, False), (0, False), (None, False)])

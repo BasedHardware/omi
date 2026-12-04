@@ -563,6 +563,7 @@ def _sync_unavailable_response() -> JSONResponse:
 
 
 async def _admit_go(
+    store,
     pin: EnginePin,
     binding: ProjectionBinding,
     items: list[WorkItem],
@@ -600,6 +601,7 @@ async def _admit_go(
         upload_route=upload_route,
         usage_period=usage_period,
     )
+    await run_blocking(db_executor, go_engine.protect_staging, store, envelope)
     receipt = await run_blocking(sync_executor, go_engine.submit, envelope)
     if receipt['disposition'] in ('accepted', 'cache_hit'):
         if evidence is not None and receipt['disposition'] == 'accepted' and receipt['upload_id'] == binding.job_id:
@@ -1433,6 +1435,7 @@ async def accept_upload(
         if isinstance(outcome, EnginePin):
             phase = 'go_admit'
             return await _admit_go(
+                store,
                 outcome,
                 binding,
                 items,

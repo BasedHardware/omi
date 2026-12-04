@@ -19,6 +19,8 @@ from config.batch_pipeline import (
 from config.batch_pipeline_retention import TERMINAL_SECONDS
 from config.policy import BatchUnitPolicy
 from database.batch_engine_pin import EnginePin, GoAdmissionRequired, read_pin, require_python_admission
+from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_staging import artifact_id, retire_upload_reservation
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import PARAKEET_MODEL, SttRoute
 
@@ -214,6 +216,39 @@ def switch_open() -> bool:
 
     ramp = read_ramp()
     return ramp is not None and ramp['envs'].get(deployment_env(), {}).get('percents', {}).get('go-batch') == 100
+
+
+def protect_staging(store, envelope: dict) -> None:
+    """Fence orphan reaping before dispatch and preserve the ledger lookup across hand-back."""
+    uid = envelope['owner_id']
+    owner_key = privacy_owner_key(uid)
+    content_id = envelope['content_id']
+
+    def protect(tx):
+        pin = read_pin(tx.get('owners', owner_key))
+        if not pin.admits_go or pin.epoch != envelope['engine_epoch']:
+            raise GoAdmissionUnavailable('batch engine pin changed before dispatch')
+        for unit in envelope['units']:
+            uri = unit['audio']['uri']
+            key = artifact_id(unit['segment_id'], uri)
+            row = tx.get('artifacts', key)
+            if (
+                row.get('owner_id') != uid
+                or row.get('uri') != uri
+                or row.get('privacy_generation') != envelope['privacy_generation']
+                or row.get('cleanup_after')
+                or row.get('erasure_requested')
+                or row.get('go_content_id') not in (None, content_id)
+            ):
+                raise GoAdmissionUnavailable('staged audio cannot be dispatched')
+            if row.get('go_content_id') is None or 'write_pending_until' in row:
+                # From dispatch onward a timeout cannot prove the bytes are
+                # orphaned. Preserve the deadline for explicit erasure, even
+                # if the Go ledger later expires.
+                retire_upload_reservation(row)
+                tx.put('artifacts', key, {**row, 'go_content_id': content_id})
+
+    store.run(protect)
 
 
 def submit(envelope: dict, *, send=None, token=None) -> dict:
