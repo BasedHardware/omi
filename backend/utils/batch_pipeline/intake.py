@@ -570,6 +570,7 @@ async def _admit_session_upload(
     maximum = provider_config().max_unit_seconds
     iterator = decoder(maximum)
     chunks = []
+    provider = policy.stt_route == 'provider'
     try:
         while unit := await run_blocking(sync_executor, _next_unit, iterator):
             if len(chunks) >= 128:
@@ -577,11 +578,20 @@ async def _admit_session_upload(
             capture = getattr(unit, 'stored_capture_at', None)
             if capture is None:
                 capture = unit.capture_at
+            evidence_fields = {}
+            if provider:
+                from config.batch_pipeline_vendor_failover import min_speech_seconds
+                from utils.batch_pipeline.recovery_disposition import inspect_audio
+
+                item = replace(seed, capture_at=capture, duration_seconds=unit.duration_seconds)
+                _, _, spans = await run_blocking(sync_executor, inspect_audio, item, unit.wav)
+                seconds = sum(span['end'] - span['start'] for span in spans)
+                evidence_fields = {'vendor_spans': spans, 'vendor_skip': not spans or seconds < min_speech_seconds()}
             chunks.append(
                 go_session.chunk(
                     unit.wav,
                     capture,
-                    policy.provider_service if policy.stt_route == 'provider' else 'gpu',
+                    policy.provider_service if provider else 'gpu',
                     {
                         'engine_epoch': pin.epoch,
                         'privacy_generation': context.generation,
@@ -592,6 +602,7 @@ async def _admit_session_upload(
                         'is_locked': locked,
                         'fresh': seed.priority == Priority.FRESH,
                         'untrusted_capture': bool(getattr(unit, 'recovery_id', None)),
+                        **evidence_fields,
                     },
                 )
             )

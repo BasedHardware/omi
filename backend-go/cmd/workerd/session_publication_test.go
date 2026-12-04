@@ -1,4 +1,4 @@
-package sessionstore
+package main
 
 import (
 	"crypto/sha256"
@@ -10,17 +10,30 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
-	s, q := testStore(t)
-	db := docstoretest.Open(t)
 	ctx := t.Context()
+	h := queuetest.Open(t, queuetest.Policy())
+	pool, err := pgxpool.New(ctx, h.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	q := h.Store
+	s := sessionstore.New(pool, q)
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db := docstoretest.Open(t)
 	uid := "session-integration"
 	owner := db.Raw.Collection("users").Doc(uid)
 	if _, err := owner.Set(ctx, map[string]any{"data_protection_level": "standard"}); err != nil {
@@ -57,7 +70,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		t.Fatalf("lease order: %+v %v", leases, err)
 	}
 	scope(func(a queue.Admitting) error {
-		finish := func(held Lease, text string) error {
+		finish := func(held sessionstore.Lease, text string) error {
 			granted, err := s.Authorize(ctx, a, held.Chunk.Key, held.Reservation())
 			if err != nil || !granted {
 				t.Fatalf("grant: %v %v", granted, err)
@@ -121,7 +134,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	if err := json.Unmarshal(encoded, &transcript); err != nil {
 		t.Fatal(err)
 	}
-	if len(transcript) != 2 || !slices.Equal([]string{transcript[0].Text, transcript[1].Text}, []string{"early", "late"}) ||
+	if len(transcript) != 2 || !slices.Equal([]string{transcript[0].Text, transcript[1].Text}, []string{"Early", "Late"}) ||
 		transcript[0].Start != .25 || transcript[1].Start != 1.25 {
 		t.Fatalf("capture order or offsets: %+v", transcript)
 	}

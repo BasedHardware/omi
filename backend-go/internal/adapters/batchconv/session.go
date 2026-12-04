@@ -126,6 +126,8 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		}
 		target = session.Conversation{ID: row.ID, Protection: level}
 		fields = map[string]any{
+			"structured":     rules.SessionPlaceholderStructured(partTime(row.CaptureStart)),
+			"summary_due_at": nil, "summary_first_pending_at": nil,
 			"id": row.ID, "uid": row.UID, sessionBinding: row.ID, "status": "processing",
 			"source": row.Metadata.Source, "created_at": partTime(row.CaptureStart), "started_at": partTime(row.CaptureStart),
 			"finished_at": partTime(row.CaptureEnd), "data_protection_level": level,
@@ -136,6 +138,10 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		}
 		if row.Metadata.Source == "" {
 			fields["source"] = "omi"
+		}
+		reader := Reader{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
+		if _, err := reader.protect(fields, nil); err != nil {
+			return err
 		}
 		s.count(path, "write", 1)
 		return tx.Create(ref, fields)
@@ -344,20 +350,17 @@ func sessionSpans(row session.Session, chunks []session.Chunk) ([]rules.SessionS
 				TargetConversationID: row.ConversationID, UntrustedCapture: meta.UntrustedCapture},
 		}
 		snapshot.Input.Entry.Result.SpeechSeconds = &c.SpeechSeconds
-		media, err := decodeSpeech(c.Result, snapshot)
+		media, err := decodeSpeechFor(c.Result, snapshot, true)
 		if err != nil {
 			return nil, err
 		}
 		incoming, err := rules.BuildAssignmentIncoming(rules.AssignmentBuildInput{
-			Media: media, UUIDv5URL: urlUUID, AuthoritativeLabels: true,
+			Media: media, UUIDv5URL: urlUUID, AuthoritativeLabels: true, VendorTurns: true,
 			Binding: rules.ProjectionBinding{Source: meta.Source, ClientDeviceID: meta.ClientDeviceID, Language: meta.Language},
 		})
 		if err != nil {
 			return nil, err
 		}
-		// P-ASSIGN segments are relative to the first word. Preserve its
-		// capture-axis offset when laying chunks into the whole session.
-		incoming["started_at"] = partTime(c.CaptureStart + media.Words[0].Start)
 		spans = append(spans, rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Incoming: incoming})
 	}
 	return spans, nil

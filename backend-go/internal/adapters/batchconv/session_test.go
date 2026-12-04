@@ -52,7 +52,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	row.FirstFlush = true
 	ref := user.Collection("conversations").Doc(target.ID)
 	snap, err := ref.Get(ctx)
-	if err != nil || snap.Data()["status"] != "processing" {
+	if err != nil || snap.Data()["status"] != "processing" || snap.Data()["structured"] == nil || snap.Data()["home_display"] == nil {
 		t.Fatalf("placeholder: %v %v", snap, err)
 	}
 	chunks := []session.Chunk{sessionResult(row, 100, "speech")}
@@ -71,7 +71,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	for _, segment := range items(logical[transcriptField]) {
 		got = append(got, value[string](asMap(segment), "text"))
 	}
-	if !slices.Equal(got, []string{"speech"}) {
+	if !slices.Equal(got, []string{"Speech"}) {
 		t.Fatalf("transcript: %v", got)
 	}
 	initReads, flushReads := 2, 0

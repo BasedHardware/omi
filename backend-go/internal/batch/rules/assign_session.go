@@ -47,3 +47,9 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 	slices.SortStableFunc(segments, assignRecordOrder)
 	return assignApplyManual(segments, receipt)
 }
+
+// SessionPlaceholderStructured supplies the same required public row shape
+// as batch assignment while the session has no transcript to title.
+func SessionPlaceholderStructured(start time.Time) AssignmentRow {
+	return assignMinimumStructured(nil, start.Format("3:04 PM"))
+}
