@@ -16,7 +16,7 @@ from database import batch_pipeline_intake
 from database.batch_pipeline_allowance_hold import IntakeRefusal, OWNERS, release_fence
 from database.batch_pipeline_quarantine_recovery import expire_input_in_transaction
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, PRIVACY_COLLECTION, privacy_owner_key
-from testing.batch_replay.driver.projection import project
+from testing.batch_replay.driver.projection import complete_upload, project
 from testing.batch_replay.driver.scripted import ReplayInterruption, ScriptActions, admission_duration, work_receipt
 from testing.batch_replay.emit.canonical import canonical, seconds
 from testing.batch_replay.emit.records import Emitter, compute_operation, decision
@@ -292,7 +292,13 @@ class PythonReplay:
 
     @in_stage('compute')
     def drain(self):
+        if binding := self.actions.usage_replay:
+            self.actions.usage_replay = None
+            complete_upload(self, binding)
         for _ in range(1024):
+            if entry := self.actions.pending_projection:
+                self.actions.pending_projection = None
+                project(self, entry)
             progressed = bool(self.workers[0].recover(self.clock.now))
             for sid in self.store.allowance_page(None, None, 100):
                 progressed |= self.tap.run(
@@ -304,9 +310,10 @@ class PythonReplay:
                     progressed |= self.pump(name)
             for owner in self.owners.values():
                 with self.cost.at('commit'):
-                    entry = self.merge.commit_next(owner['id'], self.clock.now)
+                    entry, retry = self.actions.merge(owner['id'], self.clock.now)
+                progressed |= retry
                 if entry is not None:
-                    project(self, entry)
+                    self.actions.project(entry, project)
                     progressed = True
             if not progressed:
                 delayed = self.inflight.pop('delayed', None)

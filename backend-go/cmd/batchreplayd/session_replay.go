@@ -20,22 +20,22 @@ import (
 
 type sessionReplay struct {
 	batchstub.KernelCorpus
-	base             *kernel
-	store            *sessionstore.Store
-	privacy          sessionprivacy.Store
-	attempts         int
-	lastElapsed      time.Duration
-	retries          map[session.IdempotencyKey]replayRetry
-	intake           session.Intake
-	objects          sessionObjects
-	uploads          map[string]sessionUpload
-	chunks           map[session.IdempotencyKey]batchstub.SessionInput
-	erased           map[string]bool
-	name, sha        string
-	claims           map[string]replayClaim
-	paused, reported map[string]bool
-	completions      []replayCompletion
-	crash            string
+	base                *kernel
+	store               *sessionstore.Store
+	privacy             sessionprivacy.Store
+	attempts            int
+	lastElapsed         time.Duration
+	retries             map[session.IdempotencyKey]replayRetry
+	intake              session.Intake
+	objects             sessionObjects
+	uploads             map[string]sessionUpload
+	chunks              map[session.IdempotencyKey]batchstub.SessionInput
+	erased              map[string]bool
+	name, sha           string
+	claims              map[string]replayClaim
+	paused, reported    map[string]bool
+	completions         []replayCompletion
+	crash, publishFault string
 }
 
 type sessionUpload struct {

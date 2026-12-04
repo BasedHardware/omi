@@ -161,3 +161,6 @@ def complete_upload(self, binding):
         ),
     )
     self.tap.refresh(self.tap.namespace, [('content', key)])
+    if self.actions.crash_at == 'after_usage_commit':
+        self.actions.crash_at = None
+        self.actions.usage_replay = binding

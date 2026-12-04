@@ -60,6 +60,9 @@ func (r *sessionReplay) step(ctx context.Context, step batchstub.Step) error {
 		return r.base.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
 			return scope.ObserveEntitlement(ctx, queue.EntitlementSnapshot{Generation: step.Generation, Exhausted: step.Exhausted})
 		})
+	case "fault":
+		r.publishFault = step.At
+		return nil
 	case "crash":
 		r.crash = step.At
 		return nil

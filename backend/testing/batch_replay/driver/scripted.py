@@ -5,6 +5,7 @@ import math
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from google.api_core.exceptions import ServiceUnavailable
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from testing.batch_replay.emit.canonical import instant, seconds
@@ -23,6 +24,9 @@ class ScriptActions:
         self.leases = {}
         self.reported = set()
         self.crash_at = None
+        self.fault_at = None
+        self.pending_projection = None
+        self.usage_replay = None
 
     def run(self, step, index):
         action = step['do']
@@ -38,6 +42,8 @@ class ScriptActions:
             self.fail(step['who'])
         elif action == 'crash':
             self.crash_at = step['at']
+        elif action == 'fault':
+            self.fault_at = step['at']
         else:
             raise ValueError('unsupported replay script action')
 
@@ -63,6 +69,52 @@ class ScriptActions:
 
         with patch.object(replay.tap, 'run', interrupt):
             return call()
+
+    def merge(self, owner, now):
+        replay = self.replay
+        if self.fault_at != 'merge_transaction':
+            return replay.merge.commit_next(owner, now), False
+        self.fault_at = None
+        run = replay.tap.run
+
+        class ApplicationFailure(ValueError):
+            pass
+
+        def fail_transaction(body, **kwargs):
+            def fail(tx):
+                body(tx)
+                raise ApplicationFailure('synthetic application failure')
+
+            return run(fail, **kwargs)
+
+        with patch.object(replay.tap, 'run', fail_transaction):
+            try:
+                replay.merge.commit_next(owner, now)
+            except ApplicationFailure:
+                return None, True
+        raise AssertionError('application failure did not escape merge transaction')
+
+    def project(self, entry, project):
+        if self.fault_at == 'projection_result_read':
+            self.fault_at = None
+            self.pending_projection = entry
+            # Fail the actual read, before assignment or accounting.
+            replay = self.replay
+            sid = entry['segment_id']
+
+            class UnavailableOnce(dict):
+                def __getitem__(self, key):
+                    if key == sid:
+                        raise ServiceUnavailable('synthetic result read failure')
+                    return super().__getitem__(key)
+
+            with patch.object(replay, 'results', UnavailableOnce(replay.results)):
+                try:
+                    project(replay, entry)
+                except ServiceUnavailable:
+                    return
+            raise AssertionError('result read did not reach the injected failure')
+        project(self.replay, entry)
 
     def crash_compute(self, lease):
         if self.crash_at not in {'after_lease', 'before_provider_submit'}:
@@ -213,6 +265,7 @@ def case_limitation(case):
         'complete',
         'fail',
         'crash',
+        'fault',
     }
     for step in case['script']:
         action = step['do']
@@ -220,9 +273,15 @@ def case_limitation(case):
             'before_admission_commit',
             'after_admission_commit',
             'after_lease',
+            'after_usage_commit',
             'before_provider_submit',
         }:
             return f"no crash simulator hook at {step['at']}"
+        if action == 'fault' and (step['at'], step['error']) not in {
+            ('projection_result_read', 'unavailable_once'),
+            ('merge_transaction', 'value_error'),
+        }:
+            return f"no fault simulator hook at {step['at']}"
         if action == 'pause' and step['at'] not in {'before_provider_submit', 'after_pull_claim'}:
             return f"no pause hook at {step['at']}"
         if action == 'privacy' and step['op'] not in {'purge', 'delete_conversation'}:

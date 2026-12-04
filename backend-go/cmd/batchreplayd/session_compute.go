@@ -104,6 +104,11 @@ func (r *sessionReplay) commitCompute(ctx context.Context, a queue.Admitting, le
 	if err != nil || !changed {
 		return err
 	}
+	if r.crash == "after_usage_commit" {
+		r.crash = ""
+		r.completions = append(r.completions, replayCompletion{lease, result, r.Elapsed() + replayLease})
+		return nil
+	}
 	return r.objects.Delete(ctx, a, lease.Chunk.Key, lease.Chunk.Object)
 }
 
