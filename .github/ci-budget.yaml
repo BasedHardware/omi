@@ -574,8 +574,8 @@
       "expected_merge_group_runs_per_day": 8.49,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 30,
-      "if": "${{ always() && needs.changes.outputs.should_run == 'true' }}",
+      "expected_runs_per_day": 31,
+      "if": "${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.should_run != 'false') }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -584,7 +584,7 @@
         "desktop-swift-release-compile"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 8.49 merge-group runs/day, estimated from this job's existing PR-day selection rate (30.00/212.00) across 60 main merges/day; uncovered groups skip it and the merge queue reads skipped as success.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 8.49 merge-group runs/day, estimated from this job's existing PR-day selection rate (30.00/212.00) across 60 main merges/day; uncovered groups skip it and the merge queue reads skipped as success. 2026-12-04 (#27290 follow-up): the job also runs when the change selector fails or returns an invalid should_run, so that it fails closed; it still skips when the selector succeeds with should_run false. Selector failures are rare: one extra run a day is counted.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {

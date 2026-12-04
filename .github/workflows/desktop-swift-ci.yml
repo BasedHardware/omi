@@ -591,7 +591,9 @@ jobs:
     # planner reporting "missing" instead of the truth.
     name: Desktop Swift Build & Tests
     needs: [changes, desktop-swift-verify, desktop-swift-release-compile]
-    if: ${{ always() }}
+    # Skip only a successful selector that chose no desktop paths; a failed or
+    # invalid selector still runs this job, and its first step then exits 1.
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.should_run != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - name: Require static contracts and Swift tests
