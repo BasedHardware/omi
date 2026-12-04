@@ -8,6 +8,8 @@ The cohort and its kill switch are runtime data, never a code merge or a rebuild
   Absent, any other value, malformed, a read error, or a stale read all mean closed. Unlike
   the shared runtime-percent reader, this never serves last-known-good: an open switch can
   outlive a close by at most TTL_SECONDS plus one refresh.
+- Bucket: `go-finalization-bucket-percent` from the same cached read grants a stable
+  percentage of owners while the switch is open. Missing and invalid values mean zero.
 - Membership: the existing per-uid `rollout_cohorts/{uid}` document, read through the shared
   cached resolver (`in_rollout_cohort`), so a check adds no Firestore operation. The cohort has
   no environment fallback, so an unknown or missing membership is a negative grant.
@@ -20,6 +22,7 @@ committed pin. Call `record_admission` once, after that creation commits.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from threading import Lock
 import time
@@ -42,7 +45,7 @@ ERROR_BACKOFF_SECONDS = 5.0
 assert ERROR_BACKOFF_SECONDS < TTL_SECONDS, 'the error backoff is encoded as an aged successful read'
 
 Engine = Literal['python', 'go']
-Reason = Literal['closed', 'not_member', 'admitted']
+Reason = Literal['closed', 'not_member', 'admitted', 'bucket']
 
 logger = logging.getLogger(__name__)
 
@@ -73,52 +76,55 @@ class _Switch:
         self._clock = clock
         self._state_lock = Lock()
         self._refresh_lock = Lock()
-        self._open = False
+        self._bucket_percent: float | None = None
         self._read_at: float | None = None
 
     def _fresh(self, now: float) -> bool:
         return self._read_at is not None and now - self._read_at < TTL_SECONDS
 
-    def is_open(self) -> bool:
+    def bucket_percent(self) -> float | None:
+        """Return the cached bucket percentage, or None when admission is closed."""
         with self._state_lock:
             if self._fresh(self._clock()):
-                return self._open
+                return self._bucket_percent
         if _on_event_loop():
             # The synchronous intake path owns refreshes. A cold call on the
             # event loop stays closed without creating an unattended task.
             SWITCH_READS.labels('event_loop').inc()
-            return False
+            return None
         with self._refresh_lock:
             return self._refresh_locked()
 
-    def _refresh_locked(self) -> bool:
+    def _refresh_locked(self) -> float | None:
         with self._state_lock:
             if self._fresh(self._clock()):  # another caller refreshed while we waited
-                return self._open
-        result, opened = self._read()
+                return self._bucket_percent
+        result, bucket_percent = self._read()
         with self._state_lock:
-            self._open = opened
+            self._bucket_percent = bucket_percent
             now = self._clock()
             # A failed read never counts as a successful one: it is cached closed for
             # ERROR_BACKOFF_SECONDS only, shared by every waiter, and then retried.
             self._read_at = now if result != 'error' else now - TTL_SECONDS + ERROR_BACKOFF_SECONDS
         SWITCH_READS.labels(result).inc()
-        return opened
+        return bucket_percent
 
-    def _read(self) -> tuple[str, bool]:
+    def _read(self) -> tuple[str, float | None]:
         try:
             env_doc = self._reader()
         except Exception:
             _record_python_fallback()
-            return 'error', False
+            return 'error', None
         if not env_doc:
-            return 'absent', False
+            return 'absent', None
         percents = env_doc.get('percents')
-        value = percents.get(RAMP_NAME) if isinstance(percents, dict) else None
+        if not isinstance(percents, dict):
+            return 'absent', None
+        value = percents.get(RAMP_NAME)
         # bool is an int subclass, so check exact types: only a numeric 100 opens.
         if (type(value) is int or type(value) is float) and value == OPEN_PERCENT:
-            return 'open', True
-        return ('absent' if value is None else 'closed'), False
+            return 'open', store.read_go_finalization_bucket_percent(percents.get(store.GO_FINALIZATION_BUCKET_PERCENT))
+        return ('absent' if value is None else 'closed'), None
 
 
 def _record_python_fallback() -> None:
@@ -151,10 +157,18 @@ def configure_switch_reader(reader: Callable[[], dict[str, Any] | None], clock: 
     _switch = _Switch(reader, clock)
 
 
+def _owner_bucket(uid: str) -> int:
+    # Keep the digest width and byte order fixed across processes and releases.
+    return int.from_bytes(hashlib.sha256(uid.encode()).digest()[:8], 'big') % 10_000
+
+
 def go_finalization_decision(uid: str) -> tuple[Engine, Reason]:
     """Decide the engine for a new pending canonical document. Never raises; unknown means Python."""
-    if not _switch.is_open():
+    bucket_percent = _switch.bucket_percent()
+    if bucket_percent is None:
         return 'python', 'closed'
+    if bucket_percent > 0 and policy.valid_uid(uid) and _owner_bucket(uid) < bucket_percent * 100:
+        return 'go', 'bucket'
     try:
         member = policy.in_rollout_cohort(uid, COHORT)
     except Exception:
