@@ -50,7 +50,7 @@ func (s Store) observeSummaryLedger(ctx context.Context, g queue.Guarded, claim 
 		return false
 	}
 	var observed bool
-	err := s.withJob(ctx, g, claim, "summary_ledger", func(tx *docstore.Tx, _ jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(docstore.WithCaller(ctx, docstore.ObserveSummaryLedger), g, claim, "summary_ledger", func(tx *docstore.Tx, _ jobTarget, job document, now time.Time, bound boundReader) error {
 		observed = false
 		source := bound()
 		receipt := summaryLedgerClock(source.row)

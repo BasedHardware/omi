@@ -6,10 +6,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -165,9 +170,11 @@ func segmentFields(t *testing.T, segments []json.RawMessage) []map[string]any {
 }
 
 func TestApplyFinalizationMatchesPythonFieldMask(t *testing.T) {
-	t.Parallel()
 	f := readFixture(t)
-	b, s, g := open(t)
+	registry := prometheus.NewRegistry()
+	b := docstoretest.OpenWithBilling(t, docstore.NewBillingMetrics(registry))
+	s := conversations.Store{Docs: b.Store, Codec: crypt.New(key)}
+	g := queue.GuardedForTest(t, owner, "finalization")
 	ref := seed(t, b, "enhanced_zlib", f.Rows["enhanced_zlib"])
 	before, err := s.Load(t.Context(), g, ref)
 	if err != nil {
@@ -181,6 +188,12 @@ func TestApplyFinalizationMatchesPythonFieldMask(t *testing.T) {
 	}
 	if applyErr := s.ApplyFinalization(t.Context(), g, before.Revision, patch); applyErr != nil {
 		t.Fatal(applyErr)
+	}
+	scrape := httptest.NewRecorder()
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil)
+	promhttp.HandlerFor(registry, promhttp.HandlerOpts{}).ServeHTTP(scrape, request)
+	if !strings.Contains(scrape.Body.String(), `omi_firestore_billed_writes_by_caller_total{caller="workerd:apply_finalization",`) {
+		t.Fatal("ApplyFinalization did not emit its billed write caller")
 	}
 	got := read(t, b, ref)
 	assertNewVersion(t, got["home_source_version"], f.Rows["enhanced_zlib"]["home_source_version"])

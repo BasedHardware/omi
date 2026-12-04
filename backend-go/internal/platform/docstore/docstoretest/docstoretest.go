@@ -39,10 +39,11 @@ type Bench struct {
 // is skipped, or fails when RequiredEnv is 1.
 func Open(tb testing.TB) Bench {
 	tb.Helper()
-	return open(tb)
+	return OpenWithBilling(tb, nil)
 }
 
-func open(tb testing.TB) Bench {
+// OpenWithBilling opens an isolated bench that records the fenced store's billing metrics.
+func OpenWithBilling(tb testing.TB, billing *docstore.BillingMetrics) Bench {
 	tb.Helper()
 	host := os.Getenv(HostEnv)
 	if host == "" {
@@ -51,13 +52,17 @@ func open(tb testing.TB) Bench {
 		}
 		tb.Skipf("no Firestore emulator: run through scripts/with-firestore.sh (make check)")
 	}
+	if billing != nil {
+		// The SDK's environment-based emulator dial bypasses billing interceptors.
+		tb.Setenv(HostEnv, "")
+	}
 	suffix := make([]byte, 6)
 	if _, err := rand.Read(suffix); err != nil {
 		tb.Fatal(err)
 	}
 	project := "demo-" + hex.EncodeToString(suffix)
 	ctx := context.Background()
-	store, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host})
+	store, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host, Billing: billing})
 	if err != nil {
 		tb.Fatal(err)
 	}

@@ -54,7 +54,7 @@ func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim f
 	}
 	var fanout finalization.Fanout
 	var homeReady bool
-	err := s.withJob(ctx, g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(docstore.WithCaller(ctx, docstore.ApplyAndClaimFanout), g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		if !owns(job, claim) || field[string](job, "fanout_status") == completed {
 			return queue.ErrLease
 		}
@@ -93,7 +93,7 @@ func (s Store) SettleEmptyDiscard(ctx context.Context, g queue.Guarded, claim fi
 		return finalization.Fanout{}, finalization.ErrInvalid
 	}
 	var revision int64
-	err := s.withFoldedJob(ctx, g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withFoldedJob(docstore.WithCaller(ctx, docstore.SettleEmptyDiscard), g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		if !owns(job, claim) || field[string](job, "fanout_status") == completed {
 			return queue.ErrLease
 		}

@@ -79,7 +79,7 @@ func (s SummaryScan) Tick(ctx context.Context) (SummaryScanCounts, error) {
 
 func (s SummaryScan) claimSummaryScan(ctx context.Context, owner string, now time.Time) (document, error) {
 	var cursor document
-	err := s.Docs.UpdateMaintenance(ctx, summaryCursorID, func(row map[string]any) map[string]any {
+	err := s.Docs.UpdateMaintenance(docstore.WithCaller(ctx, docstore.UpdateSummaryScanCursor), summaryCursorID, func(row map[string]any) map[string]any {
 		cursor = nil
 		if seconds(row, "lease_until").After(now) || seconds(row, "next_at").After(now) {
 			return nil
@@ -95,7 +95,7 @@ func (s SummaryScan) claimSummaryScan(ctx context.Context, owner string, now tim
 }
 
 func (s SummaryScan) finishSummaryScan(ctx context.Context, owner string, progress document) error {
-	err := s.Docs.UpdateMaintenance(ctx, summaryCursorID, func(row map[string]any) map[string]any {
+	err := s.Docs.UpdateMaintenance(docstore.WithCaller(ctx, docstore.UpdateSummaryScanCursor), summaryCursorID, func(row map[string]any) map[string]any {
 		if field[string](row, "owner") != owner {
 			return nil
 		}

@@ -46,7 +46,7 @@ func (s Store) CommitInlineSyncRevision(ctx context.Context, a queue.Admitting, 
 		return err
 	}
 	now := s.Clock.Now().UTC()
-	return classify(s.Docs.Fenced(ctx, a, ref.Owner, func(tx *docstore.Tx) error {
+	return classify(s.Docs.Fenced(docstore.WithCaller(ctx, docstore.CommitInlineSyncRevision), a, ref.Owner, func(tx *docstore.Tx) error {
 		var row document
 		version, err := tx.GetVersion(path, &row)
 		if err != nil {

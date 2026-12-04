@@ -139,7 +139,7 @@ func checkFoldedSize(row, patch document) error {
 // winning expiry pins Python before the SQL job can become terminal.
 func (s Store) ExpireFoldedSync(ctx context.Context, g queue.Guarded, intent finalization.Intent) (bool, error) {
 	expired := false
-	err := s.foldedAdmissionTxn(ctx, g, intent.Ref, "admission_expire", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
+	err := s.foldedAdmissionTxn(docstore.WithCaller(ctx, docstore.ExpireFoldedSync), g, intent.Ref, "admission_expire", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 		expired = true
 		if matchesFoldedJob(intent, row, field[map[string]any](row, foldedCustodyField)) {
 			expired = false

@@ -35,7 +35,7 @@ type terminalRequest struct {
 func (s Store) finish(ctx context.Context, g queue.Guarded, claim finalization.Claim, request terminalRequest) (finalization.TerminalState, error) {
 	var state finalization.TerminalState
 	var ledgerRevision int64
-	err := s.withJob(ctx, g, claim, "terminal", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(docstore.WithCaller(ctx, docstore.FinishFinalization), g, claim, "terminal", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		ledgerRevision = 0
 		jobState := terminal(job)
 		if s.SyncOnly && request.state == finalization.TerminalPending &&

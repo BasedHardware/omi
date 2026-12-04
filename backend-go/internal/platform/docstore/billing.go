@@ -9,7 +9,8 @@ import (
 	"google.golang.org/grpc"
 )
 
-// Caller names shared Firestore operations using the Python probe's module:function labels.
+// Caller identifies a bounded Firestore operation. Shared operations use the
+// Python probe's module:function labels.
 type Caller uint8
 
 // Shared caller operations for the production finalization worker.
@@ -23,6 +24,27 @@ const (
 	EvaluateQuiet
 	ScanSummaryDebt
 	RawConversation
+	ApplyFinalization
+	ApplyAndClaimFanout
+	SettleEmptyDiscard
+	FinishFinalization
+	LoadConversation
+	CheckLiveConversation
+	ObserveSummaryLedger
+	RefreshSmartNotes
+	AbsorbSmartSource
+	ExpireFoldedSync
+	HandbackSync
+	InterruptedHandbackSync
+	PrepareRedrive
+	ResolveQuietLimit
+	ScanQuietChecks
+	RepairSummary
+	UpdateSummaryScanCursor
+	CommitInlineSyncRevision
+	ReadIntegrationReceipts
+	RecordIntegrationReceipt
+	CheckTranscriptAuthority
 )
 
 type callerKey struct{}
@@ -35,55 +57,49 @@ func WithCaller(ctx context.Context, caller Caller) context.Context {
 func callerLabel(ctx context.Context, commit bool) string {
 	const jobs = "database.conversation_finalization_jobs:"
 	const quiet = "database.conversation_quiet_checks:"
+	// At commit, Python's transaction callback has returned and the probe sees
+	// the enclosing operation. Worker-specific operations use one label for both.
+	labels := [...]struct{ read, write string }{
+		AdmitFinalization:        {jobs + "_create_or_get_finalization_intent_txn", jobs + "create_intent_in_transaction"},
+		ClaimFinalization:        {jobs + "_claim_finalization_job_txn", jobs + "claim_finalization_job"},
+		DeferFinalization:        {jobs + "_defer_sync_revision_fence_txn", jobs + "defer_sync_revision_fence"},
+		ClaimFanout:              {jobs + "_claim_finalization_fanout_txn", jobs + "claim_finalization_fanout"},
+		CompleteFanout:           {jobs + "_mark_finalization_fanout_completed_txn", jobs + "mark_finalization_fanout_completed"},
+		ArmQuiet:                 {quiet + "arm", quiet + "arm_quiet_check"},
+		EvaluateQuiet:            {quiet + "evaluate", quiet + "_evaluate_quiet_check"},
+		ScanSummaryDebt:          {read: "database.summary_debt_queries:due_conversations"},
+		RawConversation:          {read: "database.conversations:get_conversation_raw_snapshot"},
+		ApplyFinalization:        {read: "workerd:apply_finalization"},
+		ApplyAndClaimFanout:      {read: "workerd:apply_and_claim_fanout"},
+		SettleEmptyDiscard:       {read: "workerd:settle_empty_discard"},
+		FinishFinalization:       {read: "workerd:finish_finalization"},
+		LoadConversation:         {read: "workerd:load_conversation"},
+		CheckLiveConversation:    {read: "workerd:check_live_conversation"},
+		ObserveSummaryLedger:     {read: "workerd:observe_summary_ledger"},
+		RefreshSmartNotes:        {read: "workerd:refresh_smart_notes"},
+		AbsorbSmartSource:        {read: "workerd:absorb_smart_source"},
+		ExpireFoldedSync:         {read: "workerd:expire_folded_sync"},
+		HandbackSync:             {read: "workerd:handback_sync"},
+		InterruptedHandbackSync:  {read: "workerd:interrupted_handback_sync"},
+		PrepareRedrive:           {read: "workerd:prepare_redrive"},
+		ResolveQuietLimit:        {read: "workerd:resolve_quiet_limit"},
+		ScanQuietChecks:          {read: "workerd:scan_quiet_checks"},
+		RepairSummary:            {read: "workerd:repair_summary"},
+		UpdateSummaryScanCursor:  {read: "workerd:update_summary_scan_cursor"},
+		CommitInlineSyncRevision: {read: "workerd:commit_inline_sync_revision"},
+		ReadIntegrationReceipts:  {read: "workerd:read_integration_receipts"},
+		RecordIntegrationReceipt: {read: "workerd:record_integration_receipt"},
+		CheckTranscriptAuthority: {read: "workerd:check_transcript_authority"},
+	}
 	caller, ok := ctx.Value(callerKey{}).(Caller)
-	if !ok {
+	if !ok || int(caller) >= len(labels) || labels[caller].read == "" {
 		return "other"
 	}
-	// Python reads see the transaction callback on the stack. At commit it
-	// has returned, so the write probe sees the enclosing operation instead.
-	switch caller {
-	case AdmitFinalization:
-		if commit {
-			return jobs + "create_intent_in_transaction"
-		}
-		return jobs + "_create_or_get_finalization_intent_txn"
-	case ClaimFinalization:
-		if commit {
-			return jobs + "claim_finalization_job"
-		}
-		return jobs + "_claim_finalization_job_txn"
-	case DeferFinalization:
-		if commit {
-			return jobs + "defer_sync_revision_fence"
-		}
-		return jobs + "_defer_sync_revision_fence_txn"
-	case ClaimFanout:
-		if commit {
-			return jobs + "claim_finalization_fanout"
-		}
-		return jobs + "_claim_finalization_fanout_txn"
-	case CompleteFanout:
-		if commit {
-			return jobs + "mark_finalization_fanout_completed"
-		}
-		return jobs + "_mark_finalization_fanout_completed_txn"
-	case ArmQuiet:
-		if commit {
-			return quiet + "arm_quiet_check"
-		}
-		return quiet + "arm"
-	case EvaluateQuiet:
-		if commit {
-			return quiet + "_evaluate_quiet_check"
-		}
-		return quiet + "evaluate"
-	case ScanSummaryDebt:
-		return "database.summary_debt_queries:due_conversations"
-	case RawConversation:
-		return "database.conversations:get_conversation_raw_snapshot"
-	default:
-		return "other"
+	label := labels[caller]
+	if commit && label.write != "" {
+		return label.write
 	}
+	return label.read
 }
 
 // BillingMetrics accounts for this client's Firestore operations using the Python probes' units.

@@ -128,7 +128,7 @@ func (s Store) Load(ctx context.Context, g queue.Guarded, ref Ref) (Conversation
 		return Conversation{}, classify(err)
 	}
 	var row map[string]any
-	err = s.Docs.Fenced(ctx, g, ref.Owner, func(tx *docstore.Tx) error {
+	err = s.Docs.Fenced(docstore.WithCaller(ctx, docstore.LoadConversation), g, ref.Owner, func(tx *docstore.Tx) error {
 		var getErr error
 		row, getErr = get(tx, ref, path)
 		return getErr
@@ -164,7 +164,7 @@ func (s Store) CheckLive(ctx context.Context, g queue.Guarded, ref Ref, jobID st
 	if err != nil {
 		return classify(err)
 	}
-	return classify(s.Docs.Fenced(ctx, g, ref.Owner, func(tx *docstore.Tx) error {
+	return classify(s.Docs.Fenced(docstore.WithCaller(ctx, docstore.CheckLiveConversation), g, ref.Owner, func(tx *docstore.Tx) error {
 		row, err := get(tx, ref, path)
 		if err != nil {
 			return err
@@ -212,7 +212,7 @@ func (s Store) ApplyFinalization(ctx context.Context, g queue.Guarded, revision 
 		return classify(err)
 	}
 	var refused bool
-	err = s.Docs.Fenced(ctx, g, ref.Owner, func(tx *docstore.Tx) error {
+	err = s.Docs.Fenced(docstore.WithCaller(ctx, docstore.ApplyFinalization), g, ref.Owner, func(tx *docstore.Tx) error {
 		row, getErr := get(tx, ref, path)
 		if getErr != nil {
 			return getErr

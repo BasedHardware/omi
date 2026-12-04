@@ -120,6 +120,7 @@ func (s Store) PrepareRedrive(ctx context.Context, a queue.Admitting, intent fin
 		return finalization.ErrInvalid
 	}
 	now := s.Clock.Now().UTC()
+	ctx = docstore.WithCaller(ctx, docstore.PrepareRedrive)
 	if intent.FoldedSync() {
 		return s.foldedAdmissionTxn(ctx, a, intent.Ref, "redrive", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 			job := field[map[string]any](row, foldedCustodyField)

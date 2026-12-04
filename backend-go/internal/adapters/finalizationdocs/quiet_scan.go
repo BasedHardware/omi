@@ -39,7 +39,7 @@ func (s *QuietScan) Tick(ctx context.Context) (int, error) {
 	if s.path != "" {
 		spec.After, spec.AfterPath = []any{s.due}, s.path
 	}
-	rows, err := s.Docs.ScanCollection(bounded, spec)
+	rows, err := s.Docs.ScanCollection(docstore.WithCaller(bounded, docstore.ScanQuietChecks), spec)
 	if err != nil {
 		return 0, err
 	}
