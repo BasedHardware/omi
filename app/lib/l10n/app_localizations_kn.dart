@@ -16741,4 +16741,26 @@ class AppLocalizationsKn extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return '$price ಗೆ Pro ನ ಮೊದಲ ವರ್ಷದ ಆಫರ್ $date ರಂದು ಮುಕ್ತಾಯ';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಅಪ್‌ಲೋಡ್ ಆಗುತ್ತಿಲ್ಲ';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return 'ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ $minutes ನಿಮಿಷಗಳು ಕಾಯುತ್ತಿವೆ ಮತ್ತು 6 ಗಂಟೆಗಳಿಂದ ಚಲಿಸಿಲ್ಲ.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'ಆಡಿಯೋ ನಿಮ್ಮ Omiನಲ್ಲಿ ಸಿಲುಕಿಕೊಂಡಿದೆ';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '6 ಗಂಟೆಗಳಿಂದ $minutes ನಿಮಿಷಗಳು ನಿಮ್ಮ Omiನಿಂದ ಹೊರಬಂದಿಲ್ಲ.';
+  }
+
+  @override
+  String get captureStallFix => 'ಸರಿಪಡಿಸಿ';
+
+  @override
+  String get captureStallRetry => 'ಮರುಪ್ರಯತ್ನಿಸಿ';
 }

@@ -16441,4 +16441,26 @@ class AppLocalizationsKo extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pro 첫해 $price 혜택이 $date에 종료돼요';
   }
+
+  @override
+  String get captureStallPhoneTitle => '녹음 파일이 업로드되지 않아요';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '휴대폰에 $minutes분이 대기 중이며 6시간 동안 진행되지 않았어요.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => '음성이 Omi에 그대로 있어요';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes분이 6시간 동안 Omi에서 넘어오지 않았어요.';
+  }
+
+  @override
+  String get captureStallFix => '해결';
+
+  @override
+  String get captureStallRetry => '다시 시도';
 }

@@ -16827,4 +16827,26 @@ class AppLocalizationsTl extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Ang $price para sa unang taon ng Pro ay magtatapos sa $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'Hindi ina-upload ang mga recording';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '$minutes min ang naghihintay sa iyong telepono at hindi gumalaw sa loob ng 6 oras.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'Naka-stuck ang audio sa iyong Omi';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes min ang hindi pa nagaling sa iyong Omi sa loob ng 6 oras.';
+  }
+
+  @override
+  String get captureStallFix => 'Ayusin';
+
+  @override
+  String get captureStallRetry => 'Subukang muli';
 }

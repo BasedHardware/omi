@@ -16775,4 +16775,26 @@ class AppLocalizationsCa extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'L\'oferta de $price pel primer any de Pro acaba el $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'Els enregistraments no s\'estan pujant';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '$minutes min esperen al telèfon i no es mouen des de fa 6 h.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'L\'àudio està encallat al teu Omi';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes min no han sortit del teu Omi des de fa 6 h.';
+  }
+
+  @override
+  String get captureStallFix => 'Corregeix';
+
+  @override
+  String get captureStallRetry => 'Torna-ho a provar';
 }

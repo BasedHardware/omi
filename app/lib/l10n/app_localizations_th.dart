@@ -16605,4 +16605,26 @@ class AppLocalizationsTh extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'ราคา $price สำหรับ Pro ปีแรกสิ้นสุด $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'การบันทึกไม่ถูกอัปโหลด';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '$minutes นาทีกำลังรอในโทรศัพท์ของคุณและไม่ขยับมาเป็นเวลา 6 ชม. แล้ว';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'เสียงติดค้างอยู่บน Omi ของคุณ';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes นาทีไม่ได้ออกจาก Omi ของคุณมาเป็นเวลา 6 ชม. แล้ว';
+  }
+
+  @override
+  String get captureStallFix => 'แก้ไข';
+
+  @override
+  String get captureStallRetry => 'ลองอีกครั้ง';
 }

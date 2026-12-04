@@ -16682,4 +16682,26 @@ class AppLocalizationsEt extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pro esimese aasta hind $price kehtib kuni $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'Salvestised ei lae üles';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '$minutes min ootavad sinu telefonis ja ei ole 6 t liikunud.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'Heli on sinu Omis kinni jäänud';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes min ei ole 6 t jooksul sinu Omist tulnud.';
+  }
+
+  @override
+  String get captureStallFix => 'Paranda';
+
+  @override
+  String get captureStallRetry => 'Proovi uuesti';
 }

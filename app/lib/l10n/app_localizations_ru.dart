@@ -16744,4 +16744,26 @@ class AppLocalizationsRu extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Предложение $price за первый год Pro заканчивается $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'Записи не выгружаются';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '$minutes мин ждут в телефоне и не двигаются уже 6 ч.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'Аудио застряло на вашем Omi';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes мин не скачиваются с вашего Omi уже 6 ч.';
+  }
+
+  @override
+  String get captureStallFix => 'Исправить';
+
+  @override
+  String get captureStallRetry => 'Повторить';
 }

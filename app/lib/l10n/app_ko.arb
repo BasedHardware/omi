@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "오늘 결제 금액: {price}. 설정 > 플랜 및 사용량에서 해지하지 않으면 {regular}/년으로 자동 갱신돼요.",
     "newOwnerOfferRowMinutesMeta": "Pro 첫해 {price}, {date}까지",
     "newOwnerOfferLastDayTitle": "신규 오너 가격 마지막 날",
-    "newOwnerOfferLastDayMeta": "Pro 첫해 {price} 혜택이 {date}에 종료돼요"
+    "newOwnerOfferLastDayMeta": "Pro 첫해 {price} 혜택이 {date}에 종료돼요",
+    "captureStallPhoneTitle": "녹음 파일이 업로드되지 않아요",
+    "captureStallPhoneMessage": "휴대폰에 {minutes}분이 대기 중이며 6시간 동안 진행되지 않았어요.",
+    "captureStallDeviceTitle": "음성이 Omi에 그대로 있어요",
+    "captureStallDeviceMessage": "{minutes}분이 6시간 동안 Omi에서 넘어오지 않았어요.",
+    "captureStallFix": "해결",
+    "captureStallRetry": "다시 시도"
 }

@@ -16777,4 +16777,26 @@ class AppLocalizationsIt extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'L\'offerta di $price per il primo anno di Pro scade il $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'Le registrazioni non si stanno caricando';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '$minutes min sono in attesa sul telefono e non si muovono da 6 h.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'L\'audio è bloccato sul tuo Omi';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes min non scendono dal tuo Omi da 6 h.';
+  }
+
+  @override
+  String get captureStallFix => 'Correggi';
+
+  @override
+  String get captureStallRetry => 'Riprova';
 }

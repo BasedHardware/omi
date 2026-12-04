@@ -14,11 +14,13 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/conversation_link_blocks.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
+import 'package:omi/pages/home/widgets/capture_stall_row.dart' show captureStallMinutes;
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/capture/capture_stall_detector.dart' show CaptureStallKind;
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/ui/ui.dart';
@@ -110,6 +112,9 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
         final upload = monitor.uploadStall;
         final failingRecordings = NeedsAttentionSection._failingRecordings(sync);
         final syncSilence = monitor.syncSilence;
+        // Set only in the `live` variant of capture-stall-nudge-v1: the flag's
+        // one declaration, for Home, this row and the bell.
+        final captureStall = monitor.captureStall;
         final acute = monitor.acuteEpisode;
         final ingressFailure = acute?.trigger == CaptureWedgeMonitor.triggerIngressRecoveryFailed;
         // "Still recording on your Omi" only where the pendant is off the link and keeps audio on
@@ -284,6 +289,35 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
                       ),
                       onTap: sync == null ? null : () => openOfflineSyncDetails(context, sync),
                     ),
+                  ],
+                  if (captureStall != null) ...[
+                    if (store.attention.isNotEmpty ||
+                        recordings > 0 ||
+                        acute != null ||
+                        storage != null ||
+                        upload != null ||
+                        syncSilence != null ||
+                        failingRecordings > 0)
+                      Divider(height: 1, thickness: 1, indent: 64, color: OmiColors.surface2),
+                    // Six hours with no forward progress, the condition the Home
+                    // row speaks for, with the same one action.
+                    if (captureStall.kind == CaptureStallKind.device)
+                      _CaptureAttentionRow(
+                        key: const ValueKey('activity_attention_capture_stall'),
+                        icon: Icons.memory,
+                        title: l.captureStallDeviceTitle,
+                        subtitle: l.captureStallDeviceMessage(captureStallMinutes(captureStall)),
+                        actionLabel: l.captureStallRetry,
+                        onTap: () => monitor.retryCaptureStall(),
+                      )
+                    else
+                      _CaptureAttentionRow(
+                        key: const ValueKey('activity_attention_capture_stall'),
+                        icon: Icons.cloud_upload_outlined,
+                        title: l.captureStallPhoneTitle,
+                        subtitle: l.captureStallPhoneMessage(captureStallMinutes(captureStall)),
+                        onTap: sync == null ? null : () => openOfflineSyncDetails(context, sync, phoneLocal: true),
+                      ),
                   ],
                 ],
               ),

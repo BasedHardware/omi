@@ -16681,4 +16681,26 @@ class AppLocalizationsBn extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return '$price-এ Pro-র প্রথম বছরের অফার শেষ হবে $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'রেকর্ডিং আপলোড হচ্ছে না';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return 'আপনার ফোনে $minutes মিনিট অপেক্ষা করছে এবং ৬ ঘণ্টা ধরে এগোচ্ছে না।';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'অডিও আপনার Omi-তে আটকে আছে';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '৬ ঘণ্টা ধরে $minutes মিনিট আপনার Omi থেকে আসছে না।';
+  }
+
+  @override
+  String get captureStallFix => 'ঠিক করুন';
+
+  @override
+  String get captureStallRetry => 'আবার চেষ্টা করুন';
 }

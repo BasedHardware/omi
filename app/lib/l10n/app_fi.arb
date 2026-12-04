@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "Tänään veloitetaan {price}. Uusiutuu hintaan {regular}/vuosi, ellet peru kohdassa Asetukset > Paketti ja käyttö.",
     "newOwnerOfferRowMinutesMeta": "Pron ensimmäinen vuosi hintaan {price} {date} asti",
     "newOwnerOfferLastDayTitle": "Uuden omistajan hinnan viimeinen päivä",
-    "newOwnerOfferLastDayMeta": "Pron ensimmäisen vuoden hinta {price} päättyy {date}"
+    "newOwnerOfferLastDayMeta": "Pron ensimmäisen vuoden hinta {price} päättyy {date}",
+    "captureStallPhoneTitle": "Tallenteet eivät lataudu",
+    "captureStallPhoneMessage": "{minutes} min odottaa puhelimessasi eikä ole liikkunut 6 t.",
+    "captureStallDeviceTitle": "Ääni on jumissa Omisi",
+    "captureStallDeviceMessage": "{minutes} min ei ole tullut Omistasi 6 t.",
+    "captureStallFix": "Korjaa",
+    "captureStallRetry": "Yritä uudelleen"
 }

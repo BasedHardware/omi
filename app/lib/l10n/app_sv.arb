@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "{price} dras i dag. Förnyas till {regular}/år om du inte avslutar under Inställningar > Plan och användning.",
     "newOwnerOfferRowMinutesMeta": "Första året med Pro för {price} fram till {date}",
     "newOwnerOfferLastDayTitle": "Sista dagen för ditt pris för nya ägare",
-    "newOwnerOfferLastDayMeta": "Erbjudandet på {price} för första året med Pro slutar {date}"
+    "newOwnerOfferLastDayMeta": "Erbjudandet på {price} för första året med Pro slutar {date}",
+    "captureStallPhoneTitle": "Inspelningarna laddas inte upp",
+    "captureStallPhoneMessage": "{minutes} min väntar på din telefon och har inte rört sig på 6 tim.",
+    "captureStallDeviceTitle": "Ljudet har fastnat på din Omi",
+    "captureStallDeviceMessage": "{minutes} min har inte kommit av din Omi på 6 tim.",
+    "captureStallFix": "Åtgärda",
+    "captureStallRetry": "Försök igen"
 }

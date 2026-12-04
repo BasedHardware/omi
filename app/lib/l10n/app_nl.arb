@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "Vandaag wordt {price} afgeschreven. Wordt verlengd voor {regular}/jaar, tenzij je opzegt via Instellingen > Abonnement en gebruik.",
     "newOwnerOfferRowMinutesMeta": "Eerste jaar Pro voor {price} tot {date}",
     "newOwnerOfferLastDayTitle": "Laatste dag van je prijs voor nieuwe eigenaren",
-    "newOwnerOfferLastDayMeta": "Je aanbieding van {price} voor het eerste jaar Pro eindigt op {date}"
+    "newOwnerOfferLastDayMeta": "Je aanbieding van {price} voor het eerste jaar Pro eindigt op {date}",
+    "captureStallPhoneTitle": "Opnames worden niet geüpload",
+    "captureStallPhoneMessage": "{minutes} min wachten op je telefoon en zijn 6 uur niet bewogen.",
+    "captureStallDeviceTitle": "Audio zit vast op je Omi",
+    "captureStallDeviceMessage": "{minutes} min zijn al 6 uur niet van je Omi gekomen.",
+    "captureStallFix": "Oplossen",
+    "captureStallRetry": "Opnieuw"
 }

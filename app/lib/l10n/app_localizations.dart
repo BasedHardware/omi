@@ -29336,6 +29336,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pro\'s first year for {price} ends {date}'**
   String newOwnerOfferLastDayMeta(String price, String date);
+
+  /// Home and Activity row title for audio kept on the phone that has made no upload progress for six hours
+  ///
+  /// In en, this message translates to:
+  /// **'Recordings aren\'t uploading'**
+  String get captureStallPhoneTitle;
+
+  /// Line under captureStallPhoneTitle. Minutes is always 10 or more, so the plural is fixed
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes} min are waiting on your phone and haven\'t moved for 6 h.'**
+  String captureStallPhoneMessage(int minutes);
+
+  /// Home and Activity row title for audio still on the Omi that has made no transfer progress for six hours
+  ///
+  /// In en, this message translates to:
+  /// **'Audio is stuck on your Omi'**
+  String get captureStallDeviceTitle;
+
+  /// Line under captureStallDeviceTitle. Minutes is always 30 or more, so the plural is fixed
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes} min haven\'t come off your Omi for 6 h.'**
+  String captureStallDeviceMessage(int minutes);
+
+  /// Button on the capture-stall Home row for the phone queue; opens Offline Sync's phone-local details
+  ///
+  /// In en, this message translates to:
+  /// **'Fix'**
+  String get captureStallFix;
+
+  /// Button on the capture-stall Home and Activity rows for audio stuck on the Omi; retries the transfer
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get captureStallRetry;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

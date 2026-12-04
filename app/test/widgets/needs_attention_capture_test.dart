@@ -21,10 +21,13 @@ import 'package:omi/pages/activity/needs_attention_section.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
+import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
+
+import '../services/capture/capture_stall_fakes.dart';
 
 /// Capture problems (a stalled pendant link, a full phone disk, a stalled upload) live in
 /// Activity's Needs attention section and light the bell's warning dot, never a banner on Home.
@@ -101,6 +104,43 @@ Widget _app(Widget child, {CaptureWedgeMonitor? monitor, NavigatorObserver? obse
         ),
       ),
     );
+
+/// A real monitor over a real detector with a movable clock, so a capture stall
+/// is declared the way the app declares it.
+class _StallRig {
+  _StallRig({Future<void> Function()? transferRetry}) {
+    monitor = CaptureWedgeMonitor(
+      now: () => now,
+      featureGate: () async => true,
+      track: (_, __) {},
+      bleRetry: (_) async {},
+      transferRetry: transferRetry,
+      appBuild: () => '1',
+      platform: () => 'ios',
+      stallDetector: CaptureStallDetector(
+        now: () => now,
+        store: MemoryCaptureStallStore(),
+        recordEnabled: () => false,
+        identityEpoch: () => 1,
+      ),
+      stallTreatment: () async => treatment(),
+    );
+    addTearDown(monitor.dispose);
+  }
+
+  DateTime now = DateTime(2026, 9, 25, 12);
+  late final CaptureWedgeMonitor monitor;
+
+  /// The flag's answer; `live` unless a test says otherwise.
+  CaptureStallTreatment Function() treatment = () => liveCaptureStall;
+
+  /// One look, then the floor passing without any progress.
+  Future<void> declare(CaptureStallObservation observation) async {
+    await monitor.observeCaptureStall(observation);
+    now = now.add(CaptureStallDetector.stallFloor);
+    await monitor.observeCaptureStall(observation);
+  }
+}
 
 /// Counts pushes so a tap can be proven to open exactly one page without depending on the
 /// destination page's own provider needs.
@@ -526,6 +566,117 @@ void main() {
         lessThan(tester.getTopLeft(find.byKey(const Key('activity_attention_sync_stalled'))).dy),
         reason: 'the broadest, slowest condition reads last',
       );
+    });
+  });
+
+  group('capture stall row (SCA-6567)', () {
+    final row = find.byKey(const ValueKey('activity_attention_capture_stall'));
+
+    testWidgets('audio stuck on the Omi lists a row whose Retry runs the transfer retry in place', (tester) async {
+      var retries = 0;
+      final rig = _StallRig(transferRetry: () async => retries++);
+      await rig.declare(deviceHolding(35));
+      final pushes = _PushCounter();
+
+      await tester.pumpWidget(_app(const SizedBox(), monitor: rig.monitor, observer: pushes));
+      final baseline = pushes.count;
+      expect(row, findsOneWidget);
+      expect(find.text('Audio is stuck on your Omi'), findsOneWidget);
+      expect(find.text("35 min haven't come off your Omi for 6 h."), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsNothing, reason: 'an in-place fix, not a page');
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(retries, 1, reason: 'the same tap path as the Home row and the live page');
+      expect(pushes.count - baseline, 0, reason: 'fixed where the reader stands');
+      expect(row, findsOneWidget, reason: 'the retry does not clear the row by itself');
+    });
+
+    testWidgets('a phone-queue stall lists a row that opens Offline Sync once, with no button', (tester) async {
+      final rig = _StallRig();
+      await rig.declare(phoneQueued([stallRow('a')]));
+      final pushes = _PushCounter();
+
+      await tester.pumpWidget(_app(const SizedBox(), monitor: rig.monitor, observer: pushes));
+      final baseline = pushes.count;
+      expect(row, findsOneWidget);
+      expect(find.text("Recordings aren't uploading"), findsOneWidget);
+      expect(find.text("12 min are waiting on your phone and haven't moved for 6 h."), findsOneWidget);
+      expect(find.byType(OmiButton), findsNothing, reason: 'a settings-style row: the page owns the retry');
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+
+      await tester.tap(find.text("Recordings aren't uploading"));
+      expect(pushes.count - baseline, 1, reason: 'the row opens Offline Sync exactly once');
+    });
+
+    testWidgets('the shadow variant records without listing a row', (tester) async {
+      final rig = _StallRig();
+      rig.treatment = () => shadowCaptureStall;
+      await rig.declare(phoneQueued([stallRow('a')]));
+
+      await tester.pumpWidget(_app(const SizedBox(), monitor: rig.monitor));
+      expect(rig.monitor.captureStall, isNull, reason: 'the declaration belongs to the live variant only');
+      expect(row, findsNothing);
+      expect(find.byKey(const Key('activity_needs_attention')), findsNothing);
+    });
+
+    testWidgets('the row leaves with the declaration, taking an otherwise empty section with it', (tester) async {
+      final rig = _StallRig();
+      await rig.declare(phoneQueued([stallRow('a')]));
+
+      await tester.pumpWidget(_app(const SizedBox(), monitor: rig.monitor));
+      expect(find.byKey(const Key('activity_needs_attention')), findsOneWidget);
+      expect(row, findsOneWidget);
+
+      await rig.monitor.observeCaptureStall(phoneQueued([]));
+      await tester.pump();
+      expect(row, findsNothing);
+      expect(find.byKey(const Key('activity_needs_attention')), findsNothing);
+    });
+
+    testWidgets('a declared stall lights the warning dot until Activity shows its row', (tester) async {
+      final store = await _noWork();
+      final rig = _StallRig();
+      var stored = DateTime(2026, 9, 24).millisecondsSinceEpoch;
+      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
+
+      await tester.pumpWidget(pageApp(Scaffold(
+        body: Center(child: ActivityBellButton(seen: seen, pendingWork: store, captureMonitor: rig.monitor)),
+      )));
+      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+
+      await rig.declare(deviceHolding(35));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget,
+          reason: 'Home has no banner, so the bell carries the stall');
+
+      rig.monitor.markCaptureAttentionSeen();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+    });
+
+    testWidgets('Activity lists the stall row, and opening it marks the stall seen', (tester) async {
+      final store = await _noWork();
+      final rig = _StallRig();
+      await rig.declare(phoneQueued([stallRow('a')]));
+      var stored = DateTime(2026, 9, 24).millisecondsSinceEpoch;
+      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
+      expect(rig.monitor.hasUnseenCaptureAttention.value, isTrue);
+
+      await tester.pumpWidget(pageApp(ActivityPage(
+        pendingWork: store,
+        seen: seen,
+        captureWedgeMonitor: rig.monitor,
+        probeDreamReport: () async => false,
+        loadRecaps: () async => (items: <DailySummary>[], ok: true),
+        loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
+      )));
+      await tester.pumpAndSettle();
+
+      expect(row, findsOneWidget);
+      expect(find.text("Recordings aren't uploading"), findsOneWidget);
+      expect(rig.monitor.hasUnseenCaptureAttention.value, isFalse,
+          reason: 'opening Activity marks the capture rows seen; a new declaration re-lights the bell');
     });
   });
 }

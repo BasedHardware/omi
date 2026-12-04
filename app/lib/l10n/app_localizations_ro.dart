@@ -16765,4 +16765,26 @@ class AppLocalizationsRo extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Oferta de $price pentru primul an de Pro se încheie pe $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'Înregistrările nu se încarcă';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '$minutes min așteaptă pe telefon și nu s-au mișcat de 6 h.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'Sunetul este blocat pe Omi';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes min nu au ieșit de pe Omi de 6 h.';
+  }
+
+  @override
+  String get captureStallFix => 'Remediază';
+
+  @override
+  String get captureStallRetry => 'Reîncearcă';
 }

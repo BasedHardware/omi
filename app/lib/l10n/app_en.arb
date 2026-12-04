@@ -20698,5 +20698,39 @@
                 "type": "String"
             }
         }
+    },
+    "captureStallPhoneTitle": "Recordings aren't uploading",
+    "@captureStallPhoneTitle": {
+        "description": "Home and Activity row title for audio kept on the phone that has made no upload progress for six hours"
+    },
+    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for 6 h.",
+    "@captureStallPhoneMessage": {
+        "description": "Line under captureStallPhoneTitle. Minutes is always 10 or more, so the plural is fixed",
+        "placeholders": {
+            "minutes": {
+                "type": "int"
+            }
+        }
+    },
+    "captureStallDeviceTitle": "Audio is stuck on your Omi",
+    "@captureStallDeviceTitle": {
+        "description": "Home and Activity row title for audio still on the Omi that has made no transfer progress for six hours"
+    },
+    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for 6 h.",
+    "@captureStallDeviceMessage": {
+        "description": "Line under captureStallDeviceTitle. Minutes is always 30 or more, so the plural is fixed",
+        "placeholders": {
+            "minutes": {
+                "type": "int"
+            }
+        }
+    },
+    "captureStallFix": "Fix",
+    "@captureStallFix": {
+        "description": "Button on the capture-stall Home row for the phone queue; opens Offline Sync's phone-local details"
+    },
+    "captureStallRetry": "Retry",
+    "@captureStallRetry": {
+        "description": "Button on the capture-stall Home and Activity rows for audio stuck on the Omi; retries the transfer"
     }
 }

@@ -204,10 +204,19 @@ void main() {
     expect(homeTileState(row), ConversationTileState.transcribing);
   });
 
-  test('one prompt at most: payment, then firmware, then voice profile, then free minutes, then Review', () {
-    HomePrompt? prompt({bool p = false, bool f = false, bool v = false, bool m = false, bool r = false}) =>
-        homePrompt(paymentIssue: p, firmwareUpdate: f, voiceProfileMissing: v, freeMinutesWarning: m, reviewWaiting: r);
-    expect(prompt(p: true, f: true, v: true, m: true, r: true), HomePrompt.payment);
+  test('one prompt at most: payment, then a capture stall, then firmware, voice profile, free minutes, Review', () {
+    HomePrompt? prompt(
+            {bool p = false, bool s = false, bool f = false, bool v = false, bool m = false, bool r = false}) =>
+        homePrompt(
+          paymentIssue: p,
+          captureStall: s,
+          firmwareUpdate: f,
+          voiceProfileMissing: v,
+          freeMinutesWarning: m,
+          reviewWaiting: r,
+        );
+    expect(prompt(p: true, s: true, f: true, v: true, m: true, r: true), HomePrompt.payment);
+    expect(prompt(s: true, f: true, v: true, m: true, r: true), HomePrompt.captureStall);
     expect(prompt(f: true, v: true, m: true, r: true), HomePrompt.firmware);
     expect(prompt(v: true, m: true, r: true), HomePrompt.voiceProfile);
     expect(prompt(m: true, r: true), HomePrompt.freeMinutes);

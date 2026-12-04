@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "आज {price} चार्ज होगा। जब तक आप सेटिंग्स > योजना और उपयोग में रद्द न करें, प्लान {regular}/वर्ष पर रिन्यू होगा।",
     "newOwnerOfferRowMinutesMeta": "Pro का पहला साल {price} में, {date} तक",
     "newOwnerOfferLastDayTitle": "नए मालिक वाली कीमत का आखिरी दिन",
-    "newOwnerOfferLastDayMeta": "Pro के पहले साल की {price} वाली कीमत {date} को खत्म होगी"
+    "newOwnerOfferLastDayMeta": "Pro के पहले साल की {price} वाली कीमत {date} को खत्म होगी",
+    "captureStallPhoneTitle": "रिकॉर्डिंग अपलोड नहीं हो रही हैं",
+    "captureStallPhoneMessage": "आपके फ़ोन पर {minutes} मिनट इंतज़ार कर रहे हैं और 6 घंटे से आगे नहीं बढ़े हैं।",
+    "captureStallDeviceTitle": "ऑडियो आपके Omi पर अटका हुआ है",
+    "captureStallDeviceMessage": "6 घंटे से {minutes} मिनट आपके Omi से नहीं आए हैं।",
+    "captureStallFix": "ठीक करें",
+    "captureStallRetry": "फिर से कोशिश करें"
 }

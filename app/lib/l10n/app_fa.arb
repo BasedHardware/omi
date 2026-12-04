@@ -12520,5 +12520,11 @@
     "newOwnerOfferFinePrint": "امروز {price} پرداخت می‌شود. با قیمت {regular}/سال تمدید می‌شود، مگر اینکه از تنظیمات، سپس طرح و استفاده لغو کنید.",
     "newOwnerOfferRowMinutesMeta": "سال اول Pro با {price} تا {date}",
     "newOwnerOfferLastDayTitle": "آخرین روز قیمت ویژه مالکان جدید",
-    "newOwnerOfferLastDayMeta": "قیمت {price} برای سال اول Pro در {date} تمام می‌شود"
+    "newOwnerOfferLastDayMeta": "قیمت {price} برای سال اول Pro در {date} تمام می‌شود",
+    "captureStallPhoneTitle": "ضبط‌ها آپلود نمی‌شوند",
+    "captureStallPhoneMessage": "{minutes} دقیقه در گوشی شما منتظر است و ۶ ساعت است که جابه‌جا نشده.",
+    "captureStallDeviceTitle": "صدا در Omi شما گیر کرده است",
+    "captureStallDeviceMessage": "{minutes} دقیقه است که از Omi شما خارج نشده است (۶ ساعت).",
+    "captureStallFix": "برطرف کردن",
+    "captureStallRetry": "تلاش دوباره"
 }

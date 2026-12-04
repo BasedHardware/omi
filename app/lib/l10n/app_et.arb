@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "Täna võetakse tasu {price}. Uueneb hinnaga {regular}/aasta, kui sa ei tühista: Seaded > Plaan ja kasutus.",
     "newOwnerOfferRowMinutesMeta": "Pro esimene aasta {price} eest kuni {date}",
     "newOwnerOfferLastDayTitle": "Uue omaniku hinna viimane päev",
-    "newOwnerOfferLastDayMeta": "Pro esimese aasta hind {price} kehtib kuni {date}"
+    "newOwnerOfferLastDayMeta": "Pro esimese aasta hind {price} kehtib kuni {date}",
+    "captureStallPhoneTitle": "Salvestised ei lae üles",
+    "captureStallPhoneMessage": "{minutes} min ootavad sinu telefonis ja ei ole 6 t liikunud.",
+    "captureStallDeviceTitle": "Heli on sinu Omis kinni jäänud",
+    "captureStallDeviceMessage": "{minutes} min ei ole 6 t jooksul sinu Omist tulnud.",
+    "captureStallFix": "Paranda",
+    "captureStallRetry": "Proovi uuesti"
 }

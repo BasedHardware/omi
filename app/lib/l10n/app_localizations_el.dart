@@ -16808,4 +16808,26 @@ class AppLocalizationsEl extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Η προσφορά $price για τον πρώτο χρόνο Pro λήγει στις $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'Οι ηχογραφήσεις δεν ανεβαίνουν';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '$minutes λεπτά περιμένουν στο τηλέφωνό σου και δεν έχουν μετακινηθεί εδώ και 6 ώρες.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'Ο ήχος έχει κολλήσει στο Omi σου';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes λεπτά δεν έχουν κατεβεί από το Omi σου εδώ και 6 ώρες.';
+  }
+
+  @override
+  String get captureStallFix => 'Διόρθωση';
+
+  @override
+  String get captureStallRetry => 'Επανάληψη';
 }

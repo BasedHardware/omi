@@ -16726,4 +16726,26 @@ class AppLocalizationsLv extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pro pirmā gada cena $price ir spēkā līdz $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'Ieraksti netiek augšupielādēti';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '$minutes min gaida tālrunī un 6 st. nav kustējušies.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'Audio ir iestrēdzis jūsu Omi';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes min 6 st. laikā nav nonākuši no jūsu Omi.';
+  }
+
+  @override
+  String get captureStallFix => 'Labot';
+
+  @override
+  String get captureStallRetry => 'Mēģināt vēlreiz';
 }

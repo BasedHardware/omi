@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "เรียกเก็บ {price} วันนี้ ต่ออายุที่ {regular}/ปี เว้นแต่คุณยกเลิกที่ การตั้งค่า > แผนและการใช้งาน",
     "newOwnerOfferRowMinutesMeta": "Pro ปีแรกในราคา {price} ถึง {date}",
     "newOwnerOfferLastDayTitle": "วันสุดท้ายของราคาเจ้าของใหม่",
-    "newOwnerOfferLastDayMeta": "ราคา {price} สำหรับ Pro ปีแรกสิ้นสุด {date}"
+    "newOwnerOfferLastDayMeta": "ราคา {price} สำหรับ Pro ปีแรกสิ้นสุด {date}",
+    "captureStallPhoneTitle": "การบันทึกไม่ถูกอัปโหลด",
+    "captureStallPhoneMessage": "{minutes} นาทีกำลังรอในโทรศัพท์ของคุณและไม่ขยับมาเป็นเวลา 6 ชม. แล้ว",
+    "captureStallDeviceTitle": "เสียงติดค้างอยู่บน Omi ของคุณ",
+    "captureStallDeviceMessage": "{minutes} นาทีไม่ได้ออกจาก Omi ของคุณมาเป็นเวลา 6 ชม. แล้ว",
+    "captureStallFix": "แก้ไข",
+    "captureStallRetry": "ลองอีกครั้ง"
 }

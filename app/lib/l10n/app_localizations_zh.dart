@@ -16405,4 +16405,26 @@ class AppLocalizationsZh extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pro 首年 $price 优惠于 $date 截止';
   }
+
+  @override
+  String get captureStallPhoneTitle => '录音没有上传';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '手机上有 $minutes 分钟的录音在等待，已有 6 小时没有进展。';
+  }
+
+  @override
+  String get captureStallDeviceTitle => '音频卡在了你的 Omi 上';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes 分钟的音频已有 6 小时没有从 Omi 传出来。';
+  }
+
+  @override
+  String get captureStallFix => '修复';
+
+  @override
+  String get captureStallRetry => '重试';
 }

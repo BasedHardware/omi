@@ -1,8 +1,8 @@
 // Home's one prompt slot (SCA-5226): at most one card above the list, chosen by a pure order
-// (payment, then firmware, then voice profile, then free minutes running out, then Review), so
-// prompts never stack on Home. When none of those wants the slot, the quiet-payer row may take it;
-// it decides for itself. Pairing a device is offered by the header's Connect pill, not by a prompt
-// here.
+// (payment, then a capture stall, then firmware, then voice profile, then free minutes running
+// out, then Review), so prompts never stack on Home. When none of those wants the slot, the
+// quiet-payer row may take it; it decides for itself. Pairing a device is offered by the header's
+// Connect pill, not by a prompt here.
 
 import 'dart:async';
 
@@ -13,6 +13,7 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/capture/widgets/widgets.dart';
+import 'package:omi/pages/home/widgets/capture_stall_row.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
@@ -24,13 +25,19 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/capture/capture_wedge_monitor.dart';
 
 /// What can ask for the reader's attention above Home's list, most important first.
-enum HomePrompt { payment, firmware, voiceProfile, newOwnerOffer, freeMinutes, review }
+enum HomePrompt { payment, captureStall, firmware, voiceProfile, newOwnerOffer, freeMinutes, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
+///
+/// [captureStall] is the capture monitor's live declaration (SCA-6567): audio
+/// stuck for six hours with no forward progress. It comes after payment, which
+/// blocks service, and before the rest because it is losing recordings.
 HomePrompt? homePrompt({
   required bool paymentIssue,
+  bool captureStall = false,
   required bool firmwareUpdate,
   required bool voiceProfileMissing,
   bool freeMinutesWarning = false,
@@ -38,6 +45,7 @@ HomePrompt? homePrompt({
   required bool reviewWaiting,
 }) {
   if (paymentIssue) return HomePrompt.payment;
+  if (captureStall) return HomePrompt.captureStall;
   if (firmwareUpdate) return HomePrompt.firmware;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
   // A dated, one-time price at the moment it matters (minutes used up, or its last day).
@@ -55,10 +63,13 @@ HomePrompt? homePrompt({
 /// profile need a connected Omi, so they never compete with it). Review questions are still fetched while another prompt shows,
 /// so they appear as soon as the slot frees up.
 class HomePromptSlot extends StatefulWidget {
-  const HomePromptSlot({super.key, this.openFreeMinutesPlans});
+  const HomePromptSlot({super.key, this.openFreeMinutesPlans, this.captureMonitor});
 
   /// What the free-minutes row's Upgrade opens; tests swap in a fake. Defaults to the paywall.
   final Future<void> Function(BuildContext context)? openFreeMinutesPlans;
+
+  /// Injectable for tests; defaults to [CaptureWedgeMonitor.instance].
+  final CaptureWedgeMonitor? captureMonitor;
 
   @override
   State<HomePromptSlot> createState() => _HomePromptSlotState();
@@ -162,32 +173,43 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final ownsOmi = minutes != null &&
         context.select<ConversationProvider?, bool>((c) => FreeMinutesWarning.ownsOmi(c?.conversations));
     final homeActive = context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab);
-    final prompt = homePrompt(
-      paymentIssue: payment,
-      firmwareUpdate: firmware,
-      voiceProfileMissing: voiceMissing,
-      freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
-      newOwnerReminder: newOwner != null,
-      reviewWaiting: review,
+    // The stall is the monitor's to declare, and only in the `live` variant of
+    // its flag; the listenable changes with the declaration, not with each sync
+    // observation, so the slot is not rebuilt by every one of them.
+    final monitor = widget.captureMonitor ?? CaptureWedgeMonitor.instance;
+    return ValueListenableBuilder<CaptureStall?>(
+      valueListenable: monitor.captureStallListenable,
+      builder: (context, stall, _) {
+        final prompt = homePrompt(
+          paymentIssue: payment,
+          captureStall: stall != null,
+          firmwareUpdate: firmware,
+          voiceProfileMissing: voiceMissing,
+          freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
+          newOwnerReminder: newOwner != null,
+          reviewWaiting: review,
+        );
+        return switch (prompt) {
+          HomePrompt.payment => const PaymentIssueRow(),
+          HomePrompt.captureStall => CaptureStallRow(stall: stall!, monitor: monitor),
+          HomePrompt.firmware => const UpdateFirmwareCardWidget(),
+          HomePrompt.voiceProfile => const SpeechProfileCardWidget(),
+          HomePrompt.newOwnerOffer => NewOwnerOfferRow(
+              reminder: newOwner!,
+              offer: context.read<UsageProvider>().newOwnerOffer!,
+              freeMinutes: freeMinutesOf(context),
+              onAnswered: () => setState(() {}),
+            ),
+          HomePrompt.freeMinutes => FreeMinutesRow(
+              warning: minutes!,
+              homeActive: homeActive,
+              onAnswered: () => setState(() {}),
+              openPlans: widget.openFreeMinutesPlans,
+            ),
+          HomePrompt.review => const ReviewEntryCard(),
+          null => const QuietPayerRow(),
+        };
+      },
     );
-    return switch (prompt) {
-      HomePrompt.payment => const PaymentIssueRow(),
-      HomePrompt.firmware => const UpdateFirmwareCardWidget(),
-      HomePrompt.voiceProfile => const SpeechProfileCardWidget(),
-      HomePrompt.newOwnerOffer => NewOwnerOfferRow(
-          reminder: newOwner!,
-          offer: context.read<UsageProvider>().newOwnerOffer!,
-          freeMinutes: freeMinutesOf(context),
-          onAnswered: () => setState(() {}),
-        ),
-      HomePrompt.freeMinutes => FreeMinutesRow(
-          warning: minutes!,
-          homeActive: homeActive,
-          onAnswered: () => setState(() {}),
-          openPlans: widget.openFreeMinutesPlans,
-        ),
-      HomePrompt.review => const ReviewEntryCard(),
-      null => const QuietPayerRow(),
-    };
   }
 }

@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "今天将扣费 {price}。除非你在“设置 > 套餐与用量”中取消，否则将按 {regular}/年 自动续订。",
     "newOwnerOfferRowMinutesMeta": "Pro 首年仅需 {price}，{date}截止",
     "newOwnerOfferLastDayTitle": "新机主价格最后一天",
-    "newOwnerOfferLastDayMeta": "Pro 首年 {price} 优惠于 {date} 截止"
+    "newOwnerOfferLastDayMeta": "Pro 首年 {price} 优惠于 {date} 截止",
+    "captureStallPhoneTitle": "录音没有上传",
+    "captureStallPhoneMessage": "手机上有 {minutes} 分钟的录音在等待，已有 6 小时没有进展。",
+    "captureStallDeviceTitle": "音频卡在了你的 Omi 上",
+    "captureStallDeviceMessage": "{minutes} 分钟的音频已有 6 小时没有从 Omi 传出来。",
+    "captureStallFix": "修复",
+    "captureStallRetry": "重试"
 }

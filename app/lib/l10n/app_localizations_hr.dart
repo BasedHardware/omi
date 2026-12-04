@@ -16727,4 +16727,26 @@ class AppLocalizationsHr extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Cijena od $price za prvu godinu Pro istječe $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'Snimke se ne prenose';
+
+  @override
+  String captureStallPhoneMessage(int minutes) {
+    return '$minutes min čeka na vašem telefonu i nije se pomaknulo 6 h.';
+  }
+
+  @override
+  String get captureStallDeviceTitle => 'Zvuk je zaglavljen na vašem Omiju';
+
+  @override
+  String captureStallDeviceMessage(int minutes) {
+    return '$minutes min nije sišlo s vašeg Omija 6 h.';
+  }
+
+  @override
+  String get captureStallFix => 'Popravi';
+
+  @override
+  String get captureStallRetry => 'Pokušaj ponovno';
 }

@@ -5049,5 +5049,11 @@
     "newOwnerOfferFinePrint": "{price} débités aujourd'hui. Renouvellement à {regular}/an, sauf si tu annules dans Paramètres > Forfait et utilisation.",
     "newOwnerOfferRowMinutesMeta": "Ta première année de Pro à {price} jusqu'au {date}",
     "newOwnerOfferLastDayTitle": "Dernier jour pour ton prix nouveau propriétaire",
-    "newOwnerOfferLastDayMeta": "Ton offre à {price} pour la première année de Pro se termine le {date}"
+    "newOwnerOfferLastDayMeta": "Ton offre à {price} pour la première année de Pro se termine le {date}",
+    "captureStallPhoneTitle": "Les enregistrements ne se téléversent pas",
+    "captureStallPhoneMessage": "{minutes} min attendent sur votre téléphone et n'ont pas bougé depuis 6 h.",
+    "captureStallDeviceTitle": "L'audio est bloqué sur votre Omi",
+    "captureStallDeviceMessage": "{minutes} min ne sont pas sortis de votre Omi depuis 6 h.",
+    "captureStallFix": "Corriger",
+    "captureStallRetry": "Réessayer"
 }
