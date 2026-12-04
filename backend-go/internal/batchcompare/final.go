@@ -12,6 +12,8 @@ import (
 // FinalState is the quiet replay snapshot. Conversation document IDs are local;
 // the capture identities establish which chunks each document contains.
 type FinalState struct {
+	Schema        string              `json:"schema"`
+	PolicyDigest  string              `json:"policy_digest"`
 	Case          string              `json:"case"`
 	ImplSHA       string              `json:"impl_sha"`
 	Uploads       []FinalUpload       `json:"uploads"`
@@ -44,7 +46,10 @@ type FinalConversation struct {
 	FinalMetrics
 }
 
-const GBSplit = "GB-SPLIT"
+const (
+	GBSplit     = "GB-SPLIT"
+	FinalSchema = "batch-final/v1"
+)
 
 // FinalText hashes rendered segment text with one space between adjacent
 // segments. It preserves punctuation, case and spaces inside segments.
@@ -89,7 +94,7 @@ func (m FinalMetrics) valid() bool {
 }
 
 func (s FinalState) valid() bool {
-	if s.Case == "" || s.Uploads == nil || s.Conversations == nil {
+	if s.Schema != FinalSchema || !validHex(s.PolicyDigest, 64) || s.Case == "" || s.Uploads == nil || s.Conversations == nil {
 		return false
 	}
 	uploads := make(map[[2]string]bool)
@@ -119,7 +124,7 @@ func (s FinalState) valid() bool {
 // CompareFinal compares quiet outcomes independently of intermediate edits.
 func CompareFinal(python, goState FinalState) Report {
 	report := Report{Diffs: []Diff{}, Findings: []Finding{}, Rules: []RuleCount{{ID: GBSplit, Status: "Approved"}}}
-	if python.Case != goState.Case || !python.valid() || !goState.valid() {
+	if python.Case != goState.Case || python.PolicyDigest != goState.PolicyDigest || !python.valid() || !goState.valid() {
 		report.InputError = true
 		return report
 	}

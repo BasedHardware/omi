@@ -54,7 +54,7 @@ type publishedSegment struct {
 }
 
 func (r *sessionReplay) snapshot(ctx context.Context) (batchcompare.FinalState, int, int, error) {
-	state := batchcompare.FinalState{Case: r.name, ImplSHA: r.sha,
+	state := batchcompare.FinalState{Schema: batchcompare.FinalSchema, Case: r.name, ImplSHA: r.sha, PolicyDigest: r.PolicyDigest(),
 		Uploads: []batchcompare.FinalUpload{}, Conversations: []batchcompare.FinalConversation{}}
 	rows, err := r.settled(ctx)
 	if err != nil {

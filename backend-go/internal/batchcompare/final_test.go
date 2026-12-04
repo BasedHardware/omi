@@ -1,6 +1,7 @@
 package batchcompare
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -9,7 +10,7 @@ func TestGBSplit(t *testing.T) {
 	text := func(words ...string) []string { return FinalText([]byte("fixture"), owner, words) }
 	a, b := Capture{"a", 0, 10}, Capture{"b", 20, 30}
 	metrics := FinalMetrics{Text: text("Hello there."), SpeechMS: 20, Paid: map[string]int64{"vendor": 2}}
-	left := FinalState{Case: "split", Uploads: []FinalUpload{{owner, "u", metrics}}, Conversations: []FinalConversation{
+	left := FinalState{Schema: FinalSchema, PolicyDigest: strings.Repeat("a", 64), Case: "split", Uploads: []FinalUpload{{owner, "u", metrics}}, Conversations: []FinalConversation{
 		{owner, []Capture{a, b}, metrics},
 	}}
 	for _, tt := range []struct {
@@ -29,7 +30,7 @@ func TestGBSplit(t *testing.T) {
 		{"missing capture", func(s *FinalState) { s.Conversations = s.Conversations[1:] }, 4},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			right := FinalState{Case: left.Case, Uploads: append([]FinalUpload{}, left.Uploads...), Conversations: []FinalConversation{
+			right := FinalState{Schema: left.Schema, PolicyDigest: left.PolicyDigest, Case: left.Case, Uploads: append([]FinalUpload{}, left.Uploads...), Conversations: []FinalConversation{
 				{owner, []Capture{b}, FinalMetrics{text("there."), 10, map[string]int64{"vendor": 1}}},
 				{owner, []Capture{a}, FinalMetrics{text("Hello"), 10, map[string]int64{"vendor": 1}}},
 			}}
@@ -50,8 +51,8 @@ func TestGBSplit(t *testing.T) {
 func TestFinalSameGroupingChecksConversationText(t *testing.T) {
 	metrics := FinalMetrics{Text: FinalText([]byte("fixture"), "owner", []string{"Hello"})}
 	capture := []Capture{{"chunk", 0, 1}}
-	left := FinalState{Case: "same", Uploads: []FinalUpload{}, Conversations: []FinalConversation{{"owner", capture, metrics}}}
-	right := FinalState{Case: "same", Uploads: []FinalUpload{}, Conversations: []FinalConversation{{"owner", capture, FinalMetrics{}}}}
+	left := FinalState{Schema: FinalSchema, PolicyDigest: strings.Repeat("a", 64), Case: "same", Uploads: []FinalUpload{}, Conversations: []FinalConversation{{"owner", capture, metrics}}}
+	right := FinalState{Schema: FinalSchema, PolicyDigest: strings.Repeat("a", 64), Case: "same", Uploads: []FinalUpload{}, Conversations: []FinalConversation{{"owner", capture, FinalMetrics{}}}}
 	report := CompareFinal(left, right)
 	if report.GateCount != 1 || report.Diffs[0].Class != "text" || report.Rules[0].Explained != 0 {
 		t.Fatalf("unexpected report: %+v", report)

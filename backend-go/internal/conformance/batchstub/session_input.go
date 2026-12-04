@@ -8,6 +8,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batchcompare"
 )
 
+func (c KernelCorpus) PolicyDigest() string { return c.view.stream.envelope.PolicyDigest }
+
 const SessionDigestSecret = "omi-batch-replay-v1-synthetic"
 
 // SessionInput is one upload or a prepared PCM chunk from that upload.

@@ -68,6 +68,8 @@ def snapshot(replay):
             }
         )
     return {
+        'schema': 'batch-final/v1',
+        'policy_digest': replay.emitter.envelope['policy_digest'],
         'case': replay.case['name'],
         'impl_sha': replay.emitter.envelope['impl_sha'],
         'uploads': uploads,
