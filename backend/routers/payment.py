@@ -11,7 +11,7 @@ backend/docs/checkout-admission.md).
 from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
-from utils import play_stripe_guard
+from utils import new_owner_offer, play_stripe_guard
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 import os
@@ -907,10 +907,20 @@ def create_checkout_session_endpoint(
         if not can_pay:
             raise HTTPException(status_code=400, detail=reason)
 
+    # The new-owner price is one reader's, for a few days, on the yearly plan, charged today. It is a
+    # coupon the server applies, never a promotion code, so it cannot be typed in at Checkout.
+    new_owner_coupon_id = None
+    if new_owner_offer.is_offer_code(request.promotion_code):
+        if not new_owner_offer.is_open(new_owner_offer.reader_for(uid), new_owner_offer.read_record(uid)):
+            raise HTTPException(status_code=400, detail="This offer has ended.")
+        if request.price_id != new_owner_offer.price_id() or request.trial_days:
+            raise HTTPException(status_code=400, detail="This offer is for the yearly plan, starting today.")
+        new_owner_coupon_id = new_owner_offer.coupon_id()
+
     # Validate promotion code early — reject invalid codes before any subscription changes
     resolved_checkout_promo_id = None
     resolved_checkout_attribution = None
-    if request.promotion_code:
+    if request.promotion_code and new_owner_coupon_id is None:
         promo_list = stripe.PromotionCode.list(
             code=request.promotion_code, active=True, limit=1, expand=['data.coupon']
         )
@@ -972,6 +982,8 @@ def create_checkout_session_endpoint(
         }
         if resolved_checkout_attribution is not None:
             checkout_options['promotion_attribution'] = resolved_checkout_attribution
+        if new_owner_coupon_id is not None:
+            checkout_options['coupon_id'] = new_owner_coupon_id
         if checkout_currency is not None:
             checkout_options['local_currency_code'] = checkout_currency
         session = stripe_utils.create_subscription_checkout_session(

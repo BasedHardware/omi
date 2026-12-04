@@ -16662,4 +16662,44 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Bu özette yeni görev yok.';
+
+  @override
+  String get newOwnerOfferTitle => 'Gitmeden önce';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Omi Pro\'nun ilk yılını yeni sahiplere özel, tek seferlik fiyatla al.';
+
+  @override
+  String get newOwnerOfferPeriod => 'ilk yıl için';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Sonrasında $regular/yıl. İstediğin zaman iptal et.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Teklif $date tarihinde bitiyor';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Teklifi al';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Bugün $price tahsil edilir. Ayarlar > Plan ve Kullanım bölümünden iptal etmezsen $regular/yıl fiyatla yenilenir.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro\'nun ilk yılı $price, $date tarihine kadar';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Yeni sahip fiyatının son günü';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro\'nun ilk yılı için $price fiyatı $date tarihinde bitiyor';
+  }
 }

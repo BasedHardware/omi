@@ -17,16 +17,27 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from dispatch_mobile_daily_train import BUILDS_API, DispatchError, _api_post
+from dispatch_mobile_daily_train import BUILDS_API, PLATFORMS, SKIP_PIN, DispatchError, _api_post
 
 WORKFLOW_ID = "mobile-rollout-advance"
 # Clock-driven advancement must stop when the daily health gate goes RED or dies;
 # allow the daily GREEN gate receipt two hours of scheduling slack.
 GATE_RECEIPT_MAX_AGE = timedelta(hours=26)
+# The daily workflow's run-name records its inputs in the Actions runs API.
+LEGACY_RUN_TITLE = "Mobile daily train"
+GATE_RUN_TITLE = re.compile(r"Mobile daily train scope=(legacy|both|ios|android) dry-run=(true|false)")
+
+
+@dataclass(frozen=True)
+class GateReceipt:
+    created_at: datetime
+    platform: str
 
 
 def _gate_runs(query: list[str]) -> list[dict]:
@@ -55,20 +66,33 @@ def _gate_runs(query: list[str]) -> list[dict]:
     return runs
 
 
-def latest_gate_receipt() -> datetime | None:
-    runs = _gate_runs(["-f", "branch=main", "-f", "status=success", "-f", "per_page=1"])
-    if not runs:
-        return None
-    run = runs[0]
-    if not isinstance(run, dict) or run.get("head_branch") != "main" or run.get("conclusion") != "success":
-        raise DispatchError("GitHub daily gate receipt is not a successful main run")
-    try:
-        created_at = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
-    except (KeyError, AttributeError, TypeError, ValueError) as error:
-        raise DispatchError("GitHub daily gate receipt created_at is malformed") from error
-    if created_at.tzinfo is None:
-        raise DispatchError("GitHub daily gate receipt created_at has no timezone")
-    return created_at
+def latest_gate_receipt() -> GateReceipt | None:
+    # Only an explicit live receipt can refresh the gate. Look past dry
+    # and pre-scope runs in this bounded list of successful main runs.
+    runs = _gate_runs(["-f", "branch=main", "-f", "status=success", "-f", "per_page=20"])
+    for run in runs:
+        if not isinstance(run, dict) or run.get("head_branch") != "main" or run.get("conclusion") != "success":
+            raise DispatchError("GitHub daily gate receipt is not a successful main run")
+        title = run.get("display_title")
+        if title == LEGACY_RUN_TITLE:
+            # The previous workflow used this exact title for live and dry runs.
+            continue
+        scope = GATE_RUN_TITLE.fullmatch(title) if isinstance(title, str) else None
+        if scope is None:
+            raise DispatchError("GitHub daily gate receipt scope is malformed")
+        platform, dry_run = scope.groups()
+        if dry_run == "true":
+            continue
+        if platform == "legacy":
+            platform = "both"
+        try:
+            created_at = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+        except (KeyError, AttributeError, TypeError, ValueError) as error:
+            raise DispatchError("GitHub daily gate receipt created_at is malformed") from error
+        if created_at.tzinfo is None:
+            raise DispatchError("GitHub daily gate receipt created_at has no timezone")
+        return GateReceipt(created_at, platform)
+    return None
 
 
 def latest_gate_run() -> str:
@@ -98,11 +122,20 @@ def latest_gate_run() -> str:
     return f"latest run: {state} at {created_at.isoformat()}"
 
 
-def build_payload(app_id: str, *, dry_run: bool, branch: str = "main", capture_health_override: str = "") -> dict:
+def build_payload(
+    app_id: str, *, dry_run: bool, branch: str = "main", platform: str = "both", capture_health_override: str = ""
+) -> dict:
     """Codemagic drops the whole variables object on an empty string, so every value is non-empty."""
     if not app_id:
         raise DispatchError("Codemagic app id is required")
     variables = {"TRAIN_ADVANCE_ROLLOUTS": "true", "TRAIN_DRY_RUN": "true" if dry_run else "false"}
+    if platform != "both":
+        if platform not in PLATFORMS:
+            raise DispatchError("advance platform must be ios, android, or both")
+        variables["TRAIN_PLATFORM"] = platform
+        for excluded in PLATFORMS:
+            if excluded != platform:
+                variables[f"TRAIN_PIN_{excluded.upper()}"] = SKIP_PIN
     if capture_health_override.strip():
         # One-shot: lets this run's hops past a capture-health HOLD, with the reason in the log.
         variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"] = capture_health_override.strip()
@@ -114,9 +147,11 @@ def build_payload(app_id: str, *, dry_run: bool, branch: str = "main", capture_h
     }
 
 
-def dispatch(app_id: str, token: str, *, dry_run: bool, capture_health_override: str = "") -> str:
+def dispatch(app_id: str, token: str, *, dry_run: bool, platform: str = "both", capture_health_override: str = "") -> str:
     response = _api_post(
-        BUILDS_API, token, build_payload(app_id, dry_run=dry_run, capture_health_override=capture_health_override)
+        BUILDS_API,
+        token,
+        build_payload(app_id, dry_run=dry_run, platform=platform, capture_health_override=capture_health_override),
     )
     build_id = response.get("buildId")
     if not isinstance(build_id, str) or not build_id:
@@ -151,18 +186,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         receipt = latest_gate_receipt()
-        frozen = receipt is None or not timedelta(0) <= datetime.now(timezone.utc) - receipt <= GATE_RECEIPT_MAX_AGE
+        frozen = receipt is None or not timedelta(0) <= datetime.now(timezone.utc) - receipt.created_at <= GATE_RECEIPT_MAX_AGE
         if frozen:
-            last = receipt.isoformat() if receipt is not None else "never"
+            last = receipt.created_at.isoformat() if receipt is not None else "never"
             reason = (
-                f"LADDER FROZEN: no successful mobile_daily_train run in the last 26h "
+                f"LADDER FROZEN: no verified live mobile_daily_train run in the last 26h "
                 f"(last success: {last}; {latest_gate_run()})"
             )
             override = args.gate_freeze_override.strip()
             if not override:
                 print(reason)
                 print(f"::error::{reason}", file=sys.stderr)
-                _summarize([reason, "", "Release exposure cannot advance until a daily train succeeds. Recovery is documented in .github/agent-docs/mobile-release-process.md (Ladder liveness)."])
+                _summarize([reason, "", "Release exposure cannot advance until a live daily train dispatch succeeds. Recovery is documented in .github/agent-docs/mobile-release-process.md (Ladder liveness)."])
                 # A frozen ladder means the release pipeline is not advancing. Failing
                 # the scheduled run is what makes that visible; a green run that did
                 # nothing is how 1.0.587 sat at 10% for two days unnoticed.
@@ -174,13 +209,18 @@ def main(argv: list[str] | None = None) -> int:
         if not token:
             print("CODEMAGIC_API_TOKEN is required", file=sys.stderr)
             return 1
+        platform = receipt.platform if receipt is not None else "both"
         build_id = dispatch(
-            args.app_id, token, dry_run=args.dry_run == "true", capture_health_override=args.capture_health_override
+            args.app_id,
+            token,
+            dry_run=args.dry_run == "true",
+            platform=platform,
+            capture_health_override=args.capture_health_override,
         )
     except DispatchError as error:
         print(f"dispatch failed: {error}", file=sys.stderr)
         return 1
-    print(f"mobile-rollout-advance dry_run={args.dry_run} build={build_id}")
+    print(f"mobile-rollout-advance platform={platform} dry_run={args.dry_run} build={build_id}")
     print(f"https://codemagic.io/app/{args.app_id}/build/{build_id}")
     return 0
 

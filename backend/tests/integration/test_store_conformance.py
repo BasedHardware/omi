@@ -1173,6 +1173,17 @@ def test_ready_for_capacity_counts_only_due_admissible_ready_work(h):
     assert empty == 0 and type(empty) is int
 
 
+@pytest.mark.parametrize('cap,expected', [(None, 5), (1, 1), (4, 4), (5, 5), (6, 5), (1000, 5)])
+def test_ready_for_capacity_cap_limits_the_aggregation(h, monkeypatch, cap, expected):
+    # SCA-6363: Firestore must honour limit() under count(); every backend answers min(true count, cap).
+    monkeypatch.delenv('BATCH_READY_COUNT_CAP_ENABLED', raising=False)
+    put_all(h, [_pending(h, f's{i}', available_at=10.0, compute_decision={'outcome': 'unattempted'}) for i in range(5)])
+    count = h.store.ready_for_capacity(1, 100.0, cap=cap)
+    assert count == expected and type(count) is int
+    monkeypatch.setenv('BATCH_READY_COUNT_CAP_ENABLED', 'false')
+    assert h.store.ready_for_capacity(1, 100.0, cap=cap) == 5  # the kill switch restores the full count
+
+
 def test_oldest_uncommitted_age_skips_allowance_holds(h):
     hold = {'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'}}
     parked = {'last_policy_hold': {'reason': 'allowance_exhausted'}}

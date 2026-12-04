@@ -17,6 +17,7 @@ from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
 from config.firestore_read_levers import lever_enabled
+from config.batch_ready_count_cap import effective as ready_count_cap
 from config import batch_pipeline_packing as batch_packing
 from config.batch_pipeline_protected_share import (
     lower_bound as protected_lower_bound,
@@ -98,7 +99,7 @@ class Store(Protocol):
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]: ...
     def oldest(self, priority: int, *, ready_only: bool) -> float | None: ...
     def oldest_retry(self, priority: int) -> float | None: ...
-    def ready_for_capacity(self, priority: int, now: float) -> int: ...
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int: ...
     def control_candidate(
         self, priority: int, pool: str, now: float, *, worker_id: str = '', exclude=()
     ) -> str | None: ...
@@ -456,8 +457,8 @@ class FirestoreStore:
     def oldest(self, priority: int, *, ready_only: bool = False) -> float | None:
         return oldest(self.client, self.namespace, priority, ready_only=ready_only)
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
-        return ready_for_capacity(self.client, self.namespace, priority, now)
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+        return ready_for_capacity(self.client, self.namespace, priority, now, cap=cap)
 
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return oldest_admissible_ready(self.client, self.namespace, priority, now)
@@ -1044,7 +1045,7 @@ def is_policy_hold(job: dict[str, Any], now: float | None = None) -> bool:
     )
 
 
-def ready_for_capacity(client: Any, namespace: str, priority: int, now: float) -> int:
+def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *, cap: int | None = None) -> int:
     """Count work awaiting a first/re-authorized attempt, never held legacy debt.
 
     New admission explicitly records unattempted; existing workers already
@@ -1052,7 +1053,13 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float) -
     that authoritative state avoids a new eligibility bit that old workers
     would fail to clear during a mixed-version roll. Unmarked legacy jobs remain
     durable/drainable but cannot buy GPUs. This hint never grants paid compute.
+
+    ``cap`` limits the aggregation to that many index entries (SCA-6363): the answer is
+    ``min(true count, cap)`` and bills at most ``ceil(cap / 1000)`` reads. Callers pass a cap
+    strictly above their decision threshold (``config.batch_ready_count_cap.above``).
+    ``BATCH_READY_COUNT_CAP_ENABLED=false`` ignores it.
     """
+    limit = ready_count_cap(cap)
     query = (
         client.collection(f'{namespace}_jobs')
         .where('priority', '==', priority)
@@ -1061,13 +1068,15 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float) -
         .where('compute_decision.outcome', 'in', ['unattempted', 'allowed'])
         .where('available_at', '<=', now)
     )
+    if limit is not None:
+        query = query.limit(limit)
     count = query.count().get()[0][0].value
     # The pinned SDK decodes integer_value=0 through ``integer or double``,
     # yielding 0.0. Preserve that real empty result; do not coerce missing,
     # fractional, negative or otherwise malformed responses into capacity.
     if type(count) is float and count == 0.0:
         count = 0
-    if type(count) is not int or count < 0:
+    if type(count) is not int or count < 0 or (limit is not None and count > limit):
         raise ValueError('nonnegative integer capacity count required')
     return count
 

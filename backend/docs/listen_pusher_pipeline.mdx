@@ -108,7 +108,12 @@ Such a short conversation stays hidden when a listed full conversation starts or
 (`visibility.hide_short_beside`): it is a fragment of
 the talk Home already shows. One with no full conversation beside it stays listed. Late speech joins the
 published card after it (`CONVERSATIONS_V3_ABSORB_LATE_SPEECH`) only across pauses of at most 5 minutes
-(`planner.ABSORB_REACH`).
+(`planner.ABSORB_REACH`). When either side has an untrusted capture time, a late join needs a shared
+original WAL or an explicit estimated clock run in the same device upload. The last published card in
+the planned window can also take a trailing part with that evidence. Trusted device-sync speech that
+landed at least five minutes late can extend it across a file boundary when the two speech edges on the
+same device clock are at most two seconds apart. Manual Ends, other published intervals, the two-hour
+cap and the existing late notes rewrite limit bound the extension.
 With the flag-store rule `pending_audio_card` on for an account, the first default Home page of the phone
 app carries one unstored `processing` row (`tile_state: transcribing`) for audio that is on the server
 and not transcribed yet: batch units without a result, captured in the last 2 hours, at least 60 s of audio
@@ -280,6 +285,10 @@ restore unconditional projection and pending writes. `omi_conversations_v3_proje
 measures skipped and written rows by caller. `omi_conversations_v3_reconcile_billed_writes`
 measures confirmed builder writes, including leases and Home feed writes. Downstream notes
 processing has separate write attribution.
+
+Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
+landing stamps and content revisions against the transaction's reads. A changed source stays pending
+for the owner's coalesced retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
 
 `CONVERSATIONS_V3_SETTLE_ON_LANDING` defaults to on. Live stretch cohesion at the default
 timing settles from the later of recorded speech end and `v3_speech_landed_at`, so a late

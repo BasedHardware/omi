@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "ಸ್ಕ್ರೀನ್ ಸಮಯ",
     "recapScreenTimeExplainer": "Omi for Mac ನಿಂದ. 5 ನಿಮಿಷಗಳಿಗಿಂತ ಹೆಚ್ಚಿನ ವಿರಾಮಗಳನ್ನು ಎಣಿಸಲಾಗುವುದಿಲ್ಲ.",
     "recapNoMemories": "ಈ ರಿಕ್ಯಾಪ್‌ನಲ್ಲಿ ಹೊಸ ಸ್ಮೃತಿಗಳಿಲ್ಲ.",
-    "recapNoTasks": "ಈ ರಿಕ್ಯಾಪ್‌ನಲ್ಲಿ ಹೊಸ ಕಾರ್ಯಗಳಿಲ್ಲ."
+    "recapNoTasks": "ಈ ರಿಕ್ಯಾಪ್‌ನಲ್ಲಿ ಹೊಸ ಕಾರ್ಯಗಳಿಲ್ಲ.",
+    "newOwnerOfferTitle": "ಹೋಗುವ ಮೊದಲು",
+    "newOwnerOfferSubtitle": "ಹೊಸ ಮಾಲೀಕರಿಗಾಗಿ ಒಮ್ಮೆ ಮಾತ್ರ ಸಿಗುವ ಬೆಲೆಯಲ್ಲಿ Omi Pro ನ ಮೊದಲ ವರ್ಷ ಪಡೆಯಿರಿ.",
+    "newOwnerOfferPeriod": "ಮೊದಲ ವರ್ಷಕ್ಕೆ",
+    "newOwnerOfferThen": "ನಂತರ {regular}/ವರ್ಷ. ಯಾವಾಗ ಬೇಕಾದರೂ ರದ್ದುಗೊಳಿಸಿ.",
+    "newOwnerOfferEnds": "ಆಫರ್ {date} ರಂದು ಮುಕ್ತಾಯ",
+    "newOwnerOfferCta": "ಆಫರ್ ಪಡೆಯಿರಿ",
+    "newOwnerOfferFinePrint": "ಇಂದು {price} ಶುಲ್ಕ ವಿಧಿಸಲಾಗುತ್ತದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳು > ಯೋಜನೆ ಮತ್ತು ಬಳಕೆ ಯಲ್ಲಿ ರದ್ದು ಮಾಡದಿದ್ದರೆ {regular}/ವರ್ಷ ದರದಲ್ಲಿ ನವೀಕರಿಸಲಾಗುತ್ತದೆ.",
+    "newOwnerOfferRowMinutesMeta": "Pro ನ ಮೊದಲ ವರ್ಷ {price} ಗೆ, {date} ರವರೆಗೆ",
+    "newOwnerOfferLastDayTitle": "ಹೊಸ ಮಾಲೀಕರ ಬೆಲೆಯ ಕೊನೆಯ ದಿನ",
+    "newOwnerOfferLastDayMeta": "{price} ಗೆ Pro ನ ಮೊದಲ ವರ್ಷದ ಆಫರ್ {date} ರಂದು ಮುಕ್ತಾಯ"
 }
