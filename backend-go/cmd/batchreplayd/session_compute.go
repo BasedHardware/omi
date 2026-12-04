@@ -25,7 +25,7 @@ type replayCompletion struct {
 }
 
 func (r *sessionReplay) pull(ctx context.Context, limit int) ([]sessionstore.Lease, error) {
-	return r.store.Claim(ctx, session.GPU, limit, 7200, replayLease)
+	return r.store.ClaimGPU(ctx, limit, limit, 7200, replayLease)
 }
 
 func (r *sessionReplay) startCompute(ctx context.Context, lease sessionstore.Lease) error {

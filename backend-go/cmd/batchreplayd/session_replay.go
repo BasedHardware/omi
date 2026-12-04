@@ -40,7 +40,7 @@ type sessionUpload struct {
 func openSessionReplay(ctx context.Context, k *kernel, name, sha string) (*sessionReplay, error) {
 	r := &sessionReplay{
 		KernelCorpus: k.KernelCorpus, base: k, name: name, sha: sha,
-		store: sessionstore.New(k.pool), objects: make(sessionObjects),
+		store: sessionstore.New(k.pool, k.queue), objects: make(sessionObjects),
 		uploads: make(map[string]sessionUpload), chunks: make(map[session.IdempotencyKey]batchstub.SessionInput),
 		erased: make(map[string]bool),
 		claims: make(map[string]replayClaim), paused: make(map[string]bool), reported: make(map[string]bool),
