@@ -15,6 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const (
@@ -40,9 +41,10 @@ type batchGPUCompute interface {
 var _ batchGPUCompute = batch.Compute{}
 
 type batchComputeEndpoint struct {
-	queue   batchComputeClaims
-	compute batchGPUCompute
-	caller  func(context.Context, string) int
+	queue      batchComputeClaims
+	compute    batchGPUCompute
+	caller     func(context.Context, string) int
+	pullChunks func(context.Context, batch.PullRequest) ([]batchLeaseWire, error)
 }
 
 func authorizeBatchCompute(validate func(context.Context, string, string) (*idtoken.Payload, error), audience, serviceAccountSubject string) func(context.Context, string) int {
@@ -138,9 +140,9 @@ func writeBatchCompute(w http.ResponseWriter, status int, value any) {
 func batchComputeStatus(err error) int {
 	var invalid *batch.InvalidComputeReport
 	switch {
-	case errors.Is(err, queue.ErrLease), errors.Is(err, queue.ErrErased), errors.Is(err, queue.ErrAbsent):
+	case errors.Is(err, queue.ErrLease), errors.Is(err, queue.ErrErased), errors.Is(err, queue.ErrAbsent), errors.Is(err, session.ErrLease):
 		return http.StatusConflict
-	case errors.As(err, &invalid):
+	case errors.As(err, &invalid), errors.Is(err, session.ErrInvalid):
 		return http.StatusUnprocessableEntity
 	}
 	return http.StatusServiceUnavailable
@@ -272,6 +274,9 @@ func (e batchComputeEndpoint) poll(ctx context.Context, request batch.PullReques
 }
 
 func (e batchComputeEndpoint) claimPass(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
+	if e.pullChunks != nil {
+		return e.pullChunks(ctx, request)
+	}
 	leases := make([]batchLeaseWire, 0, request.Limit)
 	for _, kind := range []batch.Kind{batch.KindComputeFresh, batch.KindComputeRecent, batch.KindComputeDeep} {
 		limit := request.Limit - len(leases)
