@@ -323,7 +323,12 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             # fleet queries independently; lever 0 restores the 15s sampler.
             oldest_min_refresh_seconds=60,
         )
-        pump = Pump(
+        pump_factory = Pump
+        if os.getenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED') == '1':
+            from utils.batch_pipeline.remote_scheduler import mixed_pump_from_env
+
+            pump_factory = mixed_pump_from_env(artifacts)
+        pump = pump_factory(
             Scheduler(store, metrics=metrics),
             SynchronizedWorker(
                 worker, on_fatal=fatal, memory_probe=ChainMemoryProbe(), timings=timings, asr_spend=AsrSpend(registry)
