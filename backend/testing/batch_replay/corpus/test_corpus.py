@@ -7,8 +7,9 @@ from pathlib import Path
 import unittest
 
 from testing.batch_replay.corpus.build import ROOT, RULES
-from testing.batch_replay.fixtures.audio import PUBLIC_CASSETTE, pcm_digest, public_pcm
+from testing.batch_replay.fixtures.audio import PUBLIC_CASSETTE, SAMPLE_RATE, pcm_chunks, pcm_digest, public_pcm
 from testing.batch_replay.recognizer import TimelineRecognizer
+from utils.batch_pipeline.word_validation import validate_words
 
 
 class CorpusTest(unittest.TestCase):
@@ -72,14 +73,20 @@ class CorpusTest(unittest.TestCase):
             self.assertAlmostEqual(one['start'], two['start'])
             self.assertAlmostEqual(one['end'], two['end'])
         self.assertTrue(first.vad)
+        self.assertEqual({turn['speaker'] for turn in first.turns}, {'SPEAKER_00', 'SPEAKER_01', 'SPEAKER_02'})
         # An interior straddler is omitted, but the same recorded word at a
         # physical EOF within B27 tolerance reaches projection for clamping.
-        left = recognizer.recognize('u1', 0, 6.85, audio)
-        eof = recognizer.recognize('u1', 0, 6.85, {**audio, 'seconds': 6.85})
+        left = recognizer.recognize('u1', 0, 6.9, audio)
+        eof = recognizer.recognize('u1', 0, 6.9, {**audio, 'seconds': 6.9})
         self.assertFalse(left.words)
         self.assertEqual(eof.words, cassette['words'][:1])
-        overrun = recognizer.recognize('u1', 0, 6.7, {**audio, 'seconds': 6.7})
+        validate_words([{'word': word['text'], 'timestamp': [word['start'], word['end']]} for word in eof.words], 6.9)
+        overrun = recognizer.recognize('u1', 0, 6.893, {**audio, 'seconds': 6.893})
         self.assertFalse(overrun.words)
+        muted = {**audio, 'generator': 'public_libri', 'silent_repeats': [1]}
+        self.assertEqual(list(pcm_chunks(muted))[1], bytes(35 * SAMPLE_RATE * 2))
+        self.assertEqual(recognizer.recognize('u1', 35, 70, muted).vad, [])
+        self.assertEqual(recognizer.recognize('u1', 35, 70, muted).words, [])
 
     def test_interval_fault_is_once_across_different_sizing(self):
         recognizer = TimelineRecognizer(

@@ -69,7 +69,8 @@
     {
       "do": "result",
       "upload": "u1",
-      "op": "word_beyond_eof"
+      "op": "word_beyond_eof",
+      "at": "after_result_persist"
     },
     {
       "do": "drain"

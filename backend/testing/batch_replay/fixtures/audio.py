@@ -42,10 +42,13 @@ def pcm_chunks(spec: dict):
         block = bytes(2 * SAMPLE_RATE)
     else:
         raise ValueError('unknown replay audio generator')
+    muted = set(spec.get('silent_repeats', ()))
+    index = 0
     while remaining > 0:
         chunk = block[: remaining * 2]
-        yield chunk
+        yield bytes(len(chunk)) if index in muted else chunk
         remaining -= len(chunk) // 2
+        index += 1
 
 
 def pcm_digest(spec: dict) -> str:

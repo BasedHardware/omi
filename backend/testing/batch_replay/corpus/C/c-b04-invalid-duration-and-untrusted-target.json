@@ -87,7 +87,8 @@
       "mode": "sync_v2",
       "capture_at": "+0s",
       "conversation": "replay-c-b04-invalid-duration-and-untrusted-target-c-u2",
-      "device": "d1"
+      "device": "d1",
+      "duration_override": 0
     },
     {
       "ref": "u3",
@@ -98,7 +99,8 @@
       "mode": "sync_v2",
       "capture_at": "+0s",
       "conversation": "replay-c-b04-invalid-duration-and-untrusted-target-c-u3",
-      "device": "d1"
+      "device": "d1",
+      "duration_override": 7200.0000625
     },
     {
       "ref": "u4",

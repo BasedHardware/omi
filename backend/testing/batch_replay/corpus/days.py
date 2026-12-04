@@ -63,7 +63,7 @@ def day_cases():
         day(
             'revision_replacement_mid_run',
             'B14 B20 B21',
-            steady(times=(0, 500, 1000)) + [(1500, [])] + steady(times=(1650, 2100, 2600)),
+            steady(times=(0, 500, 1000, 1500, 1650, 2100, 2600)),
             scenario='revision_replacement_mid_run',
             extras={
                 1500: [
@@ -81,10 +81,10 @@ def day_cases():
             steady(),
             scenario='stale_finalize_targets',
             extras={
-                0: [
-                    step('retarget', upload='u1', to_upload='u6'),
-                    step('privacy', owner='o2', op='delete_conversation', upload='u2'),
-                    upload('u3'),
+                600: [
+                    step('retarget', upload='u6', to_upload='u1'),
+                    step('privacy', owner='o2', op='delete_conversation', upload='u7'),
+                    upload('u8'),
                 ]
             },
             requires=['retarget', 'conversation_purge'],

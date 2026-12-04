@@ -21,7 +21,8 @@ unwrapped sample bytes. `public_libri` repeats the checked-in public
 three-speaker sample padded to 35 seconds. Its `seed` is the number of leading
 samples trimmed from each repeat. `silence` emits zero-valued samples.
 The source recording's Parakeet words are pinned from the local lab cassette.
-Its segment envelopes supply replay VAD spans. Silence has zero spans. Replay
+Recorded Pyannote turns for the same PCM supply speaker labels and their union
+supplies replay speech spans. Silence and explicitly muted repeats have zero spans. Replay
 does not contact a recognizer. `TimelineRecognizer.recognize` returns unit-relative
 clocks and a deterministic scripted fault. One-shot faults fire on the first
 request overlapping the named upload-clock interval.
@@ -29,3 +30,24 @@ request overlapping the named upload-clock interval.
 The S tier follows the 12-case comparator seed roster. A driver's ability to
 run a scenario depends on its implemented actions and ports. A driver should
 report an unsupported action as insufficient evidence.
+
+The public set has 12 smoke, 52 contract, 22 fault and 10 day cases. Every
+B01–B29 has two contract cases. The case map's `not_drivable` entries name
+remaining dependencies for a qualified comparison. Cases declare extra input
+seams in `requires`. These labels describe driver capabilities, and require
+the actual seam and assertion before the case can count toward parity. Record
+and WAL inputs appear in contract and day tiers while the smoke roster uses
+sync-v2. No parity verdict is embedded in a case.
+
+The eight named day scenarios preserve their workload shapes at 20–200 uploads.
+Their input scripts carry the `pipeline_sim` scenario name. Timing and capacity
+verdicts from the larger simulation require separate qualification. Optional
+`setup` steps run before the product measurement window. For example, the
+settled backlog is preseeded and made ready at the scripted flood time.
+
+Run `python -m unittest testing.batch_replay.corpus.test_corpus` from
+`backend/`. `test_manifest_and_contract_coverage` checks pins, sample digests,
+all rule pairs and basic script references. The two recognizer tests cover
+interval translation, B27 EOF boundaries and one-shot faults under reslicing.
+The public audio attribution is in
+[the LibriSpeech fixture](../../pipeline_lab/speakers/fixtures/public-libri/ATTRIBUTION.md).
