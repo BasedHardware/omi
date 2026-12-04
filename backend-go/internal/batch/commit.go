@@ -15,10 +15,6 @@ import (
 // storing the receipt and reading the snapshot. Appends, the committed unit
 // states, and the new cursor are one write, with unique owner/sequence and
 // predecessor checks. It reuses the existing result and chain on receipt replay.
-//
-// Until CommitResult exposes the requested unit's committed state separately,
-// PendingProjection must also include its replay entry if already projected.
-// Its sequence at or below Decision.Head.ProjectedSequence proves it needs no job.
 type CommitStore interface {
 	Commit(ctx context.Context, g queue.Guarded, request CommitRequest, decide CommitRule) (CommitResult, error)
 }
@@ -61,13 +57,16 @@ func (h CommitHandler) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 }
 
 func (h CommitHandler) finish(key UnitKey, result CommitResult) queue.Outcome {
-	needsProject := slices.Concat(result.PendingProjection, result.Decision.Appends)
-	committed := slices.ContainsFunc(needsProject, func(entry rules.LogEntry) bool { return entry.Unit == key })
-	if !committed {
+	if result.RequestCommitted != (result.RequestEntry != nil) ||
+		result.RequestEntry != nil && (result.RequestEntry.Unit != key || result.RequestEntry.Sequence <= 0) {
+		return queue.Fail(CauseStepFailed)
+	}
+	if !result.RequestCommitted {
 		// backend/utils/batch_pipeline/merge.py:605-612,625-626: preserve the
 		// database-derived head wait in the queue, refunding this claim.
 		return queue.Yield(CauseHeadWait, h.waitDelay(result.Decision.WakeAt))
 	}
+	needsProject := slices.Concat(result.PendingProjection, result.Decision.Appends, []rules.LogEntry{*result.RequestEntry})
 	next, err := projectSuccessors(key, result.Decision.Head.ProjectedSequence, needsProject)
 	if err != nil {
 		return queue.Fail(CauseStepFailed)

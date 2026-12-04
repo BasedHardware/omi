@@ -15,43 +15,31 @@ import (
 
 const drainLimit = 64
 
-// CommitResult adds the triggering unit's durable status to the K0 store result.
-// RequestEntry is present whenever RequestCommitted is true.
-type CommitResult struct {
-	batch.CommitResult
-	RequestCommitted bool
-	RequestEntry     *rules.LogEntry
-}
-
-// Commit implements the K0 store contract until CommitResult gains the explicit
-// request status. Its replay list includes the triggering unit at any sequence.
+// Commit installs the result and returns the request's ordered entry separately
+// from the outstanding projection tail.
 func (s *Store) Commit(ctx context.Context, g queue.Guarded, request batch.CommitRequest, decide batch.CommitRule) (batch.CommitResult, error) {
-	result, err := s.CommitWithStatus(ctx, g, request, decide)
-	if result.RequestCommitted && result.RequestEntry.Sequence <= result.Decision.Head.ProjectedSequence {
-		result.PendingProjection = append(result.PendingProjection, *result.RequestEntry)
-	}
-	return result.CommitResult, err
+	return s.CommitWithStatus(ctx, g, request, decide)
 }
 
 // CommitWithStatus installs the immutable result, drains the ordered owner log
 // and returns every outstanding projection receipt in the same transaction.
-func (s *Store) CommitWithStatus(ctx context.Context, g queue.Guarded, request batch.CommitRequest, decide batch.CommitRule) (CommitResult, error) {
+func (s *Store) CommitWithStatus(ctx context.Context, g queue.Guarded, request batch.CommitRequest, decide batch.CommitRule) (batch.CommitResult, error) {
 	if err := g.Err(); err != nil {
-		return CommitResult{}, err
+		return batch.CommitResult{}, err
 	}
 	owner := ownerOf(request.Key)
 	if err := validOwner(g.Tenant(), owner); err != nil {
-		return CommitResult{}, err
+		return batch.CommitResult{}, err
 	}
 	if request.Key.SegmentID == "" || request.Receipt.Operation == "" || decide == nil {
-		return CommitResult{}, ErrScope
+		return batch.CommitResult{}, ErrScope
 	}
 	job, err := batch.NewJob(batch.Job{Kind: batch.KindCommit, OwnerID: owner.ID, Epoch: owner.Epoch,
 		SegmentID: request.Key.SegmentID, CommitReceipt: &request.Receipt})
 	if err != nil || g.Operation(batch.StepCommit) != queue.OperationID(job.Key, batch.StepCommit) {
-		return CommitResult{}, ErrScope
+		return batch.CommitResult{}, ErrScope
 	}
-	var result CommitResult
+	var result batch.CommitResult
 	err = s.ownerTx(ctx, owner, false, func(tx pgx.Tx) error {
 		if fenceErr := checkCommitJob(ctx, tx, job, request); fenceErr != nil {
 			return fenceErr
@@ -61,7 +49,7 @@ func (s *Store) CommitWithStatus(ctx context.Context, g queue.Guarded, request b
 		return commitErr
 	})
 	if err != nil {
-		return CommitResult{}, err
+		return batch.CommitResult{}, err
 	}
 	return result, nil
 }
@@ -85,27 +73,27 @@ func checkCommitJob(ctx context.Context, tx pgx.Tx, expected queue.NewJob, reque
 	return nil
 }
 
-func commit(ctx context.Context, tx pgx.Tx, owner batch.Owner, request batch.CommitRequest, decide batch.CommitRule) (CommitResult, error) {
+func commit(ctx context.Context, tx pgx.Tx, owner batch.Owner, request batch.CommitRequest, decide batch.CommitRule) (batch.CommitResult, error) {
 	if err := markResultReady(ctx, tx, request); err != nil {
-		return CommitResult{}, err
+		return batch.CommitResult{}, err
 	}
 	head, err := readHead(ctx, tx, owner)
 	if err != nil {
-		return CommitResult{}, err
+		return batch.CommitResult{}, err
 	}
 	pending, err := pendingUnits(ctx, tx, owner)
 	if err != nil {
-		return CommitResult{}, err
+		return batch.CommitResult{}, err
 	}
 	now, err := databaseNow(ctx, tx)
 	if err != nil {
-		return CommitResult{}, err
+		return batch.CommitResult{}, err
 	}
 	if len(pending) > 0 && pending[0].HeadSince.IsZero() {
 		pending[0].HeadSince = now
 		if _, err = tx.Exec(ctx, `UPDATE batch_units SET head_since=$4
             WHERE uid=$1 AND engine_epoch=$2 AND unit_id=$3`, owner.ID, owner.Epoch, pending[0].Unit.Key.SegmentID, now); err != nil {
-			return CommitResult{}, fmt.Errorf("stamp batch head: %w", err)
+			return batch.CommitResult{}, fmt.Errorf("stamp batch head: %w", err)
 		}
 	}
 	exhausted := len(pending) > drainLimit
@@ -113,9 +101,9 @@ func commit(ctx context.Context, tx pgx.Tx, owner batch.Owner, request batch.Com
 		Policy: request.Policy, ScanExhausted: exhausted}
 	decision := decide(input)
 	if err = appendLog(ctx, tx, owner, input, decision); err != nil {
-		return CommitResult{}, err
+		return batch.CommitResult{}, err
 	}
-	var result CommitResult
+	var result batch.CommitResult
 	result.Decision = decision
 	err = loadCommitReplay(ctx, tx, request.Key, &result)
 	return result, err
@@ -123,7 +111,7 @@ func commit(ctx context.Context, tx pgx.Tx, owner batch.Owner, request batch.Com
 
 // A queue acknowledgement may have been lost after any prior append. Replay
 // reads the whole outstanding tail, independently of the bounded drain size.
-func loadCommitReplay(ctx context.Context, tx pgx.Tx, key batch.UnitKey, result *CommitResult) error {
+func loadCommitReplay(ctx context.Context, tx pgx.Tx, key batch.UnitKey, result *batch.CommitResult) error {
 	projected := result.Decision.Head.ProjectedSequence
 	rows, err := tx.Query(ctx, `SELECT unit_id,capture_at_s,log_sequence,previous_unit,late_capture,committed_at,result
         FROM batch_units WHERE uid=$1 AND engine_epoch=$2 AND log_sequence IS NOT NULL

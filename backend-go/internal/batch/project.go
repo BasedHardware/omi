@@ -448,6 +448,7 @@ func assignmentDigestFields(group ConversationWriteGroup) map[string]any {
 		"candidate_ids": group.ReadSet.CandidateIDs, "candidate_version": group.ReadSet.CandidateRevision,
 		"writes": writes, "disposition": r.Disposition, "hold_reason": r.HoldReason,
 		"index": r.PartIndex, "count": r.PartCount, "speech": r.SpeechSeconds,
+		"incoming_segment_count": r.IncomingSegments, "speaker_scope": r.SpeakerScope,
 		"audio_uri": r.Audio.URI, "audio_generation": r.Audio.Generation,
 		"capture_at": r.CaptureAt, "audio_end": r.AudioEnd, "outputs": assignmentDigestOutputs(r.Outputs),
 	}
