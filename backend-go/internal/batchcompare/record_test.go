@@ -41,3 +41,21 @@ func TestGoldenRecords(t *testing.T) {
 		t.Fatalf("golden event count = %d", count)
 	}
 }
+
+func TestJCSNumbersAndUnicode(t *testing.T) {
+	t.Parallel()
+	value := map[string]any{"\ue000": 0.000001, "😀": 1e21, "a": json.Number("-0.0"), "text": "<\t\u2028>x"}
+	raw, err := CanonicalJSON(value)
+	want := "{\"a\":0,\"text\":\"<\\t\u2028>x\",\"😀\":1e+21,\"\ue000\":0.000001}"
+	if err != nil || string(raw) != want {
+		t.Fatalf("JCS: %s; %v", raw, err)
+	}
+	for _, raw := range []string{`"\ud800"`, `"\udd1e"`, `"\ud834\ud834"`, `{"a":true,"\u0061":false}`} {
+		if _, err := parseJSON([]byte(raw)); err == nil {
+			t.Errorf("accepted illegal JCS source %s", raw)
+		}
+	}
+	if _, err := CanonicalJSON(json.Number("9007199254740993")); err == nil {
+		t.Fatal("silently rounded a wire integer")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/big"
 	"slices"
 	"strings"
 	"unicode/utf16"
@@ -146,7 +147,7 @@ func appendCanonical(out []byte, value any) ([]byte, error) {
 		return appendString(out, node), nil
 	case json.Number:
 		number, err := node.Float64()
-		if err != nil {
+		if err != nil || !exactWireInteger(node, number) {
 			return nil, ErrInvalidJSON
 		}
 		// RFC 8785 follows ECMAScript, including negative zero.
@@ -168,6 +169,18 @@ func appendCanonical(out []byte, value any) ([]byte, error) {
 	default:
 		return nil, ErrInvalidJSON
 	}
+}
+
+// Plain JSON integers are often identities. Reject rounding on encode so
+// a Go writer cannot silently change an identity Python would have refused.
+func exactWireInteger(node json.Number, number float64) bool {
+	text := node.String()
+	if strings.ContainsAny(text, ".eE") {
+		return true
+	}
+	integer, ok := new(big.Int).SetString(text, 10)
+	binary, _ := new(big.Float).SetFloat64(number).Int(nil)
+	return ok && integer.Cmp(binary) == 0
 }
 
 func appendObject(out []byte, object map[string]any) ([]byte, error) {
