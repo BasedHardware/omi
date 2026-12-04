@@ -1062,3 +1062,43 @@ def test_paid_notes_receipt_replays_once_and_is_erased_with_account(db, headers,
     assert len(provider.calls) == 1
     assert not user.get().exists and not conversation.get().exists
     assert not attempt.reference.get().exists and not list(attempts.stream())
+
+
+def test_v2_physical_expiry_is_dormant_and_preserves_the_attempt_fence(db, headers, monkeypatch):
+    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
+    from llm_gateway.gateway.notes_result_sweep import ACTIVATION_ENV, sweep_expired_notes_results
+    from llm_gateway.gateway.notes_operation_store import CLEANUP_AT_FIELD, SEALED_RESULT_FIELD
+    from utils.llm.idempotency_request import NOTES_V2_ROUTE
+
+    provider = FakeChatCompletionProvider()
+    use_providers(monkeypatch, provider)
+    with TestClient(app) as http:
+        original = http.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
+        assert original.status_code == 200
+        other_headers = {**headers, 'Idempotency-Key': str(uuid4())}
+        assert http.post(NOTES_V2_ROUTE, json=BODY, headers=other_headers).status_code == 200
+
+        rows = list(
+            db.collection(ATTEMPTS_COLLECTION)
+            .where(filter=firestore.FieldFilter('keyed_notes_owner', '==', headers['X-Omi-User-Uid']))
+            .stream()
+        )
+        caller = idempotency.ServiceCaller(name='backend', user_uid=headers['X-Omi-User-Uid'])
+        expired_op = idempotency_store.Operation.for_caller(caller, headers['Idempotency-Key'], 'prod')
+        expired = next(row for row in rows if row.id == f'notes_v2_{expired_op.document_id}')
+        fresh = next(row for row in rows if row.id != expired.id)
+        before = expired.to_dict()
+        yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+        expired.reference.update({'result_expires_at': yesterday, CLEANUP_AT_FIELD: yesterday})
+        monkeypatch.delenv(ACTIVATION_ENV, raising=False)
+        assert sweep_expired_notes_results(client=db) == 0
+        assert SEALED_RESULT_FIELD in expired.reference.get().to_dict()
+        monkeypatch.setenv(ACTIVATION_ENV, 'on')
+        assert sweep_expired_notes_results(client=db) >= 1
+        after = expired.reference.get().to_dict()
+        assert SEALED_RESULT_FIELD not in after and CLEANUP_AT_FIELD not in after
+        assert after['state'] == before['state'] == 'committed'
+        assert after['fingerprint'] == before['fingerprint']
+        assert SEALED_RESULT_FIELD in fresh.reference.get().to_dict()
+        assert http.post(NOTES_V2_ROUTE, json=BODY, headers=headers).status_code == 410
+    assert len(provider.calls) == 2
