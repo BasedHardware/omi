@@ -180,12 +180,16 @@ async function main() {
   if (!page) throw new Error('main app window (index.html) never appeared')
 
   // Capture errors on every renderer page, including windows opened later
-  // (bar/glow/capture). HTTP >=400 responses are recorded (not asserted) so a
-  // console "Failed to load resource: NNN" names its route — those console
-  // echoes are likewise diagnostic-only (the shim's DESIGNED 501 for
-  // cloud-only routes must not fail the sweep); every other console error
-  // counts.
-  const errors = { pageerror: [], console: [], resource: [], requestfailed: [], http: [] }
+  // (bar/glow/capture). HTTP errors are classified by response URL/status:
+  // only the shim's designed 501 responses are expected.
+  const errors = {
+    pageerror: [],
+    console: [],
+    resource: [],
+    requestfailed: [],
+    http: [],
+    expected501: []
+  }
   const attach = (p) => {
     p.on('pageerror', (e) => errors.pageerror.push(String(e.message).slice(0, 200)))
     p.on('console', (m) => {
@@ -203,8 +207,14 @@ async function main() {
       )
     )
     p.on('response', (r) => {
-      if (r.status() >= 400)
-        errors.http.push(`${r.status()} ${r.request().method()} ${r.url().slice(0, 120)}`)
+      if (r.status() >= 400) {
+        const detail = `${r.status()} ${r.request().method()} ${r.url().slice(0, 160)}`
+        if (r.status() === 501 && new URL(r.url()).hostname === SHIM_HOST) {
+          errors.expected501.push(detail)
+        } else {
+          errors.http.push(detail)
+        }
+      }
     })
   }
   for (const ctx of browser.contexts()) {
@@ -398,6 +408,7 @@ async function main() {
   assertOk(errors.pageerror.length === 0, `${errors.pageerror.length} pageerror(s)`)
   assertOk(errors.console.length === 0, `${errors.console.length} console error(s)`)
   assertOk(realReqFailures.length === 0, `${realReqFailures.length} failed request(s)`)
+  assertOk(errors.http.length === 0, `${errors.http.length} unexpected HTTP error response(s)`)
 
   await browser.close().catch(() => {})
 
@@ -421,24 +432,31 @@ async function main() {
     )
   }
   console.log(`\nhosts contacted: ${hosts.join(', ') || '(none)'}`)
-  const errTotal = errors.pageerror.length + errors.console.length + errors.requestfailed.length
-  if (errTotal > 0 || errors.http.length > 0) {
+  const errTotal = errors.pageerror.length + errors.console.length + realReqFailures.length
+  if (errTotal > 0 || errors.http.length > 0 || errors.expected501.length > 0) {
     const norm = (s) => s.replace(/\d+/g, 'N').slice(0, 160)
     const counts = new Map()
     for (const e of [
       ...errors.pageerror.map((e) => `pageerror: ${e}`),
       ...errors.console.map((e) => `console: ${e}`),
-      ...errors.requestfailed.map((e) => `reqfailed: ${e}`)
+      ...realReqFailures.map((e) => `reqfailed: ${e}`)
     ]) {
       counts.set(norm(e), (counts.get(norm(e)) ?? 0) + 1)
     }
     console.log('\nERRORS (normalized, count):')
     for (const [k, n] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 25))
       console.log(String(n).padStart(4), k)
-    if (errors.http.length || errors.resource.length) {
-      console.log('\nHTTP >=400 responses + their console echoes (diagnostic, not asserted):')
+    if (errors.http.length) {
+      console.log('\nUNEXPECTED HTTP >=400 responses:')
       for (const e of [...new Set(errors.http)]) console.log('  ', e)
+    }
+    if (errors.resource.length) {
+      console.log('\nCHROMIUM HTTP error console echoes (asserted by response URL/status):')
       for (const e of [...new Set(errors.resource)]) console.log('   console:', e)
+    }
+    if (errors.expected501.length) {
+      console.log('\nEXPECTED 501 (shim cloud-only routes):')
+      for (const e of [...new Set(errors.expected501)]) console.log('  ', e)
     }
   }
 
