@@ -20,6 +20,16 @@ def configured():
     return bool(os.getenv('GO_BATCH_SESSION_EDGE_KEY'))
 
 
+def owner_pin(uid):
+    from database.batch_engine_pin import read_pin
+    from database.batch_pipeline_store import FirestoreStore
+    from utils.sync.stage import current_stage
+
+    store = FirestoreStore(f'batch_pipeline_{current_stage()}')
+    owner = hashlib.sha256(uid.encode()).hexdigest()
+    return store.run(lambda tx: read_pin(tx.get('owners', owner)))
+
+
 def is_handle(handle):
     return re.fullmatch(r'bp_go_[a-f0-9]{64}', handle) is not None
 

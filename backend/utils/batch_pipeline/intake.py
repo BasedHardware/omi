@@ -1038,7 +1038,9 @@ async def accept_upload(
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
         if go_session.configured() and not byok_enabled and not previous:
-            pin = await run_blocking(db_executor, store.run, lambda tx: read_pin(tx.get('owners', owner_key(uid))))
+            pin = (intake_context or {}).get('_go_session_pin')
+            if not isinstance(pin, EnginePin):
+                pin = await run_blocking(db_executor, store.run, lambda tx: read_pin(tx.get('owners', owner_key(uid))))
             if pin.admits_go:
                 phase = 'go_session_admit'
                 if repair_job_id or _coalescing_group is not None:

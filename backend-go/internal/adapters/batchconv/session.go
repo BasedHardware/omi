@@ -125,7 +125,7 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 			return err
 		}
 		target = session.Conversation{ID: row.ID, Protection: level}
-		fields := map[string]any{
+		fields = map[string]any{
 			"id": row.ID, "uid": row.UID, sessionBinding: row.ID, "status": "processing",
 			"source": row.Metadata.Source, "created_at": partTime(row.CaptureStart), "started_at": partTime(row.CaptureStart),
 			"finished_at": partTime(row.CaptureEnd), "data_protection_level": level,
@@ -355,6 +355,9 @@ func sessionSpans(row session.Session, chunks []session.Chunk) ([]rules.SessionS
 		if err != nil {
 			return nil, err
 		}
+		// P-ASSIGN segments are relative to the first word. Preserve its
+		// capture-axis offset when laying chunks into the whole session.
+		incoming["started_at"] = partTime(c.CaptureStart + media.Words[0].Start)
 		spans = append(spans, rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Incoming: incoming})
 	}
 	return spans, nil

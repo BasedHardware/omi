@@ -43,7 +43,7 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 		return err
 	}
 	defer pool.Close()
-	return sessionstore.New(pool).Migrate(ctx)
+	return sessionstore.New(pool, nil).Migrate(ctx)
 }
 
 func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, lookup lookupEnv) (*sessionRuntime, error) {
@@ -63,7 +63,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	if err != nil {
 		return nil, errors.New("could not open session Postgres pool")
 	}
-	store := sessionstore.New(pool)
+	store := sessionstore.New(pool, q)
 	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase})
 	if err != nil {
 		pool.Close()
@@ -99,6 +99,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	vendors := map[session.Route]sessionVendor{}
 	if vendorKey, _ := lookup("MODULATE_API_KEY"); vendorKey != "" {
 		vendors[session.Modulate] = speech.NewReservedModulate(vendorKey)
+	}
+	if vendorKey, _ := lookup("SONIOX_API_KEY"); vendorKey != "" {
+		vendors[session.Soniox] = speech.NewReservedSoniox(vendorKey)
 	}
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors,
 		intake: session.Intake{Queue: q, Store: store, Objects: objects}}

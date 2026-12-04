@@ -22,7 +22,9 @@ func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int
 	rows, err := s.pool.Query(ctx, `SELECT uid,session_id FROM sessions
 		WHERE deleted_at IS NULL AND (conversation_id IS NULL OR dirty_since IS NOT NULL AND
 		  (last_result_at <= $1::timestamptz-interval '10 seconds' OR dirty_since <= $1::timestamptz-interval '60 seconds'))
-		ORDER BY COALESCE(last_result_at,last_chunk_at),uid,session_id LIMIT $2`, now, limit)
+		ORDER BY CASE WHEN conversation_id IS NULL THEN last_chunk_at
+		  ELSE LEAST(last_result_at+interval '10 seconds',dirty_since+interval '60 seconds') END,
+		  uid,session_id LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, err
 	}

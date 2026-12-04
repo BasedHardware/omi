@@ -23,18 +23,31 @@ func (l Lease) Reservation() string { return strconv.FormatInt(l.Token, 10) }
 // Claim selects the oldest eligible session and claims a capture-ordered
 // batch from that session in one statement on the database clock.
 func (s *Store) Claim(ctx context.Context, route session.Route, limit int, maxSeconds float64, lease time.Duration) ([]Lease, error) {
+	return s.claim(ctx, route, limit, limit, maxSeconds, lease)
+}
+
+func (s *Store) ClaimGPU(ctx context.Context, limit, backfill int, maxSeconds float64, lease time.Duration) ([]Lease, error) {
+	return s.claim(ctx, session.GPU, limit, backfill, maxSeconds, lease)
+}
+
+func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill int, maxSeconds float64, lease time.Duration) ([]Lease, error) {
 	rows, err := s.pool.Query(ctx, `WITH seed AS (
-		SELECT c.uid,c.session_id FROM session_chunks c JOIN sessions s USING(uid,session_id)
+		SELECT c.uid,c.session_id,COALESCE(c.metadata->'fresh'='true'::jsonb,false) AS fresh
+		FROM session_chunks c JOIN sessions s USING(uid,session_id)
 		WHERE s.deleted_at IS NULL AND c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
 		  AND c.ready_at <= statement_timestamp() AND c.authorized_at IS NULL
 		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
-		ORDER BY c.received_at,c.chunk_key LIMIT 1
+		AND ($5::int>0 OR c.metadata->'fresh'='true'::jsonb)
+		ORDER BY fresh DESC,c.received_at,c.chunk_key LIMIT 1
 	), packed AS (
 		SELECT c.uid,c.chunk_key FROM session_chunks c JOIN seed USING(uid,session_id)
 		WHERE c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
 		  AND c.ready_at <= statement_timestamp() AND c.authorized_at IS NULL
 		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
-		ORDER BY c.capture_start_s,c.chunk_key LIMIT $2 FOR UPDATE OF c SKIP LOCKED
+		AND COALESCE(c.metadata->'fresh'='true'::jsonb,false)=seed.fresh
+		ORDER BY c.capture_start_s,c.chunk_key
+		LIMIT (SELECT CASE WHEN fresh THEN $2::int ELSE LEAST($2::int,$5::int) END FROM seed)
+		FOR UPDATE OF c SKIP LOCKED
 	), claimed AS (
 		UPDATE session_chunks c SET state='reserved',reservation=nextval('session_claim_token')::text,
 		  reserved_at=statement_timestamp(),lease_until=statement_timestamp()+$4::bigint*interval '1 microsecond'
@@ -42,7 +55,7 @@ func (s *Store) Claim(ctx context.Context, route session.Route, limit int, maxSe
 		RETURNING c.*
 	)
 	SELECT `+chunkColumns+`,c.reservation::bigint,c.lease_until FROM claimed c ORDER BY c.capture_start_s,c.chunk_key`,
-		route, limit, maxSeconds, lease.Microseconds())
+		route, limit, maxSeconds, lease.Microseconds(), backfill)
 	if err != nil {
 		return nil, err
 	}
