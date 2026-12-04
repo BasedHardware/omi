@@ -6,6 +6,12 @@ Production 2026-11-30, weekday peak: 97% of just-recorded phone uploads were fil
 
 Off (the default) nothing is read and every row is written as before. On, such an upload's new GPU units carry
 ``priority`` 0 and ``admitted_priority`` 1: the scheduler serves them first, everything else still reads the
+@pytest.fixture(autouse=True)
+def _legacy_intake_silence_drop_off(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 class they were admitted with. A promotion ends at the first requeue and pauses while the fresh ring is queued.
 """
 
@@ -613,9 +619,10 @@ def test_the_upload_route_hands_the_decision_to_the_admission_thread():
     source = ' '.join(inspect.getsource(intake.accept_upload).split())
     # One place, on the thread that runs the admission transaction: the route itself gains no branch or hop.
     assert source.count('fresh_class.') == 1 and 'fresh_class.admit_served, admit, store, items, binding,' in source
-    # Vendor route, automatic release, repair re-drive, and an upload held to be combined (its age is stale).
-    rework = 'provider, release, repair_job_id, _coalescing_group'
-    assert f'served=(lane, recording_age_seconds, seed.priority, {rework}),' in source
+    # Vendor route (or an all-silent upload settled at intake), automatic release, repair re-drive,
+    # and an upload held to be combined (its age is stale).
+    rework = 'provider or len(silent_results) == len(items), release, repair_job_id, _coalescing_group,'
+    assert f'served=( lane, recording_age_seconds, seed.priority, {rework} ),' in source
 
 
 def admitted_as(store, served, uid='owner', **kwargs):

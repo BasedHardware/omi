@@ -21,6 +21,7 @@ from google.cloud.storage.retry import DEFAULT_RETRY
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.recovery_disposition import silence_payload
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC, materialize, read_reference
@@ -134,6 +135,7 @@ class ArtifactStore:
         limit: int,
         *,
         result_key: str | None = None,
+        intake_silence: bool = False,
         record_origin: bool | None = None,
         record_lane_owner: str | None = None,
     ) -> str:
@@ -158,6 +160,7 @@ class ArtifactStore:
             kind,
             context,
             **({'record_origin': record_origin} if record_origin is not None else {}),
+            **({'intake_silence': True} if intake_silence else {}),
             **({'record_lane_owner': record_lane_owner} if record_lane_owner is not None else {}),
         )
         self._unchanged(item, context)
@@ -413,6 +416,13 @@ class ArtifactStore:
             self._authorize(item, read_budget)
             return wav
         return body
+
+    def stage_intake_silence(self, item: WorkItem, duration: float, *, record_origin: bool) -> str:
+        """Reserve the worker's strict-silence result before atomic intake."""
+        if item.shadow or item.requires_compute_admission:
+            raise ValueError('intake silence cannot enter shadow or compute admission')
+        body = json.dumps(silence_payload(duration), allow_nan=False, separators=(',', ':')).encode()
+        return self._write(item, 'results', body, RESULT_LIMIT, record_origin=record_origin, intake_silence=True)
 
     def persist_result(self, item: WorkItem, payload: dict[str, Any], *, record_origin: bool | None = None) -> str:
         if item.shadow:

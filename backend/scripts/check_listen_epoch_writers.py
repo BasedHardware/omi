@@ -93,6 +93,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'The transaction updates only app_ref in the apps collection. _oauth_completion_status sets app review status.',
     ),
+    'backend/database/batch_pipeline_intake.py::admit': _writer(
+        NOT_LIVE,
+        "Tx.put targets only batch-pipeline store collections (artifacts, scheduler jobs, intakes, content) at batch_pipeline_intake.py; intake silence settles a staged result into ordered merge, never a conversation doc",
+    ),
     'backend/database/batch_pipeline_coalescing.py::enqueue': _writer(
         NOT_LIVE,
         "Tx.put targets the batch-pipeline store collections (coalesce_*, intakes, content) at batch_pipeline_coalescing.py:106-128. 'status' sits on the content receipt",

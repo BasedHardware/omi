@@ -16,6 +16,10 @@ from config.request_clock import (
 )
 
 CREATED = Counter('omi_batch_pipeline_created_units_total', 'First durable unit admissions', ['entitlement'])
+INTAKE_SILENCE_DROPS = Counter(
+    'omi_batch_pipeline_intake_silence_drops_total',
+    'New batch units settled as strict silence at intake without provider or GPU admission',
+)
 DELIVERED = Histogram(
     'omi_batch_pipeline_upload_to_transcript_seconds',
     'Original upload to authoritative transcript publication by timing origin',

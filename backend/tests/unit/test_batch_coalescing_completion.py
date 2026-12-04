@@ -32,6 +32,7 @@ from utils.sync import legacy_dark
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['merged', 'individual'])
 async def test_mobile_hold_headers_survive_coalescing_and_publication(client, tmp_path, monkeypatch, mode):
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     start = int(router.time.time())
     counts = []
     for with_seal_age in (False, True):
