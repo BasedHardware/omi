@@ -20,7 +20,7 @@ from config.conversations_v3 import (
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task
-from utils.conversations.v3 import finish_landing, handoff, metrics
+from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -132,7 +132,7 @@ def enqueue(
     minute = scheduled // 60
     prefix = 'conversations-v3-' + hashlib.sha256(uid.encode()).hexdigest()[:32]
     task_id = f'{prefix}-{minute}'
-    payload = {'uid': uid}
+    payload = {'uid': uid, **card_trace.wake_clock(uid, scheduled)}
     if finish_wake is not None:
         cut_key, landed_at = finish_wake
         # Name by cut across minutes. Re-arming a stale hold, repeated projection or a lost queue
@@ -194,7 +194,13 @@ def enqueue(
         # current slot starts after every write of that slot; further writes of the slot share its name.
         # Only write-driven wakes do this: the builder's own scheduled wakes (at=) never chain.
         slot_end = (scheduled // FOLLOW_UP_SLOT_SECONDS + 1) * FOLLOW_UP_SLOT_SECONDS
-        if enqueue_named_task(builder_queue, url, f'{task_id}-late-{slot_end}', {'uid': uid}, schedule_at=slot_end):
+        if enqueue_named_task(
+            builder_queue,
+            url,
+            f'{task_id}-late-{slot_end}',
+            {'uid': uid, **card_trace.wake_clock(uid, slot_end)},
+            schedule_at=slot_end,
+        ):
             logger.info('event=v3_wake action=late_follow_up outcome=enqueued')
 
     return created

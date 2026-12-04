@@ -7,20 +7,20 @@
     "title": "Batch transcripts - one language delivered well below its own baseline",
     "condition": "C",
     "data": [
-      {
+            {
         "refId": "A",
         "queryType": "",
         "relativeTimeRange": {
-          "from": 604800,
+          "from": 60,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(max by (route, language) (omi_batch_pipeline_delivered_share_ratio{language!=\"other\",language!=\"unknown\"}) < 0.7 * max by (route, language) (max_over_time(omi_batch_pipeline_delivered_share_ratio{language!=\"other\",language!=\"unknown\"}[7d]))) and on (route, language) (max by (route, language) (omi_batch_pipeline_delivered_share_admitted_units{language!=\"other\",language!=\"unknown\"}) >= 20)",
+          "expr": "(max by (route, language) (omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}) < bool 0.7 * max by (route, language) (max_over_time(omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}[7d]))) and on (route, language) (max by (route, language) (omi_batch_pipeline_delivered_share_admitted_units{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}) >= 20)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

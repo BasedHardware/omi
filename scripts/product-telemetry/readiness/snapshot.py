@@ -78,6 +78,7 @@ class Snapshot(report.Firestore):
                     finish,
                     tuple(row.get("v3_recording_ids") or ()),
                     report.parse_time(row.get("v3_speech_landed_at")),
+                    created,
                 )
                 listed.append((conv, max(0.0, created - finish) if latencies else row_early))
         return old_counts, listed
