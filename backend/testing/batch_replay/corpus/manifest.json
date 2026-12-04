@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "cases": {
+    "S/s01-three-units.json": "43a30b0ee813d79e0d91095ff2d17f14244ec8425bf71554dfa45964419a7c5e",
+    "S/s02-repeat-upload.json": "532db6d7640c6fa5cd4e0bb0fb0e102e54ce7d6b6a38bd9b83fb8f47221f4175",
+    "S/s03-interleaved-owners.json": "1e86e4e346e35da12766ac7ea4604093fcd4fc447e11ef9c511beecc59fb0e7c",
+    "S/s04-out-of-order-compute.json": "b37a3579a9ad5620ea14e1a20f77c7f4bc0b93deb697acfcd6d13c58434e90ba",
+    "S/s05-retryable-provider.json": "70086a5a32928bea592c4e58067d73de118882edb5c3415c93eb24d2d4f74794",
+    "S/s06-lost-provider-response.json": "d343b2ac9f968f56d951e4593404ab9e878b2194f7081f0a5425ac088b42c311",
+    "S/s07-unfunded-no-generation.json": "8b08b4a8cefd92a02ba8d63e3fbb48031af7d147fc8cc84e18167785286a7b1b",
+    "S/s08-grant-releases-hold.json": "e4ae632310ff971111f51eacd68646ff98f37f196f525c3e5e0dd5d5a1824b60",
+    "S/s09-unfunded-expiry.json": "47394695b00c4ee5560d55ac868947803cb8480f1823627a38fd8de0d3406f66",
+    "S/s10-owner-deleted-in-flight.json": "2db5f10b2ce461343e636b1473feb5613947ce33b0707deaf48a251db938fc15",
+    "S/s11-own-key.json": "995fb61a464b76288941768d52485eabef3960354d3437003e153c1fa9557540",
+    "S/s12-strict-zero-vad.json": "48f97e23e89c8d94ea29e4ca12958cae69ddb2bc302613d24726a6846081b48e"
+  },
+  "fixtures": {
+    "fixtures/public-libri-v1.json": "c7b51eb21d1a5d18d9cfd66b3764fa0f8eacac136bcdb4b34102e14f9c722ec3",
+    "fixtures/silence-v1.json": "641c8187b2aa1c1c28e113f382be5787e8a8e1ac5bec0dd8cf14314fd0954786"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "cases": {
+    "s01-three-units": [
+      "B03",
+      "B11",
+      "B17"
+    ],
+    "s02-repeat-upload": [
+      "B02",
+      "B03"
+    ],
+    "s03-interleaved-owners": [
+      "B09",
+      "B17"
+    ],
+    "s04-out-of-order-compute": [
+      "B17"
+    ],
+    "s05-retryable-provider": [
+      "B12",
+      "B15"
+    ],
+    "s06-lost-provider-response": [
+      "B14",
+      "B15"
+    ],
+    "s07-unfunded-no-generation": [
+      "B08"
+    ],
+    "s08-grant-releases-hold": [
+      "B08"
+    ],
+    "s09-unfunded-expiry": [
+      "B08"
+    ],
+    "s10-owner-deleted-in-flight": [
+      "B23"
+    ],
+    "s11-own-key": [
+      "B07",
+      "B08"
+    ],
+    "s12-strict-zero-vad": [
+      "B13"
+    ]
+  },
+  "not_drivable": {}
+}
