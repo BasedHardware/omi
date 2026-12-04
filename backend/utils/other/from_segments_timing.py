@@ -26,7 +26,9 @@ class FromSegmentsTiming:
         self._lock = Lock()
         self._client_kind = client_kind if client_kind in CLIENT_KINDS else 'unknown'
         self._keyed = keyed
-        # Set by the route once the SCA-3846 rollout decides; lets a log read count the cohort.
+        # SCA-3846 uid-cohort membership, set by the route before intake. True even when intake
+        # returns early (replay, in-flight 503), so it is the cohort denominator, not proof that
+        # a worker continued past the HTTP cut.
         self.continued = False
         self._http_status: int | None = None
         self._offsets: dict[str, float | bool] = {}
