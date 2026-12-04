@@ -329,6 +329,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
 
       - name: Set up Python
         uses: actions/setup-python@v6

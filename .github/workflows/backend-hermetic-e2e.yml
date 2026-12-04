@@ -166,6 +166,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
         # Healthy checkout is ~25 s. The workflow-level GIT_HTTP_LOW_SPEED_*
         # env retries transfers below 1 KB/s, but a trickling fetch can take
         # longer than five minutes (498s observed). Bound it at ten minutes.
@@ -220,6 +225,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
         timeout-minutes: 10
 
       - name: Set up Python
@@ -314,6 +324,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
         timeout-minutes: 10
 
       - name: Set up Python
@@ -447,6 +462,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
         timeout-minutes: 10
 
       - name: Set up Python
@@ -582,6 +602,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
         timeout-minutes: 10
 
       - name: Set up Python
