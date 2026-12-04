@@ -244,14 +244,53 @@ func (r *Reader) scan(start, end time.Time, limit int, caller string, fields []s
 	if err != nil {
 		return nil, err
 	}
-	rows, err := scanner.ScanChildren(parent, docstore.GroupScan{
-		Collection: "conversations", Fields: fields, Limit: limit,
+	// limit 0 means every overlapping row, as Python's unbounded query does;
+	// page through ScanChildren's bounded pages up to scanMaxRows.
+	page := limit
+	if page <= 0 || page > scanPage {
+		page = scanPage
+	}
+	for _, f := range []string{"created_at", "finished_at", "started_at"} {
+		if !slices.Contains(fields, f) {
+			fields = append(slices.Clone(fields), f)
+		}
+	}
+	var rows []docstore.ScanRow
+	scan := docstore.GroupScan{
+		Collection: "conversations", Fields: fields, Limit: page,
 		Filters: []docstore.Filter{{Field: "finished_at", Operator: ">=", Value: start}, {Field: "started_at", Operator: "<=", Value: end}},
-		Orders:  []docstore.ScanOrder{{Field: "created_at", Descending: true}},
-	})
-	r.counts[caller] += max(1, len(rows))
-	return rows, err
+		// Python orders by created_at only; Firestore then orders by the
+		// inequality fields implicitly. ScanChildren appends a document-id key,
+		// so those implicit orders must be explicit or the query is refused.
+		Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true},
+			{Field: "finished_at", Descending: true}, {Field: "started_at", Descending: true}},
+	}
+	for {
+		got, err := scanner.ScanChildren(parent, scan)
+		r.counts[caller] += max(1, len(got))
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, got...)
+		if (limit > 0 && len(rows) >= limit) || len(got) < page {
+			if limit > 0 && len(rows) > limit {
+				rows = rows[:limit]
+			}
+			return rows, nil
+		}
+		if len(rows) >= scanMaxRows {
+			return nil, ErrDiscovery
+		}
+		last := got[len(got)-1]
+		scan.After = []any{last.Fields["created_at"], last.Fields["finished_at"], last.Fields["started_at"]}
+		scan.AfterPath = last.Path
+	}
 }
+
+const (
+	scanPage    = 500
+	scanMaxRows = 5000
+)
 
 func candidate(set *batch.ConversationReadSet, collection string, row docstore.ScanRow) error {
 	id := path.Base(row.Path)

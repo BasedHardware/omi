@@ -440,8 +440,9 @@ func TestDiscoveryRefusesUnscopedFallback(t *testing.T) {
 	b := fixture(t)
 	g := queue.GuardedForTest(t, testOwner, "assign")
 	query := batch.CandidateQuery{Authority: b.id.Authority, Part: batch.ProjectionPartInput{CaptureAt: 100, AudioEnd: 110}}
-	if _, err := b.store.FindCandidates(t.Context(), g, query); !errors.Is(err, ErrDiscovery) {
-		t.Fatalf("query returned %v, want owner-scoped discovery refusal", err)
+	// docstore.Tx now provides the owner-scoped transactional scan (PQ-DOCTX).
+	if got, err := b.store.FindCandidates(t.Context(), g, query); err != nil || len(got.CandidateIDs) != 0 {
+		t.Fatalf("owner-scoped discovery on an empty owner = %v, %v; want no candidates", got.CandidateIDs, err)
 	}
 	query.Part.TargetConversationID = "direct"
 	if got, err := b.store.FindCandidates(t.Context(), g, query); err != nil || len(got.CandidateIDs) != 0 {
@@ -476,5 +477,20 @@ func TestCorrectedSpeechCannotMoveWithinPart(t *testing.T) {
 	group.Mutations[0].Fields[transcriptField] = json.RawMessage(`[{"id":"old","text":"Original","start":1,"end":1.5},{"id":"new","text":"Appended","start":2,"end":3}]`)
 	if _, err := b.store.ApplyWriteGroup(t.Context(), g, group); err != nil {
 		t.Fatalf("append preserving the anchor failed: %v", err)
+	}
+}
+
+func TestDiscoveryFindsClosestThroughOwnerScopedTxScan(t *testing.T) {
+	t.Parallel()
+	b := fixture(t)
+	at := func(s int64) time.Time { return time.Unix(s, 0).UTC() }
+	b.put(t, "users/"+testOwner+"/conversations/near", map[string]any{"id": "near", "started_at": at(95), "finished_at": at(112), "created_at": at(200)})
+	b.put(t, "users/"+testOwner+"/conversations/outside", map[string]any{"id": "outside", "started_at": at(500), "finished_at": at(600), "created_at": at(700)})
+	b.put(t, "users/other-owner/conversations/near", map[string]any{"id": "near", "started_at": at(95), "finished_at": at(112), "created_at": at(900)})
+	g := queue.GuardedForTest(t, testOwner, "assign")
+	query := batch.CandidateQuery{Authority: b.id.Authority, Part: batch.ProjectionPartInput{CaptureAt: 100, AudioEnd: 110}}
+	got, err := b.store.FindCandidates(t.Context(), g, query)
+	if err != nil || !slices.Equal(got.CandidateIDs, []string{"near"}) {
+		t.Fatalf("candidates = %v, %v; want [near] from the owner's own conversations", got.CandidateIDs, err)
 	}
 }
