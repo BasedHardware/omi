@@ -126,7 +126,7 @@ void main() {
       for (final chunk in cv1RepairChunks(scan.frames)) {
         expect(chunk.frames.length, lessThanOrEqualTo(cv1RepairChunkFrames));
         expect(chunk.frames.every((f) => f[0] == cv1LegacyOpusToc), isTrue);
-        if (chunk.timerStart < t0 - 1 || chunk.timerStart > t0 + 120) {
+        if (chunk.timerStart < t0 || chunk.timerStart > t0 + 108) {
           outOfWindow.add('${s.name}:${chunk.timerStart - t0}:${chunk.frames.length}');
         }
       }
@@ -167,6 +167,38 @@ void main() {
           [List.filled(256, cv1LegacyOpusToc)]
         ]),
         isNull);
+  });
+
+  group('cv1RepairChunks', () {
+    const t = 1764800000;
+    List<Cv1RecoveredFrame> run(int count, int Function(int i) time) => [
+          for (var i = 0; i < count; i++)
+            Cv1RecoveredFrame(i, Uint8List.fromList([cv1LegacyOpusToc, i & 0xff]), time(i))
+        ];
+
+    test('dates each chunk by its first frame and caps it at 60 s', () {
+      final chunks = cv1RepairChunks(run(7000, (i) => t + i ~/ 50));
+      expect([for (final c in chunks) c.frames.length], [3000, 3000, 1000]);
+      expect([for (final c in chunks) c.timerStart], [t, t + 60, t + 120]);
+    });
+
+    test('splits where the record clock jumps forward past the slack or goes back', () {
+      final forward = cv1RepairChunks(run(400, (i) => i < 200 ? t + i ~/ 50 : t + 3600 + i ~/ 50));
+      expect([for (final c in forward) c.timerStart], [t, t + 3604]);
+      final back = cv1RepairChunks(run(400, (i) => i < 200 ? t + 100 + i ~/ 50 : t + i ~/ 50));
+      expect([for (final c in back) c.timerStart], [t + 100, t + 4]);
+    });
+
+    test('back-dates frames before the first anchor and drops chunks under one second', () {
+      final chunks = cv1RepairChunks(run(300, (i) => i < 100 ? 0 : t + 60 + i ~/ 50));
+      expect(chunks.single.timerStart, t + 60);
+      expect(chunks.single.frames, hasLength(300));
+      expect(cv1RepairChunks(run(cv1RepairMinFrames - 1, (_) => t)), isEmpty);
+    });
+
+    test('with no anchor at all the start is unknown (0)', () {
+      expect(cv1RepairChunks(run(100, (_) => 0)).single.timerStart, 0);
+    });
   });
 
   group('ledger pass', () {
@@ -322,6 +354,68 @@ void main() {
       expect(resumed.resumed, 1);
       expect(resumed.outputs, expected.length);
       expect((await l.repairRefusedLegacyRingWals(decode: decode))!.outputs, 0);
+    });
+
+    test('a started group waits while one of its originals is not tracked', () async {
+      final l = await ledger();
+      final originals = await persistRead(l);
+      free = 0;
+      expect((await l.repairRefusedLegacyRingWals(decode: decode))!.outputs, 0);
+      free = 4 * 1024 * 1024 * 1024;
+      final away = originals.firstWhere((w) => w.status == WalStatus.uploadRejected);
+      l.testWals.remove(away);
+      final waiting = (await l.repairRefusedLegacyRingWals(decode: decode))!;
+      expect(waiting.resumed, 0);
+      expect(waiting.outputs, 0);
+      final marker = jsonDecode(await File('${dir.path}/$cv1WalRepairMarkerFile').readAsString()) as Map;
+      expect((marker['groups'] as List).single['state'], 'started');
+      l.testWals.add(away);
+      final resumed = (await l.repairRefusedLegacyRingWals(decode: decode))!;
+      expect(resumed.resumed, 1);
+      expect(resumed.outputs, greaterThan(0));
+    });
+
+    test('a kill between naming a chunk and writing it rewrites that chunk once', () async {
+      final l = await ledger();
+      final originals = await persistRead(l);
+      final first = (await l.repairRefusedLegacyRingWals(decode: decode))!;
+      final repaired = l.testWals.where((w) => !originals.contains(w)).toList();
+      expect(repaired, hasLength(first.outputs));
+      final markerFile = File('${dir.path}/$cv1WalRepairMarkerFile');
+      Future<void> rewind(String pending) async {
+        final marker = jsonDecode(await markerFile.readAsString()) as Map<String, dynamic>;
+        final group = (marker['groups'] as List).single as Map<String, dynamic>;
+        group
+          ..['state'] = 'started'
+          ..['next'] = first.outputs - 1
+          ..['pending'] = pending;
+        await markerFile.writeAsString(jsonEncode(marker));
+      }
+
+      // Killed after the file was written: the chunk counts as written.
+      await rewind(repaired.last.filePath!);
+      expect((await l.repairRefusedLegacyRingWals(decode: decode))!.outputs, 0);
+      expect(l.testWals.where((w) => !originals.contains(w)), hasLength(first.outputs));
+
+      // Killed before the file existed: the chunk is written again, once.
+      l.testWals.remove(repaired.last);
+      await File('${dir.path}/${repaired.last.filePath}').delete();
+      await rewind(repaired.last.filePath!);
+      expect((await l.repairRefusedLegacyRingWals(decode: decode))!.outputs, 1);
+      expect(l.testWals.where((w) => !originals.contains(w)), hasLength(first.outputs));
+      expect((await l.repairRefusedLegacyRingWals(decode: decode))!.outputs, 0);
+    });
+
+    test('deleting the account during a repair leaves no repaired audio behind', () async {
+      final l = await ledger();
+      await persistRead(l);
+      final repair = l.repairRefusedLegacyRingWals(decode: decode);
+      final purged = await l.purgeAccountWals('owner');
+      await repair;
+      expect(purged, greaterThan(0));
+      expect(l.testWals, isEmpty);
+      final audio = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.bin'));
+      expect(audio, isEmpty, reason: 'no unindexed repaired file is left for orphan recovery to adopt');
     });
 
     test('a refused WAL whose frames are all CV1 Opus is left alone', () async {

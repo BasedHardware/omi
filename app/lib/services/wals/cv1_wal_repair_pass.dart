@@ -10,7 +10,7 @@ const cv1WalRepairMarkerFile = 'cv1_wal_repair_v1.json';
 /// Files of one read are written seconds apart; a longer gap is another read.
 const cv1RepairReadGap = Duration(minutes: 5);
 
-final _cv1RepairInFlight = Expando<bool>('cv1WalRepair');
+final _cv1RepairInFlight = Expando<Future<void>>('cv1WalRepair');
 
 class Cv1WalRepairReport {
   int candidates = 0, groups = 0, originals = 0, skipped = 0, deferred = 0, resumed = 0;
@@ -93,14 +93,19 @@ class _Cv1RepairMarker {
 }
 
 extension Cv1WalRepair on LocalWalSyncImpl {
+  /// Account purge awaits this before it lists the account's recordings, so a
+  /// repaired copy is either already indexed (and purged) or never written.
+  Future<void> _cv1RepairSettled() => _cv1RepairInFlight[this] ?? Future.value();
+
   /// One pass over refused WALs. Returns null when there was nothing to do.
   /// Never throws: a failure is logged and the originals are untouched.
   Future<Cv1WalRepairReport?> repairRefusedLegacyRingWals({Cv1FrameDecoder? decode}) async {
-    if (!Cv1WalRepairGate.enabled || _cv1RepairInFlight[this] == true) return null;
+    if (!Cv1WalRepairGate.enabled || _cv1RepairInFlight[this] != null) return null;
     final generation = _sessionGeneration;
     final candidates = _wals.where(cv1RepairCandidate).toList();
     if (candidates.isEmpty) return null;
-    _cv1RepairInFlight[this] = true;
+    final done = Completer<void>();
+    _cv1RepairInFlight[this] = done.future;
     final report = Cv1WalRepairReport()..candidates = candidates.length;
     try {
       await _cv1Repair(candidates, generation, report, decode);
@@ -109,6 +114,7 @@ extension Cv1WalRepair on LocalWalSyncImpl {
       Logger.debug('LocalWalSync: cv1 repair failed: $e');
     } finally {
       _cv1RepairInFlight[this] = null;
+      done.complete();
     }
     if (report.groups + report.skipped + report.deferred + report.resumed + report.failed > 0) {
       DebugLogManager.logEvent('cv1_wal_repair', report.toFields());
@@ -121,15 +127,14 @@ extension Cv1WalRepair on LocalWalSyncImpl {
     final dir = await getApplicationDocumentsDirectory();
     final marker = await _Cv1RepairMarker.load(dir);
 
-    // Resume a group whose outputs were interrupted cleanly (see _cv1WriteGroup).
+    // Resume a group whose outputs were interrupted (see _cv1WriteGroup). Its
+    // originals stay claimed; if one is not tracked now (another account is
+    // signed in, or the user cleared it), wait rather than regroup, because a
+    // different group would scan to different chunks and could repeat audio.
     for (final group in marker.groups.where((g) => g['state'] == 'started').toList()) {
       final originals = [for (final o in group['originals'] as List) o as String];
       final wals = [for (final path in originals) ..._wals.where((w) => w.filePath == path)];
-      if (wals.length != originals.length) {
-        group['state'] = 'abandoned';
-        await marker.save();
-        continue;
-      }
+      if (wals.length != originals.length) continue;
       report.resumed++;
       await _cv1RepairGroup(wals, group, marker, generation, report, decode);
       if (!_isCurrent(generation)) return;
@@ -237,28 +242,34 @@ extension Cv1WalRepair on LocalWalSyncImpl {
     await _cv1WriteGroup(group.first, chunks, entry, marker, generation, report);
   }
 
-  /// Writes chunk k only after the marker already says k is taken. A failure
-  /// that left no file (storage admission refused) hands k back for the next
-  /// drain; one that left a file keeps it taken, and orphan recovery owns that
-  /// file. So a chunk is written at most once.
+  /// Before chunk k is written, the marker names the file it will create
+  /// (`pending`). If that file exists on a later pass, chunk k was written (the
+  /// index row may have been lost to a kill, in which case orphan recovery owns
+  /// the file) and the cursor moves on; if it does not, chunk k is written
+  /// again. So each chunk is written once, and a kill or a refused storage
+  /// admission costs nothing but a retry.
   Future<void> _cv1WriteGroup(Wal source, List<Cv1RepairChunk> chunks, Map<String, dynamic> entry,
       _Cv1RepairMarker marker, int generation, Cv1WalRepairReport report) async {
     final dir = await getApplicationDocumentsDirectory();
+    Future<bool> exists(String name) => File('${dir.path}/$name').exists();
+    final pending = entry['pending'];
+    if (pending is String) {
+      if (await exists(pending)) entry['next'] = (entry['next'] as int) + 1;
+      entry.remove('pending');
+      await marker.save();
+    }
     for (var k = entry['next'] as int; k < chunks.length; k++) {
-      if (!_isCurrent(generation)) return;
+      if (!_isCurrent(generation) || _deletedOwners.contains(_currentWalOwnerUid())) return;
       final chunk = chunks[k];
       final clockRun = chunk.timerStart > 0 ? null : Wal.newClockRun();
       final canonical = source.getFileNameByTimeStarts(chunk.timerStart, clockRun: clockRun) as String;
-      var attempt = 0;
-      String? used;
-      String nextName() {
-        final name = attempt == 0 ? canonical : _cv1CollisionName(canonical, attempt);
-        attempt++;
-        return used = name;
+      var name = canonical;
+      for (var nonce = 1; await exists(name); nonce++) {
+        name = _cv1CollisionName(canonical, nonce);
       }
-
-      entry['next'] = k + 1;
+      entry['pending'] = name;
       await marker.save();
+      var calls = 0;
       try {
         await persistDeviceChunk(
             source: source,
@@ -266,8 +277,11 @@ extension Cv1WalRepair on LocalWalSyncImpl {
             timerStart: chunk.timerStart,
             admittedGeneration: generation,
             clockRun: clockRun,
-            fileName: nextName,
-            nextCollisionSequence: () => attempt,
+            // The name was checked free just above and is recorded as pending.
+            // If another writer took it meanwhile, give up this pass rather
+            // than write under a name the marker does not record.
+            fileName: () => calls++ == 0 ? name : throw const _Cv1NameTaken(),
+            nextCollisionSequence: () => 0,
             originalStorage: WalStorage.sdcard,
             phoneOnly: DrainedAudioCustody.phoneOnlyAtPersist());
         report
@@ -275,18 +289,25 @@ extension Cv1WalRepair on LocalWalSyncImpl {
           ..outputFrames += chunk.frames.length;
       } catch (e) {
         report.failed++;
-        final name = used;
-        if (name == null || !await File('${dir.path}/$name').exists()) {
-          entry['next'] = k;
+        Logger.debug('LocalWalSync: cv1 repair chunk $k not written: $e');
+        if (e is _Cv1NameTaken || !await exists(name)) {
+          entry.remove('pending');
           await marker.save();
         }
-        Logger.debug('LocalWalSync: cv1 repair chunk $k not written: $e');
         return;
       }
+      entry
+        ..remove('pending')
+        ..['next'] = k + 1;
+      await marker.save();
     }
     entry['state'] = 'done';
     await marker.save();
   }
+}
+
+class _Cv1NameTaken implements Exception {
+  const _Cv1NameTaken();
 }
 
 String _cv1CollisionName(String canonical, int nonce) {
