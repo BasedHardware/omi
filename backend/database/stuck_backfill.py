@@ -13,6 +13,7 @@ from typing import Any
 from google.cloud import firestore
 
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database._client import get_firestore_client
 from database import conversation_finalization_jobs as jobs
 from utils.conversations.recovery import TERMINAL_NO_DERIVED_EFFECTS_FIELD
@@ -140,17 +141,18 @@ def close_noise(
         raise BackfillConflict('unbound_plan')
     client = firestore_client or get_firestore_client()
     transaction = client.transaction()
-    firestore.transactional(_close_txn)(
-        transaction,
-        client,
-        uid,
-        cid,
-        expected_revision,
-        cutoff,
-        expected_session_revision,
-        run_id,
-        datetime.now(timezone.utc),
-    )
+    with bump_conversation_epoch(uid, cid, writer=EpochWriter.TERMINAL_REPAIR):
+        firestore.transactional(_close_txn)(
+            transaction,
+            client,
+            uid,
+            cid,
+            expected_revision,
+            cutoff,
+            expected_session_revision,
+            run_id,
+            datetime.now(timezone.utc),
+        )
     stop_quiet_check_for_conversation(uid, cid, firestore_client=client)
     # Bind restore to our commit, never a later read that might observe someone else's write.
     committed_revision = revision(transaction.write_results[0])

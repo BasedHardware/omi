@@ -10,6 +10,7 @@ from google.api_core.exceptions import AlreadyExists, NotFound
 
 from config.parked_conversations import parked_terminal_status_enabled
 from database._client import db
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.fsr_read_cache import cache_writer
 from database import privacy_check_metrics as metrics
 from database import live_privacy_lease
@@ -173,7 +174,8 @@ def accept_deletion(
         else:
             transaction.set(obligation_ref, owed_fields)
 
-    _in_transaction(client, body)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
+        _in_transaction(client, body)
 
 
 def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_client: Any = None) -> None:

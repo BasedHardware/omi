@@ -163,6 +163,8 @@ env:
     value: "false"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
     value: "true"
+  - name: LISTEN_LIFECYCLE_EPOCH
+    value: "on"
   - name: PUSHER_CREATOR_FILTER_FIRST
     value: "true"
   - name: BATCH_READY_COUNT_CAP_ENABLED

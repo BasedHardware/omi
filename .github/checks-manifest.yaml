@@ -1283,6 +1283,11 @@ checks:
     triggers: ["backend/**/*.py", "backend/scripts/check_conversation_lifecycle_writes.py"]
     lanes: ["local", "ci"]
     reason: "conversation lifecycle has one mutation owner"
+  - id: listen-epoch-writer-inventory
+    command: ["python3", "backend/scripts/check_listen_epoch_writers.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/check_listen_epoch_writers.py"]
+    lanes: ["local", "ci"]
+    reason: "SCA-6366: the live listen socket caches its row; every writer of status, deletion, closed flags or the producer token must bump the epoch or be classified not live"
   - id: desktop-swift-ci-contract
     command: ["python3", ".github/scripts/test_desktop_swift_ci_contract.py"]
     triggers: [".github/workflows/desktop-swift-ci.yml", "scripts/pre_push_ci_prediction.py", "scripts/pre-push", ".github/scripts/test_desktop_swift_ci_contract.py", "desktop/macos/ci/xcode-pin.json", "desktop/macos/scripts/run-swift-ci.sh", "desktop/macos/scripts/swift-test-suites.sh", "desktop/macos/tests/test-run-swift-ci.sh", "codemagic.yaml"]

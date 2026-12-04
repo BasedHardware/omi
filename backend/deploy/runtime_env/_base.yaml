@@ -28,6 +28,7 @@ environment_shared:
         DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
         BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
         BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+        LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
         PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
         BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
         CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
@@ -550,6 +551,7 @@ environment_shared:
         DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
         CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
         BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+        LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
         PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
         BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
         PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
@@ -958,6 +960,7 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
           BPP_CERT_MODE: {value: 'shadow', category: rollout}
@@ -1384,6 +1387,7 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
           BPP_CERT_MODE: {value: 'shadow', category: rollout}
@@ -1763,6 +1767,7 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
           BPP_CERT_MODE: {value: 'shadow', category: rollout}
@@ -2124,6 +2129,7 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
           BPP_CERT_MODE: {value: 'shadow', category: rollout}
