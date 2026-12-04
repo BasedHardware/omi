@@ -36,6 +36,20 @@ FIELDS = [
     'status',
     'source',
     'finished_at',
+    'recorded_start',
+    'recorded_end',
+    'arrival_at',
+    'processing_admitted_at',
+    'clock',
+    'started_at',
+    'last_speech_at',
+    'sync_live_target',
+    'audio_timeline',
+    'capture_evidence',
+    'sync_recorded_end_at',
+    'sync_content_revision',
+    'created_at',
+    'updated_at',
     'transcript_segments',
     'transcript_segments_compressed',
     'audio_files',
@@ -109,7 +123,7 @@ def make_plan(
         require(len(snapshots) <= limit, 'owner_inventory_exceeds_bound')
         for snap in snapshots:
             require(len(rows) < 10000, 'cohort_inventory_exceeds_bound')
-            row = snap.to_dict() or {}
+            row = conversations.document_data_with_revision(snap) or {}
             reason = (
                 'record_owner'
                 if row.get('record_lane_owner')

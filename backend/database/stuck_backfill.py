@@ -14,6 +14,7 @@ from google.cloud import firestore
 
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 from database._client import get_firestore_client
+from database import conversations as conversations_db
 from database import conversation_finalization_jobs as jobs
 from utils.conversations.recovery import TERMINAL_NO_DERIVED_EFFECTS_FIELD
 from utils.conversations import terminal_settled
@@ -99,7 +100,7 @@ def _close_txn(
     snapshot = ref.get(transaction=transaction)
     if not snapshot.exists or revision(snapshot) != expected_revision:
         raise BackfillConflict('revision_changed')
-    row = snapshot.to_dict() or {}
+    row = conversations_db.document_data_with_revision(snapshot) or {}
     if row.get(MARKER):
         raise BackfillConflict('already_closed')
     _fences(transaction, client, user, uid, cid, row, cutoff, expected_session_revision, now)
@@ -167,7 +168,7 @@ def _restore_txn(
     snapshot = ref.get(transaction=transaction)
     if not snapshot.exists or revision(snapshot) != expected_closed_revision:
         raise BackfillConflict('revision_changed')
-    row = snapshot.to_dict() or {}
+    row = conversations_db.document_data_with_revision(snapshot) or {}
     marker = row.get(MARKER) or {}
     if (
         marker.get('version') != 1

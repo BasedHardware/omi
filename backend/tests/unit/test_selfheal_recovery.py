@@ -157,6 +157,39 @@ def test_recovery_refuses_when_finished_at_raced_inside_the_cutoff():
     assert transaction.updates == []
 
 
+def test_recovery_admits_a_clockless_row_on_a_stale_updated_at():
+    """A session that never recorded a speech clock is clocked by updated_at (SCA-6701)."""
+    transaction, intent = _recover(_recovery_conversation({'finished_at': None, 'updated_at': STALE_FINISHED}))
+
+    assert intent['created'] is True
+    assert transaction.sets[0][1]['processing_trigger'] == 'server_recovery'
+
+
+def test_recovery_refuses_a_clockless_row_while_updated_at_is_fresh():
+    """A recent write is evidence of life: the freshest stamp must pass the cutoff."""
+    transaction, intent = _recover(
+        _recovery_conversation({'finished_at': None, 'updated_at': NOW - timedelta(hours=1)})
+    )
+
+    assert intent['created'] is False
+    assert intent['status'] == 'refused_not_stale'
+    assert transaction.sets == []
+    assert transaction.updates == []
+
+
+def test_recovery_falls_back_to_created_at_when_updated_at_is_absent():
+    transaction, intent = _recover(_recovery_conversation({'finished_at': None, 'created_at': STALE_FINISHED}))
+
+    assert intent['created'] is True
+
+
+def test_recovery_still_refuses_a_row_proving_no_clock_at_all():
+    transaction, intent = _recover(_recovery_conversation({'finished_at': None}))
+
+    assert intent['status'] == 'refused_no_finished_at'
+    assert transaction.sets == []
+
+
 def test_live_audio_session_lease_wins_when_recovery_sweep_runs_mid_session():
     """The sweep and lease share one transactional document conflict fence."""
     conversation = _recovery_conversation(
