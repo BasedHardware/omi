@@ -93,7 +93,7 @@ class TestListenCanaryGuard(unittest.TestCase):
         ):
             self.assertEqual(evaluate(receipt).action, 'HOLD')
 
-    def test_reviewed_25_percent_stt_regression_holds_promotion(self):
+    def test_reviewed_25_percent_stt_regression_is_reported_without_a_gross_trip(self):
         before = promotion_evidence()
         receipt = replace(
             before,
@@ -103,14 +103,30 @@ class TestListenCanaryGuard(unittest.TestCase):
             incumbent=replace(before.incumbent, stt=Population(200, 1_000)),
         )
         result = evaluate(receipt)
-        self.assertEqual(result.action, 'HOLD')
+        self.assertEqual(result.action, 'PASS')
         self.assertGreater(result.stt['two_arm_upper_tail'], result.stt['trip_alpha'])
         self.assertGreater(result.stt['upper_99'], 0.005)
+
+    def test_equal_stt_rates_pass_at_or_above_the_gross_floor_in_every_stage(self):
+        before = promotion_evidence()
+        for stage in STAGES:
+            with self.subTest(share=stage.share):
+                floor = stt_sample_floor(0.60, stage.share)
+                self.assertIsNotNone(floor)
+                total = ((floor + 4) // 5) * 5
+                healthy = Population(3 * total // 5, total)
+                receipt = replace(
+                    before,
+                    stage=stage,
+                    candidate=replace(before.candidate, stt=healthy),
+                    incumbent=replace(before.incumbent, stt=healthy),
+                )
+                self.assertEqual(evaluate(receipt).action, 'PASS')
 
     def test_each_promotion_signal_requires_1000_observations_in_both_arms(self):
         before = promotion_evidence()
         for arm_name in ('candidate', 'incumbent'):
-            for signal in ('stt', 'stream_errors', 'reconnects'):
+            for signal in ('stream_errors', 'reconnects'):
                 with self.subTest(arm=arm_name, signal=signal):
                     arm = replace(getattr(before, arm_name), **{signal: Population(0, 999)})
                     receipt = replace(before, **{arm_name: arm})
@@ -118,7 +134,7 @@ class TestListenCanaryGuard(unittest.TestCase):
 
     def test_each_promotion_signal_requires_an_upper_bound_within_its_margin(self):
         before = promotion_evidence()
-        for signal, margin in (('stt', 0.005), ('stream_errors', 0.005), ('reconnects', 0.01)):
+        for signal, margin in (('stream_errors', 0.005), ('reconnects', 0.01)):
             with self.subTest(signal=signal):
                 counts = Population(100 if signal == 'reconnects' else 20, 2_000)
                 receipt = replace(

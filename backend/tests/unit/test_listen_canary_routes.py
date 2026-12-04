@@ -2,6 +2,8 @@ from copy import deepcopy
 import unittest
 
 from scripts.listen_canary_routes import HOST, INCUMBENT, PATHS, SECOND_SLOT, URL_MAP, plan
+from scripts.listen_canary_cloud import RELEASES, select_release
+from scripts.listen_canary_rollout import RolloutError
 
 
 def snapshot() -> dict:
@@ -23,6 +25,24 @@ def snapshot() -> dict:
 
 
 class TestListenCanaryRoutes(unittest.TestCase):
+    def test_kill_switch_targets_the_active_release_without_changing_the_route(self):
+        for active, inactive in ((INCUMBENT, SECOND_SLOT), (SECOND_SLOT, INCUMBENT)):
+            live = snapshot()
+            live['pathMatchers'][0]['pathRules'][0]['service'] = active
+            original = deepcopy(live)
+            self.assertEqual(select_release('deploy', '', live), RELEASES[active])
+            self.assertEqual(select_release('rollback', '', live), RELEASES[active])
+            self.assertEqual(select_release('weighted', 'true', live), RELEASES[inactive])
+            self.assertEqual(live, original)
+            with self.assertRaisesRegex(RolloutError, 'disabled'):
+                select_release('weighted', '', live)
+
+    def test_full_roll_refuses_a_split_route(self):
+        live = snapshot()
+        live.update(plan(live, INCUMBENT, 0, 10))
+        with self.assertRaisesRegex(RolloutError, 'split'):
+            select_release('deploy', '', live)
+
     def test_plan_preserves_unrelated_paths_and_fences_write_with_fingerprint(self):
         before = snapshot()
         original = deepcopy(before)
