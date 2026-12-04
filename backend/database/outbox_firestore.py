@@ -18,8 +18,6 @@ Wakes (lead ruling 10-19): this implementation creates Cloud Tasks itself throug
 from __future__ import annotations
 
 from datetime import datetime
-from utils.observability.queue_flow import record_queue_rows
-from utils.observability.queue_flow_transaction import stage_queue_rows
 import json
 import re
 import uuid
@@ -41,6 +39,8 @@ from database import record_notes_hold
 from database import users as users_db
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
 from utils.observability.fallback import record_fallback
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows
 
 if TYPE_CHECKING:
     from database.outbox_provider_stt import FirestoreProviderSttOutbox
@@ -265,7 +265,8 @@ def _go_minimum_kept_without_summary(source: dict[str, Any]) -> bool:
     )
 
 
-def _completed_go_receipt(row: dict[str, Any], source: dict[str, Any], owner: str, *, now: float
+def _completed_go_receipt(
+    row: dict[str, Any], source: dict[str, Any], owner: str, *, now: float
 ) -> dict[str, Any] | None:
     from utils.conversations.summary_delivery import present
 

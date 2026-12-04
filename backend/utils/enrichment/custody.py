@@ -5,7 +5,6 @@ from typing import Any, Callable, TypeVar
 import uuid
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
-from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1.document import DocumentReference
 
@@ -21,6 +20,7 @@ from database.batch_pipeline_privacy import (
 from models.finalization_owner import python_owns_finalization
 from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS
 from utils.enrichment.row_cas import ResultT, Row
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from utils.sync import processing_hold
 
 GateResultT = TypeVar('GateResultT')
