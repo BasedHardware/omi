@@ -213,6 +213,7 @@ batch:
   - backend/database/batch_privacy_attempt.py
   - backend/database/batch_privacy_negative_cache.py
   - backend/database/batch_ramp.py
+  - backend/database/outbox_provider_stt.py
   - backend/database/record_recovery_gate.py
   - backend/database/record_wal_capacity.py
   - backend/database/record_wal_handoff.py

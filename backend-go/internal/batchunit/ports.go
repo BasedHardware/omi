@@ -41,13 +41,17 @@ var ErrNotCommitted = errors.New("batchunit: no committed result for the operati
 //   - A committed result is recoverable by its operation alone.
 //   - Errors are queue.Classified, so the queue knows whether to retry.
 type Speech interface {
-	// Transcribe runs the operation, or returns the result of an earlier run of it.
-	Transcribe(ctx context.Context, g queue.Guarded, req Request) (Transcript, error)
+	// Prepare loads and inspects input without minting a vendor intent. The
+	// returned call runs under the same guard after the final funding check.
+	Prepare(ctx context.Context, g queue.Guarded, req Request) (PreparedSpeech, error)
 	// Recover returns the result the vendor already committed for the operation and starts
 	// nothing. It returns ErrNotCommitted when there is none, and also when the vendor has
 	// no way to look one up: the job then parks for an operator instead of guessing.
 	Recover(ctx context.Context, g queue.Guarded, req Request) (Transcript, error)
 }
+
+// PreparedSpeech runs the operation or returns the result of an earlier run.
+type PreparedSpeech func(context.Context, queue.Guarded) (Transcript, error)
 
 // Results stores transcriptions in the system that owns the owner's data.
 //

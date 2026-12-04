@@ -515,15 +515,6 @@ PROVIDER_OUTBOX_ENTRIES = (
         ceiling=400_000,
         age_alarm_seconds=86400,
     ),
-    _simple(
-        'provider_outbox',
-        'closed',
-        'provider_outbox',
-        'state',
-        clock='created_at',
-        clock_verified=True,
-        ceiling=400_000,
-    ),
 )
 
 # --- memory outbox ----------------------------------------------------------
@@ -793,6 +784,7 @@ JOB_STATE_MODULES = (
     'database/batch_pipeline_source_fallback.py',
     'database/batch_pipeline_source_reuse.py',
     'database/batch_pipeline_allowance_hold.py',
+    'utils/batch_pipeline/allowance_hold.py',
     'utils/batch_pipeline/scheduler.py',
     'utils/batch_pipeline/live.py',
     'utils/batch_pipeline/retry_policy.py',

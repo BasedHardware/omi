@@ -2133,6 +2133,7 @@ environment_shared:
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED: {value: 'false', category: rollout}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'true', category: ops_kill}
           # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
           # the ramp plan in #26997, through Release. Rollback after activation: 'off'.

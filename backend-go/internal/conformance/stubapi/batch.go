@@ -20,25 +20,31 @@ type BatchSpeech struct {
 	Inputs *kitstore.Store
 }
 
-// Transcribe sends the operation to the stub. The request id is the operation, so the stub
-// charges once however often the call is repeated.
-func (s BatchSpeech) Transcribe(ctx context.Context, g queue.Guarded, req batchunit.Request) (batchunit.Transcript, error) {
+// Prepare reads input before the final funding check. The returned call sends
+// the stable operation to the stub, which deduplicates charges.
+func (s BatchSpeech) Prepare(ctx context.Context, g queue.Guarded, req batchunit.Request) (batchunit.PreparedSpeech, error) {
 	input, err := s.Inputs.Input(ctx, g, req.Source.Ref)
 	if errors.Is(err, kitstore.ErrAbsent) {
-		return batchunit.Transcript{}, &Fault{Result: Deterministic, Cause: CauseVendorRejected}
+		return nil, &Fault{Result: Deterministic, Cause: CauseVendorRejected}
 	}
 	if err != nil {
-		return batchunit.Transcript{}, err
+		return nil, err
 	}
 	hash := Digest(ImplementationVersion + "\x00" + input)
-	text, fault := s.Client.Speech(ctx, VendorInput{
+	payload := VendorInput{
 		UID: req.Owner, Subject: req.UnitID, Job: BatchKey(req.Owner, req.UnitID), Request: req.Operation,
 		Input: input, Hash: hash, Version: ImplementationVersion,
-	}, req.Route, req.BYOK)
-	if fault != nil {
-		return batchunit.Transcript{}, fault
 	}
-	return batchunit.Transcript{Text: text}, nil
+	return func(ctx context.Context, active queue.Guarded) (batchunit.Transcript, error) {
+		if err := active.Err(); err != nil {
+			return batchunit.Transcript{}, err
+		}
+		text, fault := s.Client.Speech(ctx, payload, req.Route, req.BYOK)
+		if fault != nil {
+			return batchunit.Transcript{}, fault
+		}
+		return batchunit.Transcript{Text: text}, nil
+	}, nil
 }
 
 // Recover reads the kit's durable result. The speech stub itself has no read-only lookup.

@@ -766,7 +766,8 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     payload = with_backend_integration_events_secret(payload)
     payload = re.sub(
         r'("backend-integration":\s*\{.*?"env":\s*\[)',
-        r'\1{"name": "BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED", "value": "false"},'
+        r'\1{"name": "BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED", "value": "false"},'
+        r'{"name": "BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED", "value": "false"},'
         r'{"name": "BATCH_PIPELINE_GUARDED_LONG_RECOVERY_MAX_SECONDS", "value": "0"},'
         r'{"name": "BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE", '
         r'"value": "https://backend-integration-dt5lrfkkoa-uc.a.run.app"},',

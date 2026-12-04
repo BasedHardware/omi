@@ -7,7 +7,7 @@ admission change served, the 2026-12-01 rollover released about 1.9M held units,
 and admission re-parked the ones that met an exhausted December allowance. Those
 rows sit in ``allowance_held`` with ``allowance_held_at`` after the acknowledged
 generation's cutoff, so the controller would not offer them again until the
-owner's entitlement changes. This operator tool returns them to ``ready``.
+owner's entitlement changes. This operator tool returns GPU-route rows to ``ready``.
 
 Scope of one row, fenced inside its own transaction exactly like the controller's
 release (``AllowanceHolds._owner``): ``state`` is ``allowance_held``, it belongs
@@ -25,7 +25,7 @@ import functools
 import inspect
 import threading
 
-from database.batch_pipeline_allowance_hold import OWNERS, STATE, enabled as parking_enabled
+from database.batch_pipeline_allowance_hold import OWNERS, STATE, enabled as parking_enabled, is_provider
 from database.batch_pipeline_allowance_migration import RateLimitStopped, RowRateLimiter
 from database.batch_pipeline_legacy_period import LEGACY_ENQUEUED_BEFORE, capture_period, enabled as legacy_enabled
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -36,8 +36,8 @@ ROW_PAGE = 100
 OWNER_PAGE = 20
 
 
-def legacy(job: dict | None, *, enqueued_before: float = LEGACY_ENQUEUED_BEFORE) -> bool:
-    return capture_period(job, enqueued_before=enqueued_before) is not None
+def legacy(job: dict, *, enqueued_before: float = LEGACY_ENQUEUED_BEFORE) -> bool:
+    return not is_provider(job) and capture_period(job, enqueued_before=enqueued_before) is not None
 
 
 def release_in_transaction(
@@ -153,7 +153,7 @@ def require_enabled() -> None:
 
 
 # Projection fields the walk needs to pre-filter rows. The transaction rereads the row.
-PROJECTION = ['owner_key', 'capture_at', 'segment_id', 'enqueued_at']
+PROJECTION = ['owner_key', 'capture_at', 'segment_id', 'enqueued_at', 'stt_route.stt_route']
 
 
 def firestore_held_page(store, owner_key: str, after, limit: int = ROW_PAGE) -> list:

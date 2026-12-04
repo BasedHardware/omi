@@ -87,7 +87,7 @@ generator renders one rule per stock that sets `age_alarm_seconds`.
 | `batch` | every job state (`record_pending` … `dead`, provider trio, `record_recovery_waiting`, `allowance_held`) plus `committed_hidden`, `ready_parked`, `allowance_refused`, `deep_backlog` |
 | `batch_projection` | result projection states (`pending`, `persisted`, `ready`, `quarantine_held`, `completed`, `erased`, `claimed`) |
 | `batch_recovery` | recovery intents (`held`, `prepared`, `running`, `failed_held`, `recovered`, `cancelled`) |
-| `provider_outbox` | `open`, `closed` |
+| `provider_outbox` | `open` |
 | `memory_outbox` | `pending`, `processing`, `delivered`, `retryable_failure`, `dead_letter` (count + `-1`, no acceptance clock) |
 | `enrichment_outbox` | `pending`, `parked`, `sync_hold` (`sync_reprocess_outbox`) |
 | `speaker_outbox` | `open`, `terminal_pending` (`batch_pipeline_prod_speaker_final_pass_outbox`, count + `-1`) |

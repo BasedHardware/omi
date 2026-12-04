@@ -187,6 +187,8 @@ type NewJob struct {
 	SortKey string
 	// FundingExempt identifies BYOK or already-paid work of a paid-processing kind.
 	FundingExempt bool
+	// FundingAtDispatch leaves intake ready so the consumer can verify funding.
+	FundingAtDispatch bool
 	// CustodyDeadline comes from the existing retention policy. It is required to park a unit.
 	CustodyDeadline time.Time
 	AudioDuration   time.Duration
@@ -214,6 +216,8 @@ type Kind struct {
 type Config struct {
 	// TimeOnlyEntitlementHold selects the legacy tenant-wide timer for verified paid-intake refusals.
 	TimeOnlyEntitlementHold bool
+	// DispatchEntitlementHold enables parking new provider denials at dispatch.
+	DispatchEntitlementHold bool
 	// Lease is how long a claim lasts without renewal.
 	Lease time.Duration
 	// Backoff is the base retry delay.

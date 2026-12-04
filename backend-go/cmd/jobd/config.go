@@ -36,6 +36,13 @@ func loadConfig() (config, error) {
 		conditionEnabled = enabled
 	}
 	c.TimeOnlyEntitlementHold = !conditionEnabled
+	if raw, ok := os.LookupEnv("GO_BATCH_PROVIDER_ALLOWANCE_PARK"); ok {
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			return config{}, errors.New("invalid GO_BATCH_PROVIDER_ALLOWANCE_PARK")
+		}
+		c.DispatchEntitlementHold = enabled
+	}
 	values := []struct {
 		name              string
 		fallback, ceiling int

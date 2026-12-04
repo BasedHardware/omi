@@ -21,6 +21,24 @@ conversation that sync intake reuses instead of probing again. Preview it with
 `scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/language-decision-retention.json`.
 Readers ignore an expired row, so the policy only reclaims storage.
 
+`provider-outbox-retention.json` declares 14-day retention for closed
+provider-STT wake records. Every close sets `expires_at` as a Firestore
+timestamp. Reopening creates a fresh wake record without an expiry. The open
+outbox remains in the census.
+
+From `backend/`, preview the policy with
+`python scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/provider-outbox-retention.json`.
+Once the outbox writers are serving the close change, apply the policy using the
+same command with `--apply` and verify both fields report ACTIVE.
+
+For the one-time production cleanup, use
+`python -m scripts.prune_legacy_provider_stt_outbox --project PROJECT --stage prod`.
+The default preview reads up to 400 closed rows. Add `--apply --limit 400`
+for a canary, then use `--apply` for the full cleanup. The script deletes
+only closed rows that lack `expires_at`, with an update-time precondition.
+It reports counts and can be rerun after an interruption or conflict. Newly
+closed rows age out through TTL. The cleanup touches only outbox documents.
+
 Encrypted staged audio/result objects are erased 24 hours after successful
 projection. `expire_completed_segment` arms cleanup only once the projection is
 ready; the maintenance pump drains `cleanup_completed_artifacts`. Receipt TTL is

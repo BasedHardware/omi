@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -45,7 +46,8 @@ func (s *Service) Admit(ctx context.Context, owner string, unit Unit) (queue.Job
 			return fmt.Errorf("admit unit: %w", admitErr)
 		}
 		unit.BYOK = unit.BYOK || funding.OwnKey
-		job, err := NewJob(s.Keys(owner, unit.ID), owner, unit)
+		dispatchFunding := sc.DispatchFundingEnabled() && unit.Route == Provider && !unit.BYOK && !unit.AlreadyPaid
+		job, err := newJob(s.Keys(owner, unit.ID), owner, unit, dispatchFunding)
 		if err != nil {
 			return err
 		}
@@ -83,34 +85,69 @@ func (s *Service) Work(ctx context.Context, r *queue.Run) queue.Outcome {
 	}
 	var receipt Receipt
 	err = r.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
-		funding, runErr := s.Accounts.Runnable(ctx, g, job.Tenant)
-		if runErr != nil {
-			return runErr
-		}
-		fact, runErr := funding.entitlement(input.BYOK || input.AlreadyPaid)
-		if runErr != nil {
-			return runErr
-		}
-		if fundErr := r.AuthorizeTimedFunding(ctx, fact); fundErr != nil {
-			return fundErr
-		}
 		req := request(g, job, input)
-		transcribe := s.Speech.Transcribe
-		if input.AlreadyPaid {
-			transcribe = s.Speech.Recover
+		transcript, runErr := s.transcribe(ctx, r, g, input, req)
+		if runErr != nil {
+			return runErr
 		}
-		transcript, callErr := transcribe(ctx, g, req)
-		if callErr != nil {
-			return callErr
-		}
-		receipt, callErr = s.Results.Put(ctx, g, req, transcript)
-		return callErr
+		receipt, runErr = s.Results.Put(ctx, g, req, transcript)
+		return runErr
 	})
 	if err != nil {
 		return queue.FromError(err, CauseStepFailed)
 	}
 	s.Observer.Transcribed(false)
 	return s.finish(receipt)
+}
+
+func (s *Service) transcribe(ctx context.Context, r *queue.Run, g queue.Guarded, input routedInput, req Request) (Transcript, error) {
+	fact, err := s.dispatchFunding(ctx, g, input, req.Owner)
+	if err != nil {
+		return Transcript{}, err
+	}
+	providerPaid := input.Route == Provider && !input.BYOK && !input.AlreadyPaid
+	if !providerPaid {
+		if fundingErr := r.AuthorizeTimedFunding(ctx, fact); fundingErr != nil {
+			return Transcript{}, fundingErr
+		}
+	}
+	if input.AlreadyPaid {
+		return s.Speech.Recover(ctx, g, req)
+	}
+	dispatch, err := s.Speech.Prepare(ctx, g, req)
+	if err != nil {
+		return Transcript{}, err
+	}
+	if providerPaid {
+		fact, err = s.dispatchFunding(ctx, g, input, req.Owner)
+		if err != nil {
+			return Transcript{}, err
+		}
+		if err := r.BeginPaidDispatch(ctx, g, fact); err != nil {
+			return Transcript{}, err
+		}
+	}
+	return dispatch(ctx, g)
+}
+
+func (s *Service) dispatchFunding(ctx context.Context, g queue.Guarded, input routedInput, owner string) (queue.EntitlementSnapshot, error) {
+	funding, err := s.Accounts.Runnable(ctx, g, owner)
+	if err != nil {
+		return queue.EntitlementSnapshot{}, err
+	}
+	exempt := input.BYOK || input.AlreadyPaid
+	fact, err := funding.entitlement(exempt)
+	if err != nil {
+		return queue.EntitlementSnapshot{}, err
+	}
+	if fact.Exhausted && input.Route == Provider && !exempt {
+		var deadline time.Time
+		if input.FundingDeadline != nil {
+			deadline = *input.FundingDeadline
+		}
+		return fact, queue.DenyDispatch(fact, deadline)
+	}
+	return fact, nil
 }
 
 // finish records the receipt and completes the job in one fenced write.

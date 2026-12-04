@@ -541,7 +541,7 @@ FIELD_SITES = {
     ],
     'database/batch_pipeline_allowance_hold.py': [
         (
-            'park',
+            'record_park',
             'state',
             "STATE; literal aliases=[('STATE', ('allowance_held',))]",
             ('allowance_held_at', 'merge_pending', 'state'),
@@ -3126,6 +3126,14 @@ FIELD_SITES = {
         )
     ],
     'utils/apps.py': [('set_app_review', 'status', "'ok'", ('status',))],
+    'utils/batch_pipeline/allowance_hold.py': [
+        (
+            'AllowanceHolds._release',
+            'state',
+            "'provider_pending'",
+            ('compute_decision', 'provider_allowance_released_at', 'state'),
+        ),
+    ],
     'utils/batch_pipeline/artifact_policy.py': [
         ('shadow_result', 'status', "'error'", ('status',)),
         ('shadow_result', 'status', "'not_eligible'", ('status',)),

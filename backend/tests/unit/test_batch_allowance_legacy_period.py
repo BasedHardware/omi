@@ -402,21 +402,24 @@ def world(monkeypatch):
     return store, Scheduler(store)
 
 
-def test_release_returns_legacy_rows_and_leaves_this_month_refusals(world):
+def test_release_returns_legacy_gpu_rows_and_leaves_provider_and_this_month_refusals(world):
     store, queue = world
-    parked(store, queue, 'nov-1', 'nov-2')
+    parked(store, queue, 'nov-1', 'nov-2', 'nov-provider')
     parked(store, queue, 'dec-1', enqueued_at=DEC_ENQUEUE)
+    store.rows['jobs', 'nov-provider']['stt_route'] = {'stt_route': 'provider'}
     key = owner_key('owner')
     held = store.rows[OWNERS, key]['held_count']
 
+    assert not store.run(lambda tx: release.release_in_transaction(tx, 'nov-provider', key, DEC_NOW))
     report = Releaser(store, lambda *a: held_rows(store, *a), apply=True).owner(key, True, DEC_NOW)
 
-    assert (report.rows_scanned, report.candidates, report.released, report.skipped) == (3, 2, 2, 0)
+    assert (report.rows_scanned, report.candidates, report.released, report.skipped) == (4, 2, 2, 0)
     for segment in ('nov-1', 'nov-2'):
         job = store.rows['jobs', segment]
         assert job['state'] == 'ready'
         assert job['compute_decision'] == {'outcome': 'unattempted'}
     assert store.rows['jobs', 'dec-1']['state'] == STATE
+    assert store.rows['jobs', 'nov-provider']['state'] == STATE
     assert store.rows[OWNERS, key]['held_count'] == held - 2
     # Released rows rejoin the owner's FIFO for the normal admission decision.
     assert {lease.item.segment_id for lease in queue.pull(DEC_NOW, 5)} == {'nov-1', 'nov-2'}

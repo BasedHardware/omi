@@ -47,7 +47,7 @@ func TestEntitlementMigrationFromPopulated003(t *testing.T) {
  (SELECT to_jsonb(t)-'entitlement_generation'-'entitlement_check_at' FROM queue_tenants t),
  'lanes',(SELECT jsonb_agg(l) FROM queue_lanes l),
  'jobs',(SELECT jsonb_agg(to_jsonb(j)-'custody_deadline'-'held_order_key'-'audio_seconds'-'owed_since'
- -'timed_deadline'-'timed_generation' ORDER BY job_key) FROM queue_jobs j))::text`
+ -'timed_deadline'-'timed_generation'-'dispatch_hold'-'dispatch_started' ORDER BY job_key) FROM queue_jobs j))::text`
 	var before, after string
 	if err = s.pool.QueryRow(ctx, snapshot).Scan(&before); err != nil {
 		t.Fatal(err)
@@ -62,13 +62,14 @@ func TestEntitlementMigrationFromPopulated003(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = s.pool.QueryRow(ctx, snapshot).Scan(&after); err != nil || after != before {
-		t.Fatalf("upgrade through 005 changed existing queue data: %v", err)
+		t.Fatalf("upgrade through 006 changed existing queue data: %v", err)
 	}
 	// Exercise the new 004 and 005 CHECKs against rows from 003.
 	for _, change := range []string{
 		`UPDATE queue_jobs SET custody_deadline=now() WHERE job_key='ordered'`,
 		`UPDATE queue_jobs SET outcome='expired_unfunded' WHERE job_key='parked'`,
 		`UPDATE queue_jobs SET timed_generation=1 WHERE job_key='held'`,
+		`UPDATE queue_jobs SET dispatch_hold=true WHERE job_key='held'`,
 	} {
 		_, updateErr := s.pool.Exec(ctx, change)
 		if db, ok := errors.AsType[*pgconn.PgError](updateErr); !ok || db.Code != "23514" {
