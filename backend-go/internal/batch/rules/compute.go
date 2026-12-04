@@ -132,7 +132,7 @@ func sameComputeResult(a, b *ResultReceipt) bool {
 		(a.WorkerImageDigest != "" && b.WorkerImageDigest != "" && a.WorkerImageDigest != b.WorkerImageDigest) {
 		return false
 	}
-	if len(a.LanguageReceipt) == 0 || len(b.LanguageReceipt) == 0 {
+	if absentLanguageReceipt(a.LanguageReceipt) || absentLanguageReceipt(b.LanguageReceipt) {
 		return true
 	}
 	expected, _ := decodeLanguageReceipt(a.LanguageReceipt)
