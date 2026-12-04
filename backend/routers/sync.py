@@ -35,6 +35,11 @@ from config.request_clock import context_fields, parse_upload_age_ms, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
+from redis.exceptions import (
+    AuthenticationError as RedisAuthenticationError,
+    ConnectionError as RedisConnectionError,
+    TimeoutError as RedisTimeoutError,
+)
 from pydantic import BaseModel
 
 from config.summary_guarantee import repair_enabled as summary_repair_enabled
@@ -2547,7 +2552,24 @@ async def wait_for_sync_receipts(
             detail='Receipt requests too frequent',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    result = await _wait_for_sync_receipts(body, request, uid)
+    noted = experiment('receipt_finished_note', uid)
+    try:
+        result = await _wait_for_sync_receipts(body, request, uid, noted=noted)
+    except (RedisConnectionError, RedisTimeoutError, RuntimeError) as error:
+        # uvloop reports a closed TCP handle as RuntimeError when redis-py writes to it.
+        closed_transport = isinstance(error, RuntimeError) and 'TCPTransport closed=True' in str(error)
+        if not noted or isinstance(error, RedisAuthenticationError):
+            raise
+        if isinstance(error, RuntimeError) and not closed_transport:
+            raise
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='receipt_wait',
+            to_mode='status_poll',
+            reason='timeout' if isinstance(error, RedisTimeoutError) else 'connection_error',
+            outcome='degraded',
+        )
+        result = {'receipts': [], 'fallback': sorted(set(body.job_ids))}
     if not result['receipts'] and not result['fallback']:
         return result
     # The auth fence ran before a wait of up to ~23s. Deletion can become pending meanwhile, and a
@@ -2567,15 +2589,14 @@ async def wait_for_sync_receipts(
     return result
 
 
-async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str) -> dict:
+async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str, *, noted: bool) -> dict:
     from database.redis_db import get_async_redis_client
     from database.sync_jobs import receipt_channel, receipt_note_key, TERMINAL_STATUSES
 
     jobs = set(body.job_ids)
+
     # Experiment receipt_finished_note: job state is read only for a job that a note or a wake
     # says finished. Off, every start, wake and expiry reads every listed job.
-    noted = experiment('receipt_finished_note', uid)
-
     def snapshot(named=None):
         receipts, fallback = [], []
         for job_id in jobs if named is None else named:
