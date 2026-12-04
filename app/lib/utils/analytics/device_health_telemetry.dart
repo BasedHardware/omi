@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/experiments/device_dropoff_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/capture_stall_day_record.dart';
 import 'package:omi/utils/analytics/device_dropoff_signals.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -78,9 +79,10 @@ class DeviceHealthTelemetry {
       final prefs = await _availablePreferences();
       if (prefs == null) return;
       if (retire) {
-        for (final key in prefs
-            .getKeys()
-            .where((key) => key.startsWith('device_health_outage_') || key.startsWith('device_health_day_'))) {
+        for (final key in prefs.getKeys().where((key) =>
+            key.startsWith('device_health_outage_') ||
+            key.startsWith('device_health_day_') ||
+            key.startsWith('capture_stall_'))) {
           await prefs.remove(key);
         }
       }
@@ -680,10 +682,17 @@ class DeviceHealthTelemetry {
           continue;
         }
         final daily = rollup(diagnostics, day, dropoff: dropoff);
+        // Capture-stall fields (SCA-6567) ride this event; a day with no record
+        // for this identity carries none and is never read as "no stall".
+        final captureStall = CaptureStallDayRecord.fieldsFrom(
+          prefs.getString(CaptureStallDayRecord.dayKey(day)),
+          identityEpoch: identityEpoch,
+        );
         final dayFirmware = daily['day_firmware'] as List?;
         final dayBuild = daily['day_app_build'] as List?;
         final properties = {
           ...daily,
+          if (captureStall != null) ...captureStall,
           'firmware': dayFirmware?.length == 1 ? dayFirmware!.single : null,
           'hardware_revision': device.hardwareRevision,
           'app_version': dayBuild?.length == 1 ? dayBuild!.single : null,

@@ -24,6 +24,17 @@ extension AnalyticsFlagReader on AnalyticsManager {
     }
   }
 
+  /// A multivariate flag's variant. A rule the store holds but does not admit this
+  /// account to answers [notAdmitted]; null when the store has no answer at all,
+  /// which the caller tells apart from a resolved value.
+  Future<String?> resolvedFeatureFlagVariant(String key, {required String notAdmitted}) =>
+      _readFlag<String?>((adapter) async {
+        if (adapter is! AnalyticsResolvedFlagAdapter) return null;
+        final resolved = adapter as AnalyticsResolvedFlagAdapter;
+        final admitted = await resolved.resolvedFeatureEnabled(key);
+        return admitted == null ? null : (admitted ? await adapter.getFeatureFlagVariant(key) : notAdmitted);
+      });
+
   /// One fenced read per flag value: no adapter/identity, tracking off or an identity switch mid-read → null.
   Future<T?> _readFlag<T>(Future<T> Function(AnalyticsFeatureFlagAdapter adapter) read,
       {Duration timeout = AnalyticsManager._initTimeout}) async {

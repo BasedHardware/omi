@@ -10,6 +10,10 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
+import 'package:omi/services/capture/capture_stall_detector.dart';
+import 'package:omi/utils/analytics/capture_stall_day_record.dart';
+
+import '../services/capture/capture_stall_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -1025,6 +1029,95 @@ void main() {
             }),
         emit: (_, props) => events.add(props));
     expect(events.single['lost_audio_seconds'], 60);
+  });
+
+  test("the daily event carries a day's capture-stall record, and none for a day without one for this identity",
+      () async {
+    final emitted = <Map<String, dynamic>>[];
+    final names = <String>[];
+    final epoch = AnalyticsManager.identityEpoch;
+
+    // The detector's own record for the 16th: a phone-queue stall that was
+    // shown and cleared within the day, written the way the app writes it.
+    var clock = DateTime(2026, 11, 16, 8);
+    final store = MemoryCaptureStallStore();
+    final detector = CaptureStallDetector(
+      now: () => clock,
+      store: store,
+      recordEnabled: () => true,
+      identityEpoch: () => epoch,
+    );
+    await detector.evaluate(phoneQueued([stallRow('a')]), liveCaptureStall);
+    clock = clock.add(const Duration(hours: 6, minutes: 10));
+    await detector.evaluate(phoneQueued([stallRow('a')]), liveCaptureStall);
+    await detector.noteShown();
+    clock = clock.add(const Duration(hours: 2));
+    await detector.evaluate(phoneQueued([]), liveCaptureStall);
+    await detector.settle();
+
+    final prefs = await SharedPreferences.getInstance();
+    final ownDay = CaptureStallDayRecord.dayKey(DateTime(2026, 11, 16));
+    final own = store.values[ownDay]!;
+    expect(own, isNotEmpty);
+    await prefs.setString(ownDay, own);
+    // The same record under the previous identity: never this one's to report.
+    final foreign = jsonDecode(own) as Map<String, Object?>;
+    foreign[CaptureStallDayRecord.epochKey] = epoch - 1;
+    await prefs.setString(CaptureStallDayRecord.dayKey(DateTime(2026, 11, 18)), jsonEncode(foreign));
+
+    Future<void> emit(DateTime now) => DeviceHealthTelemetry.maybeEmit(
+          BtDevice.empty().copyWith(id: 'stall-device-local-only'),
+          now: now,
+          emissionContext: {},
+          loadDiagnostics: (_) async => jsonEncode({
+            'identity_epoch': epoch,
+            'disconnect_history_v2': [
+              // One observation a day, so each of the three days is rolled up.
+              for (final date in [16, 17, 18])
+                {
+                  'identity_epoch': epoch,
+                  'timestamp': DateTime(2026, 11, date).millisecondsSinceEpoch,
+                  'eventType': 'disconnect',
+                  'ring_read_active': true,
+                  'lastRssi': -79,
+                },
+            ],
+          }),
+          emit: (name, props) {
+            names.add(name);
+            emitted.add(props);
+          },
+        );
+    await emit(DateTime(2026, 11, 17));
+    await emit(DateTime(2026, 11, 19));
+
+    // The 16th has its record, the 17th none, the 18th one for another identity.
+    expect(names, everyElement('Mobile Device Health Daily'), reason: 'no second event');
+    expect(emitted, hasLength(3));
+    final withRecord = emitted[0];
+    expect(withRecord['capture_stall_variant'], 'live');
+    expect(withRecord['capture_stall_fired'], isTrue);
+    expect(withRecord['capture_stall_shown'], isTrue);
+    expect(withRecord['capture_stall_kind'], 'phone');
+    expect(withRecord['capture_stall_cleared_24h'], isTrue);
+    expect(withRecord.keys.where((key) => key.startsWith('capture_stall_')), hasLength(5));
+    for (final props in [emitted[1], emitted[2]]) {
+      expect(props.keys.where((key) => key.startsWith('capture_stall_')), isEmpty,
+          reason: 'a day with no record for this identity carries none and is never read as "no stall"');
+    }
+    expect(jsonEncode(emitted), isNot(contains('stall-device-local-only')));
+  });
+
+  test('retiring the identity removes the capture-stall records with the device-health ones', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('capture_stall_state', '{}');
+    await prefs.setString(CaptureStallDayRecord.dayKey(DateTime(2026, 11, 16)), '{}');
+    await prefs.setString('unrelated_preference', 'kept');
+
+    await DeviceHealthTelemetry.syncPolicy(enabled: true, retire: true);
+
+    expect(prefs.getKeys().where((key) => key.startsWith('capture_stall_')), isEmpty);
+    expect(prefs.getString('unrelated_preference'), 'kept');
   });
 
   test('sign-out sends native retirement before subsequent recording', () async {
