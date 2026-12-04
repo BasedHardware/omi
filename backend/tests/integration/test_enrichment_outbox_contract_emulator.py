@@ -705,10 +705,7 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
         assert source.get().get('finalization_engine') == 'pending'
         observed = row(client, uid, 'c')
         assert observed['task_token'] == original['task_token']
-        if post.call_count == 1:
-            assert observed.get('owner') is None
-        else:
-            assert observed['owner']
+        assert observed == original
         assert args[-1]['source_revision'] == 1
         raise httpx.ReadTimeout('fixture lost the admission response')
 
@@ -753,7 +750,7 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
         assert retry.outcome is Outcome.RETRY
         assert post.call_count == 2
         assert post.call_args_list[0] == post.call_args_list[1]
-        assert row(client, uid, 'c')['owner'] is None
+        assert row(client, uid, 'c') == original
     else:
         post.assert_not_called()
         assert 'finalization_engine' not in pending
@@ -764,7 +761,8 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
 
 
 @pytest.mark.parametrize('privacy_change', ['account_deletion', 'purge', 'tombstone'])
-def test_bound_go_lost_response_redelivery_discards_when_privacy_changes(outbox, monkeypatch, privacy_change):
+@pytest.mark.parametrize('bound', [False, True])
+def test_go_lost_response_redelivery_discards_when_privacy_changes(outbox, monkeypatch, privacy_change, bound):
     import httpx
 
     from utils.enrichment.consumer import EnrichmentConsumer
@@ -799,14 +797,15 @@ def test_bound_go_lost_response_redelivery_discards_when_privacy_changes(outbox,
 
     def bind_and_drop(_origin, _audience, body):
         assert source.get().get('finalization_engine') == 'pending'
-        source.update(
-            {
-                'status': 'processing',
-                'finalization_engine': 'go',
-                'finalization_owner_epoch': body['pending_epoch'] + 1,
-                'go_finalization_custody': {'status': 'queued', 'source_revision': body['source_revision']},
-            }
-        )
+        if bound:
+            source.update(
+                {
+                    'status': 'processing',
+                    'finalization_engine': 'go',
+                    'finalization_owner_epoch': body['pending_epoch'] + 1,
+                    'go_finalization_custody': {'status': 'queued', 'source_revision': body['source_revision']},
+                }
+            )
         raise httpx.ReadTimeout('fixture lost the admission response')
 
     post = Mock(side_effect=bind_and_drop)

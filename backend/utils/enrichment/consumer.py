@@ -229,8 +229,9 @@ class EnrichmentConsumer:
             from utils.rollout.go_finalization_admission import record_admission
             from utils.sync.go_finalization import admit_pending
 
-            processing_hold.record(claimed.pin['hold_outcome'])
-            record_admission('go', 'admitted')
+            if 'hold_outcome' in claimed.pin:
+                processing_hold.record(claimed.pin['hold_outcome'])
+                record_admission('go', 'admitted')
             try:
                 released = admit_pending(claimed.uid, claimed.conversation_id, claimed.pin)
             except Exception as error:

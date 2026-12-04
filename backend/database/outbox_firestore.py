@@ -37,7 +37,7 @@ from config.record_latency import record_notes_eager_enabled
 from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, first_week_enabled
 from database import record_notes_hold
 from database import users as users_db
-from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
+from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
 from utils.observability.fallback import record_fallback
 
 if TYPE_CHECKING:
@@ -563,17 +563,17 @@ class FirestoreEnrichmentOutbox:
                 from utils.sync.go_finalization import eligible_held_source, stage_ready_hold
 
                 eligible = eligible_held_source(source)
-                if eligible or (
+                pending = (
                     source.get(ENGINE_FIELD) == 'pending'
                     and source.get(CUSTODY_FIELD) is None
                     and not source.get('deleted')
                     and not source.get('is_deleted')
                     and not source.get('sync_merged_into')
-                ):
+                )
+                if eligible or pending:
                     held_source = source_snapshot
                 if (
                     pin_ready_go
-                    and eligible
                     and source_snapshot is not None
                     and transaction is not None
                     # Acquiring a new lease fences an expired owner.
@@ -581,12 +581,29 @@ class FirestoreEnrichmentOutbox:
                     and not row.get(FIRST_WEEK_FORCED_POLICY_FIELD)
                     and not row.get('record_notes_producers')
                 ):
-                    pin = stage_ready_hold(
-                        transaction, row, source_snapshot, now=now, user_snapshot=live_user[0] if live_user else None
-                    )
+                    pin = None
+                    if eligible:
+                        pin = stage_ready_hold(
+                            transaction, row, source_snapshot, now=now, user_snapshot=live_user[0] if live_user else None
+                        )
+                    elif pending:
+                        from config.firestore_read_levers import lever_enabled
+
+                        hold = source.get(outbox.processing_hold.FIELD)
+                        if (
+                            isinstance(hold, dict)
+                            and hold.get(outbox.processing_hold.GO_CANDIDATE) is True
+                            and hold.get('held') is False
+                            and hold.get('pending_since') is None
+                            and not lever_enabled('privacy_negative_lookup_cache', row['uid'])
+                        ):
+                            pin = {
+                                EPOCH_FIELD: source.get(EPOCH_FIELD),
+                                'sync_content_revision': source.get('sync_content_revision'),
+                            }
                     if isinstance(pin, dict):
-                        # The committed source pin serializes admission. Leave
-                        # the wake available while Workerd resolves that pin.
+                        # Workerd resolves this exact pin. A timeout can retry
+                        # under the same wake without taking a Python lease.
                         stamps.clear()
                         return old, StagedGoAdmission(row['uid'], row['conversation_id'], pin)
                     held_go_pin = pin
