@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,6 +93,7 @@ func lookupReady(row document, id batch.EffectID) document {
 // ReadReady exposes the durable readiness and canonical output order to the
 // completion adapter. The assignment receipt is a separate fact.
 func (s Store) ReadReady(ctx context.Context, g queue.Guarded, part batch.FollowupPart) ([]string, bool, error) {
+	uid := g.Tenant()
 	ledger, err := s.ledger(part)
 	if err != nil {
 		return nil, false, err
@@ -111,7 +113,13 @@ func (s Store) ReadReady(ctx context.Context, g queue.Guarded, part batch.Follow
 			if !ok {
 				return batch.ErrProjectionInvariant
 			}
-			outputs = append(outputs, cid)
+			cid, _, err := resolve(tx, uid, cid, true)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(outputs, cid) {
+				outputs = append(outputs, cid)
+			}
 		}
 		return nil
 	})

@@ -37,7 +37,7 @@ type PrivateChunks struct {
 // A different rendition replaces only the exact generation that was inspected.
 func (p PrivateChunks) PutPCM(ctx context.Context, g queue.Guarded, chunk PCMChunk) (batch.ObjectRef, error) {
 	uid := g.Tenant()
-	if p.Encoder == nil || !component(uid) || !component(chunk.Target) || !finite(chunk.Timestamp) ||
+	if p.Encoder == nil || p.Objects.PrivateBucket == "" || !component(uid) || !component(chunk.Target) || !finite(chunk.Timestamp) ||
 		len(chunk.Samples) == 0 || len(chunk.Samples)%2 != 0 {
 		return batch.ObjectRef{}, ErrConfiguration
 	}
@@ -64,6 +64,9 @@ func (p PrivateChunks) PutPCM(ctx context.Context, g queue.Guarded, chunk PCMChu
 	}
 	if err != nil {
 		return batch.ObjectRef{}, objectError(err)
+	}
+	if written == nil || written.Generation < 1 {
+		return batch.ObjectRef{}, objectlake.ErrUnavailable
 	}
 	return batch.ObjectRef{URI: "gs://" + p.Objects.PrivateBucket + "/" + name, Generation: written.Generation}, nil
 }

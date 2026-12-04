@@ -56,8 +56,9 @@ func component(s string) bool {
 }
 
 func objectError(err error) error {
-	if err == nil {
-		return nil
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, queue.ErrLease) || errors.Is(err, objectlake.ErrAbsent) || errors.Is(err, objectlake.ErrChanged) {
+		return err
 	}
 	api, ok := errors.AsType[*googleapi.Error](err)
 	if ok {
