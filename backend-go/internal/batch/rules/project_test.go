@@ -17,6 +17,9 @@ func TestProjectionDisposition(t *testing.T) {
 		want ProjectDispositionDecision
 	}{
 		{"speech", ProjectDispositionInput{Outcome: Success}, ProjectDispositionDecision{Action: ProjectAssign}},
+		{"silent fast path is already ready", ProjectDispositionInput{Outcome: Silence, SilenceReadSkip: true}, ProjectDispositionDecision{Action: ProjectEmpty, EmptyReady: true}},
+		{"record origin uses its empty assignment", ProjectDispositionInput{Outcome: Silence, RecordOrigin: true, SilenceReadSkip: true}, ProjectDispositionDecision{Action: ProjectRecordEmpty}},
+		{"native record excludes silent fast path", ProjectDispositionInput{Outcome: Silence, NativeRecord: true, SilenceReadSkip: true}, ProjectDispositionDecision{Action: ProjectEmpty}},
 		{"ordinary silence", ProjectDispositionInput{Outcome: Silence}, ProjectDispositionDecision{Action: ProjectEmpty}},
 		{"authenticated recovery empty", ProjectDispositionInput{Outcome: NoRecoverableSpeech, TerminalEmpty: proof}, ProjectDispositionDecision{Action: ProjectRecoveredEmpty}},
 		{"empty recovery without proof", ProjectDispositionInput{Outcome: NoRecoverableSpeech}, ProjectDispositionDecision{Action: ProjectBlocked}},

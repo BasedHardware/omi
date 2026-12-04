@@ -1,3 +1,15 @@
+// Projection rule coverage (B18–B22):
+//
+//   - Predecessor order, multipart continuation and holds: TestProjectPartsKeepsOrderAndHold.
+//   - Empty recovery, supersession, deletion, payload and poison dispositions: TestProjectionDisposition.
+//   - Capture age, structural ambiguity and hold policy: TestProjectionConflictHoldPolicy.
+//   - Whole upload, partial custody and strict silence: TestSettleSiblings and TestSettleSiblingsZeroSpeechShortcut.
+//   - Usage reservation and fair-use once-keys: TestSettleUsageIdempotence.
+//   - Phone poll, deletion and held/allowance hints: TestPhonePollCustodyShapes,
+//     TestPhonePollPrecedenceAndFields and TestPhonePollAllowanceAndOperatorWait.
+//
+// B21 claim identity and lease expiry are checked by the guarded shell. These
+// rules decide from its current transactional facts and issue no side effects.
 package rules
 
 import (
@@ -13,6 +25,7 @@ const (
 	ProjectAssign         ProjectionAction = "assign"
 	ProjectEmpty          ProjectionAction = "empty"
 	ProjectRecoveredEmpty ProjectionAction = "no_recoverable_speech"
+	ProjectRecordEmpty    ProjectionAction = "record_empty"
 	ProjectSuperseded     ProjectionAction = "superseded"
 	ProjectDeleted        ProjectionAction = "deleted"
 	ProjectReplay         ProjectionAction = "replay"
@@ -63,14 +76,17 @@ type TerminalEmptyEvidence struct {
 // ProjectDispositionInput contains the verified assignment observations. HeadFailure
 // selects the walk-level backstop for a failure escaping the assignment seams.
 type ProjectDispositionInput struct {
-	Outcome        Outcome
-	TerminalEmpty  TerminalEmptyEvidence
-	PrivacyDeleted bool
-	Failure        ProjectionFailure
-	Conflict       ConflictEvidence
-	HeadFailure    bool
-	FirstBlockedAt time.Time
-	Now            time.Time
+	Outcome         Outcome
+	TerminalEmpty   TerminalEmptyEvidence
+	RecordOrigin    bool
+	NativeRecord    bool
+	SilenceReadSkip bool
+	PrivacyDeleted  bool
+	Failure         ProjectionFailure
+	Conflict        ConflictEvidence
+	HeadFailure     bool
+	FirstBlockedAt  time.Time
+	Now             time.Time
 }
 
 // ProjectDispositionDecision describes the receipt to persist, or why the cursor waits.
@@ -79,6 +95,7 @@ type ProjectDispositionDecision struct {
 	Action         ProjectionAction
 	HoldReason     ProjectionHoldReason
 	FirstBlockedAt time.Time
+	EmptyReady     bool
 }
 
 // ProjectionDisposition chooses assignment or an empty receipt, then classifies failures.
@@ -90,7 +107,13 @@ func ProjectionDisposition(in ProjectDispositionInput) ProjectDispositionDecisio
 	}
 	switch in.Failure {
 	case FailureNone:
-		return ProjectDispositionDecision{Action: assignmentAction(in.Outcome, in.TerminalEmpty)}
+		action := assignmentAction(in.Outcome, in.TerminalEmpty)
+		if in.RecordOrigin && (action == ProjectEmpty || action == ProjectRecoveredEmpty) {
+			action = ProjectRecordEmpty
+		}
+		return ProjectDispositionDecision{
+			Action: action, EmptyReady: action == ProjectEmpty && in.SilenceReadSkip && !in.NativeRecord,
+		}
 	case FailureReplay:
 		return ProjectDispositionDecision{Action: ProjectReplay}
 	case FailureSuperseded:
@@ -161,7 +184,7 @@ func ProjectParts(in ProjectionInput) ProjectionDecision {
 	if in.Entry.Sequence <= 0 || in.Entry.Sequence-1 != in.Head.ProjectedSequence {
 		return out
 	}
-	if in.State == ProjectionFenced {
+	if in.State == ProjectionFenced || in.State == ProjectionProjected {
 		out.Advance = true
 		return out
 	}
@@ -171,7 +194,7 @@ func ProjectParts(in ProjectionInput) ProjectionDecision {
 			return out
 		}
 	}
-	if len(in.PlannedPartIDs) != 0 || in.State == ProjectionProjected || in.State == ProjectionHeld {
+	if len(in.PlannedPartIDs) != 0 || in.State == ProjectionHeld {
 		out.Advance = true
 		if out.State != ProjectionHeld {
 			out.State = ProjectionProjected
