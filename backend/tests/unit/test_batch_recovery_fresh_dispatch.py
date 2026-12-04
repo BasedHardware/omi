@@ -91,7 +91,12 @@ class _FreshQuery:
         self.docs, self.filters, self.order, self.after, self.count = docs, filters, order, after, count
 
     def where(self, field, op, value):
-        assert (field, op) in {('state', '=='), ('recovery_state', '=='), ('enqueued_at', '>=')}
+        assert (field, op) in {
+            ('state', '=='),
+            ('recovery_state', '=='),
+            ('quarantined_at', '>='),
+            ('quarantined_at', '<'),
+        }
         return _FreshQuery(self.docs, (*self.filters, (field, op, value)), self.order, self.after, self.count)
 
     def order_by(self, field):
@@ -101,10 +106,12 @@ class _FreshQuery:
         return doc_id
 
     def start_after(self, cursor):
-        return _FreshQuery(self.docs, self.filters, self.order, (cursor['enqueued_at'], cursor['__name__']), self.count)
+        return _FreshQuery(
+            self.docs, self.filters, self.order, (cursor['quarantined_at'], cursor['__name__']), self.count
+        )
 
     def select(self, fields):
-        assert fields == ('owner_id', 'enqueued_at')
+        assert fields == ('owner_id', 'quarantined_at')
         self.fields = fields
         return self
 
@@ -113,9 +120,10 @@ class _FreshQuery:
         return self
 
     def stream(self):
-        assert self.order == ('enqueued_at', '__name__')
-        keep = lambda data: all(data.get(f) == v if op == '==' else data.get(f, -1) >= v for f, op, v in self.filters)
-        rows = sorted((data['enqueued_at'], doc_id) for doc_id, data in self.docs.items() if keep(data))
+        assert self.order == ('quarantined_at', '__name__')
+        ops = {'==': lambda a, b: a == b, '>=': lambda a, b: a >= b, '<': lambda a, b: a < b}
+        keep = lambda data: all(ops[op](data.get(f, -1), v) for f, op, v in self.filters)
+        rows = sorted((data['quarantined_at'], doc_id) for doc_id, data in self.docs.items() if keep(data))
         return iter(
             [
                 SimpleNamespace(
@@ -137,10 +145,11 @@ def test_fresh_page_holds_only_recent_units_without_an_intent_oldest_first():
         'owner_id': 'o',
         'state': state,
         'recovery_state': recovery,
-        'enqueued_at': at,
+        'quarantined_at': at,
+        'enqueued_at': at - 10000,
     }
     docs = {
-        'zz-old': unit(50),  # Admitted before the window: left to the walk.
+        'zz-old': unit(50),  # Quarantined before the window.
         'b-new': unit(130),
         'a-new': unit(130),
         'c-newest': unit(190),
@@ -249,20 +258,21 @@ def test_an_owner_the_rule_does_not_admit_is_left_to_the_sweep(lane):
 def test_catchup_page_drains_older_stock_in_age_order_an_eighth_pass_at_a_time(lane, monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', '86400')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE', '16')
-    old = [(f'old-{index}', OWNER, -5000.0 + index) for index in range(5)]
+    old = [(f'old-{index}', 'other-owner', -5000.0 + index) for index in range(5)]
 
-    def page(client, namespace, since, *, limit, after):
+    def page(client, namespace, since, *, limit, after, before=None):
         if since == 100 - 600:
-            return [('new-1', OWNER, 90.0), ('old-0', OWNER, 91.0)]
-        assert since == 100 - 86400 and limit == 2
+            assert before is None
+            return [('new-1', OWNER, 90.0)]
+        assert since == 100 - 86400 and before == 100 - 600 and limit == 2
         start = 0 if after is None else next(i for i, r in enumerate(old) if r[0] == after['id']) + 1
         return old[start : start + limit]
 
     lane.fresh.side_effect = page
     assert lane.recovery.plan_windows() == [
         ('new-1', OWNER, 'fresh'),
-        ('old-0', OWNER, 'fresh'),  # Found by both pages: handed over once.
-        ('old-1', OWNER, 'catchup'),
+        ('old-0', 'other-owner', 'catchup'),
+        ('old-1', 'other-owner', 'catchup'),
     ]
     assert [c[0] for c in lane.recovery.plan_windows() if c[2] == 'catchup'] == ['old-2', 'old-3']
     assert [c[0] for c in lane.recovery.plan_windows() if c[2] == 'catchup'] == ['old-4']
