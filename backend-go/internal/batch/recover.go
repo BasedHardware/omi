@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 

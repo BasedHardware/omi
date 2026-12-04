@@ -335,12 +335,13 @@ type ExternalTransition interface {
 	SettleExternal(ctx context.Context, a queue.Admitting, report Settlement, decision rules.ComputeDecision, outcome queue.Outcome) (SettlementReceipt, error)
 }
 
-// QueueExternal bridges family snapshots and transitions to PQ1. For a
-// checkpoint-only result, DoneThen itself is the authoritative settlement.
+// QueueExternal bridges family snapshots and transitions to PQ1. CheckpointOnly
+// supports isolated tests in which the queue is the entire result authority.
 type QueueExternal struct {
 	Queue *queue.Store
 	ExternalSnapshot
-	Transitions ExternalTransition
+	Transitions    ExternalTransition
+	CheckpointOnly bool
 }
 
 // RenewExternal asks PQ1 to renew and reads the database-stamped new deadline.
@@ -372,10 +373,12 @@ func (q QueueExternal) SettleExternal(ctx context.Context, a queue.Admitting, re
 	if q.Transitions != nil {
 		return q.Transitions.SettleExternal(ctx, a, report, decision, outcome)
 	}
-	if decision.Disposition != rules.ComputeReady {
+	if !q.CheckpointOnly || decision.Disposition != rules.ComputeReady {
 		return SettlementReceipt{}, ErrExternalTransition
 	}
-	if err := q.Queue.SettleExternal(ctx, report.Lease.JobKey, report.Lease.Token, outcome); err != nil {
+	settleCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := q.Queue.SettleExternal(settleCtx, report.Lease.JobKey, report.Lease.Token, outcome); err != nil {
 		return SettlementReceipt{}, err
 	}
 	return SettlementReceipt{Disposition: decision.Disposition, Changed: true}, nil

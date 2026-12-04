@@ -83,7 +83,7 @@ func TestExternalComputeRequiresGrantAndSettlesExactlyOnce(t *testing.T) {
 	unit := upload.Units[0]
 	unit.RequiresAdmission = true
 	memory := &computeMemory{queue: h.Store, unit: unit, authority: uploadAuthority(upload)}
-	compute := Compute{Queue: h.Store, Leases: QueueExternal{Queue: h.Store, ExternalSnapshot: memory},
+	compute := Compute{Queue: h.Store, Leases: QueueExternal{Queue: h.Store, ExternalSnapshot: memory, CheckpointOnly: true},
 		Units: memory, Intake: memory, Ledger: memory, Policy: memory}
 	delivered := claimGPU(t, compute, unit)
 	lease := delivered.Lease

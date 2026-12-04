@@ -98,22 +98,28 @@ func TestProviderHoldsBeforePayAndRecoversOneCharge(t *testing.T) {
 	cases := []struct {
 		name                 string
 		allowed, recoverable bool
+		attempts             int
 	}{
 		{name: "funding denied"},
 		{name: "lost reply recovers only original vendor", allowed: true, recoverable: true},
 		{name: "ambiguous operation stays held", allowed: true},
+		{name: "exhaustion recovers with successor", allowed: true, recoverable: true, attempts: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			testProvider(t, tc.allowed, tc.recoverable)
+			testProvider(t, tc.allowed, tc.recoverable, tc.attempts)
 		})
 	}
 }
 
-func testProvider(t *testing.T, allowed, recoverable bool) {
+func testProvider(t *testing.T, allowed, recoverable bool, attempts int) {
 	t.Helper()
-	h := queuetest.Open(t, queuetest.Policy(), Declarations()...)
+	policy := queuetest.Policy()
+	if attempts > 0 {
+		policy.MaxAttempts = attempts
+	}
+	h := queuetest.Open(t, policy, Declarations()...)
 	upload := batchUpload()
 	unit := upload.Units[0]
 	unit.Route, unit.Recognizer = rules.Provider, "frozen-speech-service"
