@@ -820,6 +820,8 @@ WORKERD_HELM_FRAGMENTS = (
     'helm -n "$NAMESPACE" uninstall "$RELEASE" --wait --timeout 5m',
     '[[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
     "if: steps.rollback.outputs.uninstalled != 'true'",
+    'if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then',
+    'echo "uninstalled=true" >> "$GITHUB_OUTPUT"',
     "printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
     'render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -',
     '[[ "$job" == "$RELEASE"-migrate* ]] || { echo "::error::Unexpected migration Job name: $job" >&2; exit 1; }',

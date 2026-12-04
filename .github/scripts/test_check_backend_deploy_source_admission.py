@@ -475,6 +475,11 @@ class WorkflowContractTests(unittest.TestCase):
                 'workerd helm must retain [[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
             ),
             (
+                'if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then',
+                "if false; then",
+                'workerd helm must retain if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then',
+            ),
+            (
                 "version: v4.2.4",
                 "version: latest",
                 "workerd helm must retain version: v4.2.4",

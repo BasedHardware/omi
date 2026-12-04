@@ -1294,7 +1294,11 @@ jobs:
             kubectl -n "$NAMESPACE" wait --for=delete pod -l "app.kubernetes.io/instance=$RELEASE" --timeout=3m || true
             left="$(kubectl -n "$NAMESPACE" get pods -l "app.kubernetes.io/instance=$RELEASE" -o name)"
             [[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }
-            ! helm -n "$NAMESPACE" status "$RELEASE" >/dev/null 2>&1 || { echo "::error::$RELEASE still has a Helm release." >&2; exit 1; }
+            # Gone means Helm says "release: not found"; any other status failure refuses.
+            if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then
+              echo "::error::Cannot confirm $RELEASE is uninstalled: ${status_err:-release still present}" >&2
+              exit 1
+            fi
             echo "uninstalled=true" >> "$GITHUB_OUTPUT"
             { echo "### Prod $RELEASE uninstalled"; echo "- No pods remain; the batch_shadow database and Secrets are kept."; } >> "$GITHUB_STEP_SUMMARY"
             exit 0
