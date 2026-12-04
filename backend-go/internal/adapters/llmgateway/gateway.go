@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -70,13 +72,14 @@ type BYOK struct {
 type Request struct {
 	Step string
 	// JobCreatedAt is the durable Job.CreatedAt, shared by retries and redrives.
-	JobCreatedAt time.Time
-	Feature      Feature
-	Messages     []Message
-	Schema       *StrictSchema
-	UsageFeature Feature
-	AppPlatform  string
-	BYOK         *BYOK
+	JobCreatedAt       time.Time
+	Feature            Feature
+	Messages           []Message
+	Schema             *StrictSchema
+	UsageFeature       Feature
+	AppPlatform        string
+	BYOK               *BYOK
+	NotesV2OperationID string
 }
 
 // Config is supplied by the binary. ServiceToken is the resolved Omi gateway bearer token.
@@ -86,6 +89,7 @@ type Config struct {
 	Timeout      time.Duration
 	// IdleConnections sizes the pool to the worker count. Zero uses eight.
 	IdleConnections int
+	AdmitNotesV2    bool
 }
 
 // Replayable couples paid submission with recovery. A paid family port must require
@@ -93,6 +97,8 @@ type Config struct {
 type Replayable interface {
 	Complete(ctx context.Context, g queue.Guarded, in Request) (string, error)
 	Recover(ctx context.Context, g queue.Guarded, step string) (string, error)
+	RecoverNotesV2(ctx context.Context, g queue.Guarded, operationID string) (string, error)
+	ConfirmNotesV2(ctx context.Context, a queue.Admitting, operationID string) (string, error)
 	// Close releases idle connections at shutdown.
 	Close()
 }
@@ -104,10 +110,11 @@ const (
 )
 
 type client struct {
-	endpoint string
-	token    string
-	http     *http.Client
-	clock    clock.Clock
+	endpoint        string
+	notesV2Endpoint string
+	token           string
+	http            *http.Client
+	clock           clock.Clock
 }
 
 // New builds a client with a bounded call timeout and redirects disabled.
@@ -129,9 +136,10 @@ func New(cfg Config, c clock.Clock) (Replayable, error) {
 		idle = defaultIdleConnections
 	}
 	return &client{
-		endpoint: strings.TrimRight(base.String(), "/") + "/v1/chat/completions/operations",
-		token:    token,
-		clock:    c,
+		endpoint:        strings.TrimRight(base.String(), "/") + "/v1/chat/completions/operations",
+		notesV2Endpoint: strings.TrimRight(base.String(), "/") + "/v1/chat/completions/operations-v2",
+		token:           token,
+		clock:           c,
 		http: &http.Client{
 			Timeout: cfg.Timeout,
 			Transport: &http.Transport{
@@ -217,4 +225,42 @@ func (c *client) Recover(ctx context.Context, g queue.Guarded, step string) (str
 		return "", ctxErr
 	}
 	return text, err
+}
+
+type notesScope interface {
+	Err() error
+	Tenant() string
+}
+
+func (c *client) RecoverNotesV2(ctx context.Context, g queue.Guarded, operationID string) (string, error) {
+	return c.lookupNotesV2(ctx, g, operationID)
+}
+
+func (c *client) ConfirmNotesV2(ctx context.Context, a queue.Admitting, operationID string) (string, error) {
+	return c.lookupNotesV2(ctx, a, operationID)
+}
+
+func (c *client) lookupNotesV2(ctx context.Context, scope notesScope, operationID string) (string, error) {
+	if err := scope.Err(); err != nil {
+		return "", err
+	}
+	if !validNotesV2ID(operationID) {
+		return "", classify(CauseRejected, 0, 0)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.notesV2Endpoint+"/"+operationID, nil)
+	if err != nil {
+		return "", classify(CauseRejected, 0, 0)
+	}
+	c.authorize(req, scope.Tenant())
+	req.Header.Set("X-Omi-Request-Id", operationID)
+	result, err := c.send(scope, req, operationID, true)
+	if scopeErr := scope.Err(); scopeErr != nil {
+		return "", scopeErr
+	}
+	return result, err
+}
+
+func validNotesV2ID(key string) bool {
+	id, err := uuid.Parse(key)
+	return err == nil && id.Version() == 4 && id.String() == key
 }

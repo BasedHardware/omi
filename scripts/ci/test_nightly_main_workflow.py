@@ -91,7 +91,8 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "30",
     # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
     # Give the shared PR/nightly job five more minutes with the same proof list.
-    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "25",
+    # SCA-4852 (#27077): the proofs were cancelled twice at 25m; raised to 45m.
+    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "45",
     # 2026-11-03 checkout stalls (run 41672443108): a trickling depth-one
     # fetch exceeded 300s without tripping Git's low-speed retry. Increase the
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom
@@ -101,6 +102,29 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "replay-harness-phase0a-gauntlet", "timeout-minutes"): "25",
+    # These merge-group-only lanes self-scope so the queue path skips the
+    # separate detector runner. They are excluded from the pinned nightly graph.
+    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "20",
+    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    # Mobile merge-group lanes use their own scope resolution after checkout.
+    ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
+    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "50",
+    ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "timeout-minutes"): "30",
+    ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "timeout-minutes"): "25",
+    ("mobile-app-checks.yml", "android-unit-tests-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "android-unit-tests-merge-group", "timeout-minutes"): "25",
+    ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "timeout-minutes"): "35",
+    ("mobile-app-checks.yml", "ios-compile-check-merge-group", "runs-on"): "macos-26",
+    ("mobile-app-checks.yml", "ios-compile-check-merge-group", "timeout-minutes"): "50",
     # Linux package smoke: the apt runtime-deps step budget is 20m (cold
     # cache on a degraded mirror measured ~40-45 KB/s pool throughput in
     # jobs 120062237675 and 120074210159 — ~14.4 min of pure download), and

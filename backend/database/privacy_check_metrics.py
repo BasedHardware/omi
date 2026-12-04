@@ -83,15 +83,25 @@ POST_WINDOW_OPERATIONS = Counter(
 )
 POST_WINDOW_PENDING = Gauge(
     'omi_batch_pipeline_privacy_post_window_pending',
-    'Durable delayed erasure work by phase, capped at 10001 (10001 means at least that many)',
+    'Exact count of durable delayed erasure work by phase',
+    ['phase'],
+)
+POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds',
+    'Unix time of the last successful delayed erasure count by phase',
     ['phase'],
 )
 
 
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
     try:
-        result = collection.order_by(schedule_field).limit(10001).count().get(timeout=5, retry=None)
-        POST_WINDOW_PENDING.labels(phase).set(result[0][0].value)
+        result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)
+        count = result[0][0].value
+        # The Firestore SDK decodes zero COUNT through its double-value fallback.
+        if not (type(count) is int or (type(count) is float and count.is_integer())) or count < 0:
+            raise ValueError('invalid delayed erasure count')
+        POST_WINDOW_PENDING.labels(phase).set(count)
+        POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())
     except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
         logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)
 
