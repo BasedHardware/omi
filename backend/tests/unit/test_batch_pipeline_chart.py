@@ -1,6 +1,7 @@
 """Offline Helm contract: no deployment, dedicated pool and scoped queue age."""
 
 from pathlib import Path
+import base64
 import json
 import os
 import shutil
@@ -1233,6 +1234,20 @@ def test_t4_fallback_refuses_three_processes():
 
 # SCA-6800: one fixed-size 3-core sibling of the primary GPU worker, default off.
 CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=11')
+PROD_PRESERVED = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())['worker'][
+    'preserveLiveEnv'
+]
+# What the live primary carries for each preserved name: values the chart would never render itself.
+LIVE_PRIMARY_ENV = {
+    'BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE': {'value': '1790000000'},
+    'BATCH_PIPELINE_UID_ALLOWLIST': {
+        'valueFrom': {'secretKeyRef': {'name': 'live-allowlist-secret', 'key': 'BATCH_PIPELINE_UID_ALLOWLIST_LIVE'}}
+    },
+    'RECORD_SEAL_REPAIR_FRESH_ENABLED': {'value': 'false'},
+    'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED': {'value': 'true'},
+    'BATCH_PIPELINE_PROTECTED_SHARE_PERCENT': {'value': '50'},
+    'ROLLOUT_POD_TEMPLATE_HASH': {'valueFrom': {'fieldRef': {'fieldPath': "metadata.labels['pod-template-hash']"}}},
+}
 
 
 def documents(result):
@@ -1248,6 +1263,55 @@ def document_text(result, kind, name):
     ]
     assert len(matches) == 1, (kind, name)
     return matches[0]
+
+
+def live_primary(live_env=None):
+    """The primary as the cluster holds it: the chart's render with each preserved name's live binding."""
+    primary = by_name([d for d in yaml.safe_load_all(render_prod().stdout) if d], 'Deployment')['synthetic-worker']
+    live_env = LIVE_PRIMARY_ENV if live_env is None else live_env
+    container = primary['spec']['template']['spec']['containers'][0]
+    container['env'] = [entry for entry in container['env'] if entry['name'] not in PROD_PRESERVED] + [
+        {'name': name, **binding} for name, binding in live_env.items()
+    ]
+    return primary
+
+
+def render_with_live(tmp_path, *arguments, primary=None):
+    """Render a copy of the chart whose cluster lookup sees `primary` as the live synthetic-worker."""
+    chart = tmp_path / 'chart'
+    shutil.copytree(CHART, chart)
+    payload = base64.b64encode(json.dumps(primary if primary is not None else {}).encode()).decode()
+    (chart / 'templates' / '_live-deployment.tpl').write_text(
+        '{{- define "batch-pipeline-worker.liveDeployment" -}}'
+        '{{- if eq .name "synthetic-worker" -}}{{- "' + payload + '" | b64dec -}}'
+        '{{- else -}}{}{{- end -}}{{- end -}}\n'
+    )
+    helm = shutil.which('helm')
+    if helm is None:
+        pytest.skip('Helm unavailable; render check runs on the packaging host')
+    return subprocess.run(
+        [
+            helm,
+            'template',
+            'synthetic-worker',
+            str(chart),
+            '--namespace',
+            'prod-omi-backend',
+            '-f',
+            str(CHART / 'prod_omi_batch-pipeline-worker_values.yaml'),
+            '--set-string',
+            'image.digest=sha256:' + 'b' * 64,
+            '--set',
+            'borrowedNodePools.enabled=true',
+            *arguments,
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+
+def env_by_name(deployment):
+    return {entry['name']: entry for entry in deployment['spec']['template']['spec']['containers'][0]['env']}
 
 
 def test_cpu_canary_ships_off_in_every_environment():
@@ -1280,9 +1344,45 @@ def test_cpu_canary_off_renders_exactly_the_chart_without_it(environment):
     assert '-cpu3' not in off.stdout and 'canary: cpu3' not in off.stdout
 
 
-def test_cpu_canary_is_the_primary_pod_with_three_cores_and_its_own_selector():
+def test_cpu_canary_without_a_live_primary_refuses_to_render(tmp_path):
+    # A fresh install has no primary to copy live env from; defaults would drop the live scope.
+    for result in (render_prod(*CPU_CANARY_ON), render_with_live(tmp_path, *CPU_CANARY_ON)):
+        assert result.returncode != 0
+        assert 'live env of Deployment synthetic-worker, which does not exist' in result.stderr
+
+
+def test_cpu_canary_runs_the_live_primarys_preserved_env(tmp_path):
+    result = render_with_live(tmp_path, *CPU_CANARY_ON, primary=live_primary())
+    assert result.returncode == 0, result.stderr
+    canary = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'Deployment')['synthetic-worker-cpu3']
+    canary_env, live_env = env_by_name(canary), env_by_name(live_primary())
+    assert set(LIVE_PRIMARY_ENV) == set(PROD_PRESERVED)
+    for name in PROD_PRESERVED:
+        assert canary_env[name] == live_env[name], name
+    # Includes the SCA-6173 protected share and exactly one allowlist binding: the live Secret reference.
+    assert canary_env['BATCH_PIPELINE_PROTECTED_SHARE_PERCENT']['value'] == '50'
+    bindings = [
+        e
+        for e in canary['spec']['template']['spec']['containers'][0]['env']
+        if e['name'] == 'BATCH_PIPELINE_UID_ALLOWLIST'
+    ]
+    assert bindings == [{'name': 'BATCH_PIPELINE_UID_ALLOWLIST', **LIVE_PRIMARY_ENV['BATCH_PIPELINE_UID_ALLOWLIST']}]
+    assert canary['metadata']['annotations']['omi.ai/worker-allowlist-binding-kind'] == 'reference'
+    # Every other env entry is the chart's, as on the primary.
+    assert {n: e for n, e in canary_env.items() if n not in PROD_PRESERVED} == {
+        n: e for n, e in live_env.items() if n not in PROD_PRESERVED
+    }
+
+
+def test_cpu_canary_refuses_to_copy_a_literal_live_allowlist(tmp_path):
+    literal = {**LIVE_PRIMARY_ENV, 'BATCH_PIPELINE_UID_ALLOWLIST': {'value': 'uid-a,uid-b'}}
+    result = render_with_live(tmp_path, *CPU_CANARY_ON, primary=live_primary(literal))
+    assert result.returncode != 0 and 'literal live allowlist' in result.stderr
+
+
+def test_cpu_canary_is_the_primary_pod_with_three_cores_and_its_own_selector(tmp_path):
     off = render_prod()
-    on = render_prod(*CPU_CANARY_ON)
+    on = render_with_live(tmp_path, *CPU_CANARY_ON, primary=live_primary())
     assert off.returncode == 0 and on.returncode == 0, on.stderr
     docs = [doc for doc in yaml.safe_load_all(on.stdout) if doc]
     deployments = by_name(docs, 'Deployment')
@@ -1309,7 +1409,7 @@ def test_cpu_canary_is_the_primary_pod_with_three_cores_and_its_own_selector():
     assert not set(primary_selector.items()) <= set(labels.items())
     assert not set(canary_selector.items()) <= set(primary['spec']['template']['metadata']['labels'].items())
 
-    # Everything else is the primary's pod: same image digest, env, secrets, identity, placement,
+    # Everything else is the live primary's pod: same image digest, env, secrets, identity, placement,
     # GPU and memory, probes and volumes.
     def without_cpu_and_identity(deployment):
         spec = json.loads(json.dumps(deployment['spec']))
@@ -1317,19 +1417,20 @@ def test_cpu_canary_is_the_primary_pod_with_three_cores_and_its_own_selector():
         spec.pop('selector')
         spec['template']['metadata']['labels'].pop('app.kubernetes.io/instance')
         spec['template']['metadata']['labels'].pop('canary', None)
+        pod = spec['template']['spec']['containers'][0]
         for bound in ('requests', 'limits'):
-            spec['template']['spec']['containers'][0]['resources'][bound].pop('cpu')
+            pod['resources'][bound].pop('cpu')
+        pod['env'] = sorted(pod['env'], key=lambda entry: entry['name'])
         return spec
 
-    assert without_cpu_and_identity(canary) == without_cpu_and_identity(primary)
+    assert without_cpu_and_identity(canary) == without_cpu_and_identity(live_primary())
     assert container['image'] == primary['spec']['template']['spec']['containers'][0]['image']
     assert container['image'].endswith('@sha256:' + 'b' * 64)
-    assert container['env'] == primary['spec']['template']['spec']['containers'][0]['env']
     assert container['resources']['limits']['nvidia.com/gpu'] == '1'
 
 
-def test_cpu_canary_takes_one_worker_from_the_primary_and_nothing_else():
-    off, on = render_prod(), render_prod(*CPU_CANARY_ON)
+def test_cpu_canary_takes_one_worker_from_the_primary_and_nothing_else(tmp_path):
+    off, on = render_prod(), render_with_live(tmp_path, *CPU_CANARY_ON, primary=live_primary())
     assert off.returncode == 0 and on.returncode == 0, on.stderr
     primary_off = document_text(off, 'Deployment', 'synthetic-worker')
     primary_on = document_text(on, 'Deployment', 'synthetic-worker')
@@ -1350,19 +1451,18 @@ def test_cpu_canary_takes_one_worker_from_the_primary_and_nothing_else():
     assert rest_on == rest_off
 
 
-def test_cpu_canary_without_autoscaling_sets_the_primary_count():
-    result = render(
-        *enabled_arguments(),
+def test_cpu_canary_without_autoscaling_sets_the_primary_count(tmp_path):
+    result = render_with_live(
+        tmp_path,
         '--set',
-        'replicaCount=4,cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=3,'
-        'cpuCanary.replicas=2,cpuCanary.cpu=2500m',
+        'autoscaling.enabled=false,borrowedNodePools.enabled=false,replicaCount=4,cpuCanary.enabled=true,'
+        'cpuCanary.mainReplicasWhenEnabled=3,cpuCanary.replicas=2',
+        primary=live_primary(),
     )
     assert result.returncode == 0, result.stderr
     deployments = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')
     assert deployments['synthetic-worker']['spec']['replicas'] == 3
-    canary = deployments['synthetic-worker-cpu3']
-    assert canary['spec']['replicas'] == 2
-    assert canary['spec']['template']['spec']['containers'][0]['resources']['limits']['cpu'] == '2500m'
+    assert deployments['synthetic-worker-cpu3']['spec']['replicas'] == 2
 
 
 @pytest.mark.parametrize(
@@ -1371,12 +1471,13 @@ def test_cpu_canary_without_autoscaling_sets_the_primary_count():
         ('cpuCanary.enabled=true', 'mainReplicasWhenEnabled required'),
         ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=0', 'must be >= 1'),
         ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=11,cpuCanary.replicas=0', 'replicas must be >= 1'),
-        ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=11,cpuCanary.cpu=three', 'CPU quantity'),
+        ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=11,cpuCanary.cpu=2500m', 'must be "3"'),
+        ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=11,cpuCanary.cpu=4', 'must be "3"'),
         ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=25', 'must not exceed autoscaling.maxReplicas'),
     ],
 )
-def test_cpu_canary_refuses_unsafe_shapes(setting, message):
-    result = render_prod('--set', setting)
+def test_cpu_canary_refuses_unsafe_shapes(tmp_path, setting, message):
+    result = render_with_live(tmp_path, '--set', setting, primary=live_primary())
     assert result.returncode != 0 and message in result.stderr, result.stderr
 
 

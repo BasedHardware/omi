@@ -300,7 +300,7 @@ t4Fallback:
 cpuCanary:
   enabled: false
   replicas: 1
-  # Request and limit alike.
+  # Request and limit alike; fixed at "3" (the name and label say cpu3).
   cpu: "3"
   # Required when enabled, e.g. 11 when the primary floor is 12.
   mainReplicasWhenEnabled: null

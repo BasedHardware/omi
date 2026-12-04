@@ -85,8 +85,9 @@ replica count, an extra pod label and its selector (its own instance name). */ -
 {{- fail "cpuCanary needs a single primary instance; turn balancedPools off" -}}
 {{- end -}}
 {{- $cpu := toString (required "cpuCanary.cpu required" $canary.cpu) -}}
-{{- if not (regexMatch "^([1-9][0-9]*m|[0-9]+(\\.[0-9]+)?)$" $cpu) -}}
-{{- fail "cpuCanary.cpu must be a CPU quantity such as \"3\" or \"2500m\"" -}}
+{{- /* The Deployment name and pod label say cpu3; another size needs its own name. */ -}}
+{{- if ne $cpu "3" -}}
+{{- fail "cpuCanary.cpu must be \"3\": the canary is named <release>-cpu3 and labelled canary: cpu3" -}}
 {{- end -}}
 {{- if lt (int $canary.replicas) 1 -}}{{- fail "cpuCanary.replicas must be >= 1; turn the canary off with enabled false" -}}{{- end -}}
 {{- $mainReplicas := int (required "cpuCanary.mainReplicasWhenEnabled required (the primary's count while the canary runs)" $canary.mainReplicasWhenEnabled) -}}
@@ -103,7 +104,9 @@ replica count, an extra pod label and its selector (its own instance name). */ -
     "fixedReplicas" (int $canary.replicas)
     "pinnedReplicas" true
     "cpu" $cpu
-    "podLabels" (dict "canary" "cpu3")) -}}
+    "podLabels" (dict "canary" "cpu3")
+    "liveEnvFrom" $primary.name
+    "preserveLiveEnv" ($primary.preserveLiveEnv | default list)) -}}
 {{- end -}}
 {{- toYaml $instances -}}
 {{- end -}}

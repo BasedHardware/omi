@@ -39,11 +39,36 @@
 {{- if or $preserveLiveEnv .Values.autoscaling.enabled (hasKey .instance "fixedReplicas") }}
 {{- $current = lookup "apps/v1" "Deployment" .Release.Namespace .instance.name }}
 {{- end }}
-{{- if not $current }}
+{{- /* SCA-6800: the CPU canary runs the primary's live env. Its preserved names, the allowlist binding
+     included, come from the live primary (never chart defaults); its own lookup above only sizes it. */}}
+{{- $liveSource := $current }}
+{{- if .instance.liveEnvFrom }}
+{{- $liveSource = include "batch-pipeline-worker.liveDeployment" (dict "namespace" .Release.Namespace "name" .instance.liveEnvFrom) | fromYaml }}
+{{- if not $liveSource }}
+{{- fail (printf "cpuCanary copies the live env of Deployment %s, which does not exist: install the primary first" .instance.liveEnvFrom) }}
+{{- end }}
+{{- end }}
+{{- if not $liveSource }}
 {{- $preserveLiveEnv = list }}
 {{- end }}
 {{- $privateBinding := has "BATCH_PIPELINE_UID_ALLOWLIST" $preserveLiveEnv }}
-{{- if and $privateBinding .Release.IsUpgrade }}
+{{- $liveAllowlist := list }}
+{{- if .instance.liveEnvFrom }}
+{{- if $privateBinding }}
+{{- range $liveSource.spec.template.spec.containers }}
+{{- if eq .name "worker" }}
+{{- range .env }}
+{{- if eq .name "BATCH_PIPELINE_UID_ALLOWLIST" }}
+{{- if and .value (not .valueFrom) }}
+{{- fail "cpuCanary refuses to copy a literal live allowlist; the primary must bind a Secret reference" }}
+{{- end }}
+{{- $liveAllowlist = append $liveAllowlist . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- else if and $privateBinding .Release.IsUpgrade }}
 {{- fail "use the primary-only patch for an existing worker with live allowlist preservation" }}
 {{- end }}
 {{- $configuredAllowlist := .Values.worker.uidAllowlist | default dict }}
@@ -62,7 +87,7 @@ metadata:
     omi.ai/required-companion-deployment: {{ printf "%s-spot" .Release.Name | quote }}
     {{- end }}
     {{- if $privateBinding }}
-    {{- range $current.spec.template.spec.containers }}
+    {{- range $liveSource.spec.template.spec.containers }}
     {{- if eq .name "worker" }}
     omi.ai/worker-allowlist-binding-kind: {{ include "batch-pipeline-worker.allowlistKind" .env | quote }}
     {{- end }}
@@ -266,6 +291,9 @@ spec:
               {{- else }}
               value: ""
               {{- end }}
+            {{- else if $liveAllowlist }}
+            # The primary's live binding, copied as is (a Secret reference, an empty value).
+            {{- toYaml $liveAllowlist | nindent 12 }}
             {{- end }}
             - {name: BATCH_PIPELINE_POOL_KIND, value: dedicated_batch}
             - {name: BATCH_PIPELINE_WORDS_PROVIDER, value: parakeet}
@@ -324,7 +352,7 @@ spec:
             {{- end }}
             {{- end }}
             {{- if $preserveLiveEnv }}
-            {{- $liveEnv := include "batch-pipeline-worker.liveEnv" (dict "deployment" $current "container" "worker" "names" $preserveLiveEnv) | fromYamlArray }}
+            {{- $liveEnv := include "batch-pipeline-worker.liveEnv" (dict "deployment" $liveSource "container" "worker" "names" $preserveLiveEnv) | fromYamlArray }}
             {{- with $liveEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
