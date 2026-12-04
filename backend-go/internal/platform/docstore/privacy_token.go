@@ -52,7 +52,11 @@ func privacyTokenPath(ref Ref, mayChangeExistence bool, fields map[string]any) s
 	default:
 		return ""
 	}
-	digest := sha256.Sum256([]byte(parts[1]))
+	return ownerPrivacyTokenPath(parts[1])
+}
+
+func ownerPrivacyTokenPath(owner string) string {
+	digest := sha256.Sum256([]byte(owner))
 	return privacyCollection + "/" + hex.EncodeToString(digest[:])
 }
 
@@ -106,11 +110,25 @@ func (t *Tx) notePrivacyWrite(ref Ref, mayChangeExistence, masked bool, value an
 			return err
 		}
 	}
+	t.schedulePrivacyToken(path)
+	return nil
+}
+
+// RotateBatchPrivacyToken requests a token rotation at commit. Source changes and
+// explicit requests for the same owner share one masked write per transaction.
+func (t *Tx) RotateBatchPrivacyToken(owner string) error {
+	if _, err := Doc("users", owner); err != nil {
+		return err
+	}
+	t.schedulePrivacyToken(ownerPrivacyTokenPath(owner))
+	return nil
+}
+
+func (t *Tx) schedulePrivacyToken(path string) {
 	if t.privacyPaths == nil {
 		t.privacyPaths = make(map[string]struct{})
 	}
 	t.privacyPaths[path] = struct{}{}
-	return nil
 }
 
 // Append one masked owner token write after all writes that affect it. Firestore
