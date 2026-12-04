@@ -198,6 +198,7 @@ func (s Store) planArm(tx *docstore.Tx, part batch.FollowupPart, op string, now 
 // Wake rechecks the receipt, redirections and current tokens before delivering
 // named tasks. A later task version, dormancy or deletion suppresses an old wake.
 func (s Store) Wake(ctx context.Context, g queue.Guarded, part batch.FollowupPart, op string) error {
+	uid := g.Tenant()
 	ledger, err := s.ledger(part)
 	if err != nil {
 		return err
@@ -212,7 +213,7 @@ func (s Store) Wake(ctx context.Context, g queue.Guarded, part batch.FollowupPar
 		if receipt["ready"] != true || receipt["operation"] != op {
 			return batch.ErrProjectionInvariant
 		}
-		tasks, err = pendingTasks(tx, g.Tenant(), field[document](receipt, "wakes"))
+		tasks, err = pendingTasks(tx, uid, field[document](receipt, "wakes"))
 		return err
 	})
 	if err != nil {

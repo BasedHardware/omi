@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,13 +104,19 @@ func (indexMemory) ConvergeSearch(_ context.Context, g queue.Guarded, _, _, _ st
 }
 
 type partSource struct {
-	part     batch.FollowupPart
-	finished chan struct{}
-	once     sync.Once
+	part       batch.FollowupPart
+	finished   chan struct{}
+	suppressed atomic.Bool
+	once       sync.Once
 }
 
 func (p *partSource) LoadFollowup(_ context.Context, g queue.Guarded, _ batch.UnitKey, _ int) (batch.FollowupPart, error) {
 	return p.part, g.Err()
+}
+
+func (p *partSource) SuppressFollowup(_ context.Context, g queue.Guarded, _ batch.UnitKey, _ int) error {
+	p.suppressed.Store(true)
+	return g.Err()
 }
 
 func (p *partSource) FinishFollowup(_ context.Context, g queue.Guarded, _ batch.UnitKey) ([]queue.NewJob, error) {
@@ -233,6 +240,10 @@ func TestLostRepliesArmEnrichmentOnce(t *testing.T) {
 	r.tasks.loseFirst = true
 	lost := &lostArm{Store: r.adapter}
 	r.run(t, lost)
+	lost.mu.Lock()
+	defer lost.mu.Unlock()
+	r.tasks.mu.Lock()
+	defer r.tasks.mu.Unlock()
 	rowID := digest(owner + "\x00" + primary)
 	row := r.read(t, outboxCollection+"/"+rowID)
 	ready := lookupReady(r.read(t, ledgerPath), r.source.part.ID)
@@ -254,6 +265,8 @@ func TestRedirectRevisitedAfterAudioCopy(t *testing.T) {
 		return err
 	}
 	r.run(t, r.adapter)
+	r.audio.mu.Lock()
+	defer r.audio.mu.Unlock()
 	want := []AudioRange{{Start: 2, End: 3.5, Timestamp: 1_002}}
 	if !slices.Equal(r.audio.ranges, want) {
 		t.Fatalf("ranges = %v, want %v", r.audio.ranges, want)
@@ -292,9 +305,68 @@ func TestStagedGenerationRemovedBeforePublicationSuppressesPublication(t *testin
 
 func assertSuppressed(t *testing.T, r rig) {
 	t.Helper()
-	if r.read(t, conversationPath(primary))["audio_files"] != nil || len(r.audio.manifests) != 0 ||
+	r.audio.mu.Lock()
+	defer r.audio.mu.Unlock()
+	r.tasks.mu.Lock()
+	defer r.tasks.mu.Unlock()
+	if !r.source.suppressed.Load() || r.read(t, conversationPath(primary))["audio_files"] != nil || len(r.audio.manifests) != 0 ||
 		lookupReady(r.read(t, ledgerPath), r.source.part.ID) != nil ||
 		r.Exists(t, outboxCollection+"/"+digest(owner+"\x00"+primary)) || len(r.tasks.calls) != 0 {
 		t.Fatal("deleted source produced visible playback or enrichment")
+	}
+}
+
+type assignmentObserver struct {
+	indexMemory
+	deliveries
+	effects []string
+}
+
+func (x *assignmentObserver) WakeV3(_ context.Context, g queue.Guarded, _, _ string) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.effects = append(x.effects, "v3")
+	return g.Err()
+}
+
+func (x *assignmentObserver) InvalidatePeople(_ context.Context, g queue.Guarded, _, _ string) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.effects = append(x.effects, "people")
+	return g.Err()
+}
+
+func (x *assignmentObserver) ConvergeSearch(_ context.Context, g queue.Guarded, _, id, _ string) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.effects = append(x.effects, "search:"+id)
+	return g.Err()
+}
+
+func TestAssignmentEffectsConvergeBeforeEnrichment(t *testing.T) {
+	t.Parallel()
+	r := fixture(t)
+	r.source.part.Playback = false
+	external := &assignmentObserver{deliveries: deliveries{names: make(map[string]bool)}}
+	r.adapter.Index, r.adapter.Tasks = external, external
+	row := recordedRow()
+	row["recording"], row["sync_merged_from"] = true, []string{"donor"}
+	r.put(t, conversationPath(primary), row)
+	r.put(t, conversationPath("donor"), document{"deleted": true, "sync_merged_into": primary})
+	quiet := "conversation_finalization_jobs/quiet-" + digest(owner+"\x00"+primary)
+	r.put(t, quiet, document{"kind": "listen_quiet_check", "status": "waiting_quiet", "reconcile_after_at": time.Unix(5, 0)})
+	r.run(t, r.adapter)
+	job := r.read(t, quiet)
+	if job["status"] != "quiet_done" || job["reconcile_after_at"] != nil {
+		t.Fatalf("quiet check remained indexed: %v", job)
+	}
+	if got := r.read(t, conversationPath(primary)); got["v3_pending"] != true || got["v3_pending_since"] == nil {
+		t.Fatal("v3 wake did not mark the recording pending")
+	}
+	external.mu.Lock()
+	defer external.mu.Unlock()
+	if !slices.Equal(external.effects, []string{"people", "search:donor", "search:primary", "v3"}) ||
+		len(external.calls) != 1 {
+		t.Fatalf("assignment effects = %v, enrichment wakes = %v", external.effects, external.calls)
 	}
 }

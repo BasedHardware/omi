@@ -115,7 +115,7 @@ func (a ObjectAudio) Copy(ctx context.Context, g queue.Guarded, from batch.Objec
 	}
 	dest, err := a.Storage.Objects.Copy(bucket, sourceKey, bucket, destKey, &storage.Object{}).
 		IfSourceGenerationMatch(from.Generation).IfGenerationMatch(0).Context(ctx).Do()
-	if errors.Is(objectError(err), objectlake.ErrChanged) {
+	if api, ok := errors.AsType[*googleapi.Error](err); ok && api.Code == http.StatusPreconditionFailed {
 		dest, err = a.recoverCopy(ctx, bucket, sourceKey, from.Generation, source, destKey)
 	}
 	if err != nil {
@@ -131,6 +131,9 @@ func (a ObjectAudio) Copy(ctx context.Context, g queue.Guarded, from batch.Objec
 }
 
 func (a ObjectAudio) recoverCopy(ctx context.Context, bucket, sourceKey string, generation int64, source *storage.Object, destKey string) (*storage.Object, error) {
+	if source == nil {
+		return nil, objectlake.ErrChanged
+	}
 	if _, err := a.Storage.Objects.Get(bucket, sourceKey).IfGenerationMatch(generation).Context(ctx).Do(); err != nil {
 		return nil, err
 	}

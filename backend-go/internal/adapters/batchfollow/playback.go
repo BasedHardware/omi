@@ -1,11 +1,11 @@
 package batchfollow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"math"
-	"reflect"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
@@ -27,6 +27,7 @@ type AudioPlan struct {
 	Source                    batch.ObjectRef
 	Owner, Target, Protection string
 	Ranges                    []AudioRange
+	Part                      batch.FollowupPart
 }
 
 // Audio is the playback object backend. Manifest lists the full target's
@@ -77,6 +78,7 @@ func readCopy(row document, id string) (copyReceipt, error) {
 }
 
 func (s Store) playbackSnapshot(ctx context.Context, g queue.Guarded, part batch.FollowupPart, target, previous, op string) (playbackSnapshot, error) {
+	uid := g.Tenant()
 	ledger, err := s.ledger(part)
 	if err != nil {
 		return playbackSnapshot{}, err
@@ -88,7 +90,7 @@ func (s Store) playbackSnapshot(ctx context.Context, g queue.Guarded, part batch
 			return err
 		}
 		state = playbackSnapshot{}
-		state.canonical, state.row, err = resolve(tx, g.Tenant(), target, true)
+		state.canonical, state.row, err = resolve(tx, uid, target, true)
 		if err != nil {
 			return err
 		}
@@ -146,7 +148,7 @@ func (s Store) materialize(ctx context.Context, g queue.Guarded, part batch.Foll
 	if err != nil || len(ranges) == 0 {
 		return result, err
 	}
-	refs, err := s.Audio.Stage(ctx, g, AudioPlan{part.Audio, g.Tenant(), state.canonical, part.Protection, ranges})
+	refs, err := s.Audio.Stage(ctx, g, AudioPlan{part.Audio, g.Tenant(), state.canonical, part.Protection, ranges, part})
 	if errors.Is(err, objectlake.ErrAbsent) {
 		// Python treats an already-missing staged waveform as no survivors.
 		return result, nil
@@ -165,6 +167,7 @@ func objectGone(err error) error {
 }
 
 func (s Store) commitCopy(ctx context.Context, g queue.Guarded, part batch.FollowupPart, op string, copy copyReceipt) error {
+	uid := g.Tenant()
 	ledger, err := s.ledger(part)
 	if err != nil {
 		return err
@@ -178,7 +181,7 @@ func (s Store) commitCopy(ctx context.Context, g queue.Guarded, part batch.Follo
 		if err != nil || previous.Target != "" {
 			return err
 		}
-		if _, _, err := resolve(tx, g.Tenant(), copy.Target, true); err != nil {
+		if _, _, err := resolve(tx, uid, copy.Target, true); err != nil {
 			return err
 		}
 		return tx.Update(ledger, document{"batch_go.playback." + op: copy})
@@ -233,24 +236,45 @@ func (s Store) PublishPlayback(ctx context.Context, g queue.Guarded, part batch.
 }
 
 func (s Store) updateManifest(ctx context.Context, g queue.Guarded, part batch.FollowupPart, target string, expected any, files []document) (string, error) {
+	uid := g.Tenant()
 	var canonical string
 	err := s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
 		var row document
 		var err error
-		canonical, row, err = resolve(tx, g.Tenant(), target, true)
+		canonical, row, err = resolve(tx, uid, target, true)
 		if err != nil || canonical != target {
 			return err
 		}
-		if !reflect.DeepEqual(row["audio_files"], expected) {
+		same, err := equalManifest(row["audio_files"], expected)
+		if err != nil {
+			return err
+		}
+		if !same {
 			return ErrPlaybackChanged
 		}
-		ref, err := docstore.Doc("users", g.Tenant(), "conversations", target)
+		same, err = equalManifest(expected, files)
+		if err != nil || same {
+			return err
+		}
+		ref, err := docstore.Doc("users", uid, "conversations", target)
 		if err != nil {
 			return err
 		}
 		return tx.Update(ref, document{"audio_files": files})
 	})
 	return canonical, err
+}
+
+func equalManifest(left, right any) (bool, error) {
+	l, err := json.Marshal(left)
+	if err != nil {
+		return false, ErrPlaybackChanged
+	}
+	r, err := json.Marshal(right)
+	if err != nil {
+		return false, ErrPlaybackChanged
+	}
+	return bytes.Equal(l, r), nil
 }
 
 type survivorSegment struct {

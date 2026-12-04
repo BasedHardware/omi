@@ -161,10 +161,11 @@ func resolve(tx *docstore.Tx, uid, cid string, required bool) (string, document,
 // ResolveRedirect follows the current committed redirect chain
 // (backend/utils/sync/bridge.py:292-321, :448-465).
 func (s Store) ResolveRedirect(ctx context.Context, g queue.Guarded, part batch.FollowupPart, from string) (string, error) {
+	uid := g.Tenant()
 	var canonical string
 	err := s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
 		var err error
-		canonical, _, err = resolve(tx, g.Tenant(), from, true)
+		canonical, _, err = resolve(tx, uid, from, true)
 		return err
 	})
 	return canonical, err

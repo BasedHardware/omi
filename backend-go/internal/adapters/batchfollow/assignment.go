@@ -98,11 +98,12 @@ func (s Store) ConvergeIndex(ctx context.Context, g queue.Guarded, part batch.Fo
 }
 
 func (s Store) donors(ctx context.Context, g queue.Guarded, part batch.FollowupPart) ([]string, error) {
+	uid := g.Tenant()
 	var donors []string
 	err := s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
 		donors = slices.Clone(part.Donors)
 		for _, id := range part.Outputs {
-			_, row, err := resolve(tx, g.Tenant(), id, true)
+			_, row, err := resolve(tx, uid, id, true)
 			if err != nil {
 				return err
 			}
@@ -139,6 +140,7 @@ func (s Store) DispatchV3(ctx context.Context, g queue.Guarded, part batch.Follo
 }
 
 func (s Store) markV3(ctx context.Context, g queue.Guarded, part batch.FollowupPart, from, op string) (bool, error) {
+	uid := g.Tenant()
 	ledger, err := s.ledger(part)
 	if err != nil {
 		return false, err
@@ -150,7 +152,7 @@ func (s Store) markV3(ctx context.Context, g queue.Guarded, part batch.FollowupP
 		if err != nil {
 			return err
 		}
-		cid, current, err := resolve(tx, g.Tenant(), from, true)
+		cid, current, err := resolve(tx, uid, from, true)
 		if err != nil {
 			return err
 		}
@@ -159,7 +161,7 @@ func (s Store) markV3(ctx context.Context, g queue.Guarded, part batch.FollowupP
 		if !owed || ops[op] != nil {
 			return nil
 		}
-		ref, err := docstore.Doc("users", g.Tenant(), "conversations", cid)
+		ref, err := docstore.Doc("users", uid, "conversations", cid)
 		if err != nil {
 			return err
 		}

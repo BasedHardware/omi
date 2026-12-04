@@ -19,7 +19,7 @@ func (p EnrichmentPolicy) updateOutbox(old document, part batch.FollowupPart, fr
 		row = make(document)
 	}
 	dormant := old["dormant"] == true
-	row["language"], row["version"] = part.OutputLanguage(from), number(old["version"])+1
+	row["language"], row["version"] = part.OutputLanguage(from), int64(number(old["version"]))+1
 	row["latest_pending_at"] = max(now, number(old["latest_pending_at"]))
 	if dormant && old["finalization_owner_parked"] == true {
 		return row, false, nil

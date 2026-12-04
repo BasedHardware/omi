@@ -133,6 +133,9 @@ func (p FollowupPart) needsPlayback(id string) bool {
 // completed unit back to the shell's sibling completion check.
 type FollowupSource interface {
 	LoadFollowup(ctx context.Context, g queue.Guarded, key UnitKey, part int) (FollowupPart, error)
+	// SuppressFollowup records a part's terminal deletion in coordination storage
+	// so completion cannot mistake a suppressed part for pending readiness.
+	SuppressFollowup(ctx context.Context, g queue.Guarded, key UnitKey, part int) error
 	FinishFollowup(ctx context.Context, g queue.Guarded, key UnitKey) ([]queue.NewJob, error)
 }
 
@@ -215,12 +218,17 @@ func (f Followup) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 			return err
 		}
 		part, err := f.Source.LoadFollowup(ctx, g, key, cursor.Part)
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrFollowupGone) {
 			return err
 		}
-		step, err := f.advance(ctx, g, part, job.Step, &cursor)
+		step := followComplete
+		if err == nil {
+			step, err = f.advance(ctx, g, part, job.Step, &cursor)
+		}
 		if errors.Is(err, ErrFollowupGone) {
-			step, err = cursor.finishPart(part), nil
+			index := cursor.Part
+			err = f.Source.SuppressFollowup(ctx, g, key, index)
+			step = cursor.finishPart(part)
 		}
 		if err != nil {
 			return err
@@ -260,8 +268,10 @@ func (f Followup) advance(ctx context.Context, g queue.Guarded, part FollowupPar
 		c.ArmOperation = g.Operation(followArm)
 		return followWake, f.Enrichment.Arm(ctx, g, part, c.ArmOperation)
 	case followWake:
-		err := f.Enrichment.Wake(ctx, g, part, c.ArmOperation)
-		return c.finishPart(part), err
+		if err := f.Enrichment.Wake(ctx, g, part, c.ArmOperation); err != nil {
+			return "", err
+		}
+		return c.finishPart(part), nil
 	default:
 		return "", ErrInvalidJob
 	}
