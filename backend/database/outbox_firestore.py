@@ -246,6 +246,22 @@ def _go_minimum_discard(source: Mapping[str, Any]) -> bool:
     )
 
 
+def _go_minimum_kept_without_summary(source: dict[str, Any]) -> bool:
+    from utils.sync.go_finalization import completed_revision
+
+    return (
+        completed_revision(source)
+        and source.get('status') == 'completed'
+        and source.get('data_protection_level') == 'standard'
+        and source.get('go_sync_minimum_revision') == source['sync_content_revision']
+        and source.get('go_sync_minimum_discarded') is False
+        and source.get('summary_blocked_reason') == 'content_below_floor'
+        and source.get('summary_output_present') is False
+        and not source.get('discarded')
+        and source[CUSTODY_FIELD].get('terminal_outcome') == 'success'
+    )
+
+
 def _completed_go_receipt(row: dict[str, Any], source: dict[str, Any], owner: str) -> dict[str, Any] | None:
     from utils.conversations.summary_delivery import present
 
@@ -947,7 +963,14 @@ class FirestoreEnrichmentOutbox:
             or enabled()
             or not _ordinary_go_hold(candidate)
             or not candidate.get('task_token')
-            or not (_go_summary_witness(source_hint) or _go_minimum_discard(source_hint))
+            or not (
+                _go_summary_witness(source_hint)
+                or _go_minimum_discard(source_hint)
+                or (
+                    _go_minimum_kept_without_summary(source_hint)
+                    and not isinstance(candidate.get('first_week_summary'), dict)
+                )
+            )
         ):
             return None
         outbox = _outbox()
@@ -969,8 +992,10 @@ class FirestoreEnrichmentOutbox:
             live = source.to_dict() or {}
             if (
                 _ordinary_go_hold(row)
-                and _go_minimum_discard(live)
-                and completed_revision(live)
+                and (
+                    (_go_minimum_discard(live) and completed_revision(live))
+                    or (_go_minimum_kept_without_summary(live) and not isinstance(row.get('first_week_summary'), dict))
+                )
                 and not live.get('is_deleted')
                 and not live.get('sync_merged_into')
                 and not present(live.get('structured'))

@@ -199,6 +199,8 @@ def _ownership_released(row: Row, client: Any, *, first_source: list[Row | None]
             'data_protection_level',
             'go_finalization_custody.terminal_outcome',
             'go_sync_minimum_discarded',
+            'go_sync_minimum_revision',
+            'summary_blocked_reason',
             'summary_discard_receipted',
         ]
     while isinstance(cid, str) and cid and '/' not in cid and cid not in visited and len(visited) < 16:

@@ -964,14 +964,16 @@ def test_completed_go_summary_settles_under_claim_fence(outbox, monkeypatch, sou
 
 
 @pytest.mark.parametrize('change', [None, 'deletion', 'purge', 'tombstone', 'new_revision', 'rotated_wake'])
-@pytest.mark.parametrize('minimum_discard', [False, True])
-def test_sweep_settles_current_go_hold_without_rearming(outbox, monkeypatch, change, minimum_discard):
+@pytest.mark.parametrize('settlement', ['summary', 'discard', 'short_keep'])
+def test_sweep_settles_current_go_hold_without_rearming(outbox, monkeypatch, change, settlement):
     from google.cloud.firestore_v1.document import DocumentReference
 
     client, uid, tasks = outbox
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
     user = client.collection('users').document(uid)
     source = user.collection('conversations').document('c')
+    summary = settlement == 'summary'
+    minimum_discard = settlement == 'discard'
     source.set(
         {
             'id': 'c',
@@ -980,8 +982,8 @@ def test_sweep_settles_current_go_hold_without_rearming(outbox, monkeypatch, cha
             'data_protection_level': 'standard',
             'finalization_engine': 'go',
             'sync_content_revision': 1,
-            'summary_output_present': not minimum_discard,
-            'structured': {} if minimum_discard else SUMMARY['structured'],
+            'summary_output_present': summary,
+            'structured': SUMMARY['structured'] if summary else {},
             'discarded': minimum_discard,
             'go_sync_minimum_discarded': minimum_discard,
             'summary_discard_receipted': minimum_discard,
@@ -993,6 +995,8 @@ def test_sweep_settles_current_go_hold_without_rearming(outbox, monkeypatch, cha
             },
         }
     )
+    if settlement == 'short_keep':
+        source.update({'go_sync_minimum_revision': 1, 'summary_blocked_reason': 'content_below_floor'})
     reprocess.mark(uid, 'c', 'en', now=0, sync_hold=True)
     key = reprocess.key(uid, 'c')
     ref = client.collection(reprocess.COLLECTION).document(key)
@@ -1048,7 +1052,7 @@ def test_sweep_settles_current_go_hold_without_rearming(outbox, monkeypatch, cha
             assert len(privacy_reads) == 1 and privacy_reads[0] is not None
             assert swept.discarded == 0
             assert not outbox_reads
-            if minimum_discard:
+            if not summary:
                 assert saved is None
                 return
             assert saved['summary_seen'] and saved['dormant']
