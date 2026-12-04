@@ -178,7 +178,7 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': '2aee039ac3a434510bd54ae0c92b152d34b184daa7a80edb454d0d073ea3317b',
+    'database.conversations_v3.commit_projection': '62050756f55b08f93563380d9b0558d9094d4b703acfc61345f5751c59396dd3',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -286,7 +286,7 @@ BODY_DIGEST = {
     # discarded-barrier scan is still covered by the same two driven callees.
     # Recorded-span recomputation is pure; barrier queries still run under the covered callees.
     # Re-reviewed 2026-11-06: C2 preload runner and deleted-blob refusals; serving query shapes unchanged.
-    'database.smart_merge.absorb_conversation': 'b859b6a6baaaf774a76cf06120f9070f7759f728bfac4d24d6e288333ac3ffed',
+    'database.smart_merge.absorb_conversation': '5a00a68f7b459be4d1e452d0c8698f12d8c6ab315d149f34e82f70e087512b18',
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
@@ -2944,7 +2944,8 @@ _add(
         'stream records under those callees, never under absorb_conversation. '
         'The revision-debt hook is a pure payload update with no query or read; '
         'passing the stored privacy state to the transcript codec adds no query. '
-        'The WAL custody guard uses the donor, survivor and ancestor rows the transaction already read.',
+        'The WAL custody guard uses the donor, survivor and ancestor rows the transaction already read. '
+        'The listen epoch bump around the commit (SCA-6366) is Redis only.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.smart_merge.absorb_conversation'],
     )
@@ -3835,7 +3836,8 @@ for entry in (
         'gets its first valid title also gets the instant (v3_first_title_at), decided from the projection '
         'snapshot already read under the revision fence, in a row the batch writes anyway; no new query. '
         'SCA-6675 compares the planned landing and content revision with the same loaded source snapshot '
-        'before the first automatic lock. A mismatch takes the existing source_changed retry. No new query.',
+        'before the first automatic lock. A mismatch takes the existing source_changed retry. No new query. '
+        'Re-reviewed 2026-12-03: card receipts use the existing batch plan, retry counter and committed write set.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

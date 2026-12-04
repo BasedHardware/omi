@@ -185,15 +185,14 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 continue
             with self.subTest(reader=job_id):
                 reader_condition = selected_events(job_id)
-                # The reader's whole condition must appear as a disjunct of the
-                # writer's, so any event or path filter that runs a reader also
-                # runs the writer; otherwise a reader's first run per ref would
-                # download unretried while the cache stays unseeded.
-                self.assertIn(
-                    reader_condition,
-                    writer_condition,
-                    f"{job_id}: its `if` is no longer contained in {NDK_CACHE_WRITER}'s `if`; "
-                    "either widen the writer's condition or make this job a writer too",
+                # Manual re-mint always runs the writer. For the other events,
+                # readers and the writer must use the same path selectors.
+                manual = "github.event_name == 'workflow_dispatch'"
+                self.assertTrue(writer_condition.startswith(manual + " || "))
+                self.assertEqual(
+                    reader_condition.replace(" || " + manual, ""),
+                    writer_condition.removeprefix(manual + " || "),
+                    f"{job_id}: its non-manual selectors differ from {NDK_CACHE_WRITER}'s",
                 )
 
     def test_ios_compile_timeout_covers_the_measured_cold_path(self) -> None:

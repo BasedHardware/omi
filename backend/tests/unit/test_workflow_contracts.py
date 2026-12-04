@@ -1054,10 +1054,15 @@ def _mobile_eligibility_env(**overrides: str) -> dict[str, str]:
         "DART_EXPECTED": "false",
         "FULL_CI": "true",
         "HAS_GENERATED": "false",
+        "GENERATED_EXPECTED": "false",
         "HAS_DART": "false",
         "HAS_JOURNEYS": "false",
+        "JOURNEYS_EXPECTED": "false",
         "HAS_ANDROID": "false",
+        "ANDROID_COMPILE_EXPECTED": "false",
+        "ANDROID_UNIT_EXPECTED": "false",
         "HAS_IOS": "false",
+        "IOS_EXPECTED": "false",
         "GENERATED_FILES_RESULT": "skipped",
         "ANALYZE_AND_TEST_RESULT": "skipped",
         "JOURNEYS_RESULT": "skipped",
@@ -1085,7 +1090,7 @@ def test_mobile_release_eligibility_requires_both_far_timezone_suites(tmp_path):
         env["GITHUB_STEP_SUMMARY"] = str(case / "summary.md")
         return _run_step(run, env, {}, case)
 
-    # Both zones green on a full-CI push that selected the timezone jobs.
+    # Both zones green on a full-CI run that selected the timezone jobs.
     proc, _ = aggregate(
         "both-green",
         HAS_DART="true",
@@ -1118,7 +1123,11 @@ def test_mobile_release_eligibility_requires_both_far_timezone_suites(tmp_path):
         env[zone] = result
         proc, _ = aggregate(f"{zone}-{result}", **env)
         assert proc.returncode == 1, (zone, result, proc.stdout)
-        assert "Required Dart far-timezone suite did not pass" in proc.stderr
+        required_job = {
+            "DART_TIMEZONE_KIRITIMATI_RESULT": "Dart Tests Pacific/Kiritimati",
+            "DART_TIMEZONE_PAGO_PAGO_RESULT": "Dart Tests Pacific/Pago_Pago",
+        }[zone]
+        assert f"Required {required_job} did not pass" in proc.stderr
 
     # A PR that did not select the timezone jobs keeps them skipped and stays
     # eligible; the requirement is scoped to the jobs' own selection.
@@ -1193,7 +1202,10 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     dispatcher = yaml.safe_load((BACKEND_DIR.parent / ".github/workflows/mobile-pr-checks.yml").read_text())
     assert dispatcher[True]["pull_request"] is None
     assert dispatcher["jobs"]["standard"]["uses"] == "./.github/workflows/mobile-app-checks.yml"
-    assert "push:\n    branches: main" in header
+    assert "pull_request:" not in header
+    assert "push:" not in header
+    assert "merge_group:" in header
+    assert "workflow_dispatch:" in header
 
 
 def test_installed_pre_push_hook_falls_back_for_older_worktrees():
