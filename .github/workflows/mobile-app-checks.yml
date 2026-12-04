@@ -75,6 +75,13 @@ jobs:
           # 7-13 minutes.
           fetch-depth: 0
           filter: blob:none
+          # Detection reads only the commit graph and trees, plus the files below.
+          # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).
+          sparse-checkout: |
+            /.github/actions/detect-changes/
+            /scripts/changed-files
+            /.github/actions/ci-tier/
+          sparse-checkout-cone-mode: false
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''

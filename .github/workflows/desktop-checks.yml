@@ -60,6 +60,12 @@ jobs:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
+          # Detection reads only the commit graph and trees, plus the files below.
+          # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).
+          sparse-checkout: |
+            /.github/actions/detect-changes/
+            /scripts/changed-files
+          sparse-checkout-cone-mode: false
 
       - name: Detect changed paths
         id: changes
