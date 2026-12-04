@@ -44,6 +44,20 @@
   },
   "workflows": [
     {
+      "id": "people_generation_writer_inventory",
+      "risk": "high",
+      "sources": [
+        "backend/docs/people-generation-writers.json"
+      ],
+      "tests": [
+        "tests/unit/test_people_generation_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "every new or changed People generation scope requires a matching reviewed fingerprint"
+      ]
+    },
+    {
       "id": "stuck_sync_private_watchlist",
       "risk": "high",
       "sources": [

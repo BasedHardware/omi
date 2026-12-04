@@ -292,3 +292,30 @@ def test_batch_worker_chart_refuses_the_prod_switch_in_dev():
         text=True,
     )
     assert result.returncode != 0 and 'firestoreDataPlaneDatabaseId' in result.stderr
+
+
+_DATABASE_VARIABLE = "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}"
+
+
+def test_index_gates_and_reconcilers_follow_the_database_variable():
+    """SCA-6184: the readiness gates and index reconcilers check the database the runtimes use.
+
+    The prod-environment variable FIRESTORE_DATABASE_ID (also read by desktop promote and the FinOps
+    job) moves them together at the cutover; unset, they stay on (default).
+    """
+    workflows = BACKEND.parent / '.github' / 'workflows'
+    gates = 0
+    loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+    for path in sorted(workflows.glob('*.yml')):
+        text = path.read_text()
+        if '/actions/firestore-readiness' not in text:  # parse only the gate workflows (CPU-time guard)
+            continue
+        for job in (yaml.load(text, Loader=loader).get('jobs') or {}).values():
+            for step in job.get('steps') or []:
+                if str(step.get('uses', '')).endswith('/actions/firestore-readiness'):
+                    gates += 1
+                    assert step['with'].get('database') == _DATABASE_VARIABLE, (path.name, step.get('name'))
+    assert gates >= 16
+    indexes = (workflows / 'gcp_firestore_indexes.yml').read_text()
+    project_args = indexes.count('--project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"')
+    assert project_args and indexes.count(f'--database "{_DATABASE_VARIABLE}"') == project_args
