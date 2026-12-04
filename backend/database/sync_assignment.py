@@ -120,10 +120,13 @@ def run_sync_assignment(
 
     from utils.sync.assignment import SyncAssignmentCreateRequiresLookup
 
-    retry = retry_contention or os.getenv('SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED', 'false').strip().lower() == 'true'
+    use_sdk_retries = (
+        not retry_contention
+        and os.getenv('SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED', 'false').strip().lower() != 'true'
+    )
 
     def run(**kwargs):
-        if not retry:
+        if use_sdk_retries:
             return run_transactional(client, assign, full_ids=full_ids, **kwargs)
         return run_with_transaction_contention_retry(
             client.transaction,
