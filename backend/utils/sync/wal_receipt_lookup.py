@@ -60,7 +60,13 @@ def accepted_wal_receipt(uid: str, claims: list[dict]) -> Response:
     )
 
 
-async def prepare_coverage_recovery(uid, device_id, conversation_id, recording_session_id, claims):
+async def prepare_coverage_recovery(
+    uid: str,
+    device_id: str | None,
+    conversation_id: str,
+    recording_session_id: str | None,
+    claims: list[dict[str, str]],
+) -> Response:
     if device_id and len(claims) == 1 and coverage_recovery_enabled(uid):
         try:
             claim = validate_file_claims(claims)[0]
