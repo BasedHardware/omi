@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
-from redis.exceptions import ConnectionError as RedisConnectionError
+from redis import exceptions as redis_errors
 
 from config import reliability_experiments
 from database import redis_db, sync_jobs
@@ -217,7 +217,8 @@ async def test_without_the_experiment_every_start_wake_and_expiry_reads_every_jo
     ('site', 'error'),
     [
         ('mget', RuntimeError('unable to perform operation on <TCPTransport closed=True>; the handler is closed')),
-        ('wake', RedisConnectionError('Connection reset by peer')),
+        ('wake', redis_errors.ConnectionError('Connection reset by peer')),
+        ('mget', redis_errors.TimeoutError('Redis read timed out')),
     ],
 )
 @pytest.mark.parametrize('fence', ['active', 'deleting', 'unavailable'])
@@ -243,9 +244,19 @@ async def test_transport_error_hands_off_requested_jobs_after_deletion_check(mon
     assert wait.reads == []
 
 
+@pytest.mark.parametrize(
+    'kind',
+    [
+        RuntimeError,
+        redis_errors.AuthenticationError,
+        redis_errors.AuthorizationError,
+        redis_errors.BusyLoadingError,
+        redis_errors.MaxConnectionsError,
+    ],
+)
 @pytest.mark.asyncio
-async def test_unrelated_runtime_error_is_reported(monkeypatch):
+async def test_non_transport_errors_are_reported(monkeypatch, kind):
     select(monkeypatch, LONG_POLL, EXPERIMENT)
-    wait = Wait(monkeypatch, {}, fail_at='mget', error=RuntimeError('unexpected program error'))
-    with pytest.raises(RuntimeError, match='unexpected program error'):
+    wait = Wait(monkeypatch, {}, fail_at='mget', error=kind('unrelated failure'))
+    with pytest.raises(kind, match='unrelated failure'):
         await wait.start('a')

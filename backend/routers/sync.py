@@ -36,7 +36,6 @@ from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
 from redis.exceptions import (
-    AuthenticationError as RedisAuthenticationError,
     ConnectionError as RedisConnectionError,
     TimeoutError as RedisTimeoutError,
 )
@@ -2558,9 +2557,9 @@ async def wait_for_sync_receipts(
     except (RedisConnectionError, RedisTimeoutError, RuntimeError) as error:
         # uvloop reports a closed TCP handle as RuntimeError when redis-py writes to it.
         closed_transport = isinstance(error, RuntimeError) and 'TCPTransport closed=True' in str(error)
-        if not noted or isinstance(error, RedisAuthenticationError):
-            raise
-        if isinstance(error, RuntimeError) and not closed_transport:
+        # Redis subclasses ConnectionError for ACL, startup and pool failures as well.
+        redis_transport = type(error) in (RedisConnectionError, RedisTimeoutError)
+        if not noted or not (redis_transport or closed_transport):
             raise
         record_fallback(
             component='sync_dispatch',
