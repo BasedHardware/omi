@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from database import _client
 from routers import sync
+from utils.sync import go_batch_status
 
 JOB = 'bp_go_upload'
 UID = 'owner'
@@ -36,7 +37,7 @@ def ledger(monkeypatch):
     }
     client = Mock()
     monkeypatch.setattr('google.cloud.firestore_v1.transactional', lambda fn: fn)
-    monkeypatch.setattr(sync, '_go_poll_privacy_blocked', lambda *_: False)
+    monkeypatch.setattr(go_batch_status, '_go_poll_privacy_blocked', lambda *_: False)
     user = client.collection.return_value.document
     query = user.return_value.collection.return_value.where
     get = query.return_value.limit.return_value.get
@@ -101,13 +102,13 @@ def test_go_poll_keeps_legacy_artifact_retry_and_frame_experiment(ledger, monkey
         'result': {**VIEW['result'], 'frame_outcomes_v1': []},
     }
     row['batch_go']['status'] = view
-    monkeypatch.setattr(sync, 'experiment', lambda *_: False)
+    monkeypatch.setattr(go_batch_status, 'experiment', lambda *_: False)
     legacy = sync._read_sync_job_status(JOB, UID, None)
     assert legacy['status'] == 'processing'
     assert legacy['poll_after_ms'] == 300000
     assert 'frame_outcomes_v1' not in legacy['result']
 
-    monkeypatch.setattr(sync, 'experiment', lambda *_: True)
+    monkeypatch.setattr(go_batch_status, 'experiment', lambda *_: True)
     capable = sync._read_sync_job_status(JOB, UID, '1')
     assert capable['status'] == 'failed'
     assert capable['result']['frame_outcomes_v1'] == []
@@ -116,7 +117,7 @@ def test_go_poll_keeps_legacy_artifact_retry_and_frame_experiment(ledger, monkey
 def test_python_handles_do_not_access_go_status(monkeypatch):
     read = Mock(side_effect=AssertionError('Go ledger lookup on Python handle'))
     legacy = Mock(return_value={'status': 'processing'})
-    monkeypatch.setattr(sync, '_go_status_ledger_row', read)
+    monkeypatch.setattr(go_batch_status, '_go_status_ledger_row', read)
     monkeypatch.setattr(sync, 'get_durable_job_status', legacy)
 
     assert sync._read_sync_job_status('bp_python_upload', UID, None) == {'status': 'processing'}
@@ -125,7 +126,7 @@ def test_python_handles_do_not_access_go_status(monkeypatch):
 
 
 def test_go_poll_redacts_when_current_authority_denies(ledger, monkeypatch):
-    monkeypatch.setattr(sync, '_go_poll_privacy_blocked', lambda *_: True)
+    monkeypatch.setattr(go_batch_status, '_go_poll_privacy_blocked', lambda *_: True)
     blocked = sync._read_sync_job_status(JOB, UID, None)
     assert blocked.status_code == 409
     assert b'new_memories' not in blocked.body

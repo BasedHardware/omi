@@ -61,12 +61,12 @@ class GoCohortRefused(RuntimeError):
 
 def require_go_cohort(uid: str, user: Mapping) -> None:
     """Check owner settings that still require Python admission."""
-    from config.batch_pipeline import live_record_enabled_for
+    from config.policy import resolve_batch_policy
     from utils.batch_pipeline.go_session import configured as session_log_configured
 
     if not user:
         raise GoCohortRefused('owner settings unavailable')
-    if not session_log_configured() and live_record_enabled_for(uid):
+    if not session_log_configured() and resolve_batch_policy(uid).live_record_enabled:
         raise GoCohortRefused('native record enabled')
     if requires_python_byok(user):
         raise GoCohortRefused('BYOK active or unknown')

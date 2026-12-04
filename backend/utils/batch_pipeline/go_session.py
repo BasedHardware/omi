@@ -30,6 +30,16 @@ def owner_pin(uid):
     return store.run(lambda tx: read_pin(tx.get('owners', owner)))
 
 
+async def admission_pin(uid, byok_enabled):
+    """Read the owner fence only when the session transport can accept the upload."""
+    if not configured() or byok_enabled:
+        return None
+    from utils.executors import db_executor, run_blocking
+
+    pin = await run_blocking(db_executor, owner_pin, uid)
+    return pin if pin.admits_go else None
+
+
 def is_handle(handle):
     return re.fullmatch(r'bp_go_[a-f0-9]{64}', handle) is not None
 

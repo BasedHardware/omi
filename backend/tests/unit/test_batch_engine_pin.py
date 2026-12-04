@@ -2,6 +2,7 @@
 
 import pytest
 
+from config.policy import BatchUnitPolicy
 from database.batch_engine_pin import (
     EnginePin,
     GoAdmissionRequired,
@@ -56,7 +57,7 @@ def test_corrupt_pin_fails_closed_and_survives_protection_cleanup(pin):
 
 @pytest.mark.parametrize('source_switch', [None, 'true'])
 def test_coalescing_and_source_reuse_allow_go_cohort(monkeypatch, source_switch):
-    monkeypatch.setattr('config.batch_pipeline.live_record_enabled_for', lambda _uid: False)
+    monkeypatch.setattr('config.policy.resolve_batch_policy', lambda _uid: BatchUnitPolicy(live_record_enabled=False))
     monkeypatch.setenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'true')
     if source_switch is None:
         monkeypatch.delenv('BATCH_SOURCE_REUSE_ENABLED', raising=False)
@@ -76,6 +77,8 @@ def test_coalescing_and_source_reuse_allow_go_cohort(monkeypatch, source_switch)
     ],
 )
 def test_native_record_and_byok_still_require_python(monkeypatch, native_record, byok, reason):
-    monkeypatch.setattr('config.batch_pipeline.live_record_enabled_for', lambda _uid: native_record)
+    monkeypatch.setattr(
+        'config.policy.resolve_batch_policy', lambda _uid: BatchUnitPolicy(live_record_enabled=native_record)
+    )
     with pytest.raises(GoCohortRefused, match=reason):
         require_go_cohort('owner', {'byok': byok})

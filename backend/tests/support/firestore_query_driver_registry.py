@@ -3056,6 +3056,28 @@ _SYNC_PROD = (
 )
 
 
+def _seed_go_status(client, combo, trial):
+    # A cancelled receipt exits after the bounded lookup and needs no privacy reads.
+    client.queue_results(
+        [
+            client.snapshot(f'users/{UID}/sync_content_ledger/receipt', {'engine': 'go', 'status': 'owner_cancelled'}),
+        ]
+    )
+
+
+_add(
+    DriverEntry(
+        'utils.sync.go_batch_status._go_status_ledger_row',
+        base={'uid': UID, 'job_id': 'bp_go_shape'},
+        setup=_seed_go_status,
+        patchers=(
+            _stub('utils.sync.stage.current_stage', 'prod'),
+            lambda client: unittest.mock.patch('database._client.get_data_plane_firestore_client', return_value=client),
+        ),
+    )
+)
+
+
 def _sync_order_trial(client, combo, trial):
     client.backfill_newest_first = bool(trial % 2)
 
