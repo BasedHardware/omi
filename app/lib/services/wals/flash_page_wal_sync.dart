@@ -768,6 +768,9 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
     return (await Wal.getFilePath(saved.filePath))!;
   }
 
+  /// Whether DeviceProvider attached a capture device to this sync.
+  bool get hasDevice => _device != null;
+
   @override
   void setDevice(BtDevice? device) async {
     _device = device;

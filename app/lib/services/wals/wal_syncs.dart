@@ -145,6 +145,9 @@ class WalSyncs implements IWalSync {
 
   String? get fleetRingDeviceId => isRingBufferFirmware(_resolvedFirmware) ? _device?.id : null;
 
+  /// Whether DeviceProvider attached a capture device to this sync.
+  bool get hasDevice => _device != null;
+
   void configureRingDrain(
     bool Function() shouldDrain, {
     bool independentDrainAllowed = true,

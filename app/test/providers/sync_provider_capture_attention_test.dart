@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/wals/local_wal_sync.dart' show WalRetentionRisk;
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -79,6 +80,25 @@ CaptureWedgeMonitor _monitor() => CaptureWedgeMonitor(
       appBuild: () => '1',
       platform: () => 'ios',
     );
+
+/// Keeps what the provider hands the capture-stall conditions instead of
+/// evaluating it.
+class _RecordingMonitor extends CaptureWedgeMonitor {
+  _RecordingMonitor()
+      : super(
+          featureGate: () async => true,
+          track: (_, __) {},
+          bleRetry: (_) async {},
+          transferRetry: () async {},
+          appBuild: () => '1',
+          platform: () => 'ios',
+        );
+
+  final stallObservations = <CaptureStallObservation>[];
+
+  @override
+  Future<void> observeCaptureStall(CaptureStallObservation observation) async => stallObservations.add(observation);
+}
 
 Future<SyncProvider> _provider(_FakeSyncs syncs, CaptureWedgeMonitor monitor) async {
   SharedPreferences.setMockInitialValues({});
@@ -180,6 +200,38 @@ void main() {
     syncs.phone.retentionRisk = null;
     await provider.refreshWals();
     expect(monitor.storageAtRisk, isNull);
+  });
+
+  test('every refresh hands the capture-stall conditions the eligible phone queue and what is still on the device',
+      () async {
+    final now = DateTime.now();
+    final base = now.subtract(const Duration(hours: 3)).millisecondsSinceEpoch ~/ 1000;
+    final waiting = _wal(base, seconds: 60);
+    final retrying = _wal(base + 60, seconds: 120, retryCount: 1);
+    final exhausted = _wal(base + 120, retryCount: 3, seconds: 60 * 60);
+    final localOnly = _wal(base + 180, onDeviceOnly: true, seconds: 60 * 60);
+    final uploaded = _wal(base + 240, status: WalStatus.uploaded, seconds: 300);
+    final onDevice = _wal(base + 300, storage: WalStorage.flashPage, seconds: 45 * 60);
+    final monitor = _RecordingMonitor();
+    final provider =
+        await _provider(_FakeSyncs([waiting, retrying, exhausted, localOnly, uploaded, onDevice]), monitor);
+    addTearDown(provider.dispose);
+    addTearDown(monitor.dispose);
+
+    await provider.refreshWals();
+
+    // One per refresh: the load at start-up, then the explicit one.
+    expect(monitor.stallObservations, hasLength(2));
+    final observation = monitor.stallObservations.last;
+    expect(observation.phoneCandidates.map((candidate) => candidate.id), [retrying.id, waiting.id],
+        reason: 'only what can still upload, newest first');
+    expect(observation.phoneCandidates.map((candidate) => candidate.status), everyElement('miss'));
+    expect(observation.phoneCandidates.map((candidate) => candidate.retryCount), [1, 0],
+        reason: 'a retry count that moves is progress, so the detector needs it');
+    expect(observation.phonePendingSeconds, 180, reason: 'the same eligible set as the upload stall');
+    expect(observation.onDevice.map((wal) => wal.id), [onDevice.id], reason: 'only audio still on device storage');
+    expect(observation.onDevice.single.seconds, 45 * 60);
+    expect(observation.captureDeviceConnected, isFalse, reason: 'this harness has no device sync stack');
   });
 
   test('clearUserData resets the capture monitor for the next account', () async {

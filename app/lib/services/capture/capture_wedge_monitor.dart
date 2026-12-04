@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_composition.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
+import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/capture/conversation_source_for_device.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_schema.dart';
@@ -79,6 +80,22 @@ class CaptureSyncSilence {
   final DateTime since;
 }
 
+/// Audio that has made no forward progress for the stall floor: waiting on the
+/// phone, or still on a connected capture device. A slow-burn state next to
+/// [CaptureUploadStall] — it never takes the acute episode slot, so a real
+/// link-reconnect prompt is never suppressed.
+class CaptureStall {
+  const CaptureStall({required this.kind, required this.since, required this.pendingSeconds});
+
+  final CaptureStallKind kind;
+
+  /// When the stall was declared.
+  final DateTime since;
+
+  /// Audio the stall holds.
+  final int pendingSeconds;
+}
+
 typedef CaptureWedgeTrack = void Function(String event, Map<String, Object> properties);
 
 class CaptureWedgeMonitor extends ChangeNotifier {
@@ -90,13 +107,17 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     Future<void> Function()? transferRetry,
     required String Function() appBuild,
     required String Function() platform,
+    CaptureStallDetector? stallDetector,
+    Future<CaptureStallTreatment> Function()? stallTreatment,
   })  : _now = now ?? DateTime.now,
         _featureGate = featureGate,
         _track = track,
         _bleRetry = bleRetry,
         _transferRetry = transferRetry,
         _appBuild = appBuild,
-        _platform = platform;
+        _platform = platform,
+        _stallDetector = stallDetector,
+        _stallTreatment = stallTreatment;
 
   static CaptureWedgeMonitor? _instance;
   static CaptureWedgeMonitor get instance => _instance ??= composeCaptureWedgeMonitor();
@@ -140,6 +161,10 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   final String Function() _appBuild;
   final String Function() _platform;
 
+  /// Absent together, the capture-stall conditions are not evaluated at all.
+  final CaptureStallDetector? _stallDetector;
+  final Future<CaptureStallTreatment> Function()? _stallTreatment;
+
   final Map<String, _DeviceWedgeState> _devices = {};
   final Map<String, String> _ingressEvents = {};
   final Set<String> _nativeIngressDevices = {};
@@ -148,6 +173,9 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   CaptureStorageAtRisk? _storageAtRisk;
   CaptureUploadStall? _uploadStall;
   CaptureSyncSilence? _syncSilence;
+  final ValueNotifier<CaptureStall?> _captureStall = ValueNotifier(null);
+  CaptureStallObservation? _lastStallObservation;
+  bool _stallOff = false;
   DateTime? _captureAttentionSeenAt;
 
   /// The latest slow-burn local capture state, for Activity's Needs attention rows.
@@ -157,6 +185,102 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   /// The sustained sync stall the watchdog declared, if any.
   CaptureSyncSilence? get syncSilence => _syncSilence;
+
+  /// The capture stall the reader can act on now, in the `live` variant only:
+  /// audio stuck on the capture device first, then the phone queue. One row.
+  CaptureStall? get captureStall => _captureStall.value;
+
+  /// The same stall for a widget to listen to. It changes only when another
+  /// declaration replaces it or its minute count moves, not on every sync
+  /// observation, so Home's prompt slot is not rebuilt by each of those.
+  ValueListenable<CaptureStall?> get captureStallListenable => _captureStall;
+
+  /// Evaluates the capture-stall conditions from state a sync-cycle, foreground
+  /// or connection-change refresh already holds. Adds no read, timer or request
+  /// of its own; the flag is answered from the store already on the device.
+  Future<void> observeCaptureStall(CaptureStallObservation observation) async {
+    final detector = _stallDetector;
+    final treatmentOf = _stallTreatment;
+    if (detector == null || treatmentOf == null) return;
+    _lastStallObservation = observation;
+    try {
+      final treatment = await treatmentOf();
+      if (treatment.variant == CaptureStallVariant.off) {
+        // Today's behaviour: the clock and any open declaration are dropped once,
+        // not on every refresh while the switch stays off.
+        if (_stallOff) return;
+        _stallOff = true;
+        detector.forget();
+        _setCaptureStall(null);
+        return;
+      }
+      _stallOff = false;
+      final firing = await detector.evaluate(observation, treatment);
+      final reading = firing[CaptureStallKind.device] ?? firing[CaptureStallKind.phone];
+      _setCaptureStall(
+        treatment.variant == CaptureStallVariant.live && reading != null
+            ? CaptureStall(
+                kind: firing.containsKey(CaptureStallKind.device) ? CaptureStallKind.device : CaptureStallKind.phone,
+                since: reading.since,
+                pendingSeconds: reading.pendingSeconds,
+              )
+            : null,
+      );
+    } catch (_) {
+      // Detection is best effort: never the caller's refresh to break.
+      _setCaptureStall(null);
+    }
+  }
+
+  /// A capture device connected or disconnected. Condition B is re-read against
+  /// the last observation, so a pendant that drops out ends its row now rather
+  /// than at the next sync cycle, and one that returns owes the full floor.
+  Future<void> onCaptureDeviceConnectionChanged({required bool connected}) async {
+    final last = _lastStallObservation;
+    if (last == null) return;
+    await observeCaptureStall(
+      CaptureStallObservation(
+        phoneCandidates: last.phoneCandidates,
+        phonePendingSeconds: last.phonePendingSeconds,
+        phoneHasNetwork: last.phoneHasNetwork,
+        onDevice: last.onDevice,
+        captureDeviceConnected: connected,
+      ),
+    );
+  }
+
+  void _setCaptureStall(CaptureStall? stall) {
+    final previous = _captureStall.value;
+    // Most observations change nothing; the listeners hear only a real change.
+    if (previous == null && stall == null) return;
+    if (previous != null && stall != null && previous.kind == stall.kind && previous.since == stall.since) {
+      // Same declaration: only a changed minute count is worth a rebuild.
+      if (previous.pendingSeconds ~/ 60 == stall.pendingSeconds ~/ 60) return;
+      _captureStall.value = stall;
+      notifyListeners();
+      return;
+    }
+    _captureStall.value = stall;
+    notifyListeners();
+  }
+
+  /// Home rendered the capture-stall row: the day's record says the stall was
+  /// shown, not only fired.
+  Future<void> markCaptureStallShown() async {
+    try {
+      await _stallDetector?.noteShown();
+    } catch (_) {
+      // The record is telemetry; the row does not depend on it.
+    }
+  }
+
+  /// The Home row's Retry for audio stuck on a capture device: the monitor's
+  /// existing transfer retry, the same tap path as the live page.
+  void retryCaptureStall() {
+    final retry = _transferRetry;
+    if (retry == null) return;
+    unawaited(retry());
+  }
 
   /// The acute link episode the reader is being asked about (a stalled or
   /// silent pendant link, or an exhausted ingress recovery), if any. The
@@ -185,7 +309,11 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   }
 
   bool get hasCaptureAttention =>
-      _storageAtRisk != null || _uploadStall != null || _syncSilence != null || acuteEpisode != null;
+      _storageAtRisk != null ||
+      _uploadStall != null ||
+      _syncSilence != null ||
+      _captureStall.value != null ||
+      acuteEpisode != null;
 
   /// True while a capture attention row is newer than the last Activity visit:
   /// lights the bell's warning dot. A new episode re-lights it. Acute link
@@ -213,10 +341,12 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     final storage = _storageAtRisk;
     final upload = _uploadStall;
     final sync = _syncSilence;
+    final stall = _captureStall.value;
     final acute = acuteEpisode;
     hasUnseenCaptureAttention.value = (storage != null && (seen == null || storage.engagedAt.isAfter(seen))) ||
         (upload != null && (seen == null || upload.since.isAfter(seen))) ||
         (sync != null && (seen == null || sync.since.isAfter(seen))) ||
+        (stall != null && (seen == null || stall.since.isAfter(seen))) ||
         (acute != null && (seen == null || acute.declaredAt.isAfter(seen)));
   }
 
@@ -683,6 +813,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   void onUploadCompleted() {
     _lastUploadAt = _now();
+    _stallDetector?.noteUploadCompleted();
     final state = _devices[localWalDeviceId];
     if (state != null) _resolveIfActive(localWalDeviceId, state);
   }
@@ -799,6 +930,10 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     _storageAtRisk = null;
     _uploadStall = null;
     _syncSilence = null;
+    _captureStall.value = null;
+    _lastStallObservation = null;
+    _stallOff = false;
+    _stallDetector?.forget();
     _captureAttentionSeenAt = null;
     hasUnseenCaptureAttention.value = false;
     _connectedWatchdog?.cancel();

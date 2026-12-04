@@ -24,6 +24,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/experiments/pendant_ring_drain_gate.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/wals.dart';
@@ -780,6 +781,28 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       wal.status == WalStatus.miss &&
       (wal.isSyncing || wal.retryCount < walMaxAutoRetries);
 
+  /// The capture-stall conditions, read off the inventory this refresh already
+  /// loaded. Nothing here reads storage, the device or the network: the
+  /// connectivity answer is the service's cached one.
+  Future<void> _observeCaptureStall(List<Wal> uploadEligible, int pendingSeconds) async {
+    final syncs = _deviceSyncs;
+    await _captureWedgeMonitor.observeCaptureStall(
+      CaptureStallObservation(
+        phoneCandidates: [
+          for (final wal in uploadEligible)
+            CaptureStallPhoneCandidate(id: wal.id, status: wal.status.name, retryCount: wal.retryCount),
+        ],
+        phonePendingSeconds: pendingSeconds,
+        phoneHasNetwork: ConnectivityService().isConnected,
+        onDevice: [
+          for (final wal in missingWalsOnDevice)
+            CaptureStallDeviceWal(id: wal.id, seconds: wal.seconds, storageOffset: wal.storageOffset),
+        ],
+        captureDeviceConnected: syncs?.hasDevice == true || syncs?.flashPage.hasDevice == true,
+      ),
+    );
+  }
+
   Future<void> _refreshWals(int generation) async {
     if (!_isCurrent(generation)) return;
     final work = lagWork.begin(LagWork.walLoad);
@@ -819,6 +842,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         oldestPendingAt: oldestPendingAt,
         pendingSeconds: pendingSeconds,
       );
+      await _observeCaptureStall(uploadEligible, pendingSeconds);
       try {
         final risk = _walService.getSyncs().phone.retentionRisk as WalRetentionRisk?;
         if (risk != null) {

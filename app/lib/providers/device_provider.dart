@@ -336,6 +336,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     } catch (_) {
       // Tests and early construction may not have WAL ready.
     }
+    unawaited(_wedgeMonitor.onCaptureDeviceConnectionChanged(connected: false));
     captureProvider?.updateRecordingDevice(null);
   }
 
@@ -1306,6 +1307,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
 
     if (!_isCurrent(generation)) return;
+    unawaited(_wedgeMonitor.onCaptureDeviceConnectionChanged(connected: false));
 
     PlatformManager.instance.crashReporter.logInfo('Omi Device Disconnected');
 
@@ -1490,6 +1492,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     final syncs = ServiceManager.instance().wal.getSyncs();
     syncs.setDevice(device, firmwareVersion: currentFirmwareVersion);
     syncs.flashPage.setDevice(device);
+    unawaited(_wedgeMonitor.onCaptureDeviceConnectionChanged(connected: true));
 
     // Device connection and inventory are a recovery wake, even when the
     // home page is not mounted. The coordinator serializes it with every
