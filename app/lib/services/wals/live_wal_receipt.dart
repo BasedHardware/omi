@@ -188,11 +188,11 @@ class LiveWalReceipt {
     final record = await _read(pending, name);
     return record != null &&
         record.binding == expected &&
-        !(await _indexedBasenames(primary, backup)).contains(name.toLowerCase()) &&
+        !(await indexedBasenames(primary, backup)).contains(name.toLowerCase()) &&
         await _matchesPurgeAudio(audio, record.length, record.binding.digest);
   }
 
-  static Future<Set<String>> _indexedBasenames(File primary, File backup) async {
+  static Future<Set<String>> indexedBasenames(File primary, File backup, {Set<String> exceptOwners = const {}}) async {
     final names = <String>{};
     // Read the journal first so a checkpoint between reads can only advance
     // the snapshot. A torn tail can still name audio, so withhold deletion.
@@ -231,7 +231,9 @@ class LiveWalReceipt {
         final basenames = <String>{};
         void include(Iterable<dynamic> rows) {
           for (final row in rows) {
-            final filePath = (row as Map)['file_path'];
+            // A purge for deleted accounts must not let their own rows protect their files.
+            if (exceptOwners.contains((row as Map)['owner_uid'])) continue;
+            final filePath = row['file_path'];
             if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
           }
         }
@@ -276,7 +278,7 @@ class LiveWalReceipt {
           continue;
         }
         if (record == null || !owners.contains(record.binding.owner) || !mayDelete(name)) continue;
-        indexedNames ??= await _indexedBasenames(primary, backup);
+        indexedNames ??= await indexedBasenames(primary, backup);
         if (indexedNames.contains(name.toLowerCase())) continue;
         try {
           final audio = File(path.join(documents.path, name));

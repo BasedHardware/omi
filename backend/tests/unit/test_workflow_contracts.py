@@ -1190,9 +1190,10 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     # Stacked PRs whose base is not main must still start this workflow.
     # `pull_request: branches: main` skipped the entire run for #14358.
     header = mobile_checks.split("jobs:", 1)[0]
-    assert "pull_request:" in header
+    dispatcher = yaml.safe_load((BACKEND_DIR.parent / ".github/workflows/mobile-pr-checks.yml").read_text())
+    assert dispatcher[True]["pull_request"] is None
+    assert dispatcher["jobs"]["standard"]["uses"] == "./.github/workflows/mobile-app-checks.yml"
     assert "push:\n    branches: main" in header
-    assert "pull_request:\n    branches:" not in header
 
 
 def test_installed_pre_push_hook_falls_back_for_older_worktrees():
@@ -1505,6 +1506,22 @@ def test_firestore_readiness_gate_covers_every_backend_image_shipment():
     policy = _workflow_policy()
     assert policy.repository_gate_violations(BACKEND_DIR.parent, validate_unrelated_workflows=False) == []
     assert policy._yaml_document.cache_info().hits > 0
+
+
+def test_mobile_priority_call_cannot_forward_deployment_credentials():
+    policy = _workflow_policy()
+    name = '.github/workflows/mobile-pr-checks.yml'
+    original = (BACKEND_DIR.parent / name).read_text()
+    call = 'uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main'
+    for changed in (
+        original.replace(call, call + '\n    secrets: inherit'),
+        original.replace('issues: write', 'id-token: write'),
+        original.replace(call, call.replace('@main', '@candidate')),
+    ):
+        assert any(
+            'cannot prove Firestore gate coverage' in error
+            for error in policy.workflow_gate_violations(changed, name=name)
+        )
 
 
 def test_firestore_notifications_forward_gate_cannot_be_bypassed():
