@@ -43,17 +43,17 @@ func (c CompletionWorker) settle(ctx context.Context, g queue.Guarded, job Job) 
 	if !validCompletionSnapshot(g, job, snapshot) {
 		return 0, ErrProjectionInvariant
 	}
-	if snapshot.AwaitingFollowup {
-		return 0, projectionWait(snapshot.Poll.Now, time.Time{})
-	}
 	receipt, found, err := c.Ledger.FindCompletion(ctx, g, snapshot.Authority, job.LogSequence)
 	if err != nil {
 		return 0, err
 	}
-	if !found {
-		return c.prepare(ctx, g, snapshot)
+	if found {
+		return c.finish(ctx, g, snapshot, receipt)
 	}
-	return c.finish(ctx, g, snapshot, receipt)
+	if snapshot.AwaitingFollowup {
+		return 0, projectionWait(snapshot.Poll.Now, time.Time{})
+	}
+	return c.prepare(ctx, g, snapshot)
 }
 
 func validCompletionSnapshot(g queue.Guarded, job Job, snapshot CompletionSnapshot) bool {
@@ -89,7 +89,7 @@ func (c CompletionWorker) prepare(ctx context.Context, g queue.Guarded, snapshot
 	usage.PartialLedger = snapshot.Settlement.PartialLedger
 	usage.Completed = snapshot.Settlement.Existing != nil && !usage.PartialLedger
 	usage.ReplayPartial = decision.ReplayPartial
-	usage.SourceDeleted = decision.Result.Reason == rules.ReasonSourceDeleted
+	usage.SourceDeleted = usage.SourceDeleted || decision.Result.Reason == rules.ReasonSourceDeleted
 	receipt, err := c.Ledger.PrepareCompletion(ctx, g, CompletionWrite{
 		Snapshot: snapshot, Decision: decision, Usage: rules.SettleUsage(usage), Status: status,
 	})

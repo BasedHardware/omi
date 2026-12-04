@@ -5,6 +5,7 @@ import "time"
 // PhoneStatus is the public job state.
 type PhoneStatus string
 
+// Phone-facing status values.
 const (
 	PhoneQueued     PhoneStatus = "queued"
 	PhoneProcessing PhoneStatus = "processing"
@@ -15,6 +16,7 @@ const (
 // LedgerStatus distinguishes a full or partial result from an in-progress ledger.
 type LedgerStatus string
 
+// Settled ledger states.
 const (
 	LedgerCompleted LedgerStatus = "completed"
 	LedgerPartial   LedgerStatus = "partial"
@@ -23,6 +25,7 @@ const (
 // StatusReason is a public poll or content result reason.
 type StatusReason string
 
+// Reason codes for custody and completion.
 const (
 	ReasonOwnerCancelled      StatusReason = "owner_cancelled"
 	ReasonConversationDeleted StatusReason = "conversation_deleted"
@@ -35,6 +38,7 @@ const (
 // PollAccess says whether the response can expose public fields.
 type PollAccess string
 
+// Status access outcomes.
 const (
 	PollAllowed        PollAccess = "allowed"
 	PollNotFound       PollAccess = "not_found"
@@ -45,6 +49,7 @@ const (
 // PollPrivacy is the authority result from checking the source and result IDs.
 type PollPrivacy string
 
+// Observed privacy dispositions.
 const (
 	PollPrivacyClear       PollPrivacy = "clear"
 	PollOnlyUserDeletions  PollPrivacy = "only_user_deletions"
@@ -167,10 +172,7 @@ func DerivePhonePoll(in PhonePollInput) PhonePoll {
 func countPollSiblings(siblings []PollSibling) pollCounts {
 	var counts pollCounts
 	for _, sibling := range siblings {
-		recovering := sibling.State == Held &&
-			(sibling.Recovery == RecoveryHeld || sibling.Recovery == RecoveryPrepared || sibling.Recovery == RecoveryRunning)
-		terminalHold := sibling.State == Held && sibling.Recovery == RecoveryFailedHeld ||
-			sibling.State == Dead && sibling.RetainedReason == RetainedExpired
+		recovering, terminalHold := recoveringSibling(sibling), terminalPollHold(sibling)
 		counts.recovering = counts.recovering || recovering
 		counts.active = counts.active || sibling.Leased || sibling.State == ResultReady || sibling.State == Committed
 		counts.operatorOpen = counts.operatorOpen || terminalHold && sibling.OperatorOpen
@@ -194,6 +196,16 @@ func countPollSiblings(siblings []PollSibling) pollCounts {
 		}
 	}
 	return counts
+}
+
+func recoveringSibling(sibling PollSibling) bool {
+	return sibling.State == Held &&
+		(sibling.Recovery == RecoveryHeld || sibling.Recovery == RecoveryPrepared || sibling.Recovery == RecoveryRunning)
+}
+
+func terminalPollHold(sibling PollSibling) bool {
+	return sibling.State == Held && sibling.Recovery == RecoveryFailedHeld ||
+		sibling.State == Dead && sibling.RetainedReason == RetainedExpired
 }
 
 // intake.py:301-303, owner_cancel.py:279-300.

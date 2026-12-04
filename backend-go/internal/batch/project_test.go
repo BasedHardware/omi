@@ -73,7 +73,7 @@ func TestPhoneLedgerViewCarriesPrivacyAndAbsoluteRetry(t *testing.T) {
 	now := time.Date(2026, 11, 30, 23, 59, 0, 0, time.UTC)
 	in := rules.PhonePollInput{
 		Found: true, OwnerMatches: true, GenerationMatches: true, Now: now, Privacy: rules.PollPrivacyClear,
-		Siblings: []rules.PollSibling{{State: rules.Held, AllowanceHeld: true}},
+		Siblings: []rules.PollSibling{{State: rules.Pending, AllowanceHeld: true}},
 	}
 	fields := derivePhoneStatus(in).LedgerFields()
 	if fields["retry_at"] != now.Unix()+60 || fields["reason_code"] != rules.ReasonAllowanceHeld {
@@ -274,7 +274,8 @@ func (m *projectionMemory) LoadCompletion(_ context.Context, g queue.Guarded, _ 
 
 func (m *projectionMemory) completionSibling(unit Unit, sequence int64) (rules.CompletionSibling, rules.PollSibling) {
 	id := unit.Key.SegmentID
-	s := rules.CompletionSibling{Sibling: {SegmentID: id}, BindingVerified: true}
+	s := rules.CompletionSibling{BindingVerified: true}
+	s.SegmentID = id
 	if m.head < sequence {
 		s.State, s.Recovery = rules.Held, rules.RecoveryFailedHeld
 		return s, rules.PollSibling{State: s.State, Recovery: s.Recovery}

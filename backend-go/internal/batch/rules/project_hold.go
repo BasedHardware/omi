@@ -8,6 +8,7 @@ import (
 // AssignmentConflict is the bounded subtype reported by the assignment planner.
 type AssignmentConflict string
 
+// Assignment conflict subtypes.
 const (
 	ConflictOther                   AssignmentConflict = "other"
 	ConflictProvenanceMismatch      AssignmentConflict = "provenance_mismatch"
