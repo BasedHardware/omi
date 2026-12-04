@@ -185,7 +185,6 @@ def smoke_cases():
                 step('privacy', owner='o1', op='purge'),
                 step('resume', who='pump_a'),
             ],
-            requires=['crash_hooks'],
         ),
         make_case(
             's11-own-key',

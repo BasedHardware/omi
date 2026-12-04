@@ -41,7 +41,10 @@
       "generator": "public_libri",
       "seconds": 105,
       "seed": 0,
-      "sha256": "1bb47081d027873a8680fd3a49d1aa8251d802b40e1617465cf3e5bf489c2b81"
+      "silent_repeats": [
+        1
+      ],
+      "sha256": "4df0b846760a0af811d69618f31e1a2d1462e0bb0865409efe1b1b2522ce9f82"
     }
   ],
   "uploads": [
@@ -59,9 +62,7 @@
   ],
   "recognizer": {
     "timeline": "public-libri-v1",
-    "faults": {
-      "u1@35-70s": "empty"
-    }
+    "faults": {}
   },
   "script": [
     {

@@ -8,7 +8,8 @@ from threading import Lock
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures'
 SAMPLE_RATE = 16_000
-EOF_TOLERANCE = 0.1 + 1 / SAMPLE_RATE
+# Matches utils.batch_pipeline.word_validation.validate_words.
+EOF_WORD_TOLERANCE = 0.01
 _INTERVAL = re.compile(r'([^@]+)@(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)s')
 _FAULTS = {'delay_once', 'fail_retryable_once', 'lose_response_once', 'empty_once', 'empty'}
 
@@ -19,6 +20,7 @@ class Recognition:
     vad: list[dict]
     language: str
     fault: str | None
+    turns: list[dict]
 
 
 class TimelineRecognizer:
@@ -51,10 +53,14 @@ class TimelineRecognizer:
             raise ValueError('invalid replay recognizer interval')
         words = []
         vad = []
+        turns = []
         offset = audio['seed'] / SAMPLE_RATE
         repeat = self._timeline.get('repeat_seconds', max(1, int(duration) + 1))
         last = int(end // repeat)
+        muted = set(audio.get('silent_repeats', ()))
         for repetition in range(int(start // repeat), last + 1):
+            if repetition in muted:
+                continue
             origin = repetition * repeat - offset
             for word in self._timeline['words']:
                 if word['start'] < offset:
@@ -62,18 +68,19 @@ class TimelineRecognizer:
                 left, right = word['start'] + origin, word['end'] + origin
                 if start <= left <= right <= end:
                     words.append({**word, 'start': left - start, 'end': right - start})
-                elif end == duration and start <= left <= right <= end + EOF_TOLERANCE and right > end:
+                elif end == duration and start <= left <= right <= end + EOF_WORD_TOLERANCE and right > end:
                     # Preserve a provider's tolerated EOF overrun for product B27
                     # validation and clamping. Interior straddlers are omitted.
                     words.append({**word, 'start': left - start, 'end': right - start})
-            for span in self._timeline['vad']:
-                left, right = max(start, span['start'] + origin), min(end, span['end'] + origin)
-                if left < right:
-                    vad.append({'start': left - start, 'end': right - start})
+            for field, output in (('vad', vad), ('turns', turns)):
+                for span in self._timeline.get(field, []):
+                    left, right = max(start, span['start'] + origin), min(end, span['end'] + origin)
+                    if left < right:
+                        output.append({**span, 'start': left - start, 'end': right - start})
         fault = self._take_fault(upload, start, end)
         if fault in {'empty_once', 'empty'}:
             words = []
-        return Recognition(words, vad, self._timeline['language'], fault)
+        return Recognition(words, vad, self._timeline['language'], fault, turns)
 
     def _take_fault(self, upload, start, end):
         with self._lock:

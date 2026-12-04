@@ -87,7 +87,8 @@
     {
       "do": "result",
       "upload": "u1",
-      "op": "corrupt_tag"
+      "op": "corrupt_tag",
+      "at": "after_result_persist"
     },
     {
       "do": "upload",

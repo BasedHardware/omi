@@ -90,8 +90,5 @@
     {
       "do": "checkpoint"
     }
-  ],
-  "requires": [
-    "crash_hooks"
   ]
 }

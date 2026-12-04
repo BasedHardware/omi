@@ -39,9 +39,16 @@
     {
       "ref": "a-u1",
       "generator": "public_libri",
-      "seconds": 6.85,
+      "seconds": 6.9,
       "seed": 0,
-      "sha256": "ba298534e165cb15e2d0697d11f0c3f576cc46dc6ca828a1b6ca144c60bfe776"
+      "sha256": "13d46fd0687e8d89d283e0547f268b1e5154665d30dc0bdf3fb1eb676f5f9405"
+    },
+    {
+      "ref": "a-u2",
+      "generator": "public_libri",
+      "seconds": 6.904,
+      "seed": 0,
+      "sha256": "2e30113dd7d05cb8b8eb7299119d8119a1e3907688fe61b8ec3d379e8f229d74"
     }
   ],
   "uploads": [
@@ -55,6 +62,17 @@
       "capture_at": "+0s",
       "conversation": "replay-c-b27-eof-word-within-tolerance-c-u1",
       "device": "d1"
+    },
+    {
+      "ref": "u2",
+      "owner": "o1",
+      "audio": [
+        "a-u2"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+40s",
+      "conversation": "replay-c-b27-eof-word-within-tolerance-c-u2",
+      "device": "d1"
     }
   ],
   "recognizer": {
@@ -65,6 +83,10 @@
     {
       "do": "upload",
       "upload": "u1"
+    },
+    {
+      "do": "upload",
+      "upload": "u2"
     },
     {
       "do": "drain"

@@ -102,8 +102,8 @@ def contract_cases():
             [upload(), upload('u2'), upload('u3'), upload('u4')],
             uploads=[
                 recording(duration_override='NaN'),
-                recording('u2'),
-                recording('u3'),
+                recording('u2', duration_override=0),
+                recording('u3', duration_override=7200 + 1 / 16000),
                 recording('u4', source_authority=True, capture_time_trust='untrusted'),
             ],
             audio={
@@ -421,7 +421,7 @@ def contract_cases():
         case(
             'invalid-result-authentication-tag',
             'B19',
-            [upload(), step('result', upload='u1', op='corrupt_tag'), upload('u2')],
+            [upload(), step('result', upload='u1', op='corrupt_tag', at='after_result_persist'), upload('u2')],
             uploads=pair,
             requires=['result_mutation'],
         ),
@@ -450,8 +450,7 @@ def contract_cases():
                 advance(121),
                 step('pump', who='pump_b'),
             ],
-            audio={'u1': {'seconds': 105}},
-            faults={'u1@35-70s': 'empty'},
+            audio={'u1': {'seconds': 105, 'silent_repeats': [1]}},
             requires=['crash_hooks'],
         ),
         case(
@@ -541,14 +540,15 @@ def contract_cases():
         case(
             'eof-word-within-tolerance',
             'B27',
-            [upload()],
-            audio={'u1': {'seconds': 6.85}},
+            [upload(), upload('u2')],
+            uploads=pair,
+            audio={'u1': {'seconds': 6.9}, 'u2': {'seconds': 6.904, 'seed': 0}},
             requires=['transcript_clock'],
         ),
         case(
             'eof-word-beyond-tolerance',
             'B27',
-            [upload(), step('result', upload='u1', op='word_beyond_eof')],
+            [upload(), step('result', upload='u1', op='word_beyond_eof', at='after_result_persist')],
             requires=['result_mutation', 'transcript_clock'],
         ),
         case(
