@@ -72,26 +72,31 @@ func (r *Reader) prepareWrite(m batch.ConversationMutation, receipt batch.Assign
 	if m.Row.Collection != "conversations" || m.Delete {
 		return pendingWrite{}, ErrPlan
 	}
-	remove := slices.Clone(m.RemoveFields)
-	output, primary := slices.IndexFunc(receipt.Outputs, func(out batch.ProjectionOutput) bool {
+	return r.prepareConversation(ref, current.fields, fields, m, receipt)
+}
+
+func (r *Reader) prepareConversation(ref docstore.Ref, current, fields map[string]any, m batch.ConversationMutation, receipt batch.AssignmentReceipt) (pendingWrite, error) {
+	output := slices.IndexFunc(receipt.Outputs, func(out batch.ProjectionOutput) bool {
 		return out.ConversationID == m.Row.ID
-	}), m.Row.ID == receipt.ConversationID
-	if output >= 0 || primary {
-		if truthy(current.fields["deleted"]) || (output >= 0 && receipt.Outputs[output].Created != (current.fields == nil)) {
-			return pendingWrite{}, batch.ErrProjectionConflict
+	})
+	if output < 0 && m.Row.ID != receipt.ConversationID {
+		if current == nil || hasProtectedFields(fields) {
+			return pendingWrite{}, ErrPlan
 		}
-		if correctionErr := r.verifyCorrections(m.Row.ID, current.fields, fields); correctionErr != nil {
-			return pendingWrite{}, correctionErr
-		}
-		extra, protectionErr := r.protect(fields, current.fields)
-		if protectionErr != nil {
-			return pendingWrite{}, protectionErr
-		}
-		remove = append(append(remove, extra...), "client_processing")
-	} else if current.fields == nil || hasProtectedFields(fields) {
-		return pendingWrite{}, ErrPlan
+		return conversationWrite(ref, current, fields, m.RemoveFields)
 	}
-	return conversationWrite(ref, current.fields, fields, remove)
+	if truthy(current["deleted"]) || (output >= 0 && receipt.Outputs[output].Created != (current == nil)) {
+		return pendingWrite{}, batch.ErrProjectionConflict
+	}
+	if err := r.verifyCorrections(m.Row.ID, current, fields); err != nil {
+		return pendingWrite{}, err
+	}
+	extra, err := r.protect(fields, current)
+	if err != nil {
+		return pendingWrite{}, err
+	}
+	remove := append(append(slices.Clone(m.RemoveFields), extra...), "client_processing")
+	return conversationWrite(ref, current, fields, remove)
 }
 
 func (w pendingWrite) apply(tx *docstore.Tx) error {
