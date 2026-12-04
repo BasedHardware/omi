@@ -88,8 +88,8 @@ func TestOrdinarySyncMemoRotationRetainsTheAuthorityAndWipeReceipt(t *testing.T)
 		t.Fatal(err)
 	}
 	patch := conversations.Finalization{Status: new(conversations.Completed), SyncFieldMask: true}
-	if err := s.ApplyFinalization(t.Context(), g, before.Revision, patch); err != nil {
-		t.Fatal(err)
+	if applyErr := s.ApplyFinalization(t.Context(), g, before.Revision, patch); applyErr != nil {
+		t.Fatal(applyErr)
 	}
 	preErase := readPath(t, b, authorityPath)
 	assertNewVersion(t, preErase["memo_token"], seededToken)

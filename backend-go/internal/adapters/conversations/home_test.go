@@ -61,10 +61,11 @@ func TestHomeStagesFirestoreVersionWithFirstSummaryReceipt(t *testing.T) {
 	fields := map[string]any{
 		"go_sync_inline_fanout_epoch": int64(1), "summary_completed_at": float64(2000), "notes_written_at": notesAt,
 	}
-	if err := b.Store.Fenced(t.Context(), guard, ref.Owner, func(tx *docstore.Tx) error {
+	if fenceErr := b.Store.Fenced(t.Context(), guard, ref.Owner, func(tx *docstore.Tx) error {
+		stageSummaryLedgerSource(tx, path, fields)
 		return updateWithHome(tx, ref, path, fields, true, time.Time{})
-	}); err != nil {
-		t.Fatal(err)
+	}); fenceErr != nil {
+		t.Fatal(fenceErr)
 	}
 	got, err := raw.Get(t.Context())
 	if err != nil {

@@ -76,7 +76,7 @@ func TestFoldedSyncExpirySealsPausedProducerBeforeSQLFences(t *testing.T) {
 		return tx.UpdateAtVersion(ref, fields, version)
 	}
 	pending := document{"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1)}
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1)}
 	put(t, bench, conversationPath, pending)
 	kind := finalization.Declaration()
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
@@ -112,7 +112,7 @@ func TestFoldedSyncBindWinsExpiryAndRefusesOversize(t *testing.T) {
 		return tx.UpdateAtVersion(ref, fields, version)
 	}
 	pending := document{"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1)}
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1)}
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
 	pending["large"] = strings.Repeat("s", foldedAdmissionBytes)
 	put(t, bench, conversationPath, pending)
@@ -159,7 +159,7 @@ func TestFoldedSyncAdmissionRefusesHoldAndDeletionBeforeReservation(t *testing.T
 			store, bench, req := setup(t)
 			store.SyncOnly = true
 			source := document{"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
-				"finalization_engine": "pending", "finalization_owner_epoch": int64(1)}
+				pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1)}
 			switch tc.name {
 			case "processing hold":
 				source["sync_processing_hold"] = document{"held": true}
@@ -197,7 +197,7 @@ func TestFoldedSyncAdmissionRetriesReservationAndReusesCommittedBinding(t *testi
 	}
 	put(t, bench, conversationPath, document{
 		"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	kind := finalization.Declaration()
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
@@ -252,7 +252,7 @@ func TestFoldedSyncBindDuringExhaustionReactivatesSameSQLJob(t *testing.T) {
 	}
 	put(t, bench, conversationPath, document{
 		"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	kind := finalization.Declaration()
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
@@ -285,7 +285,8 @@ func TestFoldedSyncLeaseRequiresMatchingGenerationAndBothDeletionGuards(t *testi
 	}
 	job := document{
 		"generation": foldedGeneration, "job_id": intent.JobID,
-		"uid": req.Ref.Owner, "conversation_id": req.Ref.ID,
+		pinAuthorityField: initialPinAuthority(),
+		"uid":             req.Ref.Owner, "conversation_id": req.Ref.ID,
 		"finalization_engine": "go", "finalization_owner_epoch": int64(2), "finalization_revision": int64(1),
 		"processing_trigger": string(rules.SyncUpdate), "status": queued,
 	}

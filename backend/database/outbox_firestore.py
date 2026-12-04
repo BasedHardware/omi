@@ -550,6 +550,7 @@ class FirestoreEnrichmentOutbox:
         held_source = None
         held_go_pin = None
         live_user = [] if pin_ready_go else None
+        live_generation = [] if pin_ready_go else None
 
         def claim(
             old,
@@ -640,7 +641,9 @@ class FirestoreEnrichmentOutbox:
                             row,
                             source_snapshot,
                             now=now,
+                            client=self._client(),
                             user_snapshot=live_user[0] if live_user else None,
+                            generation=live_generation[0] if live_generation else None,
                         )
                     elif pending:
                         from config.firestore_read_levers import lever_enabled
@@ -679,6 +682,7 @@ class FirestoreEnrichmentOutbox:
                 client=self._bound_client,
                 committed_version=committed_version,
                 live_user_out=live_user,
+                live_generation_out=live_generation,
             )
         else:
             result = self._mutate(row_id, claim)

@@ -23,7 +23,7 @@ func TestInterruptedHandbackRequiresCommittedV2Receipt(t *testing.T) {
 	req.Trigger, req.DispatchAvailable = rules.SyncUpdate, true
 	put(t, bench, conversationPath, document{
 		"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(4),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	kind := finalization.Declaration()
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
@@ -123,7 +123,7 @@ func TestCompletedHandbackSealsEpochAndKeepsReceipts(t *testing.T) {
 	req.Trigger, req.DispatchAvailable = rules.SyncUpdate, true
 	put(t, bench, conversationPath, document{
 		"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(4),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	kind := finalization.Declaration()
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)

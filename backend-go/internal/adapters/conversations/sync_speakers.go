@@ -314,9 +314,9 @@ func (s Store) StageOwnerIdentity(tx *docstore.Tx, ref Ref, fields, row map[stri
 			return nil
 		}
 	}
-	compressed, _ := current("transcript_segments_compressed").(bool)
-	segments, err := s.ownerIdentitySegments(ref.Owner, current("transcript_segments"), compressed)
-	if err != nil {
+	compressed := current("transcript_segments_compressed") == true
+	segments, available := s.ownerIdentitySegments(ref.Owner, current("transcript_segments"), compressed)
+	if !available {
 		return nil // An unavailable transcript cannot certify an observation.
 	}
 	previous := field[string](row, ownerIdentityObservationField)
@@ -337,7 +337,7 @@ func (s Store) StageOwnerIdentity(tx *docstore.Tx, ref Ref, fields, row map[stri
 	return nil
 }
 
-func (s Store) ownerIdentitySegments(owner string, stored any, compressed bool) ([]map[string]any, error) {
+func (s Store) ownerIdentitySegments(owner string, stored any, compressed bool) ([]map[string]any, bool) {
 	// Firestore lists retain the integer/double distinction needed to recognize
 	// a legacy digest. The general transcript decoder round-trips through JSON.
 	if list, ok := stored.([]any); ok {
@@ -345,23 +345,23 @@ func (s Store) ownerIdentitySegments(owner string, stored any, compressed bool) 
 		for i, item := range list {
 			segment, ok := item.(map[string]any)
 			if !ok || segment == nil {
-				return nil, ErrUndecodable
+				return nil, false
 			}
 			segments[i] = segment
 		}
-		return segments, nil
+		return segments, true
 	}
 	raw, err := s.decodeTranscript(owner, stored, compressed)
 	if err != nil {
-		return nil, err
+		return nil, false
 	}
 	segments := make([]map[string]any, len(raw))
 	for i, item := range raw {
 		decoder := json.NewDecoder(bytes.NewReader(item))
 		decoder.UseNumber()
 		if err := decoder.Decode(&segments[i]); err != nil || segments[i] == nil {
-			return nil, ErrUndecodable
+			return nil, false
 		}
 	}
-	return segments, nil
+	return segments, true
 }

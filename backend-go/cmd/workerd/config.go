@@ -34,6 +34,7 @@ type config struct {
 	quietRecovery                        bool
 	summaryRepair                        bool
 	notesDedupe                          bool
+	identityStage                        string
 	summaryLedgerTTL                     time.Duration
 	summaryMaxAge                        time.Duration
 	privateArchive, derivedArchive       string
@@ -96,6 +97,8 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 
 func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	c.firestoreProject, _ = lookup("FIRESTORE_PROJECT")
+	stage, _ := lookup("OMI_ENV_STAGE")
+	c.identityStage = strings.ToLower(strings.TrimSpace(stage))
 	c.encryptionSecret, _ = lookup("ENCRYPTION_SECRET")
 	if !projectID.MatchString(c.firestoreProject) {
 		return errors.New("FIRESTORE_PROJECT must be a Google Cloud project ID")

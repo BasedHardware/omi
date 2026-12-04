@@ -19,7 +19,7 @@ func TestFoldedEmptyDiscardSettlesJobWithConversation(t *testing.T) {
 	}
 	put(t, bench, conversationPath, document{
 		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
 	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
@@ -82,7 +82,7 @@ func TestFoldedLedgerUsesTheSnapshotBeforeTheReceiptWrite(t *testing.T) {
 			}
 			put(t, bench, conversationPath, document{
 				"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
-				"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+				pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 			})
 			scope := queue.AdmittingForTest(t, req.Ref.Owner)
 			intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
@@ -91,8 +91,8 @@ func TestFoldedLedgerUsesTheSnapshotBeforeTheReceiptWrite(t *testing.T) {
 			}
 			guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
 			claim := finalization.Claim{Intent: intent, Epoch: 1}
-			if _, _, err := store.BeginSync(t.Context(), guard, claim); err != nil {
-				t.Fatal(err)
+			if _, _, beginErr := store.BeginSync(t.Context(), guard, claim); beginErr != nil {
+				t.Fatal(beginErr)
 			}
 			raw := bench.Raw.Doc(conversationPath)
 			before, err := raw.Get(t.Context())
@@ -156,7 +156,7 @@ func TestFoldedLedgerUsesTheSnapshotBeforeTheReceiptWrite(t *testing.T) {
 			if ledger["stage"] != wantStage || ledger["revision"] != want+revisionDelta || len(hops) != int(revisionDelta)+1 {
 				t.Fatalf("ledger anchored to the wrong source: %+v, want revision %d", ledger, want+revisionDelta)
 			}
-			if first, _ := hops[0].(map[string]any); first["revision"] != want {
+			if first, ok := hops[0].(map[string]any); !ok || first["revision"] != want {
 				t.Fatalf("first transition revision = %v, want %d", first["revision"], want)
 			}
 		})
@@ -173,7 +173,7 @@ func testFoldedLedgerReconciliation(t *testing.T, discard, committedFanout bool)
 	}
 	put(t, bench, conversationPath, document{
 		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
 	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
@@ -339,7 +339,7 @@ func TestFoldedRichSummaryObservesHomeBeforeFanout(t *testing.T) {
 	}
 	put(t, bench, conversationPath, document{
 		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	intent, err := store.AdmitFoldedSync(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req, acceptFoldedReservation)
 	if err != nil {

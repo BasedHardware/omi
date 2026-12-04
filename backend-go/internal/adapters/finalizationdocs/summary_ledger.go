@@ -117,8 +117,11 @@ func summaryLedgerSource(job, row document) (document, bool) {
 	if row[foldedCustodyField] != nil {
 		raw, exists = job["summary_ledger_source"]
 	}
-	proof, _ := raw.(map[string]any)
-	return proof, exists
+	proof, ok := raw.(map[string]any)
+	if !ok {
+		return nil, exists
+	}
+	return proof, true
 }
 
 func observesSummaryLedger(job, row document, claim finalization.Claim, revision int64, receipt time.Time, afterNotes bool) bool {

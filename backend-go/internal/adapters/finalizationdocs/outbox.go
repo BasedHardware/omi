@@ -31,6 +31,7 @@ const (
 
 // Store is the fenced Firestore persistence for finalization's ordinary intents.
 type Store struct {
+	IdentityStage   string
 	Docs            *docstore.Store
 	Codec           crypt.Codec
 	Clock           clock.Clock

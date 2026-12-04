@@ -43,6 +43,9 @@ func (s Store) BeginSync(ctx context.Context, g queue.Guarded, claim finalizatio
 		// There is no Firestore lifecycle row for the stale-job handler to close.
 		return false, nil, queue.Classify(docstore.ErrMissing, queue.Fence(finalization.CauseStale))
 	}
+	if err != nil {
+		return false, nil, err
+	}
 	return reconcile, source, err
 }
 
@@ -55,6 +58,16 @@ func (s Store) beginJob(ctx context.Context, g queue.Guarded, claim finalization
 		if terminal(job) != finalization.TerminalPending {
 			reconcile = true
 			return nil
+		}
+		if s.SyncOnly && !reconcile {
+			match, _, err := syncPinAuthority(tx, claim.Intent.Ref.Owner, bound().row)
+			if err != nil {
+				return err
+			}
+			if !match {
+				reconcile = true
+				return closeJob(tx, ref, job, finalization.TerminalStale, finalization.CauseStale, now)
+			}
 		}
 		if stop, err := waitForSync(tx, ref, job, claim, now); stop || err != nil {
 			reconcile = stop

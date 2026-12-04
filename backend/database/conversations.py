@@ -6025,6 +6025,13 @@ def assign_sync_conversation(
             job = client.collection(f'batch_pipeline_{current_stage()}_jobs').document(segment)
             return (job.get(transaction=transaction).to_dict() or {},)
 
+        def capture_go_pin_authority():
+            from utils.sync.go_finalization import pin_authority
+
+            if can_pin_go_source is None or not can_pin_go_source():
+                return None
+            return pin_authority(transaction, client, uid)
+
         with clock.timed('plan'):
             planned = assign_in_transaction(
                 transaction,
@@ -6039,7 +6046,7 @@ def assign_sync_conversation(
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
-                can_pin_go_source=can_pin_go_source,
+                capture_go_pin_authority=capture_go_pin_authority if can_pin_go_source is not None else None,
                 **({'try_source_create': True} if try_source_create else {}),
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
                 **discovery.plan_kwargs(),
@@ -6352,7 +6359,8 @@ def complete_sync_processing_hold(
             return False
         state = dict(existing.get(processing_hold.FIELD) or {})
         if go_hold is not None:
-            from utils.sync.go_finalization import eligible_held_source
+            from models.finalization_owner import PIN_AUTHORITY_FIELD
+            from utils.sync.go_finalization import eligible_held_source, pin_authority
 
             if (
                 type(expected_revision) is not int
@@ -6372,6 +6380,11 @@ def complete_sync_processing_hold(
             for_go=go_hold is not None,
             accepted=summary_delivery.ACCEPT_CONTEXT.get(),
         )
+        if go_hold is not None:
+            authority = pin_authority(transaction, client, uid)
+            if authority is None:
+                return False
+            updates[PIN_AUTHORITY_FIELD] = authority
         if observed is None:
             transaction.update(ref, updates)
         else:

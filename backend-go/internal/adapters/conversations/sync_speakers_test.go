@@ -183,9 +183,9 @@ func TestStageOwnerIdentityCommitsTheStagedTranscriptAndFencesErasure(t *testing
 	store := Store{Docs: bench.Store, Codec: crypt.New("synthetic conversations test key")}
 	ref := Ref{Owner: "fixture-owner", ID: "fixture-conversation"}
 	live := queue.GuardedForTest(t, ref.Owner, "finalization")
-	path, err := docstore.Doc("users", ref.Owner, "conversations", ref.ID)
-	if err != nil {
-		t.Fatal(err)
+	path, pathErr := docstore.Doc("users", ref.Owner, "conversations", ref.ID)
+	if pathErr != nil {
+		t.Fatal(pathErr)
 	}
 	conversation := bench.Raw.Collection("users").Doc(ref.Owner).Collection("conversations").Doc(ref.ID)
 	shard := bench.Raw.Collection("owner_identity_availability_local").Doc("13")
@@ -196,9 +196,9 @@ func TestStageOwnerIdentityCommitsTheStagedTranscriptAndFencesErasure(t *testing
 	}); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := store.Codec.ProtectJSON(ref.Owner, []byte(`[{"id":"line","text":"two words","start":0,"end":3,"person_id":"fixture-person"}]`), true)
-	if err != nil {
-		t.Fatal(err)
+	updated, encodeErr := store.Codec.ProtectJSON(ref.Owner, []byte(`[{"id":"line","text":"two words","start":0,"end":3,"person_id":"fixture-person"}]`), true)
+	if encodeErr != nil {
+		t.Fatal(encodeErr)
 	}
 	aborted := errors.New("abandon the synthetic transaction before commit")
 	apply := func(result error) error {
@@ -230,17 +230,17 @@ func TestStageOwnerIdentityCommitsTheStagedTranscriptAndFencesErasure(t *testing
 			t.Fatal(err)
 		}
 	}
-	beforeErasure, err := conversation.Get(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	beforeErasure, sourceErr := conversation.Get(t.Context())
+	if sourceErr != nil {
+		t.Fatal(sourceErr)
 	}
 	const digest = "831a1f296ece62bef8b4aa23052236b48fc84ada17c83cfe8e974d79886ec938"
 	if got := beforeErasure.Data()[ownerIdentityObservationField]; got != digest {
 		t.Fatalf("pre-erasure digest = %v, want %s", got, digest)
 	}
-	observed, err := shard.Get(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	observed, shardErr := shard.Get(t.Context())
+	if shardErr != nil {
+		t.Fatal(shardErr)
 	}
 	data := observed.Data()
 	if len(data) != 15 || data["segments_known_person"] != int64(1) || data["segment_seconds_known_person"] != float64(3) ||

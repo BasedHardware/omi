@@ -42,8 +42,11 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req final
 		var bind func() error
 		if !bound {
 			var err error
-			bind, err = s.prepareSyncBind(tx, intent, path, row, version, req.OutboxWake)
-			if err != nil {
+			bind, err = s.checkPendingBind(tx, req, intent, path, row, version)
+			if err == nil && bind == nil {
+				reserved = finalization.Intent{}
+			}
+			if err != nil || bind == nil {
 				return err
 			}
 		}
@@ -62,13 +65,28 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req final
 	return reserved, nil
 }
 
+func (s Store) checkPendingBind(tx *docstore.Tx, req finalization.AdmissionRequest, intent finalization.Intent, path docstore.Ref, row document, version time.Time) (func() error, error) {
+	if (req.PendingOwnerEpoch > 0 && req.PendingOwnerEpoch != intent.OwnerEpoch-1) ||
+		(req.ExpectedSourceRevision > 0 && req.ExpectedSourceRevision != intent.SourceRevision) {
+		return nil, finalization.ErrStale
+	}
+	match, purge, err := syncPinAuthority(tx, intent.Ref.Owner, row)
+	if err != nil {
+		return nil, err
+	}
+	if !match {
+		return nil, releaseSyncPin(tx, intent, path, req.OutboxWake, purge)
+	}
+	return s.prepareSyncBind(tx, intent, path, row, version, req.OutboxWake)
+}
+
 func (s Store) prepareSyncBind(tx *docstore.Tx, intent finalization.Intent, path docstore.Ref, row document,
 	version time.Time, wakeToken string,
 ) (func() error, error) {
 	if s.StageSyncBind == nil {
 		return nil, finalization.ErrInvalid
 	}
-	patch := syncBinding(intent, s.Clock.Now().UTC())
+	patch := syncBinding(intent, s.Clock.Now().UTC(), row[pinAuthorityField])
 	if err := checkFoldedSize(row, patch); err != nil {
 		return nil, err
 	}
@@ -132,15 +150,17 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 	return finalization.Intent{}
 }
 
-func syncBinding(intent finalization.Intent, now time.Time) document {
+func syncBinding(intent finalization.Intent, now time.Time, authority any) document {
 	return document{
 		"status": string(rules.Processing), "finalization_engine": "go", "finalization_owner_epoch": intent.OwnerEpoch,
 		"finalization_job_id": intent.JobID, "finalization_revision": intent.Revision,
+		pinAuthorityField: docstore.DeleteField,
 		foldedCustodyField: document{
 			"generation": foldedGeneration, "job_id": intent.JobID, "uid": intent.Ref.Owner, "conversation_id": intent.Ref.ID,
 			"source_revision": intent.SourceRevision, "processing_trigger": string(intent.Trigger), "status": queued,
 			"finalization_engine": "go", "finalization_owner_epoch": intent.OwnerEpoch, "finalization_revision": intent.Revision,
 			"schema_version": int64(1), "created_at": now, "updated_at": now, "dispatch_generation": int64(1),
+			pinAuthorityField: authority,
 		},
 	}
 }
@@ -170,7 +190,10 @@ func (s Store) ExpireFoldedSync(ctx context.Context, g queue.Guarded, intent fin
 			return nil
 		}
 		// Seal this epoch even if the source advanced while SQL was waiting.
-		return tx.Update(ref, document{"finalization_engine": "python", "finalization_owner_epoch": intent.OwnerEpoch})
+		return tx.Update(ref, document{
+			"finalization_engine": "python", "finalization_owner_epoch": intent.OwnerEpoch,
+			pinAuthorityField: docstore.DeleteField,
+		})
 	})
 	return expired, err
 }

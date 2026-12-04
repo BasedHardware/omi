@@ -13,6 +13,7 @@ from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
+from models.finalization_owner import PIN_AUTHORITY_FIELD
 import time
 
 import logging
@@ -255,7 +256,7 @@ def assign_in_transaction(
     discover_on_reroute: bool = False,
     record_obligations: Callable[[], tuple[dict, ...]] | None = None,
     absorb_contained_processed_donor: bool = False,
-    can_pin_go_source: Callable[[], bool] | None = None,
+    capture_go_pin_authority: Callable[[], dict | None] | None = None,
     try_source_create: bool = False,
 ) -> tuple[dict, bool, list[dict]]:
     """Production transaction body; injected codecs preserve encryption in adapters.
@@ -1064,12 +1065,18 @@ def assign_in_transaction(
             if any((row.get('data_protection_level') or 'enhanced') == 'enhanced' for row in [incoming, *records])
             else incoming['data_protection_level']
         )
-        if can_pin_go_source is not None and created and not records and go_finalization.eligible_new_source(result):
+        if (
+            capture_go_pin_authority is not None
+            and created
+            and not records
+            and go_finalization.eligible_new_source(result)
+        ):
             if processing_hold.FIELD in result:
                 result[processing_hold.FIELD][processing_hold.GO_CANDIDATE] = True
-            elif can_pin_go_source():
+            elif (authority := capture_go_pin_authority()) is not None:
                 result['finalization_engine'] = 'pending'
                 result['finalization_owner_epoch'] = 1
+                result[PIN_AUTHORITY_FIELD] = authority
         ancestor_updates: dict[str, dict] = {}
         flatten_donors = (
             {cid: raw for cid, raw in matched.items() if cid != canonical} if flatten and smart_live_target else {}

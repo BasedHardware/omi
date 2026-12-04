@@ -174,7 +174,7 @@ func TestUnreadableFoldedSyncDeadLetterLeavesNoAttentionItem(t *testing.T) {
 	const ciphertext = "unreadable-fixture-ciphertext"
 	put(t, bench, conversationPath, document{
 		"status": completed, "data_protection_level": "enhanced", "sync_content_revision": int64(1),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 		"transcript_segments": ciphertext, "transcript_segments_compressed": true,
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)

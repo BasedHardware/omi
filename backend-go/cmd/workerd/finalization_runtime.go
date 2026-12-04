@@ -74,6 +74,7 @@ func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.
 	store := finalizationdocs.Store{
 		Docs: docs, Clock: clk, Codec: crypt.New(cfg.encryptionSecret), SyncOnly: cfg.referenceOrigin != "",
 		SummaryLedgerTTL:            cfg.summaryLedgerTTL,
+		IdentityStage:               cfg.identityStage,
 		ObserveSummaryLedgerFailure: func() { logger.Warn("could not observe finalization summary ledger") },
 	}
 	runtime := finalizationRuntime{docs: docs, family: &finalization.Service{Queue: q}}

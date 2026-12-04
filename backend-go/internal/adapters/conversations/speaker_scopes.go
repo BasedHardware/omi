@@ -172,7 +172,7 @@ func (a *identityAvailabilityAmounts) addIntegerWordSeconds(seconds int64) bool 
 	return true
 }
 
-func (a identityAvailabilityAmounts) storeDeltas(deltas map[string]any, suffix string) {
+func (a *identityAvailabilityAmounts) storeDeltas(deltas map[string]any, suffix string) {
 	deltas["segments"+suffix] = a.segments
 	deltas["segment_seconds"+suffix] = int64(0)
 	if a.segments != 0 {

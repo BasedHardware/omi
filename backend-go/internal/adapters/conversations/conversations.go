@@ -118,6 +118,7 @@ type Store struct {
 	Codec               crypt.Codec
 	Offload             TranscriptReader
 	Clock               clock.Clock
+	IdentityStage       string
 	ObserveSyncResolver func(SyncResolverExit)
 }
 
@@ -260,6 +261,10 @@ func (s Store) StageFinalization(tx *docstore.Tx, ref Ref, revision Revision, ro
 		}
 		if speakerErr := s.stageSyncSpeakers(ref, fields, row); speakerErr != nil {
 			return false, false, speakerErr
+		}
+		stageSummaryLedgerSource(tx, path, fields)
+		if identityErr := s.StageOwnerIdentity(tx, ref, fields, row, s.IdentityStage); identityErr != nil {
+			return false, false, identityErr
 		}
 		// The notes replace the structured content for the checked sync
 		// revision even when the existing corrections blob is reused.

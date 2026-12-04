@@ -23,9 +23,6 @@ type homeWrite struct {
 }
 
 func updateWithHome(tx *docstore.Tx, ref Ref, path docstore.Ref, fields map[string]any, rotatePrivacy bool, version time.Time) error {
-	if rotatePrivacy {
-		stageSummaryLedgerSource(tx, path, fields)
-	}
 	home, err := stageHome(ref, fields)
 	if err != nil {
 		return err

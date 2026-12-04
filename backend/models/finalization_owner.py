@@ -21,6 +21,7 @@ from typing import Any
 ENGINE_FIELD = 'finalization_engine'
 EPOCH_FIELD = 'finalization_owner_epoch'
 CUSTODY_FIELD = 'go_finalization_custody'
+PIN_AUTHORITY_FIELD = 'go_finalization_pin_authority'
 REFUSAL = 'finalization_owned_elsewhere'
 
 

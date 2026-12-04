@@ -13,11 +13,13 @@ import httpx
 
 from database import users as users_db
 from database._client import get_data_plane_firestore_client
+from database.batch_account_authority_schema import PRIVACY_COLLECTION, data_protection_denies
 from database.conversation_effect_fence import require_active_account
 from models.finalization_owner import (
     CUSTODY_FIELD,
     ENGINE_FIELD,
     EPOCH_FIELD,
+    PIN_AUTHORITY_FIELD,
     completed_go_handback,
     python_owns_finalization,
 )
@@ -75,6 +77,26 @@ def allow_new_source(uid: str, *, user_snapshot: firestore.DocumentSnapshot | No
         if user_snapshot.reference == user_ref:
             return not users_db.is_byok_active(uid, user_data=user_snapshot.to_dict() or {})
     return not users_db.is_byok_active(uid)
+
+
+def pin_authority(transaction, client, uid: str, *, user_snapshot=None, generation: int | None = None) -> dict | None:
+    """Capture the protection choice and purge generation in the pin transaction."""
+    from database.batch_pipeline_privacy import privacy_owner_key
+
+    if user_snapshot is None:
+        user_snapshot = client.collection('users').document(uid).get(transaction=transaction)
+    user = user_snapshot.to_dict() or {}
+    if data_protection_denies(user):
+        return None
+    if generation is None:
+        privacy_ref = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
+        privacy = privacy_ref.get(transaction=transaction).to_dict() or {}
+        if privacy.get('blocked', False) is not False or privacy.get('purging', False) is not False:
+            return None
+        generation = privacy.get('generation', 0)
+    if type(generation) is not int or generation < 0:
+        return None
+    return {'generation': generation, 'protection': user.get('data_protection_level', 'enhanced')}
 
 
 def eligible_new_source(row: dict) -> bool:
@@ -160,7 +182,9 @@ def stage_ready_hold(
     source: firestore.DocumentSnapshot,
     *,
     now: float,
+    client,
     user_snapshot: firestore.DocumentSnapshot | None,
+    generation: int | None = None,
 ) -> dict | Literal[False] | None:
     """Stage a fresh pin under the claim's live fences, then POST after commit."""
     from config.firestore_read_levers import lever_enabled
@@ -191,9 +215,13 @@ def stage_ready_hold(
         return None
     if not allow_new_source(uid, user_snapshot=user_snapshot):
         return False
+    authority = pin_authority(transaction, client, uid, user_snapshot=user_snapshot, generation=generation)
+    if authority is None:
+        return False
     updates = processing_hold.settlement_patch(
         raw, processing_hold.content_snapshot(row), for_go=True, accepted=obligation['first_pending_at']
     )
+    updates[PIN_AUTHORITY_FIELD] = authority
     transaction.update(source.reference, updates)
     return {ENGINE_FIELD: 'pending', EPOCH_FIELD: 1, 'sync_content_revision': revision, 'hold_outcome': outcome}
 
@@ -356,7 +384,7 @@ def admit_pending(uid: str, conversation_id: str, row: dict) -> bool:
             revision,
         ) or current.get(CUSTODY_FIELD) is not None:
             return False
-        tx.update(ref, {ENGINE_FIELD: 'python', EPOCH_FIELD: epoch + 1})
+        tx.update(ref, {ENGINE_FIELD: 'python', EPOCH_FIELD: epoch + 1, PIN_AUTHORITY_FIELD: firestore.DELETE_FIELD})
         return True
 
     return release(client.transaction())
