@@ -13,7 +13,8 @@ MOBILE_WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/mobil
 
 
 def workflow_script(step_name: str) -> str:
-    lines = MOBILE_WORKFLOW.read_text().splitlines()
+    workflow = MOBILE_WORKFLOW.with_name("mobile-main-issues.yml") if step_name == "Reconcile one issue per mobile suite" else MOBILE_WORKFLOW
+    lines = workflow.read_text().splitlines()
     start = lines.index(f"      - name: {step_name}")
     body_start = lines.index("        run: |", start) + 1
     body = []

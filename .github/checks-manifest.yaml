@@ -1636,6 +1636,11 @@ checks:
     triggers: ["backend-go/deploy/workerd/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-3883 keeps the workerd release identity stable for equal inputs, sensitive to tree, digest and Release values, and refusing on any failure"
+  - id: batchshadowd-chart-render
+    command: ["bash", "backend-go/deploy/batchshadowd/test-render.sh"]
+    triggers: ["backend-go/deploy/batchshadowd/**", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verifies batch shadow chart isolation, default disablement, read limits and migration identity"
   - id: backend-release-floor-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_release_floor.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/actions/deploy-backend-stack/**", ".github/scripts/verify_backend_release_floor.py", ".github/scripts/test_verify_backend_release_floor.py", "backend/deploy/release_floor.json", ".github/checks-manifest.yaml"]

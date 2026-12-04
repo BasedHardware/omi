@@ -185,8 +185,8 @@ class PgSimStore(SimStore):
     def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None:
         return self.pg.run(lambda tx: tx.ready_predecessor(owner_key, priority, segment_id))
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
-        return self.pg.ready_for_capacity(priority, now)
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+        return self.pg.ready_for_capacity(priority, now, cap=cap)
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         return self.pg.longest_ready_pending(owner_key)

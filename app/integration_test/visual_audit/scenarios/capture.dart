@@ -44,6 +44,11 @@ enum AuditLive { idle, pendant, pendantPaused, phone, phonePaused, phoneAfterPen
 /// A capture provider reporting one fixed live state, with a short transcript.
 class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   @override
+  bool get canStartPhoneMic => live == AuditLive.idle;
+  @override
+  bool get showPhoneMicStart => canStartPhoneMic;
+
+  @override
   HomeRowTelemetry? get homeRowTelemetry => null;
 
   @override

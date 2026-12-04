@@ -72,6 +72,7 @@ from utils.batch_pipeline.repair_lineage import language_proof, lineage_record
 from utils.batch_pipeline.packing_counterfactual import IntakePacking
 from utils.capture.batch_coverage import covered_response
 from utils.sync.source_reuse_decode import decode_for_intake
+from utils.sync.receipt_provenance import upload_run
 from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
@@ -1129,8 +1130,8 @@ async def accept_upload(
         items = []
         source_aliases = {}
 
-        # Experiment batch_frame_outcomes: the source frames each unit holds, kept for the status read.
         frame_runs: dict[str, tuple] = {}
+        receipt_group = upload_run(content_id, client_device_id, paths, intake_context)
 
         def unit_item(unit, index):
             item = unit_work_item(unit, index)
@@ -1150,14 +1151,13 @@ async def accept_upload(
                 or getattr(unit, 'recovery_id', None)
                 or chunk_identity(uid, source, client_device_id, should_lock, unit.capture_at),
                 privacy_generation=context.generation,
-                # The built-in decoder times WAL PCM from sync filenames.
-                # Alternate adapters (for example held WAV) have no such proof.
+                # Only built-in WAL decoding proves sync timing.
                 timing_store='sync' if decode is None else None,
                 source_reuse_key=getattr(unit, 'source_reuse_key', None),
                 capture_time_trust='untrusted' if getattr(unit, 'recovery_id', None) else None,
+                receipt_clock_group=receipt_group if getattr(unit, 'recovery_id', None) else None,
             )
 
-        # The conversation's sticky multilingual decision, read at most once for this upload.
         memo = ConversationLanguageMemo(store, uid, conversation_id, input_language)
 
         # A sampled upload is decided whole before anything is staged: every unit's strict-VAD
