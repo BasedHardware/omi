@@ -8,6 +8,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/reboot.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/byteorder.h>
@@ -435,6 +436,28 @@ FSM_STATE_T get_current_button_state()
     return current_button_state;
 }
 
+/* A power-off that fails this late cannot be rolled back: BLE (bt_disable),
+ * the mic and the SD mount gate are already down. Returning would leave a
+ * latched, half-dead pendant; entering System OFF without a verified wake
+ * source could leave one no press can restart. Reboot instead, so the pendant
+ * comes back fully working and a later long-press retries the power-off. A
+ * software reset starts a fresh safe-mode trial (it is not counted as a
+ * crash). When the button pin reads reliably, never reboot with it held: on
+ * the charger a held boot is the manual SAFE gesture, and off it a jammed
+ * button would long-press into this path again and loop. So wait for release
+ * with no deadline (the shutdown bypass keeps the watchdog fed meanwhile;
+ * releasing the button always ends the wait). When the pin could not be
+ * configured its reading is meaningless, so reboot at once. */
+static FUNC_NORETURN void turnoff_abort_reboot(bool pin_readable)
+{
+    LOG_ERR("Power-off could not complete; rebooting");
+    while (pin_readable && gpio_pin_get_dt(&usr_btn) > 0) {
+        watchdog_feed();
+        k_msleep(POWEROFF_RELEASE_POLL_MS);
+    }
+    sys_reboot(SYS_REBOOT_COLD);
+}
+
 void turnoff_all()
 {
     if (!atomic_cas(&shutdown_started, 0, 1)) {
@@ -507,7 +530,7 @@ void turnoff_all()
     rc = gpio_pin_configure_dt(&usr_btn, GPIO_INPUT);
     if (rc < 0) {
         LOG_ERR("Could not configure usr_btn GPIO (%d)", rc);
-        return;
+        turnoff_abort_reboot(false);
     }
 
     /* Wait for release before arming the level wake. Armed while the button is
@@ -547,7 +570,11 @@ void turnoff_all()
     still_held = gpio_pin_get_dt(&usr_btn) > 0;
     rc = gpio_pin_interrupt_configure_dt(&usr_btn, still_held ? GPIO_INT_LEVEL_INACTIVE : GPIO_INT_LEVEL_ACTIVE);
     if (rc < 0) {
-        LOG_ERR("Could not configure usr_btn GPIO interrupt (%d); entering System OFF anyway", rc);
+        /* No verified wake source: System OFF now could leave a sealed pendant
+         * that no press can restart. */
+        irq_unlock(key);
+        LOG_ERR("Could not configure usr_btn wake interrupt (%d); not entering System OFF", rc);
+        turnoff_abort_reboot(true);
     }
 
     // Power off the system using sys_poweroff

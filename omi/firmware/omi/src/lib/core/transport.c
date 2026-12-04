@@ -1148,6 +1148,48 @@ static void link_tx_wake_all(void)
     k_sem_reset(&audio_tx_wake_sem);
 }
 
+/* CONFIG_BT_MAX_CONN=1: a link we decline to track must be torn down, or it
+ * holds the only connection slot with no current_connection and advertising
+ * never resumes. Zephyr's connected callback lends `conn` for the duration of
+ * the call (the stack holds its own reference and releases it after dispatch),
+ * so nothing here unrefs it; an unref on these paths would over-release the
+ * stack's reference. Only HCI buffer exhaustion is transient, so only that is
+ * retried, briefly, inline. */
+static void reject_link(struct bt_conn *conn, const char *why)
+{
+    int rc = bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    for (int attempt = 1; attempt < 5 && (rc == -ENOBUFS || rc == -ENOMEM || rc == -EAGAIN); attempt++) {
+        k_sleep(K_MSEC(20));
+        rc = bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    }
+    if (rc == 0 || rc == -ENOTCONN) {
+        LOG_WRN("Dropping link (%s)", why);
+    } else {
+        LOG_ERR("Could not drop link (%s), disconnect rc %d", why, rc);
+    }
+}
+
+/* transport_off() can stop the link FSM after _transport_connected() was
+ * accepted but before it published current_connection. Then transport_off()
+ * saw no connection to release, and no disconnected callback will clear it:
+ * release it here so a dead link is never left published. */
+static void unpublish_connection(struct bt_conn *conn)
+{
+    struct bt_conn *stale = NULL;
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    if (current_connection == conn) {
+        stale = current_connection;
+        current_connection = NULL;
+    }
+    k_spin_unlock(&connection_lock, key);
+    if (stale) {
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+        storage_connection_changed();
+#endif
+        bt_conn_unref(stale);
+    }
+}
+
 static void _transport_connected(struct bt_conn *conn, uint8_t err)
 {
     if (err != 0U) {
@@ -1166,6 +1208,7 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
     int info_err = bt_conn_get_info(conn, &info);
     if (info_err) {
         LOG_ERR("Failed to get connection info (err %d)", info_err);
+        reject_link(conn, "no conn info");
         return;
     }
 
@@ -1176,6 +1219,7 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
         k_spin_unlock(&link_tx_lock, key);
         if (!accepted) {
             LOG_WRN("Rejecting connected callback in state %d", (int) link_tx_fsm.state);
+            reject_link(conn, "link FSM not accepting");
             return;
         }
     }
@@ -1183,13 +1227,32 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
     LOG_INF("bluetooth activated");
     struct bt_conn *new_conn = bt_conn_ref(conn);
     struct bt_conn *setup_conn = bt_conn_ref(conn);
+    bool published;
     {
-        k_spinlock_key_t key = k_spin_lock(&connection_lock);
-        current_connection = new_conn;
+        /* Publish only while this generation is still open, atomically with
+         * the check (lock order: link_tx_lock, then connection_lock). Either
+         * transport_off() stopped the FSM first and we never publish, or we
+         * publish first and transport_off() finds and releases the link. */
+        k_spinlock_key_t tx_key = k_spin_lock(&link_tx_lock);
+        published = link_tx_fsm.generation == conn_gen && omi_link_tx_is_open(&link_tx_fsm);
+        if (published) {
+            k_spinlock_key_t key = k_spin_lock(&connection_lock);
+            current_connection = new_conn;
+            k_spin_unlock(&connection_lock, key);
+        }
+        k_spin_unlock(&link_tx_lock, tx_key);
+    }
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+    if (published) {
+        /* Gives a semaphore: never under a spinlock (storage.c). */
         storage_connection_changed();
+    }
 #endif
-        k_spin_unlock(&connection_lock, key);
+    if (!published) {
+        bt_conn_unref(new_conn);
+        reject_link(setup_conn, "stopped before publish");
+        bt_conn_unref(setup_conn);
+        return;
     }
     uint16_t mtu = bt_gatt_get_mtu(setup_conn);
     current_mtu = mtu;
@@ -1225,6 +1288,10 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
         k_spin_unlock(&link_tx_lock, key);
     }
     if (!still_current) {
+        /* A newer generation or a closed gate. If this link is somehow still
+         * up, drop it; on an already-gone link this is a harmless -ENOTCONN. */
+        unpublish_connection(setup_conn);
+        reject_link(setup_conn, "superseded during setup");
         bt_conn_unref(setup_conn);
         return;
     }
@@ -1240,6 +1307,10 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
         k_spin_unlock(&link_tx_lock, key);
     }
     if (!still_current) {
+        /* A newer generation or a closed gate. If this link is somehow still
+         * up, drop it; on an already-gone link this is a harmless -ENOTCONN. */
+        unpublish_connection(setup_conn);
+        reject_link(setup_conn, "superseded during setup");
         bt_conn_unref(setup_conn);
         return;
     }
