@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -178,12 +177,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		}
 		return err
 	}
-	result, err := speechResult(raw, chunk.CaptureEnd-chunk.CaptureStart, wire.Outcome == rules.Success)
+	result, err := speechResult(raw, chunk.CaptureEnd-chunk.CaptureStart, wire)
 	if err != nil {
 		return err
-	}
-	if wire.SpeechSeconds != nil && absDifference(*wire.SpeechSeconds, result.SpeechSeconds) > 1.0/16000 {
-		return session.ErrInvalid
 	}
 	result.Paid = true
 	receipt.Changed, err = s.store.Settle(ctx, a, key, token, result)
@@ -200,22 +196,34 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 
 func absDifference(a, b float64) float64 { return max(a-b, b-a) }
 
-func speechResult(raw []byte, duration float64, speech bool) (session.Result, error) {
+func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (session.Result, error) {
 	var payload struct {
-		Audio  float64 `json:"audio_seconds"`
-		Speech float64 `json:"speech_seconds"`
+		Audio  float64           `json:"audio_seconds"`
+		Speech float64           `json:"speech_seconds"`
+		Words  []json.RawMessage `json:"words"`
 	}
 	if json.Unmarshal(raw, &payload) != nil || !(payload.Audio > 0 && absDifference(payload.Audio, duration) <= 0.1) ||
-		!(payload.Speech >= 0 && payload.Speech <= duration+1.0/16000) || speech && payload.Speech <= 0 {
+		!(payload.Speech >= 0 && payload.Speech <= duration+1.0/16000) ||
+		receipt.SpeechSeconds != nil && absDifference(*receipt.SpeechSeconds, payload.Speech) > 1.0/16000 {
 		return session.Result{}, session.ErrInvalid
 	}
-	result := session.Result{SpeechSeconds: payload.Speech}
-	if speech {
-		result.Payload = raw
-	} else if payload.Speech != 0 {
-		return session.Result{}, errors.New("session: empty result reported speech")
+	switch receipt.Outcome {
+	case rules.Success:
+		if payload.Speech > 0 && len(payload.Words) > 0 {
+			return session.Result{SpeechSeconds: payload.Speech, Payload: raw}, nil
+		}
+	case rules.Silence:
+		if payload.Speech == 0 && len(payload.Words) == 0 {
+			return session.Result{}, nil
+		}
+	case rules.NoRecoverableSpeech:
+		// Keep the acoustic observation in receipt validation. Empty recognition
+		// contributes neither transcript nor speech usage.
+		if len(payload.Words) == 0 {
+			return session.Result{Failed: true}, nil
+		}
 	}
-	return result, nil
+	return session.Result{}, session.ErrInvalid
 }
 
 func (s sessionGPU) attemptCap() int {

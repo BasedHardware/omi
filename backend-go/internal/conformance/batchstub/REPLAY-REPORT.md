@@ -22,7 +22,7 @@ REPLAY_REPORT=/path/to/another/report-dir ./cmd/batchreplayd/local.sh --tier C
 
 ## Final results
 
-Local replay on 2026-12-04 measured the cleanup code at `77c7e0d5844127c69346e043872880b811e8619d`.
+Local replay on 2026-12-04 measured the serving code at `1920db620a4b6e689c14a69205c25d8afc79db5c`.
 
 | Tier | Corpus | Compared | Strict passes | Expected BYOK cases | Insufficient | Strict fields | GB-SPLIT |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -49,7 +49,9 @@ expired authorized leases retain the one-shot spend fence. Allowance replay
 drives the queue's monotonic entitlement observations and verifies grant release,
 stale observations and custody expiry. The serving integration still needs a
 production entitlement feed into that API. The empty positive-VAD case discards
-the generated processing row. The scoped-delete case seeds explicit targets
+the generated processing row. The worker HTTP completion validates the measured
+speech receipt and settles `no_recoverable_speech` without contributing speech
+usage or leaving a live reservation. The scoped-delete case seeds explicit targets
 and drives the Go privacy purge, so the sibling remains eligible to publish.
 
 Three formerly insufficient C cases now compare cleanly:

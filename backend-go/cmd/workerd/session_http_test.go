@@ -11,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/batch"
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
@@ -82,5 +85,23 @@ func TestSessionVADRecordsQuietPCMAndKeepsSpeech(t *testing.T) {
 	}
 	if _, _, err := inspectSessionWAV(wav.Bytes()[:wav.Len()-1]); err == nil {
 		t.Fatal("truncated audio accepted")
+	}
+}
+
+func TestSessionSettlesPositiveVADWithoutRecoverableWords(t *testing.T) {
+	raw := []byte(`{"audio_seconds":2,"speech_seconds":1.5,"words":[]}`)
+	receipt := batch.ResultReceipt{Outcome: rules.NoRecoverableSpeech, SpeechSeconds: new(1.5)}
+	result, err := speechResult(raw, 2, &receipt)
+	if err != nil || !result.Failed || result.SpeechSeconds != 0 || len(result.Payload) != 0 {
+		t.Fatalf("empty recognition settlement: %+v, %v", result, err)
+	}
+	receipt.Outcome = rules.Silence
+	if _, err := speechResult(raw, 2, &receipt); err != session.ErrInvalid {
+		t.Fatalf("positive VAD accepted as silence: %v", err)
+	}
+	receipt.Outcome = rules.NoRecoverableSpeech
+	*receipt.SpeechSeconds = 1
+	if _, err := speechResult(raw, 2, &receipt); err != session.ErrInvalid {
+		t.Fatalf("mismatched worker speech accepted: %v", err)
 	}
 }
