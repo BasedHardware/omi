@@ -14,15 +14,17 @@ type Pair struct {
 // Diff is one value-free difference. Key is available in-process for rule
 // matching and is deliberately excluded from reports.
 type Diff struct {
-	Key      Key    `json:"-"`
-	Case     string `json:"-"`
-	Boundary string `json:"boundary,omitempty"`
-	Path     string `json:"path"`
-	Kind     string `json:"kind"`
-	Class    string `json:"class"`
-	Label    string `json:"label"`
-	WhatIf   string `json:"what_if,omitempty"`
-	RuleID   string `json:"rule_id,omitempty"`
+	Key          Key      `json:"-"`
+	Case         string   `json:"-"`
+	Boundary     string   `json:"boundary,omitempty"`
+	Path         string   `json:"path"`
+	Kind         string   `json:"kind"`
+	Class        string   `json:"class"`
+	Label        string   `json:"label"`
+	WhatIf       string   `json:"what_if,omitempty"`
+	RuleID       string   `json:"rule_id,omitempty"`
+	Count        int      `json:"count,omitempty"`
+	RefusedRules []string `json:"-"`
 }
 
 // Finding is a side-specific validation or evidence failure.
@@ -31,6 +33,7 @@ type Finding struct {
 	Boundary string `json:"boundary,omitempty"`
 	Path     string `json:"path,omitempty"`
 	Label    string `json:"label"`
+	Count    int    `json:"count,omitempty"`
 }
 
 // RuleCount gives the result of evaluating one named rule.
@@ -70,16 +73,4 @@ func OwnerDigestKey(secret []byte, owner string) []byte {
 		return nil
 	}
 	return key
-}
-
-// Normalize orders the stream and canonicalizes issued token identities.
-func Normalize(records []Record) ([]Record, []Finding) {
-	// CLEANUP-NOTE: Contract stub, replaced by the comparator core.
-	return records, nil
-}
-
-// Compare checks the two decision streams and applies eligible named rules.
-func Compare(_, _ []Record, _ RuleSet) Report {
-	// CLEANUP-NOTE: Contract stub, replaced by the comparator core.
-	return Report{InputError: true}
 }
