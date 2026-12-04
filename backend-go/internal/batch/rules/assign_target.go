@@ -10,6 +10,7 @@ import (
 const assignmentGap = 120 * time.Second
 
 type assignSnapshot struct {
+	inputIndices map[string]int
 	AssignmentInput
 	excluded               map[string]bool
 	reads                  map[string]bool
@@ -17,6 +18,7 @@ type assignSnapshot struct {
 	isolated               bool
 	extentStart, extentEnd time.Time
 	indexPlanned           map[string]AssignmentWrite
+	custodyAnchor          string
 }
 
 func (s *assignSnapshot) document(path string) AssignmentRow {
@@ -59,14 +61,21 @@ func (s *assignSnapshot) anchor(id string) (string, AssignmentRow, error) {
 			return "", nil, AssignmentError("redirect_chain_too_long")
 		}
 	}
-	if s.Policy.Flatten && len(seen) == 0 && assignTruthy(row["deleted"]) &&
-		assignText(assignObject(row["smart_merge"]), "role") == "donor" {
-		return "", nil, AssignmentError("donor_tombstone_no_redirect")
-	}
-	if assignTruthy(row["deleted"]) || len(seen) > 0 && (row == nil || s.Policy.Flatten && hasSmartState && assignTruthy(row["discarded"])) {
-		return "", nil, AssignmentError("source_deleted")
+	if err := assignAnchorTerminus(row, len(seen) > 0, s.Policy.Flatten && hasSmartState, s.Policy.Flatten); err != nil {
+		return "", nil, err
 	}
 	return id, row, nil
+}
+
+func assignAnchorTerminus(row AssignmentRow, redirected, smartRedirect, flatten bool) error {
+	deleted := assignTruthy(row["deleted"])
+	if flatten && !redirected && deleted && assignText(assignObject(row["smart_merge"]), "role") == "donor" {
+		return AssignmentError("donor_tombstone_no_redirect")
+	}
+	if deleted || redirected && (row == nil || smartRedirect && assignTruthy(row["discarded"])) {
+		return AssignmentError("source_deleted")
+	}
+	return nil
 }
 
 type assignmentTarget struct {
@@ -98,23 +107,44 @@ func (s *assignSnapshot) target() (assignmentTarget, error) {
 	if redirectErr != nil {
 		return t, redirectErr
 	}
+	err = s.selectTarget(&t, redirected)
+	return t, err
+}
+
+func (s *assignSnapshot) selectTarget(t *assignmentTarget, redirected bool) error {
 	if t.id == "" && s.Policy.LiveOverlap {
 		t.id, t.row = s.chooseLive()
 	}
 	t.hint = t.id
-	if t.id != "" && ownID != t.id && assignTruthy(own["manual_speaker_assignments"]) {
-		return t, AssignmentError("superseded")
+	if t.id != "" && t.anchorID != t.id && assignTruthy(t.anchor["manual_speaker_assignments"]) {
+		return AssignmentError("superseded")
 	}
 	if redirected && !assignSamePartition(t.row, s.Incoming, s.Policy.CaptureCoverage) {
-		return t, AssignmentError("provenance_mismatch")
+		return AssignmentError("provenance_mismatch")
 	}
 	if !assignTargetUsable(t.row, s.Incoming, s.Policy) {
 		t.id, t.row = "", nil
+		if err := s.rerouteTarget(t.hint); err != nil {
+			return err
+		}
 	}
-	if own != nil && !assignSamePartition(own, s.Incoming, s.Policy.CaptureCoverage) {
-		return t, AssignmentError("provenance_mismatch")
+	if t.anchor != nil && !assignSamePartition(t.anchor, s.Incoming, s.Policy.CaptureCoverage) {
+		return AssignmentError("provenance_mismatch")
 	}
-	return t, nil
+	return nil
+}
+
+func (s *assignSnapshot) rerouteTarget(hint string) error {
+	if hint == "" || !s.LineageEligible || !s.Policy.LineageResolve {
+		return nil
+	}
+	if s.RediscoverOnReroute {
+		return AssignmentError("discovery_required")
+	}
+	for _, cid := range s.LiveCandidateIDs {
+		s.conversation(cid)
+	}
+	return nil
 }
 
 func assignSmartLineage(row AssignmentRow) bool {
@@ -306,10 +336,13 @@ func (s *assignSnapshot) match(t assignmentTarget) (assignMatch, error) {
 	if s.isolated {
 		m.start, m.end = s.extentStart, s.extentEnd
 	}
-	if t.id != "" {
+	switch {
+	case t.id != "":
 		m.rows[t.id] = t.row
 		m.includeTarget(s.Policy.RecordedTime)
-	} else if !s.excluded[t.anchorID] && assignTruthy(t.anchor["manual_speaker_assignments"]) {
+	case s.custodyAnchor != "":
+		m.receiptOwner = s.custodyAnchor
+	case !s.excluded[t.anchorID] && assignTruthy(t.anchor["manual_speaker_assignments"]):
 		m.receiptOwner = t.anchorID
 	}
 	for {

@@ -13,7 +13,7 @@ const assignMaxAncestors = 11
 // lineage before updating any inherited tombstone.
 func (s *assignSnapshot) assignAncestorPatches(m assignMatch, canonical string) (map[string]AssignmentRow, error) {
 	if !s.Policy.Flatten || len(m.rows) < 2 || assignText(assignObject(m.target.row["smart_merge"]), "role") != "survivor" {
-		return nil, nil
+		return map[string]AssignmentRow{}, nil
 	}
 	roots, err := assignAncestryRoots(m.rows, canonical)
 	if err != nil {

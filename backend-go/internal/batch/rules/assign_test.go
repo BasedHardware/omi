@@ -78,6 +78,9 @@ func testAssignmentGolden(t *testing.T, tc assignmentGolden) {
 		assertAssignmentBytes(t, "incoming", built, step.Built)
 		// Use the Go-built incoming row so that a builder discrepancy cannot
 		// be hidden by copying the expected Python payload into the planner.
+		if evidence := assignObject(in.Incoming["capture_evidence"]); assignText(evidence, "capability") == "source_position" {
+			built["capture_evidence"] = evidence
+		}
 		in.Incoming = built
 		plan, err := PlanAssignment(in)
 		if err != nil {

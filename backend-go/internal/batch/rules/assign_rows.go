@@ -46,6 +46,7 @@ type AssignmentOutput struct {
 // AssignmentPolicy contains the resolved rollout decisions used within the
 // pure body. The caller supplies one snapshot for the whole attempt.
 type AssignmentPolicy struct {
+	ProcessingHold, LineageResolve                                           bool
 	LiveOverlap, LiveDedupe, SafetyWAL, RecordedTime, V3, VendorTurns        bool
 	RequireLiveTarget, RedriveTarget, MergeBeforeProcessing, CaptureCoverage bool
 	OccasionRelevance, ManualEndMarker, SuppressSummaryDebt                  bool
@@ -56,8 +57,11 @@ type AssignmentPolicy struct {
 // AssignmentInput carries the decoded transaction snapshot. Missing documents
 // must be covered by the adapter's read witnesses before the plan is applied.
 type AssignmentInput struct {
-	Coverage  *AssignmentCoverage
-	ArrivalAt time.Time
+	LineageBinding                       string
+	LineageEligible, RediscoverOnReroute bool
+	CaptureClockOffset                   float64
+	Coverage                             *AssignmentCoverage
+	ArrivalAt                            time.Time
 	// StoredBytes returns the projected protected document size after a write.
 	StoredBytes           func(path string, current AssignmentRow, write AssignmentWrite) int
 	RequireReadWitnesses  bool
