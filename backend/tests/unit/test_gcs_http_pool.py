@@ -225,11 +225,19 @@ def test_private_sync_caller_skips_shared_batch_readers(monkeypatch):
     plumbing(
         'utils.batch_pipeline.source_audio', 'read_reference', 'def read_reference(walk):\n    return call(walk)\n'
     )
+    # Framed raw-live reads fetch custody manifests inside the shared frame table.
+    plumbing(
+        'utils.other.audio_frame_table', '_manifest', 'def _manifest(walk):\n    return walk(inspect.currentframe())\n'
+    )
+
+    def playback_workload():
+        return namespace['_manifest'](usage._first_party_caller)
 
     def record_language_workload():
         return namespace['read_reference'](usage._first_party_caller)
 
     monkeypatch.setattr(usage, '_callers', set())
     assert record_language_workload() == f'{__name__}:record_language_workload'
+    assert playback_workload() == f'{__name__}:playback_workload'
     monkeypatch.setattr(usage, '_PLUMBING_MODULES', frozenset({usage.__name__}))
     assert record_language_workload() == 'utils.batch_pipeline.leaf_timings:call'

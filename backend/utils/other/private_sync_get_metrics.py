@@ -45,6 +45,7 @@ _PLUMBING_MODULES = frozenset(
         'utils.other.storage',
         'utils.other.local_storage',
         'utils.other.audio_chunks',
+        'utils.other.audio_frame_table',
         # Shared batch readers and their timing wrapper: without these, every retained-audio
         # read would be attributed to the helper instead of the workload that asked for it.
         'utils.batch_pipeline.leaf_timings',
