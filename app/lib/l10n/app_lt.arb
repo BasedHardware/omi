@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Bendrinti įrašymo patikimumo ataskaitas",
-    "chunkTimelineSharingDescription": "Maždaug kas 12 valandų siųskite „Omi“ pagalbos komandai tikslų segmentų įrašymo laiką, įkėlimo ir patvirtinimo būseną bei įrenginio būklę. Su jūsų paskyra susietos ataskaitos saugomos 30 dienų. Jose nėra garso ar pokalbių teksto. Ataskaita siunčiama ir atidarius šį ekraną, ne dažniau kaip kartą per minutę.",
+    "chunkTimelineSharingDescription": "Siųskite įrašymo laiką, įkėlimo būseną ir įrenginio būklę „Omi“ pagalbai, kad ji galėtų ištirti dingusius įrašus. Ataskaitose nėra garso ar išklotinių.",
     "@@locale": "lt",
     "sessionExpiredSignInAgain": "Seanso laikas baigėsi — prisijunkite dar kartą.",
     "@captureRecordingError": {
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Ekrano laikas",
     "recapScreenTimeExplainer": "Iš „Omi for Mac“. Pertraukos, ilgesnės nei 5 minutės, neįskaičiuojamos.",
     "recapNoMemories": "Šioje santraukoje naujų prisiminimų nėra.",
-    "recapNoTasks": "Šioje santraukoje naujų užduočių nėra."
+    "recapNoTasks": "Šioje santraukoje naujų užduočių nėra.",
+    "newOwnerOfferTitle": "Prieš išeidami",
+    "newOwnerOfferSubtitle": "Gaukite pirmuosius Omi Pro metus už vienkartinę kainą naujiems savininkams.",
+    "newOwnerOfferPeriod": "už pirmuosius metus",
+    "newOwnerOfferThen": "Vėliau {regular}/metus. Atšaukite bet kada.",
+    "newOwnerOfferEnds": "Pasiūlymas baigiasi {date}",
+    "newOwnerOfferCta": "Pasinaudoti pasiūlymu",
+    "newOwnerOfferFinePrint": "Šiandien nuskaičiuojama {price}. Atnaujinama už {regular}/metus, nebent atšauksite skiltyje „Nustatymai > Planas ir naudojimas“.",
+    "newOwnerOfferRowMinutesMeta": "Pirmieji Pro metai už {price} iki {date}",
+    "newOwnerOfferLastDayTitle": "Paskutinė naujo savininko kainos diena",
+    "newOwnerOfferLastDayMeta": "Pirmųjų Pro metų kaina {price} galioja iki {date}"
 }

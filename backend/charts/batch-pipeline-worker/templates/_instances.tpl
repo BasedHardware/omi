@@ -79,3 +79,22 @@ on nodes the owner left free. The OD instance above is unchanged. */ -}}
 {{- end -}}
 {{- toYaml $instances -}}
 {{- end -}}
+
+{{/* SCA-6363: the cap on the ready count the HPA reads. Every HPA on this release reads the same
+summed count with an AverageValue target, so it recommends ceil(count / capacityTarget) replicas
+unless count / (capacityTarget x current) is within the controller tolerance of 1. At twice
+maxReplicas x capacityTarget that ratio is at least 2 for every current <= maxReplicas, past any
+tolerance below 1, and the recommendation is at least 2 x maxReplicas, clamped to maxReplicas: every
+count at or above the cap gives maxReplicas, as the true count would. The largest such point over
+the HPA instances serves them all. Empty (uncapped) when autoscaling is off. */}}
+{{- define "batch-pipeline-worker.readyCountHpaCap" -}}
+{{- if .Values.autoscaling.enabled -}}
+{{- $cap := 0 -}}
+{{- range (include "batch-pipeline-worker.instances" . | fromYamlArray) -}}
+{{- if not (hasKey . "fixedReplicas") -}}
+{{- $cap = max $cap (mul 2 (int .maxReplicas) (int .capacityTarget)) -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (int $cap) 0 }}{{ $cap }}{{ end -}}
+{{- end -}}
+{{- end -}}

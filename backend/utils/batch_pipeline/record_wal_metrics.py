@@ -32,7 +32,7 @@ settled_speech_seconds = Counter(
     'omi_record_wal_handoff_settled_speech_seconds_total',
     'Phone-copy speech seconds proven heard by the record at settlement',
 )
-pending = _SampleGauge('omi_record_wal_handoff_pending_files', 'Reserved/unsettled WAL originals; capped at 10001')
+pending = _SampleGauge('omi_record_wal_handoff_pending_files', 'Exact count of reserved/unsettled WAL originals')
 pending_bytes = _SampleGauge('omi_record_wal_handoff_pending_bytes', 'Reserved WAL bytes including crash orphans')
 capacity_refusals = Counter(
     'omi_record_wal_handoff_capacity_refusals_total', 'WAL admission stopped by pending quota', ['scope']

@@ -13,7 +13,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Približno vsakih 12 ur pošljite podpori Omi natančne čase snemanja odsekov, stanje nalaganja in potrditve ter stanje naprave. Poročila so povezana z vašim računom, hranijo se 30 dni in ne vsebujejo zvoka ali besedila pogovorov. Poročilo se pošlje tudi ob odprtju tega zaslona, največ enkrat na minuto.';
+      'Podpori Omi pošljite čase snemanja, stanje nalaganja in stanje naprave, da lahko razišče manjkajoče posnetke. Poročila ne vsebujejo zvoka ali prepisov.';
 
   @override
   String get sessionExpiredSignInAgain => 'Seja je potekla — znova se prijavite.';
@@ -16677,4 +16677,44 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'V tem povzetku ni novih nalog.';
+
+  @override
+  String get newOwnerOfferTitle => 'Preden odideš';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Pridobi prvo leto Omi Pro po enkratni ceni za nove lastnike.';
+
+  @override
+  String get newOwnerOfferPeriod => 'za prvo leto';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Nato $regular/leto. Prekliči kadar koli.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Ponudba se konča $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Izkoristi ponudbo';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Danes bo bremenjeno $price. Naročnina se podaljša po $regular/leto, razen če prekličeš v »Nastavitve > Načrt in uporaba«.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Prvo leto Pro za $price do $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Zadnji dan cene za nove lastnike';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Cena $price za prvo leto Pro se konča $date';
+  }
 }

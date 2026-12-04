@@ -1,4 +1,5 @@
 name: Mobile daily train
+run-name: "Mobile daily train scope=${{ inputs.platform || 'legacy' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}"
 
 # Codemagic schedules live only in its UI, so the daily store train is dispatched
 # from here: one Codemagic `mobile-daily-train` run per day on main. The train
@@ -14,14 +15,18 @@ name: Mobile daily train
 # `Omi mobile daily release gate`, collector
 # ~/.hermes/scripts/omi-mobile-daily-release-check.py): the gate audits the
 # candidate against the live store baseline (PostHog guardrail rates, jank and
-# relaunch proxies, health endpoints, release-notes preflight) and only a green
-# verdict dispatches this workflow. The fixed 14:00 UTC schedule was removed
+# relaunch proxies, health endpoints, release-notes preflight) and scopes one
+# dispatch to the platforms that clear. The fixed 14:00 UTC schedule was removed
 # 2026-10-14 so an ungated train can no longer fire on a bad candidate.
 # Manual dispatch (workflow_dispatch, with optional dry_run) remains available.
 
 on:
   workflow_dispatch:
     inputs:
+      platform:
+        description: "Admitted platform (ios, android, or both). Scoped live runs require an exact pin for each selected platform."
+        type: string
+        default: ""
       dry_run:
         description: Read store state and print the plan without submitting or drafting
         type: boolean
@@ -68,24 +73,18 @@ jobs:
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
           CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID || '66c95e6ec76853c447b8bcbb' }}
           TRAIN_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+          TRAIN_PLATFORM: ${{ inputs.platform }}
           TRAIN_PIN_IOS: ${{ inputs.pin_ios }}
           TRAIN_PIN_ANDROID: ${{ inputs.pin_android }}
           TRAIN_CAPTURE_HEALTH_OVERRIDE: ${{ inputs.capture_health_override }}
         run: |
           set -euo pipefail
-          PIN_IOS_FLAG=""
-          if [ -n "$TRAIN_PIN_IOS" ]; then
-            PIN_IOS_FLAG="--pin-ios $TRAIN_PIN_IOS"
-          fi
-          PIN_ANDROID_FLAG=""
-          if [ -n "$TRAIN_PIN_ANDROID" ]; then
-            PIN_ANDROID_FLAG="--pin-android $TRAIN_PIN_ANDROID"
-          fi
           python3 .github/scripts/dispatch_mobile_daily_train.py \
             --app-id "$CODEMAGIC_APP_ID" \
             --dry-run "$TRAIN_DRY_RUN" \
-            $PIN_IOS_FLAG \
-            $PIN_ANDROID_FLAG \
+            --platform "$TRAIN_PLATFORM" \
+            --pin-ios "$TRAIN_PIN_IOS" \
+            --pin-android "$TRAIN_PIN_ANDROID" \
             --capture-health-override "$TRAIN_CAPTURE_HEALTH_OVERRIDE" | tee "$RUNNER_TEMP/dispatch.txt"
           {
             echo "### Mobile daily train"

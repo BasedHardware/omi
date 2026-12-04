@@ -13,7 +13,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'ಸುಮಾರು ಪ್ರತಿ 12 ಗಂಟೆಗಳಿಗೊಮ್ಮೆ ಪ್ರತಿ ಭಾಗದ ನಿಖರ ರೆಕಾರ್ಡಿಂಗ್ ಸಮಯ, ಅಪ್‌ಲೋಡ್ ಮತ್ತು ದೃಢೀಕರಣದ ಸ್ಥಿತಿ ಹಾಗೂ ಸಾಧನದ ಸ್ಥಿತಿಯನ್ನು Omi ಬೆಂಬಲ ತಂಡದೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಿ. ವರದಿಗಳನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಲಿಂಕ್ ಮಾಡಿ 30 ದಿನಗಳವರೆಗೆ ಇರಿಸಲಾಗುತ್ತದೆ. ಅವುಗಳಲ್ಲಿ ಆಡಿಯೋ ಅಥವಾ ಸಂಭಾಷಣೆಯ ಪಠ್ಯ ಇರುವುದಿಲ್ಲ. ಈ ಪರದೆಯನ್ನು ತೆರೆದಾಗಲೂ ವರದಿಯನ್ನು ಕಳುಹಿಸಲಾಗುತ್ತದೆ, ಪ್ರತಿ ನಿಮಿಷಕ್ಕೆ ಹೆಚ್ಚೆಂದರೆ ಒಮ್ಮೆ.';
+      'ಕಾಣೆಯಾದ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಪರಿಶೀಲಿಸಲು ರೆಕಾರ್ಡಿಂಗ್ ಸಮಯ, ಅಪ್‌ಲೋಡ್ ಸ್ಥಿತಿ ಮತ್ತು ಸಾಧನದ ಸ್ಥಿತಿಯನ್ನು Omi ಬೆಂಬಲ ತಂಡಕ್ಕೆ ಕಳುಹಿಸಿ. ವರದಿಗಳಲ್ಲಿ ಆಡಿಯೊ ಅಥವಾ ಲಿಪ್ಯಂತರ ಇರುವುದಿಲ್ಲ.';
 
   @override
   String get sessionExpiredSignInAgain => 'ಸೆಷನ್ ಅವಧಿ ಮುಗಿದಿದೆ — ಮತ್ತೆ ಸೈನ್ ಇನ್ ಮಾಡಿ.';
@@ -16701,4 +16701,44 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'ಈ ರಿಕ್ಯಾಪ್‌ನಲ್ಲಿ ಹೊಸ ಕಾರ್ಯಗಳಿಲ್ಲ.';
+
+  @override
+  String get newOwnerOfferTitle => 'ಹೋಗುವ ಮೊದಲು';
+
+  @override
+  String get newOwnerOfferSubtitle => 'ಹೊಸ ಮಾಲೀಕರಿಗಾಗಿ ಒಮ್ಮೆ ಮಾತ್ರ ಸಿಗುವ ಬೆಲೆಯಲ್ಲಿ Omi Pro ನ ಮೊದಲ ವರ್ಷ ಪಡೆಯಿರಿ.';
+
+  @override
+  String get newOwnerOfferPeriod => 'ಮೊದಲ ವರ್ಷಕ್ಕೆ';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'ನಂತರ $regular/ವರ್ಷ. ಯಾವಾಗ ಬೇಕಾದರೂ ರದ್ದುಗೊಳಿಸಿ.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ಆಫರ್ $date ರಂದು ಮುಕ್ತಾಯ';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'ಆಫರ್ ಪಡೆಯಿರಿ';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'ಇಂದು $price ಶುಲ್ಕ ವಿಧಿಸಲಾಗುತ್ತದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳು > ಯೋಜನೆ ಮತ್ತು ಬಳಕೆ ಯಲ್ಲಿ ರದ್ದು ಮಾಡದಿದ್ದರೆ $regular/ವರ್ಷ ದರದಲ್ಲಿ ನವೀಕರಿಸಲಾಗುತ್ತದೆ.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro ನ ಮೊದಲ ವರ್ಷ $price ಗೆ, $date ರವರೆಗೆ';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'ಹೊಸ ಮಾಲೀಕರ ಬೆಲೆಯ ಕೊನೆಯ ದಿನ';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$price ಗೆ Pro ನ ಮೊದಲ ವರ್ಷದ ಆಫರ್ $date ರಂದು ಮುಕ್ತಾಯ';
+  }
 }

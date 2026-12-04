@@ -13,7 +13,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Del nøyaktige opptakstider for hvert segment, status for opplasting og bekreftelse samt enhetens tilstand med Omi-brukerstøtte omtrent hver 12. time. Rapportene knyttes til kontoen din, lagres i 30 dager og inneholder verken lyd eller samtaletekst. Det sendes også en rapport når du åpner denne skjermen, høyst én gang i minuttet.';
+      'Send opptakstidspunkter, opplastingsstatus og enhetens tilstand til Omi-brukerstøtte for å undersøke manglende opptak. Rapportene inneholder verken lyd eller transkripsjoner.';
 
   @override
   String get sessionExpiredSignInAgain => 'Økten er utløpt — logg på igjen.';
@@ -16653,4 +16653,44 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Ingen nye oppgaver i denne oppsummeringen.';
+
+  @override
+  String get newOwnerOfferTitle => 'Før du går';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Få ditt første år med Omi Pro til en engangspris for nye eiere.';
+
+  @override
+  String get newOwnerOfferPeriod => 'det første året';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Deretter $regular/år. Avbryt når som helst.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Tilbudet avsluttes $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Få tilbudet';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price belastes i dag. Fornyes til $regular/år med mindre du avbryter under Innstillinger > Abonnement og forbruk.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Første år med Pro for $price frem til $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Siste dag med prisen for nye eiere';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Tilbudet på $price for første år med Pro avsluttes $date';
+  }
 }

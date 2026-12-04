@@ -197,379 +197,350 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"record_pending\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"record_pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"record_pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"record_pending\"} < 1800)) or vector(0)",
+      "expression": "(((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"in\",queue=~\"finalization_dead_letters\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"finalization_dead_letters\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"done\",queue=~\"finalization_dead_letters\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"finalization_dead_letters\"}))))) > on(queue) clamp_min((0.05 * omi_queue_runnable_depth{queue=~\"finalization_dead_letters\"} or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"finalization_dead_letters\"}))), 10)",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_runnable_depth",
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch record_pending: oldest row older than 1123200s",
-      "owner_uid": "omi-census-age-b-record_pending",
+      "owner_title": "Queue growth (10)",
+      "owner_uid": "omi-flow-growth-10",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"retry\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"retry\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"retry\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"retry\"} < 1800)) or vector(0)",
+      "expression": "(((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"in\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_allowance|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|demand|conversations_v3|summary_debt|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_allowance|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|demand|conversations_v3|summary_debt|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"done\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_allowance|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|demand|conversations_v3|summary_debt|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_allowance|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|demand|conversations_v3|summary_debt|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure\"})))) + ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"released\",queue=~\"record_wal_handoff|record_seal|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|demand|conversations_v3|summary_debt|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_allowance|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|demand|conversations_v3|summary_debt|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"parked\",queue=~\"record_wal_handoff|record_seal|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|demand|conversations_v3|summary_debt|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_allowance|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|demand|conversations_v3|summary_debt|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure\"}))))) > on(queue) clamp_min((0.05 * omi_queue_runnable_depth{queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_allowance|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|demand|conversations_v3|summary_debt|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure\"} or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_allowance|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|demand|conversations_v3|summary_debt|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure\"}))), 100) or ((omi_queue_runnable_depth{queue=~\"conversation_finalization|vector_repair_outbox|dream_due|frame_deletion_outbox|conversation_batch_purge\"} - omi_queue_runnable_depth{queue=~\"conversation_finalization|vector_repair_outbox|dream_due|frame_deletion_outbox|conversation_batch_purge\"} offset 24h) > clamp_min(0.05 * omi_queue_runnable_depth{queue=~\"conversation_finalization|vector_repair_outbox|dream_due|frame_deletion_outbox|conversation_batch_purge\"}, 100))",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_runnable_depth",
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch retry: oldest row older than 21600s",
-      "owner_uid": "omi-census-age-b-retry",
+      "owner_title": "Queue growth (100)",
+      "owner_uid": "omi-flow-growth-100",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"result_ready\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"result_ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"result_ready\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"result_ready\"} < 1800)) or vector(0)",
+      "expression": "(((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"in\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"done\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) + ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"released\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"parked\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}))))) > on(queue) clamp_min((0.05 * omi_queue_runnable_depth{queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"} or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}))), 500)",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_runnable_depth",
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch result_ready: oldest row older than 7200s",
-      "owner_uid": "omi-census-age-b-result_ready",
+      "owner_title": "Queue growth (500)",
+      "owner_uid": "omi-flow-growth-500",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"vendor_held\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"vendor_held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"vendor_held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"vendor_held\"} < 1800)) or vector(0)",
+      "expression": "(((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"in\",queue=~\"batch_backlog_release|record_projection_rebuild|enrichment_outbox|memory_outbox\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"batch_backlog_release|record_projection_rebuild|enrichment_outbox|memory_outbox\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"done\",queue=~\"batch_backlog_release|record_projection_rebuild|enrichment_outbox|memory_outbox\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"batch_backlog_release|record_projection_rebuild|enrichment_outbox|memory_outbox\"})))) + ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"released\",queue=~\"batch_backlog_release|record_projection_rebuild|enrichment_outbox|memory_outbox\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"batch_backlog_release|record_projection_rebuild|enrichment_outbox|memory_outbox\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"parked\",queue=~\"batch_backlog_release|record_projection_rebuild|enrichment_outbox|memory_outbox\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"batch_backlog_release|record_projection_rebuild|enrichment_outbox|memory_outbox\"}))))) > on(queue) clamp_min((0.05 * omi_queue_runnable_depth{queue=~\"batch_backlog_release|record_projection_rebuild|enrichment_outbox|memory_outbox\"} or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"batch_backlog_release|record_projection_rebuild|enrichment_outbox|memory_outbox\"}))), 5000) or ((omi_queue_runnable_depth{queue=~\"record_projection_rebuild\"} - omi_queue_runnable_depth{queue=~\"record_projection_rebuild\"} offset 24h) > clamp_min(0.05 * omi_queue_runnable_depth{queue=~\"record_projection_rebuild\"}, 5000))",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_runnable_depth",
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch vendor_held: oldest row older than 86400s",
-      "owner_uid": "omi-census-age-b-vendor_held",
+      "owner_title": "Queue growth (5000)",
+      "owner_uid": "omi-flow-growth-5000",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"quarantined\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"quarantined\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"quarantined\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"quarantined\"} < 1800)) or vector(0)",
+      "expression": "(((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"in\",queue=~\"batch_jobs|batch_result_ready|batch_quarantine|batch_recovery|batch_projection|provider_stt_outbox\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"batch_jobs|batch_result_ready|batch_quarantine|batch_recovery|batch_projection|provider_stt_outbox\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"done\",queue=~\"batch_jobs|batch_result_ready|batch_quarantine|batch_recovery|batch_projection|provider_stt_outbox\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"batch_jobs|batch_result_ready|batch_quarantine|batch_recovery|batch_projection|provider_stt_outbox\"})))) + ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"released\",queue=~\"batch_jobs|batch_result_ready|batch_quarantine|batch_recovery|batch_projection|provider_stt_outbox\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"batch_jobs|batch_result_ready|batch_quarantine|batch_recovery|batch_projection|provider_stt_outbox\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"parked\",queue=~\"batch_jobs|batch_result_ready|batch_quarantine|batch_recovery|batch_projection|provider_stt_outbox\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"batch_jobs|batch_result_ready|batch_quarantine|batch_recovery|batch_projection|provider_stt_outbox\"}))))) > on(queue) clamp_min((0.05 * omi_queue_runnable_depth{queue=~\"batch_jobs|batch_result_ready|batch_quarantine|batch_recovery|batch_projection|provider_stt_outbox\"} or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"batch_jobs|batch_result_ready|batch_quarantine|batch_recovery|batch_projection|provider_stt_outbox\"}))), 20000)",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_runnable_depth",
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch quarantined: oldest row older than 86400s",
-      "owner_uid": "omi-census-age-b-quarantined",
+      "owner_title": "Queue growth (20000)",
+      "owner_uid": "omi-flow-growth-20000",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"privacy_blocked\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"privacy_blocked\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"privacy_blocked\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"privacy_blocked\"} < 1800)) or vector(0)",
+      "expression": "(sum by (queue) (omi_queue_window_rows{window=\"1h\",event=\"in\",queue=~\"finalization_dead_letters\"}) > 0) and on(queue) (((sum by (queue) (omi_queue_window_rows{window=\"1h\",event=\"done\",queue=~\"finalization_dead_letters\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"1h\",event=\"in\",queue=~\"finalization_dead_letters\"}))) == 0)",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch privacy_blocked: oldest row older than 86400s",
-      "owner_uid": "omi-census-age-b-privacy_blocked",
+      "owner_title": "Queue no-drain (1)",
+      "owner_uid": "omi-flow-no-drain-1",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"provider_pending\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"provider_pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"provider_pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"provider_pending\"} < 1800)) or vector(0)",
+      "expression": "(sum by (queue) (omi_queue_window_rows{window=\"1h\",event=\"in\",queue=~\"batch_backlog_release\"}) > 0) and on(queue) (((sum by (queue) (omi_queue_window_rows{window=\"1h\",event=\"done\",queue=~\"batch_backlog_release\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"1h\",event=\"in\",queue=~\"batch_backlog_release\"}))) == 0) or label_replace((sum(increase(omi_batch_pipeline_backlog_refused_total{project_id=\"based-hardware\",reason=~\"missing|closed|stale\"}[1h])) > 0), \"queue\", \"batch_backlog_release\", \"\", \"\")",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_batch_pipeline_backlog_refused_total",
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch provider_pending: oldest row older than 604800s",
-      "owner_uid": "omi-census-age-b-provider_pending",
+      "owner_title": "Queue no-drain (1-page)",
+      "owner_uid": "omi-flow-no-drain-1-page",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"provider_running\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"provider_running\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"provider_running\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"provider_running\"} < 1800)) or vector(0)",
+      "expression": "(sum by (queue) (omi_queue_window_rows{window=\"3h\",event=\"in\",queue=~\"memory_outbox\"}) > 0) and on(queue) (((sum by (queue) (omi_queue_window_rows{window=\"3h\",event=\"done\",queue=~\"memory_outbox\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"3h\",event=\"in\",queue=~\"memory_outbox\"}))) == 0)",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch provider_running: oldest row older than 21600s",
-      "owner_uid": "omi-census-age-b-provider_running",
+      "owner_title": "Queue no-drain (3)",
+      "owner_uid": "omi-flow-no-drain-3",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"record_recovery_waiting\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"record_recovery_waiting\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"record_recovery_waiting\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"record_recovery_waiting\"} < 1800)) or vector(0)",
+      "expression": "(sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"in\",queue!~\"batch_backlog_release|finalization_dead_letters|memory_outbox|privacy_late_erasure|tasks-account-deletion\"}) > 0) and on(queue) (((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"done\",queue!~\"batch_backlog_release|finalization_dead_letters|memory_outbox|privacy_late_erasure|tasks-account-deletion\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"in\",queue!~\"batch_backlog_release|finalization_dead_letters|memory_outbox|privacy_late_erasure|tasks-account-deletion\"}))) == 0) or ((omi_queue_runnable_depth{queue=~\"conversation_finalization|record_projection_rebuild|vector_repair_outbox|dream_due|frame_deletion_outbox|conversation_batch_purge\"} - omi_queue_runnable_depth{queue=~\"conversation_finalization|record_projection_rebuild|vector_repair_outbox|dream_due|frame_deletion_outbox|conversation_batch_purge\"} offset 6h > 0) unless on(queue) (sum by(queue) (omi_queue_window_rows{window=\"6h\",event=\"done\",queue=~\"conversation_finalization|record_projection_rebuild|vector_repair_outbox|dream_due|frame_deletion_outbox|conversation_batch_purge\"}) > 0))",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_runnable_depth",
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch record_recovery_waiting: oldest row older than 86400s",
-      "owner_uid": "omi-census-age-b-record_recovery_waiting",
+      "owner_title": "Queue no-drain (6)",
+      "owner_uid": "omi-flow-no-drain-6",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch_projection\",state=\"pending\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"pending\"} < 1800)) or vector(0)",
+      "expression": "(sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"in\",queue=~\"privacy_late_erasure|tasks-account-deletion\"}) > 0) and on(queue) (((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"done\",queue=~\"privacy_late_erasure|tasks-account-deletion\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"in\",queue=~\"privacy_late_erasure|tasks-account-deletion\"}))) == 0) or (label_replace((max(omi_batch_pipeline_privacy_post_window_pending{project_id=\"based-hardware\",phase=~\"artifact_proof|artifact_execution\"} and ignoring(job) (omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds{project_id=\"based-hardware\",phase=~\"artifact_proof|artifact_execution\"} == on(phase) group_left() max by(phase) (omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds{project_id=\"based-hardware\",phase=~\"artifact_proof|artifact_execution\"})) and ignoring(job) (omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds{project_id=\"based-hardware\",phase=~\"artifact_proof|artifact_execution\"} > time()-1800)) > 0), \"queue\", \"privacy_late_erasure\", \"\", \"\") unless on(queue) (sum by(queue) (omi_queue_window_rows{window=\"6h\",event=\"done\",queue=~\"privacy_late_erasure\"}) > 0))",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_batch_pipeline_privacy_post_window_pending",
+        "omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds",
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch_projection pending: oldest row older than 3600s",
-      "owner_uid": "omi-census-age-p-pending",
+      "owner_title": "Queue no-drain (6-page)",
+      "owner_uid": "omi-flow-no-drain-6-page",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch_projection\",state=\"persisted\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"persisted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"persisted\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"persisted\"} < 1800)) or vector(0)",
+      "expression": "absent_over_time(omi_queue_input_observed{queue=\"batch_backlog_release\"}[2h]) or absent_over_time(omi_queue_input_observed{queue=\"finalization_dead_letters\"}[2h])",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_input_observed"
       ],
-      "owner_title": "Batch batch_projection persisted: oldest row older than 3600s",
-      "owner_uid": "omi-census-age-p-persisted",
+      "owner_title": "Queue silence (1)",
+      "owner_uid": "omi-flow-silence-1",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch_projection\",state=\"ready\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"ready\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"ready\"} < 1800)) or vector(0)",
+      "expression": "absent_over_time(omi_queue_input_observed{queue=\"memory_outbox\"}[6h])",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_input_observed"
       ],
-      "owner_title": "Batch batch_projection ready: oldest row older than 7200s",
-      "owner_uid": "omi-census-age-p-ready",
+      "owner_title": "Queue silence (3)",
+      "owner_uid": "omi-flow-silence-3",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch_projection\",state=\"quarantine_held\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"quarantine_held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"quarantine_held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_projection\",state=\"quarantine_held\"} < 1800)) or vector(0)",
+      "expression": "absent_over_time(omi_queue_input_observed{queue=\"record_wal_handoff\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"record_seal\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"cap_hold\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"processing_backlog\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"processing_backlog_choices\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"sync_redrive_required\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"sync_backfill_pending\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"sync_dead_letters\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_jobs\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_result_ready\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_quarantine\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_recovery\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_allowance\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_projection\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"provider_stt_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"speaker_final_pass\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"pipeline_ledger\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"privacy_late_erasure\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversation_finalization\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"record_projection_rebuild\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"demand\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversations_v3\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"enrichment_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"summary_debt\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"vector_repair_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"dream_due\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"dream_dirty\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"candidate_integration_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"task_recurrence_inbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"transcript_part_retirement\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"frame_deletion_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversation_batch_purge\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversation_erasure\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-account-deletion\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-audio-merge\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-batch-quarantine-recovery\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversation-erasure\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversation-finalization\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-backfill\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-memory\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-summary\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-user\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-enrichment\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-enrichment-first-week\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-enrichment-fresh\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-provider-stt\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-backfill\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-jobs\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-backfill-fresh\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-jobs-fresh\"}[12h])",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_input_observed"
       ],
-      "owner_title": "Batch batch_projection quarantine_held: oldest row older than 86400s",
-      "owner_uid": "omi-census-age-p-quarantine_held",
+      "owner_title": "Queue silence (6)",
+      "owner_uid": "omi-flow-silence-6",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch_recovery\",state=\"held\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"held\"} < 1800)) or vector(0)",
+      "expression": "(sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}) / (sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}) + ((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"done\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) > 0.5) and on(queue) ((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}) + ((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"done\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) >= 20)",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch batch_recovery held: oldest row older than 86400s",
-      "owner_uid": "omi-census-age-r-held",
+      "owner_title": "Queue waste (6)",
+      "owner_uid": "omi-flow-waste-6",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch_recovery\",state=\"prepared\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"prepared\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"prepared\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"prepared\"} < 1800)) or vector(0)",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"paid_cap\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_hold_review_by_seconds"
       ],
-      "owner_title": "Batch batch_recovery prepared: oldest row older than 3600s",
-      "owner_uid": "omi-census-age-r-prepared",
+      "owner_title": "Review paid_cap hold",
+      "owner_uid": "omi-hold-paid_cap",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch_recovery\",state=\"running\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"running\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"running\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"running\"} < 1800)) or vector(0)",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"allowance\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_hold_review_by_seconds"
       ],
-      "owner_title": "Batch batch_recovery running: oldest row older than 3600s",
-      "owner_uid": "omi-census-age-r-running",
+      "owner_title": "Review allowance hold",
+      "owner_uid": "omi-hold-allowance",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch_recovery\",state=\"failed_held\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"failed_held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"failed_held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch_recovery\",state=\"failed_held\"} < 1800)) or vector(0)",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"provider_policy\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_hold_review_by_seconds"
       ],
-      "owner_title": "Batch batch_recovery failed_held: oldest row older than 86400s",
-      "owner_uid": "omi-census-age-r-failed_held",
+      "owner_title": "Review provider_policy hold",
+      "owner_uid": "omi-hold-provider_policy",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"provider_outbox\",state=\"open\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"provider_outbox\",state=\"open\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"provider_outbox\",state=\"open\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"provider_outbox\",state=\"open\"} < 1800)) or vector(0)",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"staged_transcript\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_hold_review_by_seconds"
       ],
-      "owner_title": "Batch provider_outbox open: oldest row older than 86400s",
-      "owner_uid": "omi-census-age-po-open",
+      "owner_title": "Review staged_transcript hold",
+      "owner_uid": "omi-hold-staged_transcript",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"enrichment_outbox\",state=\"pending\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"enrichment_outbox\",state=\"pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"enrichment_outbox\",state=\"pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"enrichment_outbox\",state=\"pending\"} < 1800)) or vector(0)",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"quarantine\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_hold_review_by_seconds"
       ],
-      "owner_title": "Batch enrichment_outbox pending: oldest row older than 86400s",
-      "owner_uid": "omi-census-age-eo-pending",
+      "owner_title": "Review quarantine hold",
+      "owner_uid": "omi-hold-quarantine",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"cap_hold\",state=\"staging\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"cap_hold\",state=\"staging\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"cap_hold\",state=\"staging\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"cap_hold\",state=\"staging\"} < 1800)) or vector(0)",
+      "expression": "time() - max(omi_queue_hold_review_by_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",hold=\"enrichment_age_gate\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_hold_review_by_seconds"
       ],
-      "owner_title": "Batch cap_hold staging: oldest row older than 3600s",
-      "owner_uid": "omi-census-age-ch-staging",
+      "owner_title": "Review enrichment_age_gate hold",
+      "owner_uid": "omi-hold-enrichment_age_gate",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"cap_hold\",state=\"sealing\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"cap_hold\",state=\"sealing\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"cap_hold\",state=\"sealing\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"cap_hold\",state=\"sealing\"} < 1800)) or vector(0)",
+      "expression": "(label_replace(max(omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"}))) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"privacy_late_erasure\",state=\"account_deleted\"} > time() - 1800)), \"queue\", \"privacy_late_erasure\", \"\", \"\")) > 86400",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
         "omi_batch_pipeline_census_state_observed_at_seconds",
         "omi_batch_pipeline_census_state_oldest_age_seconds"
       ],
-      "owner_title": "Batch cap_hold sealing: oldest row older than 3600s",
-      "owner_uid": "omi-census-age-ch-sealing",
+      "owner_title": "Account erasure older than 24 hours",
+      "owner_uid": "omi-erasure-account-deadline",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"pipeline_ledger\",state=\"capturing\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"capturing\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"capturing\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"capturing\"} < 1800)) or vector(0)",
+      "expression": "(label_replace(max(omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"}))) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} > time() - 1800)), \"queue\", \"batch_result_ready\", \"\", \"\")) > 51 * 86400",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
         "omi_batch_pipeline_census_state_observed_at_seconds",
         "omi_batch_pipeline_census_state_oldest_age_seconds"
       ],
-      "owner_title": "Batch pipeline_ledger capturing: oldest row older than 21600s",
-      "owner_uid": "omi-census-age-pl-capturing",
+      "owner_title": "Staged transcript approaching the 60-day lifecycle",
+      "owner_uid": "omi-staged-transcript-deadline",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"pipeline_ledger\",state=\"sealed\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"sealed\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"sealed\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"sealed\"} < 1800)) or vector(0)",
+      "expression": "sum(omi_queue_window_rows{queue=\"batch_allowance\",event=\"parked\",window=\"1h\"}) > 10000",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch pipeline_ledger sealed: oldest row older than 3600s",
-      "owner_uid": "omi-census-age-pl-sealed",
+      "owner_title": "Over ten thousand new allowance holds per hour",
+      "owner_uid": "omi-flow-allowance-refusals",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"pipeline_ledger\",state=\"transcribed\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"transcribed\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"transcribed\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"transcribed\"} < 1800)) or vector(0)",
+      "expression": "(sum(omi_queue_window_rows{queue=\"enrichment_outbox\",event=\"parked\",window=\"24h\"}) - (sum(omi_queue_window_rows{queue=\"enrichment_outbox\",event=\"released\",window=\"24h\"}) or vector(0))) > 20000",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch pipeline_ledger transcribed: oldest row older than 1800s",
-      "owner_uid": "omi-census-age-pl-transcribed",
+      "owner_title": "Enrichment holds growing above 20k per day",
+      "owner_uid": "omi-flow-enrichment-parked",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"pipeline_ledger\",state=\"noted\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"noted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"noted\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"pipeline_ledger\",state=\"noted\"} < 1800)) or vector(0)",
+      "expression": "sum(omi_queue_window_rows{queue=\"finalization_dead_letters\",event=\"parked\",window=\"1h\"}) > 10",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_queue_window_rows"
       ],
-      "owner_title": "Batch pipeline_ledger noted: oldest row older than 1800s",
-      "owner_uid": "omi-census-age-pl-noted",
+      "owner_title": "Finalization dead letters above ten per hour",
+      "owner_uid": "omi-flow-dead-letters",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"committed_hidden\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"committed_hidden\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"committed_hidden\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"committed_hidden\"} < 1800)) or vector(0)",
+      "expression": "(time() - max(omi_held_content_fleet_snapshot_timestamp_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\"}) > 900) or absent(omi_held_content_fleet_snapshot_timestamp_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\"})",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
+        "omi_held_content_fleet_snapshot_timestamp_seconds"
       ],
-      "owner_title": "Batch batch committed_hidden: oldest row older than 7200s",
-      "owner_uid": "omi-census-age-b-committed_hidden",
-      "panel": null,
-      "pointer": "/data/0/model/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{machine=\"batch\",state=\"ready_runnable\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"ready_runnable\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"ready_runnable\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine=\"batch\",state=\"ready_runnable\"} < 1800)) or vector(0)",
-      "file": "alerts/batch-census.json",
-      "issues": [],
-      "metrics": [
-        "omi_batch_pipeline_census_state_observed_at_seconds",
-        "omi_batch_pipeline_census_state_oldest_age_seconds"
-      ],
-      "owner_title": "Batch batch ready_runnable: oldest row older than 7200s",
-      "owner_uid": "omi-census-age-b-ready_runnable",
+      "owner_title": "Held-content snapshot older than 15 minutes",
+      "owner_uid": "omi-flow-cap-snapshot-stale",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -602,7 +573,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(max by (route, language) (omi_batch_pipeline_delivered_share_ratio{language!=\"other\",language!=\"unknown\"}) < 0.7 * max by (route, language) (max_over_time(omi_batch_pipeline_delivered_share_ratio{language!=\"other\",language!=\"unknown\"}[7d]))) and on (route, language) (max by (route, language) (omi_batch_pipeline_delivered_share_admitted_units{language!=\"other\",language!=\"unknown\"}) >= 20)",
+      "expression": "(max by (route, language) (omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}) < bool 0.7 * max by (route, language) (max_over_time(omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}[7d]))) and on (route, language) (max by (route, language) (omi_batch_pipeline_delivered_share_admitted_units{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}) >= 20)",
       "file": "alerts/batch-delivered-share.json",
       "issues": [],
       "metrics": [
@@ -5546,7 +5517,7 @@
   ],
   "counts": {
     "explicit_bridge": 38,
-    "query_consumers": 371
+    "query_consumers": 370
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

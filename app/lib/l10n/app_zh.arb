@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "分享录音可靠性报告",
-    "chunkTimelineSharingDescription": "约每 12 小时向 Omi 支持团队发送各片段的准确录音时间、上传和确认状态以及设备运行状况。报告与你的账号关联，保留 30 天，不含音频或对话文本。打开此页面时也会发送报告，每分钟最多一次。",
+    "chunkTimelineSharingDescription": "向 Omi 支持团队发送录音时间、上传状态和设备运行状况，帮助排查录音缺失问题。报告不包含音频或转录文本。",
     "@@locale": "zh",
     "sessionExpiredSignInAgain": "会话已过期，请重新登录。",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "屏幕使用时间",
     "recapScreenTimeExplainer": "来自 Mac 版 Omi。超过 5 分钟的休息不计入。",
     "recapNoMemories": "本总结中没有新的记忆。",
-    "recapNoTasks": "本总结中没有新的任务。"
+    "recapNoTasks": "本总结中没有新的任务。",
+    "newOwnerOfferTitle": "先别走",
+    "newOwnerOfferSubtitle": "以新机主专享的一次性价格，开启 Omi Pro 首年。",
+    "newOwnerOfferPeriod": "首年",
+    "newOwnerOfferThen": "之后 {regular}/年。随时取消。",
+    "newOwnerOfferEnds": "优惠 {date} 截止",
+    "newOwnerOfferCta": "领取优惠",
+    "newOwnerOfferFinePrint": "今天将扣费 {price}。除非你在“设置 > 套餐与用量”中取消，否则将按 {regular}/年 自动续订。",
+    "newOwnerOfferRowMinutesMeta": "Pro 首年仅需 {price}，{date}截止",
+    "newOwnerOfferLastDayTitle": "新机主价格最后一天",
+    "newOwnerOfferLastDayMeta": "Pro 首年 {price} 优惠于 {date} 截止"
 }

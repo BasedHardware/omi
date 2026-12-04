@@ -101,6 +101,7 @@ from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
 from utils.conversations import l1_admission
+from utils.llm.finalization_notes_operation import interrupted_notes_active, notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum
@@ -473,7 +474,7 @@ def _get_structured_steps(
         )
         if minimum is not None:
             decision = call_from_segments_enrichment(
-                short_clip_relevance, uid, conversation, trigger, _calendar_overlap_retains_conversation
+                short_clip_relevance, uid, conversation, trigger, calendar_overlap_retains_conversation
             )
             if relevance_observer is not None:
                 relevance_observer(decision)
@@ -639,7 +640,7 @@ def _get_structured_steps(
                 trusted_wake_word=has_wake_word_marker,
                 model_discards=None,
                 occasion_retains=occasion_reason,
-                calendar_retains=lambda: _calendar_overlap_retains_conversation(
+                calendar_retains=lambda: calendar_overlap_retains_conversation(
                     uid, main_conv.started_at, main_conv.finished_at
                 ),
             )
@@ -702,7 +703,7 @@ def _get_structured_steps(
             trusted_wake_word=has_wake_word_marker,
             model_discards=None if live_recap else model_discards,
             occasion_retains=occasion_reason,
-            calendar_retains=lambda: _calendar_overlap_retains_conversation(
+            calendar_retains=lambda: calendar_overlap_retains_conversation(
                 uid, main_conv.started_at, main_conv.finished_at
             ),
             neighbor=lambda: adjacent_conversation(uid, main_conv, conversation_id),
@@ -810,14 +811,15 @@ def _get_structured_steps(
                 **notes_agent_inputs(main_conv, desktop_capture),
             )
             require_request_budget()
-            if async_notes:
-                structured = yield from llm_input_dedupe.notes_steps(
-                    uid, main_conv, prefix, conversation_notes_steps, llm_hashes, **notes_inputs
-                )
-            else:
-                structured = llm_input_dedupe.notes(
-                    uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
-                )
+            with notes_input_revision(getattr(main_conv, 'sync_content_revision', None)):
+                if async_notes:
+                    structured = yield from llm_input_dedupe.notes_steps(
+                        uid, main_conv, prefix, conversation_notes_steps, llm_hashes, **notes_inputs
+                    )
+                else:
+                    structured = llm_input_dedupe.notes(
+                        uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
+                    )
         validate_structured_source_segment_ids(structured, transcript_segment_ids)
         return structured, False
     except (
@@ -2348,14 +2350,32 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
         submit_with_context(postprocess_executor, _run_auto_sync)
 
 
-def apply_settled_enrichment(uid: str, conversation: Conversation) -> None:
-    """Apply invisible effects using the same canonical and capture-policy writers."""
+def _conversation_people(uid: str, conversation: Conversation) -> list[Person]:
+    person_ids = conversation.get_person_ids()
+    return Person.deserialize_many_safe(users_db.get_people_by_ids(uid, list(set(person_ids)))) if person_ids else []
+
+
+def apply_settled_enrichment(
+    uid: str, conversation: Conversation, *, include_vector: bool = True, people: Sequence[Person] | None = None
+) -> None:
+    """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
     extract_memories(uid, conversation)
-    person_ids = list(set(conversation.get_person_ids()))
-    people = Person.deserialize_many_safe(users_db.get_people_by_ids(uid, person_ids)) if person_ids else []
+    if people is None:
+        people = _conversation_people(uid, conversation)
     _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
-    if save_structured_vector(uid, conversation) is False:
+    if include_vector and save_structured_vector(uid, conversation) is False:
         raise RuntimeError('conversation vector is not ready')
+
+
+def apply_eager_sync_enrichment(
+    uid: str, conversation: Conversation, *, effect_source: ConversationEffectSource
+) -> None:
+    """Generate the ordinary sync effects for a revision reserved by workerd."""
+    people = _conversation_people(uid, conversation)
+    trigger_conversation_apps(uid, conversation, is_reprocess=True, people=people)
+    apply_settled_enrichment(uid, conversation, include_vector=False, people=people)
+    update_goal_progress(uid, conversation)
+    ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
 
 def _save_action_items(
@@ -2578,7 +2598,7 @@ def _store_deferred_conversation(
         conversation,
         trigger,
         user_kept,
-        lambda: _calendar_overlap_retains_conversation(
+        lambda: calendar_overlap_retains_conversation(
             uid, getattr(conversation, 'started_at', None), getattr(conversation, 'finished_at', None)
         ),
     )
@@ -2651,7 +2671,7 @@ def _normal_persist_payload(conversation: Conversation, *, clear_terminal_marker
     return clear_summary_retryable(strip_client_processing(payload))
 
 
-def _calendar_overlap_retains_conversation(
+def calendar_overlap_retains_conversation(
     uid: str, started_at: Optional[datetime], finished_at: Optional[datetime]
 ) -> bool:
     """Whether a non-declined calendar meeting overlaps [started_at, finished_at].
@@ -2985,6 +3005,12 @@ def _process_conversation_steps(
             return lifecycle_service.persist_processed_conversation(
                 uid, payload, smart_merge_refresh=smart_merge_refresh
             )
+        if interrupted_notes_active():
+            if finalization_fence is None:
+                raise RuntimeError('interrupted notes requires a finalization lease')
+            return lifecycle_service.persist_processed_conversation(
+                uid, payload, interrupted_notes_fence=finalization_fence
+            )
         return lifecycle_service.persist_processed_conversation(uid, payload)
 
     if historical_minimum.short_circuits(conversation, trigger):
@@ -3129,7 +3155,9 @@ def _process_conversation_steps(
         relevance_observer=decisions.append,
         recovery_transcript_decoded=recovery_transcript_decoded,
         recovery_minimum_fallback_observer=_mark_recovery_minimum_fallback,
-        llm_hashes=None if v3_policy.explicit_retry(conversation, trigger) else llm_hashes,
+        llm_hashes=(
+            None if interrupted_notes_active() or v3_policy.explicit_retry(conversation, trigger) else llm_hashes
+        ),
         open_loop_out=open_loop_sink,
         meeting_context_override=meeting_context_override,
         finalization_fence=finalization_fence,

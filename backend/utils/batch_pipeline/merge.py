@@ -26,6 +26,8 @@ from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store
+from database.batch_pipeline_queue_flow import result_queue
+from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline import backlog_release, merge_wait
 from utils.batch_pipeline.result_protocol import merge_markers
 from utils.batch_pipeline.held_terminal import held_without_recovery
@@ -872,6 +874,7 @@ class OrderedMerge:
                     return None
             if not candidate or candidate['state'] != 'result_ready':
                 return None
+            head['visited_ready'] = result_queue(candidate)
             # The new bypass cannot pass a sibling even on writers with the
             # independent multi-unit freshness rollout still off.
             sibling_pending = _native_sibling_pending if require_queued_gpu_head else _record_sibling_pending
@@ -1332,6 +1335,8 @@ class OrderedMerge:
                     )
         if entry is None and self.metrics and strict_gpu_age is not None:
             self.metrics.gpu_depth_held_age.labels(*self.metrics.scope, strict_gpu_age_source).observe(strict_gpu_age)
+        if entry is None and head.get('visited_ready'):
+            record_queue_rows(head['visited_ready'], 'noop')
         if backlog.get('refusal'):
             backlog_release.REFUSED.labels(backlog['refusal']).inc()
         if entry and entry.get('backlog_release'):

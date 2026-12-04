@@ -13,7 +13,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'About every 12 hours, share exact chunk recording times, upload and confirmation status, and device health with Omi support. Reports are kept for 30 days, are linked to your account and exclude audio and conversation text. Opening this screen also sends a report, at most once per minute.';
+      'Send recording times, upload status and device health to Omi support to help investigate missing recordings. Reports exclude audio and transcripts.';
 
   @override
   String get sessionExpiredSignInAgain => 'Session expired — sign in again.';
@@ -16625,4 +16625,44 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'No new tasks in this recap.';
+
+  @override
+  String get newOwnerOfferTitle => 'Before you go';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Get your first year of Omi Pro at a one-time new-owner price.';
+
+  @override
+  String get newOwnerOfferPeriod => 'first year';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Then $regular/year. Cancel anytime.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Offer ends $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Claim offer';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price is charged today. Renews at $regular/year unless you cancel in Settings > Plan & Usage.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Get Pro\'s first year for $price until $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Last day for your new-owner price';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro\'s first year for $price ends $date';
+  }
 }

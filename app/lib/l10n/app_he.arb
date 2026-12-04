@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "שיתוף דוחות על אמינות ההקלטה",
-    "chunkTimelineSharingDescription": "בערך כל 12 שעות יישלחו לתמיכה של Omi זמני ההקלטה המדויקים של המקטעים, מצב ההעלאה והאישור ומצב המכשיר. הדוחות מקושרים לחשבון שלך ונשמרים למשך 30 יום, ללא שמע או טקסט של שיחות. דוח נשלח גם בפתיחת המסך הזה, לכל היותר פעם בדקה.",
+    "chunkTimelineSharingDescription": "שלחו לתמיכה של Omi את זמני ההקלטה, מצב ההעלאה ומצב המכשיר כדי לעזור בבדיקת הקלטות חסרות. הדוחות אינם כוללים שמע או תמלילים.",
     "@@locale": "he",
     "sessionExpiredSignInAgain": "ההפעלה פגה — יש להתחבר שוב.",
     "@@last_modified": "2024-12-26",
@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "זמן מסך",
     "recapScreenTimeExplainer": "מ-Omi ל-Mac. הפסקות של יותר מ-5 דקות לא נספרות.",
     "recapNoMemories": "אין זיכרונות חדשים בסיכום הזה.",
-    "recapNoTasks": "אין משימות חדשות בסיכום הזה."
+    "recapNoTasks": "אין משימות חדשות בסיכום הזה.",
+    "newOwnerOfferTitle": "רגע לפני שהולכים",
+    "newOwnerOfferSubtitle": "קבלו את השנה הראשונה של Omi Pro במחיר חד־פעמי לבעלים חדשים.",
+    "newOwnerOfferPeriod": "לשנה הראשונה",
+    "newOwnerOfferThen": "לאחר מכן {regular}/שנה. ניתן לבטל בכל עת.",
+    "newOwnerOfferEnds": "המבצע מסתיים ב־{date}",
+    "newOwnerOfferCta": "למימוש המבצע",
+    "newOwnerOfferFinePrint": "היום יחויבו {price}. המינוי מתחדש ב־{regular}/שנה, אלא אם תבטלו דרך הגדרות, ואז תוכנית ושימוש.",
+    "newOwnerOfferRowMinutesMeta": "השנה הראשונה של Pro ב־{price} עד {date}",
+    "newOwnerOfferLastDayTitle": "יום אחרון למחיר לבעלים חדשים",
+    "newOwnerOfferLastDayMeta": "המחיר {price} לשנה הראשונה של Pro בתוקף עד {date}"
 }

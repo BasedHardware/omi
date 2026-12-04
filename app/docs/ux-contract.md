@@ -374,7 +374,13 @@ primary action (Finish: `test/widgets/finish_outcome_test.dart`).
    persistent status where the thing lives (the row, the header) and no toast. The app interrupts
    only when the reader has to do something or data is at risk.
 7. **One job, one path.** Two controls that do the same thing call the same function and give the
-   same feedback (Finish and Wrap Up; Share and the visibility menu).
+   same feedback (Finish and Wrap Up; Share and the visibility menu). The phone mic has one Start
+   (Record with Phone Mic in the sheet behind a disconnected or unpaired device pill, offered while
+   the capture layer says it may start; while it records the pill reads Phone and its running length)
+   and no Stop of its own: Finish on its Listening page, or End on its conversation, is one Finish request that
+   stops the phone, seals its audio and processes it, sent even when nothing was heard
+   (`finishLiveCapture`, `finishPhoneCapture`). A failed Finish reports failed; it never offers to
+   record again. A denied microphone says `micBlockedCannotRecord` with Open Settings.
 8. **The message names the cause.** `somethingWentWrong` is the last resort for a cause the app
    does not know, and then it carries Try Again (`generic-error`). A known cause has its own
    sentence and its own next step: offline, mic blocked (Open Settings), locked, timed out, and a

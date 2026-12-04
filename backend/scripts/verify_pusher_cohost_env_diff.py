@@ -468,9 +468,7 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST",
         }
     )
-    | frozenset(PROD_FINAL_PASS_SHADOW_VALUES)
-    # SCA-2304 rolled back pusher compression. Listen keeps the code default.
-    | frozenset({"AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED"}),
+    | frozenset(PROD_FINAL_PASS_SHADOW_VALUES),
 }
 
 # Queue-age publishing is active only on backend-listen. Pusher may omit the

@@ -25,9 +25,9 @@ var errSyncWait = errors.New("finalization documents: sync revision quiet window
 // Firestore remembers the deadline across a crash before the SQL yield.
 func (s Store) DeferSyncRevision(ctx context.Context, g queue.Guarded, claim finalization.Claim, expected int64) (time.Duration, error) {
 	var delay time.Duration
-	err := s.withJob(ctx, g, claim, func(tx *docstore.Tx, ref docstore.Ref, job document, now time.Time) error {
+	err := s.withJob(ctx, g, claim, "revision_wait", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		var deferErr error
-		delay, deferErr = deferSync(tx, ref, job, claim, expected, now)
+		delay, deferErr = deferSync(tx, ref, job, claim, expected, now, bound)
 		return deferErr
 	})
 	if err != nil {
@@ -39,17 +39,18 @@ func (s Store) DeferSyncRevision(ctx context.Context, g queue.Guarded, claim fin
 	return delay, nil
 }
 
-func deferSync(tx *docstore.Tx, ref docstore.Ref, job document, claim finalization.Claim, expected int64, now time.Time) (time.Duration, error) {
+func deferSync(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, expected int64, now time.Time, bound boundReader) (time.Duration, error) {
 	if !owns(job, claim) {
 		return 0, queue.ErrLease
 	}
 	if fanout := field[string](job, "fanout_status"); fanout != "" && fanout != "pending" {
 		return 0, changed()
 	}
-	_, row, err := boundConversation(tx, claim)
-	if err != nil {
-		return 0, err
+	snapshot := bound()
+	if snapshot.err != nil {
+		return 0, snapshot.err
 	}
+	row := snapshot.row
 	if row == nil {
 		return 0, closeJob(tx, ref, job, finalization.TerminalStale, "", now)
 	}
@@ -73,7 +74,7 @@ func changed() error {
 	return queue.Classify(finalization.ErrSourceChanged, queue.Retry(finalization.CauseChanged, 0))
 }
 
-func queueSync(tx *docstore.Tx, ref docstore.Ref, job document, now, started, due time.Time, count, observed int64) error {
+func queueSync(tx *docstore.Tx, ref jobTarget, job document, now, started, due time.Time, count, observed int64) error {
 	generation := dispatchGeneration(job) + 1
 	claims := field[int64](job, "worker_claim_count")
 	if field[bool](job, "lease_counts_worker_attempt") {
@@ -82,7 +83,7 @@ func queueSync(tx *docstore.Tx, ref docstore.Ref, job document, now, started, du
 	if err := addProjection(tx, job, map[string]int64{leased: -1, queued: 1}); err != nil {
 		return err
 	}
-	return tx.Update(ref, document{
+	return ref.update(tx, document{
 		"status": queued, "updated_at": now, "lease_expires_at": now, "lease_counts_worker_attempt": false,
 		"dispatch_generation": generation, goGeneration: generation, "worker_claim_count": claims,
 		"sync_revision_waiting": true, "sync_revision_wait_started_at": started, "sync_revision_not_before": due,
@@ -95,7 +96,7 @@ func dispatchGeneration(job document) int64 {
 	return max(1, field[int64](job, "dispatch_generation"))
 }
 
-func waitForSync(tx *docstore.Tx, ref docstore.Ref, job document, claim finalization.Claim, now time.Time) (bool, error) {
+func waitForSync(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, now time.Time) (bool, error) {
 	if !field[bool](job, "sync_revision_waiting") {
 		return false, nil
 	}
@@ -118,11 +119,24 @@ func (s Store) PrepareRedrive(ctx context.Context, a queue.Admitting, intent fin
 	if intent.RequiresBYOK || previousEpoch <= 0 || grants < 0 {
 		return finalization.ErrInvalid
 	}
+	now := s.Clock.Now().UTC()
+	if intent.FoldedSync() {
+		return s.foldedAdmissionTxn(ctx, a, intent.Ref, "redrive", func(tx *docstore.Tx, ref docstore.Ref, row document) error {
+			job := field[map[string]any](row, foldedCustodyField)
+			if !matchesFoldedJob(intent, row, job) || field[string](row, "finalization_job_id") != intent.JobID ||
+				field[int64](row, "finalization_revision") != intent.Revision ||
+				field[string](row, "status") != string(rules.Completed) || field[bool](row, "deleted") ||
+				field[bool](row, "is_deleted") || field[bool](row, "discarded") || field[bool](row, "is_locked") ||
+				field[string](row, "data_protection_level") == "private" || !settledReceipts(job) {
+				return queue.ErrState
+			}
+			return redriveJob(tx, jobTarget{ref: ref, folded: true}, job, previousEpoch, int64(grants), now)
+		})
+	}
 	ref, err := docstore.Doc(jobs, intent.JobID)
 	if err != nil {
 		return err
 	}
-	now := s.Clock.Now().UTC()
 	return s.Docs.Fenced(ctx, a, intent.Ref.Owner, func(tx *docstore.Tx) error {
 		return redrive(tx, ref, finalization.Claim{Intent: intent, Epoch: previousEpoch}, int64(grants), now)
 	})
@@ -142,19 +156,26 @@ func redrive(tx *docstore.Tx, ref docstore.Ref, claim finalization.Claim, grants
 	if err != nil {
 		return err
 	}
-	if field[string](row, "status") != string(rules.Completed) || field[string](job, "fanout_status") == completed {
+	if field[string](row, "status") != string(rules.Completed) {
 		return queue.ErrState
 	}
-	if field[string](job, "status") == queued && field[int64](job, "go_redrive_epoch") == claim.Epoch {
+	return redriveJob(tx, jobTarget{ref: ref}, job, claim.Epoch, grants, now)
+}
+
+func redriveJob(tx *docstore.Tx, ref jobTarget, job document, epoch, grants int64, now time.Time) error {
+	if field[int64](job, queueEpochField) != epoch || field[string](job, "fanout_status") == completed {
+		return queue.ErrState
+	}
+	if field[string](job, "status") == queued && field[int64](job, "go_redrive_epoch") == epoch {
 		return nil
 	}
 	if terminal(job) != finalization.TerminalDeadLetter || dispatchGeneration(job) == math.MaxInt64 {
 		return queue.ErrState
 	}
-	return reopen(tx, ref, job, claim.Epoch, grants, now)
+	return reopen(tx, ref, job, epoch, grants, now)
 }
 
-func reopen(tx *docstore.Tx, ref docstore.Ref, job document, epoch, grants int64, now time.Time) error {
+func reopen(tx *docstore.Tx, ref jobTarget, job document, epoch, grants int64, now time.Time) error {
 	if err := addProjection(tx, job, map[string]int64{deadLetter: -1, "failure": -1, queued: 1}); err != nil {
 		return err
 	}
@@ -165,8 +186,8 @@ func reopen(tx *docstore.Tx, ref docstore.Ref, job document, epoch, grants int64
 	job["updated_at"], job["reconcile_after_at"], job["dispatch_requested_at"] = now, now, now
 	job["attempt_count"], job["worker_claim_count"], job["task_retry_count"] = int64(0), int64(0), int64(0)
 	job["lease_counts_worker_attempt"], job["sync_revision_waiting"] = false, false
-	for _, field := range []string{"terminal_at", "terminal_outcome", "last_failure_code", "lease_expires_at", "leased_at", "fanout_lease_epoch", "fanout_started_at", "sync_revision_wait_started_at", "sync_revision_not_before", "sync_revision_redispatch_count"} {
+	for _, field := range []string{"expires_at", "terminal_at", "terminal_outcome", "last_failure_code", "lease_expires_at", "leased_at", "fanout_lease_epoch", "fanout_started_at", "sync_revision_wait_started_at", "sync_revision_not_before", "sync_revision_redispatch_count"} {
 		delete(job, field)
 	}
-	return tx.Set(ref, job)
+	return ref.replace(tx, job)
 }

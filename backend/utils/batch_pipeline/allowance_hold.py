@@ -12,6 +12,7 @@ import json
 import logging
 import uuid
 
+from utils.observability.queue_flow import record_queue_rows
 from config.referral_campaign import GRANT_FIELD, campaign_enabled
 from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD, enabled as support_credit_enabled
 from database._client import get_data_plane_firestore_client
@@ -198,6 +199,8 @@ class AllowanceHolds:
                     outcome = None
                 if outcome:
                     after, changed = outcome
+                    if not changed:
+                        record_queue_rows('batch_allowance', 'noop')
                     released += changed
 
             def finish(tx):

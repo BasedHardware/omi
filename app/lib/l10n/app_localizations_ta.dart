@@ -13,7 +13,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'சுமார் 12 மணி நேரத்திற்கு ஒருமுறை ஒவ்வொரு பகுதியின் துல்லியமான பதிவு நேரம், பதிவேற்றம் மற்றும் உறுதிப்படுத்தல் நிலை, சாதனத்தின் நிலை ஆகியவற்றை Omi ஆதரவுக் குழுவுடன் பகிரவும். அறிக்கைகள் உங்கள் கணக்குடன் இணைக்கப்பட்டு 30 நாட்கள் சேமிக்கப்படும். அவற்றில் ஒலி அல்லது உரையாடல் உரை இடம்பெறாது. இந்தத் திரையைத் திறக்கும்போதும் அறிக்கை அனுப்பப்படும், நிமிடத்திற்கு அதிகபட்சம் ஒரு முறை.';
+      'காணாமல் போன பதிவுகளை ஆராய, பதிவு நேரம், பதிவேற்ற நிலை மற்றும் சாதன நிலையை Omi ஆதரவுக் குழுவுக்கு அனுப்பவும். அறிக்கைகளில் ஒலியோ உரை வடிவமோ இடம்பெறாது.';
 
   @override
   String get sessionExpiredSignInAgain => 'அமர்வு காலாவதியானது — மீண்டும் உள்நுழையவும்.';
@@ -16778,4 +16778,45 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'இந்தச் சுருக்கத்தில் புதிய பணிகள் இல்லை.';
+
+  @override
+  String get newOwnerOfferTitle => 'செல்வதற்கு முன்';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'புதிய உரிமையாளர்களுக்கான ஒருமுறை மட்டுமான விலையில் Omi Pro-வின் முதல் ஆண்டைப் பெறுங்கள்.';
+
+  @override
+  String get newOwnerOfferPeriod => 'முதல் ஆண்டுக்கு';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'பின்னர் $regular/ஆண்டு. எப்போது வேண்டுமானாலும் ரத்து செய்யலாம்.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'சலுகை $date அன்று முடிகிறது';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'சலுகையைப் பெறுங்கள்';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'இன்று $price வசூலிக்கப்படும். அமைப்புகள் > திட்டம் & பயன்பாடு பகுதியில் ரத்து செய்யாவிட்டால் $regular/ஆண்டு விலையில் புதுப்பிக்கப்படும்.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro-வின் முதல் ஆண்டு $price-க்கு, $date வரை';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'புதிய உரிமையாளர் விலையின் கடைசி நாள்';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$price-க்கு Pro-வின் முதல் ஆண்டு சலுகை $date அன்று முடிகிறது';
+  }
 }
