@@ -91,6 +91,46 @@ func TestSettleSiblings(t *testing.T) {
 	}
 }
 
+func TestSettleCompletedReplayRepairsDeletedOutputs(t *testing.T) {
+	t.Parallel()
+	previous := completedContent(4)
+	speech := 1.5
+	for _, tt := range []struct {
+		name        string
+		receipt     CompletionPart
+		wantReason  StatusReason
+		wantDeleted int
+		wantPublish bool
+	}{
+		{"ordinary replay keeps the ledger result", CompletionPart{}, "", 0, true},
+		{"source deletion removes prior IDs", CompletionPart{Disposition: PartSourceDeleted}, ReasonSourceDeleted, 0, false},
+		{"output deletion keeps the old result counts", CompletionPart{Disposition: PartOutputDeleted, ConversationDeleted: true}, "", 1, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := SettleSiblings(SettlementInput{
+				Upload: completionUpload("a"), Ledger: LedgerCompleted, Existing: previous,
+				Siblings: []CompletionSibling{{
+					Sibling:         Sibling{SegmentID: "a", Projected: ProjectionProjected},
+					BindingVerified: true, Ready: true, SpeechSeconds: &speech, Receipts: []CompletionPart{tt.receipt},
+				}},
+			})
+			r := got.Result
+			if r == nil || r.TotalSegments != 4 || r.Reason != tt.wantReason || r.DeletedOutputSegments != tt.wantDeleted ||
+				got.Publish != tt.wantPublish || len(previous.NewMemories) != 1 {
+				t.Fatalf("replay = %+v, result %+v, previous %+v", got, r, previous)
+			}
+			expectedIDs := 0
+			if tt.receipt.Disposition == PartAssigned {
+				expectedIDs = 1
+			}
+			if len(r.NewMemories) != expectedIDs {
+				t.Fatalf("visible IDs = %v, want %d", r.NewMemories, expectedIDs)
+			}
+		})
+	}
+}
+
 func TestSettleSiblingsZeroSpeechShortcut(t *testing.T) {
 	t.Parallel()
 	zero := 0.0
@@ -102,7 +142,7 @@ func TestSettleSiblingsZeroSpeechShortcut(t *testing.T) {
 	}{
 		{name: "ordinary silence", sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}, want: true},
 		{name: "missing strict evidence", sibling: CompletionSibling{Receipts: []CompletionPart{{}}}},
-		{name: "partial ledger", in: SettlementInput{PartialLedger: true}, sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}},
+		{name: "partial ledger", in: SettlementInput{Ledger: LedgerPartial}, sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}},
 		{name: "previously charged", in: SettlementInput{PriorCharge: 5}, sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}},
 		{name: "record-origin", in: SettlementInput{RecordOrigin: true}, sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}},
 		{name: "native record", in: SettlementInput{NativeRecord: true}, sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}},

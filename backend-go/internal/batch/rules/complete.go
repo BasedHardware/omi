@@ -106,13 +106,13 @@ type CompletionSibling struct {
 // SettlementInput extends the shared completion contract with readiness and
 // custody evidence. Supply snapshots from the current ledger/authority transaction.
 type SettlementInput struct {
-	Upload        Upload
-	Siblings      []CompletionSibling
-	Existing      *ContentResult
-	RecordOrigin  bool
-	NativeRecord  bool
-	PartialLedger bool
-	PriorCharge   float64
+	Upload       Upload
+	Siblings     []CompletionSibling
+	Existing     *ContentResult
+	RecordOrigin bool
+	NativeRecord bool
+	Ledger       LedgerStatus
+	PriorCharge  float64
 }
 
 // SettlementDecision contains committable ledger fields and subsequent obligations.
@@ -137,7 +137,7 @@ func SettleSiblings(in SettlementInput) SettlementDecision {
 	}
 	out := SettlementDecision{
 		UsagePeriod: in.Upload.UsagePeriod,
-		ZeroSpeech:  !in.NativeRecord && !in.RecordOrigin && !in.PartialLedger && in.PriorCharge == 0,
+		ZeroSpeech:  !in.NativeRecord && !in.RecordOrigin && in.Ledger != LedgerPartial && in.PriorCharge == 0,
 	}
 	result := ContentResult{Errors: []string{}, NewMemories: []string{}, UpdatedMemories: []string{}}
 	var receipts []CompletionPart
@@ -163,9 +163,7 @@ func SettleSiblings(in SettlementInput) SettlementDecision {
 			missing = missing || sibling.ArtifactMissing
 			continue
 		}
-		if !sibling.Ready || sibling.Projected == ProjectionHeld || sibling.Projected == ProjectionFenced ||
-			sibling.ArtifactMissing || sibling.InputExpiring || sibling.SpeechSeconds == nil ||
-			!finiteNonnegative(*sibling.SpeechSeconds) || len(sibling.Receipts) == 0 {
+		if !readyCompletionSibling(sibling) {
 			return SettlementDecision{}
 		}
 		out.SpeechSeconds += *sibling.SpeechSeconds
@@ -176,6 +174,14 @@ func SettleSiblings(in SettlementInput) SettlementDecision {
 		receipts = append(receipts, sibling.Receipts...)
 	}
 	return finishSettlement(in, out, result, receipts, sourceDeleted, missing)
+}
+
+// The summary owns speech accounting even when legacy part speech does not
+// sum to the worker's overlap-aware total (batch_pipeline_projection.py:982-990,1102-1115).
+func readyCompletionSibling(sibling CompletionSibling) bool {
+	return sibling.Ready && sibling.Projected != ProjectionHeld && sibling.Projected != ProjectionFenced &&
+		!sibling.ArtifactMissing && !sibling.InputExpiring && sibling.SpeechSeconds != nil &&
+		finiteNonnegative(*sibling.SpeechSeconds) && len(sibling.Receipts) != 0
 }
 
 // See batch_pipeline_projection.py:876-881,932-960.
@@ -217,7 +223,7 @@ func finishSettlement(in SettlementInput, out SettlementDecision, result Content
 	out.Partial = result.HeldSegments > 0
 	switch {
 	case out.Partial:
-		if in.Existing != nil && !in.PartialLedger {
+		if in.Ledger == LedgerCompleted {
 			return SettlementDecision{}
 		}
 		result.Outcome = ContentPartial
@@ -238,11 +244,11 @@ func finishSettlement(in SettlementInput, out SettlementDecision, result Content
 	} else if !out.Partial && deleted && len(result.NewMemories)+len(result.UpdatedMemories) == 0 {
 		result.Reason = ReasonConversationDeleted
 	}
-	if in.Existing != nil && !in.PartialLedger {
-		prior := *in.Existing
-		if !validCompleted(&prior) {
+	if in.Ledger == LedgerCompleted {
+		if !validCompleted(in.Existing) {
 			return SettlementDecision{}
 		}
+		prior := *in.Existing
 		if sourceDeleted {
 			prior.NewMemories, prior.UpdatedMemories, prior.Reason = []string{}, []string{}, ReasonSourceDeleted
 			prior.FrameOutcomes = nil

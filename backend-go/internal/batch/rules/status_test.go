@@ -3,7 +3,7 @@ package rules
 import (
 	"encoding/json"
 	"os"
-	"reflect"
+
 	"testing"
 	"time"
 )
@@ -204,9 +204,19 @@ func checkPhonePoll(t *testing.T, in PhonePollInput, want PhonePoll) {
 			want.Errors = []string{}
 		}
 	}
-	if got := DerivePhonePoll(in); !reflect.DeepEqual(got, want) {
-		t.Fatalf("poll = %+v (result %+v), want %+v (result %+v)", got, got.Result, want, want.Result)
+	got := DerivePhonePoll(in)
+	if gotJSON, wantJSON := phonePollJSON(t, got), phonePollJSON(t, want); gotJSON != wantJSON {
+		t.Fatalf("poll = %s, want %s", gotJSON, wantJSON)
 	}
+}
+
+func phonePollJSON(t *testing.T, poll PhonePoll) string {
+	t.Helper()
+	data, err := json.Marshal(poll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func phonePollInput(siblings ...PollSibling) PhonePollInput {
