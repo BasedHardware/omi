@@ -2012,7 +2012,8 @@ def test_account_recording_erasures_require_a_denial_at_the_policy_commit(plane,
         assert debt['permanent_attempts'] == 4
         assert debt['proof_unresolved_cause'] == 'scope_history_unavailable'
         assert 'dead_letter_error' not in debt
-        assert 'due_at' not in debt
+        committed = debt['changed_at'] if path == 'unverified-retry' else intent.create_time
+        assert debt['due_at'] == committed + late_sweeps.LEGACY_HISTORY_RETENTION
         assert 'execute_at' not in debt
         assert _dead_letter_count('scope_history_unavailable') == before
         assert (

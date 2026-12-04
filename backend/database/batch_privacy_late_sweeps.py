@@ -28,7 +28,7 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_privacy_queries import owner_documents
 from database.batch_pipeline_purge import NAMESPACES, retire_recording_audio_job
 from database.batch_pipeline_shadow_hook import purge_owner
-from database.batch_privacy_late_intents import COLLECTION, DELAY, PROTECTION_FIELDS
+from database.batch_privacy_late_intents import COLLECTION, DELAY, PROTECTION_FIELDS, SCOPE_HISTORY_REQUIRED
 from database.privacy_check_metrics import (
     POST_WINDOW_ACCOUNT_DELETED_OLDEST_AGE,
     POST_WINDOW_CENSUS_OBSERVED_AT,
@@ -59,6 +59,7 @@ SCOPE_FIELDS = ('record_lane_owner', 'private_cloud_sync_enabled', 'uses_custom_
 # refuses any other with FailedPrecondition ("not a whole minute"). Keep a small
 # clock margin below the hour.
 EXACT_HISTORY = timedelta(minutes=57)
+LEGACY_HISTORY_RETENTION = timedelta(days=7)
 DEFAULT_PROOF_LIMIT = 200
 DEFAULT_PROOF_BUDGET_SECONDS = 20
 # Execution has its own budget so a certified intent finishes within the hour
@@ -445,6 +446,16 @@ def _receipt_failure(client, event, authority, uid, reason, now, artifact, error
     return 'retry'
 
 
+def _legacy_history_expiry(event, data) -> datetime | None:
+    if data.get(SCOPE_HISTORY_REQUIRED) is True or data.get('scope_verified') is True:
+        return None
+    # Receipt retries preserve the original policy timestamp in changed_at.
+    committed = data.get('changed_at') if 'artifact_id' in data else event.create_time
+    if not isinstance(committed, datetime) or committed.utcoffset() is None:
+        return None
+    return committed + LEGACY_HISTORY_RETENTION
+
+
 def _run(client, event, now):
     data = event.to_dict() or {}
     uid, reason, changed_at = data.get('uid'), data.get('reason'), data.get('changed_at')
@@ -473,6 +484,20 @@ def _run(client, event, now):
         # change and escape erasure. Receipt retries carry this exact bound.
         changed_at = event.create_time
     if reason != 'account_deleted' and data.get('scope_verified') is not True:
+        history_expiry = _legacy_history_expiry(event, data)
+        if history_expiry is not None and history_expiry <= now:
+            # David's SCA-6348 ruling accepts the legacy intent's denial after
+            # nam5 history expires. The execution pass still applies its fences.
+            changes = {
+                'scope_verified': True,
+                'scope_proof': 'legacy_history_expired',
+                'due_at': firestore.DELETE_FIELD,
+                'execute_at': max(now, changed_at + DELAY),
+                'proof_unresolved_at': firestore.DELETE_FIELD,
+                'proof_unresolved_cause': firestore.DELETE_FIELD,
+                'permanent_attempts': firestore.DELETE_FIELD,
+            }
+            return 'scope_verified' if _reschedule(event, changes) else 'changed'
         if artifact_id and reason == 'recording_policy' and not source:
             # A legacy receipt retry's create time identifies the retry, not the policy Commit.
             raise PermanentSweepError('scope_history_unavailable')
@@ -594,14 +619,14 @@ def _reschedule(event, changes) -> bool:
 
 
 def _park(event, now, cause) -> str:
-    # The obligation stays recoverable: the row, its commit time and its cause
-    # remain; only the schedule is removed so it stops occupying the drain.
+    # Keep unresolved legacy proof off the due queue until history expires.
+    expiry = _legacy_history_expiry(event, event.to_dict() or {})
     if not _reschedule(
         event,
         {
             'proof_unresolved_at': now,
             'proof_unresolved_cause': cause,
-            'due_at': firestore.DELETE_FIELD,
+            'due_at': expiry if expiry is not None and expiry > now else firestore.DELETE_FIELD,
             'execute_at': firestore.DELETE_FIELD,
         },
     ):

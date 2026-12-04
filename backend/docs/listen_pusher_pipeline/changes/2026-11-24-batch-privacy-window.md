@@ -71,13 +71,22 @@ and `execute_at`, never `due_at`, so no later write or history read can make
 the obligation unprovable. A masked conversation edit that omits its lane, or a
 Commit that writes the scope document twice, still takes the proof stage, which
 drains up to 200 intents a tick and so reads exact history inside the one-hour
-version window. Past that window it reads the next whole minute.
+version window. Past that window it reads the next whole minute. New
+proof-stage intents carry `scope_history_required`.
+
+Under the Dec 4 ruling for nam5, the proof stage accepts the denial on a legacy
+intent once the policy commit is seven days old. It records
+`scope_proof: legacy_history_expired` and queues the existing fenced execution
+pass. If legacy proof parks before then, `due_at` is set to the retention
+boundary so it can resume automatically. After deployment, re-queue any
+already parked or dead-lettered legacy history failures with
+`decision='retry', include_dead_letters=True` so this path can pick them up.
 
 History that cannot settle an older intent parks it instead of dead-lettering
 it. `scope_history_ambiguous` parks at once; `scope_history_unavailable`
 (including a legacy receipt retry without proof) parks after its bounded
 retries. A parked row keeps its commit time and gets `proof_unresolved_at` and
-`proof_unresolved_cause`, with neither `due_at` nor `execute_at`.
+`proof_unresolved_cause`, with no `execute_at`. Only the legacy retention retry has a `due_at`.
 `omi_batch_pipeline_privacy_post_window_unresolved_proofs` counts parked rows.
 Recover them with `resolve_unresolved_proofs(cause=..., decision=...)` in
 `database/batch_privacy_late_sweeps.py`. It is a dry run unless

@@ -149,6 +149,37 @@ def test_history_beyond_retention_stays_unavailable(monkeypatch):
         late_sweeps._certify_scope(_Client(), _Intent({}), 'uid', 'recording_policy', '', COMMIT, COMMIT)
 
 
+@pytest.mark.parametrize('marked,age,accepted', [(False, 6, False), (False, 7, True), (True, 8, False)])
+def test_legacy_history_expiry_schedules_execution(monkeypatch, marked, age, accepted):
+    now = COMMIT + timedelta(days=age)
+    intent = _Intent(
+        {
+            'uid': 'uid',
+            'reason': 'recording_policy',
+            'conversation_id': '',
+            'changed_at': COMMIT,
+            'due_at': COMMIT,
+            'scope_history_required': marked,
+        }
+    )
+    certified = []
+    monkeypatch.setattr(late_sweeps, '_certify_scope', lambda *args: certified.append(args) or 'checked_history')
+
+    result = late_sweeps._run(_Client(), intent, now)
+
+    if accepted:
+        assert result == 'scope_verified'
+        assert not certified
+        (changes,) = intent.updates
+        assert changes['scope_verified'] is True
+        assert changes['scope_proof'] == 'legacy_history_expired'
+        assert changes['execute_at'] == now
+        assert changes['due_at'] is late_sweeps.firestore.DELETE_FIELD
+    else:
+        assert result == 'checked_history'
+        assert certified and not intent.updates
+
+
 def test_proof_stage_drains_past_the_destructive_cap(monkeypatch):
     proofs = [_Intent({'due_at': COMMIT}) for _ in range(9)] + [_Intent({'due_at': COMMIT, 'execute_at': COMMIT})]
     ready = [_Intent({'execute_at': COMMIT}) for _ in range(4)]
@@ -215,6 +246,7 @@ def test_ambiguous_history_parks_the_intent_recoverably():
     (changes,) = intent.updates
     assert changes['proof_unresolved_cause'] == 'scope_history_ambiguous'
     assert changes['proof_unresolved_at'] == COMMIT
+    assert changes['due_at'] == COMMIT + late_sweeps.LEGACY_HISTORY_RETENTION
     assert 'dead_letter_error' not in changes and 'dead_lettered_at' not in changes
 
 

@@ -14,6 +14,7 @@ CONVERSATION_SCOPE_FIELDS = ('record_lane_owner', 'private_cloud_sync_enabled', 
 ACCOUNT_RECORDING_FIELDS = ('private_cloud_sync_enabled',)
 # The Commit itself certified the scope: the intent goes straight to execution.
 COMMIT_PROOF = 'commit'
+SCOPE_HISTORY_REQUIRED = 'scope_history_required'
 
 
 def _field(write: Write, field: str) -> Value | None:
@@ -145,6 +146,7 @@ def late_sweep_writes(writes) -> list[Write]:
                 fields['scope_verified'] = Value(boolean_value=True)
                 fields['scope_proof'] = Value(string_value=COMMIT_PROOF)
         else:
+            fields[SCOPE_HISTORY_REQUIRED] = Value(boolean_value=True)
             fields['due_at'] = Value(timestamp_value=now)
         intents.append(
             Write(
