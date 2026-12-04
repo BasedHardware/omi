@@ -5,6 +5,7 @@ from typing import Any, Callable, TypeVar
 import uuid
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1.document import DocumentReference
 
@@ -58,7 +59,7 @@ def mutate_with_privacy_fence(
         client = outbox.get_firestore_client()
     ref = client.collection(outbox.COLLECTION).document(document_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def discard(transaction, snapshot):
         if live_user_out is not None:
             live_user_out.clear()
@@ -89,6 +90,8 @@ def mutate_with_privacy_fence(
                 # Invalid topology is not evidence of user deletion. The real
                 # callback defers unresolved redirects without forgetting debt.
                 if error.reason not in STRUCTURAL_REASONS:
+                    if not row.get('dormant'):
+                        stage_queue_rows(transaction, 'enrichment_outbox', 'done')
                     transaction.delete(ref, **write_fence)
                     return blocked
 
@@ -99,7 +102,11 @@ def mutate_with_privacy_fence(
                 return (live_sources[conversation_id].to_dict() or {}).get('created_at')
             return age_gate.conversation_created_at(row, client, transaction=transaction)
 
+        before = outbox.flow_state(row)
         updated, result = operation(row, load_created_at, source, transaction)
+        event = outbox.flow_event(before, updated)
+        if event is not None:
+            stage_queue_rows(transaction, 'enrichment_outbox', event)
         if updated is None:
             transaction.delete(ref, **write_fence)
         elif updated != row:
@@ -148,7 +155,7 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
     client = reprocess.get_firestore_client()
     source = client.collection(reprocess.COLLECTION).document(document_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def transfer(transaction: Any):
         donor = source.get(transaction=transaction).to_dict() or {}
         if donor.get('owner') != owner or donor.get('task_token') != token or donor.get('dormant'):
@@ -165,6 +172,7 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
                 BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
             }:
                 raise reprocess.FirstSummaryCallbackPending('redirect topology changed') from None
+            stage_queue_rows(transaction, 'enrichment_outbox', 'done')
             transaction.delete(source)
             return None
         # The callback's resolution may have raced another merge. Never retire
@@ -262,6 +270,15 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
             pending.update(task_token=uuid.uuid4().hex, task_due_at=pending['due_at'], lease_until=0, owner=None)
             pending.pop('wake_generation', None)
         pending.pop('wake_check_after', None)
+        pending.pop('expires_at', None)
+        # A redirect carries the donor's obligation forward. Re-keying it
+        # without changing the runnable population is neither admission nor drain.
+        live_rows_before = 2 if reprocess.flow_state(previous or None) == 'live' else 1
+        if pending['dormant']:
+            stage_queue_rows(transaction, 'enrichment_outbox', 'parked', live_rows_before)
+        elif live_rows_before == 2:
+            # Two live rows coalesce into one surviving obligation.
+            stage_queue_rows(transaction, 'enrichment_outbox', 'done')
         transaction.set(target, pending)
         transaction.delete(source)
         return None if pending.get('dormant') else pending

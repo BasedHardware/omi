@@ -309,10 +309,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) writes users/{uid}/daily_summary_generation/{date} (daily_summaries.py:362)',
     ),
-    'backend/database/frame_requests.py::acknowledge_conversation_frame_deletion': _writer(
-        NOT_LIVE,
-        '(1) deletes a frame deletion outbox doc (frame_requests.py:92-97,139), not the conversation',
-    ),
     'backend/database/frame_requests.py::attach_frame_request_to_conversation': _writer(
         NOT_LIVE,
         "(2) conversation row gets only has_content/has_photos (frame_requests.py:343). 'discarded' at :336 is in the photo subdoc payload",
@@ -406,10 +402,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/proactivity.py::publish_item': _writer(
         NOT_LIVE,
         '(1) proactivity item doc (proactivity.py:45,242). Status/deleted dict at :222 is a read guard on source',
-    ),
-    'backend/database/quiet_check_retirement.py::_retire': _writer(
-        NOT_LIVE,
-        '(1) conversation_finalization_jobs quiet job doc (quiet_check_retirement.py:22,28; ref :87/:107)',
     ),
     'backend/database/quiet_check_retirement.py::restore_quiet_check_in_transaction': _writer(
         NOT_LIVE,

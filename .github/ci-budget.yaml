@@ -143,16 +143,37 @@
     "backend-hermetic-e2e.yml/hermetic-e2e": {
       "budget_p50_minutes": 3,
       "display_name": "Hermetic Backend E2E",
-      "expected_merge_group_runs_per_day": 17.55,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 62,
-      "if": "needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'",
+      "if": "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day.",
+      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "backend-hermetic-e2e.yml/hermetic-e2e-merge-group": {
+      "budget_p50_minutes": 3.5,
+      "display_name": "Hermetic Backend E2E (merge group)",
+      "expected_merge_group_noop_runs_per_day": 42.45,
+      "expected_merge_group_runs_per_day": 17.55,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "merge_group_noop_p50_minutes": 0.5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-03 merge-group flattening: 17.55 selected runs/day use the existing 3-minute p50 plus 0.5 minute for local scope resolution; 42.45 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -163,16 +184,37 @@
     "backend-hermetic-e2e.yml/listen-pusher-stack-gauntlet": {
       "budget_p50_minutes": 11,
       "display_name": "Listen Pusher Stack Gauntlet",
-      "expected_merge_group_runs_per_day": 17.55,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 62,
-      "if": "needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true'",
+      "if": "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "2026-10-29 ghguards: run_listen now follows the full hermetic scope (the per-suite path filter let #23919-era sync-processing PRs and non-listen backend PRs skip this gauntlet), so expected runs match hermetic-e2e's 62 sampled backend-PR runs/day at the retained p50 (2026-10-29 measured median 8.3 min on main pushes). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day.",
+      "rationale": "2026-10-29 ghguards: run_listen now follows the full hermetic scope (the per-suite path filter let #23919-era sync-processing PRs and non-listen backend PRs skip this gauntlet), so expected runs match hermetic-e2e's 62 sampled backend-PR runs/day at the retained p50 (2026-10-29 measured median 8.3 min on main pushes). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "backend-hermetic-e2e.yml/listen-pusher-stack-gauntlet-merge-group": {
+      "budget_p50_minutes": 11.5,
+      "display_name": "Listen Pusher Stack Gauntlet (merge group)",
+      "expected_merge_group_noop_runs_per_day": 42.45,
+      "expected_merge_group_runs_per_day": 17.55,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "merge_group_noop_p50_minutes": 0.5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-03 merge-group flattening: 17.55 selected runs/day use the existing 11-minute p50 plus 0.5 minute for local scope resolution; 42.45 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -194,10 +236,13 @@
         "scope",
         "hermetic-e2e",
         "listen-pusher-stack-gauntlet",
-        "sync-cloud-tasks-stack-gauntlet"
+        "sync-cloud-tasks-stack-gauntlet",
+        "hermetic-e2e-merge-group",
+        "listen-pusher-stack-gauntlet-merge-group",
+        "sync-cloud-tasks-stack-gauntlet-merge-group"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: the merge gate consumes the flattened local-scope evidence instead of the shared scope job.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -274,16 +319,16 @@
     "backend-hermetic-e2e.yml/scope": {
       "budget_p50_minutes": 1,
       "display_name": "Detect Hermetic Backend Scope",
-      "expected_merge_group_runs_per_day": 60,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 212,
-      "if": null,
+      "if": "github.event_name != 'merge_group'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -294,16 +339,37 @@
     "backend-hermetic-e2e.yml/sync-cloud-tasks-stack-gauntlet": {
       "budget_p50_minutes": 5,
       "display_name": "Sync Cloud Tasks Stack Gauntlet",
-      "expected_merge_group_runs_per_day": 17.55,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 62,
-      "if": "needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true'",
+      "if": "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "2026-10-29 ghguards: run_sync now follows the full hermetic scope \u2014 the per-suite path filter missed backend/utils/sync/** and backend/database/, so #23919 shipped a sync-processing change with this gauntlet skipped and main went red unseen; expected runs match hermetic-e2e's 62 sampled backend-PR runs/day at the retained p50 (2026-10-29 measured median 7.1 min on PRs). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day.",
+      "rationale": "2026-10-29 ghguards: run_sync now follows the full hermetic scope \u2014 the per-suite path filter missed backend/utils/sync/** and backend/database/, so #23919 shipped a sync-processing change with this gauntlet skipped and main went red unseen; expected runs match hermetic-e2e's 62 sampled backend-PR runs/day at the retained p50 (2026-10-29 measured median 7.1 min on PRs). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "backend-hermetic-e2e.yml/sync-cloud-tasks-stack-gauntlet-merge-group": {
+      "budget_p50_minutes": 5.5,
+      "display_name": "Sync Cloud Tasks Stack Gauntlet (merge group)",
+      "expected_merge_group_noop_runs_per_day": 42.45,
+      "expected_merge_group_runs_per_day": 17.55,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "merge_group_noop_p50_minutes": 0.5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-03 merge-group flattening: 17.55 selected runs/day use the existing 5-minute p50 plus 0.5 minute for local scope resolution; 42.45 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1184,7 +1250,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/build-image": {
-      "budget_p50_minutes": 19,
+      "budget_p50_minutes": 20,
       "display_name": "build-image",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 1,
@@ -1197,7 +1263,7 @@
         "record_break_glass"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Builds and pushes backend:<sha7> without deploying so listen-only fixes skip the backend train; estimate one per day, 5-minute placeholder p50.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change B5 (legacy-sync retirement M3) widens the trigger with the break_glass_lock input and prod-train concurrency; manual-only, no PR runs; the one-minute bump records the trigger change. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Builds and pushes backend:<sha7> without deploying so listen-only fixes skip the backend train; estimate one per day, 5-minute placeholder p50.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change B5 (legacy-sync retirement M3) widens the trigger with the break_glass_lock input and prod-train concurrency; manual-only, no PR runs; the one-minute bump records the trigger change. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1206,7 +1272,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/build-role-images": {
-      "budget_p50_minutes": 53,
+      "budget_p50_minutes": 54,
       "display_name": "build-role-images",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 1,
@@ -1219,7 +1285,7 @@
         "record_break_glass"
       ],
       "owner": "Backend platform (plan B role images)",
-      "rationale": "2026-10-21 plan B B2 release train: runs only on a manual gcp_backend.yml mode=build-only dispatch from main (no PR runs); builds, probes and publishes the role images plus listen-edge and a fat-image baseline on the private base; 40-minute p50 budget; forecast at build-image's manual rate because every build-only dispatch runs both jobs B5 (legacy-sync retirement M3) widens the trigger with the break_glass_lock input and prod-train concurrency; manual-only, no PR runs; the one-minute bump records the trigger change. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395 keeps role-image publishing on the existing main-source build path. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "2026-10-21 plan B B2 release train: runs only on a manual gcp_backend.yml mode=build-only dispatch from main (no PR runs); builds, probes and publishes the role images plus listen-edge and a fat-image baseline on the private base; 40-minute p50 budget; forecast at build-image's manual rate because every build-only dispatch runs both jobs B5 (legacy-sync retirement M3) widens the trigger with the break_glass_lock input and prod-train concurrency; manual-only, no PR runs; the one-minute bump records the trigger change. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395 keeps role-image publishing on the existing main-source build path. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1228,7 +1294,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/deploy": {
-      "budget_p50_minutes": 18,
+      "budget_p50_minutes": 19,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 1.1,
@@ -1241,7 +1307,7 @@
         "record_break_glass"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Deploy job itself is unchanged; estimate one manual backend train per day.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change. B5 (2026-10-19) adds the break_glass_lock dispatch input. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Deploy job itself is unchanged; estimate one manual backend train per day.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change. B5 (2026-10-19) adds the break_glass_lock dispatch input. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1250,7 +1316,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/deploy-projection-pump": {
-      "budget_p50_minutes": 33,
+      "budget_p50_minutes": 34,
       "display_name": "deploy-projection-pump",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0.1,
@@ -1263,7 +1329,7 @@
         "record_break_glass"
       ],
       "owner": "Backend platform / existing Omi Control Release",
-      "rationale": "2026-11-19 SCA-3120 (David-approved .github change): dedicated backend-projection-pump deploy job, manual prod dispatch with cloud_run_service=backend-projection-pump only; no PR, automatic, development or all-services runs, and the stack deploy job never runs for that selection. Reuses the admitted fat image (no build or push), so a 25-minute p50 planning budget covers gateway checks, one candidate plus GMP sidecar revision, readiness and release-vector verification. One run per ten days is an unmeasured allowance for the first dark deploy and later ramp steps; replace with observed runtime after the first dispatch. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "2026-11-19 SCA-3120 (David-approved .github change): dedicated backend-projection-pump deploy job, manual prod dispatch with cloud_run_service=backend-projection-pump only; no PR, automatic, development or all-services runs, and the stack deploy job never runs for that selection. Reuses the admitted fat image (no build or push), so a 25-minute p50 planning budget covers gateway checks, one candidate plus GMP sidecar revision, readiness and release-vector verification. One run per ten days is an unmeasured allowance for the first dark deploy and later ramp steps; replace with observed runtime after the first dispatch. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1272,16 +1338,16 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/firestore_readiness": {
-      "budget_p50_minutes": 18,
+      "budget_p50_minutes": 19,
       "display_name": "firestore_readiness",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 1.1,
-      "if": "github.ref == 'refs/heads/main' && (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback')",
+      "expected_runs_per_day": 1.15,
+      "if": "github.ref == 'refs/heads/main' && (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "validate-production-boundary",
       "owner": "CI maintainers",
-      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Shared Release Eligibility admission for deploy and build-only; estimate one per day across both.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change. B5 (2026-10-19) adds the break_glass_lock dispatch input. 2026-11-01 keyless index check: the gate now mints an OIDC token through the deploy pool as omi-ci-index-check@ instead of reading GCP_FIRESTORE_READONLY_CREDENTIALS; the job gains id-token: write and drops its empty-credential pre-check. No trigger, matrix, or runner change; auth cost is one STS exchange, so the budget is unchanged. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Shared Release Eligibility admission for deploy and build-only; estimate one per day across both.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change. B5 (2026-10-19) adds the break_glass_lock dispatch input. 2026-11-01 keyless index check: the gate now mints an OIDC token through the deploy pool as omi-ci-index-check@ instead of reading GCP_FIRESTORE_READONLY_CREDENTIALS; the job gains id-token: write and drops its empty-credential pre-check. No trigger, matrix, or runner change; auth cost is one STS exchange, so the budget is unchanged. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute). SCA-6758 (2026-12-04): runs for the two batchshadow modes too; +0.05 dispatches/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1290,7 +1356,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/operator-qualify-publish": {
-      "budget_p50_minutes": 25,
+      "budget_p50_minutes": 26,
       "display_name": "operator-qualify-publish",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 1,
@@ -1299,7 +1365,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "Backend platform / existing Omi Control Release",
-      "rationale": "David-approved 2026-11-16 source preparation only: one manual prod-gated native AMD64 exact-image qualification/publication mode on a standard ubuntu-24.04 runner. No PR/automatic runs, image rebuild, new capacity or dispatch authorized by this source change. Fifteen-minute initial planning budget and one potential operator run/day are unmeasured guard allowances; replace with real execution evidence after separately approved dispatch. Contract remains closed while registry authorization is unverified. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "David-approved 2026-11-16 source preparation only: one manual prod-gated native AMD64 exact-image qualification/publication mode on a standard ubuntu-24.04 runner. No PR/automatic runs, image rebuild, new capacity or dispatch authorized by this source change. Fifteen-minute initial planning budget and one potential operator run/day are unmeasured guard allowances; replace with real execution evidence after separately approved dispatch. Contract remains closed while registry authorization is unverified. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1308,7 +1374,7 @@
       "runs_on": "ubuntu-24.04"
     },
     "gcp_backend.yml/probe-app-icon": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "Probe candidate app-icon containment before promotion",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
@@ -1317,7 +1383,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "Release",
-      "rationale": "SCA-4897 one approved production dispatch on a standard runner with a five-minute job ceiling.",
+      "rationale": "SCA-4897 one approved production dispatch on a standard runner with a five-minute job ceiling. SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1326,7 +1392,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/publish-workerd": {
-      "budget_p50_minutes": 9,
+      "budget_p50_minutes": 10,
       "display_name": "Build and publish workerd production image",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
@@ -1338,7 +1404,7 @@
         "firestore_readiness"
       ],
       "owner": "Omi backend maintainers",
-      "rationale": "SCA-3549: manual production image publish for an admitted workerd SHA. Forecast five minutes for a single amd64 build, matching the development job. Zero PR executions. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "SCA-3549: manual production image publish for an admitted workerd SHA. Forecast five minutes for a single amd64 build, matching the development job. Zero PR executions. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1347,7 +1413,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/record_break_glass": {
-      "budget_p50_minutes": 19,
+      "budget_p50_minutes": 20,
       "display_name": "record_break_glass",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0.1,
@@ -1356,7 +1422,7 @@
       "matrix_size": 1,
       "needs": "firestore_readiness",
       "owner": "CI maintainers",
-      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Audit job runs only on a break-glass dispatch of either mode; estimate one per ten days.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change. B5 (2026-10-19) adds the break_glass_lock dispatch input. B5 (legacy-sync retirement M3) widens the trigger with the break_glass_lock input and prod-train concurrency; manual-only, no PR runs; the one-minute bump records the trigger change. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Audit job runs only on a break-glass dispatch of either mode; estimate one per ten days.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change. B5 (2026-10-19) adds the break_glass_lock dispatch input. B5 (legacy-sync retirement M3) widens the trigger with the break_glass_lock input and prod-train concurrency; manual-only, no PR runs; the one-minute bump records the trigger change. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1365,7 +1431,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/recover-bound-split": {
-      "budget_p50_minutes": 6,
+      "budget_p50_minutes": 7,
       "display_name": "recover-bound-split",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
@@ -1374,7 +1440,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "Release",
-      "rationale": "SCA-5006 manual production recovery only. Five-minute planning estimate for receipt validation, one conditional Cloud Run traffic update, and convergence readback. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "SCA-5006 manual production recovery only. Five-minute planning estimate for receipt validation, one conditional Cloud Run traffic update, and convergence readback. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1383,7 +1449,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/recover-projection-pump-cap": {
-      "budget_p50_minutes": 11,
+      "budget_p50_minutes": 12,
       "display_name": "recover-projection-pump-cap",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0.1,
@@ -1392,7 +1458,7 @@
       "matrix_size": 1,
       "needs": "validate-production-boundary",
       "owner": "Release",
-      "rationale": "SCA-3318 one-time manual recovery under prod approval. Five-minute planning estimate for bounded validation, one service PATCH, and readback. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "SCA-3318 one-time manual recovery under prod approval. Five-minute planning estimate for bounded validation, one service PATCH, and readback. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1401,7 +1467,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/repair-traffic": {
-      "budget_p50_minutes": 19,
+      "budget_p50_minutes": 20,
       "display_name": "repair-traffic",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0.1,
@@ -1410,7 +1476,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Traffic repair is unchanged and rare; estimate one per ten days.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change. B5 (2026-10-19) adds the break_glass_lock dispatch input. B5 (legacy-sync retirement M3) widens the trigger with the break_glass_lock input and prod-train concurrency; manual-only, no PR runs; the one-minute bump records the trigger change. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Traffic repair is unchanged and rare; estimate one per ten days.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change. B5 (2026-10-19) adds the break_glass_lock dispatch input. B5 (legacy-sync retirement M3) widens the trigger with the break_glass_lock input and prod-train concurrency; manual-only, no PR runs; the one-minute bump records the trigger change. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 dispatch-mode inventory planning allowance (+1 minute).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1422,13 +1488,13 @@
       "budget_p50_minutes": 18,
       "display_name": "validate-production-boundary",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 1.1,
-      "if": "github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'recover-pump-cap'",
+      "expected_runs_per_day": 1.15,
+      "if": "github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'recover-pump-cap'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Runs for deploy and build-only dispatches; estimate one per day across both.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change. B5 (2026-10-19) adds the break_glass_lock dispatch input. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "2026-10-20 build-only mode: manual dispatch only, outside the PR budget. Runs for deploy and build-only dispatches; estimate one per day across both.. 2026-10-21 plan B B2 adds the service_images dispatch input (role-image opt-in, blank by default); the job stays manual-only with no PR runs, and the one-minute bump records the trigger change. B5 (2026-10-19) adds the break_glass_lock dispatch input. 2026-10-26 dispatchtag adds the required requested_by dispatch input (requester identity on every dispatch; prod fails closed when empty); manual-only dispatches are unchanged in count, and the one-minute bump records the input change. 2026-11-15 SCA-2225 selector: conservative +1-minute p50 forecast for the parameterized dispatch surface, as required for workflow-dispatch input changes. Frequency, actual job/test timeouts, runners/matrices, global caps and activation remain unchanged; this is an estimate, not a measured speedup or permission for extra executions. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. Proposed SCA-2225 combined-main accounting: retain a separate conservative one-minute selector dispatch-input allowance over the current operator-publication baseline; unchanged frequencies, execution timeouts, caps and activation. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery applies the existing one-minute manual dispatch-input planning allowance. No change to job frequencies, triggers, runners or timeout ceilings. SCA-3318 records the existing one-minute dispatch-input planning allowance. Job timeouts, runners and PR caps are unchanged. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual workerd image-only choice. The one-minute planning allowance records the dispatch input change. SCA-3883: +1 minute for the new workerd-install and workerd-rollback dispatch modes. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 (2026-12-04): two manual modes, workerd-install-batchshadow and workerd-rollback-batchshadow, reuse this route for release prod-omi-batchshadow; forecast +0.05 dispatches/day (one install or rollback per ~20 days).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1438,10 +1504,10 @@
     },
     "gcp_backend.yml/workerd-helm": {
       "budget_p50_minutes": 13,
-      "display_name": "Install or roll back prod workerd",
+      "display_name": "Install or roll back prod workerd or batchshadow",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 0,
-      "if": "github.ref == 'refs/heads/main' && (inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback') && inputs.environment == 'prod' && needs.firestore_readiness.outputs.break_glass == 'false'",
+      "expected_runs_per_day": 0.05,
+      "if": "github.ref == 'refs/heads/main' && (inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback' || inputs.mode == 'workerd-install-batchshadow' || inputs.mode == 'workerd-rollback-batchshadow') && inputs.environment == 'prod' && needs.firestore_readiness.outputs.break_glass == 'false'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -1449,7 +1515,7 @@
         "firestore_readiness"
       ],
       "owner": "Omi backend maintainers",
-      "rationale": "SCA-3883: manual Release-dispatched prod workerd chart install or rollback (migrate, helm, rollout and /ready checks). Forecast ten minutes including the migration Job. Zero PR executions. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute).",
+      "rationale": "SCA-3883: manual Release-dispatched prod workerd chart install or rollback (migrate, helm, rollout and /ready checks). Forecast ten minutes including the migration Job. Zero PR executions. SCA-4395: dispatch-input planning allowance for release_branch. SCA-5006 records the standard one-minute p50 planning allowance for the manual split-plan inputs. This allowance is inventory bookkeeping. The guarded comparison can take longer within the existing deploy deadline. SCA-4897 dispatch-input inventory planning allowance (+1 minute). SCA-6758 (2026-12-04): two manual modes, workerd-install-batchshadow and workerd-rollback-batchshadow, reuse this route for release prod-omi-batchshadow; forecast +0.05 dispatches/day (one install or rollback per ~20 days).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1650,13 +1716,13 @@
       "budget_p50_minutes": 8,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0.05,
+      "expected_runs_per_day": 0.1,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. 2026-10-21 plan B B2: pusher/Dockerfile now copies backend/omi_logging.py, so that file joins the qualification trigger closure; main-push only, the one-minute bump records the trigger change. 2026-10-22 plan B B3: a qualification may name the backend-pusher role image, so backend/Dockerfile.roles joins the trigger closure; expected runs stay main-push-driven with no PR runs, and the one-minute bump records the trigger change. SCA-4763: the canary inverse helper (.github/scripts/pusher_canary_inverse.py) and its import (.github/scripts/pusher_image_rehearsal.py) join the trigger closure because source admission binds them; both change rarely, main-push only with no PR runs, and the one-minute bump records the trigger change. Later SCA-4763 fix: the protected verifier (.github/scripts/pusher_image_only.py) and the live-template derivation (backend/scripts/pusher_canary_from_live.py) join the same closure for the same reason; expected runs move from 0 to 0.05/day to record the widened trigger, still main-push only",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. 2026-10-21 plan B B2: pusher/Dockerfile now copies backend/omi_logging.py, so that file joins the qualification trigger closure; main-push only, the one-minute bump records the trigger change. 2026-10-22 plan B B3: a qualification may name the backend-pusher role image, so backend/Dockerfile.roles joins the trigger closure; expected runs stay main-push-driven with no PR runs, and the one-minute bump records the trigger change. SCA-4763: the canary inverse helper (.github/scripts/pusher_canary_inverse.py) and its import (.github/scripts/pusher_image_rehearsal.py) join the trigger closure because source admission binds them; both change rarely, main-push only with no PR runs, and the one-minute bump records the trigger change. Later SCA-4763 fix: the protected verifier (.github/scripts/pusher_image_only.py) and the live-template derivation (backend/scripts/pusher_canary_from_live.py) join the same closure for the same reason; expected runs move from 0 to 0.05/day to record the widened trigger, still main-push only. SCA-6744 adds a conservative forecast of about one extra development qualification every three weeks for edits to the Listen route reader and its guard dependency.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2857,16 +2923,37 @@
     "mobile-app-checks.yml/analyze-and-test": {
       "budget_p50_minutes": 17,
       "display_name": "Dart Analyze & Tests",
-      "expected_merge_group_runs_per_day": 8.32,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 31.1,
-      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name == 'schedule' || needs.changes.outputs.has_app_dart == 'true')",
+      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || needs.changes.outputs.has_app_dart == 'true'))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-10-13 contributor audit: 59 fork app PRs in 15 days, about four/day. Run secret-free analyzer and Flutter tests without ci:full; retain 17-minute p50, add four PR runs/day (68 Linux minutes/day; 120 at the 30-minute timeout). Nightly adds one regular suite run/day outside PR caps. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 8.32 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (30.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
+      "rationale": "2026-10-13 contributor audit: 59 fork app PRs in 15 days, about four/day. Run secret-free analyzer and Flutter tests without ci:full; retain 17-minute p50, add four PR runs/day (68 Linux minutes/day; 120 at the 30-minute timeout). Nightly adds one regular suite run/day outside PR caps. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 8.32 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (30.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "mobile-app-checks.yml/analyze-and-test-merge-group": {
+      "budget_p50_minutes": 17.5,
+      "display_name": "Dart Analyze & Tests (merge group)",
+      "expected_merge_group_noop_runs_per_day": 51.68,
+      "expected_merge_group_runs_per_day": 8.32,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "merge_group_noop_p50_minutes": 0.5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-03 merge-group flattening: 8.32 selected runs/day use the existing 17-minute p50 plus 0.5 minute for local scope resolution; 51.68 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2877,16 +2964,37 @@
     "mobile-app-checks.yml/android-compile-smoke": {
       "budget_p50_minutes": 13,
       "display_name": "Android Compile Smoke",
-      "expected_merge_group_runs_per_day": 8.32,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 14.014,
-      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true'))",
+      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 dispatch/day. Re-mint uses the same full app compile-smoke selector as push; applying the existing 8.32/60 selector rate adds 0.014 selected runs/day (+0.18 Linux runner-minutes/day). P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60). The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
+      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 dispatch/day. Re-mint uses the same full app compile-smoke selector as push; applying the existing 8.32/60 selector rate adds 0.014 selected runs/day (+0.18 Linux runner-minutes/day). P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60). The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "mobile-app-checks.yml/android-compile-smoke-merge-group": {
+      "budget_p50_minutes": 13.5,
+      "display_name": "Android Compile Smoke (merge group)",
+      "expected_merge_group_noop_runs_per_day": 56.41,
+      "expected_merge_group_runs_per_day": 3.59,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "merge_group_noop_p50_minutes": 0.5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 13-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2897,16 +3005,37 @@
     "mobile-app-checks.yml/android-emulator-checks": {
       "budget_p50_minutes": 20,
       "display_name": "Android Emulator Acceptance",
-      "expected_merge_group_runs_per_day": 8.32,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "forecast-selected-pr",
       "expected_runs_per_day": 14,
-      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true'))",
+      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "Mobile maintainers",
-      "rationale": "PR #20437 reproduced a native Android 16 startup cancellation race missed by host tests. Add native stress plus one-ABI minified AOT startup acceptance on Linux; forecast 12 selected full-tier PR runs/day including startup/WAL inputs. Re-seed after first weekly sample.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60). The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
+      "rationale": "PR #20437 reproduced a native Android 16 startup cancellation race missed by host tests. Add native stress plus one-ABI minified AOT startup acceptance on Linux; forecast 12 selected full-tier PR runs/day including startup/WAL inputs. Re-seed after first weekly sample.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60). The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "mobile-app-checks.yml/android-emulator-checks-merge-group": {
+      "budget_p50_minutes": 20.5,
+      "display_name": "Android Emulator Acceptance (merge group)",
+      "expected_merge_group_noop_runs_per_day": 56.41,
+      "expected_merge_group_runs_per_day": 3.59,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "merge_group_noop_p50_minutes": 0.5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 20-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2917,16 +3046,37 @@
     "mobile-app-checks.yml/android-unit-tests": {
       "budget_p50_minutes": 7,
       "display_name": "Android JVM Unit Tests",
-      "expected_merge_group_runs_per_day": 8.32,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 14.014,
-      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true'))",
+      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 dispatch/day. Re-mint uses the same full app compile-smoke selector as push; applying the existing 8.32/60 selector rate adds 0.014 selected runs/day (+0.10 Linux runner-minutes/day). P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60). The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
+      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 dispatch/day. Re-mint uses the same full app compile-smoke selector as push; applying the existing 8.32/60 selector rate adds 0.014 selected runs/day (+0.10 Linux runner-minutes/day). P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60). The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "mobile-app-checks.yml/android-unit-tests-merge-group": {
+      "budget_p50_minutes": 7.5,
+      "display_name": "Android JVM Unit Tests (merge group)",
+      "expected_merge_group_noop_runs_per_day": 56.41,
+      "expected_merge_group_runs_per_day": 3.59,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "merge_group_noop_p50_minutes": 0.5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 7-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2937,16 +3087,16 @@
     "mobile-app-checks.yml/changes": {
       "budget_p50_minutes": 1,
       "display_name": "Detect Changes",
-      "expected_merge_group_runs_per_day": 60,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 218.1,
-      "if": "${{ !cancelled() }}",
+      "if": "${{ !cancelled() && github.event_name != 'merge_group' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "admit",
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2997,16 +3147,37 @@
     "mobile-app-checks.yml/generated-files": {
       "budget_p50_minutes": 4,
       "display_name": "Generated Files",
-      "expected_merge_group_runs_per_day": 6.11,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 23.1,
-      "if": "!cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_flutter_generated == 'true')",
+      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name != 'merge_group' && (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_flutter_generated == 'true'))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.11 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (22.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.11 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (22.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "mobile-app-checks.yml/generated-files-merge-group": {
+      "budget_p50_minutes": 4.5,
+      "display_name": "Generated Files (merge group)",
+      "expected_merge_group_noop_runs_per_day": 53.89,
+      "expected_merge_group_runs_per_day": 6.11,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "merge_group_noop_p50_minutes": 0.5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-03 merge-group flattening: 6.11 selected runs/day use the existing 4-minute p50 plus 0.5 minute for local scope resolution; 53.89 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3017,16 +3188,37 @@
     "mobile-app-checks.yml/ios-compile-check": {
       "budget_p50_minutes": 19,
       "display_name": "iOS Compile Check",
-      "expected_merge_group_runs_per_day": 6.94,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 26.1,
-      "if": "!cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_ios_compile == 'true')",
+      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name != 'merge_group' && (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_ios_compile == 'true'))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.94 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (25.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.94 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (25.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "reusable": null,
+      "runner": "macos",
+      "runner_counts": {
+        "macos": 1
+      },
+      "runs_on": "macos-26"
+    },
+    "mobile-app-checks.yml/ios-compile-check-merge-group": {
+      "budget_p50_minutes": 19.5,
+      "display_name": "iOS Compile Check (merge group)",
+      "expected_merge_group_noop_runs_per_day": 53.06,
+      "expected_merge_group_runs_per_day": 6.94,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "merge_group_noop_p50_minutes": 0.5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-03 merge-group flattening: 6.94 selected runs/day use the existing 19-minute iOS check p50 plus 0.5 minute for local scope resolution. The selected path fetches full history only when iOS applies, matching the existing PR p50; 53.06 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
       "reusable": null,
       "runner": "macos",
       "runner_counts": {
@@ -3037,16 +3229,37 @@
     "mobile-app-checks.yml/journeys-hermetic": {
       "budget_p50_minutes": 9,
       "display_name": "Seeded Journeys (hermetic)",
-      "expected_merge_group_runs_per_day": 8.32,
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 7.114,
-      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_journeys == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_journeys_pr == 'true'))",
+      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_journeys == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_journeys_pr == 'true')))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05. Manual re-mint uses the full has_app_journeys selector used on main pushes, including general app Dart changes; applying the existing 8.32/60 selector rate to the 0.1 dispatch/day forecast adds 0.014 selected runs/day (+0.13 Linux runner-minutes/day). P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Forecast 8.32 merge-group runs/day, aligned with the app-analysis merge-group path rate. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners.",
+      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05. Manual re-mint uses the full has_app_journeys selector used on main pushes, including general app Dart changes; applying the existing 8.32/60 selector rate to the 0.1 dispatch/day forecast adds 0.014 selected runs/day (+0.13 Linux runner-minutes/day). P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Forecast 8.32 merge-group runs/day, aligned with the app-analysis merge-group path rate. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "mobile-app-checks.yml/journeys-hermetic-merge-group": {
+      "budget_p50_minutes": 9.5,
+      "display_name": "Seeded Journeys (hermetic) (merge group)",
+      "expected_merge_group_noop_runs_per_day": 58.31,
+      "expected_merge_group_runs_per_day": 1.69,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "merge_group_noop_p50_minutes": 0.5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-03 merge-group flattening: 1.69 selected runs/day use the existing 9-minute p50 plus 0.5 minute for local scope resolution; 58.31 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3075,10 +3288,17 @@
         "android-emulator-checks",
         "ios-compile-check",
         "dart-tests-kiritimati",
-        "dart-tests-pago-pago"
+        "dart-tests-pago-pago",
+        "generated-files-merge-group",
+        "analyze-and-test-merge-group",
+        "journeys-hermetic-merge-group",
+        "android-compile-smoke-merge-group",
+        "android-unit-tests-merge-group",
+        "android-emulator-checks-merge-group",
+        "ios-compile-check-merge-group"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-04: aggregate now requires the separate local-scope merge-group variants while retaining the existing release evidence path.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4418,7 +4638,8 @@
     "backend-unit-tests.yml": {
       "name": "Backend Unit Tests",
       "owner": "CI maintainers",
-      "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. Out-of-scope PRs run the tier job and the gate only (about 2 Linux minutes); the shard set is unchanged. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
+      "pr_scope_uses_push_paths": true,
+      "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. Out-of-scope PRs run the tier job and the gate only (about 2 Linux minutes); the shard set is unchanged. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. 2026-12-03: pr_scope_uses_push_paths records that the PR resolver reads the push-path list; path-only trigger widening must budget scoped jobs. 2026-12-04: merge-group workflow scope is resolved locally by the flattened merge-group path; backend unit checks remain on their existing selection.",
       "triggers": {
         "pull_request": "",
         "push": {
@@ -5398,7 +5619,7 @@
     "gcp_backend.yml": {
       "name": "Deploy Backend to Cloud RUN",
       "owner": "CI maintainers",
-      "rationale": "Manual-only backend deploy workflow. 2026-10-20 adds mode=build-only (image build and push, no deploy) alongside deploy and repair-traffic-only; no automatic trigger.. 2026-10-21 plan B B2 (named by David 2026-10-21): service_images input for mode=deploy role-image opt-in, and build-only also publishes the role images (build-role-images job). B5 (2026-10-19) adds the break_glass_lock dispatch input. 2026-10-26 dispatchtag adds the required requested_by dispatch input. 2026-11-15 SCA-2225: typed Cloud Run service selection narrows the existing manual deploy route; global serialization, schedule, jobs, runners, matrix, expected frequencies and global caps remain unchanged; job p50 forecasts are conservatively updated below for the dispatch-input inventory rule. No parallel activation or dispatch-frequency increase is authorized. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery adds manual inputs for the reviewed pump control SHA and Release disposition. The dispatch-input inventory uses the existing one-minute p50 planning allowance per job. SCA-3318 adds a one-time manual pump-only recovery mode. No automatic or PR trigger. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual production workerd image-only mode using the existing normal release admission and protected prod environment. 2026-11-24 SCA-3883: mode=workerd-install and mode=workerd-rollback, the CI route for the prod workerd chart (migrate, helm install bound to the release identity, rollout and /ready checks, helm rollback). SCA-4395 adds a manual build-only release_branch input while keeping the main dispatch ref. One minute of p50 planning headroom per job follows the existing dispatch-input inventory convention. Job frequencies, caps, and execution limits stay at their existing values. SCA-5006 adds two opt-in inputs to the existing manual Backend deploy for the bound split plan. The guarded deploy can hold the existing runner through its settled comparison windows. The operator route remains qualification-gated. SCA-4897 adds the approved one-off manual app-icon containment probe. Existing jobs carry one minute of planning headroom for the dispatch-input inventory change. SCA-4793 carries the optional registered cap as a max=<n> token on the existing selected_rollback_revision input, with no new inputs, events, jobs, or runs.",
+      "rationale": "Manual-only backend deploy workflow. 2026-10-20 adds mode=build-only (image build and push, no deploy) alongside deploy and repair-traffic-only; no automatic trigger.. 2026-10-21 plan B B2 (named by David 2026-10-21): service_images input for mode=deploy role-image opt-in, and build-only also publishes the role images (build-role-images job). B5 (2026-10-19) adds the break_glass_lock dispatch input. 2026-10-26 dispatchtag adds the required requested_by dispatch input. 2026-11-15 SCA-2225: typed Cloud Run service selection narrows the existing manual deploy route; global serialization, schedule, jobs, runners, matrix, expected frequencies and global caps remain unchanged; job p50 forecasts are conservatively updated below for the dispatch-input inventory rule. No parallel activation or dispatch-frequency increase is authorized. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery adds manual inputs for the reviewed pump control SHA and Release disposition. The dispatch-input inventory uses the existing one-minute p50 planning allowance per job. SCA-3318 adds a one-time manual pump-only recovery mode. No automatic or PR trigger. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual production workerd image-only mode using the existing normal release admission and protected prod environment. 2026-11-24 SCA-3883: mode=workerd-install and mode=workerd-rollback, the CI route for the prod workerd chart (migrate, helm install bound to the release identity, rollout and /ready checks, helm rollback). SCA-4395 adds a manual build-only release_branch input while keeping the main dispatch ref. One minute of p50 planning headroom per job follows the existing dispatch-input inventory convention. Job frequencies, caps, and execution limits stay at their existing values. SCA-5006 adds two opt-in inputs to the existing manual Backend deploy for the bound split plan. The guarded deploy can hold the existing runner through its settled comparison windows. The operator route remains qualification-gated. SCA-4897 adds the approved one-off manual app-icon containment probe. Existing jobs carry one minute of planning headroom for the dispatch-input inventory change. SCA-4793 carries the optional registered cap as a max=<n> token on the existing selected_rollback_revision input, with no new inputs, events, jobs, or runs. 2026-12-04 SCA-6758 adds manual modes workerd-install-batchshadow and workerd-rollback-batchshadow (release prod-omi-batchshadow through the existing workerd-helm job); no automatic trigger.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -5473,6 +5694,8 @@
                 "workerd-image-only",
                 "workerd-install",
                 "workerd-rollback",
+                "workerd-install-batchshadow",
+                "workerd-rollback-batchshadow",
                 "repair-traffic-only",
                 "operator-qualify-publish",
                 "recover-pump-cap",
@@ -5832,7 +6055,7 @@
     "gcp_backend_pusher_auto_deploy.yml": {
       "name": "Auto Deploy Backend Pusher to GKE (Development)",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main",
+      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main. SCA-6744 adds the Listen route reader and guard to the main-push closure so the prior dev receipt is replaced when the listener source controls change.",
       "triggers": {
         "push": {
           "branches": [
@@ -5858,6 +6081,8 @@
             "backend/scripts/pusher_release_receipt.py",
             "backend/scripts/pusher_semantic_probe.py",
             "backend/scripts/pusher_prod_canary.py",
+            "backend/scripts/listen_canary_routes.py",
+            "backend/scripts/listen_canary_guard.py",
             "backend/scripts/verify_pusher_live_alert_route.py",
             "backend/scripts/runtime_env_capability_contracts.py",
             "backend/scripts/runtime_env_validation/**",

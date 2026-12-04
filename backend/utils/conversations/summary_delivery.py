@@ -39,13 +39,13 @@ LATENCY = Histogram(
     'omi_accept_to_summary_seconds',
     'Acceptance to first durable summary',
     ['lane'],
-    buckets=(30, 60, 120, 300, 600, 1800, 3600, 14400, 43200),
+    buckets=(30, 60, 120, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800),
 )
 CLOSED_LATENCY = Histogram(
     'omi_closed_to_summary_seconds',
     'First durable summary after both server acceptance and last speech',
     ['lane'],
-    buckets=(30, 60, 120, 180, 300, 600, 1800, 3600, 14400),
+    buckets=(30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800),
 )
 PROCESSED_LATENCY = Histogram(
     'omi_conversation_processed_seconds',

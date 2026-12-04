@@ -10,6 +10,8 @@ from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFou
 from google.cloud import firestore
 
 from database.conversation_effect_fence import require_active_account
+from utils.enrichment.receipts import flow_event, flow_state
+from utils.observability.queue_flow import record_queue_rows
 
 COLLECTION = 'sync_reprocess_outbox'
 Row: TypeAlias = dict[str, Any]
@@ -32,6 +34,9 @@ def compare_and_swap(
         if new is not None:
             try:
                 _write_live_binding(client, ref, new['uid'], new, None)
+                event = flow_event('absent', new)
+                if event is not None:
+                    record_queue_rows('enrichment_outbox', event)
                 return result
             except AlreadyExists:
                 # Assignment can be fresh while the deterministic outbox key
@@ -46,6 +51,7 @@ def compare_and_swap(
         snapshot = scanned if scanned is not None else ref.get()
         scanned = None
         old = snapshot.to_dict() if snapshot.exists else None
+        before = flow_state(old)
         new, result = operation(old)
         if new == old:
             if from_scan:
@@ -64,6 +70,9 @@ def compare_and_swap(
                     ref.delete(option=fence)
                 else:
                     ref.update(new, option=fence)
+            event = flow_event(before, new)
+            if event is not None:
+                record_queue_rows('enrichment_outbox', event)
             return result
         except (AlreadyExists, FailedPrecondition, NotFound):
             if attempt == 9:

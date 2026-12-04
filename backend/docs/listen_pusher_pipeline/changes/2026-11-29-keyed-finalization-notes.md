@@ -14,7 +14,19 @@ stable across retries.
 The sealed response is replayable for up to 24 hours, bounded by the 30-day
 claim lifetime. Account deletion fences claim and settlement and sweeps the
 keyed attempt row. Physical expiry of the sealed response in the accounting row
-still needs custody approval before activation.
+uses a bounded sweep that deletes only the ciphertext and its sparse cleanup
+timestamp. `LLM_GATEWAY_NOTES_RESULT_SWEEP_ENABLED` defaults off. The
+one-shot command is `python -m llm_gateway.gateway.notes_result_sweep` from
+`backend/`. Activation requires recorded custody approval for cadence, expiry
+lag, and backup/PITR retention.
+
+Folded Go sync notes can separately pin v2 via
+`WORKER_FINALIZATION_NOTES_V2_ADMISSION`, which defaults off. Interrupted
+handback requires the parked queue epoch, a confirmed committed v2 receipt,
+and a Firestore ownership advance that queues Python under the same job ID.
+Python decodes the receipt for the submitted revision. If the source advanced,
+it reconciles that receipt before posting under the new revision's key.
+The Go custody routes remain unregistered in the serving runtime.
 
 For ordinary sync, the generation uses the original finalization job ID and
 the source revision submitted to the gateway. Workerd saves that key before

@@ -178,11 +178,11 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': '62050756f55b08f93563380d9b0558d9094d4b703acfc61345f5751c59396dd3',
+    'database.conversations_v3.commit_projection': 'c1f4e0160e9fbe6fe0d8d0e7287d15cfe04f1748a3249f6c5b3c0960344aeee4',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
-    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'bd0c62aeb7bab5e86e3fdbb73bc9b6cb395a1218923110590d0a8fcaacabd5f6',
+    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'c6c886e2f62832e256bc55659a2526732015d4258d279740eadabcb5d976d718',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
     'database.batch_pipeline_store.FirestoreStore.protected_retries': 'b55d2960c94057cb8df9b9cdd2e7728b6af63728bc0a2cb6f5bd333efed443a2',
     'database.batch_pipeline_store.FirestoreTransaction.protected_ready': 'c722019b927498cd74c6d5c4d3e52506c4e1318ef5ae74da4ddd17af978ae564',
@@ -255,7 +255,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.ready_owners': 'b5d53e56900da07d2069cd1068218cb1515895a8dfd35f91dab9d06390cd02cf',
     'database.batch_pipeline_store.FirestoreStore.held_merge_owners': '55ac8d67e8e3e3fb689c9e9e086084a6acbcd7f5bb3b0b3f6186f5014cafc143',
     # Discovery schedules each unqueued eligible owner on the size-based cadence. Reads are unchanged.
-    'database.dream_scheduler.discover': '181a3b7a0aab77caaa4908b554df6eaac7a6781084d228c2316a5c9a07134839',
+    'database.dream_scheduler.discover': '75ed5ca88b62580c1c80b0ea7774afc89955538cbc36349c1f396e6f6d436193',
     'database.proactivity_producers.mentor_history_query': '716c4f332e0ff0cf6fda3bcea41f479ce3bb7eb2956c8bfe37c61e0baabbfdb3',
     'database.proactivity_producers.recent_mentor_query': 'dc28a1084121daa40a430764d1c638ec4fe090e66dff499e0bec152444035dee',
     'database.proactivity_producers.task_items_query': '9e98b929e35f9118cdb76076bb526e41a5383d94d0304f098d17a0a2a3bc3cb5',
@@ -4541,8 +4541,18 @@ _add(
 # W3 stuck-state census (SCA-2119): the exporter samples every registered stock.
 # Every entry is a domain member, so one driver iteration per stock proves its
 # count and oldest-age query shape is served by the generated manifest.
-from config.batch_census import ENTRIES as _CENSUS_ENTRIES
+from config.batch_census import ENTRIES as _CENSUS_ENTRIES, WAITING_CLOCKS as _WAITING_CLOCKS
 
+_add(
+    DriverEntry(
+        'database.batch_census_export.sample_waiting_ages',
+        domains={'entry': [entry for entry in _CENSUS_ENTRIES if entry.key in _WAITING_CLOCKS]},
+        neutrals={
+            'now': (1_700_000_000.0, 'fixed observation used only to resolve age thresholds'),
+            'timeout': (60.0, 'per-RPC budget'),
+        },
+    )
+)
 _add(
     DriverEntry(
         'database.batch_census_export.sample_entry',

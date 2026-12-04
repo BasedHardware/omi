@@ -18,6 +18,8 @@ Wakes (lead ruling 10-19): this implementation creates Cloud Tasks itself throug
 from __future__ import annotations
 
 from datetime import datetime
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows
 import json
 import re
 import uuid
@@ -191,10 +193,11 @@ def _document_id(row: Mapping[str, Any]) -> str:
     return row.get('document_id') or _outbox().key(row['uid'], row['conversation_id'])
 
 
-def _summary_receipt(row: dict[str, Any]) -> dict[str, Any]:
+def _summary_receipt(row: dict[str, Any], *, now: float) -> dict[str, Any]:
     settled = {
         **row,
         'summary_seen': True,
+        'expires_at': _outbox().first_summary_receipt_expiry(now),
         'dormant': True,
         'due_at': None,
         'lease_until': 0,
@@ -262,7 +265,8 @@ def _go_minimum_kept_without_summary(source: dict[str, Any]) -> bool:
     )
 
 
-def _completed_go_receipt(row: dict[str, Any], source: dict[str, Any], owner: str) -> dict[str, Any] | None:
+def _completed_go_receipt(row: dict[str, Any], source: dict[str, Any], owner: str, *, now: float
+) -> dict[str, Any] | None:
     from utils.conversations.summary_delivery import present
 
     if not (
@@ -273,7 +277,9 @@ def _completed_go_receipt(row: dict[str, Any], source: dict[str, Any], owner: st
         and _outbox().summary_policy_for(row)
     ):
         return None
-    receipt = _summary_receipt({**row, 'owner': owner, 'claim_attempts': int(row.get('claim_attempts') or 0) + 1})
+    receipt = _summary_receipt(
+        {**row, 'owner': owner, 'claim_attempts': int(row.get('claim_attempts') or 0) + 1}, now=now
+    )
     for field in ('deferred_reason', 'finalization_owner_parked', 'wake_check_after'):
         if field in row:
             receipt[field] = firestore.DELETE_FIELD
@@ -457,8 +463,12 @@ class FirestoreEnrichmentOutbox:
         ref = client.collection(outbox.COLLECTION).document(document_id)
         snapshot = ref.get(transaction=transaction)
         old = snapshot.to_dict() if snapshot.exists else None
+        before = outbox.flow_state(old)
         new, result = update(old)
         if new != old:
+            event = outbox.flow_event(before, new)
+            if event is not None:
+                stage_queue_rows(transaction, 'enrichment_outbox', event)
             if pending_writes is None:
                 transaction.set(ref, new)
             else:
@@ -597,7 +607,7 @@ class FirestoreEnrichmentOutbox:
                 if _go_minimum_discard(source) and not present(source.get('structured')):
                     return None, (Outcome.DONE, None)
                 if pin_ready_go:
-                    receipt = _completed_go_receipt(row, source, owner)
+                    receipt = _completed_go_receipt(row, source, owner, now=now)
                     if receipt is not None:
                         return receipt, (Outcome.DONE, None)
             if source and row.get('sync_hold') and not row.get('effects_only') and not row.get('summary_repair'):
@@ -672,8 +682,12 @@ class FirestoreEnrichmentOutbox:
         else:
             result = self._mutate(row_id, claim)
         if isinstance(result, (Outcome, StagedGoAdmission)):
+            if result in (Outcome.BUSY, Outcome.DEFERRED):
+                record_queue_rows('enrichment_outbox', 'noop')
             return result
         outcome, row = result
+        if outcome in (Outcome.BUSY, Outcome.DEFERRED):
+            record_queue_rows('enrichment_outbox', 'noop')
         outbox.record_summary_stamps(stamps)
         if expired_sources:
             record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)
@@ -763,7 +777,7 @@ class FirestoreEnrichmentOutbox:
                     )
                     return old, (True, None)
                 if summary_seen:
-                    return _summary_receipt(old), (True, None)
+                    return _summary_receipt(old, now=now), (True, None)
                 return None, (True, None)
             pending = dict(old)
             pending.pop('summary_seen_by', None)
@@ -1001,7 +1015,7 @@ class FirestoreEnrichmentOutbox:
                 and not present(live.get('structured'))
             ):
                 return None, 'settled'
-            receipt = _completed_go_receipt(row, live, owner)
+            receipt = _completed_go_receipt(row, live, owner, now=now)
             if receipt is None:
                 return row, 'checked'
             receipt.update(task_due_at=now, task_token=uuid.uuid4().hex)

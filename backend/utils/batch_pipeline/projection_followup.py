@@ -43,6 +43,7 @@ from database.batch_pipeline_projection_session import (
     FollowupPrivacyProof,
     ready_followup_privacy_ids,
 )
+from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline import push_pace
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.projection import (
@@ -772,6 +773,8 @@ class ProjectionFollowups:
             self.note(segment, outcome, retried=label == RETRIED)
         else:
             OUTCOMES.labels(outcome).inc()
+        if outcome in BACKOFF_OUTCOMES:
+            record_queue_rows('batch_projection', 'noop')
         OUTCOMES_BY_SOURCE.labels(outcome, label).inc()
         if outcome == 'completed' and seen is not None:
             self.observe_closed(label, seen[1])

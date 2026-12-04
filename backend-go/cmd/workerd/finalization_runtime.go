@@ -61,6 +61,9 @@ type finalizationRuntime struct {
 func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger) (finalizationRuntime, error) {
 	if !cfg.quietRecovery && !cfg.summaryRepair && cfg.privateArchive == "" && cfg.retractionOrigin == "" && cfg.objectBucket == "" &&
 		cfg.gateway.BaseURL == "" {
+		if cfg.statusAudience != "" {
+			return finalizationRuntime{family: &finalization.Service{Queue: q}}, nil
+		}
 		return finalizationRuntime{}, nil
 	}
 	docs, err := docstore.Open(startup, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase})

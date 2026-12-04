@@ -263,6 +263,7 @@ def persist_processed_conversation(
     smart_merge_refresh: tuple[int, str] | None = None,
     expected_capture_group: tuple[str, int] | None = None,
     capture_group_notes_refresh: tuple[str, str] | None = None,
+    interrupted_notes_fence: tuple[str, int, int] | None = None,
 ) -> bool:
     """Persist a processing result and report whether the conversation still exists.
 
@@ -290,6 +291,8 @@ def persist_processed_conversation(
         kwargs['expected_capture_group'] = expected_capture_group
     if capture_group_notes_refresh is not None:
         kwargs['capture_group_notes_refresh'] = capture_group_notes_refresh
+    if interrupted_notes_fence is not None:
+        kwargs['interrupted_notes_fence'] = interrupted_notes_fence
     return conversations_db.persist_processing_result_with_lifecycle(uid, conversation_data, **kwargs)
 
 

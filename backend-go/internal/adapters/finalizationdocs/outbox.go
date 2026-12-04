@@ -19,6 +19,7 @@ import (
 )
 
 const jobs = "conversation_finalization_jobs"
+const terminalRetention = 90 * 24 * time.Hour
 
 const (
 	queued     = "queued"
