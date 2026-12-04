@@ -128,7 +128,7 @@ const chromium = require('playwright').chromium
 const profileDir = mkdtempSync(path.join(tmpdir(), 'omi-ui-sweep-profile-'))
 let child = null
 
-function cleanup() {
+async function cleanup() {
   try {
     if (child && child.pid) {
       execFileSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
@@ -139,10 +139,17 @@ function cleanup() {
   } catch {
     /* already gone */
   }
-  try {
-    rmSync(profileDir, { recursive: true, force: true })
-  } catch {
-    /* best effort */
+  // The throwaway profile holds a copy of the signed-in session — it must not
+  // linger in %TEMP%. Windows can keep handles open briefly after taskkill /f
+  // (a first rmSync then fails), so retry after a delay.
+  for (const delay of [0, 1000, 2500]) {
+    await sleep(delay)
+    try {
+      rmSync(profileDir, { recursive: true, force: true })
+      return
+    } catch {
+      /* retry */
+    }
   }
 }
 
@@ -473,11 +480,7 @@ async function findMainPage(browser, timeoutMs) {
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
-    try {
-      cleanup()
-    } finally {
-      process.exit(130)
-    }
+    cleanup().finally(() => process.exit(130))
   })
 }
 
