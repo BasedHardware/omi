@@ -977,6 +977,33 @@ def test_fenced_finalization_is_a_terminal_no_fanout_outcome():
     assert update['fanout_status'] == 'fenced'
 
 
+@pytest.mark.parametrize('fanout_status', ['pending', 'leased', 'completed'])
+def test_batch_privacy_refusal_closes_job_without_recording_a_failed_attempt(fanout_status):
+    now = _now()
+    ref = _Ref(
+        'job-1',
+        {
+            'status': 'leased',
+            'dispatch_generation': 1,
+            'lease_epoch': 4,
+            'fanout_status': fanout_status,
+            'attempt_count': 2,
+        },
+    )
+
+    transaction = _Transaction()
+    assert jobs._mark_finalization_fenced_txn(transaction, ref, 1, 4, now, privacy_blocked=True)
+    update = transaction.updates[0][1]
+    assert update['status'] == 'completed'
+    assert update['terminal_outcome'] == 'stale'
+    assert update['last_failure_code'] == 'batch_privacy_blocked'
+    assert 'attempt_count' not in update
+    if fanout_status == 'completed':
+        assert 'fanout_status' not in update
+    else:
+        assert update['fanout_status'] == 'fenced'
+
+
 def test_completed_fenced_job_replays_as_a_fenced_result():
     ref = _Ref(
         'job-1',

@@ -101,6 +101,7 @@ NONTERMINAL_JOB_STATUSES = frozenset({'queued', 'leased', 'blocked_byok'})
 DEFAULT_LEASE_SECONDS = 1500
 DEFAULT_RECONCILE_STALE_SECONDS = 300
 LIVE_ARCHIVE_UNCOMMITTED = 'live_archive_uncommitted'
+BATCH_PRIVACY_BLOCKED = 'batch_privacy_blocked'
 LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
 # Past this bound an uncommitted archive takes the counted not-closed retry again.
 LIVE_ARCHIVE_MAX_WAIT = timedelta(minutes=10)
@@ -1386,8 +1387,10 @@ def _mark_finalization_fenced_txn(
     lease_epoch: int,
     now: datetime,
     projection_collection: Any | None = None,
+    *,
+    privacy_blocked: bool = False,
 ) -> bool:
-    """Terminally complete a current lease that was fenced before fanout.
+    """Terminally complete a current lease fenced by lifecycle or privacy.
 
     A discard or newer lifecycle generation can win after the job lease was
     acquired. That is a successful no-fanout terminal outcome, not a retryable
@@ -1402,15 +1405,28 @@ def _mark_finalization_fenced_txn(
         return job.get('finalization_outcome') == 'fenced' and int(job.get('lease_epoch') or 0) == lease_epoch
     if not _is_current_lease(job, dispatch_generation, lease_epoch):
         return False
-    if job.get('fanout_status') not in (None, 'pending'):
+    fanout_status = job.get('fanout_status')
+    if not privacy_blocked and fanout_status not in (None, 'pending'):
         return False
-    transaction.update(job_ref, _fenced_finalization_update(now))
+    update = _fenced_finalization_update(now)
+    if privacy_blocked:
+        update['last_failure_code'] = BATCH_PRIVACY_BLOCKED
+        # A replay can discover a privacy refusal after an earlier delivery
+        # committed fanout. Preserve that receipt while closing the job.
+        if fanout_status == 'completed':
+            del update['fanout_status'], update['fanout_fenced_at']
+    transaction.update(job_ref, update)
     _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, stale=1)
     return True
 
 
 def mark_finalization_fenced(
-    job_id: str, dispatch_generation: int, lease_epoch: int, *, firestore_client: Any = None
+    job_id: str,
+    dispatch_generation: int,
+    lease_epoch: int,
+    *,
+    privacy_blocked: bool = False,
+    firestore_client: Any = None,
 ) -> bool:
     client = _client(firestore_client)
     transaction = client.transaction()
@@ -1422,6 +1438,7 @@ def mark_finalization_fenced(
         lease_epoch,
         _now(),
         client.collection(FINALIZATION_PROJECTION_COLLECTION),
+        privacy_blocked=privacy_blocked,
     )
 
 

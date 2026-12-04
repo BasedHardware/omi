@@ -16,6 +16,7 @@ from config.listen_finalization import durable_attempt_cap_enabled as _durable_a
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from database import conversation_finalization_jobs as jobs_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.conversation_finalization import (
     final_attempt_failed,
@@ -295,7 +296,33 @@ async def run_listen_finalization_job(
                 final_attempt=max(task_retry_count, failed_attempts)
                 >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
             )
-        except ConversationFinalizationError as error:
+        except (BatchPrivacyBlocked, ConversationFinalizationError) as error:
+            privacy_error = error if isinstance(error, BatchPrivacyBlocked) else error.__cause__
+            if isinstance(privacy_error, BatchPrivacyBlocked):
+                # Honor the existing decision for this delivery. The policy
+                # check owns its freshness window, so do not retry a refusal.
+                completed = await run_blocking(
+                    db_executor,
+                    jobs_db.mark_finalization_fenced,
+                    job_id,
+                    dispatch_generation,
+                    claimed_lease_epoch,
+                    privacy_blocked=True,
+                )
+                if not completed:
+                    return JSONResponse(status_code=409, content={'status': 'completion_conflict'})
+                logger.warning(
+                    'listen finalization dropped job_hash=%s dispatch_generation=%s failure=%s reason=%s',
+                    finalization_diagnostic_id(job_id),
+                    dispatch_generation,
+                    jobs_db.BATCH_PRIVACY_BLOCKED,
+                    privacy_error.reason.value,
+                )
+                record_capture_finalization_terminal('stale', job.get('created_at'))
+                record_conversation_finalization_client_terminal('cancelled', job)
+                return JSONResponse(
+                    status_code=200, content={'status': 'dropped', 'reason': jobs_db.BATCH_PRIVACY_BLOCKED}
+                )
             if recovery_minimum_terminal_enabled() and isinstance(error.__cause__, RecoveryStructureUnavailableError):
                 # A completed fanout wins even if its worker failed before
                 # acknowledging the job. The lease-fenced transaction also
