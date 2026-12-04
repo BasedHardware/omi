@@ -15,6 +15,7 @@ import sys
 
 NAMESPACE = "prod-omi-backend"
 TARGET = "prod-omi-batch-pipeline-worker"
+T4_TARGET = TARGET + "-t4"
 REPOSITORY = "gcr.io/based-hardware/batch-pipeline-worker"
 RESOURCES = "deployments,statefulsets,daemonsets,jobs,cronjobs,horizontalpodautoscalers"
 IMAGE = re.compile(re.escape(REPOSITORY) + r"@sha256:[a-f0-9]{64}\Z")
@@ -179,10 +180,10 @@ def pod_spec(obj):
     return spec["template"]["spec"]
 
 
-def target_state(obj):
+def target_state(obj, *, target=TARGET):
     require(obj.get("apiVersion") == "apps/v1" and obj.get("kind") == "Deployment", "wrong target kind")
     meta = obj["metadata"]
-    require(meta.get("namespace") == NAMESPACE and meta.get("name") == TARGET, "wrong deployment target")
+    require(meta.get("namespace") == NAMESPACE and meta.get("name") == target, "wrong deployment target")
     require(meta.get("uid") and meta.get("resourceVersion") and not meta.get("deletionTimestamp"), "unstable target")
     require(no_surge_strategy(obj["spec"].get("strategy", {})), "worker must roll without surge GPUs")
     # A paused Deployment accepts the image patch but never rolls it, so the rollout wait times out with
@@ -277,8 +278,8 @@ def snapshot(run=kubectl):
     return obj, {"target": state, "consumers": shared}
 
 
-def patch_for(obj, image, allow_same=False):
-    state, index = target_state(obj)
+def patch_for(obj, image, allow_same=False, *, target=TARGET):
+    state, index = target_state(obj, target=target)
     require(IMAGE.fullmatch(image), "candidate must be an immutable worker digest")
     require(allow_same or image != state["image"], "candidate already serving; refuse an unneeded roll")
     path = f"/spec/template/spec/containers/{index}/image"
@@ -294,7 +295,7 @@ def require_t4_serves(workloads, image):
     # Replica counts are excluded from identity hashes, so an activated T4 fallback is checked
     # directly wherever the worker image is asserted (before the write and after the roll).
     for sibling in workloads:
-        if sibling["kind"] == "Deployment" and sibling["metadata"]["name"] == TARGET + "-t4":
+        if sibling["kind"] == "Deployment" and sibling["metadata"]["name"] == T4_TARGET:
             if sibling["spec"].get("replicas", 1) > 0:
                 spec = pod_spec(sibling)
                 require(
@@ -383,16 +384,16 @@ def deploy(baseline, image, receipt_path, run=kubectl, rollback_receipt=None):
     return receipt
 
 
-def server_preview(run, obj, image, allow_same=False):
+def server_preview(run, obj, image, allow_same=False, *, target=TARGET):
     """Server dry-run of the image patch against obj; returns (expected identity, patch, admitted object)."""
-    _, index = target_state(obj)
-    patch = patch_for(obj, image, allow_same=allow_same)
+    _, index = target_state(obj, target=target)
+    patch = patch_for(obj, image, allow_same=allow_same, target=target)
     expected = copy.deepcopy(obj)
     expected["spec"]["template"]["spec"]["containers"][index]["image"] = image
-    after, _ = target_state(expected)
-    preview = run("patch", "deployment", TARGET, "--type=json", "-p", json.dumps(patch), "--dry-run=server", "-o", "json")
+    after, _ = target_state(expected, target=target)
+    preview = run("patch", "deployment", target, "--type=json", "-p", json.dumps(patch), "--dry-run=server", "-o", "json")
     require(
-        target_state(preview)[0] == after and digest(preview["spec"]) == digest(expected["spec"]),
+        target_state(preview, target=target)[0] == after and digest(preview["spec"]) == digest(expected["spec"]),
         "admission dry-run changed runtime configuration",
     )
     return after, patch, preview
@@ -473,9 +474,95 @@ def verify(receipt, run=kubectl):
     require_t4_serves(run("get", RESOURCES, "-o", "json")["items"], receipt["after"]["image"])
 
 
+def dormant_t4_snapshot(run):
+    primary = run("get", "deployment", TARGET, "-o", "json")
+    items = run("get", RESOURCES, "-o", "json")["items"]
+    t4s = [o for o in items if o["kind"] == "Deployment" and o["metadata"]["name"] == T4_TARGET]
+    require(len(t4s) == 1, "T4 fallback must exist exactly once")
+    t4 = t4s[0]
+    target_state(t4, target=T4_TARGET)
+    require(
+        not any(
+            o["kind"] == "HorizontalPodAutoscaler" and o["spec"].get("scaleTargetRef", {}).get("name") == T4_TARGET
+            for o in items
+        ),
+        "T4 fallback must not be autoscaled",
+    )
+    spec, status = t4["spec"], t4.get("status", {})
+    generation = t4["metadata"].get("generation")
+    require(
+        spec.get("replicas") == 0
+        and isinstance(generation, int)
+        and status.get("observedGeneration") == generation
+        and all(
+            status.get(field, 0) == 0
+            for field in ("replicas", "readyReplicas", "availableReplicas", "updatedReplicas", "terminatingReplicas")
+        ),
+        "T4 fallback must be observed scaled to zero",
+    )
+    label = "app.kubernetes.io/instance"
+    require(
+        spec["selector"].get("matchLabels", {}).get(label) == T4_TARGET
+        and spec["template"]["metadata"].get("labels", {}).get(label) == T4_TARGET,
+        "T4 fallback pod selector is unproven",
+    )
+    pods = run("get", "pods", "-l", f"{label}={T4_TARGET}", "-o", "json")["items"]
+    require(not pods, "T4 fallback has pods, including terminating pods")
+    return t4, {"target": target_state(primary)[0], "consumers": bindings(items)}
+
+
+def t4_metadata(obj):
+    """Deployment metadata the spec hash misses; the rollout-revision annotation legitimately moves."""
+    meta = obj["metadata"]
+    annotations = {k: v for k, v in meta.get("annotations", {}).items() if k != "deployment.kubernetes.io/revision"}
+    return digest([meta.get("labels", {}), annotations, meta.get("ownerReferences", []), meta.get("finalizers", [])])
+
+
+def repin_t4(baseline, image, receipt_path, run=kubectl, *, rehearsal=False):
+    if rehearsal:
+        require_dry_run_env()
+    else:
+        require(not dry_run_mode(), "T4 repin refused in dry-run mode")
+    run = guarded(run)
+    t4, actual = dormant_t4_snapshot(run)
+    require(actual == baseline, "target or shared-consumer drift from admitted baseline")
+    require(image == actual["target"]["image"], "T4 candidate must match the admitted primary digest")
+    after, patch, preview = server_preview(run, t4, image, target=T4_TARGET)
+    meta = t4_metadata(t4)
+    require(t4_metadata(preview) == meta, "admission dry-run changed T4 metadata")
+    expected = copy.deepcopy(actual)
+    for binding in expected["consumers"]:
+        if binding["kind"] == "Deployment" and binding["name"] == T4_TARGET:
+            binding.update(image=image, spec_sha256=after["spec_sha256"])
+    receipt = {"before": actual, "after": expected, "patch": patch, "t4_metadata_sha256": meta}
+
+    final_t4, final = dormant_t4_snapshot(run)
+    require(final == actual, "consumer drift immediately before T4 repin")
+    require(
+        final_t4["metadata"]["resourceVersion"] == t4["metadata"]["resourceVersion"],
+        "T4 changed after server admission; refresh inventory",
+    )
+    private_json(receipt_path, receipt)
+    print(json.dumps({"deployment": T4_TARGET, "namespace": NAMESPACE, "rehearsal": rehearsal, **receipt}), flush=True)
+    if not rehearsal:
+        result = run("patch", "deployment", T4_TARGET, "--type=json", "-p", json.dumps(patch), "-o", "json")
+        require(
+            target_state(result, target=T4_TARGET)[0] == after
+            and digest(result["spec"]) == digest(preview["spec"])
+            and t4_metadata(result) == meta,
+            "T4 admission changed runtime configuration; stop and escalate",
+        )
+
+
+def verify_t4(receipt, run=kubectl):
+    t4, actual = dormant_t4_snapshot(guarded(run))
+    require(actual == receipt["after"], "post-roll T4, primary or shared-consumer drift")
+    require(t4_metadata(t4) == receipt.get("t4_metadata_sha256"), "post-roll T4 metadata drift")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["inventory", "deploy", "dry-run", "verify"])
+    parser.add_argument("command", choices=["inventory", "deploy", "dry-run", "verify", "repin-t4", "dry-run-t4", "verify-t4"])
     parser.add_argument("--baseline")
     parser.add_argument("--image")
     parser.add_argument("--receipt")
@@ -496,10 +583,22 @@ def main():
         if args.rollback_receipt:
             require(isinstance(rollback, dict), "rollback receipt must be an object")
         deploy(json.loads(Path(args.baseline).read_text()), args.image, args.receipt, rollback_receipt=rollback)
+    elif args.command in ("repin-t4", "dry-run-t4"):
+        require(args.baseline and args.image and args.receipt, "T4 repin needs baseline, image and receipt")
+        require(not args.rollback_receipt, "T4 repin does not take a rollback receipt")
+        repin_t4(
+            json.loads(Path(args.baseline).read_text()),
+            args.image,
+            args.receipt,
+            rehearsal=args.command == "dry-run-t4",
+        )
     else:
         require(args.receipt, "receipt required")
         receipt = json.loads(Path(args.receipt).read_text())
-        verify(receipt)
+        if args.command == "verify-t4":
+            verify_t4(receipt)
+        else:
+            verify(receipt)
 
 
 if __name__ == "__main__":
