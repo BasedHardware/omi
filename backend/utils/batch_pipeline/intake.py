@@ -33,6 +33,7 @@ from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline_coverage_wait import decode_failure_memo_enabled, decode_failure_terminal_refusal_enabled
 from config.batch_pipeline_providers import provider_config
 from config.firestore_read_levers import lever_enabled
+from config.go_batch import session_log_configured
 from config.prerecorded_language import language_guard_enabled, language_class
 from config.reliability_experiments import enabled as experiment
 from config.request_clock import context_fields
@@ -87,7 +88,7 @@ from utils.batch_pipeline.intake_support import (
 )
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import Outbox, OutboxKind, outbox_for
-from utils.batch_pipeline import fresh_class, go_engine, go_session, gpu_overflow
+from utils.batch_pipeline import fresh_class, go_engine, gpu_overflow
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
 from utils.sync import lanes, legacy_dark
@@ -924,7 +925,7 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
-        if go_session.configured() and not previous and not byok_enabled:
+        if session_log_configured() and not previous and not byok_enabled:
             if not await run_blocking(db_executor, requires_python_byok, user):
                 pin = (intake_context or {}).get('_go_session_pin')
                 if not isinstance(pin, EnginePin):
@@ -1368,7 +1369,7 @@ async def accept_upload(
             ),
         )
         if isinstance(outcome, EnginePin):
-            if go_session.configured():
+            if session_log_configured():
                 return sync_unavailable_response()
             phase = 'go_admit'
             return await admit_legacy_go(

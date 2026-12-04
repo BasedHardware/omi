@@ -67,6 +67,18 @@ def test_coalescing_and_source_reuse_allow_go_cohort(monkeypatch, source_switch)
     require_go_cohort('owner', {'byok': {'active': False}})
 
 
+def test_native_record_requires_go_session_configuration(monkeypatch):
+    monkeypatch.setattr('config.policy.resolve_batch_policy', lambda _uid: BatchUnitPolicy(live_record_enabled=True))
+    monkeypatch.delenv('GO_BATCH_SESSION_EDGE_KEY', raising=False)
+    user = {'byok': {'active': False}}
+
+    with pytest.raises(GoCohortRefused, match='native record enabled'):
+        require_go_cohort('owner', user)
+
+    monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'synthetic-edge-key')
+    require_go_cohort('owner', user)
+
+
 @pytest.mark.parametrize(
     'native_record,byok,reason',
     [

@@ -2,7 +2,6 @@
 
 from datetime import datetime, timezone
 import json
-import os
 import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
@@ -17,6 +16,7 @@ from config.batch_pipeline import (
     provider_merge_membership_enabled,
 )
 from config.batch_pipeline_retention import TERMINAL_SECONDS
+from config.go_batch import workerd_endpoint
 from config.policy import BatchUnitPolicy
 from database.batch_engine_pin import EnginePin, GoAdmissionRequired, read_pin, require_python_admission
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -254,8 +254,7 @@ def protect_staging(store, envelope: dict) -> None:
 
 def submit(envelope: dict, *, send=None, token=None) -> dict:
     """Use a bounded, non-redirecting HTTPS call with an explicit service audience."""
-    origin = os.getenv('GO_BATCH_WORKERD_URL', '').strip().rstrip('/')
-    audience = os.getenv('GO_BATCH_WORKERD_AUDIENCE', '').strip()
+    origin, audience = workerd_endpoint()
     parsed = urlsplit(origin)
     if (
         parsed.scheme != 'https'

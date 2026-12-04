@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from google.cloud import firestore
 
+from config.go_batch import workerd_endpoint, workerd_url
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.batch_account_authority_schema import (
     PRIVACY_COLLECTION,
@@ -22,8 +23,7 @@ PATH = '/internal/batch/privacy'
 def _target() -> tuple[str, str] | None:
     if os.getenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'true').strip().lower() in {'0', 'false', 'no', 'off'}:
         return None
-    origin = os.getenv('GO_BATCH_WORKERD_URL', '').strip().rstrip('/')
-    audience = os.getenv('GO_BATCH_WORKERD_AUDIENCE', '').strip()
+    origin, audience = workerd_endpoint()
     if not origin and not audience:
         return None
     parsed = urlsplit(origin)
@@ -61,7 +61,7 @@ def authority_fields(family: str, previous: dict, patch: dict | None, merge: boo
 
 def legacy_projection_enabled() -> bool:
     """Keep the refresh source current even when HTTP delivery is disabled."""
-    return bool(os.getenv('GO_BATCH_WORKERD_URL', '').strip())
+    return bool(workerd_url())
 
 
 def project_legacy_authority(transaction, client, reference, before, patch, merge) -> None:

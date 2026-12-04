@@ -4,7 +4,6 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import re
 import time
 from urllib.parse import urlsplit
@@ -13,11 +12,8 @@ import requests
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
+from config.go_batch import session_edge_key, session_log_configured, workerd_endpoint
 from utils.batch_pipeline.go_engine import GoAdmissionUnavailable
-
-
-def configured():
-    return bool(os.getenv('GO_BATCH_SESSION_EDGE_KEY'))
 
 
 def owner_pin(uid):
@@ -32,7 +28,7 @@ def owner_pin(uid):
 
 async def admission_pin(uid, byok_enabled):
     """Read the owner fence only when the session transport can accept the upload."""
-    if not configured() or byok_enabled:
+    if not session_log_configured() or byok_enabled:
         return None
     from utils.executors import db_executor, run_blocking
 
@@ -53,9 +49,8 @@ def chunk(audio, capture_at, route, metadata):
 
 
 def _call(method, path, uid, payload=None, *, byok=None):
-    origin = os.getenv('GO_BATCH_WORKERD_URL', '').strip().rstrip('/')
-    audience = os.getenv('GO_BATCH_WORKERD_AUDIENCE', '').strip()
-    secret = os.getenv('GO_BATCH_SESSION_EDGE_KEY', '').encode()
+    origin, audience = workerd_endpoint()
+    secret = session_edge_key().encode()
     parsed = urlsplit(origin)
     if (
         len(secret) < 32

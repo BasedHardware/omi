@@ -34,6 +34,7 @@ from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
+from config.go_batch import compute_endpoint
 from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, mps_daemon
 from config.batch_pipeline_providers import provider_config
 from database._client import get_data_plane_firestore_client
@@ -326,14 +327,11 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             oldest_min_refresh_seconds=60,
         )
         pump_factory = Pump
-        if os.getenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED') == '1':
+        go_endpoint = compute_endpoint()
+        if go_endpoint is not None:
             from utils.batch_pipeline.remote_scheduler import mixed_pump_factory
 
-            pump_factory = mixed_pump_factory(
-                artifacts,
-                os.getenv('BATCH_PIPELINE_GO_COMPUTE_URL', ''),
-                os.getenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', ''),
-            )
+            pump_factory = mixed_pump_factory(artifacts, *go_endpoint)
         pump = pump_factory(
             Scheduler(store, metrics=metrics),
             SynchronizedWorker(

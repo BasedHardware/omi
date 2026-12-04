@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
 
+from config.go_batch import session_log_configured
+
 Engine = Literal['python', 'to_go', 'go', 'to_python']
 
 
@@ -62,7 +64,6 @@ class GoCohortRefused(RuntimeError):
 def require_go_cohort(uid: str, user: Mapping) -> None:
     """Check owner settings that still require Python admission."""
     from config.policy import resolve_batch_policy
-    from utils.batch_pipeline.go_session import configured as session_log_configured
 
     if not user:
         raise GoCohortRefused('owner settings unavailable')
