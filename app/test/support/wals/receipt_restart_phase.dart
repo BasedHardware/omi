@@ -1,4 +1,5 @@
 // Run both phases with tool/test_wal_receipt_restart.sh. Each gets a fresh Flutter VM.
+// The second process must recover the admission using only persisted phone state.
 import 'dart:convert';
 import 'dart:io';
 

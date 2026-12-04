@@ -1,4 +1,5 @@
 // Reconcile an ambiguous multipart upload against its owner-scoped batch admission.
+// Keep local audio available until the normal job reconciler confirms it.
 part of 'conversations.dart';
 
 bool _definitelyNotAdmitted(http.Response response) =>
