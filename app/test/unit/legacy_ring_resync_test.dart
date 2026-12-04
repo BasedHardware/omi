@@ -453,6 +453,17 @@ void main() {
         for (final rec in got) ...RingProtocol.parseAudioPayload(rec.record.sublist(RingProtocol.timestampBytes)),
       ];
       expect(frames.every(_frameInvariant), isTrue);
+      // The read's first notification lost as well: the read still anchors after a
+      // bounded skip instead of refusing every record.
+      final firstLost = LegacyRingRecordResync(phoneNowSeconds: _phoneNow)..append(zeroed.sublist(243));
+      final anchored = firstLost.drainRecords();
+      expect(anchored.length, greaterThanOrEqualTo(n - 16));
+      expect(
+          [
+            for (final rec in anchored)
+              ...RingProtocol.parseAudioPayload(rec.record.sublist(RingProtocol.timestampBytes)),
+          ].every(_frameInvariant),
+          isTrue);
     });
 
     test('a pendant clock that jumps a month forward mid-read costs no record', () {

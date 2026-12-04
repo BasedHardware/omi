@@ -292,16 +292,18 @@ class LegacyRingRecord {
 /// [LegacyRingFrames.futureSlackSeconds] past the later of the phone clock and
 /// the newest record accepted in this read. Two exceptions keep a read from
 /// being refused whole: after a record with an unusable time, realignment
-/// relies on the packed audio alone; and before any record is accepted, the
-/// upper bound is dropped once [unanchoredRelaxBytes] have been skipped, so a
-/// pendant clock far ahead of the phone still anchors when the read's first
-/// notification is lost.
+/// relies on the packed audio alone; and a realignment that has skipped more
+/// than [relaxAfterBytes] drops the upper bound, then ignores the timestamp
+/// after twice that, so a clock far ahead or unusable (for example with the
+/// read's first notification lost) costs a bounded number of records, never
+/// the rest of the read. A lost or repeated notification on a read with a sane
+/// clock realigns within one record, before either tier engages.
 class LegacyRingRecordResync {
   LegacyRingRecordResync({required this.phoneNowSeconds});
 
   final int phoneNowSeconds;
   final List<int> _buffer = [];
-  static const int unanchoredRelaxBytes = 4 * RingProtocol.recordSize;
+  static const int relaxAfterBytes = 4 * RingProtocol.recordSize;
 
   int _newestTimestamp = 0;
   bool _accepted = false;
@@ -342,8 +344,9 @@ class LegacyRingRecordResync {
 
   bool _timestampPlausible(int ts) {
     if (_skipping == 0 || (_accepted && !_lastUsable)) return true;
+    if (_skipping > 2 * relaxAfterBytes) return true;
     if (!_usable(ts)) return false;
-    if (!_accepted && _skipping > unanchoredRelaxBytes) return true;
+    if (_skipping > relaxAfterBytes) return true;
     final newest = phoneNowSeconds > _newestTimestamp ? phoneNowSeconds : _newestTimestamp;
     return ts <= newest + LegacyRingFrames.futureSlackSeconds;
   }
