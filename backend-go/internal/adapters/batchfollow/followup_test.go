@@ -370,3 +370,28 @@ func TestAssignmentEffectsConvergeBeforeEnrichment(t *testing.T) {
 		t.Fatalf("assignment effects = %v, enrichment wakes = %v", external.effects, external.calls)
 	}
 }
+
+func TestLoadPartRequiresAllAssignmentReceipts(t *testing.T) {
+	t.Parallel()
+	r := fixture(t)
+	start := document{
+		"digest": "digest", "part_index": 0, "part_count": 2, "state": "persisted", "incoming_segment_count": 2,
+		"outputs": []document{{"conversation_id": primary, "audio_required": true}},
+	}
+	parts := document{"segment:head": start}
+	r.put(t, ledgerPath, document{"batch_go": document{"parts": parts}})
+	snapshot := batch.ProjectionSnapshot{
+		Authority: r.source.part.ID.Authority,
+		Unit:      batch.Unit{Key: batch.UnitKey{OwnerID: owner, Epoch: 2, SegmentID: "segment"}},
+	}
+	g := queue.GuardedForTest(t, owner, "load")
+	if _, err := r.adapter.LoadPart(t.Context(), g, snapshot, 0); !errors.Is(err, batch.ErrProjectionInvariant) {
+		t.Fatalf("incomplete assignment: %v", err)
+	}
+	parts["segment:tail"] = document{"digest": "digest", "part_index": 1, "part_count": 2, "state": "ready"}
+	r.put(t, ledgerPath, document{"batch_go": document{"parts": parts}})
+	part, err := r.adapter.LoadPart(t.Context(), g, snapshot, 0)
+	if err != nil || !part.More || part.ID.PartID != "head" || part.IncomingSegments != 2 || !part.Playback {
+		t.Fatalf("load ordered assignment: %+v, %v", part, err)
+	}
+}

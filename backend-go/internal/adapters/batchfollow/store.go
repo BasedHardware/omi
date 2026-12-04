@@ -25,16 +25,17 @@ var (
 
 // Store is bound to the same stage, content ledger and authority as assignment.
 type Store struct {
-	Docs             *docstore.Store
-	OwnersCollection string
-	LedgerCollection string
-	Clock            clock.Clock
-	Codec            crypt.Codec
-	Transcripts      *objectlake.Reader
-	Audio            Audio
-	Index            Index
-	Tasks            Tasks
-	Policy           EnrichmentPolicy
+	Docs              *docstore.Store
+	OwnersCollection  string
+	LedgerCollection  string
+	PublishAudioFiles bool
+	Clock             clock.Clock
+	Codec             crypt.Codec
+	Transcripts       *objectlake.Reader
+	Audio             Audio
+	Index             Index
+	Tasks             Tasks
+	Policy            EnrichmentPolicy
 }
 
 type document = map[string]any
