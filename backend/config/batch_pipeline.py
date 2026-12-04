@@ -536,7 +536,7 @@ def recovery_catchup_window_seconds(fresh_window: int) -> int:
     """Default off (0). Only read while the fresh window is on.
 
     A horizon longer than the fresh window, up to two days, adds a paced catch-up page.
-    It takes held units quarantined before the fresh window, oldest first, across all
+    It takes held units admitted within the backfill horizon, oldest first, across all
     owners. Each unit still has to pass its recorded recovery policy and funding fences.
     Malformed or out-of-range values keep it off.
     """

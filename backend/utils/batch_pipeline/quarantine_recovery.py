@@ -965,7 +965,7 @@ class QuarantineRecovery:
             before=cutoff,
             recovery_state='failed_held',
         )
-        for segment_id, _, _ in rows:
+        for segment_id, _, _, _ in rows:
             try:
                 self.protocol.park_quarantined(segment_id, now, before=cutoff)
             except (BatchPrivacyBlocked, ProjectionBlocked):
@@ -990,7 +990,7 @@ class QuarantineRecovery:
             counts[outcome] = counts.get(outcome, 0) + 1
         return counts
 
-    def _window_candidates(self, lane, window, budget, *, fresh_window=0):
+    def _window_candidates(self, lane, window, budget):
         """Refused units of admitted owners inside ``window`` that no recovery intent was prepared for.
 
         A hint beside the sweep: any failure here leaves every unit to the sweep.
@@ -1014,7 +1014,7 @@ class QuarantineRecovery:
                     now - window,
                     limit=budget,
                     after=self._window_after[lane],
-                    **({'before': now - fresh_window} if lane == 'catchup' else {}),
+                    catchup=lane == 'catchup',
                 )
             except Exception as error:
                 self._window_after[lane] = None
@@ -1025,7 +1025,7 @@ class QuarantineRecovery:
                 )
                 break
             full = len(rows) >= min(budget, 64)
-            for index, (segment_id, owner_id, quarantined_at) in enumerate(rows):
+            for index, (segment_id, owner_id, _, enqueued_at) in enumerate(rows):
                 if len(admitted) >= budget:
                     # The pass is full: the next one continues right after the last row taken.
                     rows, full = rows[:index], True
@@ -1036,7 +1036,8 @@ class QuarantineRecovery:
                     and (lane == 'catchup' or experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id))
                 ):
                     admitted.append((segment_id, owner_id))
-                    oldest = quarantined_at if oldest is None else min(oldest, quarantined_at)
+                    if isinstance(enqueued_at, (float, int)):
+                        oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
             # A full page continues from its last row; a short one reached the newest unit, so the
             # next pass starts again at the window's oldest edge and finds what was refused since.
             self._window_after[lane] = {'at': rows[-1][2], 'id': rows[-1][0]} if full and rows else None
@@ -1062,7 +1063,6 @@ class QuarantineRecovery:
             'catchup',
             recovery_catchup_window_seconds(window) if window else 0,
             max(1, budget // CATCHUP_SHARE_DIVISOR),
-            fresh_window=window,
         )
         planned, taken = [], set()
         for lane, rows in (('fresh', fresh), ('catchup', catchup)):

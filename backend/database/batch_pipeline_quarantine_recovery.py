@@ -925,24 +925,34 @@ def recovery_candidates(client, namespace: str, owner_id: str | None, limit: int
 
 @read_origin('job:batch_pipeline_quarantine_recovery:fresh_recovery_candidates')
 def fresh_recovery_candidates(
-    client, namespace: str, since: float, limit: int = 64, *, after=None, before=None, recovery_state='held'
+    client,
+    namespace: str,
+    since: float,
+    limit: int = 64,
+    *,
+    after: dict | None = None,
+    catchup: bool = False,
+    before: float | None = None,
+    recovery_state: str = 'held',
 ):
-    """Held units in quarantine-time order, using the segment ID to break ties."""
+    """Page fresh refusals by quarantine time; catch-up also reaches rows with only an admission clock."""
     collection = client.collection(f'{namespace}_jobs')
+    clock = 'enqueued_at' if catchup else 'quarantined_at'
     query = (
         collection.where('state', '==', 'quarantined')
         .where('recovery_state', '==', recovery_state)
-        .where('quarantined_at', '>=', since)
+        .where(clock, '>=', since)
     )
     if before is not None:
-        query = query.where('quarantined_at', '<', before)
-    query = query.order_by('quarantined_at').order_by('__name__')
+        query = query.where(clock, '<', before)
+    query = query.order_by(clock).order_by('__name__')
     if after:
-        query = query.start_after({'quarantined_at': after['at'], '__name__': collection.document(after['id'])})
+        query = query.start_after({clock: after['at'], '__name__': collection.document(after['id'])})
+    fields = ('owner_id', 'enqueued_at') if catchup else ('owner_id', 'enqueued_at', 'quarantined_at')
     rows = []
-    for doc in query.select(('owner_id', 'quarantined_at')).limit(max(1, min(limit, 64))).stream():
+    for doc in query.select(fields).limit(max(1, min(limit, 64))).stream():
         job = doc.to_dict() or {}
-        rows.append((doc.id, job.get('owner_id'), job['quarantined_at']))
+        rows.append((doc.id, job.get('owner_id'), job[clock], job.get('enqueued_at')))
     return rows
 
 

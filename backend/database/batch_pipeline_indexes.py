@@ -249,9 +249,10 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         )
         for stage in ('prod', 'dev')
     ),
+    # The fresh recovery window starts when a worker refuses the unit, even after a long GPU wait.
     *(
         FirestoreIndexRequirement(
-            f'{stage}_batch_recovery_quarantined_age',
+            f'{stage}_batch_fresh_worker_refusals',
             f'batch_pipeline_{stage}_jobs',
             'COLLECTION',
             (_asc('state'), _asc('recovery_state'), _asc('quarantined_at'), _asc('__name__')),
