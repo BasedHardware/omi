@@ -462,10 +462,18 @@ class _AppShellState extends State<AppShell> {
       homeProvider.loadLanguagesThenSetupPrimary();
       context.read<UserProvider>().initialize();
       context.read<PeopleProvider>().initialize();
+      final prefs = SharedPreferencesUtil();
       try {
-        await PlatformManager.instance.intercom.loginIdentifiedUser(SharedPreferencesUtil().uid);
+        await PlatformManager.instance.intercom.loginIdentifiedUser(prefs.uid);
       } catch (e) {
         Logger.debug('Failed to login to Intercom: $e');
+      }
+      // Login carries only the uid. Email and name let support match a conversation to the
+      // customer's orders. Own try: a failed login must not skip it.
+      try {
+        await PlatformManager.instance.intercom.updateUser(prefs.email, prefs.fullName, prefs.uid);
+      } catch (e) {
+        Logger.debug('Failed to update the Intercom user: $e');
       }
 
       if (!mounted) return false;

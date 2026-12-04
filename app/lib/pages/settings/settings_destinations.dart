@@ -129,6 +129,8 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
       await routeToPage(context, const DeveloperSettingsPage());
     case SettingsDestination.connectAgent:
       await openConnectAgent(context);
+    case SettingsDestination.contactSupport:
+      await PlatformManager.instance.intercom.intercom.displayMessenger();
     case SettingsDestination.feedback:
       final url = Uri.parse('https://feedback.omi.me/');
       if (await canLaunchUrl(url)) await launchUrl(url, mode: LaunchMode.inAppBrowserView);

@@ -254,6 +254,14 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.circleQuestion,
               title: l10n.helpAndAbout,
             ),
+            // Starts an Intercom support conversation as the signed-in user.
+            if (PlatformService.isIntercomSupported)
+              _row(
+                SettingsDestination.contactSupport,
+                key: 'settings_row_contact_support',
+                icon: FontAwesomeIcons.solidComments,
+                title: l10n.contactSupportAction,
+              ),
             if (PlatformService.isIntercomSupported)
               _row(
                 SettingsDestination.feedback,
