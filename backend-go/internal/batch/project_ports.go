@@ -20,7 +20,6 @@ type ProjectionStep string
 
 const (
 	ProjectAssign   ProjectionStep = "assign"
-	ProjectFollowup ProjectionStep = "followup"
 	ProjectComplete ProjectionStep = "completion"
 )
 
@@ -202,6 +201,13 @@ type ProjectionWrites interface {
 // observed rows when the plan cannot yet be decided from the bounded snapshot.
 // The shell passes prior receipts in part order and calls it again after reads.
 type ProjectionAssignment func(input AssignmentInput) (AssignmentPlan, error)
+
+// AtomicProjectionAssignment runs the pure assignment rule with incremental
+// reads and the protected write in one attempt. It recovers existing receipts
+// before discovery and avoids rereading the detached plan's witnesses.
+type AtomicProjectionAssignment interface {
+	AssignPart(ctx context.Context, g queue.Guarded, input AssignmentInput, assign ProjectionAssignment) (AssignmentReceipt, error)
+}
 
 type AssignmentInput struct {
 	Snapshot ProjectionSnapshot

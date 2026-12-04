@@ -27,6 +27,7 @@ type ProjectWorker struct {
 	Inputs        ProjectionInputs
 	Conversations ProjectionConversations
 	Writes        ProjectionWrites
+	AtomicAssign  AtomicProjectionAssignment
 	Followup      ProjectionFollowup
 	// FollowupJob is the durable asynchronous alternative to Followup.
 	// It returns a job outside the ordered lane, such as NewFollowupJob.
@@ -70,8 +71,6 @@ func (p ProjectWorker) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 		return p.workAssignment(ctx, run, job)
 	case ProjectComplete:
 		return p.Completion.work(ctx, run, job)
-	case ProjectFollowup:
-		return queue.Fail(CauseInvalidJob)
 	}
 	return queue.Fail(CauseInvalidJob)
 }
@@ -257,18 +256,12 @@ func (p ProjectWorker) assignPart(ctx context.Context, g queue.Guarded, input As
 	id := EffectID{Authority: snapshot.Authority, SegmentID: snapshot.Unit.Key.SegmentID, PartID: part.ID}
 	id.Authority.ConversationIDs = slices.Concat(id.Authority.ConversationIDs, part.PrivacyConversationIDs)
 	for range maxReplans {
-		receipt, found, err := p.Writes.ReadAssignment(ctx, g, id)
+		receipt, err := p.readOrAssignPart(ctx, g, input, id)
+		if errors.Is(err, ErrProjectionConflict) {
+			continue
+		}
 		if err != nil {
 			return AssignmentReceipt{}, err
-		}
-		if !found {
-			receipt, err = p.writePart(ctx, g, input, id)
-			if errors.Is(err, ErrProjectionConflict) {
-				continue
-			}
-			if err != nil {
-				return AssignmentReceipt{}, err
-			}
 		}
 		if !matchingPart(id, receipt.ID) || receipt.PartIndex != part.Index || receipt.PartCount != part.Count || receipt.Digest == "" {
 			return AssignmentReceipt{}, ErrProjectionInvariant
@@ -278,22 +271,43 @@ func (p ProjectWorker) assignPart(ctx context.Context, g queue.Guarded, input As
 	return AssignmentReceipt{}, ErrProjectionConflict
 }
 
-func (p ProjectWorker) writePart(ctx context.Context, g queue.Guarded, input AssignmentInput, id EffectID) (AssignmentReceipt, error) {
-	part := input.Part
-	var plan AssignmentPlan
-	if part.Disposition == "" {
-		var err error
+func (p ProjectWorker) readOrAssignPart(ctx context.Context, g queue.Guarded, input AssignmentInput, id EffectID) (AssignmentReceipt, error) {
+	if p.AtomicAssign != nil && input.Part.Disposition == "" {
+		return p.AtomicAssign.AssignPart(ctx, g, input, func(observed AssignmentInput) (AssignmentPlan, error) {
+			plan, err := p.Assign(observed)
+			if err != nil {
+				return AssignmentPlan{}, err
+			}
+			return prepareAssignment(observed, id, plan)
+		})
+	}
+	receipt, found, err := p.Writes.ReadAssignment(ctx, g, id)
+	if err != nil || found {
+		return receipt, err
+	}
+	plan := AssignmentPlan{Group: ConversationWriteGroup{Receipt: AssignmentReceipt{Disposition: input.Part.Disposition}}}
+	if input.Part.Disposition == "" {
 		plan, err = p.planPart(ctx, g, input, id.Authority)
 		if err != nil {
 			return AssignmentReceipt{}, err
 		}
-	} else {
-		plan.Group.Receipt.Disposition = part.Disposition
 	}
+	prepared, err := prepareAssignment(input, id, plan)
+	if err != nil {
+		return AssignmentReceipt{}, err
+	}
+	return p.Writes.ApplyWriteGroup(ctx, g, prepared.Group)
+}
+
+func prepareAssignment(input AssignmentInput, id EffectID, plan AssignmentPlan) (AssignmentPlan, error) {
 	if plan.RetryAt.After(input.Snapshot.Input.Now) {
-		return AssignmentReceipt{}, projectionWait(input.Snapshot.Input.Now, plan.RetryAt)
+		return AssignmentPlan{}, projectionWait(input.Snapshot.Input.Now, plan.RetryAt)
 	}
-	group := plan.Group
+	if len(plan.PointReads) > 0 {
+		return plan, nil
+	}
+	part := input.Part
+	group := &plan.Group
 	if plan.HoldReason != "" {
 		group.Mutations = nil
 		group.Receipt.Disposition = PartHeld
@@ -303,10 +317,10 @@ func (p ProjectWorker) writePart(ctx context.Context, g queue.Guarded, input Ass
 	group.Receipt.ID = id
 	group.Receipt.PartIndex, group.Receipt.PartCount = part.Index, part.Count
 	group.Receipt.Audio, group.Receipt.CaptureAt, group.Receipt.AudioEnd = part.Audio, part.CaptureAt, part.AudioEnd
-	if err := bindWriteGroup(&group); err != nil {
-		return AssignmentReceipt{}, err
+	if err := bindWriteGroup(group); err != nil {
+		return AssignmentPlan{}, err
 	}
-	return p.Writes.ApplyWriteGroup(ctx, g, group)
+	return plan, nil
 }
 
 func (p ProjectWorker) planPart(ctx context.Context, g queue.Guarded, input AssignmentInput, authority Authority) (AssignmentPlan, error) {
