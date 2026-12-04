@@ -74,4 +74,5 @@ python3 scripts/test_whisper_cleanup.py
 # Execute registration with the real compile-time opt-in in a separate isolate.
 # Keep the ordinary suite (including the pinned fail-closed guard) unopted-in.
 flutter test --dart-define=OMI_DEV_CONTROLS=1 test/spine
+bash tool/test_wal_receipt_restart.sh
 flutter test "$@"

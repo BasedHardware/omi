@@ -15,6 +15,7 @@ from utils.sync import future_capture_request, minimal_redrive, redrive_policy, 
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
+from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
 from utils.observability.sync_phases import sync_attempt, set_sync_metrics_lane
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
 import asyncio
@@ -34,6 +35,10 @@ from config.request_clock import context_fields, parse_upload_age_ms, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
+from redis.exceptions import (
+    ConnectionError as RedisConnectionError,
+    TimeoutError as RedisTimeoutError,
+)
 from pydantic import BaseModel
 
 from config.summary_guarantee import repair_enabled as summary_repair_enabled
@@ -122,12 +127,17 @@ from models.sync_audio import AudioPrecacheResponse, AudioUrlsResponse
 from routers.listen.contracts import persisted_started_seconds
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
-from utils.sync.admission_responses import sync_content_in_progress_response, sync_finalization_retrying
+from utils.sync.admission_responses import (
+    owner_cancelled_response,
+    sync_content_in_progress_response,
+    sync_finalization_retrying,
+)
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.other.storage import (
+    delete_rejected_upload_archives,
     archive_mobile_batch_raw_files,
     link_archive_captures,
     get_playback_artifact_signed_url,
@@ -288,11 +298,9 @@ from config.batch_pipeline_coverage_wait import (
     coverage_wait_memo_enabled,
     coverage_wait_retry_after_seconds,
 )
-from database.record_custody_append import resolve_target
 from database.sync_record_wait_cache import (
     cached_coverage_wait,
     coverage_wait_remaining_seconds,
-    first_recovery_wait,
     remember_recovery_waits,
 )
 from utils.batch_pipeline.live_upload import (
@@ -301,13 +309,13 @@ from utils.batch_pipeline.live_upload import (
     memoized_record_wait,
     registered_record_response,
 )
-from utils.sync.content_id import compute_sync_content_id, compute_sync_content_ids, sync_content_id_from_claims
+from utils.sync.wal_receipt_lookup import accepted_wal_receipt, prepare_coverage_recovery
+from utils.sync.content_id import compute_sync_content_id, compute_sync_content_ids
 from utils.sync.failure_reason import stamped_failure_kwargs
 from utils.sync.capture_manifest import (
     COVERAGE_TICKET_SECONDS,
     RECOVERY_HEADER,
     is_coverage_recovery_handle,
-    issue_coverage_recovery_handle,
     coverage_names_supported,
     issue_coverage_ticket,
     verify_coverage_ticket,
@@ -315,7 +323,6 @@ from utils.sync.capture_manifest import (
     issue_capture_manifest,
     issue_retry_handle,
     valid_retry_handle,
-    validate_file_claims,
     manifest_claims_match_paths,
     verify_capture_manifest,
 )
@@ -374,6 +381,7 @@ async def _offer_shadow_upload(**kwargs) -> None:
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
 router.include_router(coverage_router)
+router.include_router(owner_cancel_router)
 
 
 async def _renew_custody_lease(uid, conversation_id):
@@ -470,34 +478,17 @@ async def check_sync_retry(
     retry_handle: Optional[str] = Header(None, alias='X-Omi-Wal-Retry'),
     coverage_ticket: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
     recovery_request: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
+    receipt_request: Optional[str] = Header(None, alias='X-Omi-Wal-Receipt', include_in_schema=False),
 ):
     """Check a live wait after manifest admission. A 204 directs the client to upload."""
     device = resolve_client_device(x_app_platform=x_app_platform, x_device_id_hash=x_device_id_hash)
     claims = [item.model_dump() for item in payload.files]
+    if receipt_request == 'lookup':
+        return await run_blocking(db_executor, accepted_wal_receipt, uid, claims)
     if recovery_request == 'prepare':
-        if device.client_device_id and len(claims) == 1 and coverage_recovery_enabled(uid):
-            try:
-                claim = validate_file_claims(claims)[0]
-                name = claim['name']
-                capture_at = get_timestamp_from_path(name)
-                session = recording_session_id.strip() if isinstance(recording_session_id, str) else None
-                explicit_target = None if payload.conversation_id == '-' else payload.conversation_id
-                target = await run_blocking(db_executor, resolve_target, uid, explicit_target, session)
-                if not target or target == '-':
-                    return Response(status_code=204)
-                content_id = sync_content_id_from_claims(uid, [(name, claim['sha256'])])
-                first_wait = await run_blocking(
-                    db_executor, first_recovery_wait, device.client_device_id, target, content_id
-                )
-                now = time.time()
-                if first_wait is not None and 0 < first_wait <= now:
-                    due = min(first_wait + 86400, capture_at + 28 * 86400)
-                    if not is_early_capture_time(capture_at) and now >= due:
-                        grant = issue_coverage_recovery_handle(uid, device.client_device_id, target, claim)
-                        return Response(status_code=204, headers={RECOVERY_HEADER: grant})
-            except (ValueError, RuntimeError):
-                pass
-        return Response(status_code=204)
+        return await prepare_coverage_recovery(
+            uid, device.client_device_id, payload.conversation_id, recording_session_id, claims
+        )
     if isinstance(coverage_ticket, str):
         if coverage_precheck_enabled(uid) and coverage_wait_memo_enabled():
             proof = verify_coverage_ticket(
@@ -867,6 +858,10 @@ async def sync_local_files_v2(
     x_omi_wal_coverage: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
     x_omi_wal_coverage_recovery: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
     x_omi_upload_trace: Optional[str] = Header(None, alias='X-Omi-Upload-Trace', include_in_schema=False),
+    x_omi_upload_provenance: Optional[str] = Header(None, alias='X-Omi-Upload-Provenance', include_in_schema=False),
+    x_omi_upload_measurement_seal_age_ms: Optional[List[str]] = Header(
+        None, alias='X-Omi-Upload-Measurement-Seal-Age-Ms', include_in_schema=False
+    ),
     x_omi_upload_hold: Optional[str] = Header(None, alias='X-Omi-Upload-Hold', include_in_schema=False),
     x_omi_upload_recovered: Optional[str] = Header(None, alias='X-Omi-Upload-Recovered', include_in_schema=False),
     x_omi_upload_journal_recovery: Optional[str] = Header(
@@ -1380,7 +1375,15 @@ async def sync_local_files_v2(
                 content={'code': 'sync_repair_bundle_changed', 'detail': 'Retain the original complete local upload'},
             )
 
+        ledger = await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
+        if ledger and ledger.get('status') == 'owner_cancelled':
+            return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
+
         archive_paths = None
+
+        async def erase_rejected_archives():
+            if archive_paths:
+                await run_blocking(sync_executor, delete_rejected_upload_archives, uid, job_id, archive_paths)
 
         async def archive_originals():
             nonlocal archive_paths
@@ -1537,6 +1540,19 @@ async def sync_local_files_v2(
                 if isinstance(x_omi_upload_wal_seal_age_ms, list) and len(x_omi_upload_wal_seal_age_ms) == 1
                 else None
             )
+            measurement_seal_age = (
+                parse_upload_age_ms(x_omi_upload_measurement_seal_age_ms[0], maximum=30 * 86_400_000)
+                if isinstance(x_omi_upload_measurement_seal_age_ms, list)
+                and len(x_omi_upload_measurement_seal_age_ms) == 1
+                else None
+            )
+            admission_measurement = capture_end.admission_measurement(
+                x_omi_upload_provenance,
+                measurement_seal_age,
+                x_omi_upload_trace if isinstance(x_omi_upload_trace, str) else None,
+                arrived_at=upload_arrived_at,
+                fresh_lane=lane_decision.lane is SyncLane.FRESH and not (upload_recovered or repair_identity),
+            )
             batch_response = await accept_batch_upload(
                 uid=uid,
                 job_id=job_id,
@@ -1567,6 +1583,11 @@ async def sync_local_files_v2(
                             'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
                             'upload_app_platform': x_app_platform,
                             'upload_wal_seal_age_ms': seal_age,
+                            'upload_fresh_journal_seal_age_ms': (
+                                measurement_seal_age
+                                if admission_measurement and admission_measurement[:2] == ('batch_journal', 'fresh')
+                                else None
+                            ),
                             **({'upload_hold_state': x_omi_upload_hold} if isinstance(x_omi_upload_hold, str) else {}),
                             'upload_recovered': upload_recovered,
                         }
@@ -1612,11 +1633,18 @@ async def sync_local_files_v2(
                 sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',
             )
             if batch_response is not None:
+                if (
+                    isinstance(batch_response, JSONResponse)
+                    and batch_response.status_code == 202
+                    and json.loads(batch_response.body).get('reason_code') == 'owner_cancelled'
+                ):
+                    await erase_rejected_archives()
                 # Count only a fresh admission this request (a re-ACK of prior
                 # custody, a fence/unavailable response, or a rehomed final-pass
                 # owner is a follow-on, not a batch landing).
                 if intake_evidence.batch_accepted and not intake_evidence.final_pass_owner_followed:
                     record_upload_outcome('batch')
+                    capture_end.observe_admission(admission_measurement, time.time() - upload_arrived_at)
                     observe_hold_age(
                         x_omi_upload_hold_age_ms,
                         x_omi_upload_hold,
@@ -1679,6 +1707,8 @@ async def sync_local_files_v2(
                 )
             await run_blocking(sync_executor, _cleanup_files, paths)
             await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
+            if decision.ownership is legacy_dark.LegacyOwnership.OWNER_CANCELLED:
+                await erase_rejected_archives()
             return (
                 legacy_dark.fence_response(decision, total_files=len(files), lane=lane_decision.lane.value)
                 or legacy_dark.admission_refused_response()
@@ -1735,6 +1765,10 @@ async def sync_local_files_v2(
             job_id,
             lane_decision.lane.value,
         )
+        if claim.get('outcome') == 'owner_cancelled':
+            await erase_rejected_archives()
+            await run_blocking(db_executor, mark_job_failed, job_id, 'Owner cancelled', reason_code='owner_cancelled')
+            return owner_cancelled_response(claim.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
         if claim.get('outcome') in {'completed', 'held'}:
             cached_result = claim.get('result') or {}
             await run_blocking(db_executor, mark_job_completed, job_id, cached_result)
@@ -2497,7 +2531,19 @@ async def wait_for_sync_receipts(
             detail='Receipt requests too frequent',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    result = await _wait_for_sync_receipts(body, request, uid)
+    noted = experiment('receipt_finished_note', uid)
+    transport_failure = None
+    try:
+        result = await _wait_for_sync_receipts(body, request, uid, noted=noted)
+    except (RedisConnectionError, RedisTimeoutError, RuntimeError) as error:
+        # uvloop reports a closed TCP handle as RuntimeError when redis-py writes to it.
+        closed_transport = isinstance(error, RuntimeError) and 'TCPTransport closed=True' in str(error)
+        # Redis subclasses ConnectionError for ACL, startup and pool failures as well.
+        redis_transport = type(error) in (RedisConnectionError, RedisTimeoutError)
+        if not noted or not (redis_transport or closed_transport):
+            raise
+        transport_failure = 'timeout' if isinstance(error, RedisTimeoutError) else 'connection_error'
+        result = {'receipts': [], 'fallback': sorted(set(body.job_ids))}
     if not result['receipts'] and not result['fallback']:
         return result
     # The auth fence ran before a wait of up to ~23s. Deletion can become pending meanwhile, and a
@@ -2514,18 +2560,25 @@ async def wait_for_sync_receipts(
     if blocked:
         logger.info('event=sync_receipts_wait outcome=account_pending_deletion')
         return JSONResponse(status_code=503, content={'status': 'account_pending_deletion'})
+    if transport_failure is not None:
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='receipt_wait',
+            to_mode='status_poll',
+            reason=transport_failure,
+            outcome='degraded',
+        )
     return result
 
 
-async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str) -> dict:
+async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str, *, noted: bool) -> dict:
     from database.redis_db import get_async_redis_client
     from database.sync_jobs import receipt_channel, receipt_note_key, TERMINAL_STATUSES
 
     jobs = set(body.job_ids)
+
     # Experiment receipt_finished_note: job state is read only for a job that a note or a wake
     # says finished. Off, every start, wake and expiry reads every listed job.
-    noted = experiment('receipt_finished_note', uid)
-
     def snapshot(named=None):
         receipts, fallback = [], []
         for job_id in jobs if named is None else named:
@@ -4723,6 +4776,8 @@ async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks
 
 @router.post('/v2/batch-census/run', include_in_schema=False)
 @read_origin('job:batch_census')
-async def run_batch_census(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    """Exact per-stock counts and oldest ages for the batch census registry."""
+async def run_batch_census(_retry_count: int = Depends(verify_cloud_tasks_oidc), age_distribution: bool = False):
+    """Serve the ten-minute stock census and its separately scheduled hourly age distribution."""
+    if age_distribution:
+        return JSONResponse(status_code=200, content=await batch_census.hourly_waiting_ages())
     return JSONResponse(status_code=200, content=await batch_census.snapshot())

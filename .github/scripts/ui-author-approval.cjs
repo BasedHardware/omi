@@ -46,8 +46,39 @@ const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) &
   || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path)
   || /\.(figma|sketch)$/.test(path));
 
+// The hidden build canaries render one hidden span; adding an env input to their
+// list cannot be seen. Removing one narrows the canary, so it stays gated.
+const BUILD_CANARIES = new Set([
+  'web/app/src/components/public-build-canary.tsx',
+  'web/frontend/src/components/public-build-canary.tsx',
+  'web/personas-open-source/src/components/public-build-canary.tsx',
+]);
+const patchChanges = f => typeof f.patch === 'string' && ['modified','added','removed'].includes(f.status)
+  ? f.patch.split('\n').filter(line => /^[+-]/.test(line)) : [];
+// A Dart or Swift patch whose changed lines are all blank or `//` comments. On its
+// own this proves nothing: the lines may sit inside a multi-line string opened
+// outside the hunk. evidence() releases it only after reading both sides.
+const commentOnlyPatch = f => /\.(dart|swift)$/.test(f.filename)
+  && patchChanges(f).length > 0 && patchChanges(f).every(line => !line.slice(1).trim() || /^.\s*\/\//.test(line));
+// A single hunk anchored at line one proves a header edit when every line
+// through the last change is a line comment or blank on both sides.
+function commentHeaderPatch(patch) {
+  const [header, ...lines] = patch.split('\n');
+  if (!/^@@ -1(?:,\d+)? \+1(?:,\d+)? @@/.test(header) || lines.some(line => line.startsWith('@@'))) return false;
+  const lastChange = lines.findLastIndex(line => /^[+-]/.test(line));
+  return lines.slice(0, lastChange + 1).every(line => /^[ +\-](?:[ \t]*|[ \t]*\/\/.*)$/.test(line));
+}
+// Changes nothing a user sees: verified Dart or Swift comment-only edits and
+// additions to the canary env inputs. JSX/TSX, renames and patchless files stay UI.
+function inertChange(f) {
+  if (BUILD_CANARIES.has(f.filename)) {
+    const changes = patchChanges(f);
+    return changes.length > 0 && changes.every(line => /^\+\s*process\.env\.NEXT_PUBLIC_[A-Z0-9_]+,\s*$/.test(line));
+  }
+  return f.commentsOnly === true && commentOnlyPatch(f);
+}
 const uiFiles = files => files
-  .filter(f => f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename)));
+  .filter(f => (f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename))) && !inertChange(f));
 const touchesUI = files => uiFiles(files).length > 0;
 const COMMAND = /^\/(approve|reject)-ui ([a-f0-9]{40})\s*$/;
 const approverCommands = comments => comments
@@ -120,36 +151,50 @@ async function evidence(github, repo, pr) {
     for (const path of new Set([file.filename,file.previous_filename].filter(Boolean))) {
       if (GENERATED_API_FILES.has(path) || TEST_SOURCE.test(path) || !/^desktop\/macos\/.*\.swift$/.test(path)) continue;
       for (const ref of [pr.base.sha,pr.head.sha]) {
-        try {
-          let {data} = await github.rest.repos.getContent({...repo,path,ref});
-          // Contents omits the body above 1 MB. Read that exact immutable blob
-          // for non-exempt Swift files on both sides of the diff.
-          if (data.encoding === 'none' && data.size > 1000000 && data.size <= 10000000
-            && /^[a-f0-9]{40}$/.test(data.sha)) {
-            const metadata = data;
-            try {
-              ({data} = await github.rest.git.getBlob({...repo,file_sha:metadata.sha}));
-            } catch (error) {
-              // Only a missing path at getContent may be treated as a deletion.
-              throw new Error('Incomplete Swift source evidence: blob fetch failed',{cause:error});
-            }
-            if (data.sha !== metadata.sha || data.size !== metadata.size) {
-              throw new Error('Incomplete Swift source evidence');
-            }
-          }
-          if (data.encoding !== 'base64' || !data.content || data.size > 10000000
-            || Buffer.from(data.content,'base64').length !== data.size) {
-            throw new Error('Incomplete Swift source evidence');
-          }
-          const source = Buffer.from(data.content,'base64').toString('utf8');
-          file.ui ||= swiftUI(source);
-        } catch (error) {
-          if (error.status !== 404) throw error;
-        }
+        const source = await immutableSource(github,repo,path,ref);
+        if (source !== null) file.ui ||= swiftUI(source);
       }
+    }
+    // Read both sides before releasing a comment-only patch. A proven header
+    // edit stays outside any later multi-line string.
+    if (commentOnlyPatch(file)) {
+      const sides = [file.status === 'added' ? null : pr.base.sha, file.status === 'removed' ? null : pr.head.sha];
+      const sources = [];
+      for (const ref of sides.filter(Boolean)) sources.push(await immutableSource(github,repo,file.filename,ref));
+      file.commentsOnly = sources.every(source => source !== null)
+        && (commentHeaderPatch(file.patch) || sources.every(source => !/'''|"""/.test(source)));
     }
   }
   return {files:first.files,commits,status:first.status};
+}
+
+// One file's exact contents at an immutable ref, or null when the path is absent.
+async function immutableSource(github, repo, path, ref) {
+  try {
+    let {data} = await github.rest.repos.getContent({...repo,path,ref});
+    // Contents omits the body above 1 MB. Read that exact immutable blob.
+    if (data.encoding === 'none' && data.size > 1000000 && data.size <= 10000000
+      && /^[a-f0-9]{40}$/.test(data.sha)) {
+      const metadata = data;
+      try {
+        ({data} = await github.rest.git.getBlob({...repo,file_sha:metadata.sha}));
+      } catch (error) {
+        // Only a missing path at getContent may be treated as a deletion.
+        throw new Error('Incomplete source evidence: blob fetch failed',{cause:error});
+      }
+      if (data.sha !== metadata.sha || data.size !== metadata.size) {
+        throw new Error('Incomplete source evidence');
+      }
+    }
+    if (data.encoding !== 'base64' || !data.content || data.size > 10000000
+      || Buffer.from(data.content,'base64').length !== data.size) {
+      throw new Error('Incomplete source evidence');
+    }
+    return Buffer.from(data.content,'base64').toString('utf8');
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    return null;
+  }
 }
 
 // The approved head must be an ancestor of the current head, so the compare is
@@ -168,19 +213,74 @@ async function unchangedUI(github, repo, approvedSha, headSha) {
 // patch against the merge base, with hunk line numbers removed (main moving the
 // file shifts them). A UI file without a readable patch keys as null.
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm;
-const uiChange = files => new Map(uiFiles(files)
-  .map(f => [f.filename, typeof f.patch === 'string'
-    ? JSON.stringify([f.status, f.previous_filename || null, f.patch.replace(HUNK_HEADER, '@@')]) : null]));
+// String tables (.arb and per-locale Dart) are maps from a key or member to its
+// text, so they key as member -> that member's changed lines in order. A merge from
+// main that appends a key moves context and rewrites the PR's last entry with a
+// trailing comma; neither changes a member's text. Each changed line is attributed
+// to the member named on that line or above it in the hunk (annotations and doc
+// comments to the member below). A line whose member the hunk does not show makes
+// the whole file fall back to the exact patch key. Dart lines keep their order
+// within a member, so reordering the registry's supportedLocales list is a change.
+const L10N_TABLE = /^app\/lib\/l10n\/[^/]+\.(?:arb|dart)$/;
+const DART_MEMBER = /^\s*(?:static\s+)?(?:const\s+)?(?:[\w<>?,.]+\s+)+(?:get\s+)?(\w+)\s*(?:=>|[=({;])/;
+function l10nMembers(f) {
+  const arb = f.filename.endsWith('.arb');
+  const lines = f.patch.split('\n');
+  // Top-level .arb keys sit at the shallowest key indent; deeper keys are @metadata.
+  const keyIndent = Math.min(...lines.filter(line => /^[ +-]\s*"[^"]+"\s*:/.test(line)).map(line => line.slice(1).search(/\S/)));
+  const members = new Map();
+  const add = (member, entry) => members.set(member, [...(members.get(member) || []), entry]);
+  let current = null, pending = [];
+  for (const line of lines) {
+    if (line.startsWith('@@')) { current = null; pending = []; continue; }
+    const sign = line[0], body = line.slice(1);
+    const name = arb ? (body.search(/\S/) <= keyIndent && body.match(/^\s*"([^"]+)"\s*:/)?.[1]) || null
+      // Members sit at class indent; deeper declarations (plural locals) are body lines.
+      : body.search(/\S/) <= 2 && !/^\s*(?:return|final|var|late)\b/.test(body) && body.match(DART_MEMBER)?.[1] || null;
+    if (name) { current = name; pending.forEach(entry => add(name, entry)); pending = []; }
+    if (sign !== '+' && sign !== '-') continue;
+    // A bare brace or blank line in .arb holds no text; a comma moves with appends.
+    if (arb && /^\s*[{}]?,?\s*$/.test(body)) continue;
+    const entry = sign + body.trim().replace(arb ? /,$/ : /(?!)/, '');
+    if (name) add(name, entry);
+    else if (!arb && /^\s*(?:@override|\/\/.*)?\s*$/.test(body)) pending.push(entry);
+    else if (current) add(current, entry);
+    else return null;
+  }
+  if (pending.length) return null;
+  for (const [member, entries] of members) {
+    const net = [];
+    for (const entry of entries) {
+      const opposite = `${entry[0] === '+' ? '-' : '+'}${entry.slice(1)}`;
+      const at = net.indexOf(opposite);
+      if (arb && at >= 0) net.splice(at, 1); else net.push(entry);
+    }
+    if (net.length) members.set(member, JSON.stringify(net)); else members.delete(member);
+  }
+  return members;
+}
+const exactKey = f => JSON.stringify([f.status, f.previous_filename || null, f.patch.replace(HUNK_HEADER, '@@')]);
+// A string table whose member is out of view keeps its hunk positions: generated
+// methods can have byte-identical bodies, so the text alone does not name one.
+const tableKey = f => l10nMembers(f) || JSON.stringify([f.status, f.previous_filename || null, f.patch]);
+const uiChange = files => new Map(uiFiles(files).map(f => [f.filename, typeof f.patch !== 'string' ? null
+  : L10N_TABLE.test(f.filename) && !f.previous_filename ? tableKey(f) : exactKey(f)]));
+// Code must match exactly, context included: it pins where a hunk sits. In a string
+// table every member the PR changes now must have exactly its approved change;
+// members that left the PR's diff because main took them need nothing new.
+const covers = (approved, current) => current instanceof Map
+  ? approved instanceof Map && [...current].every(([member, change]) => approved.get(member) === change)
+  : approved === current;
 
 // David 2026-11-28: the approved head's UI change equals the current head's,
 // each compared with the base branch from its merge base. Any unreadable
-// evidence, a missing patch, or a UI file on one side only refuses the carry.
+// evidence, a missing patch, or a code UI file on one side only refuses the carry.
 async function sameUIChange(github, repo, baseSha, approvedSha, headSha) {
   try {
     const before = uiChange((await evidence(github, repo, {base:{sha:baseSha}, head:{sha:approvedSha}})).files);
     const after = uiChange((await evidence(github, repo, {base:{sha:baseSha}, head:{sha:headSha}})).files);
-    if (before.size !== after.size) return false;
-    for (const [path, key] of after) if (key === null || before.get(path) !== key) return false;
+    for (const [path, key] of after) if (key === null || !covers(before.get(path), key)) return false;
+    for (const [path, key] of before) if (!after.has(path) && !(key instanceof Map)) return false;
     return true;
   } catch (error) {
     return false;
@@ -540,7 +640,10 @@ async function resolveCommentPR(github, context, pull_number) {
 
 async function requestHead({github, context, pr, sha}) {
   return withStatusLock(github,context,sha,async () => {
-    if (pr.state !== 'open' || pr.head.sha !== sha) {
+    // The status belongs to the SHA. An exempt opener can share it with a
+    // gated PR, and a synchronize event also reconciles the previous head.
+    const historical = pr.state !== 'open' || pr.head.sha !== sha;
+    if (historical || EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) {
       let candidates;
       try {
         candidates = await sameHeadCandidates(github,context.repo,sha);
@@ -548,7 +651,11 @@ async function requestHead({github, context, pr, sha}) {
         await publishStatus(github,context.repo,sha,'failure','Unable to verify UI approval; see workflow logs');
         throw error;
       }
-      if (!candidates.length) return false;
+      if (!candidates.length && historical) return false;
+      if (candidates.length && candidates.every(candidate => EXEMPT_PR_AUTHOR_IDS.has(candidate.user?.id))) {
+        await publishStatus(github,context.repo,sha,'success','UI approval skipped for exempt PR authors');
+        return true;
+      }
     }
     await publishStatus(github,context.repo,sha,'pending','Requesting UI approval evaluation');
     try {

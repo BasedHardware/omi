@@ -29,6 +29,7 @@ import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/devices/discovery/native_bluetooth_discoverer.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/audio/foreground.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
@@ -74,6 +75,15 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   List<BtDevice> savedDeviceList = [];
   Timer? _didNotMakeItTimer;
   Timer? _connectSettleTimer;
+  Completer<void>? _connectSettle;
+
+  /// Per device (upper-case id), bumped only by [cancelConnect]: an attempt whose device was stopped
+  /// ends at its next step instead of connecting or saving it. A newer tap never cancels an attempt,
+  /// so a connect already in its settle still finishes when another device is tapped.
+  final Map<String, int> _cancelEpochs = {};
+
+  /// The device whose tap-to-connect is in its 2 s settle, so stopping another device leaves it alone.
+  String? _settlingDeviceId;
 
   /// A tap-to-connect is connected and in its settle, before it persists the device and calls
   /// goNext. [isConnected] stays true afterwards, so it cannot tell a settling attempt apart.
@@ -386,6 +396,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   // Method to handle taps on devices
   Future<void> handleTap({required BtDevice device, required bool isFromOnboarding, VoidCallback? goNext}) async {
     VoidCallback? finishFirstChargePreparation;
+    final cancelKey = device.id.toUpperCase();
+    int? epoch;
+    bool cancelled() => _isDisposed || (epoch != null && (_cancelEpochs[cancelKey] ?? 0) != epoch);
     try {
       if (isClicked) return;
       pairingFailureReason = null;
@@ -393,6 +406,8 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
 
       connectingToDeviceId = device.id;
       notifyListeners();
+      epoch = _cancelEpochs[cancelKey] ?? 0;
+      _logConnectStep(device.id, 'start');
 
       // On Android, associate via CompanionDeviceManager BEFORE GATT connection.
       // Device must still be advertising for the system chooser to find it.
@@ -411,23 +426,29 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       final firstOmiPairing = resolvedDeviceType == DeviceType.omi &&
           !SharedPreferencesUtil().btDevices.any((saved) => saved.id.toUpperCase() == device.id.toUpperCase());
       if (firstOmiPairing) finishFirstChargePreparation = deviceProvider?.prepareFirstChargeCheck(device.id);
-      final connection = await ServiceManager.instance().device.ensureConnection(device.id, force: true);
+      final connection =
+          await ServiceManager.instance().device.ensureConnection(device.id, force: true, cancelled: cancelled);
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
       if (connection == null || connection.status != DeviceConnectionState.connected) {
         throw StateError('Device initialization did not complete');
       }
       Logger.debug('Connected to device: ${device.name}');
+      _logConnectStep(device.id, 'link_ready');
       deviceId = device.id;
       await SharedPreferencesUtil().btDeviceSet(device);
       _syncSavedDevices();
       deviceName = device.name;
       deviceType = device.type;
       var cDevice = await _getConnectedDevice(deviceId);
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
       if (cDevice != null) {
         unawaited(deviceProvider!.setConnectedDevice(cDevice));
         SharedPreferencesUtil().deviceName = cDevice.name;
         deviceProvider!.setIsConnected(true);
       }
       await deviceProvider?.scanAndConnectToDevice();
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
+      _logConnectStep(device.id, 'provider_connected');
       finishFirstChargePreparation?.call();
       finishFirstChargePreparation = null;
       var connectedDevice = deviceProvider!.connectedDevice;
@@ -436,14 +457,22 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       isClicked = false;
       connectingToDeviceId = null; // Reset the connecting device
       notifyListeners();
-      _connectSettleTimer?.cancel();
-      final settle = Completer<void>();
+      // A newer tap or dispose ends this wait through [_endConnectSettle] rather than leaving it
+      // pending forever.
+      _endConnectSettle();
+      final settle = _connectSettle = Completer<void>();
+      _settlingDeviceId = cancelKey;
       _connectSettleTimer = Timer(const Duration(seconds: 2), () {
         if (!settle.isCompleted) settle.complete();
       });
       await settle.future;
-      _connectSettleTimer = null;
-      if (_isDisposed) return;
+      if (identical(_connectSettle, settle)) {
+        _connectSettleTimer = null;
+        _connectSettle = null;
+        _settlingDeviceId = null;
+      }
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
+      _logConnectStep(device.id, 'settled');
       SharedPreferencesUtil().btDevice = connectedDevice!;
       _syncSavedDevices();
       SharedPreferencesUtil().deviceName = connectedDevice.name;
@@ -457,6 +486,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       }
     } catch (e) {
       Logger.debug('Error connecting to device: $e');
+      // A stopped attempt fails as its link is dropped; the screen has already moved on.
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
+      _logConnectStep(device.id, 'failed', error: e.runtimeType.toString());
       isClicked = false; // Allow clicks again after finishing the operation
       connectingToDeviceId = null; // Reset the connecting device
       deviceProvider?.setIsConnected(false);
@@ -481,6 +513,50 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     var connected = false;
     await handleTap(device: device, isFromOnboarding: true, goNext: () => connected = true);
     return connected;
+  }
+
+  /// Stops [device]'s tap-to-connect (the pairing screen gave up on it, or the person stopped it): the
+  /// attempt ends at its next step. Another device's attempt is left alone. A device that is not the
+  /// app's current device also has the link it may have made dropped, so a pendant left showing blue
+  /// does not hold the next attempt; the current device keeps its link and reconnects on its own.
+  Future<void> cancelConnect(BtDevice device) async {
+    final key = device.id.toUpperCase();
+    _cancelEpochs[key] = (_cancelEpochs[key] ?? 0) + 1;
+    if (_settlingDeviceId == key) _endConnectSettle();
+    final wasConnecting = connectingToDeviceId == device.id;
+    if (wasConnecting) {
+      isClicked = false;
+      connectingToDeviceId = null;
+    }
+    final current = SharedPreferencesUtil().btDevice.id.toUpperCase() == key;
+    // Stopped in its final settle: the link is about to drop, so the page must not stay "connected".
+    if (!current && isConnected && deviceId == device.id) {
+      isConnected = false;
+      deviceProvider?.setIsConnected(false);
+    }
+    if (!_isDisposed) notifyListeners();
+    _logConnectStep(device.id, 'stopped', error: wasConnecting ? null : 'not_connecting');
+    if (current) return;
+    await ServiceManager.instance().device.disconnectDevice(device.id);
+  }
+
+  void _endConnectSettle() {
+    _connectSettleTimer?.cancel();
+    _connectSettleTimer = null;
+    _settlingDeviceId = null;
+    final settle = _connectSettle;
+    _connectSettle = null;
+    if (settle != null && !settle.isCompleted) settle.complete();
+  }
+
+  /// One line per tap-to-connect step in the debug log a person can share, so a connect that hangs
+  /// shows where it stopped.
+  void _logConnectStep(String deviceId, String step, {String? error}) {
+    unawaited(DebugLogManager.logEvent('pairing_connect', {
+      'device_id': deviceId,
+      'step': step,
+      if (error != null) 'error': error,
+    }));
   }
 
   void deviceAlreadyUnpaired() {
@@ -672,8 +748,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     _removeScanBlockedListener?.call();
     _removeScanBlockedListener = null;
     cancelActiveScan();
-    _connectSettleTimer?.cancel();
-    _connectSettleTimer = null;
+    _endConnectSettle();
     ServiceManager.instance().device.unsubscribe(this);
     super.dispose();
   }

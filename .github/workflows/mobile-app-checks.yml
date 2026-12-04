@@ -3,18 +3,20 @@ name: Mobile App Checks
 on:
   # Nightly calls run these same jobs against one immutable main snapshot.
   workflow_call:
+    outputs:
+      eligibility:
+        description: Conclusion of the required aggregate
+        value: ${{ jobs.mobile-release-eligibility.outputs.eligibility }}
     inputs:
+      standard_runner:
+        description: Use standard runners for candidate workflow definitions
+        type: boolean
+        default: false
       nightly_main_sha:
         description: Main SHA pinned by the unfiltered nightly caller
         type: string
         required: false
         default: ''
-  push:
-    branches: main
-  # Stacked PRs (V6 on V5, #14358) must run this workflow. `branches: main`
-  # made GitHub skip the entire workflow — the iOS job never existed, which
-  # reads as "green" and proves nothing.
-  pull_request:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -26,13 +28,9 @@ permissions:
   issues: read
 
 concurrency:
-  # PRs cancel their own older runs. Main pushes key on the exact SHA with
-  # cancel-in-progress false, matching desktop-swift-ci: mobile release
-  # admission (verify_mobile_release_admission.py) requires a first-attempt
-  # push-event Mobile Release Eligibility success on the exact release SHA,
-  # and a pending push run replaced by a newer event leaves a cancelled check
-  # that no rerun can re-mint (attempt 2 does not count). The daily cron and
-  # manual dispatches keep per-run groups so they can never evict a push run.
+  # PRs cancel their own older runs. Merge-group, nightly, and manual runs use
+  # unique run groups so unrelated queue entries and re-mint attempts cannot
+  # cancel one another.
   group: mobile-app-checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.sha) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -48,9 +46,50 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
+  admit:
+    name: Verify priority runner admission
+    # Only the main-pinned worker is permitted by the runner group. Validate
+    # its caller and every repository code directory used by Detect Changes
+    # before either short job can select the paid label.
+    if: >-
+      github.event_name == 'pull_request' && !inputs.standard_runner && inputs.nightly_main_sha == ''
+      && vars.OMI_PR_PRIORITY_DISABLED != 'true'
+      && github.workflow_ref == format('BasedHardware/omi/.github/workflows/mobile-pr-checks.yml@{0}', github.ref)
+      && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034
+      && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      priority: ${{ steps.verify.outputs.priority }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: .github/workflows
+      - name: Check immutable workflow and classifier revisions
+        id: verify
+        env:
+          WORKER_REF: ${{ job.workflow_ref }}
+          CANDIDATE: ${{ github.sha }}
+          CALLER: ${{ github.workflow_sha }}
+        run: |
+          set -eu
+          [[ "$WORKER_REF" == 'BasedHardware/omi/.github/workflows/mobile-app-checks.yml@refs/heads/main' ]] || exit 0
+          [[ "$CANDIDATE" == "$CALLER" ]] || exit 0
+          git fetch --no-tags --filter=blob:none --depth=1 origin "$CANDIDATE"
+          if git diff --quiet --no-renames HEAD "$CANDIDATE" -- .github/workflows/mobile-{pr,app}-checks.yml .github/actions .github/scripts scripts desktop/macos/scripts; then
+            echo 'priority=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Mobile CI definitions or classifier inputs differ from main. Using standard runners.'
+          fi
+
   changes:
     name: Detect Changes
-    runs-on: ubuntu-latest
+    needs: admit
+    if: ${{ !cancelled() && github.event_name != 'merge_group' }}
+    runs-on: ${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       diff_base: ${{ steps.changes.outputs.diff_base }}
@@ -75,6 +114,16 @@ jobs:
           # 7-13 minutes.
           fetch-depth: 0
           filter: blob:none
+          # Detection reads the commit graph, the scripts below, and changed files from HEAD.
+          # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).
+          sparse-checkout: |
+            /.github/actions/detect-changes/
+            /scripts/changed-files
+            /scripts/pre_push_ci_prediction.py
+            /.github/scripts/plan-desktop-release.py
+            /desktop/macos/scripts/desktop_flow_contract.py
+            /.github/actions/ci-tier/
+          sparse-checkout-cone-mode: false
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
@@ -89,25 +138,41 @@ jobs:
         id: changes
         uses: ./.github/actions/detect-changes
 
+  # GitHub's implicit success() includes transitive ancestors. Admission is
+  # intentionally skipped on standard/main runs. Require a successful classifier
+  # and a live run explicitly so selected suites still execute on those routes.
   generated-files:
     name: Generated Files
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: changes
-    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_flutter_generated == 'true'
-    steps:
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (github.event_name != 'merge_group' && (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_flutter_generated == 'true'))
+    env:
+      HAS_APP_CODEGEN: ${{ needs.changes.outputs.has_app_codegen }}
+      HAS_APP_L10N: ${{ needs.changes.outputs.has_app_l10n }}
+    steps: &merge_group_generated_files_steps
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 1
 
+      - name: Resolve merge-group mobile scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          selector: generated
       - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
+        if: ${{ (inputs.nightly_main_sha != '') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         shell: bash
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - name: Setup Flutter
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -119,6 +184,7 @@ jobs:
       # flutter-action already caches the SDK and ~/.pub-cache. build_runner's
       # incremental state is not covered by it and is what makes codegen slow.
       - name: Cache build_runner state
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: actions/cache@v6
         with:
           path: app/.dart_tool/build
@@ -128,11 +194,12 @@ jobs:
             ${{ runner.os }}-flutter-buildrunner-
 
       - name: Resolve Flutter dependencies
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: flutter pub get
 
       - name: Check Flutter generated code
-        if: needs.changes.outputs.has_app_codegen == 'true'
+        if: ${{ ((github.event_name == 'merge_group' && (steps.merge_group_scope.outcome != 'success' || steps.merge_group_scope.outputs.has_app_codegen == 'true')) || (github.event_name != 'merge_group' && env.HAS_APP_CODEGEN == 'true')) && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         working-directory: app
         run: |
           dart run build_runner build --delete-conflicting-outputs
@@ -147,7 +214,7 @@ jobs:
           fi
 
       - name: Check Flutter l10n
-        if: needs.changes.outputs.has_app_l10n == 'true'
+        if: ${{ ((github.event_name == 'merge_group' && (steps.merge_group_scope.outcome != 'success' || steps.merge_group_scope.outputs.has_app_l10n == 'true')) || (github.event_name != 'merge_group' && env.HAS_APP_L10N == 'true')) && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         working-directory: app
         run: |
           flutter gen-l10n
@@ -165,30 +232,44 @@ jobs:
     name: Dart Analyze & Tests
     runs-on: ubuntu-latest
     needs: changes
-    if: github.event_name == 'schedule' || needs.changes.outputs.has_app_dart == 'true'
-    # Healthy full-suite runs measured at 27-29.6 min on main (41736391155:
-    # 29:36 for 8207 tests); run 41693050609 was cancelled at the 30-min cap
-    # with all 7842 tests so far passing and ~360 remaining — same cold-path
-    # ceiling problem test_mobile_ci_infra_guards.py documents for
-    # ios-compile-check. 40 keeps ~10 min of headroom; the CI budget check
-    # counts p50, not the ceiling.
-    # The analyzer ratchet plus the full flutter test suite now needs 27-30 min
-    # of wall time on ubuntu-latest (the suite alone is ~26 min); 30 min cancelled
-    # runs that had already printed "All tests passed" (PR #24370). The far-timezone
-    # second pass of this same suite already runs with a 60-min ceiling.
-    timeout-minutes: 40
-    steps:
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || needs.changes.outputs.has_app_dart == 'true'))
+    # Ceiling history, newest first. The analyzer ratchet plus the full Flutter
+    # suite kept outgrowing its cap: 30 minutes cancelled runs that had already
+    # printed "All tests passed" (PR #24370), so the cap moved to 40. By
+    # 2026-12-02 the whole job measured 32:48-39:26 on healthy successes (runs
+    # 46847539169, 46850536550, 46883833443, 46948021123 attempt 2), the suite
+    # alone 26:31-34:51, plus ~1 min of far-timezone verification afterwards.
+    # 40 therefore sat at the observed maximum, not above it: four PR attempts
+    # were cancelled at 40:11-40:30 with "All tests passed!" already logged
+    # (46847539169 attempt 2 at 12:01:18), and Mobile Release Eligibility then
+    # reported the healthy suite as failed until a rerun finished under the cap.
+    # 50 matches ios-compile-check: above the measured path with wedge
+    # headroom, while the CI budget check counts p50 (17), not the ceiling.
+    # Keep 50 in sync with ANALYZE_AND_TEST_TIMEOUT_MINUTES in
+    # .github/scripts/test_mobile_ci_infra_guards.py.
+    timeout-minutes: 50
+    steps: &merge_group_analyze_and_test_steps
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
 
+      - name: Resolve merge-group mobile scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          selector: dart
       - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
+        if: ${{ (inputs.nightly_main_sha != '') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         shell: bash
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - name: Setup Flutter
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -196,6 +277,7 @@ jobs:
           cache: true
 
       - name: Cache build_runner state
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: actions/cache@v6
         with:
           path: app/.dart_tool/build
@@ -205,12 +287,14 @@ jobs:
             ${{ runner.os }}-flutter-buildrunner-
 
       - name: Resolve Flutter dependencies
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: flutter pub get
 
       # Also satisfies test.sh's generated-file prerequisites, so it skips its
       # own pub get and build_runner run.
       - name: Prepare Flutter dev compile inputs
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: |
           cp lib/firebase_options_local.dart lib/firebase_options_dev.dart
@@ -224,14 +308,17 @@ jobs:
           : > .env
 
       - name: Generate Flutter code
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Run analyzer ratchet
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: bash scripts/analyze_ratchet.sh
 
       - name: Run Flutter tests
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         id: flutter_tests
         working-directory: app
         run: |
@@ -242,6 +329,7 @@ jobs:
             2>&1 | tee "$GITHUB_WORKSPACE/flutter-test-output.log"
 
       - name: Verify Home local-day boundaries in non-UTC zones
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: |
           TZ=America/New_York flutter test --no-pub test/unit/processing_today_test.dart test/widgets/processing_today_render_test.dart
@@ -249,7 +337,7 @@ jobs:
           TZ=Pacific/Pago_Pago flutter test --no-pub test/unit/processing_today_test.dart test/widgets/processing_today_render_test.dart
 
       - name: Summarize failed Flutter tests
-        if: ${{ failure() && steps.flutter_tests.outcome == 'failure' }}
+        if: ${{ (failure() && steps.flutter_tests.outcome == 'failure') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         env:
           FLUTTER_TEST_RESULTS: ${{ github.workspace }}/flutter-test-results.json
         run: |
@@ -303,7 +391,7 @@ jobs:
           PY
 
       - name: Upload Flutter test diagnostics
-        if: ${{ failure() && steps.flutter_tests.outcome == 'failure' }}
+        if: ${{ (failure() && steps.flutter_tests.outcome == 'failure') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         uses: actions/upload-artifact@v7
         with:
           name: flutter-test-diagnostics
@@ -316,21 +404,31 @@ jobs:
     name: Seeded Journeys (hermetic)
     runs-on: ubuntu-latest
     needs: changes
-    if: github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_journeys == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_journeys_pr == 'true')
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_journeys == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_journeys_pr == 'true')))
     timeout-minutes: 30
-    steps:
+    steps: &merge_group_journeys_hermetic_steps
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 1
 
+      - name: Resolve merge-group mobile scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          selector: journeys
       - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
+        if: ${{ (inputs.nightly_main_sha != '') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         shell: bash
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - name: Setup Flutter
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -342,13 +440,16 @@ jobs:
       # provides locally). Nothing else: the lane is synthetic-fixture,
       # loopback-only, and secret-free — safe for untrusted fork PRs.
       - name: Install dev-harness python deps
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: python3 -m pip install --quiet --disable-pip-version-check python-dotenv
 
       - name: Resolve Flutter dependencies
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: flutter pub get
 
       - name: Prepare Flutter dev compile inputs
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: |
           cp lib/firebase_options_local.dart lib/firebase_options_dev.dart
@@ -362,19 +463,21 @@ jobs:
           : > .env
 
       - name: Generate Flutter code
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: dart run build_runner build --delete-conflicting-outputs
 
       # Same command as the local lane (SCA-490): focused fast feedback with
       # mechanical discovery, receipt validation, and fail-closed selection.
       - name: Run hermetic seeded journeys
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         id: journeys
         run: |
           bash scripts/dev-harness/mobile-verify.sh fast --all \
             --evidence-dir "$GITHUB_WORKSPACE/journey-evidence" --json
 
       - name: Upload journey evidence
-        if: ${{ always() && steps.journeys.conclusion != 'skipped' }}
+        if: ${{ (always() && steps.journeys.conclusion != 'skipped') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         uses: actions/upload-artifact@v7
         with:
           name: journey-evidence
@@ -385,26 +488,36 @@ jobs:
     name: Android Compile Smoke
     runs-on: ubuntu-latest
     needs: changes
-    if: github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))
     timeout-minutes: 25
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
       # build.gradle's fallback pin.
       NDK_VERSION: "28.2.13676358"
-    steps:
+    steps: &merge_group_android_compile_smoke_steps
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 1
 
+      - name: Resolve merge-group mobile scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          selector: android
       - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
+        if: ${{ (inputs.nightly_main_sha != '') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         shell: bash
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - name: Free runner disk space
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         # ubuntu-latest ships with ~14GB free; the Gradle build runs out of
         # space during stripDebugSymbols. Remove unused preinstalled toolchains
         # (keep /usr/local/lib/android — the build needs the Android SDK).
@@ -415,10 +528,12 @@ jobs:
           df -h /
 
       - uses: actions/setup-java@v5
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         with:
           distribution: temurin
           java-version: '21'
       - name: Setup Flutter
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -426,6 +541,7 @@ jobs:
           cache: true
 
       - name: Cache build_runner state
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: actions/cache@v6
         with:
           path: app/.dart_tool/build
@@ -435,10 +551,12 @@ jobs:
             ${{ runner.os }}-flutter-buildrunner-
 
       - name: Resolve Flutter dependencies
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: flutter pub get
 
       - name: Prepare Flutter dev compile inputs
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: |
           mkdir -p android/app/src/dev/ android/app/src/prod/
@@ -456,10 +574,12 @@ jobs:
           : > .env
 
       - name: Generate Flutter code for compile smoke
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Setup Gradle for Flutter compile smoke
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: gradle/actions/setup-gradle@v6
         with:
           # Cold Gradle homes took 11-12m in runs 40022514904/40025498700;
@@ -474,6 +594,7 @@ jobs:
           cache-read-only: false
 
       - name: Restore pinned Android NDK
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         # Same corrupt-download flake as the emulator job hit (runs 39506049904,
         # 39626150998): AGP auto-installs a missing NDK inside Gradle configure
         # with no retry, and one truncated dl.google.com response fails the job
@@ -487,9 +608,11 @@ jobs:
           key: ${{ runner.os }}-android-ndk-${{ env.NDK_VERSION }}
 
       - name: Install pinned Android NDK
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: python3 .github/scripts/install_android_ndk.py --ndk-version "$NDK_VERSION"
 
       - name: Build Flutter Android dev debug APK
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         env:
           # GitHub Actions sets CI=true; android/app/build.gradle reads Codemagic
@@ -507,6 +630,7 @@ jobs:
       # ~10-15 min compile. Debug is not Play download size; this is a coarse
       # zip breakdown of the APK this job already built. Never a gate.
       - name: Report debug APK size
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: |
           python3 .github/scripts/report_debug_apk_size.py \
             --apk app/build/app/outputs/flutter-apk/app-dev-debug.apk \
@@ -514,6 +638,7 @@ jobs:
             --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload debug APK size report
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: actions/upload-artifact@v7
         with:
           name: apk-size-${{ github.event.pull_request.head.sha || github.sha }}
@@ -522,6 +647,7 @@ jobs:
           retention-days: 5
 
       - name: Upload Flutter Android dev debug APK
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: actions/upload-artifact@v7
         with:
           name: app-dev-debug-${{ github.event.pull_request.head.sha || github.sha }}
@@ -534,30 +660,41 @@ jobs:
     name: Android JVM Unit Tests
     runs-on: ubuntu-latest
     needs: changes
-    if: github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))
     timeout-minutes: 25
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
       # build.gradle's fallback pin.
       NDK_VERSION: "28.2.13676358"
-    steps:
+    steps: &merge_group_android_unit_tests_steps
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 1
 
+      - name: Resolve merge-group mobile scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          selector: android
       - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
+        if: ${{ (inputs.nightly_main_sha != '') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         shell: bash
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - uses: actions/setup-java@v5
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         with:
           distribution: temurin
           java-version: '21'
       - name: Setup Flutter
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -565,6 +702,7 @@ jobs:
           cache: true
 
       - name: Cache build_runner state
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: actions/cache@v6
         with:
           path: app/.dart_tool/build
@@ -574,10 +712,12 @@ jobs:
             ${{ runner.os }}-flutter-buildrunner-
 
       - name: Resolve Flutter dependencies
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: flutter pub get
 
       - name: Prepare Flutter dev compile inputs
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: |
           mkdir -p android/app/src/dev/ android/app/src/prod/
@@ -595,6 +735,7 @@ jobs:
           : > .env
 
       - name: Generate Flutter code for JVM unit tests
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: dart run build_runner build --delete-conflicting-outputs
 
@@ -603,10 +744,12 @@ jobs:
       # this Gradle task ran. The parallel job never compiles an APK, so
       # generate those files only (`--config-only`).
       - name: Generate Android Gradle wrapper
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: flutter build apk --debug --flavor dev --target-platform android-arm64 --config-only
 
       - name: Setup Gradle for Android JVM unit tests
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: gradle/actions/setup-gradle@v6
         with:
           # Sole Gradle User Home writer. Compile-smoke is restore-only so
@@ -620,6 +763,7 @@ jobs:
             wrapper
 
       - name: Restore pinned Android NDK
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         # Gradle configure resolves ndkVersion for :app:testDevDebugUnitTest
         # too, so without this the job auto-downloads the NDK the same way the
         # emulator job did before runs 39506049904/39626150998. Restore-only:
@@ -631,9 +775,11 @@ jobs:
           key: ${{ runner.os }}-android-ndk-${{ env.NDK_VERSION }}
 
       - name: Install pinned Android NDK
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: python3 .github/scripts/install_android_ndk.py --ndk-version "$NDK_VERSION"
 
       - name: Run Android JVM unit tests
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app/android
         env:
           CM_KEYSTORE_PATH: ${{ github.workspace }}/app/setup/prebuilt/debug.keystore
@@ -648,40 +794,54 @@ jobs:
     name: Android Emulator Acceptance
     runs-on: ubuntu-latest
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))
     timeout-minutes: 35
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
       # build.gradle's fallback pin.
       NDK_VERSION: "28.2.13676358"
-    steps:
+    steps: &merge_group_android_emulator_checks_steps
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+      - name: Resolve merge-group mobile scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          selector: android
       - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
+        if: ${{ (inputs.nightly_main_sha != '') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         shell: bash
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - uses: actions/setup-java@v5
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         with:
           distribution: temurin
           java-version: '21'
       - uses: subosito/flutter-action@v2
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         with:
           channel: stable
           flutter-version: 3.44.5
           cache: true
       - uses: gradle/actions/setup-gradle@v6
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         with:
           gradle-version: '8.14.2'
           cache-read-only: true
       - name: Install acceptance build tools
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36"
 
       - name: Cache pinned Android NDK
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         # AGP auto-installs a missing NDK inside Gradle configure with no
         # retry, so one truncated dl.google.com response fails the job before
         # any app code runs ("Error on ZipFile unknown archive": runs
@@ -696,9 +856,11 @@ jobs:
           key: ${{ runner.os }}-android-ndk-${{ env.NDK_VERSION }}
 
       - name: Install pinned Android NDK
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         # Cache-miss path: explicit install, corrupt-archive purge, one retry.
         run: python3 .github/scripts/install_android_ndk.py --ndk-version "$NDK_VERSION"
       - name: Prepare secret-free local app inputs
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: |
           mkdir -p android/app/src/dev/ android/app/src/prod/
@@ -718,6 +880,7 @@ jobs:
           dart run build_runner build --delete-conflicting-outputs
           bash scripts/validate_mobile_build_config.sh --flavor dev --profile local_dev
       - name: Build minified AOT APK for emulator acceptance
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         env:
           CM_KEYSTORE_PATH: ${{ github.workspace }}/app/setup/prebuilt/debug.keystore
@@ -727,11 +890,13 @@ jobs:
         # One ABI limits R8/native-build memory. Existing arm64 compile remains.
         run: flutter build apk --release --flavor dev --target-platform android-x64 --dart-define=OMI_APP_PROFILE=local_dev
       - name: Enable Linux KVM
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Exercise actual native lifecycle and packaged startup
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
         with:
           api-level: 36
@@ -746,7 +911,7 @@ jobs:
             python3 app/scripts/android_fgs_probe.py --serial emulator-5554 --gradle gradle --rounds 5 --output android-acceptance/native &&
             python3 app/scripts/android_startup_smoke.py --serial emulator-5554 --apk app/build/app/outputs/flutter-apk/app-dev-release.apk --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt" --rounds 3 --output android-acceptance/startup'
       - name: Upload emulator acceptance evidence
-        if: always()
+        if: ${{ (always()) && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         uses: actions/upload-artifact@v7
         with:
           name: android-acceptance-${{ github.event.pull_request.head.sha || github.sha }}
@@ -758,7 +923,11 @@ jobs:
     name: iOS Compile Check
     runs-on: macos-26
     needs: changes
-    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_ios_compile == 'true'
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (github.event_name != 'merge_group' && (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_ios_compile == 'true'))
+    env:
+      BASE_SHA: ${{ needs.changes.outputs.diff_base }}
     # Local cold Xcode time was 334s on an M-series Mac. Hosted macos-26 still
     # pays Flutter SDK, pub get, build_runner, and CocoaPods on top of that.
     # Cold p50 is ~33 min, but a slow cold runner measured 39:25 for the real
@@ -768,25 +937,48 @@ jobs:
     # job reported cancelled after every real step passed. 50 keeps the
     # wedge-guard above that cold path; budget counts p50 (19), not the cap.
     timeout-minutes: 50
-    steps:
+    steps: &merge_group_ios_compile_check_steps
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'merge_group' && '1' || '0' }}
 
+      - name: Resolve merge-group mobile scope
+        id: merge_group_scope
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/detect-changes
+        with:
+          selector: ios
+      - name: Export merge-group iOS diff base
+        if: github.event_name == 'merge_group'
+        run: echo "BASE_SHA=${{ steps.merge_group_scope.outputs.diff_base }}" >> "$GITHUB_ENV"
+      - name: Fetch iOS manifest base history
+        if: ${{ github.event_name == 'merge_group' && steps.merge_group_scope.outputs.selected != 'false' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            git fetch --unshallow --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
+          fi
       - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
+        if: ${{ (inputs.nightly_main_sha != '') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         shell: bash
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - name: Select and assert pinned Xcode
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: desktop/macos/scripts/run-swift-ci.sh --select-toolchain
 
       # Manifest flow coverage bootstraps the pinned Swift formatter. Share the
       # desktop binary cache so a cold source build cannot consume the iOS
       # compiler's job budget (16 minutes on PR #21488).
       - name: Restore Swift formatter and linter tools
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         id: ios-swift-tools-cache
         uses: actions/cache/restore@v6
         with:
@@ -802,6 +994,7 @@ jobs:
       # desktop-swift-ci.yml relies on). Nightly 39586610411 failed the iOS
       # job at that check's setup with neither present.
       - name: Install uv for manifest checks
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
           # v7.4 resolves an exact version offline; 7.5 and later fetch the
@@ -811,14 +1004,15 @@ jobs:
           version: "0.11.13"
 
       - name: Run macOS-scoped iOS manifest checks
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: |
           python3 .github/scripts/run_checks.py --lane ci --platform macos \
             ${{ inputs.nightly_main_sha != '' && '--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going' || '' }} \
-            --exclusive-platform --base "${{ needs.changes.outputs.diff_base }}" \
+            --exclusive-platform --base "$BASE_SHA" \
             --skip-pr-body-checks
 
       - name: Save Swift tools before iOS compilation
-        if: steps.ios-swift-tools-cache.outputs.cache-hit != 'true'
+        if: ${{ (steps.ios-swift-tools-cache.outputs.cache-hit != 'true') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         uses: actions/cache/save@v6
         with:
           path: |
@@ -827,6 +1021,7 @@ jobs:
           key: ${{ steps.ios-swift-tools-cache.outputs.cache-primary-key }}
 
       - name: Setup Flutter
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -834,6 +1029,7 @@ jobs:
           cache: true
 
       - name: Cache build_runner state
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: actions/cache@v6
         with:
           path: app/.dart_tool/build
@@ -843,6 +1039,7 @@ jobs:
             ${{ runner.os }}-flutter-buildrunner-
 
       - name: Cache CocoaPods
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         uses: actions/cache@v6
         with:
           path: |
@@ -853,10 +1050,12 @@ jobs:
             ${{ runner.os }}-cocoapods-
 
       - name: Resolve Flutter dependencies
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: flutter pub get
 
       - name: Prepare Flutter dev compile inputs
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: |
           mkdir -p android/app/src/dev/ android/app/src/prod/ ios/Config/Dev ios/Config/Prod
@@ -877,6 +1076,7 @@ jobs:
           : > .env
 
       - name: Generate Flutter code for iOS compile
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: dart run build_runner build --delete-conflicting-outputs
 
@@ -884,6 +1084,7 @@ jobs:
       # without `-d` fails after pod install: "A device ID is required to
       # build an app with a watchOS companion app." (run 35256673731).
       - name: Pick an iPhone simulator
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: |
           python3 - <<'PY'
           import json
@@ -913,12 +1114,14 @@ jobs:
           PY
 
       - name: Build Flutter iOS simulator debug
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         # Flavor scheme is `dev` (Debug-dev). omiWatchApp.xcscheme lacks
         # customLLDBInitFile; Flutter warns, the compile still proceeds.
         run: flutter build ios --simulator --debug --flavor dev --no-codesign -d "$IOS_SIMULATOR_UDID"
 
       - name: Prove stable iOS compiler emits no Siri metadata
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: |
           python3 - <<'PY'
@@ -943,12 +1146,14 @@ jobs:
   # Splitting keeps the same coverage on the same wall clock (the jobs run in
   # parallel) without either suite spending the other's budget.
   dart-tests-kiritimati:
-    # Full far-timezone suite runs on main and nightly; PRs retain the ordinary
-    # Dart suite. An unrelated fork does not claim timezone coverage.
+    # Full far-timezone suite runs for changed main, merge-group and manual
+    # admission sources, plus nightly. An unrelated fork does not claim it.
     name: Dart Tests (Pacific/Kiritimati)
     runs-on: ubuntu-latest
     needs: changes
-    if: inputs.nightly_main_sha != '' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_dart == 'true')
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_dart == 'true'))
     timeout-minutes: 60
     steps:
       - name: Checkout code
@@ -1002,13 +1207,14 @@ jobs:
         run: TZ=Pacific/Kiritimati bash app/test.sh
 
   dart-tests-pago-pago:
-    # Same selection as the Kiritimati job: main pushes with Dart input, the
-    # nightly call, and the schedule. Each zone is its own job so a slow or
-    # wedged suite cannot consume the other's ceiling.
+    # Same selection as the Kiritimati job. Each zone is its own job so a slow
+    # or wedged suite cannot consume the other's ceiling.
     name: Dart Tests (Pacific/Pago_Pago)
     runs-on: ubuntu-latest
     needs: changes
-    if: inputs.nightly_main_sha != '' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_dart == 'true')
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_dart == 'true'))
     timeout-minutes: 60
     steps:
       - name: Checkout code
@@ -1061,6 +1267,93 @@ jobs:
       - name: Run Flutter tests under Pacific/Pago_Pago
         run: TZ=Pacific/Pago_Pago bash app/test.sh
 
+  # Queue-only variants resolve the merge-group diff after checkout. Their
+  # independent jobs replace the detector-to-work runner dependency.
+  generated-files-merge-group:
+    name: Generated Files (merge group)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'merge_group'
+    outputs:
+      scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
+      selected: ${{ steps.merge_group_scope.outputs.selected }}
+    steps: *merge_group_generated_files_steps
+
+  analyze-and-test-merge-group:
+    name: Dart Analyze & Tests (merge group)
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    if: github.event_name == 'merge_group'
+    outputs:
+      scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
+      selected: ${{ steps.merge_group_scope.outputs.selected }}
+    steps: *merge_group_analyze_and_test_steps
+
+  journeys-hermetic-merge-group:
+    name: Seeded Journeys (hermetic) (merge group)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.event_name == 'merge_group'
+    outputs:
+      scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
+      selected: ${{ steps.merge_group_scope.outputs.selected }}
+    steps: *merge_group_journeys_hermetic_steps
+
+  android-compile-smoke-merge-group:
+    name: Android Compile Smoke (merge group)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
+      # step below; test_mobile_ci_infra_guards.py keeps it equal to
+      # build.gradle's fallback pin.
+      NDK_VERSION: "28.2.13676358"
+    if: github.event_name == 'merge_group'
+    outputs:
+      scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
+      selected: ${{ steps.merge_group_scope.outputs.selected }}
+    steps: *merge_group_android_compile_smoke_steps
+
+  android-unit-tests-merge-group:
+    name: Android JVM Unit Tests (merge group)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
+      # step below; test_mobile_ci_infra_guards.py keeps it equal to
+      # build.gradle's fallback pin.
+      NDK_VERSION: "28.2.13676358"
+    if: github.event_name == 'merge_group'
+    outputs:
+      scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
+      selected: ${{ steps.merge_group_scope.outputs.selected }}
+    steps: *merge_group_android_unit_tests_steps
+
+  android-emulator-checks-merge-group:
+    name: Android Emulator Acceptance (merge group)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
+      # step below; test_mobile_ci_infra_guards.py keeps it equal to
+      # build.gradle's fallback pin.
+      NDK_VERSION: "28.2.13676358"
+    if: github.event_name == 'merge_group'
+    outputs:
+      scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
+      selected: ${{ steps.merge_group_scope.outputs.selected }}
+    steps: *merge_group_android_emulator_checks_steps
+
+  ios-compile-check-merge-group:
+    name: iOS Compile Check (merge group)
+    runs-on: macos-26
+    timeout-minutes: 50
+    if: github.event_name == 'merge_group'
+    outputs:
+      scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
+      selected: ${{ steps.merge_group_scope.outputs.selected }}
+    steps: *merge_group_ios_compile_check_steps
+
   # This is the only mobile status that a release-admission caller should
   # consume.  Lane D must query this exact check name on the exact source SHA,
   # then write the normalized evidence expected by
@@ -1069,17 +1362,22 @@ jobs:
   #   {"check_name":"Mobile Release Eligibility",
   #    "workflow_name":"Mobile App Checks",
   #    "workflow_path":".github/workflows/mobile-app-checks.yml",
-  #    "event":"push", "status":"completed", "conclusion":"success",
-  #    "head_branch":"main", "head_sha":"<source_sha>",
+  #    "event":"push, workflow_dispatch, or merge_group",
+  #    "status":"completed", "conclusion":"success",
+  #    "head_branch":"main or gh-readonly-queue/main/...",
+  #    "head_repository":"BasedHardware/omi", "head_sha":"<source_sha>",
   #    "repository":"BasedHardware/omi"}
   #
   # Selected Dart coverage must succeed, including on cheap-tier forks. Other
   # conditional jobs may be skipped for inapplicable or deferred heavy coverage.
-  # Changes itself must succeed; failures and cancellations remain ineligible.
+  # The shared detector must succeed on non-queue paths; queue variants validate local scope.
   mobile-release-eligibility:
     name: Mobile Release Eligibility
-    runs-on: ubuntu-latest
+    outputs:
+      eligibility: ${{ steps.aggregate.outcome }}
+    runs-on: ${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
     needs:
+      - admit
       - changes
       - generated-files
       - analyze-and-test
@@ -1090,11 +1388,44 @@ jobs:
       - ios-compile-check
       - dart-tests-kiritimati
       - dart-tests-pago-pago
-    if: ${{ always() }}
+      - generated-files-merge-group
+      - analyze-and-test-merge-group
+      - journeys-hermetic-merge-group
+      - android-compile-smoke-merge-group
+      - android-unit-tests-merge-group
+      - android-emulator-checks-merge-group
+      - ios-compile-check-merge-group
+    # A superseded PR has no release evidence to publish. Waiting for its
+    # cancelled aggregate on a busy standard runner delays the newer head.
+    # The PR dispatcher requires the aggregate's explicit success output.
+    if: ${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}
     timeout-minutes: 10
     steps:
       - name: Aggregate conditional mobile checks
+        id: aggregate
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          MG_GENERATED_FILES_RESULT: ${{ needs.generated-files-merge-group.result }}
+          MG_GENERATED_FILES_SCOPE_READY: ${{ needs.generated-files-merge-group.outputs.scope_ready }}
+          MG_GENERATED_FILES_SELECTED: ${{ needs.generated-files-merge-group.outputs.selected }}
+          MG_ANALYZE_AND_TEST_RESULT: ${{ needs.analyze-and-test-merge-group.result }}
+          MG_ANALYZE_AND_TEST_SCOPE_READY: ${{ needs.analyze-and-test-merge-group.outputs.scope_ready }}
+          MG_ANALYZE_AND_TEST_SELECTED: ${{ needs.analyze-and-test-merge-group.outputs.selected }}
+          MG_JOURNEYS_HERMETIC_RESULT: ${{ needs.journeys-hermetic-merge-group.result }}
+          MG_JOURNEYS_HERMETIC_SCOPE_READY: ${{ needs.journeys-hermetic-merge-group.outputs.scope_ready }}
+          MG_JOURNEYS_HERMETIC_SELECTED: ${{ needs.journeys-hermetic-merge-group.outputs.selected }}
+          MG_ANDROID_COMPILE_SMOKE_RESULT: ${{ needs.android-compile-smoke-merge-group.result }}
+          MG_ANDROID_COMPILE_SMOKE_SCOPE_READY: ${{ needs.android-compile-smoke-merge-group.outputs.scope_ready }}
+          MG_ANDROID_COMPILE_SMOKE_SELECTED: ${{ needs.android-compile-smoke-merge-group.outputs.selected }}
+          MG_ANDROID_UNIT_TESTS_RESULT: ${{ needs.android-unit-tests-merge-group.result }}
+          MG_ANDROID_UNIT_TESTS_SCOPE_READY: ${{ needs.android-unit-tests-merge-group.outputs.scope_ready }}
+          MG_ANDROID_UNIT_TESTS_SELECTED: ${{ needs.android-unit-tests-merge-group.outputs.selected }}
+          MG_ANDROID_EMULATOR_CHECKS_RESULT: ${{ needs.android-emulator-checks-merge-group.result }}
+          MG_ANDROID_EMULATOR_CHECKS_SCOPE_READY: ${{ needs.android-emulator-checks-merge-group.outputs.scope_ready }}
+          MG_ANDROID_EMULATOR_CHECKS_SELECTED: ${{ needs.android-emulator-checks-merge-group.outputs.selected }}
+          MG_IOS_COMPILE_CHECK_RESULT: ${{ needs.ios-compile-check-merge-group.result }}
+          MG_IOS_COMPILE_CHECK_SCOPE_READY: ${{ needs.ios-compile-check-merge-group.outputs.scope_ready }}
+          MG_IOS_COMPILE_CHECK_SELECTED: ${{ needs.ios-compile-check-merge-group.outputs.selected }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           DART_EXPECTED: ${{ github.event_name == 'schedule' || needs.changes.outputs.has_app_dart == 'true' }}
           FULL_CI: ${{ needs.changes.outputs.full_ci }}
@@ -1103,21 +1434,58 @@ jobs:
           HAS_JOURNEYS: ${{ needs.changes.outputs.has_app_journeys_pr }}
           HAS_ANDROID: ${{ needs.changes.outputs.has_app_android_pr }}
           HAS_IOS: ${{ needs.changes.outputs.has_app_ios_compile }}
+          GENERATED_EXPECTED: ${{ needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_flutter_generated == 'true' }}
+          JOURNEYS_EXPECTED: ${{ github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_journeys == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_journeys_pr == 'true') }}
+          ANDROID_COMPILE_EXPECTED: ${{ github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true') }}
+          ANDROID_UNIT_EXPECTED: ${{ github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true') }}
+          IOS_EXPECTED: ${{ needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_ios_compile == 'true' }}
           GENERATED_FILES_RESULT: ${{ needs.generated-files.result }}
           ANALYZE_AND_TEST_RESULT: ${{ needs.analyze-and-test.result }}
           JOURNEYS_RESULT: ${{ needs.journeys-hermetic.result }}
           ANDROID_COMPILE_RESULT: ${{ needs.android-compile-smoke.result }}
           ANDROID_UNIT_RESULT: ${{ needs.android-unit-tests.result }}
           ANDROID_EMULATOR_RESULT: ${{ needs.android-emulator-checks.result }}
-          EMULATOR_EXPECTED: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true') }}
+          EMULATOR_EXPECTED: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true') }}
           IOS_COMPILE_RESULT: ${{ needs.ios-compile-check.result }}
           DART_TIMEZONE_KIRITIMATI_RESULT: ${{ needs.dart-tests-kiritimati.result }}
           DART_TIMEZONE_PAGO_PAGO_RESULT: ${{ needs.dart-tests-pago-pago.result }}
           # Mirrors the two timezone jobs' own `if`. When it is true a skipped
           # or cancelled suite is a missing result, not an inapplicable one.
-          DART_TIMEZONE_EXPECTED: ${{ inputs.nightly_main_sha != '' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_dart == 'true') }}
+          DART_TIMEZONE_EXPECTED: ${{ inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_dart == 'true') }}
         run: |
           set -euo pipefail
+          if [[ "$EVENT_NAME" == merge_group ]]; then
+            if [[ "$CHANGES_RESULT" != skipped ]]; then
+              echo "Detect Changes should not run on merge_group; got $CHANGES_RESULT" >&2
+              exit 1
+            fi
+            specs=(
+              "$MG_GENERATED_FILES_SCOPE_READY:$MG_GENERATED_FILES_SELECTED:$MG_GENERATED_FILES_RESULT:generated-files"
+              "$MG_ANALYZE_AND_TEST_SCOPE_READY:$MG_ANALYZE_AND_TEST_SELECTED:$MG_ANALYZE_AND_TEST_RESULT:analyze-and-test"
+              "$MG_JOURNEYS_HERMETIC_SCOPE_READY:$MG_JOURNEYS_HERMETIC_SELECTED:$MG_JOURNEYS_HERMETIC_RESULT:journeys-hermetic"
+              "$MG_ANDROID_COMPILE_SMOKE_SCOPE_READY:$MG_ANDROID_COMPILE_SMOKE_SELECTED:$MG_ANDROID_COMPILE_SMOKE_RESULT:android-compile-smoke"
+              "$MG_ANDROID_UNIT_TESTS_SCOPE_READY:$MG_ANDROID_UNIT_TESTS_SELECTED:$MG_ANDROID_UNIT_TESTS_RESULT:android-unit-tests"
+              "$MG_ANDROID_EMULATOR_CHECKS_SCOPE_READY:$MG_ANDROID_EMULATOR_CHECKS_SELECTED:$MG_ANDROID_EMULATOR_CHECKS_RESULT:android-emulator-checks"
+              "$MG_IOS_COMPILE_CHECK_SCOPE_READY:$MG_IOS_COMPILE_CHECK_SELECTED:$MG_IOS_COMPILE_CHECK_RESULT:ios-compile-check"
+            )
+            for spec in "${specs[@]}"; do
+              IFS=: read -r scope_ready selected result job_name <<< "$spec"
+              if [[ "$scope_ready" != true ]]; then
+                echo "$job_name merge-group scope did not complete successfully" >&2
+                exit 1
+              fi
+              if [[ "$selected" != true && "$selected" != false ]]; then
+                echo "$job_name merge-group scope returned an invalid selection: ${selected:-<empty>}" >&2
+                exit 1
+              fi
+              if [[ "$result" != success ]]; then
+                echo "$job_name did not pass on the merge-group head: $result" >&2
+                exit 1
+              fi
+            done
+            echo "Mobile Release Eligibility: merge-group work and scope passed"
+            exit 0
+          fi
           if [[ "$CHANGES_RESULT" != "success" ]]; then
             echo "Detect Changes did not complete successfully: $CHANGES_RESULT" >&2
             exit 1
@@ -1156,22 +1524,24 @@ jobs:
             fi
             exit 0
           fi
-          if [[ "$EMULATOR_EXPECTED" == true && "$ANDROID_EMULATOR_RESULT" != success ]]; then
-            echo "Required Android Emulator Acceptance did not pass: $ANDROID_EMULATOR_RESULT" >&2
-            exit 1
-          fi
-          # Both far-timezone suites are required whenever their selection
-          # applies. The generic loop below tolerates `skipped` for
-          # conditionally inapplicable lanes, so an expected timezone job that
-          # was skipped or cancelled needs this explicit check.
-          if [[ "$DART_TIMEZONE_EXPECTED" == true ]]; then
-            for result in "$DART_TIMEZONE_KIRITIMATI_RESULT" "$DART_TIMEZONE_PAGO_PAGO_RESULT"; do
-              if [[ "$result" != success ]]; then
-                echo "Required Dart far-timezone suite did not pass: $result" >&2
-                exit 1
-              fi
-            done
-          fi
+          for spec in \
+            "$GENERATED_EXPECTED:$GENERATED_FILES_RESULT:Generated Files" \
+            "$JOURNEYS_EXPECTED:$JOURNEYS_RESULT:Seeded Journeys" \
+            "$ANDROID_COMPILE_EXPECTED:$ANDROID_COMPILE_RESULT:Android Compile Smoke" \
+            "$ANDROID_UNIT_EXPECTED:$ANDROID_UNIT_RESULT:Android JVM Unit Tests" \
+            "$EMULATOR_EXPECTED:$ANDROID_EMULATOR_RESULT:Android Emulator Acceptance" \
+            "$IOS_EXPECTED:$IOS_COMPILE_RESULT:iOS Compile Check" \
+            "$DART_TIMEZONE_EXPECTED:$DART_TIMEZONE_KIRITIMATI_RESULT:Dart Tests Pacific/Kiritimati" \
+            "$DART_TIMEZONE_EXPECTED:$DART_TIMEZONE_PAGO_PAGO_RESULT:Dart Tests Pacific/Pago_Pago"; do
+            expected="${spec%%:*}"
+            rest="${spec#*:}"
+            result="${rest%%:*}"
+            name="${rest#*:}"
+            if [[ "$expected" == true && "$result" != success ]]; then
+              echo "Required $name did not pass: $result" >&2
+              exit 1
+            fi
+          done
           for result in \
             "$GENERATED_FILES_RESULT" \
             "$ANALYZE_AND_TEST_RESULT" \
@@ -1195,17 +1565,12 @@ jobs:
   post-merge-failure-issues:
     name: Post-merge mobile failure issues
     needs: [changes, analyze-and-test, journeys-hermetic, android-compile-smoke, android-unit-tests, android-emulator-checks, dart-tests-kiritimati, dart-tests-pago-pago]
-    if: ${{ always() && inputs.nightly_main_sha == '' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+    if: ${{ always() && inputs.nightly_main_sha == '' && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
+    permissions: {}
     steps:
-      - name: Reconcile one issue per mobile suite
+      - name: Record suite outcomes for the main issue reporter
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DART: ${{ needs.analyze-and-test.result }}
           JOURNEYS: ${{ needs.journeys-hermetic.result }}
           ANDROID_COMPILE: ${{ needs.android-compile-smoke.result }}
@@ -1219,28 +1584,11 @@ jobs:
           ANDROID_EXPECTED: ${{ needs.changes.outputs.has_app_compile_smoke }}
           TIMEZONES_EXPECTED: ${{ needs.changes.outputs.has_app_dart }}
         run: |
-          set -euo pipefail
-          failed=0
-          for spec in "Dart Analyze & Tests:$DART:$DART_EXPECTED" "Seeded Journeys:$JOURNEYS:$JOURNEYS_EXPECTED" "Android Compile Smoke:$ANDROID_COMPILE:$ANDROID_EXPECTED" "Android JVM Unit Tests:$ANDROID_JVM:$ANDROID_EXPECTED" "Android Emulator Acceptance:$ANDROID_EMULATOR:$ANDROID_EXPECTED" "Dart Far Timezones (Pacific/Kiritimati):$TIMEZONES_KIRITIMATI:$TIMEZONES_EXPECTED" "Dart Far Timezones (Pacific/Pago_Pago):$TIMEZONES_PAGO_PAGO:$TIMEZONES_EXPECTED"; do
-            suite="${spec%%:*}"
-            rest="${spec#*:}"
-            result="${rest%%:*}"
-            expected="${rest#*:}"
-            [[ "$EVENT" == push && "$expected" != true && "$result" == skipped ]] && continue
-            title="CI post-merge failure: $suite"
-            issue_number="$(gh api --method GET "repos/$REPO/issues?state=open&per_page=100" --paginate --slurp | jq -r --arg title "$title" '[.[][] | select(.title == $title and .pull_request == null)][0].number // empty')"
-            if [[ "$result" == success ]]; then
-              if [[ -n "$issue_number" ]]; then
-                gh issue close "$issue_number" --repo "$REPO" --reason completed
-              fi
-              continue
-            fi
-            failed=1
-            printf 'The %s suite was %s on a main or nightly run.\n\nEvidence: %s\n' "$suite" "$result" "$RUN_URL" > /tmp/ci-suite-issue.md
-            if [[ -n "$issue_number" ]]; then
-              gh issue edit "$issue_number" --repo "$REPO" --body-file /tmp/ci-suite-issue.md
-            else
-              gh issue create --repo "$REPO" --title "$title" --body-file /tmp/ci-suite-issue.md
-            fi
-          done
-          exit "$failed"
+          jq -n '$ENV | with_entries(select(.key as $k | $ARGS.positional | index($k)))' \
+            --args DART JOURNEYS ANDROID_COMPILE ANDROID_JVM ANDROID_EMULATOR TIMEZONES_KIRITIMATI TIMEZONES_PAGO_PAGO EVENT DART_EXPECTED JOURNEYS_EXPECTED ANDROID_EXPECTED TIMEZONES_EXPECTED > "$RUNNER_TEMP/mobile-outcomes.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mobile-outcomes
+          overwrite: true
+          path: ${{ runner.temp }}/mobile-outcomes.json
+          retention-days: 7

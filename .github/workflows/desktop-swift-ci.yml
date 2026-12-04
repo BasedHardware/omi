@@ -13,6 +13,11 @@ on:
     branches: main
   pull_request:
     branches: main
+  # Merge-queue groups reuse the PR path selection over base_sha..head_sha so a
+  # desktop change that breaks Swift CI when combined with its group never
+  # lands on main. Uncovered groups skip the jobs and the gate reports success.
+  merge_group:
+    types: [checks_requested]
   # A later backend/docs commit must not make the last path-selected Desktop
   # Swift verdict look current. Run against default-branch HEAD every day at an
   # off-round UTC minute; the selector treats this as a full health event.
@@ -33,7 +38,9 @@ permissions:
 
 concurrency:
   # Supersede stale revisions of the same PR, but never let a later main push
-  # cancel the exact-SHA evidence consumed by desktop release planning.
+  # cancel the exact-SHA evidence consumed by desktop release planning. Merge
+  # groups fall through to github.sha — the group's exact head SHA — so each
+  # group keeps an independent run that nothing cancels.
   group: desktop-swift-${{ github.event.pull_request.number || github.sha }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -89,6 +96,26 @@ jobs:
             # rather than the event-payload base.sha, which can be stale for a
             # queued run (FC-stale-event-payload-diff-base, #10785).
             DIFF_BASE="origin/${{ github.base_ref }}"
+          elif [ "${{ github.event_name }}" = "merge_group" ]; then
+            # Queue evidence must cover the group's exact queued delta, so the
+            # diff runs over merge_group.base_sha..head_sha. A group whose
+            # identity or diff cannot be resolved must fail the job rather than
+            # degrade into a HEAD^ guess that could pass a desktop break inside
+            # a green group (same contract as backend-unit-tests, #27126).
+            MERGE_GROUP_BASE_SHA="${{ github.event.merge_group.base_sha }}"
+            MERGE_GROUP_HEAD_SHA="${{ github.event.merge_group.head_sha }}"
+            if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::merge-group base/head must be full commit SHAs"
+              exit 1
+            fi
+            if [ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]; then
+              echo "::error::checkout does not match the merge-group head SHA"
+              exit 1
+            fi
+            if ! git cat-file -e "${MERGE_GROUP_BASE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
+            fi
+            DIFF_BASE="$MERGE_GROUP_BASE_SHA"
           else
             DIFF_BASE="${{ github.event.before }}"
           fi
@@ -96,7 +123,11 @@ jobs:
             DIFF_BASE="$(git rev-parse HEAD^)"
           fi
 
-          FILES=$(scripts/changed-files "$DIFF_BASE"...HEAD)
+          if [ "${{ github.event_name }}" = "merge_group" ]; then
+            FILES=$(scripts/changed-files "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA")
+          else
+            FILES=$(scripts/changed-files "$DIFF_BASE"...HEAD)
+          fi
           echo "$FILES"
           echo "diff_base=$DIFF_BASE" >> "$GITHUB_OUTPUT"
 
@@ -185,7 +216,16 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Hydrating a blob:none checkout asks the server for every blob in one
+        # on-demand pack, and that pack can come back corrupt (run 46986079365
+        # attempt 1 died here with "fatal: protocol error: bad pack header";
+        # Backend Unit Tests shard 8/8 hit the same object in the same minute).
+        # actions/checkout retries its own ref fetch, not this hydration, so the
+        # failure aborts the job before a single step runs. Keep the job alive
+        # and retry the hydration in the next step.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           # Static-check diffing needs full history; blob:none keeps that while
@@ -193,6 +233,38 @@ jobs:
           # a macOS-runner minute per run.
           fetch-depth: 0
           filter: blob:none
+
+      - name: Recover checkout from a corrupt object pack
+        # A corrupt pack is transient (the same commit checked out on the next
+        # attempt), so re-running the fetch and checkout is the recovery. Bounded
+        # at three attempts and verified against HEAD's diff status: a tree that
+        # is still incomplete fails the job instead of reaching the checks below.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            # The SHA is its own refspec: a pull_request checkout targets the
+            # synthetic merge commit, which no branch or tag carries, while a
+            # failed ref fetch leaves even an ordinary SHA absent.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA"; then
+              # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+              # (errors) both retry rather than reading as complete.
+              if git diff --quiet HEAD --; then
+                exit 0
+              fi
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
@@ -519,12 +591,14 @@ jobs:
     # planner reporting "missing" instead of the truth.
     name: Desktop Swift Build & Tests
     needs: [changes, desktop-swift-verify, desktop-swift-release-compile]
-    if: ${{ always() && needs.changes.outputs.should_run == 'true' }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require static contracts and Swift tests
         env:
           FULL_CI: ${{ needs.changes.outputs.full_ci }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SHOULD_RUN: ${{ needs.changes.outputs.should_run }}
           VERIFY_RESULT: ${{ needs.desktop-swift-verify.result }}
           RELEASE_RESULT: ${{ needs.desktop-swift-release-compile.result }}
           STATIC_REQUIRED: ${{ needs.changes.outputs.should_run_static }}
@@ -532,6 +606,18 @@ jobs:
           COMPILE_REQUIRED: ${{ needs.changes.outputs.should_test_compile }}
           RELEASE_REQUIRED: ${{ needs.changes.outputs.should_release_compile }}
         run: |
+          if [ "$CHANGES_RESULT" != success ]; then
+            echo "Detect Desktop Swift Changes did not complete: $CHANGES_RESULT" >&2
+            exit 1
+          fi
+          if [ "$SHOULD_RUN" != true ] && [ "$SHOULD_RUN" != false ]; then
+            echo "Detect Desktop Swift Changes returned invalid should_run: '$SHOULD_RUN'" >&2
+            exit 1
+          fi
+          if [ "$SHOULD_RUN" = false ]; then
+            echo 'Desktop Swift Build & Tests: no desktop paths selected' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$FULL_CI" != true ]; then
             if [ "$STATIC_REQUIRED" = true ] || [ "$TESTS_REQUIRED" = true ] || [ "$COMPILE_REQUIRED" = true ] || [ "$RELEASE_REQUIRED" = true ]; then
               notice='fork PR — a maintainer adds label ci:full, then Re-run all jobs'
@@ -711,7 +797,7 @@ jobs:
   desktop-siri-xcode27-advisory:
     name: Desktop Siri Xcode 27 Advisory
     needs: changes
-    if: ${{ needs.changes.outputs.full_ci == 'true' && ((github.event_name == 'pull_request' && needs.changes.outputs.should_siri_advisory == 'true') || (github.event_name != 'pull_request' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true'))) }}
+    if: ${{ needs.changes.outputs.full_ci == 'true' && ((github.event_name == 'pull_request' && needs.changes.outputs.should_siri_advisory == 'true') || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true'))) }}
     runs-on: xcode-27
     continue-on-error: true
     timeout-minutes: 60

@@ -9,6 +9,13 @@ class AppLocalizationsDa extends AppLocalizations {
   AppLocalizationsDa([String locale = 'da']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Del rapporter om optagelsernes pålidelighed';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Send optagelsestider, uploadstatus og enhedens tilstand til Omi-support for at hjælpe med at undersøge manglende optagelser. Rapporterne indeholder hverken lyd eller udskrifter.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sessionen er udløbet — log ind igen.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Tryk på Synkroniser for at starte';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Vedhæng ikke tilsluttet. Tilslut for at synkronisere.';
@@ -9137,7 +9174,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkronisering er kortvarigt sat på pause — den genoptages automatisk';
 
   @override
-  String get syncCardBackendBusy => 'Omis servere er travle — dine optagelser synkroniseres, når der igen er kapacitet';
+  String get syncCardBackendBusy => 'Uploads er sat på pause indtil videre';
+
+  @override
+  String get syncCardPausedOnPhone => 'Din lyd er gemt på denne telefon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Kan ikke fastslå den aktuelle firmware-version';
@@ -13336,7 +13376,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Lydfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobs (færdige / i alt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uploadede filer, der afventer resultater';
 
   @override
   String get syncDetailsCopy => 'Kopiér detaljer til support';
@@ -15662,6 +15702,24 @@ class AppLocalizationsDa extends AppLocalizations {
       'Nogle optagelser er stadig på din enhed. Lad dem blive færdige med at synkronisere til din telefon, og start derefter opdateringen.';
 
   @override
+  String get deleteFromServerTitle => 'Slet overalt?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Denne optagelse er uploadet, men endnu ikke transskriberet. Når du sletter den, slettes kopien på Omis servere også permanent, så den aldrig bliver transskriberet. Dette kan ikke fortrydes.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Allerede transskriberet. Slet samtalen for at fjerne den.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Optagelsen bliver stadig behandlet. Du kan slette samtalen, når den vises.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Hvis du sletter her, fjernes kopien fra telefonen. Samtaler for optagelser, der allerede er transskriberet, bevares.';
+
+  @override
   String get batteryRestartToRefresh => 'Genstart Omi for at opdatere værdien';
 
   @override
@@ -16551,4 +16609,76 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Læg Omi på opladeren for at opdatere. Batteriaflæsningen kan være forældet.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Tilslutter stadig · hold den tæt på telefonen';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tryk for at prøve igen';
+
+  @override
+  String get pairingStopConnecting => 'Stop tilslutningen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ikke i nærheden ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Optaget';
+
+  @override
+  String get recapRecordedExplainer => 'Tale optaget i dette recaps samtaler.';
+
+  @override
+  String get recapScreenTimeTitle => 'Skærmtid';
+
+  @override
+  String get recapScreenTimeExplainer => 'Fra Omi til Mac. Pauser over 5 minutter tælles ikke.';
+
+  @override
+  String get recapNoMemories => 'Ingen nye minder i dette recap.';
+
+  @override
+  String get recapNoTasks => 'Ingen nye opgaver i dette recap.';
+
+  @override
+  String get newOwnerOfferTitle => 'Inden du går';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Få dit første år med Omi Pro til en engangspris for nye ejere.';
+
+  @override
+  String get newOwnerOfferPeriod => 'det første år';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Derefter $regular/år. Opsig når som helst.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Tilbuddet udløber $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Få tilbuddet';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price trækkes i dag. Fornyes til $regular/år, medmindre du opsiger under Indstillinger > Plan og forbrug.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Første år med Pro for $price indtil $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Sidste dag med prisen for nye ejere';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Tilbuddet på $price for første år med Pro udløber $date';
+  }
 }

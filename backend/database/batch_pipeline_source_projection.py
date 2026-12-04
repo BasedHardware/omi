@@ -9,12 +9,13 @@ from database.batch_pipeline_source_reuse import current, SourceReuseUnavailable
 from database.batch_pipeline_store import FirestoreTransaction
 from database.batch_pipeline_projection_protocol import ProjectionReplay
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from utils.observability.fallback import record_fallback
 from utils.batch_pipeline import source_reuse
 
 
 def project_alias(store, item, binding, now, *, policy):
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction):
         view = FirestoreTransaction(store.client, store.store.namespace, transaction)
         job = view.get('jobs', item.segment_id)

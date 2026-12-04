@@ -9,6 +9,13 @@ class AppLocalizationsRo extends AppLocalizations {
   AppLocalizationsRo([String locale = 'ro']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Distribuie rapoarte despre fiabilitatea înregistrării';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Trimite orele înregistrărilor, starea încărcării și a dispozitivului către asistența Omi pentru a investiga înregistrările lipsă. Rapoartele nu includ sunet sau transcrieri.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesiunea a expirat — autentifică-te din nou.';
 
   @override
@@ -217,6 +224,36 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Apasă Sincronizează pentru a începe';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Pandantivul nu este conectat. Conectează pentru a sincroniza.';
@@ -9193,8 +9230,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sincronizarea este întreruptă pentru scurt timp — va fi reluată automat';
 
   @override
-  String get syncCardBackendBusy =>
-      'Serverele Omi sunt aglomerate — înregistrările tale se vor sincroniza imediat ce se eliberează capacitate';
+  String get syncCardBackendBusy => 'Încărcările sunt în pauză deocamdată';
+
+  @override
+  String get syncCardPausedOnPhone => 'Audio-ul tău este salvat pe acest telefon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nu se poate determina versiunea curentă a firmware-ului';
@@ -13407,7 +13446,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Fișiere audio';
 
   @override
-  String get syncDetailsServerJobs => 'Joburi pe server (finalizate / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Fișiere încărcate în așteptarea rezultatelor';
 
   @override
   String get syncDetailsCopy => 'Copiază detaliile pentru asistență';
@@ -15737,6 +15776,24 @@ class AppLocalizationsRo extends AppLocalizations {
       'Unele înregistrări sunt încă pe dispozitivul tău. Lasă-le să termine de sincronizat cu telefonul tău, apoi pornește actualizarea.';
 
   @override
+  String get deleteFromServerTitle => 'Ștergi peste tot?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Această înregistrare a fost încărcată, dar nu a fost încă transcrisă. Ștergerea ei elimină definitiv și copia de pe serverele Omi, așa că nu va fi transcrisă niciodată. Acțiunea nu poate fi anulată.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Deja transcrisă. Șterge conversația ei pentru a o elimina.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Această înregistrare va fi procesată în continuare. Poți șterge conversația când apare.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Ștergerea de aici elimină copia de pe telefon. Conversațiile înregistrărilor deja transcrise rămân.';
+
+  @override
   String get batteryRestartToRefresh => 'Repornește Omi pentru a actualiza valoarea';
 
   @override
@@ -16635,4 +16692,77 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Încă se conectează · ține-l lângă telefonul tău';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Apasă pentru a încerca din nou';
+
+  @override
+  String get pairingStopConnecting => 'Oprește conectarea';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nu sunt în apropiere ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Timp de înregistrare';
+
+  @override
+  String get recapRecordedExplainer => 'Vorbire înregistrată în conversațiile din acest rezumat.';
+
+  @override
+  String get recapScreenTimeTitle => 'Timp petrecut pe ecran';
+
+  @override
+  String get recapScreenTimeExplainer => 'De la Omi pentru Mac. Pauzele de peste 5 minute nu sunt luate în calcul.';
+
+  @override
+  String get recapNoMemories => 'Nicio amintire nouă în acest rezumat.';
+
+  @override
+  String get recapNoTasks => 'Nicio sarcină nouă în acest rezumat.';
+
+  @override
+  String get newOwnerOfferTitle => 'Înainte să pleci';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Ia primul an de Omi Pro la un preț exclusiv pentru proprietarii noi, o singură dată.';
+
+  @override
+  String get newOwnerOfferPeriod => 'pentru primul an';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Apoi $regular/an. Anulează oricând.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Oferta se încheie pe $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Profită de ofertă';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Astăzi se încasează $price. Se reînnoiește la $regular/an, dacă nu anulezi din Setări > Plan și utilizare.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Primul an de Pro la $price până pe $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Ultima zi pentru prețul de proprietar nou';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Oferta de $price pentru primul an de Pro se încheie pe $date';
+  }
 }

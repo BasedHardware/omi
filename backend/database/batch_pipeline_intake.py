@@ -1,5 +1,6 @@
 """Atomic batch protocol ownership, durable projection binding and queue admission."""
 
+from database import batch_privacy_cert
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields
 
@@ -14,6 +15,7 @@ from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline import require_record_protocol_ready
 from config.record_audio import record_identity, require_record_audio_barrier, restore_pending
 from config.record_seal_rules import token_lease_mode
+from config.record_drain import record_intake_extended_fresh_enabled
 from config.record_latency import recent_record_end, record_fresh_merge_enabled, record_notes_eager_enabled
 from database.batch_pipeline_store import Store
 from database import batch_pipeline_allowance_hold as allowance_hold
@@ -29,6 +31,7 @@ from utils.batch_pipeline.contracts import (
     WorkItem,
 )
 from utils.batch_pipeline.end_priority import tail_arm, tail_to_promote
+from utils.batch_pipeline.fresh_class import ended_inside_bar
 from config.batch_pipeline_vendor_overflow import thresholds as overflow_thresholds
 from utils.batch_pipeline.provider_stt_admission import OVERFLOW_DUE_FIELD, OVERFLOW_LANGUAGE_FIELD
 from utils.batch_pipeline.result_protocol import stamp
@@ -56,6 +59,7 @@ def admit(
     require_artifacts: bool = False,
     policy: BatchUnitPolicy | None = None,
     enqueue: Callable[..., bool] | None = None,
+    unit_enqueues: dict[str, Callable[..., bool]] | None = None,
     adopt: Callable[[dict], bool] | None = None,
     record_barrier: dict | None = None,
     coalescing_group: dict | None = None,
@@ -64,12 +68,14 @@ def admit(
     intake_refusal: allowance_hold.IntakeRefusal | None = None,
     overflow_language: str | None = None,
     service_priority: int | None = None,
+    fresh_unit_priority: int | None = None,
     tail_capture_received_at: float | None = None,
 ) -> dict:
     """Admit one content upload atomically.
 
     ``enqueue(tx, item, now, *, policy)`` replaces the GPU-ring enqueue for every
-    item (the C8 provider-STT stage writes its units outside the ring) and must
+    item (the C8 provider-STT stage writes its units outside the ring).
+    ``unit_enqueues`` overrides it for individual segments. Both hooks must
     record the admission ``policy`` on the job as the ring does. ``adopt`` lets a caller take over a
     non-batch ledger row it has re-validated inside this transaction (a legacy
     row legacy can no longer finish); the batch ledger write below replaces it.
@@ -78,12 +84,18 @@ def admit(
     overflow threshold (``utils.batch_pipeline.overflow_pump``); it survives an allowance park.
     ``service_priority`` (experiment fresh_class_for_new_audio) is the class the GPU ring serves every
     new unit with when it is ahead of the item's own; the row keeps the item's class as ``admitted_priority``.
+    ``fresh_unit_priority`` is that class for an upload whose oldest audio is past the fresh bar: only the
+    new units whose own audio ended inside the bar are served with it.
     ``tail_capture_received_at`` carries the sync router's verified clock provenance.
     """
     enqueue_item = enqueue or Scheduler.enqueue_in_transaction
+    unit_enqueues = unit_enqueues or {}
     # Only the GPU ring has classes to be served in; a provider-stage enqueue takes no such argument.
     ring: dict[str, Any] = (
         {'service_priority': service_priority} if enqueue is None and service_priority is not None else {}
+    )
+    fresh_units: dict[str, Any] = (
+        {'service_priority': fresh_unit_priority} if enqueue is None and fresh_unit_priority is not None else {}
     )
     if not items or tuple(item.segment_id for item in items) != binding.segment_ids:
         raise ValueError('complete ordered sibling set must match immutable projection binding')
@@ -231,6 +243,8 @@ def admit(
         for item in items:
             candidate = item.segment_id == tail_candidate and not park_allowance
             promoted = candidate and arm == TAIL_PRIORITY_SERVED
+            by_end = bool(fresh_units) and ended_inside_bar(item, now)
+            item_ring = fresh_units if by_end else ring
             if require_artifacts:
                 key = artifact_id(item.segment_id, item.audio_uri)
                 artifact = tx.get('artifacts', key)
@@ -245,27 +259,33 @@ def admit(
                 retire_upload_reservation(artifact)
                 tx.put('artifacts', key, artifact)
             proposal = (source_aliases or {}).get(item.segment_id)
-            unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else ring
+            unit_enqueue = unit_enqueues.get(item.segment_id)
+            ring_unit = enqueue is None and proposal is None and unit_enqueue is None
+            unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else item_ring
             if proposal is not None:
                 from database.batch_pipeline_source_reuse import enqueue_alias, attach_alias_artifacts
 
                 created = enqueue_alias(tx, item, now, policy=admission, proposal=proposal)
                 attach_alias_artifacts(tx, item, proposal)
             else:
-                created = (
-                    Scheduler.enqueue_in_transaction(tx, item, now, policy=admission, park_allowance=True, **ring)
-                    if park_allowance
-                    else enqueue_item(tx, item, now, policy=admission, **unit_ring)
-                )
+                if unit_enqueue is not None:
+                    created = unit_enqueue(tx, item, now, policy=admission)
+                elif park_allowance:
+                    created = Scheduler.enqueue_in_transaction(
+                        tx, item, now, policy=admission, park_allowance=True, **item_ring
+                    )
+                else:
+                    created = enqueue_item(tx, item, now, policy=admission, **unit_ring)
                 if getattr(item, 'source_reuse_key', None):
                     marked = tx.get('jobs', item.segment_id)
                     stamp(marked, 'source_reuse_version')
                     tx.put('jobs', item.segment_id, marked)
             created_units += int(bool(created) and not item.shadow)
-            if created and sync_gpu and proposal is None:
-                rule = 'unit_end' if promoted else 'lane_start'
+            if created and sync_gpu and ring_unit:
+                rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'
                 # The class the ring serves (Scheduler.enqueue_in_transaction): an earlier service_priority
                 # (tail promotion or experiment fresh_class_for_new_audio) wins over the item's own class.
+                # A unit on the allowance-park path is counted in the class of its upload, never by its own end.
                 served_ring = ring if park_allowance else unit_ring
                 override = served_ring.get('service_priority')
                 assigned = Priority(min(int(item.priority), int(override)) if override is not None else item.priority)
@@ -311,17 +331,24 @@ def admit(
                     # recording ages out or the urgency switch changes later.
                     if not binding.partial_record and record_notes_eager_enabled():
                         job['record_notes_after_complete'] = True
-                    if record_fresh_merge_enabled():
-                        # Seal/staging latency must not demote a new recording
-                        # behind this owner's unresolved historical captures.
-                        # All siblings use the recording end, not unit ends.
+                    # A sealed recording with one GPU unit has no sibling to
+                    # reorder, even if a merge writer still has its guard off.
+                    single_gpu_unit = (
+                        not binding.partial_record
+                        and len(binding.segment_ids) == 1
+                        and enqueue is None
+                        and proposal is None
+                        and item.priority == Priority.FRESH
+                        and record_intake_extended_fresh_enabled()
+                    )
+                    if single_gpu_unit or record_fresh_merge_enabled():
                         job['fresh_capture'] = True
             if binding.native_record and record_barrier is not None and token_lease_mode() != 'off':
                 job['record_input_upload_revision'] = record_barrier.get('record_upload_revision')
             if partial_metadata.get('release'):
                 # Readers (hard-3, the 2h alarm) split released backfill from fresh audio per row.
                 job['release'] = partial_metadata['release']
-            if overflow_language and created and enqueue is None and proposal is None:
+            if overflow_language and created and ring_unit:
                 job[OVERFLOW_LANGUAGE_FIELD] = overflow_language
                 job[OVERFLOW_DUE_FIELD] = float(job.get('enqueued_at') or now) + overflow_thresholds()[0]
             tx.put('jobs', item.segment_id, job)
@@ -363,7 +390,10 @@ def admit(
             '_allowance_parked': parked,
         }
 
-    outcome = store.run(commit)
+    # SCA-3508 (c'): admission checks at the intake certificate lifetime (300 s),
+    # even when an admission runs inside a post-intake scope.
+    with batch_privacy_cert.intake_scope():
+        outcome = store.run(commit)
     created_units = int(outcome.pop('_created_units', 0) or 0)
     if created_units:
         upload_metrics.CREATED.labels(upload_metrics.bounded_class((intake or {}).get('upload_entitlement'))).inc(
@@ -417,4 +447,5 @@ def cache_completed(store: Store, uid: str, content_id: str, job_id: str, intake
         )
         return True
 
-    return store.run(commit)
+    with batch_privacy_cert.intake_scope():
+        return store.run(commit)

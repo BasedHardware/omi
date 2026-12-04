@@ -15,7 +15,7 @@ from database.apps import (
     get_persona_by_id_db,
     get_persona_by_username_twitter_handle_db,
 )
-from database.redis_db import delete_generic_cache, save_username
+from database.redis_db import PUBLIC_APPROVED_APPS_CACHE_KEY, delete_generic_cache, save_username
 import httpx
 
 from utils.llm.persona import generate_twitter_persona_prompt
@@ -208,7 +208,7 @@ async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: s
     # Save persona to database
     await run_blocking(db_executor, upsert_app_to_db, persona)
     await run_blocking(db_executor, save_username, username, uid)
-    await run_blocking(db_executor, delete_generic_cache, 'get_public_approved_apps_data')
+    await run_blocking(db_executor, delete_generic_cache, PUBLIC_APPROVED_APPS_CACHE_KEY)
 
     # Create memories from persona prompt and tweets
     await run_blocking(postprocess_executor, create_memories_from_twitter_tweets, uid, persona['id'], timeline.timeline)
@@ -274,7 +274,7 @@ async def add_twitter_to_persona(handle: str, persona_id: str) -> Dict[str, Any]
     }
 
     await run_blocking(db_executor, update_app_in_db, persona)
-    await run_blocking(db_executor, delete_generic_cache, 'get_public_approved_apps_data')
+    await run_blocking(db_executor, delete_generic_cache, PUBLIC_APPROVED_APPS_CACHE_KEY)
 
     # Get tweets from the Twitter timeline
     timeline = await get_twitter_timeline(handle)

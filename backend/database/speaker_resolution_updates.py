@@ -3,6 +3,7 @@
 import copy
 import logging
 from typing import Callable, Optional
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 import config.speaker_match_scores as match_scores
 from database import conversations, transcript_multipart, transcript_part_retirement, transcript_pointer
@@ -46,7 +47,7 @@ def persist_speaker_resolution_if_current(
         .document(conversation_data['id'])
     )
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def persist(transaction):
         snapshot = ref.get(transaction=transaction)
         deleting = account_deletion_document(uid, firestore_client=client).get(transaction=transaction)

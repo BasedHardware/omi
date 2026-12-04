@@ -69,7 +69,8 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
     'app-review config merge writes, projected client folder-membership BatchGet, '
-    'transaction-bound conversation photos.limit(1) existence probe'
+    'transaction-bound conversation photos.limit(1) existence probe, '
+    'non-transactional document-id range limit(1) probe'
 )
 
 
@@ -175,6 +176,16 @@ class StrictFirestoreDocument:
                     'sync_content_revision',
                     'finalization_engine',
                     'finalization_owner_epoch',
+                ],
+                [
+                    'deleted',
+                    'discarded',
+                    'sync_merged_into',
+                    'sync_content_revision',
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                    'finalization_job_id',
+                    'finalization_revision',
                 ],
                 ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status'],
                 [
@@ -301,9 +312,11 @@ class StrictFirestoreCollection:
     def document(self, name: str) -> StrictFirestoreDocument:
         return StrictFirestoreDocument(self._database, (*self._path, name))
 
-    def where(self, *args: Any, filter: Any = None) -> StrictFirestoreIdQuery:
+    def where(self, *args: Any, filter: Any = None) -> StrictFirestoreIdQuery | StrictFirestoreKeyRangeProbe:
         if args or filter is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        if filter.field_path == '__name__':
+            return StrictFirestoreKeyRangeProbe(self._database, self._path).where(filter=filter)
         return StrictFirestoreIdQuery(self._database, self._path).where(filter=filter)
 
     def limit(self, count: int) -> StrictFirestorePhotoProbe:
@@ -335,6 +348,61 @@ class StrictFirestorePhotoProbe:
             if path[:-1] == self._path
         ]
         return iter(rows[:1])
+
+
+class StrictFirestoreKeyRangeProbe:
+    """Non-transactional ``__name__ >= lo`` / ``__name__ < hi`` ``limit(1)`` probe on one collection.
+
+    Bounds must be document references in the queried collection: Firestore
+    rejects a bare string (``__key__ filter value must be a Key``, proven against
+    the emulator for SCA-6365), so this double rejects one too.
+    """
+
+    def __init__(self, database: StrictFirestore, path: tuple[str, ...]):
+        self._database = database
+        self._path = path
+        self._lower: str | None = None
+        self._upper: str | None = None
+        self._limit: int | None = None
+
+    def _copy(self) -> StrictFirestoreKeyRangeProbe:
+        result = StrictFirestoreKeyRangeProbe(self._database, self._path)
+        result._lower, result._upper, result._limit = self._lower, self._upper, self._limit
+        return result
+
+    def where(self, *, filter: Any) -> StrictFirestoreKeyRangeProbe:
+        value = filter.value
+        if filter.field_path != '__name__' or filter.op_string not in ('>=', '<'):
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        if not isinstance(value, StrictFirestoreDocument):
+            raise InvalidFirestoreValueError('__key__ filter value must be a Key')
+        if value._database is not self._database or value.path[:-1] != self._path:
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        result = self._copy()
+        if filter.op_string == '>=':
+            result._lower = value.id
+        else:
+            result._upper = value.id
+        return result
+
+    def limit(self, count: int) -> StrictFirestoreKeyRangeProbe:
+        if count != 1:
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        result = self._copy()
+        result._limit = count
+        return result
+
+    def get(self, *, transaction: StrictFirestoreTransaction | None = None) -> list[StrictFirestoreSnapshot]:
+        if transaction is not None or self._lower is None or self._upper is None or self._limit is None:
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        rows = []
+        # Document ids order by their UTF-8 bytes, which matches str order for these ASCII ids.
+        for path, value in sorted(self._database.rows.items()):
+            if path[:-1] == self._path and self._lower <= path[-1] < self._upper:
+                snapshot = StrictFirestoreSnapshot(value)
+                snapshot.reference = StrictFirestoreDocument(self._database, path)
+                rows.append(snapshot)
+        return rows[: self._limit]
 
 
 class StrictFirestoreIdQuery:

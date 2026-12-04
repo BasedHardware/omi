@@ -29,6 +29,7 @@ import 'package:omi/pages/settings/widgets/plans/play_plans_content.dart';
 import 'package:omi/pages/settings/widgets/plans/training_data_option.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/pages/settings/widgets/yearly_switch.dart';
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -40,6 +41,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 /// The old sheet keeps "Plans & Billing". "Plans" is only the storefront title, and only while its flag is on.
 Future<String> plansSheetTitle(BuildContext context, {Future<bool> Function()? sheetEnabled}) async {
@@ -106,7 +108,9 @@ class _PlansSheetState extends State<PlansSheet> {
   // A discount code typed into "Have a code?" lands here, in today's promo field, for checkout.
   bool _showPromoField = false;
   Timer? _codeRetryTimer;
-  bool _cancelSelectionTouched = false;
+  bool _selectionTouched = false;
+  bool _seededCurrentPrice = false;
+  (UsageProvider, int)? _selectionSession;
   String? _renewalConfirmation;
   String? _purchaseError;
 
@@ -626,7 +630,17 @@ class _PlansSheetState extends State<PlansSheet> {
           }
           // Otherwise, this is a new subscription requiring checkout
           else if (sessionData.containsKey('url') && sessionData['url'] != null && !provider.buysThroughPlay) {
-            final checkoutResult = await routeToPage(context, PaymentWebViewPage(checkoutUrl: sessionData['url']!));
+            final checkoutResult = await routeToPage(
+                context,
+                PaymentWebViewPage(
+                  checkoutUrl: sessionData['url']!,
+                  onPresented: () => PlatformManager.instance.analytics.checkoutOpened(
+                    plan: targetPlan,
+                    billingInterval: billingInterval,
+                    source: widget.analyticsSource,
+                    provider: CheckoutOpenedProvider.stripe,
+                  ),
+                ));
 
             if (checkoutResult == true) {
               // Checkout completion is not local entitlement proof; refresh the backend-owned state.
@@ -796,14 +810,44 @@ class _PlansSheetState extends State<PlansSheet> {
     );
   }
 
-  void _keepCurrentPriceSelected(List<Map<String, dynamic>> plans) {
-    if (_cancelSelectionTouched) return;
-    final sub = context.read<UsageProvider>().subscription?.subscription;
-    if (sub?.cancelAtPeriodEnd != true) return;
-    final current = plans.where((plan) => plan['id'] == sub?.currentPriceId).firstOrNull;
-    if (current == null) return;
-    selectedTierId = current['plan_id'] as String?;
-    selectedPlan = current['interval'] == 'year' ? 'yearly' : 'monthly';
+  void _keepCurrentPriceSelected(UsageProvider provider, List<Map<String, dynamic>> plans) {
+    if (_selectionTouched) return;
+
+    final sub = provider.subscription?.subscription;
+    // Revalidate the automatic selection against the current catalog until the reader taps a card.
+    if (_seededCurrentPrice) {
+      selectedPlan = 'yearly';
+      selectedTierId = null;
+      _seededCurrentPrice = false;
+    }
+    final priceId = sub?.currentPriceId;
+    if (sub == null || priceId == null || priceId.isEmpty) return;
+
+    if (sub.cancelAtPeriodEnd) {
+      final current = plans.firstWhereOrNull((plan) => plan['id'] == priceId);
+      if (current == null) return;
+      selectedTierId = current['plan_id'] as String?;
+      selectedPlan = current['interval'] == 'year' ? 'yearly' : 'monthly';
+      return;
+    }
+    if (!sub.plan.isPaid ||
+        sub.status != SubscriptionStatus.active ||
+        sub.stripeSubscriptionId?.isNotEmpty != true ||
+        provider.subscriptionStale) {
+      return;
+    }
+    final current = plans.where((plan) => plan['id'] == priceId).singleOrNull;
+    if (current == null || current['is_active'] != true) return;
+    final interval = current['interval'];
+    final tierId = current['plan_id'] as String?;
+    if ((interval != 'month' && interval != 'year') ||
+        (tierId != null && PlanType.fromWire(tierId) != sub.plan) ||
+        !identical(planForCheckout(plans, interval: interval as String, selectedTierId: tierId), current)) {
+      return;
+    }
+    selectedTierId = tierId;
+    selectedPlan = interval == 'year' ? 'yearly' : 'monthly';
+    _seededCurrentPrice = true;
   }
 
   bool _selectionMatchesCurrentPrice(UsageProvider provider) {
@@ -862,12 +906,13 @@ class _PlansSheetState extends State<PlansSheet> {
   }
 
   /// Plan cards, their loading placeholder, or the failure state with Try Again.
-  Widget _plansOrPlaceholder(UsageProvider usageProvider) {
+  Widget _plansOrPlaceholder(UsageProvider usageProvider, List<Map<String, dynamic>> plans) {
     if (usageProvider.isLoadingPlans) {
       return const Column(children: [PlanOptionShimmer(), SizedBox(height: 18), PlanOptionShimmer()]);
     }
-    if (usageProvider.availablePlans != null) {
-      return _buildTierPlanCards(availablePlans: usageProvider.availablePlans!);
+    if (plans.isNotEmpty) {
+      _keepCurrentPriceSelected(usageProvider, plans);
+      return _buildTierPlanCards(plans);
     }
     return OmiErrorState(
       title: context.l10n.unableToLoadPlans,
@@ -890,10 +935,51 @@ class _PlansSheetState extends State<PlansSheet> {
     );
   }
 
+  Widget _purchaseLegalLinks(BuildContext context) {
+    final l10n = context.l10n;
+    final style = OmiType.caption.copyWith(
+      color: OmiColors.textPrimary,
+      decoration: TextDecoration.underline,
+      decorationColor: OmiColors.textPrimary,
+    );
+    Widget link(String key, String label, void Function(AuthenticationProvider) open) => Semantics(
+          link: true,
+          child: InkWell(
+            key: ValueKey(key),
+            onTap: () => open(context.read<AuthenticationProvider>()),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs),
+                child: Center(widthFactor: 1, child: Text(label, textAlign: TextAlign.center, style: style)),
+              ),
+            ),
+          ),
+        );
+
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: OmiSpacing.xs,
+      children: [
+        link('plans_sheet_terms', l10n.termsOfUse, (auth) => auth.openTermsOfService()),
+        link('plans_sheet_privacy', l10n.privacyPolicy, (auth) => auth.openPrivacyPolicy()),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<UsageProvider>(
       builder: (context, provider, child) {
+        final session = (provider, provider.accountSession);
+        if (_selectionSession != session) {
+          _selectionSession = session;
+          _selectionTouched = false;
+          _seededCurrentPrice = false;
+          selectedPlan = 'yearly';
+          selectedTierId = null;
+        }
         // Pop on build if the server-driven visibility flag is off, in case any
         // caller bypassed the call-site check.
         if (!provider.showSubscriptionUI || (_storefrontEnabled && _storefront?.showSubscriptionUi == false)) {
@@ -940,7 +1026,9 @@ class _PlansSheetState extends State<PlansSheet> {
         final isUnlimited = isPaidPlan; // backward-compat alias for UI branching
         final isCancelled = sub?.cancelAtPeriodEnd ?? false;
         final hasScheduledUpgrade = _hasScheduledUpgrade();
-        final plansLoaded = !provider.isLoadingPlans && provider.availablePlans != null;
+        final plans = (provider.availablePlans?['plans'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+        final plansLoaded = !provider.isLoadingPlans && plans.isNotEmpty;
+        final isOnAnnualPlan = _getCurrentPlanDetails()?['interval'] == 'year';
 
         String renewalDate = '—';
         final periodEnd = sub?.currentPeriodEnd;
@@ -1088,31 +1176,21 @@ class _PlansSheetState extends State<PlansSheet> {
                           ),
                         ),
 
-                      if (isUnlimited && !isCancelled)
-                        Builder(
-                          builder: (context) {
-                            if (hasScheduledUpgrade) {
-                              return PlanStatusCard(
-                                icon: Icons.schedule,
-                                title: l10n.upgradeScheduled,
-                                message: l10n.annualPlanStartsAutomatically,
-                              );
-                            }
-                            if (_getCurrentPlanDetails()?['interval'] == 'year') {
-                              // Already on the annual plan - only the cancel option applies.
-                              return PlanStatusCard(
-                                icon: Icons.check_circle_outline,
-                                iconColor: OmiColors.success,
-                                title: l10n.youreOnAnnualPlan,
-                                message: l10n.alreadyBestValuePlan,
-                              );
-                            }
-                            return _plansOrPlaceholder(provider);
-                          },
+                      if (isUnlimited && !isCancelled && hasScheduledUpgrade)
+                        PlanStatusCard(
+                          icon: Icons.schedule,
+                          title: l10n.upgradeScheduled,
+                          message: l10n.annualPlanStartsAutomatically,
+                        )
+                      else if (isUnlimited && !isCancelled && isOnAnnualPlan)
+                        PlanStatusCard(
+                          icon: Icons.check_circle_outline,
+                          iconColor: OmiColors.success,
+                          title: l10n.youreOnAnnualPlan,
+                          message: l10n.alreadyBestValuePlan,
                         )
                       else
-                        // Cancelled (resubscribe) or on the free plan (upgrade).
-                        _plansOrPlaceholder(provider),
+                        _plansOrPlaceholder(provider, plans),
 
                       const SizedBox(height: OmiSpacing.xl),
                       // One code entry: "Have a code?" redeems a prepaid code; a discount code goes to today's
@@ -1132,20 +1210,27 @@ class _PlansSheetState extends State<PlansSheet> {
                       // Continue/Upgrade — hidden for same-tier annual (nothing to change) and for
                       // desktop-plan → mobile-tier switches.
                       if (shouldShowPlanContinueButton(
-                        isOnAnnualPlan: _getCurrentPlanDetails()?['interval'] == 'year',
+                        isOnAnnualPlan: isOnAnnualPlan,
                         hasScheduledUpgrade: hasScheduledUpgrade,
                         isCancelled: isCancelled,
                         plansLoaded: plansLoaded,
+                        selectedPriceId: planForCheckout(
+                          plans,
+                          interval: selectedPlan == 'yearly' ? 'year' : 'month',
+                          selectedTierId: selectedTierId,
+                        )?['id'] as String?,
                         selectedTierId: selectedTierId,
                         currentTierId: sub?.plan.wireName,
                         currentGrantsDesktop: sub?.plan.grantsDesktop ?? false,
                         selectedPriceIsCurrent: _selectedPriceIsCurrent(provider.availablePlans),
-                      ))
+                      )) ...[
                         // For basic users, show "Upgrade". For paid users upgrading, show "Continue".
                         _primaryAction(
                           key: const ValueKey('plans_sheet_upgrade_button'),
                           label: isUnlimited ? l10n.continueText : l10n.upgrade,
                         ),
+                        if (!isUnlimited) _purchaseLegalLinks(context),
+                      ],
 
                       // Freemium limitations and the downgrade option - basic users only
                       if (!isUnlimited) ...[
@@ -1329,10 +1414,7 @@ class _PlansSheetState extends State<PlansSheet> {
   }
 
   /// Groups available plans by plan_id and shows one card per tier.
-  Widget _buildTierPlanCards({required Map<String, dynamic> availablePlans}) {
-    final plans = (availablePlans['plans'] as List).cast<Map<String, dynamic>>();
-    _keepCurrentPriceSelected(plans);
-
+  Widget _buildTierPlanCards(List<Map<String, dynamic>> plans) {
     // Group plans by plan_id
     final Map<String, List<Map<String, dynamic>>> grouped = {};
     for (final plan in plans) {
@@ -1373,7 +1455,7 @@ class _PlansSheetState extends State<PlansSheet> {
           isYearly: isYearly,
           savePercent: bestAnnualDiscountPercent(grouped.values),
           onChanged: (yearly) {
-            _cancelSelectionTouched = true;
+            _selectionTouched = true;
             setState(() => selectedPlan = yearly ? 'yearly' : 'monthly');
           },
         ),
@@ -1399,7 +1481,7 @@ class _PlansSheetState extends State<PlansSheet> {
               desktopAccess: _tierGrantsDesktop(tierId),
               onTap: () {
                 HapticFeedback.lightImpact();
-                _cancelSelectionTouched = true;
+                _selectionTouched = true;
                 setState(() => selectedTierId = tierId);
               },
             ),
@@ -1411,7 +1493,6 @@ class _PlansSheetState extends State<PlansSheet> {
 
   /// Fallback for single-tier plan display (old monthly/yearly cards).
   Widget _buildLegacyPlanCards({required List<Map<String, dynamic>> plans}) {
-    _keepCurrentPriceSelected(plans);
     final tierId = plans.first['plan_id'];
     final desktopAccess = tierId is String ? _tierGrantsDesktop(tierId) : null;
     // A known tier shows its canonical name (e.g. Omi Pro), not a stale backend title.
@@ -1429,7 +1510,7 @@ class _PlansSheetState extends State<PlansSheet> {
           desktopAccess: desktopAccess,
           onTap: () {
             HapticFeedback.lightImpact();
-            _cancelSelectionTouched = true;
+            _selectionTouched = true;
             setState(() => selectedPlan = 'yearly');
           },
         ),
@@ -1440,7 +1521,7 @@ class _PlansSheetState extends State<PlansSheet> {
           desktopAccess: desktopAccess,
           onTap: () {
             HapticFeedback.lightImpact();
-            _cancelSelectionTouched = true;
+            _selectionTouched = true;
             setState(() => selectedPlan = 'monthly');
           },
         ),
