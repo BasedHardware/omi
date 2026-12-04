@@ -7,6 +7,7 @@ import (
 // ContentOutcome is the result outcome written to the content ledger.
 type ContentOutcome string
 
+// Content ledger outcomes.
 const (
 	ContentSuccess ContentOutcome = "success"
 	ContentSilence ContentOutcome = "expected_silence"
@@ -42,6 +43,7 @@ type FrameOutcome struct {
 // RecoveryState describes the durable recovery facts consumed by settlement and polling.
 type RecoveryState string
 
+// Recovery states used by settle and poll.
 const (
 	RecoveryHeld       RecoveryState = "held"
 	RecoveryPrepared   RecoveryState = "prepared"
@@ -52,6 +54,7 @@ const (
 // RetainedReason distinguishes retained dead letters from other worker failures.
 type RetainedReason string
 
+// Dead-letter reasons that retain custody.
 const (
 	RetainedExpired  RetainedReason = "held_expired"
 	RetainedExpiring RetainedReason = "input_expiring"
@@ -60,6 +63,7 @@ const (
 // PartDisposition records no-text effects that affect the final result.
 type PartDisposition string
 
+// Part receipt dispositions used during upload settlement.
 const (
 	PartAssigned      PartDisposition = ""
 	PartSuperseded    PartDisposition = "superseded"

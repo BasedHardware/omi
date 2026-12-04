@@ -3,6 +3,7 @@ package rules
 import (
 	"encoding/json"
 	"os"
+	"slices"
 
 	"testing"
 	"time"
@@ -206,18 +207,38 @@ func checkPhonePoll(t *testing.T, in PhonePollInput, want PhonePoll) {
 		}
 	}
 	got := DerivePhonePoll(in)
-	if gotJSON, wantJSON := phonePollJSON(t, got), phonePollJSON(t, want); gotJSON != wantJSON {
-		t.Fatalf("poll = %s, want %s", gotJSON, wantJSON)
+	if got.Access != want.Access || got.JobID != want.JobID || got.Status != want.Status ||
+		got.Lane != want.Lane || got.TotalFiles != want.TotalFiles || got.TotalSegments != want.TotalSegments ||
+		got.ProcessedSegments != want.ProcessedSegments || got.SuccessfulSegments != want.SuccessfulSegments ||
+		got.FailedSegments != want.FailedSegments || !samePollSlice(got.Errors, want.Errors) ||
+		got.Reason != want.Reason || got.IncludeCompletedAt != want.IncludeCompletedAt ||
+		!samePollValue(got.CompletedAt, want.CompletedAt) || got.PollAfterMS != want.PollAfterMS ||
+		!samePollValue(got.RetryAfter, want.RetryAfter) || !samePollResult(got.Result, want.Result) {
+		t.Fatalf("poll = %+v (result %+v), want %+v (result %+v)", got, got.Result, want, want.Result)
 	}
 }
 
-func phonePollJSON(t *testing.T, poll PhonePoll) string {
-	t.Helper()
-	data, err := json.Marshal(poll)
-	if err != nil {
-		t.Fatal(err)
+func samePollResult(got, want *ContentResult) bool {
+	if got == nil || want == nil {
+		return got == want
 	}
-	return string(data)
+	return samePollSlice(got.NewMemories, want.NewMemories) && samePollSlice(got.UpdatedMemories, want.UpdatedMemories) &&
+		samePollSlice(got.Errors, want.Errors) && samePollSlice(got.FrameOutcomes, want.FrameOutcomes) &&
+		got.TotalSegments == want.TotalSegments && got.FailedSegments == want.FailedSegments &&
+		got.HeldSegments == want.HeldSegments && got.Outcome == want.Outcome && got.Reason == want.Reason &&
+		got.HeldAudio == want.HeldAudio && got.NoRecoverableSpeechSegments == want.NoRecoverableSpeechSegments &&
+		got.SupersededSegments == want.SupersededSegments && got.DeletedOutputSegments == want.DeletedOutputSegments
+}
+
+func samePollSlice[T comparable](got, want []T) bool {
+	return (got == nil) == (want == nil) && slices.Equal(got, want)
+}
+
+func samePollValue[T comparable](got, want *T) bool {
+	if got == nil || want == nil {
+		return got == want
+	}
+	return *got == *want
 }
 
 func phonePollInput(siblings ...PollSibling) PhonePollInput {
