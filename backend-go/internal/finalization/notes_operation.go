@@ -102,6 +102,11 @@ func (s *Service) resumeNotes(ctx context.Context, run *queue.Run, claim Claim, 
 		// Without the original prompt, the old operation cannot safely be resubmitted.
 		return queue.Classify(ErrCompletionAbsent, queue.Retry(CauseStore, 0))
 	}
+	if op.Protocol == 2 {
+		// The same revision cannot buy a different request under the settled
+		// key. Keep the checkpoint for interrupted handback to Python.
+		return queue.Classify(ErrSourceChanged, queue.Fail(CauseChanged))
+	}
 	if snapshot.SyncRevision > op.SyncRevision {
 		return s.deferNotes(ctx, run, claim, op.SyncRevision, ErrSourceChanged)
 	}

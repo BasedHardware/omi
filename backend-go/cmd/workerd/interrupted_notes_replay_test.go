@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,16 +43,24 @@ func TestInterruptedNotesHandbackReplay(t *testing.T) {
 		t.Fatal("handback fixture requires isolated loopback dependencies")
 	}
 	proxy := httputil.NewSingleHostReverseProxy(origin)
+	var posts, plans atomic.Int32
 	proxy.ModifyResponse = func(response *http.Response) error {
 		if response.Request.Method == http.MethodPost && response.StatusCode == http.StatusOK {
 			response.Header.Del("X-Omi-Idempotency-Key")
 		}
 		return nil
 	}
-	gateway := httptest.NewServer(proxy)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts.Add(1)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
 	t.Cleanup(gateway.Close)
 	reference := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if _, writeErr := w.Write([]byte(`{"messages":[{"role":"system","text":"Fixture notes"},{"role":"user","text":"Original Go prompt"}]}`)); writeErr != nil {
+		// Change context on retry while keeping the source revision the same.
+		prompt := plans.Add(1)
+		if _, writeErr := fmt.Fprintf(w, `{"messages":[{"role":"system","text":"Fixture notes"},{"role":"user","text":"Go prompt %d"}]}`, prompt); writeErr != nil {
 			t.Error(writeErr)
 		}
 	}))
@@ -68,7 +77,7 @@ func TestInterruptedNotesHandbackReplay(t *testing.T) {
 		}
 	})
 	policy := queuetest.Policy()
-	policy.Workers, policy.MaxAttempts, policy.DeterministicMax = 1, 1, 1
+	policy.Workers, policy.MaxAttempts, policy.DeterministicMax = 1, 2, 2
 	h := queuetest.Open(t, policy, workerdKinds()...)
 	runtime := finalizationRuntime{docs: documents, family: &finalization.Service{Queue: h.Store, Integrations: syntheticEffects{}}}
 	if bindErr := runtime.bindFinalizationGateway(llmgateway.Config{
@@ -120,6 +129,9 @@ func TestInterruptedNotesHandbackReplay(t *testing.T) {
 	job := h.Settled(bound.JobID)
 	if job.State != queue.StateParked || job.Outcome == nil || *job.Outcome != queue.TerminalFailure || job.Step != finalization.StepNotes {
 		t.Fatalf("lost acknowledgment did not park the notes operation: %+v", job)
+	}
+	if job.Reason == nil || *job.Reason != finalization.CauseChanged || plans.Load() != 2 || posts.Load() != 1 {
+		t.Fatalf("prompt drift must retain the paid receipt: reason %v, plans %d, posts %d", job.Reason, plans.Load(), posts.Load())
 	}
 	operator := http.NewServeMux()
 	runtime.registerSyncFinalizationControls(operator, config{syncControlAudience: "fixture", syncOperator: "fixture@example.invalid"}, validate)
