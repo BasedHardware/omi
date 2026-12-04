@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "स्क्रीन टाइम",
     "recapScreenTimeExplainer": "Omi for Mac कडून. 5 मिनिटांहून जास्तीचे ब्रेक मोजले जात नाहीत.",
     "recapNoMemories": "या रिकॅपमध्ये नवीन स्मृती नाहीत.",
-    "recapNoTasks": "या रिकॅपमध्ये नवीन कार्ये नाहीत."
+    "recapNoTasks": "या रिकॅपमध्ये नवीन कार्ये नाहीत.",
+    "newOwnerOfferTitle": "जाण्यापूर्वी",
+    "newOwnerOfferSubtitle": "नवीन मालकांसाठी एकदाच मिळणाऱ्या किमतीत Omi Pro चे पहिले वर्ष मिळवा.",
+    "newOwnerOfferPeriod": "पहिल्या वर्षासाठी",
+    "newOwnerOfferThen": "नंतर {regular}/वर्ष. कधीही रद्द करा.",
+    "newOwnerOfferEnds": "ऑफर {date} रोजी संपेल",
+    "newOwnerOfferCta": "ऑफर घ्या",
+    "newOwnerOfferFinePrint": "आज {price} आकारले जातील. सेटिंग्ज > योजना आणि वापर मध्ये रद्द न केल्यास {regular}/वर्ष दराने नूतनीकरण होईल.",
+    "newOwnerOfferRowMinutesMeta": "Pro चे पहिले वर्ष {price} मध्ये, {date} पर्यंत",
+    "newOwnerOfferLastDayTitle": "नवीन मालक किमतीचा शेवटचा दिवस",
+    "newOwnerOfferLastDayMeta": "{price} मध्ये Pro चे पहिले वर्ष ही ऑफर {date} रोजी संपेल"
 }

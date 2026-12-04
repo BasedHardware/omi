@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Temps de pantalla",
     "recapScreenTimeExplainer": "Des d'Omi per a Mac. Les pauses de més de 5 minuts no es compten.",
     "recapNoMemories": "No hi ha records nous en aquest resum.",
-    "recapNoTasks": "No hi ha tasques noves en aquest resum."
+    "recapNoTasks": "No hi ha tasques noves en aquest resum.",
+    "newOwnerOfferTitle": "Abans que te'n vagis",
+    "newOwnerOfferSubtitle": "Aconsegueix el primer any d'Omi Pro a un preu exclusiu per a nous propietaris, només aquesta vegada.",
+    "newOwnerOfferPeriod": "el primer any",
+    "newOwnerOfferThen": "Després, {regular}/any. Cancel·la quan vulguis.",
+    "newOwnerOfferEnds": "L'oferta acaba el {date}",
+    "newOwnerOfferCta": "Aprofita l'oferta",
+    "newOwnerOfferFinePrint": "Avui es cobra {price}. Es renova a {regular}/any si no el cancel·les a Configuració > Pla i ús.",
+    "newOwnerOfferRowMinutesMeta": "El primer any de Pro per {price} fins al {date}",
+    "newOwnerOfferLastDayTitle": "Últim dia del preu per a nous propietaris",
+    "newOwnerOfferLastDayMeta": "L'oferta de {price} pel primer any de Pro acaba el {date}"
 }

@@ -16652,4 +16652,45 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Không có nhiệm vụ mới trong bản tóm tắt này.';
+
+  @override
+  String get newOwnerOfferTitle => 'Trước khi bạn đi';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Nhận năm đầu tiên của Omi Pro với giá dành riêng cho chủ sở hữu mới, chỉ một lần.';
+
+  @override
+  String get newOwnerOfferPeriod => 'cho năm đầu tiên';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Sau đó $regular/năm. Hủy bất cứ lúc nào.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Ưu đãi kết thúc vào $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Nhận ưu đãi';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Hôm nay thanh toán $price. Gia hạn với giá $regular/năm trừ khi bạn hủy trong Cài đặt > Gói & Mức sử dụng.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Năm đầu tiên của Pro giá $price đến $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Ngày cuối cùng của giá dành cho chủ sở hữu mới';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Giá $price cho năm đầu tiên của Pro kết thúc vào $date';
+  }
 }

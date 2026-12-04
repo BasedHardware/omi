@@ -16714,4 +16714,44 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'ఈ సారాంశంలో కొత్త పనులు లేవు.';
+
+  @override
+  String get newOwnerOfferTitle => 'వెళ్లే ముందు';
+
+  @override
+  String get newOwnerOfferSubtitle => 'కొత్త యజమానుల కోసం ఒక్కసారి మాత్రమే లభించే ధరకు Omi Pro మొదటి సంవత్సరం పొందండి.';
+
+  @override
+  String get newOwnerOfferPeriod => 'మొదటి సంవత్సరానికి';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'ఆ తర్వాత $regular/సంవత్సరం. ఎప్పుడైనా రద్దు చేసుకోవచ్చు.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ఆఫర్ $dateన ముగుస్తుంది';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'ఆఫర్ పొందండి';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'ఈరోజు $price ఛార్జ్ చేయబడుతుంది. సెట్టింగ్‌లు > ప్లాన్ & ఉపయోగం లో రద్దు చేయకపోతే $regular/సంవత్సరం ధరకు పునరుద్ధరించబడుతుంది.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro మొదటి సంవత్సరం $priceకి, $date వరకు';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'కొత్త యజమాని ధరకు చివరి రోజు';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$priceకి Pro మొదటి సంవత్సరం ఆఫర్ $dateన ముగుస్తుంది';
+  }
 }

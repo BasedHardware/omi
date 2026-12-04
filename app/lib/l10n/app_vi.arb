@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Thời gian sử dụng màn hình",
     "recapScreenTimeExplainer": "Từ Omi cho Mac. Các khoảng nghỉ trên 5 phút không được tính.",
     "recapNoMemories": "Không có kỷ niệm mới trong bản tóm tắt này.",
-    "recapNoTasks": "Không có nhiệm vụ mới trong bản tóm tắt này."
+    "recapNoTasks": "Không có nhiệm vụ mới trong bản tóm tắt này.",
+    "newOwnerOfferTitle": "Trước khi bạn đi",
+    "newOwnerOfferSubtitle": "Nhận năm đầu tiên của Omi Pro với giá dành riêng cho chủ sở hữu mới, chỉ một lần.",
+    "newOwnerOfferPeriod": "cho năm đầu tiên",
+    "newOwnerOfferThen": "Sau đó {regular}/năm. Hủy bất cứ lúc nào.",
+    "newOwnerOfferEnds": "Ưu đãi kết thúc vào {date}",
+    "newOwnerOfferCta": "Nhận ưu đãi",
+    "newOwnerOfferFinePrint": "Hôm nay thanh toán {price}. Gia hạn với giá {regular}/năm trừ khi bạn hủy trong Cài đặt > Gói & Mức sử dụng.",
+    "newOwnerOfferRowMinutesMeta": "Năm đầu tiên của Pro giá {price} đến {date}",
+    "newOwnerOfferLastDayTitle": "Ngày cuối cùng của giá dành cho chủ sở hữu mới",
+    "newOwnerOfferLastDayMeta": "Giá {price} cho năm đầu tiên của Pro kết thúc vào {date}"
 }
