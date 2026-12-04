@@ -1,3 +1,3 @@
 {
-  "kind": "none"
+  "change": "Shared diagnostics now include where a pendant recording read failed, so support can investigate."
 }

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "FC-ring-notification-error-missing-from-diagnostics",
-  "family": "other",
+  "family": "observability-gap",
   "violated_contract": "An exception in a pendant read notification handler was debug-printed and converted into an incomplete transfer. The exported diagnostics lost its exception type and originating stack.",
   "canonical_prevention": "Record the notification phase, exception type, call stack, and read position in the existing device diagnostics export. Exclude raw exception messages and preserve the same failure and custody decisions.",
   "canonical_prevention_artifact": [
