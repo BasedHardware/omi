@@ -18,6 +18,7 @@ from config import listen_reconnect
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
 from database import conversations as conversations_db, record_projection_rebuild, transcript_pointer
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 from database._client import get_firestore_client
 from database.people_stats_cache import invalidate_people_stats_cache
@@ -389,7 +390,8 @@ def tombstone_and_delete_empty_conversation(
         transaction.delete(conversation_ref)
         return True
 
-    deleted = transcript_pointer.run_preloaded_transactional(client, _delete_empty)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.EMPTY_DELETE):
+        deleted = transcript_pointer.run_preloaded_transactional(client, _delete_empty)
     if deleted:
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
         invalidate_people_stats_cache(uid)

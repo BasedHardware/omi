@@ -9,6 +9,13 @@ class AppLocalizationsHu extends AppLocalizations {
   AppLocalizationsHu([String locale = 'hu']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Felvételmegbízhatósági jelentések megosztása';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'A hiányzó felvételek kivizsgálásához küldje el a rögzítés idejét, a feltöltés és a készülék állapotát az Omi ügyfélszolgálatának. A jelentések nem tartalmaznak hangot vagy átiratot.';
+
+  @override
   String get sessionExpiredSignInAgain => 'A munkamenet lejárt — jelentkezz be újra.';
 
   @override
@@ -16672,4 +16679,76 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'A frissítéshez helyezze az Omi eszközt a töltőjére. Az akkumulátor kijelzett értéke elavult lehet.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Még csatlakozik · tartsd a telefonod közelében';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Koppints az újrapróbáláshoz';
+
+  @override
+  String get pairingStopConnecting => 'Csatlakozás leállítása';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nincs a közelben ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Rögzítve';
+
+  @override
+  String get recapRecordedExplainer => 'Az összefoglaló beszélgetéseiben rögzített beszéd.';
+
+  @override
+  String get recapScreenTimeTitle => 'Képernyőidő';
+
+  @override
+  String get recapScreenTimeExplainer => 'Az Omi for Macből. Az 5 percnél hosszabb szünetek nem számítanak bele.';
+
+  @override
+  String get recapNoMemories => 'Nincsenek új emlékek ebben az összefoglalóban.';
+
+  @override
+  String get recapNoTasks => 'Nincsenek új feladatok ebben az összefoglalóban.';
+
+  @override
+  String get newOwnerOfferTitle => 'Mielőtt elmész';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Szerezd meg az Omi Pro első évét egyszeri, új tulajdonosoknak szóló áron.';
+
+  @override
+  String get newOwnerOfferPeriod => 'az első évre';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Utána $regular/év. Bármikor lemondható.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Az ajánlat vége: $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Kérem az ajánlatot';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Ma $price kerül terhelésre. Megújul $regular/év áron, hacsak nem mondod le: Beállítások > Előfizetés és használat.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'A Pro első éve $price áron, eddig: $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Utolsó nap az új tulajdonosi áron';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'A Pro első éve $price áron, az ajánlat vége: $date';
+  }
 }

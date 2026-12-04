@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Kongsi laporan kebolehpercayaan rakaman",
+    "chunkTimelineSharingDescription": "Hantar waktu rakaman, status muat naik dan keadaan peranti kepada sokongan Omi untuk membantu menyiasat rakaman yang hilang. Laporan tidak mengandungi audio atau transkrip.",
     "@@locale": "ms",
     "sessionExpiredSignInAgain": "Sesi tamat tempoh — log masuk semula.",
     "appTitle": "Omi",
@@ -4992,5 +4994,25 @@
     "onDeviceModelSwitchTitle": "Tukar model pertuturan?",
     "onDeviceModelSwitchMessage": "Model semasa akan dipadamkan daripada telefon ini dan {model} ({size}) akan dimuat turun.",
     "onDeviceModelSwitch": "Tukar",
-    "firmwareBatteryNeedsCharger": "Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini."
+    "firmwareBatteryNeedsCharger": "Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini.",
+    "pairingDeviceStillConnecting": "Masih menyambung · letakkan ia di sebelah telefon anda",
+    "pairingDeviceTapToRetry": "Ketik untuk cuba lagi",
+    "pairingStopConnecting": "Hentikan penyambungan",
+    "pairingNotNearbyCount": "Tidak berdekatan ({count})",
+    "recapRecordedTitle": "Rakaman",
+    "recapRecordedExplainer": "Pertuturan yang dirakam dalam perbualan ringkasan ini.",
+    "recapScreenTimeTitle": "Masa skrin",
+    "recapScreenTimeExplainer": "Daripada Omi untuk Mac. Rehat lebih 5 minit tidak dikira.",
+    "recapNoMemories": "Tiada kenangan baharu dalam ringkasan ini.",
+    "recapNoTasks": "Tiada tugas baharu dalam ringkasan ini.",
+    "newOwnerOfferTitle": "Sebelum anda pergi",
+    "newOwnerOfferSubtitle": "Dapatkan tahun pertama Omi Pro pada harga sekali sahaja untuk pemilik baharu.",
+    "newOwnerOfferPeriod": "untuk tahun pertama",
+    "newOwnerOfferThen": "Kemudian {regular}/tahun. Batalkan pada bila-bila masa.",
+    "newOwnerOfferEnds": "Tawaran tamat {date}",
+    "newOwnerOfferCta": "Rebut tawaran",
+    "newOwnerOfferFinePrint": "{price} dicaj hari ini. Diperbaharui pada {regular}/tahun melainkan anda batalkan di Tetapan > Pelan & Penggunaan.",
+    "newOwnerOfferRowMinutesMeta": "Tahun pertama Pro pada {price} sehingga {date}",
+    "newOwnerOfferLastDayTitle": "Hari terakhir harga pemilik baharu",
+    "newOwnerOfferLastDayMeta": "Harga {price} untuk tahun pertama Pro tamat {date}"
 }

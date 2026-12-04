@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Dijelite izvješća o pouzdanosti snimanja",
+    "chunkTimelineSharingDescription": "Pošaljite vrijeme snimanja, status prijenosa i stanje uređaja podršci za Omi radi provjere nestalih snimki. Izvješća ne sadrže zvuk ni prijepise.",
     "@@locale": "hr",
     "sessionExpiredSignInAgain": "Sesija je istekla — prijavite se ponovno.",
     "@@last_modified": "2024-12-26",
@@ -12498,5 +12500,25 @@
     "onDeviceModelSwitchTitle": "Promijeniti govorni model?",
     "onDeviceModelSwitchMessage": "Trenutačni model izbrisat će se s ovog telefona, a preuzet će se {model} ({size}).",
     "onDeviceModelSwitch": "Promijeni",
-    "firmwareBatteryNeedsCharger": "Za ažuriranje postavite Omi na punjač. Očitanje baterije može biti zastarjelo."
+    "firmwareBatteryNeedsCharger": "Za ažuriranje postavite Omi na punjač. Očitanje baterije može biti zastarjelo.",
+    "pairingDeviceStillConnecting": "Još se spaja · drži ga uz telefon",
+    "pairingDeviceTapToRetry": "Dodirni za ponovni pokušaj",
+    "pairingStopConnecting": "Zaustavi spajanje",
+    "pairingNotNearbyCount": "Nisu u blizini ({count})",
+    "recapRecordedTitle": "Snimljeno",
+    "recapRecordedExplainer": "Govor snimljen u razgovorima ovog sažetka.",
+    "recapScreenTimeTitle": "Vrijeme ekrana",
+    "recapScreenTimeExplainer": "Iz aplikacije Omi za Mac. Pauze dulje od 5 minuta ne računaju se.",
+    "recapNoMemories": "Nema novih uspomena u ovom sažetku.",
+    "recapNoTasks": "Nema novih zadataka u ovom sažetku.",
+    "newOwnerOfferTitle": "Prije nego što odete",
+    "newOwnerOfferSubtitle": "Uzmite prvu godinu Omi Pro po jednokratnoj cijeni za nove vlasnike.",
+    "newOwnerOfferPeriod": "za prvu godinu",
+    "newOwnerOfferThen": "Zatim {regular}/godina. Otkažite bilo kada.",
+    "newOwnerOfferEnds": "Ponuda istječe {date}",
+    "newOwnerOfferCta": "Iskoristite ponudu",
+    "newOwnerOfferFinePrint": "Danas se naplaćuje {price}. Obnavlja se po cijeni od {regular}/godina, osim ako ne otkažete u „Postavke > Plan i korištenje”.",
+    "newOwnerOfferRowMinutesMeta": "Prva godina Pro za {price} do {date}",
+    "newOwnerOfferLastDayTitle": "Posljednji dan cijene za nove vlasnike",
+    "newOwnerOfferLastDayMeta": "Cijena od {price} za prvu godinu Pro istječe {date}"
 }

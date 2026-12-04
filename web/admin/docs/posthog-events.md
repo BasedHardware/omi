@@ -259,8 +259,12 @@ weight by `omi_sample_pct`:
   and each conversation creator once per day at their highest saved-row rate.
 - Omi TV weekly growth population uses the same weights as the activity
   snapshot. Weeks touching November 23, 2026 UTC or later omit growth
-  transitions, quick ratio, stickiness and the L1–L7 distribution because the
-  sampled capture stream lacks the days and transitions needed for those measures.
+  transitions, quick ratio and stickiness because the sampled capture stream
+  lacks the days and transitions needed for those measures. The L1–L7 (Power
+  users) distribution counts foreground-or-MCP days (`__fgdays_` rows), which
+  are never sampled, so it is shown for every week; capture-only days are left
+  out on both sides of the cutover. The BigQuery rollup emits only `__days_`
+  rows, so with the rollup on, a week it serves has no Power users bar.
 - BigQuery's `daily-1` Omi TV reader serves historical windows ending at or
   before November 23, 2026 00:00 UTC. Later windows use HogQL, even if BigQuery
   reports full coverage. The writer skips scheduled dates and rejects

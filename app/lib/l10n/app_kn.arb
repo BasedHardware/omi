@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "ರೆಕಾರ್ಡಿಂಗ್ ವಿಶ್ವಾಸಾರ್ಹತೆಯ ವರದಿಗಳನ್ನು ಹಂಚಿಕೊಳ್ಳಿ",
+    "chunkTimelineSharingDescription": "ಕಾಣೆಯಾದ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಪರಿಶೀಲಿಸಲು ರೆಕಾರ್ಡಿಂಗ್ ಸಮಯ, ಅಪ್‌ಲೋಡ್ ಸ್ಥಿತಿ ಮತ್ತು ಸಾಧನದ ಸ್ಥಿತಿಯನ್ನು Omi ಬೆಂಬಲ ತಂಡಕ್ಕೆ ಕಳುಹಿಸಿ. ವರದಿಗಳಲ್ಲಿ ಆಡಿಯೊ ಅಥವಾ ಲಿಪ್ಯಂತರ ಇರುವುದಿಲ್ಲ.",
     "@@locale": "kn",
     "sessionExpiredSignInAgain": "ಸೆಷನ್ ಅವಧಿ ಮುಗಿದಿದೆ — ಮತ್ತೆ ಸೈನ್ ಇನ್ ಮಾಡಿ.",
     "@@last_modified": "2024-12-26",
@@ -12498,5 +12500,25 @@
     "onDeviceModelSwitchTitle": "ಧ್ವನಿ ಮಾದರಿಯನ್ನು ಬದಲಾಯಿಸಬೇಕೇ?",
     "onDeviceModelSwitchMessage": "ಪ್ರಸ್ತುತ ಮಾದರಿಯನ್ನು ಈ ಫೋನ್‌ನಿಂದ ಅಳಿಸಲಾಗುತ್ತದೆ ಮತ್ತು {model} ({size}) ಡೌನ್‌ಲೋಡ್ ಆಗುತ್ತದೆ.",
     "onDeviceModelSwitch": "ಬದಲಾಯಿಸಿ",
-    "firmwareBatteryNeedsCharger": "ನವೀಕರಿಸಲು Omi ಅನ್ನು ಚಾರ್ಜರ್‌ನಲ್ಲಿ ಇರಿಸಿ. ಬ್ಯಾಟರಿ ಮಾಹಿತಿ ಹಳೆಯದಾಗಿರಬಹುದು."
+    "firmwareBatteryNeedsCharger": "ನವೀಕರಿಸಲು Omi ಅನ್ನು ಚಾರ್ಜರ್‌ನಲ್ಲಿ ಇರಿಸಿ. ಬ್ಯಾಟರಿ ಮಾಹಿತಿ ಹಳೆಯದಾಗಿರಬಹುದು.",
+    "pairingDeviceStillConnecting": "ಇನ್ನೂ ಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ · ಅದನ್ನು ನಿಮ್ಮ ಫೋನ್ ಬಳಿ ಇರಿಸಿ",
+    "pairingDeviceTapToRetry": "ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಲು ಟ್ಯಾಪ್ ಮಾಡಿ",
+    "pairingStopConnecting": "ಸಂಪರ್ಕಿಸುವುದನ್ನು ನಿಲ್ಲಿಸಿ",
+    "pairingNotNearbyCount": "ಹತ್ತಿರದಲ್ಲಿಲ್ಲ ({count})",
+    "recapRecordedTitle": "ರೆಕಾರ್ಡಿಂಗ್ ಸಮಯ",
+    "recapRecordedExplainer": "ಈ ರಿಕ್ಯಾಪ್‌ನ ಸಂವಾದಗಳಲ್ಲಿ ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಭಾಷಣ.",
+    "recapScreenTimeTitle": "ಸ್ಕ್ರೀನ್ ಸಮಯ",
+    "recapScreenTimeExplainer": "Omi for Mac ನಿಂದ. 5 ನಿಮಿಷಗಳಿಗಿಂತ ಹೆಚ್ಚಿನ ವಿರಾಮಗಳನ್ನು ಎಣಿಸಲಾಗುವುದಿಲ್ಲ.",
+    "recapNoMemories": "ಈ ರಿಕ್ಯಾಪ್‌ನಲ್ಲಿ ಹೊಸ ಸ್ಮೃತಿಗಳಿಲ್ಲ.",
+    "recapNoTasks": "ಈ ರಿಕ್ಯಾಪ್‌ನಲ್ಲಿ ಹೊಸ ಕಾರ್ಯಗಳಿಲ್ಲ.",
+    "newOwnerOfferTitle": "ಹೋಗುವ ಮೊದಲು",
+    "newOwnerOfferSubtitle": "ಹೊಸ ಮಾಲೀಕರಿಗಾಗಿ ಒಮ್ಮೆ ಮಾತ್ರ ಸಿಗುವ ಬೆಲೆಯಲ್ಲಿ Omi Pro ನ ಮೊದಲ ವರ್ಷ ಪಡೆಯಿರಿ.",
+    "newOwnerOfferPeriod": "ಮೊದಲ ವರ್ಷಕ್ಕೆ",
+    "newOwnerOfferThen": "ನಂತರ {regular}/ವರ್ಷ. ಯಾವಾಗ ಬೇಕಾದರೂ ರದ್ದುಗೊಳಿಸಿ.",
+    "newOwnerOfferEnds": "ಆಫರ್ {date} ರಂದು ಮುಕ್ತಾಯ",
+    "newOwnerOfferCta": "ಆಫರ್ ಪಡೆಯಿರಿ",
+    "newOwnerOfferFinePrint": "ಇಂದು {price} ಶುಲ್ಕ ವಿಧಿಸಲಾಗುತ್ತದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳು > ಯೋಜನೆ ಮತ್ತು ಬಳಕೆ ಯಲ್ಲಿ ರದ್ದು ಮಾಡದಿದ್ದರೆ {regular}/ವರ್ಷ ದರದಲ್ಲಿ ನವೀಕರಿಸಲಾಗುತ್ತದೆ.",
+    "newOwnerOfferRowMinutesMeta": "Pro ನ ಮೊದಲ ವರ್ಷ {price} ಗೆ, {date} ರವರೆಗೆ",
+    "newOwnerOfferLastDayTitle": "ಹೊಸ ಮಾಲೀಕರ ಬೆಲೆಯ ಕೊನೆಯ ದಿನ",
+    "newOwnerOfferLastDayMeta": "{price} ಗೆ Pro ನ ಮೊದಲ ವರ್ಷದ ಆಫರ್ {date} ರಂದು ಮುಕ್ತಾಯ"
 }

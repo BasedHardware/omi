@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Del rapporter om opptakspålitelighet",
+    "chunkTimelineSharingDescription": "Send opptakstidspunkter, opplastingsstatus og enhetens tilstand til Omi-brukerstøtte for å undersøke manglende opptak. Rapportene inneholder verken lyd eller transkripsjoner.",
     "@@locale": "no",
     "sessionExpiredSignInAgain": "Økten er utløpt — logg på igjen.",
     "appTitle": "Omi",
@@ -4992,5 +4994,25 @@
     "onDeviceModelSwitchTitle": "Bytte talmodell?",
     "onDeviceModelSwitchMessage": "Den nåværende modellen slettes fra denne telefonen, og {model} ({size}) lastes ned.",
     "onDeviceModelSwitch": "Bytt",
-    "firmwareBatteryNeedsCharger": "Legg Omi på laderen for å oppdatere. Batteriavlesningen kan være utdatert."
+    "firmwareBatteryNeedsCharger": "Legg Omi på laderen for å oppdatere. Batteriavlesningen kan være utdatert.",
+    "pairingDeviceStillConnecting": "Kobler fortsatt · hold enheten nær telefonen din",
+    "pairingDeviceTapToRetry": "Trykk for å prøve igjen",
+    "pairingStopConnecting": "Stopp tilkoblingen",
+    "pairingNotNearbyCount": "Ikke i nærheten ({count})",
+    "recapRecordedTitle": "Opptakstid",
+    "recapRecordedExplainer": "Tale spilt inn i samtalene i denne oppsummeringen.",
+    "recapScreenTimeTitle": "Skjermtid",
+    "recapScreenTimeExplainer": "Fra Omi for Mac. Pauser over 5 minutter telles ikke.",
+    "recapNoMemories": "Ingen nye minner i denne oppsummeringen.",
+    "recapNoTasks": "Ingen nye oppgaver i denne oppsummeringen.",
+    "newOwnerOfferTitle": "Før du går",
+    "newOwnerOfferSubtitle": "Få ditt første år med Omi Pro til en engangspris for nye eiere.",
+    "newOwnerOfferPeriod": "det første året",
+    "newOwnerOfferThen": "Deretter {regular}/år. Avbryt når som helst.",
+    "newOwnerOfferEnds": "Tilbudet avsluttes {date}",
+    "newOwnerOfferCta": "Få tilbudet",
+    "newOwnerOfferFinePrint": "{price} belastes i dag. Fornyes til {regular}/år med mindre du avbryter under Innstillinger > Abonnement og forbruk.",
+    "newOwnerOfferRowMinutesMeta": "Første år med Pro for {price} frem til {date}",
+    "newOwnerOfferLastDayTitle": "Siste dag med prisen for nye eiere",
+    "newOwnerOfferLastDayMeta": "Tilbudet på {price} for første år med Pro avsluttes {date}"
 }

@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "రికార్డింగ్ విశ్వసనీయత నివేదికలను పంచుకోండి",
+    "chunkTimelineSharingDescription": "కనిపించని రికార్డింగ్‌లను పరిశీలించేందుకు రికార్డింగ్ సమయాలు, అప్‌లోడ్ స్థితి, పరికరం స్థితిని Omi సహాయ బృందానికి పంపండి. నివేదికల్లో ఆడియో లేదా లిప్యంతరీకరణలు ఉండవు.",
     "@@locale": "te",
     "sessionExpiredSignInAgain": "సెషన్ గడువు ముగిసింది — మళ్లీ సైన్ ఇన్ చేయండి.",
     "@@last_modified": "2024-12-26",
@@ -12498,5 +12500,25 @@
     "onDeviceModelSwitchTitle": "స్పీచ్ మోడల్‌ను మార్చాలా?",
     "onDeviceModelSwitchMessage": "ప్రస్తుత మోడల్ ఈ ఫోన్ నుంచి తొలగించబడుతుంది, ఆపై {model} ({size}) డౌన్‌లోడ్ అవుతుంది.",
     "onDeviceModelSwitch": "మార్చు",
-    "firmwareBatteryNeedsCharger": "నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు."
+    "firmwareBatteryNeedsCharger": "నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు.",
+    "pairingDeviceStillConnecting": "ఇంకా కనెక్ట్ అవుతోంది · దీన్ని మీ ఫోన్ పక్కనే ఉంచండి",
+    "pairingDeviceTapToRetry": "మళ్లీ ప్రయత్నించడానికి ట్యాప్ చేయండి",
+    "pairingStopConnecting": "కనెక్ట్ చేయడం ఆపండి",
+    "pairingNotNearbyCount": "సమీపంలో లేదు ({count})",
+    "recapRecordedTitle": "రికార్డ్ చేసినది",
+    "recapRecordedExplainer": "ఈ సారాంశంలోని సంభాషణల్లో రికార్డ్ చేసిన ప్రసంగం.",
+    "recapScreenTimeTitle": "స్క్రీన్ టైమ్",
+    "recapScreenTimeExplainer": "Mac కోసం Omi నుండి. 5 నిమిషాల కంటే ఎక్కువ విరామాలు లెక్కించబడవు.",
+    "recapNoMemories": "ఈ సారాంశంలో కొత్త జ్ఞాపకాలు లేవు.",
+    "recapNoTasks": "ఈ సారాంశంలో కొత్త పనులు లేవు.",
+    "newOwnerOfferTitle": "వెళ్లే ముందు",
+    "newOwnerOfferSubtitle": "కొత్త యజమానుల కోసం ఒక్కసారి మాత్రమే లభించే ధరకు Omi Pro మొదటి సంవత్సరం పొందండి.",
+    "newOwnerOfferPeriod": "మొదటి సంవత్సరానికి",
+    "newOwnerOfferThen": "ఆ తర్వాత {regular}/సంవత్సరం. ఎప్పుడైనా రద్దు చేసుకోవచ్చు.",
+    "newOwnerOfferEnds": "ఆఫర్ {date}న ముగుస్తుంది",
+    "newOwnerOfferCta": "ఆఫర్ పొందండి",
+    "newOwnerOfferFinePrint": "ఈరోజు {price} ఛార్జ్ చేయబడుతుంది. సెట్టింగ్‌లు > ప్లాన్ & ఉపయోగం లో రద్దు చేయకపోతే {regular}/సంవత్సరం ధరకు పునరుద్ధరించబడుతుంది.",
+    "newOwnerOfferRowMinutesMeta": "Pro మొదటి సంవత్సరం {price}కి, {date} వరకు",
+    "newOwnerOfferLastDayTitle": "కొత్త యజమాని ధరకు చివరి రోజు",
+    "newOwnerOfferLastDayMeta": "{price}కి Pro మొదటి సంవత్సరం ఆఫర్ {date}న ముగుస్తుంది"
 }

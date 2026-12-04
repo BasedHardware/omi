@@ -278,6 +278,9 @@ def staging_violations(env: Mapping[str, str]) -> list[tuple[str, str]]:
     # 2. Database, auth project and signer.
     if value('FIRESTORE_DATABASE_ID') != STAGING_DATABASE:
         violations.append(('database', 'FIRESTORE_DATABASE_ID'))
+    # Selects a production database for prod-project clients (dev's data plane); never in staging.
+    if value('OMI_FIRESTORE_DATA_PLANE_DATABASE_ID') not in ('', '(default)'):
+        violations.append(('database', 'OMI_FIRESTORE_DATA_PLANE_DATABASE_ID'))
     if value('FIREBASE_AUTH_PROJECT_ID') != STAGING_PROJECT:
         violations.append(('auth_project', 'FIREBASE_AUTH_PROJECT_ID'))
     signer = value('FIREBASE_SIGNER_SERVICE_ACCOUNT')

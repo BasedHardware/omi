@@ -5,6 +5,7 @@ from datetime import datetime
 import math
 
 from config.batch_pipeline import Priority, FRESH_CAPTURE_LAG_SECONDS
+from config.refactor_modes import default_on
 
 
 def record_intake_age_priority_enabled() -> bool:
@@ -74,12 +75,60 @@ def record_drain_barrier_backoff_enabled() -> bool:
     return os.getenv('RECORD_DRAIN_BARRIER_BACKOFF', 'on').strip().lower() != 'off'
 
 
-def barrier_retry_delay(age_seconds: float) -> int:
-    """Retry delay for a barrier-blocked row by its record_pending age."""
-    for limit, delay in BARRIER_RETRY_STEPS:
+def _retry_delay(steps, maximum: int, age_seconds: float) -> int:
+    for limit, delay in steps:
         if age_seconds < limit:
             return delay
-    return BARRIER_RETRY_MAX_SECONDS
+    return maximum
+
+
+def barrier_retry_delay(age_seconds: float) -> int:
+    """Retry delay for a barrier-blocked row by its record_pending age."""
+    return _retry_delay(BARRIER_RETRY_STEPS, BARRIER_RETRY_MAX_SECONDS, age_seconds)
+
+
+# Admission refusals that a 60 s retry cannot clear: the audio is not durable
+# yet (late tail or finish), or the retained capture is deterministically
+# refused. Each attempt re-lists the conversation and re-downloads every pack's
+# custody manifest; at a flat 60 s a stuck backlog re-read ~1.1k manifests/s
+# fleet-wide (2026-12-03, SCA-6215). Transient store, staging, attest and
+# partial-continuation failures keep the 60 s retry. The ceiling bounds both a
+# late tail that lands without a seal wake and the residual defer after the
+# kill switch is turned off to 15 minutes.
+FAILURE_BACKOFF_REASONS = frozenset(
+    {
+        'retained capture not durable yet',
+        'retained capture tail not durable yet',
+        'retained capture finish missing',
+        'retained capture unit budget exceeded',
+        'retained capture reference budget exceeded',
+        'retained audio source exceeds size budget',
+        'invalid retained audio size',
+        'retained capture checksum mismatch',
+        'invalid encrypted audio frame',
+        'truncated encrypted audio length',
+        'conflicting retained audio overlap',
+        'retained source has no aligned audio',
+        'unit has no capture end',
+    }
+)
+FAILURE_RETRY_STEPS = ((600, 60), (3600, 300))
+FAILURE_RETRY_MAX_SECONDS = 900
+
+
+def failure_backs_off(error: BaseException) -> bool:
+    """Only a ValueError whose exact text is a not-ready or deterministic refusal."""
+    return type(error) is ValueError and str(error) in FAILURE_BACKOFF_REASONS
+
+
+def record_drain_failure_backoff_enabled() -> bool:
+    """Kill switch: RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no restores the flat 60 s retry for failed admissions."""
+    return default_on('RECORD_DRAIN_FAILURE_BACKOFF')
+
+
+def failure_retry_delay(age_seconds: float) -> int:
+    """Retry delay for a row whose admission failed, by its record_pending age."""
+    return _retry_delay(FAILURE_RETRY_STEPS, FAILURE_RETRY_MAX_SECONDS, age_seconds)
 
 
 def record_drain_idle_without_progress_enabled() -> bool:

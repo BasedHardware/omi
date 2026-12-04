@@ -9,6 +9,13 @@ class AppLocalizationsBn extends AppLocalizations {
   AppLocalizationsBn([String locale = 'bn']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'রেকর্ডিংয়ের নির্ভরযোগ্যতার রিপোর্ট শেয়ার করুন';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'হারিয়ে যাওয়া রেকর্ডিংয়ের কারণ খুঁজতে Omi সাপোর্টে রেকর্ডিংয়ের সময়, আপলোডের অবস্থা ও ডিভাইসের অবস্থা পাঠান। রিপোর্টে অডিও বা প্রতিলিপি থাকে না।';
+
+  @override
   String get sessionExpiredSignInAgain => 'সেশনের মেয়াদ শেষ হয়েছে — আবার সাইন ইন করুন।';
 
   @override
@@ -16602,4 +16609,76 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'আপডেট করার জন্য Omi-কে চার্জারে রাখুন। ব্যাটারির রিডিং পুরোনো হতে পারে।';
+
+  @override
+  String get pairingDeviceStillConnecting => 'সংযোগ এখনও চলছে · এটি ফোনের পাশে রাখুন';
+
+  @override
+  String get pairingDeviceTapToRetry => 'আবার চেষ্টা করতে ট্যাপ করুন';
+
+  @override
+  String get pairingStopConnecting => 'সংযোগ বন্ধ করুন';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'কাছাকাছি নেই ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'রেকর্ডিং';
+
+  @override
+  String get recapRecordedExplainer => 'এই রিক্যাপের কথোপকথনগুলিতে রেকর্ড করা কথা।';
+
+  @override
+  String get recapScreenTimeTitle => 'স্ক্রিন টাইম';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac-এর জন্য Omi থেকে। 5 মিনিটের বেশি বিরতি গণনা করা হয় না।';
+
+  @override
+  String get recapNoMemories => 'এই রিক্যাপে কোনো নতুন স্মৃতি নেই।';
+
+  @override
+  String get recapNoTasks => 'এই রিক্যাপে কোনো নতুন কাজ নেই।';
+
+  @override
+  String get newOwnerOfferTitle => 'যাওয়ার আগে';
+
+  @override
+  String get newOwnerOfferSubtitle => 'নতুন মালিকদের জন্য এককালীন দামে Omi Pro-র প্রথম বছর নিন।';
+
+  @override
+  String get newOwnerOfferPeriod => 'প্রথম বছরের জন্য';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'তারপর $regular/বছর। যেকোনো সময় বাতিল করুন।';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'অফার শেষ হবে $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'অফারটি নিন';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'আজ $price চার্জ করা হবে। সেটিংস > পরিকল্পনা এবং ব্যবহার থেকে বাতিল না করলে $regular/বছর দামে নবায়ন হবে।';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro-র প্রথম বছর $price-এ, $date পর্যন্ত';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'নতুন মালিকের দামের শেষ দিন';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$price-এ Pro-র প্রথম বছরের অফার শেষ হবে $date';
+  }
 }

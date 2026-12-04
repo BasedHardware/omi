@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Sdílet zprávy o spolehlivosti nahrávání",
+    "chunkTimelineSharingDescription": "Odesílejte podpoře Omi časy nahrávání, stav nahrávání na server a stav zařízení, aby mohla prověřit chybějící nahrávky. Hlášení neobsahují zvuk ani přepisy.",
     "@@locale": "cs",
     "sessionExpiredSignInAgain": "Platnost relace vypršela — přihlaste se znovu.",
     "appTitle": "Omi",
@@ -4992,5 +4994,25 @@
     "onDeviceModelSwitchTitle": "Přepnout model pro rozpoznávání řeči?",
     "onDeviceModelSwitchMessage": "Současný model bude z tohoto telefonu smazán a stáhne se {model} ({size}).",
     "onDeviceModelSwitch": "Přepnout",
-    "firmwareBatteryNeedsCharger": "Pro aktualizaci položte Omi na nabíječku. Údaj o baterii může být zastaralý."
+    "firmwareBatteryNeedsCharger": "Pro aktualizaci položte Omi na nabíječku. Údaj o baterii může být zastaralý.",
+    "pairingDeviceStillConnecting": "Stále se připojuje · držte zařízení u telefonu",
+    "pairingDeviceTapToRetry": "Klepnutím to zkusíte znovu",
+    "pairingStopConnecting": "Zastavit připojování",
+    "pairingNotNearbyCount": "Mimo dosah ({count})",
+    "recapRecordedTitle": "Nahráno",
+    "recapRecordedExplainer": "Řeč nahraná v konverzacích tohoto souhrnu.",
+    "recapScreenTimeTitle": "Čas u obrazovky",
+    "recapScreenTimeExplainer": "Z Omi pro Mac. Přestávky delší než 5 minut se nezapočítávají.",
+    "recapNoMemories": "Žádné nové vzpomínky v tomto souhrnu.",
+    "recapNoTasks": "Žádné nové úkoly v tomto souhrnu.",
+    "newOwnerOfferTitle": "Než odejdete",
+    "newOwnerOfferSubtitle": "Získejte první rok Omi Pro za jednorázovou cenu pro nové majitele.",
+    "newOwnerOfferPeriod": "za první rok",
+    "newOwnerOfferThen": "Poté {regular}/rok. Zrušte kdykoli.",
+    "newOwnerOfferEnds": "Nabídka končí {date}",
+    "newOwnerOfferCta": "Využít nabídku",
+    "newOwnerOfferFinePrint": "Dnes bude strženo {price}. Předplatné se obnoví za {regular}/rok, pokud ho nezrušíte v „Nastavení > Plán a využití“.",
+    "newOwnerOfferRowMinutesMeta": "První rok Pro za {price} do {date}",
+    "newOwnerOfferLastDayTitle": "Poslední den ceny pro nové majitele",
+    "newOwnerOfferLastDayMeta": "Cena {price} za první rok Pro končí {date}"
 }

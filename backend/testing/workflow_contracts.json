@@ -653,6 +653,7 @@
         "backend/scripts/render_gke_backend_config.py"
       ],
       "tests": [
+        "tests/unit/test_gke_operator_setting_persistence.py",
         "tests/unit/test_runtime_env_sources.py",
         "tests/unit/test_render_backend_runtime_env.py",
         "tests/unit/test_render_gke_backend_config.py",
@@ -742,6 +743,7 @@
         "tests/unit/test_cloud_run_traffic_snapshot.py",
         "tests/unit/test_stage_split_image.py",
         "tests/unit/test_split_release_controls.py",
+        "tests/unit/test_plugins_rollout_guard.py",
         "tests/unit/test_integration_canary_workflow.py",
         "tests/unit/test_deploy_status_report.py",
         "tests/unit/test_backend_runtime_env_validator.py",
@@ -806,6 +808,7 @@
         "tests/unit/test_verify_pusher_live_alert_route.py",
         "tests/unit/test_backend_runtime_env_validator.py",
         "tests/unit/test_pusher_static_capability_admission.py",
+        "tests/unit/test_gke_operator_setting_persistence.py",
         "tests/unit/test_verify_pusher_cohost_env_diff.py"
       ],
       "checks": [],
@@ -876,6 +879,7 @@
       "sources": [
         ".gitignore",
         ".github/actions/detect-changes/**",
+        ".github/actions/ci-tier/**",
         ".github/workflows/backend-checks.yml",
         ".github/workflows/backend-unit-tests.yml",
         ".github/workflows/desktop-checks.yml",
@@ -886,11 +890,13 @@
         "scripts/pre-push",
         "scripts/pre-push-singleflight",
         "backend/runtime_images.json",
+        "backend/scripts/prepare_backend_unit_shards.sh",
         "backend/scripts/select_backend_unit_tests.py"
       ],
       "tests": [
         "tests/unit/test_changed_files_script.py",
-        "tests/unit/test_workflow_contracts.py"
+        "tests/unit/test_workflow_contracts.py",
+        "tests/unit/test_backend_unit_sharding.py"
       ],
       "checks": [],
       "invariants": [

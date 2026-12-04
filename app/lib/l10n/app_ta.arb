@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "பதிவு நம்பகத்தன்மை அறிக்கைகளைப் பகிரவும்",
+    "chunkTimelineSharingDescription": "காணாமல் போன பதிவுகளை ஆராய, பதிவு நேரம், பதிவேற்ற நிலை மற்றும் சாதன நிலையை Omi ஆதரவுக் குழுவுக்கு அனுப்பவும். அறிக்கைகளில் ஒலியோ உரை வடிவமோ இடம்பெறாது.",
     "@@locale": "ta",
     "sessionExpiredSignInAgain": "அமர்வு காலாவதியானது — மீண்டும் உள்நுழையவும்.",
     "@@last_modified": "2024-12-26",
@@ -12498,5 +12500,25 @@
     "onDeviceModelSwitchTitle": "பேச்சு மாதிரியை மாற்றவா?",
     "onDeviceModelSwitchMessage": "தற்போதைய மாதிரி இந்தத் தொலைபேசியிலிருந்து நீக்கப்படும்; {model} ({size}) பதிவிறக்கப்படும்.",
     "onDeviceModelSwitch": "மாற்று",
-    "firmwareBatteryNeedsCharger": "புதுப்பிப்பதற்கு Omi ஐ அதன் சார்ஜரில் வைக்கவும். பேட்டரி அளவீடு பழையதாக இருக்கலாம்."
+    "firmwareBatteryNeedsCharger": "புதுப்பிப்பதற்கு Omi ஐ அதன் சார்ஜரில் வைக்கவும். பேட்டரி அளவீடு பழையதாக இருக்கலாம்.",
+    "pairingDeviceStillConnecting": "இன்னும் இணைக்கப்படுகிறது · அதை உங்கள் தொலைபேசிக்கு அருகில் வைக்கவும்",
+    "pairingDeviceTapToRetry": "மீண்டும் முயல தட்டவும்",
+    "pairingStopConnecting": "இணைப்பதை நிறுத்தவும்",
+    "pairingNotNearbyCount": "அருகில் இல்லை ({count})",
+    "recapRecordedTitle": "பதிவு நேரம்",
+    "recapRecordedExplainer": "இந்தச் சுருக்கத்தின் உரையாடல்களில் பதிவு செய்யப்பட்ட பேச்சு.",
+    "recapScreenTimeTitle": "திரை நேரம்",
+    "recapScreenTimeExplainer": "Mac-க்கான Omi இலிருந்து. 5 நிமிடத்திற்கு மேலான இடைவேளைகள் கணக்கில் எடுக்கப்படாது.",
+    "recapNoMemories": "இந்தச் சுருக்கத்தில் புதிய நினைவுகள் இல்லை.",
+    "recapNoTasks": "இந்தச் சுருக்கத்தில் புதிய பணிகள் இல்லை.",
+    "newOwnerOfferTitle": "செல்வதற்கு முன்",
+    "newOwnerOfferSubtitle": "புதிய உரிமையாளர்களுக்கான ஒருமுறை மட்டுமான விலையில் Omi Pro-வின் முதல் ஆண்டைப் பெறுங்கள்.",
+    "newOwnerOfferPeriod": "முதல் ஆண்டுக்கு",
+    "newOwnerOfferThen": "பின்னர் {regular}/ஆண்டு. எப்போது வேண்டுமானாலும் ரத்து செய்யலாம்.",
+    "newOwnerOfferEnds": "சலுகை {date} அன்று முடிகிறது",
+    "newOwnerOfferCta": "சலுகையைப் பெறுங்கள்",
+    "newOwnerOfferFinePrint": "இன்று {price} வசூலிக்கப்படும். அமைப்புகள் > திட்டம் & பயன்பாடு பகுதியில் ரத்து செய்யாவிட்டால் {regular}/ஆண்டு விலையில் புதுப்பிக்கப்படும்.",
+    "newOwnerOfferRowMinutesMeta": "Pro-வின் முதல் ஆண்டு {price}-க்கு, {date} வரை",
+    "newOwnerOfferLastDayTitle": "புதிய உரிமையாளர் விலையின் கடைசி நாள்",
+    "newOwnerOfferLastDayMeta": "{price}-க்கு Pro-வின் முதல் ஆண்டு சலுகை {date} அன்று முடிகிறது"
 }
