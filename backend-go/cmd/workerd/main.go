@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -57,6 +58,9 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 			reportQueueError(logger, "migrate", migrationErr)
 			return errors.New("could not migrate PostgreSQL queue")
 		}
+		if migrationErr := migrateSession(startup, cfg.databaseURL); migrationErr != nil {
+			return errors.New("could not migrate PostgreSQL session log")
+		}
 		return nil
 	}
 	if readyErr := store.Ready(startup); readyErr != nil {
@@ -77,6 +81,16 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		}
 	}()
 	handlers := workerdHandlers(maintenance.family)
+	sessionLog, err := openSessionRuntime(ctx, startup, cfg, store, registry, os.LookupEnv)
+	if err != nil {
+		endStartup()
+		store.Close()
+		return err
+	}
+	if sessionLog != nil {
+		defer sessionLog.close()
+		cfg.sessionHandler = sessionLog.handler
+	}
 
 	eraseServer, closeErase, err := openEraseServer(startup, cfg, store, logger)
 	endStartup()
@@ -97,6 +111,13 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	registry.MustRegister(newStrandedCollector(workers), newCustomerWaitCollector(store))
 
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
-		maintenance.run(ctx, logger)
+		runMaintenance(ctx, logger, &maintenance, sessionLog)
 	}, eraseServer)
+}
+
+func runMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime) {
+	var group sync.WaitGroup
+	group.Go(func() { maintenance.run(ctx, logger) })
+	session.run(ctx, logger)
+	group.Wait()
 }

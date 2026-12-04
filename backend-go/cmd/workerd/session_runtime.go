@@ -1,0 +1,164 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/api/idtoken"
+	gcs "google.golang.org/api/storage/v1"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+type sessionRuntime struct {
+	handler http.Handler
+	store   *sessionstore.Store
+	writer  batchconv.SessionWriter
+	gpu     sessionGPU
+	vendors map[session.Route]sessionVendor
+	close   func()
+}
+
+func migrateSession(ctx context.Context, databaseURL string) error {
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return sessionstore.New(pool).Migrate(ctx)
+}
+
+func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, lookup lookupEnv) (*sessionRuntime, error) {
+	key, _ := lookup("GO_BATCH_SESSION_EDGE_KEY")
+	if key == "" {
+		return nil, nil
+	}
+	bucket, _ := lookup("GO_BATCH_SESSION_BUCKET")
+	namespace, _ := lookup("GO_BATCH_SESSION_NAMESPACE")
+	audience, _ := lookup("GO_BATCH_COMPUTE_AUDIENCE")
+	subject, _ := lookup("GO_BATCH_COMPUTE_SUBJECT")
+	if len(key) < 32 || !batchOpaqueID(bucket, 223) || !batchOpaqueID(namespace, 64) ||
+		!strings.HasPrefix(namespace, "batch_pipeline_") || audience == "" || subject == "" {
+		return nil, errors.New("invalid session log edge, staging or compute configuration")
+	}
+	pool, err := pgxpool.New(startup, cfg.databaseURL)
+	if err != nil {
+		return nil, errors.New("could not open session Postgres pool")
+	}
+	store := sessionstore.New(pool)
+	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase})
+	if err != nil {
+		pool.Close()
+		return nil, errors.New("could not open session document adapter")
+	}
+	closeRuntime := func() {
+		pool.Close()
+		_ = docs.Close()
+	}
+	if err := store.Ready(startup); err != nil {
+		closeRuntime()
+		return nil, errors.New("session log schema is unavailable")
+	}
+	storage, err := gcs.NewService(ctx)
+	if err != nil {
+		closeRuntime()
+		return nil, errors.New("could not open session object adapter")
+	}
+	validator, err := idtoken.NewValidator(ctx)
+	if err != nil {
+		closeRuntime()
+		return nil, errors.New("could not open session compute authentication")
+	}
+	codec := crypt.New(cfg.encryptionSecret)
+	objects := batchobjects.SessionObjects{Store: batchobjects.Store{Objects: storage.Objects, Bucket: bucket, Namespace: namespace}, Codec: codec}
+	ops := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
+		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
+	registry.MustRegister(ops)
+	gpu := sessionGPU{queue: q, store: store, objects: objects, lease: cfg.policy.Lease}
+	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
+		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
+	}
+	vendors := map[session.Route]sessionVendor{}
+	if vendorKey, _ := lookup("MODULATE_API_KEY"); vendorKey != "" {
+		vendors[session.Modulate] = speech.NewReservedModulate(vendorKey)
+	}
+	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors,
+		intake: session.Intake{Queue: q, Store: store, Objects: objects}}
+	compute := batchComputeEndpoint{compute: gpu, pullChunks: gpu.pull,
+		caller: authorizeBatchCompute(validator.Validate, audience, subject)}
+	mux := http.NewServeMux()
+	mux.Handle("POST "+sessionAdmissionPath, edge.auth(edge.admit))
+	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
+	mux.Handle(batchComputePath, compute.routes())
+	return &sessionRuntime{handler: mux, store: store, writer: writer, gpu: gpu, vendors: vendors, close: closeRuntime}, nil
+}
+
+func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
+	if s == nil {
+		return
+	}
+	var group sync.WaitGroup
+	for route, adapter := range s.vendors {
+		group.Go(func() {
+			s.tick(ctx, logger, "vendor", time.Second, func(ctx context.Context) error {
+				call, cancel := context.WithTimeout(ctx, 6*time.Minute)
+				defer cancel()
+				return s.gpu.vendorPass(call, route, adapter)
+			})
+		})
+	}
+	s.tick(ctx, logger, "publish", time.Second, s.publish)
+	group.Wait()
+}
+
+func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operation string, interval time.Duration, pass func(context.Context) error) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := pass(ctx); err != nil && ctx.Err() == nil {
+				logger.Warn("session log pass failed", "operation", operation)
+			}
+		}
+	}
+}
+
+func (s *sessionRuntime) publish(ctx context.Context) error {
+	now := time.Now()
+	targets, err := s.store.PublicationTargets(ctx, now, 32)
+	if err != nil {
+		return err
+	}
+	var passErr error
+	for _, target := range targets {
+		work, cancel := context.WithTimeout(ctx, 4*time.Second)
+		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
+			return scope.Subject(work, "session.publish", target.ID, func() error {
+				return s.store.Publish(work, scope.Admitting(), target.ID, now, s.writer)
+			})
+		})
+		cancel()
+		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {
+			passErr = errors.Join(passErr, err)
+		}
+	}
+	return passErr
+}

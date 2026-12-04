@@ -1,0 +1,200 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+const (
+	sessionAdmissionPath = "/internal/batch/session-admissions"
+	sessionStatusPath    = "/internal/batch/session-status/"
+	sessionUploadLimit   = 160 << 20
+)
+
+type sessionHTTP struct {
+	intake session.Intake
+	store  *sessionstore.Store
+	queue  *queue.Store
+	secret []byte
+	clock  session.Clock
+	vendor map[session.Route]sessionVendor
+}
+
+type sessionAudioWire struct {
+	Bytes   []byte           `json:"wav"`
+	Capture float64          `json:"capture_at"`
+	Route   session.Route    `json:"route"`
+	Meta    session.Metadata `json:"meta"`
+}
+
+type sessionAdmissionWire struct {
+	Version int                `json:"version"`
+	Files   int                `json:"total_files"`
+	Lane    string             `json:"lane"`
+	Chunks  []sessionAudioWire `json:"chunks"`
+}
+
+func (s sessionHTTP) owner(r *http.Request) string {
+	token := r.Header.Get("X-Omi-Session-Owner")
+	encoded, signature, ok := strings.Cut(token, ".")
+	if !ok || len(encoded) > 512 {
+		return ""
+	}
+	subject, expiry, ok := strings.Cut(encoded, ":")
+	expires, err := strconv.ParseInt(expiry, 10, 64)
+	now := s.clock.Now().Unix()
+	if !ok || err != nil || expires < now || expires > now+60 {
+		return ""
+	}
+	proof, err := base64.RawURLEncoding.DecodeString(signature)
+	if err != nil {
+		return ""
+	}
+	expected := hmac.New(sha256.New, s.secret)
+	expected.Write([]byte(r.Method + "\n" + r.URL.Path + "\n" + encoded))
+	if !hmac.Equal(proof, expected.Sum(nil)) {
+		return ""
+	}
+	uid, err := base64.RawURLEncoding.DecodeString(subject)
+	if err != nil || !batchOpaqueID(string(uid), 128) || string(uid) == "." || string(uid) == ".." {
+		return ""
+	}
+	return string(uid)
+}
+
+func (s sessionHTTP) auth(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		uid := s.owner(r)
+		if uid == "" {
+			batchComputeError(w, http.StatusUnauthorized)
+			return
+		}
+		next(w, r, uid)
+	}
+}
+
+func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
+	var wire sessionAdmissionWire
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, sessionUploadLimit))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&wire) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
+		wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || wire.Files < 1 ||
+		(wire.Lane != "fresh" && wire.Lane != "backfill") {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	input := make([]session.Audio, len(wire.Chunks))
+	for i, c := range wire.Chunks {
+		duration, silent, err := inspectSessionWAV(c.Bytes)
+		if err != nil || c.Meta.EngineEpoch <= 0 || c.Meta.PrivacyGeneration < 0 ||
+			(c.Route != session.GPU && s.vendor[c.Route] == nil) {
+			batchComputeError(w, http.StatusUnprocessableEntity)
+			return
+		}
+		meta, err := json.Marshal(c.Meta)
+		if err != nil {
+			batchComputeError(w, http.StatusUnprocessableEntity)
+			return
+		}
+		input[i] = session.Audio{Bytes: c.Bytes, CaptureStart: c.Capture, Duration: duration,
+			Silent: silent, Route: c.Route, Metadata: meta}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	receipt, err := s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane})
+	switch {
+	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased):
+		batchComputeError(w, http.StatusGone)
+	case errors.Is(err, session.ErrInvalid):
+		batchComputeError(w, http.StatusUnprocessableEntity)
+	case err != nil:
+		batchComputeError(w, http.StatusServiceUnavailable)
+	default:
+		disposition := "cache_hit"
+		if receipt.Inserted {
+			disposition = "accepted"
+		}
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
+	}
+}
+
+// inspectSessionWAV accepts the mono PCM16 format emitted by the sync decoder.
+// For recall, the detector skips only clips with no sample above the noise floor.
+func inspectSessionWAV(raw []byte) (duration float64, silent bool, err error) {
+	if len(raw) < 12 || string(raw[:4]) != "RIFF" || string(raw[8:12]) != "WAVE" ||
+		int(binary.LittleEndian.Uint32(raw[4:8]))+8 != len(raw) {
+		return 0, false, session.ErrInvalid
+	}
+	var format, data []byte
+	for offset := 12; offset+8 <= len(raw); {
+		name := string(raw[offset : offset+4])
+		size := int(binary.LittleEndian.Uint32(raw[offset+4 : offset+8]))
+		start := offset + 8
+		if size > len(raw)-start || size+size%2 > len(raw)-start {
+			return 0, false, session.ErrInvalid
+		}
+		switch name {
+		case "fmt ":
+			if format != nil {
+				return 0, false, session.ErrInvalid
+			}
+			format = raw[start : start+size]
+		case "data":
+			if data != nil {
+				return 0, false, session.ErrInvalid
+			}
+			data = raw[start : start+size]
+		}
+		offset = start + size + size%2
+	}
+	if len(format) < 16 || len(data) == 0 || len(data)%2 != 0 ||
+		binary.LittleEndian.Uint16(format[0:2]) != 1 || binary.LittleEndian.Uint16(format[2:4]) != 1 ||
+		binary.LittleEndian.Uint32(format[4:8]) != 16000 || binary.LittleEndian.Uint16(format[14:16]) != 16 {
+		return 0, false, session.ErrInvalid
+	}
+	duration = float64(len(data)) / 32000
+	for i := 0; i < len(data); i += 2 {
+		sample := int16(binary.LittleEndian.Uint16(data[i : i+2]))
+		if sample < -32 || sample > 32 {
+			return duration, false, nil
+		}
+	}
+	return duration, true, nil
+}
+
+func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) {
+	handle := r.PathValue("handle")
+	key, ok := strings.CutPrefix(handle, "bp_go_")
+	if !ok || !sessionstore.ValidKey(session.IdempotencyKey(key)) {
+		batchComputeError(w, http.StatusNotFound)
+		return
+	}
+	var status sessionstore.UploadStatus
+	err := s.queue.Tenant(r.Context(), uid, func(sc *queue.Scope) error {
+		var err error
+		status, err = s.store.Status(r.Context(), sc.Admitting(), handle)
+		return err
+	})
+	switch {
+	case errors.Is(err, session.ErrAbsent), errors.Is(err, queue.ErrErased):
+		batchComputeError(w, http.StatusNotFound)
+	case err != nil:
+		batchComputeError(w, http.StatusServiceUnavailable)
+	default:
+		writeBatchCompute(w, http.StatusOK, status)
+	}
+}

@@ -41,7 +41,7 @@ from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_engine_pin import EnginePin
+from database.batch_engine_pin import EnginePin, read_pin
 from database import record_wal_duplicate as wal_duplicate
 from database import record_wal_handoff as wal_receipts
 from database.batch_pipeline_intake import admit, cache_completed
@@ -78,7 +78,7 @@ from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import OutboxKind, outbox_for
-from utils.batch_pipeline import fresh_class, go_engine, gpu_overflow
+from utils.batch_pipeline import fresh_class, go_engine, go_session, gpu_overflow
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
 from utils.sync import lanes, legacy_dark
@@ -562,6 +562,59 @@ def _sync_unavailable_response() -> JSONResponse:
     )
 
 
+async def _admit_session_upload(
+    uid, paths, decoder, pin, context, seed, policy, language, source, device, locked, lane, evidence
+):
+    if not await run_blocking(db_executor, go_engine.switch_open):
+        return _sync_unavailable_response()
+    maximum = provider_config().max_unit_seconds
+    iterator = decoder(maximum)
+    chunks = []
+    try:
+        while unit := await run_blocking(sync_executor, _next_unit, iterator):
+            if len(chunks) >= 128:
+                raise ValueError('capture bundle exceeds the session chunk limit')
+            capture = getattr(unit, 'stored_capture_at', None)
+            if capture is None:
+                capture = unit.capture_at
+            chunks.append(
+                go_session.chunk(
+                    unit.wav,
+                    capture,
+                    policy.provider_service if policy.stt_route == 'provider' else 'gpu',
+                    {
+                        'engine_epoch': pin.epoch,
+                        'privacy_generation': context.generation,
+                        'language': language or 'multi',
+                        'source': source,
+                        'client_device_id': device or '',
+                        'conversation_id': seed.conversation_id or '',
+                        'is_locked': locked,
+                        'fresh': seed.priority == Priority.FRESH,
+                        'untrusted_capture': bool(getattr(unit, 'recovery_id', None)),
+                    },
+                )
+            )
+    finally:
+        if hasattr(iterator, 'close'):
+            await run_blocking(sync_executor, iterator.close)
+    if not chunks:
+        return covered_response()
+    receipt = await run_blocking(sync_executor, go_session.submit, uid, chunks, len(paths), lane)
+    if evidence is not None and receipt['disposition'] == 'accepted':
+        evidence.batch_accepted = True
+    return start_response(
+        {
+            'job_id': receipt['upload_id'],
+            'status': 'queued',
+            'total_files': len(paths),
+            'total_segments': len(chunks),
+            'poll_after_ms': 3000,
+            'lane': lane,
+        }
+    )
+
+
 async def _admit_go(
     store,
     pin: EnginePin,
@@ -984,6 +1037,67 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
+        if go_session.configured() and not byok_enabled and not previous:
+            pin = await run_blocking(db_executor, store.run, lambda tx: read_pin(tx.get('owners', owner_key(uid))))
+            if pin.admits_go:
+                phase = 'go_session_admit'
+                if repair_job_id or _coalescing_group is not None:
+                    return _sync_unavailable_response()
+                go_language = target.get('language') or user.get('language') or 'multi'
+                go_route, go_provider, _ = _select_intake_route(
+                    go_language,
+                    uid=uid,
+                    byok=False,
+                    policy=policy,
+                    mode=mode,
+                    vendor_table=vendor_table,
+                    store=store,
+                    priority=int(seed.priority),
+                    sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
+                )
+                go_policy = replace(
+                    policy,
+                    stt_route='provider' if go_provider else 'parakeet',
+                    provider_service=go_route.provider_service if go_provider else 'none',
+                )
+                if decode is None:
+                    decode_go = upload_decoder(uid, client_device_id, intake_context)
+
+                    def session_decode(maximum):
+                        return decode_for_intake(
+                            paths,
+                            maximum,
+                            uid,
+                            _source_decode_context(
+                                intake_context,
+                                client_device_id,
+                                source,
+                                should_lock,
+                                False,
+                                conversation_id,
+                                False,
+                                None,
+                            ),
+                            decoder=decode_go,
+                        )
+
+                else:
+                    session_decode = decode
+                return await _admit_session_upload(
+                    uid,
+                    paths,
+                    session_decode,
+                    pin,
+                    context,
+                    seed,
+                    go_policy,
+                    go_language,
+                    source,
+                    client_device_id,
+                    should_lock,
+                    lane,
+                    evidence,
+                )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark
         # uploads, or accidentally admitting a second GPU job.
@@ -1437,6 +1551,8 @@ async def accept_upload(
             ),
         )
         if isinstance(outcome, EnginePin):
+            if go_session.configured():
+                return _sync_unavailable_response()
             phase = 'go_admit'
             return await _admit_go(
                 store,
