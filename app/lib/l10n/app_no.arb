@@ -5014,5 +5014,11 @@
     "newOwnerOfferFinePrint": "{price} belastes i dag. Fornyes til {regular}/år med mindre du avbryter under Innstillinger > Abonnement og forbruk.",
     "newOwnerOfferRowMinutesMeta": "Første år med Pro for {price} frem til {date}",
     "newOwnerOfferLastDayTitle": "Siste dag med prisen for nye eiere",
-    "newOwnerOfferLastDayMeta": "Tilbudet på {price} for første år med Pro avsluttes {date}"
+    "newOwnerOfferLastDayMeta": "Tilbudet på {price} for første år med Pro avsluttes {date}",
+    "captureStallPhoneTitle": "Recordings aren't uploading",
+    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
+    "captureStallPhoneFix": "Fix",
+    "captureStallDeviceTitle": "Audio is stuck on your Omi",
+    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
+    "captureStallDeviceRetry": "Retry"
 }

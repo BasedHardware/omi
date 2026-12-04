@@ -12520,5 +12520,11 @@
     "newOwnerOfferFinePrint": "ಇಂದು {price} ಶುಲ್ಕ ವಿಧಿಸಲಾಗುತ್ತದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳು > ಯೋಜನೆ ಮತ್ತು ಬಳಕೆ ಯಲ್ಲಿ ರದ್ದು ಮಾಡದಿದ್ದರೆ {regular}/ವರ್ಷ ದರದಲ್ಲಿ ನವೀಕರಿಸಲಾಗುತ್ತದೆ.",
     "newOwnerOfferRowMinutesMeta": "Pro ನ ಮೊದಲ ವರ್ಷ {price} ಗೆ, {date} ರವರೆಗೆ",
     "newOwnerOfferLastDayTitle": "ಹೊಸ ಮಾಲೀಕರ ಬೆಲೆಯ ಕೊನೆಯ ದಿನ",
-    "newOwnerOfferLastDayMeta": "{price} ಗೆ Pro ನ ಮೊದಲ ವರ್ಷದ ಆಫರ್ {date} ರಂದು ಮುಕ್ತಾಯ"
+    "newOwnerOfferLastDayMeta": "{price} ಗೆ Pro ನ ಮೊದಲ ವರ್ಷದ ಆಫರ್ {date} ರಂದು ಮುಕ್ತಾಯ",
+    "captureStallPhoneTitle": "Recordings aren't uploading",
+    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
+    "captureStallPhoneFix": "Fix",
+    "captureStallDeviceTitle": "Audio is stuck on your Omi",
+    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
+    "captureStallDeviceRetry": "Retry"
 }

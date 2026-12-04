@@ -16748,4 +16748,26 @@ class AppLocalizationsBg extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Цената $price за първата година Pro изтича на $date';
   }
+
+  @override
+  String get captureStallPhoneTitle => 'Recordings aren\'t uploading';
+
+  @override
+  String captureStallPhoneMessage(int minutes, int hours) {
+    return '$minutes min are waiting on your phone and haven\'t moved for $hours h.';
+  }
+
+  @override
+  String get captureStallPhoneFix => 'Fix';
+
+  @override
+  String get captureStallDeviceTitle => 'Audio is stuck on your Omi';
+
+  @override
+  String captureStallDeviceMessage(int minutes, int hours) {
+    return '$minutes min haven\'t come off your Omi for $hours h.';
+  }
+
+  @override
+  String get captureStallDeviceRetry => 'Retry';
 }
