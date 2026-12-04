@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-capture-stall-phone-queue.png",
+      "platform": "mobile-ios",
+      "description": "Home prompt slot, condition A: 'Recordings aren't uploading' with minutes waiting on the phone, hours without progress, and one Fix action",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-capture-stall-on-omi.png",
+      "platform": "mobile-ios",
+      "description": "Home prompt slot, condition B: 'Audio is stuck on your Omi' with minutes still on the device, hours without progress, and one Retry action",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-capture-stall-large-text.png",
+      "platform": "mobile-ios",
+      "description": "Condition A at large text: the Fix action stacks under the message with no overflow",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
