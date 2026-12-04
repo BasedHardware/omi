@@ -1,0 +1,9 @@
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS day,
+    round(100.0 * admitted / nullIf(batch, 0), 2) AS admitted_pct,
+    round(100.0 * recognized / nullIf(batch, 0), 2) AS recognized_pct,
+    round(100.0 * ordered / nullIf(batch, 0), 2) AS ordered_pct,
+    round(100.0 * written / nullIf(batch, 0), 2) AS written_pct,
+    round(100.0 * batch_both / nullIf(batch, 0), 2) AS batch_both_pct
+FROM conversation_readiness_daily_stages
+WHERE window_kind = 'day' AND {filters(toDateTime(start_epoch) AS timestamp)}
+ORDER BY day LIMIT 500

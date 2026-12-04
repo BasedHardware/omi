@@ -12504,5 +12504,11 @@
     "pairingDeviceStillConnecting": "עדיין מתחבר · השאר אותו ליד הטלפון שלך",
     "pairingDeviceTapToRetry": "הקש כדי לנסות שוב",
     "pairingStopConnecting": "עצור חיבור",
-    "pairingNotNearbyCount": "לא בסביבה ({count})"
+    "pairingNotNearbyCount": "לא בסביבה ({count})",
+    "recapRecordedTitle": "הוקלט",
+    "recapRecordedExplainer": "דיבור שהוקלט בשיחות של הסיכום הזה.",
+    "recapScreenTimeTitle": "זמן מסך",
+    "recapScreenTimeExplainer": "מ-Omi ל-Mac. הפסקות של יותר מ-5 דקות לא נספרות.",
+    "recapNoMemories": "אין זיכרונות חדשים בסיכום הזה.",
+    "recapNoTasks": "אין משימות חדשות בסיכום הזה."
 }

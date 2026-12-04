@@ -5033,5 +5033,11 @@
     "pairingDeviceStillConnecting": "Hâlâ bağlanıyor · telefonunuzun yanına koyun",
     "pairingDeviceTapToRetry": "Tekrar denemek için dokunun",
     "pairingStopConnecting": "Bağlanmayı durdurun",
-    "pairingNotNearbyCount": "Yakında değil ({count})"
+    "pairingNotNearbyCount": "Yakında değil ({count})",
+    "recapRecordedTitle": "Kaydedildi",
+    "recapRecordedExplainer": "Bu özetin görüşmelerinde kaydedilen konuşma.",
+    "recapScreenTimeTitle": "Ekran süresi",
+    "recapScreenTimeExplainer": "Mac için Omi'den. 5 dakikadan uzun molalar sayılmaz.",
+    "recapNoMemories": "Bu özette yeni anı yok.",
+    "recapNoTasks": "Bu özette yeni görev yok."
 }

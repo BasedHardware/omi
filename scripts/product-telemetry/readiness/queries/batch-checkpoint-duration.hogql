@@ -1,0 +1,9 @@
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS day,
+    round(max(if(stage_key = 'admitted', @@stat@@, NULL)) / 60.0, 4) AS admitted_minutes,
+    round(max(if(stage_key = 'recognized', @@stat@@, NULL)) / 60.0, 4) AS recognized_minutes,
+    round(max(if(stage_key = 'ordered', @@stat@@, NULL)) / 60.0, 4) AS ordered_minutes,
+    round(max(if(stage_key = 'written', @@stat@@, NULL)) / 60.0, 4) AS written_minutes,
+    round(max(if(stage_key = 'record_tail', @@stat@@, NULL)) / 60.0, 4) AS record_tail_minutes
+FROM conversation_batch_checkpoint_times
+WHERE window_kind = 'day' AND measurement = '@@mode@@' AND {filters(toDateTime(start_epoch) AS timestamp)}
+GROUP BY day ORDER BY day LIMIT 500

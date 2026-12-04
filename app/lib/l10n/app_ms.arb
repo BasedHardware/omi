@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Masih menyambung · letakkan ia di sebelah telefon anda",
     "pairingDeviceTapToRetry": "Ketik untuk cuba lagi",
     "pairingStopConnecting": "Hentikan penyambungan",
-    "pairingNotNearbyCount": "Tidak berdekatan ({count})"
+    "pairingNotNearbyCount": "Tidak berdekatan ({count})",
+    "recapRecordedTitle": "Rakaman",
+    "recapRecordedExplainer": "Pertuturan yang dirakam dalam perbualan ringkasan ini.",
+    "recapScreenTimeTitle": "Masa skrin",
+    "recapScreenTimeExplainer": "Daripada Omi untuk Mac. Rehat lebih 5 minit tidak dikira.",
+    "recapNoMemories": "Tiada kenangan baharu dalam ringkasan ini.",
+    "recapNoTasks": "Tiada tugas baharu dalam ringkasan ini."
 }

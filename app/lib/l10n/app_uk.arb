@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Триває підключення · тримайте пристрій поруч із телефоном",
     "pairingDeviceTapToRetry": "Торкніться, щоб спробувати ще раз",
     "pairingStopConnecting": "Скасувати підключення",
-    "pairingNotNearbyCount": "Немає поруч ({count})"
+    "pairingNotNearbyCount": "Немає поруч ({count})",
+    "recapRecordedTitle": "Записано",
+    "recapRecordedExplainer": "Мовлення, записане в розмовах цього підсумку.",
+    "recapScreenTimeTitle": "Екранний час",
+    "recapScreenTimeExplainer": "З Omi для Mac. Перерви понад 5 хвилин не враховуються.",
+    "recapNoMemories": "У цьому підсумку немає нових спогадів.",
+    "recapNoTasks": "У цьому підсумку немає нових завдань."
 }

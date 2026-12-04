@@ -219,6 +219,16 @@
       "basis": "planning-bound",
       "source": "backend/docs/runbooks/conversations-v3.md: one journal point read per transaction attempt, up to three attempts. No listing or scheduled reads. The daily planning envelope is twenty individually approved commands; the owner and source reads are bounded separately by the runbook.",
       "reviewed": "2026-11-20"
+    },
+    {
+      "collection": "batch_pipeline_privacy_global",
+      "owner": "Goal: Margin (Firestore) / SCA-3508",
+      "unit": "one serving process-minute with BPP_CERT_MODE shadow or on",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 288000,
+      "basis": "planning-bound",
+      "source": "backend/database/batch_privacy_cert.py global_epoch: one nontransactional get of the single epoch document per process and Firestore database, cached 60 s; an unreadable document is retried after 5 s, so at most 12 reads per process-minute during an outage. 288000/day bounds 200 concurrent serving processes. Written only by the operator script backend/scripts/bpp_cert_epoch.py (provision once, freeze, restore), never by serving code. Off mode reads nothing.",
+      "reviewed": "2026-12-03"
     }
   ],
   "dynamic": [
@@ -425,6 +435,18 @@
       "basis": "planning-bound",
       "source": "SCA-2195: COUNT only, no row fetches, <=24 samples/day/environment = <=48000 index-read units/day for two environments; no per-scrape query. Revisit planning envelope above 1M stock.",
       "reviewed": "2026-11-14"
+    },
+    {
+      "site": "backend/database/batch_pipeline_projection_outbox.py",
+      "expression": "f'{namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Batch pipeline projection",
+      "unit": "one elected due-page query",
+      "reads_per_unit_budget": 201,
+      "reads_per_day_budget": 6946560,
+      "basis": "planning-bound",
+      "source": "The elected scanner in utils/batch_pipeline/projection_outbox.py reads one page per five-second poll. Each page returns at most 200 documents. Allow one additional index read unit per page. Two namespaces at 17280 full pages per day each give 6946560 read units. A recent page uses an existing poll. Compare measured due-query reads during catch-up and leader changes. Delivery transactions and lease traffic are separate from this query.",
+      "reviewed": "2026-12-03"
     },
     {
       "site": "backend/database/outbox_provider_stt.py",

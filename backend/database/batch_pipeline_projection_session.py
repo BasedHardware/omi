@@ -251,7 +251,7 @@ class ProjectionSession:
                     expected_generation=self.binding.privacy_generation,
                     verified_out=checked,
                     live_version_out=versions,
-                    shared_owner_cache=True,
+                    cert_site='projection_session',
                 )
         except BatchPrivacyBlocked as error:
             refused = True
