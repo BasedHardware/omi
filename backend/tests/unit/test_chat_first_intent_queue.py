@@ -1,9 +1,10 @@
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 from database.chat_first_intent_queue import drain_intent_batch, sort_ready_intents
-from database.durable_queue import ProcessOutcome
+from database.durable_queue import OutcomeKind, ProcessOutcome
 
 
 class DummyIntent:
@@ -14,9 +15,12 @@ class DummyIntent:
 
 
 class TestChatFirstIntentQueue(unittest.TestCase):
-    def test_sort_ready_intents_empty(self):
-        res = sort_ready_intents([], priority_of=lambda x: 0)
-        self.assertEqual(res, [])
+    def test_sort_ready_intents_none_input_raises(self):
+        # Replaces test_sort_ready_intents_empty: a None input must fail loudly
+        # now that the `if not intents: return []` early return is gone.
+        # Fails on main (early return silently swallows it).
+        with self.assertRaises(TypeError):
+            sort_ready_intents(None, priority_of=lambda x: 0)
 
     def test_sort_ready_intents_ordering(self):
         t1 = datetime(2026, 9, 30, 10, 0, 0, tzinfo=timezone.utc)
@@ -34,13 +38,31 @@ class TestChatFirstIntentQueue(unittest.TestCase):
         # i2 (priority 1, created earlier t1) -> i3 (priority 1, created later t3) -> i1 (priority 2)
         self.assertEqual([i.intent_id for i in sorted_intents], ["id2", "id3", "id1"])
 
-    @patch("database.chat_first_intent_queue.drain_isolated")
-    def test_drain_intent_batch(self, mock_drain_isolated):
-        items = ["item1", "item2"]
+    def test_sort_ready_intents_missing_created_at_raises(self):
+        # Missing attribute must fail loudly now that the getattr fallback is gone.
+        # Fails on main (getattr silently substitutes None).
+        intent = SimpleNamespace(intent_id="id1")
+        with self.assertRaises(AttributeError):
+            sort_ready_intents([intent], priority_of=lambda x: 0)
+
+    def test_sort_ready_intents_none_created_at_orders_by_item_id(self):
+        # All-None created_at: ordering falls back to item_id.
+        i1 = DummyIntent(intent_id="b", created_at=None, priority_val=1)
+        i2 = DummyIntent(intent_id="a", created_at=None, priority_val=1)
+        ordered = sort_ready_intents([i1, i2], priority_of=lambda x: x.priority_val)
+        self.assertEqual([i.intent_id for i in ordered], ["a", "b"])
+
+    def test_drain_intent_batch(self):
+        # One ack outcome per item in the returned list.
+        # Fails on main (drain_intent_batch returns None there).
+        items = ["item1", "item2", "item3"]
         process_fn = MagicMock(return_value=ProcessOutcome.ack())
 
-        drain_intent_batch(items, process_fn)
-        mock_drain_isolated.assert_called_once_with(items, process_fn)
+        results = drain_intent_batch(items, process_fn)
+
+        self.assertEqual(len(results), len(items))
+        self.assertEqual([r.item for r in results], items)
+        self.assertTrue(all(r.outcome.kind == OutcomeKind.ACK for r in results))
 
 
 if __name__ == "__main__":
