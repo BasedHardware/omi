@@ -3,6 +3,7 @@ package batchfollow
 import (
 	"context"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
@@ -123,15 +124,15 @@ func (s Store) donors(ctx context.Context, g queue.Guarded, part batch.FollowupP
 func (s Store) DispatchV3(ctx context.Context, g queue.Guarded, part batch.FollowupPart) error {
 	for _, from := range part.Outputs {
 		op := g.Operation("v3:" + from)
-		owed, err := s.markV3(ctx, g, part, from, op)
+		name, err := s.markV3(ctx, g, part, from, op, false)
 		if err != nil {
 			return err
 		}
-		if owed {
+		if name != "" {
 			if s.Tasks == nil {
 				return ErrConfiguration
 			}
-			if err := s.Tasks.WakeV3(ctx, g, g.Tenant(), op); err != nil {
+			if err := s.Tasks.WakeV3(ctx, g, g.Tenant(), name); err != nil {
 				return err
 			}
 		}
@@ -139,14 +140,14 @@ func (s Store) DispatchV3(ctx context.Context, g queue.Guarded, part batch.Follo
 	return nil
 }
 
-func (s Store) markV3(ctx context.Context, g queue.Guarded, part batch.FollowupPart, from, op string) (bool, error) {
+func (s Store) markV3(ctx context.Context, g queue.Guarded, part batch.FollowupPart, from, op string, playback bool) (string, error) {
 	uid := g.Tenant()
 	ledger, err := s.ledger(part)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	now := s.Clock.Now().UTC()
-	owed := false
+	var name string
 	err = s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
 		row, err := readLedger(tx, ledger)
 		if err != nil {
@@ -156,23 +157,43 @@ func (s Store) markV3(ctx context.Context, g queue.Guarded, part batch.FollowupP
 		if err != nil {
 			return err
 		}
-		ops := field[document](field[document](row, "batch_go"), "v3")
-		owed = current["recording"] == true
-		if !owed || ops[op] != nil {
+		name = ""
+		if current["recording"] != true {
 			return nil
 		}
-		ref, err := docstore.Doc("users", uid, "conversations", cid)
-		if err != nil {
+		ops := field[document](field[document](row, "batch_go"), "v3")
+		if previous := field[string](ops, op); previous != "" {
+			name = previous
+			return nil
+		}
+		name = v3TaskName(uid, cid, now, playback)
+		if err := markPending(tx, uid, cid, current, now); err != nil {
 			return err
 		}
-		since := field[time.Time](current, "v3_pending_since")
-		if since.IsZero() {
-			since = now
-		}
-		if err := tx.Update(ref, document{"v3_pending": true, "v3_pending_since": since}); err != nil {
-			return err
-		}
-		return tx.Update(ledger, document{"batch_go.v3." + op: true})
+		return tx.Update(ledger, document{"batch_go.v3." + op: name})
 	})
-	return owed, err
+	return name, err
+}
+
+func markPending(tx *docstore.Tx, uid, cid string, current document, now time.Time) error {
+	since := field[time.Time](current, "v3_pending_since")
+	if current["v3_pending"] == true && !since.IsZero() {
+		return nil
+	}
+	ref, err := docstore.Doc("users", uid, "conversations", cid)
+	if err != nil {
+		return err
+	}
+	if since.IsZero() {
+		since = now
+	}
+	return tx.Update(ref, document{"v3_pending": true, "v3_pending_since": since})
+}
+
+func v3TaskName(uid, cid string, now time.Time, playback bool) string {
+	name := "conversations-v3-" + digest(uid)[:32] + "-" + strconv.FormatInt(now.Unix()/60, 10)
+	if playback {
+		name += "-wake-" + digest("sync-playback:" + cid)[:32]
+	}
+	return name
 }

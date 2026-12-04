@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"google.golang.org/api/cloudtasks/v2"
@@ -17,8 +18,10 @@ import (
 // NamedTasks only creates named delivery hints. The Python outbox or v3
 // pending record owns the work and the receiving Python service runs it.
 type NamedTasks struct {
-	Client *cloudtasks.Service
-	V3     Dispatch
+	Client   *cloudtasks.Service
+	Project  string
+	Location string
+	V3       Dispatch
 }
 
 type taskPayload struct {
@@ -39,7 +42,7 @@ func (n NamedTasks) WakeV3(ctx context.Context, g queue.Guarded, owner, wakeName
 	if g.Tenant() != owner {
 		return ErrConfiguration
 	}
-	return n.send(ctx, g, n.V3, "conversations-v3-"+wakeName, time.Time{}, taskPayload{Owner: owner})
+	return n.send(ctx, g, n.V3, wakeName, time.Time{}, taskPayload{Owner: owner})
 }
 
 func (n NamedTasks) send(ctx context.Context, g queue.Guarded, d Dispatch, name string, due time.Time, payload taskPayload) error {
@@ -49,12 +52,19 @@ func (n NamedTasks) send(ctx context.Context, g queue.Guarded, d Dispatch, name 
 	if n.Client == nil || d.Queue == "" || d.Handler == "" || d.Audience == "" || d.InvokerSA == "" {
 		return ErrConfiguration
 	}
+	parent := d.Queue
+	if !strings.HasPrefix(parent, "projects/") {
+		if !component(n.Project) || !component(n.Location) || !component(parent) {
+			return ErrConfiguration
+		}
+		parent = "projects/" + n.Project + "/locations/" + n.Location + "/queues/" + parent
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return ErrConfiguration
 	}
 	task := &cloudtasks.Task{
-		Name: d.Queue + "/tasks/" + name,
+		Name: parent + "/tasks/" + name,
 		HttpRequest: &cloudtasks.HttpRequest{
 			Url: d.Handler, HttpMethod: http.MethodPost,
 			Headers:   map[string]string{"Content-Type": "application/json"},
@@ -65,7 +75,7 @@ func (n NamedTasks) send(ctx context.Context, g queue.Guarded, d Dispatch, name 
 	if !due.IsZero() {
 		task.ScheduleTime = due.Format(time.RFC3339)
 	}
-	_, err = n.Client.Projects.Locations.Queues.Tasks.Create(d.Queue, &cloudtasks.CreateTaskRequest{Task: task}).Context(ctx).Do()
+	_, err = n.Client.Projects.Locations.Queues.Tasks.Create(parent, &cloudtasks.CreateTaskRequest{Task: task}).Context(ctx).Do()
 	if err == nil {
 		return nil
 	}

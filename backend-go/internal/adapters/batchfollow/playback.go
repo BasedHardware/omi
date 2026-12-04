@@ -225,14 +225,14 @@ func (s Store) PublishPlayback(ctx context.Context, g queue.Guarded, part batch.
 		return canonical, err
 	}
 	op := g.Operation("playback-v3")
-	owed, err := s.markV3(ctx, g, part, target, op)
-	if err != nil || !owed {
+	name, err := s.markV3(ctx, g, part, target, op, true)
+	if err != nil || name == "" {
 		return canonical, err
 	}
 	if s.Tasks == nil {
 		return "", ErrConfiguration
 	}
-	return canonical, s.Tasks.WakeV3(ctx, g, g.Tenant(), op)
+	return canonical, s.Tasks.WakeV3(ctx, g, g.Tenant(), name)
 }
 
 func (s Store) updateManifest(ctx context.Context, g queue.Guarded, part batch.FollowupPart, target string, expected any, files []document) (string, error) {
