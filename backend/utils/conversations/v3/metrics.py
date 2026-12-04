@@ -214,6 +214,10 @@ def _observe_by_experiment(histogram, kind, seconds, uid):
         histogram.labels(kind, experiment, experiment_arm(experiment, uid)).observe(seconds)
 
 
+# Fine around the Finish objective (p50 <= 20 s, p90 < 60 s) for the new per-stage histograms.
+FINISH_STAGE_BUCKETS = (1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 300, 600, 1800, 3600, 7200)
+
+
 # One sample per eligible Finish at its first visible Home settlement. Stale stamps are dropped.
 FINISH_TO_VISIBLE = Histogram(
     'omi_conversations_v3_finish_to_visible_seconds',
@@ -238,6 +242,31 @@ def observe_finish_to_visible(path, seconds, uid):
     FINISH_TO_VISIBLE.labels(path).observe(seconds)
     _observe_by_experiment(FINISH_TO_VISIBLE_BY_ARM, path, seconds, uid)
 
+
+# The manual Finish timeline (utils.conversations.v3.finish_timeline), one sample per stage per Finish. Static
+# labels only: stage and the stamp's path, never a uid or conversation id. Series are created on first observation,
+# not pre-initialized: only backend-sync and backend-integration observe them, and every other process importing
+# this module would otherwise export 18 buckets x 24 series of zeros.
+FINISH_TIMELINE_STAGES = (
+    'admitted',
+    'transcript_fast',
+    'builder_started',
+    'card_finished',
+    'notes_started',
+    'summary_visible',
+)
+FINISH_STAGE = Histogram(
+    'omi_conversations_v3_finish_stage_seconds',
+    'Stamped Finish request to each stage of its manually ended card, by stage and Finish path',
+    ['stage', 'path'],
+    buckets=FINISH_STAGE_BUCKETS,
+)
+MANUAL_END_STAGE = Histogram(
+    'omi_conversations_v3_manual_end_stage_seconds',
+    'A manually ended recording or card\'s end (finished_at) to each stage of the card, by stage',
+    ['stage'],
+    buckets=FINISH_STAGE_BUCKETS,
+)
 
 BATCH_MANUAL_END = Counter(
     'omi_conversations_v3_batch_manual_end_total',

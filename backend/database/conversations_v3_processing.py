@@ -34,6 +34,7 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.conversations.v3 import Conflict, policy
 from utils.conversations import summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
+from utils.conversations.v3 import finish_timeline
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.encryption import encrypt, decrypt
 
@@ -392,6 +393,8 @@ def settle_processing(
     # The committed attempt's Finish-to-visible sample; each attempt of the transaction body resets it.
     finish_latency: list = []
     done_rows: list = []
+    # The committed attempt's row when it first shows as a visible manual-end card (Finish timeline).
+    shown_ended: list = []
 
     repairs = []
 
@@ -399,6 +402,7 @@ def settle_processing(
     def settle(tx):
         finish_latency.clear()
         done_rows.clear()
+        shown_ended.clear()
         repairs.clear()
         snapshot = ref.get(transaction=tx)
         row = snapshot.to_dict() or {}
@@ -458,6 +462,8 @@ def settle_processing(
             if first_home_settle:
                 kind = row.get('kind') if row.get('kind') in metrics.MANUAL_END_KINDS else 'other'
                 manual_visibility = ('visible' if visible else 'hidden', kind)
+                if visible:
+                    shown_ended.append(row)
             stamp = row.get(FINISH_STAMP_FIELD)
             sample = None
             if visible and isinstance(stamp, dict):
@@ -535,6 +541,8 @@ def settle_processing(
         metrics.safe_metric(lambda: metrics.observe_end_to_done(row, 'settle'))
     for path, seconds in finish_latency:
         metrics.safe_metric(lambda: metrics.observe_finish_to_visible(path, seconds, uid))
+    for row in shown_ended:
+        finish_timeline.observe('summary_visible', row)
     if settled and word_floor_outcomes is not None:
         metrics.safe_metric(lambda: metrics.observe_word_floor(*word_floor_outcomes))
     return armed

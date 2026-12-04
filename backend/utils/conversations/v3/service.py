@@ -78,6 +78,7 @@ from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, reder
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
 from utils.conversations.v3 import end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
+from utils.conversations.v3 import finish_timeline
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -794,6 +795,9 @@ async def _after_projection(
             # wake's own name, retried while the builder is busy.
             unscheduled |= not await _wake_settlement(uid, now + RACE_RETRY)
     metrics.observe_projection_rows(rows, existing, now)
+    if not derive:
+        for row in rows:
+            finish_timeline.observe_card_finished(row, existing.get(row['id']) or {}, pass_started=now)
     if not derive and not on_open and live_title_enabled():
         for row in rows:
             if policy.live_title_candidate(row) and not row.get(policy.LIVE_TITLE_STATE):
@@ -2184,6 +2188,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         lifecycle.complete(uid, row['id'])
     else:
         notes = True
+        finish_timeline.observe_notes_started(row)
         persisted = []
 
         def summary_persisted(current):
