@@ -197,12 +197,15 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
     sources, conversation_inputs = collect_sources(uid, now)
     if sources.total_items() == 0:
         raise RefreshError('ai_profile_insufficient_data')
-    synthesis = profile_llm.synthesize_ai_user_profile(
-        uid,
-        sources,
-        past_profiles=[previous_text] if previous_text else [],
-        latest_past_user_edited=previous.get('source') == SOURCE_USER_EDIT,
-    )
+    try:
+        synthesis = profile_llm.synthesize_ai_user_profile(
+            uid,
+            sources,
+            past_profiles=[previous_text] if previous_text else [],
+            latest_past_user_edited=previous.get('source') == SOURCE_USER_EDIT,
+        )
+    except profile_llm.ProfileSynthesisInsufficientCredits as error:
+        raise RefreshError('ai_profile_synthesis_insufficient_credits') from error
     if synthesis is None:
         raise RefreshError('ai_profile_synthesis_failed')
     stamp = now.isoformat()

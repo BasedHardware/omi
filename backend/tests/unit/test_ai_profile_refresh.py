@@ -171,6 +171,13 @@ def test_failures_never_write_or_raise(wired, monkeypatch):
     monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', lambda *a, **k: None)
     assert refresh.refresh_if_stale(UID) == 'ai_profile_synthesis_failed'
 
+    def insufficient_credits(*_args, **_kwargs):
+        raise refresh.profile_llm.ProfileSynthesisInsufficientCredits('spent')
+
+    monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', insufficient_credits)
+    assert refresh.refresh_if_stale(UID) == 'ai_profile_synthesis_insufficient_credits'
+    assert store.writes == []
+
     monkeypatch.setattr(refresh, 'collect_sources', lambda uid, now=None: (refresh.profile_llm.ProfileSources(), ()))
     assert refresh.refresh_if_stale(UID) == 'ai_profile_insufficient_data'
 
