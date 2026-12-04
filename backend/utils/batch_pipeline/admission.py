@@ -212,6 +212,17 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # priority: fresh-lane catch-up leases at RECENT after fresh
             # uploads but keeps the fresh-audio fair-use checks.
             fresh_lane = intake['lane'] == 'fresh' if intake.get('lane') else int(job['priority']) == 0
+            duration = 0.0
+            if intake_missing:
+                # The upload total is gone with its intake; the unit's own
+                # audio length is a durable upper bound for its speech. Without
+                # one nothing can price the unit, in either lane: record a
+                # bounded hold (long retry) instead of an unevaluated loop.
+                duration = _positive_seconds(job.get('duration_seconds'))
+                if duration <= 0:
+                    retries[segment] = INTAKE_MISSING_HOLD_SECONDS
+                    held_reason[segment] = INTAKE_MISSING
+                    continue
             # Without its intake a unit's lane is unknown (fresh catch-up also
             # leases at RECENT), so it gets the fresh checks and, unless its
             # priority proves it fresh, the backfill reservation as well.
@@ -233,18 +244,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             if not fresh_lane:
                 # Speech is unknown before GPU VAD. Reserve an upper bound
                 # once per content key using the exact existing Redis guard.
-                if intake_missing:
-                    # The upload total is gone with its intake; the unit's own
-                    # audio length is a durable upper bound for its speech.
-                    duration = _positive_seconds(job.get('duration_seconds'))
-                    if duration <= 0:
-                        # Nothing durable can ever price this unit: record a
-                        # decision (a bounded hold, long retry) instead of an
-                        # unevaluated 300 s loop. It never grants compute.
-                        retries[segment] = INTAKE_MISSING_HOLD_SECONDS
-                        held_reason[segment] = INTAKE_MISSING
-                        continue
-                else:
+                if not intake_missing:
                     duration = float(intake.get('total_audio_seconds', 0))
                 if not binding.get('content_id'):
                     unevaluated = 'no_content_id'
@@ -256,7 +256,10 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     'backfill_reservation',
                     reserve_backfill_speech,
                     job['owner_id'],
-                    binding['content_id'],
+                    # The guard charges a key once. With the intake, one charge
+                    # covers the whole upload; without it each unit carries
+                    # only its own length, so each charges its own key.
+                    f"{binding['content_id']}:unit:{segment}" if intake_missing else binding['content_id'],
                     math.ceil(duration * 1000),
                 )
                 if not reservation.allowed:
