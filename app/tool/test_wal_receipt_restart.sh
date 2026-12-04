@@ -5,6 +5,6 @@ cd "$(dirname "$0")/.."
 WAL_RECEIPT_TEST_DIRECTORY="$(mktemp -d)"
 export WAL_RECEIPT_TEST_DIRECTORY
 trap 'rm -rf "$WAL_RECEIPT_TEST_DIRECTORY"' EXIT
-flutter test --no-pub tool/wal_receipt_restart_test.dart
+flutter test --no-pub test/support/wals/receipt_restart_phase.dart
 test -s "$WAL_RECEIPT_TEST_DIRECTORY/admitted.json"
-flutter test --no-pub tool/wal_receipt_restart_test.dart
+flutter test --no-pub test/support/wals/receipt_restart_phase.dart
