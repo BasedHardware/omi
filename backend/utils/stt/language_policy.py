@@ -20,6 +20,7 @@ from config.stt_provider_policy import (
     soniox_accepts_language_hint,
 )
 from config.policy.listen import current_listen_policy, hintable_allocation, listen_value
+from config.refactor_modes import default_on
 from database.live_language_profile import append_live_language_session
 from langdetect import DetectorFactory, detect_langs
 from utils.executors import db_executor, run_blocking, start_background_task, sync_executor
@@ -27,6 +28,10 @@ from utils.stt.live_metrics import LANGUAGE_CONSTRAINT, OUTPUT_LANGUAGE_SEGMENTS
 
 logger = logging.getLogger(__name__)
 MIN_LETTERS = 24
+# A letter of an unspaced script (Han, kana, Hangul, Thai) carries about a word: it counts this many letters
+# toward MIN_LETTERS when a provider-labelled segment is weighed as language evidence (about 8 characters).
+UNSPACED_LETTER_WEIGHT = 3
+_UNSPACED = re.compile(r'[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]')
 MIN_PROBABILITY = 0.95
 MAX_PENDING_DETECTIONS = 32
 MAX_DETECTION_CHARS = 512
@@ -176,6 +181,19 @@ def connection_constraint(provider: str, language: str, profile: LiveLanguagePro
     return 'forced' if language and language != 'multi' else 'auto'
 
 
+def learning_evidence_required() -> bool:
+    """Kill switch (on): provider-labelled segments teach the learned profile only with MIN_LETTERS of text.
+
+    A provider labels every segment, a laugh transcribed as two kana included; counting those taught English
+    speakers' profiles Japanese and moved their batch audio off Parakeet. Off restores counting every label."""
+    return default_on('STT_LANGUAGE_LEARNING_EVIDENCE_REQUIRED')
+
+
+def evidence_letters(text: str) -> int:
+    """Letters of language evidence in ``text``; an unspaced-script letter weighs UNSPACED_LETTER_WEIGHT."""
+    return sum(UNSPACED_LETTER_WEIGHT if _UNSPACED.match(c) else 1 for c in text if c.isalpha())
+
+
 def classify_output(
     text: str, profile: LiveLanguageProfile, provider_language: str | None = None
 ) -> tuple[str, str | None]:
@@ -229,13 +247,14 @@ class LiveLanguageObservations:
         self.constraints.add(constraint)
         LANGUAGE_CONSTRAINT.labels(provider, constraint, self.profile.primary_group, self.profile.arm).inc()
 
-    def _record(self, provider: str, result: tuple[str, str | None]) -> None:
+    def _record(self, provider: str, result: tuple[str, str | None], *, learn: bool = True) -> None:
         conformance, code = result
         code = canonical_language(code) if code else None
         self.counts[conformance] += 1
         if conformance == 'out_of_profile' and code:
             self.out_codes[code] += 1
-        if code:
+        # Conformance telemetry keeps every label; only evidence-bearing segments teach the persisted profile.
+        if code and learn:
             self.language_counts[code] += 1
         OUTPUT_LANGUAGE_SEGMENTS.labels(
             provider, self.profile.primary_group, self.profile.arm, conformance, self.profile.source
@@ -252,7 +271,8 @@ class LiveLanguageObservations:
             or (not self.profile.expected and not self.profile.learning_enabled)
             or sum(c.isalpha() for c in text) < MIN_LETTERS
         ):
-            self._record(provider, classify_output(text, self.profile, language))
+            learn = not language or not learning_evidence_required() or evidence_letters(text) >= MIN_LETTERS
+            self._record(provider, classify_output(text, self.profile, language), learn=learn)
             return
         if len(self.pending) >= MAX_PENDING_DETECTIONS:
             self._record(provider, ('undetermined', None))

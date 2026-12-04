@@ -613,12 +613,23 @@ def modulate_batch_words(
             return [], language or 'multi'
         return []
 
+    from utils.stt.phantom_phrases import note_dropped, strip_credit_phrases
+
     words: List[Dict[str, Any]] = []
     language_votes: List[Tuple[str, int, float]] = []
+    phantom_only = False  # an utterance that was nothing but a subtitle credit
     for utt in utterances:
         text = utt.get('text', '').strip()
         if not text:
             continue
+        # Velma writes video-subtitle credits on near-silent audio; they are neither speech nor a language vote.
+        kept = strip_credit_phrases(text)
+        if kept != text:
+            note_dropped('modulate', whole=not kept)
+            if not kept:
+                phantom_only = True
+                continue
+            text = kept
 
         start_ms = utt.get('start_ms', 0)
         duration_ms = utt.get('duration_ms', 0)
@@ -640,14 +651,14 @@ def modulate_batch_words(
             language_votes.append((lang, len(text.split()), max(0, duration_ms)))
 
     top_text = result.get('text')
-    if not words and isinstance(top_text, str) and top_text.strip():
+    if not words and isinstance(top_text, str) and top_text.strip() and not phantom_only:
         # Transcript text with only blank utterances is contradictory; never return it as silence.
         raise RuntimeError('Modulate response with blank utterances must not carry transcript text')
 
     if return_language:
         # Tiny acknowledgments are noisy detection evidence. Only use them
         # when the provider supplied no longer transcribed utterance.
-        has_long_utterance = any(len(utt.get('text', '').split()) >= 3 for utt in utterances)
+        has_long_utterance = any(len(word['text'].split()) >= 3 for word in words)
         totals: Dict[str, Tuple[int, float]] = {}
         for lang, word_count, duration in language_votes:
             if has_long_utterance and word_count < 3:

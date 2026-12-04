@@ -51,6 +51,7 @@ LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
+SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -253,6 +254,15 @@ EXPERIMENTS = {
         'whole. In such an upload a unit is served fresh when its own audio ended at most 10 minutes before '
         'admission, not after it, and its capture clock is not flagged untrusted; the other units stay '
         'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
+    ),
+    SPEECH_FIRST_LID_FLAG_KEY: (
+        'Batch and legacy-sync language ID hear speech, never silence (utils/stt/batch_language.py speech_probe). '
+        'A unit or legacy segment is first scanned with the local strict VAD. With less than 1 s of speech it is '
+        'silence for routing: no paid language probe, frozen to the declared Parakeet language (else en), '
+        'transcribed by Parakeet, and never remembered as the conversation\'s multilingual decision. With speech, '
+        'the language probe is that packed speech instead of the raw first 30 s. Off: every unit is probed on its '
+        'raw first 30 s, where near-silence reads as Japanese, Norwegian or Swedish and the multilingual vendor '
+        'then writes invented text.'
     ),
     DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
         'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '

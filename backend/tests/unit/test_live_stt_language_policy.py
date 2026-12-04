@@ -424,3 +424,34 @@ def test_recorded_multilingual_hint_arm_keeps_its_policy_hash_and_hints(enabled)
         assert soniox_hints('multi', profile) == (['pt', 'en'] if enabled else [])
     finally:
         current_listen_policy.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_short_provider_labelled_noise_never_teaches_the_learned_profile(monkeypatch):
+    # A laugh transcribed as kana arrives labelled 'ja'; counting it taught English speakers Japanese.
+    observations = LiveLanguageObservations(LiveLanguageProfile.create('en', multi=True, uid='u'))
+    spawn = lambda coro, name: asyncio.create_task(coro, name=name)
+    for text in ('フフフフ。', 'うん。', 'いただきます。'):
+        observations.observe({'text': text, '_provider_language': 'ja'}, 'modulate', spawn)
+    assert observations.counts['out_of_profile'] == 3  # telemetry still sees every label
+    assert observations.language_counts == {}
+    # Real speech in an unspaced script teaches it: eight Han characters weigh 24 letters.
+    observations.observe({'text': '我们明天早上开会吧', '_provider_language': 'zh'}, 'soniox', spawn)
+    observations.observe({'text': 'a' * 24, '_provider_language': 'en'}, 'soniox', spawn)
+    observations.observe({'text': 'okay', '_provider_language': 'en'}, 'soniox', spawn)
+    await observations.summarize()
+    assert observations.language_counts == {'zh': 1, 'en': 1}
+
+
+def test_learning_evidence_kill_switch_restores_counting_every_label(monkeypatch):
+    monkeypatch.setenv('STT_LANGUAGE_LEARNING_EVIDENCE_REQUIRED', 'false')
+    observations = LiveLanguageObservations(LiveLanguageProfile.create('en', multi=True, uid='u'))
+    observations.observe({'text': 'うん。', '_provider_language': 'ja'}, 'modulate', lambda coro, name: None)
+    assert observations.language_counts == {'ja': 1}
+
+
+def test_evidence_letters_weighs_unspaced_scripts():
+    assert language_policy.evidence_letters('hello there') == 10
+    assert language_policy.evidence_letters('うん。') == 6
+    assert language_policy.evidence_letters('안녕하세요') == 15
+    assert language_policy.evidence_letters('123 !!') == 0

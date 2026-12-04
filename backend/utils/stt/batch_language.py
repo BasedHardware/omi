@@ -39,6 +39,16 @@ from utils.stt.vendor_guard import (
 )
 
 MAX_PROBE_SECONDS = 30
+# Speech-first LID (reliability experiment ``speech_first_lid``): a unit with less strict-VAD speech than this is
+# silence for routing. On owner audio every non-English vendor verdict came from such probes (0 s: en 81%, ja 9%,
+# nb/sv 8%; under 1 s: ja 53%), and the multilingual recognizer invents text on them. Self-LID never calls
+# less than this Parakeet-safe either (SELF_LID_MIN_SECONDS).
+SPEECH_FLOOR_SECONDS = 1.0
+# Strict VAD scans at most this much of a unit; a longer unit without speech in it keeps today's raw probe.
+SPEECH_SCAN_SECONDS = 600
+# A silent unit has no language. It goes to Parakeet, which returns nothing for noise: the declared language when
+# Parakeet serves it, else this one (it only selects the engine; Parakeet's output is not conditioned on it).
+SILENT_UNIT_LANGUAGE = 'en'
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
 MIN_CONFIDENCE = MIN_AUDIO_LID_CONFIDENCE
 LID_URL = 'https://platform.modulate.ai/api/velma-2-language-detection-batch'
@@ -62,6 +72,11 @@ PROBE_SECONDS = Counter(
 PROBE_OUTCOMES = Counter('omi_batch_pipeline_language_probe_total', 'One outcome per LID probe call', ['outcome'])
 # Sticky per-conversation multilingual decisions at sync intake: `reused` per unit that skipped its probe,
 # `miss` and `read_error` per upload read, `recorded`, `fenced` and `write_error` per write attempt.
+SPEECH_PROBES = Counter(
+    'omi_batch_pipeline_speech_probe_total',
+    'Speech-first LID: what strict VAD found in a unit before any language probe',
+    ['surface', 'outcome'],
+)
 DECISION_REUSE = Counter(
     'omi_batch_pipeline_language_decision_reuse_total',
     'Per-conversation multilingual LID decisions reused instead of probing',
@@ -410,13 +425,99 @@ def select_decision(language, decision, selector):
     return selected
 
 
-def resolve_file(language, path, *, selector, before_probe=None):
-    """Return the final provider before a sync segment's dispatch/accounting."""
+def speech_first_enabled(uid) -> bool:
+    """The ``speech_first_lid`` reliability experiment for this owner (off without a uid or a rule)."""
+    from config import reliability_experiments
+
+    return reliability_experiments.enabled(reliability_experiments.SPEECH_FIRST_LID_FLAG_KEY, uid)
+
+
+def speech_probe(wav: bytes, *, surface: str) -> tuple[bytes | None, float | None]:
+    """(Packed strict-VAD speech as a probe WAV of at most MAX_PROBE_SECONDS, speech seconds).
+
+    The probe is None when the unit has less than SPEECH_FLOOR_SECONDS of speech (silence for routing). Seconds is
+    None when the scan cannot decide: audio that is not 16 kHz mono PCM16, or a unit longer than the scan window
+    without speech in it. Callers then keep today's raw probe. A VAD failure raises; it is not silence.
+    """
+    from utils.stt.local_vad import offline_pcm_speech_segments
+
+    with wave.open(BytesIO(wav), 'rb') as source:
+        if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, 16000):
+            SPEECH_PROBES.labels(surface, 'unscanned').inc()
+            return None, None
+        total = source.getnframes()
+        pcm = source.readframes(SPEECH_SCAN_SECONDS * 16000)
+    spans = offline_pcm_speech_segments(pcm) if len(pcm) >= 2 else []
+    seconds = math.fsum(span['end'] - span['start'] for span in spans)
+    if seconds < SPEECH_FLOOR_SECONDS:
+        if total > SPEECH_SCAN_SECONDS * 16000:
+            SPEECH_PROBES.labels(surface, 'unscanned').inc()
+            return None, None
+        SPEECH_PROBES.labels(surface, 'silent').inc()
+        return None, seconds
+    speech = b''.join(pcm[int(span['start'] * 16000) * 2 : int(span['end'] * 16000) * 2] for span in spans)
+    output = BytesIO()
+    with wave.open(output, 'wb') as target:
+        target.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+        target.writeframes(speech[: MAX_PROBE_SECONDS * 32000])
+    SPEECH_PROBES.labels(surface, 'speech').inc()
+    return output.getvalue(), seconds
+
+
+def silent_decision(declared, seconds) -> 'LanguageDecision':
+    """A unit with no speech to classify: Parakeet in the declared language when it serves it, without a probe."""
+    language = normalized_stt_language(declared or '')
+    if language_class(language) != 'supported':
+        language = SILENT_UNIT_LANGUAGE
+    return LanguageDecision(language, 1.0, 'no_speech', seconds)
+
+
+async def speech_first_input(owner, declared, wav, strict_speech=None):
+    """(probe audio, silent decision or None) for one batch unit under ``speech_first_lid``.
+
+    ``strict_speech`` is the caller's own VAD verdict: True when ``wav`` is already packed speech, False when the
+    unit has none, None to scan here. Off for the owner, or a scan that cannot decide: the audio unchanged and no
+    decision. A VAD failure is not silence: it keeps today's raw probe.
+    """
+    from config import reliability_experiments
+    from utils.executors import run_blocking, sync_executor
+
+    if strict_speech is True:
+        return wav, None
+    await reliability_experiments.warm(owner, reliability_experiments.SPEECH_FIRST_LID_FLAG_KEY)
+    if not speech_first_enabled(owner):
+        return wav, None
+    if strict_speech is False:
+        return wav, silent_decision(declared, 0.0)
+    try:
+        speech, seconds = await run_blocking(sync_executor, speech_probe, wav, surface='batch')
+    except Exception:
+        return wav, None
+    if speech is None and seconds is not None:
+        return wav, silent_decision(declared, seconds)
+    return (wav if speech is None else speech), None
+
+
+def resolve_file(language, path, *, selector, before_probe=None, uid=None):
+    """Return the final provider before a sync segment's dispatch/accounting.
+
+    With ``speech_first_lid`` on for ``uid``, the probe is the file's strict-VAD speech, and a file with less than
+    SPEECH_FLOOR_SECONDS of it goes to Parakeet with no probe (it has no language to detect)."""
     if not language_guard_enabled() or language_class(language) != 'unknown':
         return selector(language)
     try:
         with wave.open(str(path), 'rb') as source:
             body, _ = probe_wav_from_reader(source)
+        if speech_first_enabled(uid):
+            try:
+                with open(path, 'rb') as file:
+                    speech, seconds = speech_probe(file.read(), surface='prerecorded')
+            except Exception:
+                speech, seconds = None, None  # a VAD failure keeps today's raw probe
+            if seconds is not None and speech is None:
+                return select_decision(language, silent_decision(None, seconds), selector)
+            if speech is not None:
+                body = speech
         decision = resolve_language(language, body, before_probe=before_probe, confident_skip=True)
     except Exception:
         decision = LanguageDecision('und', 0.0, 'unavailable')

@@ -1466,16 +1466,25 @@ async def _upload_failure_response(
     return _decode_failure_response(refused)
 
 
-async def _classify_unit(memo, store, item, input_language, wav, *, remember=True):
+async def _classify_unit(memo, store, item, input_language, wav, *, remember=True, strict_speech=None):
     """One unit's LID decision and its probe guard: the conversation's sticky multilingual decision, else a probe.
 
     A reused decision is never Parakeet-safe and costs no probe, guard or vendor call. A fresh one is
-    recorded for the conversation when it routes multilingual (``remember``).
+    recorded for the conversation when it routes multilingual (``remember``). With ``speech_first_lid`` on for
+    the owner, the probe hears the unit's strict-VAD speech, and a unit with less than a second of it is decided
+    silent without a probe (``_speech_first_probe``). ``strict_speech`` is the caller's own VAD verdict: True
+    when ``wav`` is already packed speech, False when the unit is known silent, None to scan here.
     """
-    from utils.stt.batch_language import resolve_language
+    from utils.stt.batch_language import resolve_language, speech_first_input
     from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
 
     probe_guard = ServingLanguageProbeGuard(store, item, authorize=batch_artifact_authorize)
+    # Speech first, then the memo: a conversation remembered multilingual (perhaps from an earlier silent
+    # probe) must not send this unit's silence to a vendor. A silent unit sends no audio anywhere, so it
+    # needs no probe authorization; it is never remembered for the conversation.
+    wav, silent = await speech_first_input(item.owner_id, input_language, wav, strict_speech)
+    if silent is not None:
+        return silent, probe_guard
     reused = await memo.reusable()
     if reused is not None:
         return reused, probe_guard
@@ -1529,6 +1538,7 @@ async def _sample_language_units(
             input_language,
             speech[0] if speech is not None else unit.wav,
             remember=speech is not None,
+            strict_speech=speech is not None,
         )
         decisions[index] = decision
         if speech is None:

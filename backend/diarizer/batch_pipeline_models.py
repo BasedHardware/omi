@@ -347,9 +347,11 @@ def stt_language(
     if classification == 'supported':
         # Older intake copied the app's primary language even in multilingual
         # mode. Such a hint is not proof that this audio is supported.
+        # 'no_speech': intake heard under a second of strict-VAD speech and froze the
+        # declared Parakeet language (else en) without a probe (speech_first_lid).
         minimum = audio_lid_confidence_floor(duration_seconds) if evidence == 'audio_lid' else MIN_AUDIO_LID_CONFIDENCE
         if (
-            evidence not in ('declared', 'audio_lid')
+            evidence not in ('declared', 'audio_lid', 'no_speech')
             or not _finite_number(confidence)
             or not minimum <= confidence <= 1
         ):
