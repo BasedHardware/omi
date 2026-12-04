@@ -573,7 +573,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(max by (route, language) (omi_batch_pipeline_delivered_share_ratio{language!=\"other\",language!=\"unknown\"}) < 0.7 * max by (route, language) (max_over_time(omi_batch_pipeline_delivered_share_ratio{language!=\"other\",language!=\"unknown\"}[7d]))) and on (route, language) (max by (route, language) (omi_batch_pipeline_delivered_share_admitted_units{language!=\"other\",language!=\"unknown\"}) >= 20)",
+      "expression": "(max by (route, language) (omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}) < bool 0.7 * max by (route, language) (max_over_time(omi_batch_pipeline_delivered_share_ratio{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}[7d]))) and on (route, language) (max by (route, language) (omi_batch_pipeline_delivered_share_admitted_units{job=\"omi-cloud-run-application-metrics\",language!=\"other\",language!=\"unknown\"}) >= 20)",
       "file": "alerts/batch-delivered-share.json",
       "issues": [],
       "metrics": [

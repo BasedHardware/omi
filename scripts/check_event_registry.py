@@ -87,7 +87,10 @@ def validate(doc, root=ROOT, prior=None):
             elif now[key]['properties'] != value['properties']:
                 old_props = value['properties']
                 new_props = now[key]['properties']
-                if set(old_props) != set(new_props) or any(
+                added = new_props.keys() - old_props.keys()
+                if not old_props.keys() <= new_props.keys() or any(
+                    new_props[prop].get('optional') is not True for prop in added
+                ) or any(
                     new_props[prop] != spec and not (
                         spec.get('type') == 'enum' and
                         {field: item for field, item in new_props[prop].items() if field != 'values'} ==
@@ -95,7 +98,7 @@ def validate(doc, root=ROOT, prior=None):
                         new_props[prop]['values'][:len(spec['values'])] == spec['values']
                     ) for prop, spec in old_props.items()
                 ):
-                    errors.append(f'{key}: released properties are immutable except append-only enum values')
+                    errors.append(f'{key}: released properties are immutable except optional additions and append-only enum values')
         if not set(prior['adopted_files']) <= set(doc['adopted_files']):
             errors.append('adoption cannot be removed')
     checked_outcomes = set()
@@ -194,6 +197,8 @@ def property_errors(label, key, spec):
     kind = spec.get('type')
     if not isinstance(wire, str) or not wire or wire in PROVENANCE_WIRES:
         return [f'{prefix}: only boolean, int, and closed enum admitted; provenance keys stay SDK-owned']
+    if kind == 'int' and spec == {'type': 'int', 'wire_name': wire, 'optional': True}:
+        return []
     if kind in ('bool', 'int'):
         return [] if set(spec) == {'type', 'wire_name'} else [f'{prefix}: {kind} admits only type and wire_name']
     if kind == 'record_reference':
@@ -220,7 +225,7 @@ def dart_field_type(event_id, key, spec):
         return enum_class_name(event_id, key)
     if spec['type'] == 'record_reference':
         return 'RecordReference?'
-    return spec['type']
+    return spec['type'] + ('?' if spec.get('optional') else '')
 
 
 def property_expression(key, spec):
@@ -228,7 +233,7 @@ def property_expression(key, spec):
         return f'{key}.wireName'
     if spec['type'] == 'record_reference':
         return f'{key}!.value'
-    return key
+    return key + ('!' if spec.get('optional') else '')
 
 
 def render_enum(event_id, key, spec):
@@ -248,7 +253,7 @@ def render(doc):
                 dart += render_enum(e['id'], key, spec)
         correlated = e['correlation'] is not None
         args = ', '.join((['required this.correlationId'] if correlated else []) + [
-            ('' if spec['type'] == 'record_reference' else 'required ') + 'this.' + key
+            ('' if spec['type'] == 'record_reference' or spec.get('optional') else 'required ') + 'this.' + key
             for key, spec in fields.items()
         ])
         dart += ['', f'final class {cls} extends RegisteredEvent {{', f"  const {cls}({('{' + args + '}') if args else ''});"]
@@ -256,7 +261,7 @@ def render(doc):
             dart += ['  final EventCorrelation correlationId;']
         dart += [f'  final {dart_field_type(e["id"], key, spec)} {key};' for key, spec in fields.items()]
         entries = (['"correlation_id": correlationId.value'] if correlated else []) + [
-            (f'if ({key} != null) ' if spec['type'] == 'record_reference' else '') +
+            (f'if ({key} != null) ' if spec['type'] == 'record_reference' or spec.get('optional') else '') +
             dart_string(spec['wire_name']) + ': ' + property_expression(key, spec)
             for key, spec in fields.items()
         ]

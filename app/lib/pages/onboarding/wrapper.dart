@@ -367,7 +367,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     _closeEnrollment();
     final navigator = Navigator.of(context, rootNavigator: true);
     final rootContext = globalNavigatorKey.currentContext;
-    if (rootContext != null && rootContext.mounted) clearAllUserState(rootContext);
+    if (rootContext != null && rootContext.mounted) await clearAllUserState(rootContext);
     await SharedPreferencesUtil().clear();
     await AuthService.instance.signOut();
     navigator.pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);

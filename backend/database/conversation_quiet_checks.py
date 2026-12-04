@@ -16,6 +16,7 @@ from google.cloud import firestore
 from prometheus_client import Counter
 
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database.quiet_check_retirement import (
     quiet_check_id,
     stop_quiet_check as stop_quiet_check,
@@ -194,9 +195,11 @@ def _evaluate_quiet_check(
     """
     client = _client(firestore_client)
     job_ref = client.collection(jobs_db.FINALIZATION_JOBS_COLLECTION).document(job_id)
+    closed_row: dict[str, str] = {}
 
     @track_queue_transaction(firestore.transactional)
     def evaluate(transaction: Any) -> dict[str, Any]:
+        closed_row.clear()
         job = job_ref.get(transaction=transaction).to_dict() or {}
         if not python_owns_finalization(job):
             return {'status': 'done', 'reason': FINALIZATION_OWNER_REFUSAL}
@@ -301,6 +304,7 @@ def _evaluate_quiet_check(
             if not listen_reconnect.enabled():
                 patch[listen_reconnect.FIELD] = {**listen_reconnect.producer(row), 'phase': 'ended', 'deadline_at': now}
             transaction.update(row_ref, patch)
+            closed_row.update(uid=job['uid'], conversation_id=job['conversation_id'])
         transaction.set(job_ref, updated)
         return updated | {
             'job_id': job_id,
@@ -314,7 +318,12 @@ def _evaluate_quiet_check(
             ),
         }
 
-    return evaluate(client.transaction())
+    # The owner is read inside the commit, so the epoch is marked once it lands (no pending window).
+    with bump_conversation_epochs(None, (), writer=EpochWriter.SERVER_BATCH_AUDIO_CLOSE) as bump:
+        result = evaluate(client.transaction())
+        bump.bind_uid(closed_row.get('uid'))
+        bump.add(closed_row.get('conversation_id'))
+    return result
 
 
 def ensure_quiet_check_progress(job_id: str, *, firestore_client: Any = None) -> bool:
