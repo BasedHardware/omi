@@ -72,8 +72,8 @@ def test_fresh_window_is_off_unless_a_bounded_value_is_set(monkeypatch, value, e
         ('900', 0),
         ('901', 901),
         ('86400', 86400),
-        ('604800', 604800),
-        ('604801', 0),
+        ('172800', 172800),
+        ('172801', 0),
     ]
     + [('x', 0)],
 )

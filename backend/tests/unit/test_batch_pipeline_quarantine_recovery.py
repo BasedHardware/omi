@@ -2307,7 +2307,12 @@ def test_prepare_rearms_only_a_settled_intent_from_an_earlier_redrive(setup, red
     stt.assert_not_called()
 
 
-def test_park_removes_quarantine_without_spending_and_operator_can_requeue(setup):
+def test_park_removes_quarantine_without_spending_and_operator_can_requeue(setup, monkeypatch):
+    from database import batch_pipeline_store
+
+    # StrictFirestore exercises the transaction while the ordered frontier query
+    # supplies the same scalar that scheduler admission uses in production.
+    monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *_: 0.0)
     client, _, binding, _, stt, recovery = setup
     uri = 'gs://based-hardware-batch-pipeline-staging/synthetic.enc#1'
     row(client).update(audio_uri=uri, enqueued_at=10, quarantined_at=20)
