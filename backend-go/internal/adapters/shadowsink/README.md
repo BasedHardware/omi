@@ -50,6 +50,7 @@ separate process-local counters.
 | Replays return the first receipt and preserve its digest. Another operation fails. | `TestPutKeepsFirstReceiptAndDigestAndRejectsAnotherOperation` |
 | Queue erase deletes shadow rows and late result or admission writes are refused. | `TestQueueEraseCascadesAndRefusesLateSinkWrites` |
 | Owner cleanup is tenant-scoped, including when IDs overlap. | `TestEraseOwnerOnlyRemovesThatOwnersRows` |
+| A Go unit parked with `python_held` reports the held disposition, matching a Python hold. | `TestRecordedShadow` (`cmd/batchshadowd`, cases quarantined and missing-optional-field) |
 | Purge expires all five tables and retains rows exactly at the cutoff. | `TestPurgeExpiresAllFiveTablesAndKeepsRowsAtTheCutoff` |
 | Queue and shadow migrations coexist. Shadow checksums are verified on readiness and replay. | `TestMigrationsCoexistAreRepeatableAndRejectChecksumDrift` |
 | A cursor starts empty and advances monotonically. | `TestCursorStartsAtZeroAndNeverMovesBackward` |

@@ -56,6 +56,9 @@ const reportSQL = `
 			END AS py_disposition,
 			CASE
 				WHEN q.outcome='success' THEN 'done'
+				-- Go parks with python_held exactly when Python holds the unit (pythonbatch
+				-- ResultSpeech), so that park is a hold, not a failure.
+				WHEN q.state='parked' AND q.reason='python_held' THEN 'held'
 				WHEN q.outcome IN ('failure','expired_unfunded') THEN 'failed'
 				WHEN q.custody_deadline IS NOT NULL THEN 'held'
 			END AS go_disposition,
