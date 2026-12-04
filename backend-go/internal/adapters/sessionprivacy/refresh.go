@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -37,20 +38,22 @@ func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
 	if err != nil {
 		return err
 	}
-	var failed bool
+	var group errgroup.Group
+	group.SetLimit(8)
 	for _, uid := range owners {
-		if err := ctx.Err(); err != nil {
-			return err
+		if ctx.Err() != nil {
+			break
 		}
-		call, cancel := context.WithTimeout(ctx, 3*time.Second)
-		err := s.refreshOwner(call, docs, uid)
-		cancel()
-		failed = failed || err != nil
+		group.Go(func() error {
+			call, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			return s.refreshOwner(call, docs, uid)
+		})
 	}
-	if failed {
+	if err := group.Wait(); err != nil {
 		return errors.New("session privacy refresh failed for one or more owners")
 	}
-	return nil
+	return ctx.Err()
 }
 
 func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid string) error {

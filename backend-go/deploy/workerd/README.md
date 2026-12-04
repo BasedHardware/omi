@@ -5,8 +5,9 @@
 The Python privacy writers send one best-effort HTTPS notice after commit.
 Set `GO_BATCH_WORKERD_URL` to the private workerd origin and
 `GO_BATCH_WORKERD_AUDIENCE` to the same audience as workerd's
-`GO_BATCH_COMPUTE_AUDIENCE`. The token must come from the Google service
-account whose numeric subject is configured in `GO_BATCH_COMPUTE_SUBJECT`.
+`GO_BATCH_COMPUTE_AUDIENCE`. Set `GO_BATCH_PRIVACY_SUBJECT` to the numeric
+Google service-account subject of the Python privacy writer. Keep the compute
+worker's subject separate because the privacy endpoint can queue deletions.
 `BATCH_GO_PRIVACY_PUSH_ENABLED=false` disables the notices. Workerd still
 refreshes owners with active or unpublished chunks every 10 minutes, using one
 hashed `batch_pipeline_privacy` document per owner. Keep the

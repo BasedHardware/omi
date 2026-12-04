@@ -61,6 +61,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	namespace, _ := lookup("GO_BATCH_SESSION_NAMESPACE")
 	audience, _ := lookup("GO_BATCH_COMPUTE_AUDIENCE")
 	subject, _ := lookup("GO_BATCH_COMPUTE_SUBJECT")
+	privacySubject, _ := lookup("GO_BATCH_PRIVACY_SUBJECT")
 	if len(key) < 32 || !batchOpaqueID(bucket, 223) || !batchOpaqueID(namespace, 64) ||
 		!strings.HasPrefix(namespace, "batch_pipeline_") || audience == "" || subject == "" {
 		return nil, errors.New("invalid session log edge, staging or compute configuration")
@@ -128,7 +129,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	mux.Handle("POST "+sessionAdmissionPath, edge.auth(edge.admit))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
 	mux.Handle(batchComputePath, compute.routes())
-	registerSessionPrivacy(mux, compute, privacy)
+	registerSessionPrivacy(mux, batchComputeEndpoint{
+		caller: authorizeBatchCompute(validator.Validate, audience, privacySubject),
+	}, privacy)
 	purger := sessionPurger{store: privacy, queue: q, docs: docs,
 		objects: sessionprivacy.Staging{Objects: storage.Objects, Bucket: bucket, Namespace: namespace},
 		age: prometheus.NewGauge(prometheus.GaugeOpts{

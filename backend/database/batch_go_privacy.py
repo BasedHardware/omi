@@ -5,10 +5,7 @@ import logging
 import os
 from urllib.parse import urlsplit
 
-import requests
-from google.auth.transport.requests import Request as GoogleRequest
 from google.cloud import firestore
-from google.oauth2.id_token import fetch_id_token
 
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.batch_account_authority_schema import (
@@ -104,6 +101,10 @@ def deletion_fields(exists: bool, data: dict) -> dict:
 
 
 def _send(target: tuple[str, str], body: dict) -> None:
+    import requests
+    from google.auth.transport.requests import Request as GoogleRequest
+    from google.oauth2.id_token import fetch_id_token
+
     url, audience = target
     with requests.Session() as session:
         request = GoogleRequest(session)
@@ -154,11 +155,13 @@ def push_owner_privacy(client, uid: str) -> None:
         logger.warning('Go batch privacy push failed (%s)', type(error).__name__)
 
 
-def push_conversation_deletion(uid: str, conversation_id: str) -> None:
+def push_conversation_deletion(uid: str, conversation_id: str) -> bool:
     try:
         target = _target()
         if target is not None:
             url, audience = target
             _send((url + '/conversation-delete', audience), {'uid': uid, 'conversation_id': conversation_id})
+        return True
     except Exception as error:
         logger.warning('Go batch conversation deletion push failed (%s)', type(error).__name__)
+        return False
