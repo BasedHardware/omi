@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 
@@ -97,9 +98,16 @@ func (r *sessionReplay) admit(ctx context.Context, ref string) error {
 	if digest != [sha256.Size]byte(expected) {
 		return errors.New("fixture audio digest mismatch")
 	}
+	metadata, err := json.Marshal(session.Metadata{
+		EngineEpoch: 1, PrivacyGeneration: input.PrivacyGeneration, Source: "omi",
+		ClientDeviceID: input.Device, ConversationID: input.Target, Fresh: true, UntrustedCapture: input.Untrusted,
+	})
+	if err != nil {
+		return err
+	}
 	chunk, _, err := r.intake.Admit(ctx, input.Owner, session.Audio{
 		Bytes: pcm, CaptureStart: input.Start, Duration: input.End - input.Start,
-		Route: session.GPU, Silent: !r.SessionSpeech(input),
+		Route: session.GPU, Silent: !r.SessionSpeech(input), Metadata: metadata,
 	})
 	if err != nil {
 		return err

@@ -24,14 +24,14 @@ type settledChunk struct {
 	state          session.State
 	route          session.Route
 	ms             int64
-	paid           bool
+	paid, deleted  bool
 }
 
 func (r *sessionReplay) settled(ctx context.Context) ([]settledChunk, error) {
 	rows, err := r.base.pool.Query(ctx, `/* replay-observe */ SELECT c.chunk_key,c.uid,
-		COALESCE(c.session_id,''),COALESCE(s.conversation_id,''),c.state,COALESCE(c.route,''),c.speech_seconds,c.paid
+		COALESCE(c.session_id,''),COALESCE(s.conversation_id,''),c.state,COALESCE(c.route,''),c.speech_seconds,c.paid,s.deleted_at IS NOT NULL
 		FROM session_chunks c LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
-		WHERE s.deleted_at IS NULL ORDER BY c.capture_start_s,c.chunk_key`)
+		ORDER BY c.capture_start_s,c.chunk_key`)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +40,7 @@ func (r *sessionReplay) settled(ctx context.Context) ([]settledChunk, error) {
 	for rows.Next() {
 		var chunk settledChunk
 		var seconds float64
-		if err := rows.Scan(&chunk.key, &chunk.owner, &chunk.session, &chunk.conversation, &chunk.state, &chunk.route, &seconds, &chunk.paid); err != nil {
+		if err := rows.Scan(&chunk.key, &chunk.owner, &chunk.session, &chunk.conversation, &chunk.state, &chunk.route, &seconds, &chunk.paid, &chunk.deleted); err != nil {
 			return nil, err
 		}
 		chunk.ms = int64(math.RoundToEven(seconds * 1000))
@@ -70,7 +70,7 @@ func (r *sessionReplay) snapshot(ctx context.Context) (batchcompare.FinalState, 
 		if chunk.state == session.Complete {
 			committed++
 		}
-		if chunk.conversation != "" {
+		if chunk.conversation != "" && !chunk.deleted {
 			key := [2]string{chunk.owner, chunk.conversation}
 			documents[key] = append(documents[key], chunk)
 		}
@@ -134,8 +134,12 @@ func (r *sessionReplay) finalConversation(ctx context.Context, id [2]string, mem
 		transcript = append(transcript, segment.Text)
 	}
 	for _, chunk := range members {
-		if visible[chunk.key] {
-			conversation.Captures = append(conversation.Captures, r.SpeechCaptures(r.chunks[chunk.key])...)
+		if visible[chunk.key] || len(segments) == 0 {
+			captures := r.SpeechCaptures(r.chunks[chunk.key])
+			if len(captures) == 0 {
+				captures = r.chunks[chunk.key].Captures
+			}
+			conversation.Captures = append(conversation.Captures, captures...)
 			addChunk(&conversation.FinalMetrics, chunk)
 		}
 	}
