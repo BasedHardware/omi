@@ -162,3 +162,23 @@ func TestShadowLimitsFailClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestPollIntervalLeavesHalfTheDailyReadBudget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		poll, perDay string
+		ok           bool
+	}{
+		{"60", "36000", false}, // 25 owners x 1440 polls = 36000 marker reads
+		{"120", "36000", true}, // 18000 = exactly half
+		{"600", "36000", true},
+		{"600", "7000", false}, // 3600 > 3500
+	} {
+		env := serveEnv(t)
+		env["BATCH_SHADOW_POLL_SECONDS"], env["BATCH_SHADOW_FIRESTORE_READS_PER_DAY"] = tc.poll, tc.perDay
+		_, err := readConfig(mapLookup(env), nil, true)
+		if (err == nil) != tc.ok {
+			t.Errorf("poll=%s perDay=%s: err=%v, want ok=%t", tc.poll, tc.perDay, err, tc.ok)
+		}
+	}
+}

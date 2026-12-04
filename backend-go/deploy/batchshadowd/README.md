@@ -37,6 +37,9 @@ empty ledger queries per owner. Firestore counts each empty query as one read. T
 is `25 × 6 × 4 = 600 reads/hour` and `25 × 144 × 4 = 14,400 reads/day`. That is 30% of
 the default `BATCH_SHADOW_FIRESTORE_READS_PER_HOUR=2000` and 40% of
 `BATCH_SHADOW_FIRESTORE_READS_PER_DAY=36000` (20% of the former 72,000 daily cap).
+Startup refuses a poll interval whose per-poll deletion-marker reads for a full
+25-owner cohort exceed half the daily cap: with 36,000/day the fastest allowed poll is
+120 seconds.
 
 The usage cursor advances across polls. Ingest keeps a ten-minute overlap for late rows,
 then lets the overlap age out as it catches up. Daily 48-hour repair scans recover late
