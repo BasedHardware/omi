@@ -71,7 +71,7 @@ func (c KernelCorpus) Upload(ref string, deadline time.Time) (batch.Upload, erro
 		return batch.Upload{}, err
 	}
 	if u.DurationOverride != nil {
-		if err := json.Unmarshal(u.DurationOverride, &a.Seconds); err != nil {
+		if parseErr := json.Unmarshal(u.DurationOverride, &a.Seconds); parseErr != nil {
 			a.Seconds = 0
 		}
 	}
@@ -159,6 +159,14 @@ func (c KernelCorpus) Advance(step Step) error {
 func (c KernelCorpus) Emit(owner, kind, id, boundary, disposition string, shared, issued map[string]any) {
 	c.view.stream.emit(decision{owner: owner, kind: kind, id: id, boundary: boundary, disposition: disposition,
 		shared: shared, issued: issued}, c.view.now)
+	if kind == "upload" && (boundary == "upload_complete" || boundary == "usage_commit") {
+		c.fixUploadSequence(owner, id, 1<<31)
+	}
+}
+
+func (c KernelCorpus) fixUploadSequence(owner, content string, seq uint64) {
+	c.view.stream.records[len(c.view.stream.records)-1].Key.Seq = seq
+	c.view.stream.seq[[3]string{owner, "upload", content}]--
 }
 
 func (c KernelCorpus) EmitEdit(owner, id string, edit batchcompare.Edit) {
@@ -169,11 +177,13 @@ func (c KernelCorpus) EmitEdit(owner, id string, edit batchcompare.Edit) {
 // EmitStatus identifies a poll by script step even when other upload
 // decisions are missing or occur on only one side.
 func (c KernelCorpus) EmitStatus(owner, content, status, poll string, index int, issued map[string]any) {
+	if index < 0 {
+		return
+	}
 	c.Emit(owner, "upload", content, "status_view", status, map[string]any{
 		"status": status, "poll_class": poll, "checkpoint": strconv.Itoa(index),
 	}, issued)
-	c.view.stream.records[len(c.view.stream.records)-1].Key.Seq = (1 << 32) + uint64(index)
-	c.view.stream.seq[[3]string{owner, "upload", content}]--
+	c.fixUploadSequence(owner, content, (1<<32)+uint64(index))
 }
 
 func (c KernelCorpus) TagCapture(at float64) {
@@ -186,6 +196,10 @@ func (c KernelCorpus) TagLease(duration time.Duration, end time.Time) {
 	row.Duration["lease_s"] = seconds(duration.Seconds())
 	row.Instant["issued_at"] = end.Add(-duration).UTC().Format(time.RFC3339Nano)
 	row.Instant["expires_at"] = end.UTC().Format(time.RFC3339Nano)
+}
+
+func (c KernelCorpus) TagDuration(field string, duration time.Duration) {
+	c.view.stream.records[len(c.view.stream.records)-1].Duration[field] = seconds(duration.Seconds())
 }
 
 func (c KernelCorpus) TagOperation(op batchcompare.External) {

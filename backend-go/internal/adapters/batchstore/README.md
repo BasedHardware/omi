@@ -13,6 +13,14 @@ inside the transaction that releases the whole sibling set. The queue seam
 applies its registry, entitlement, initialization and erased-key rules. Missing
 wiring fails closed when activation requires jobs.
 
+`SettleAllowance` requires a live owner scope and the reconciler's trusted
+clock. A release requires the exact current funded queue generation. The
+owner transaction inserts released jobs and advances batch states together.
+Expired inputs remain in custody for cleanup. The entitlement event reconciler
+must call this method after recording a verified queue entitlement snapshot.
+`TestSmokeReplayReachesCheckpoint` in the replay command covers release and
+expiry.
+
 Commit receives the immutable receipt from the queue job, then records it,
 reads a bounded snapshot and applies the merge rule under the owner row lock.
 The return includes durable log receipts for replay. Projection loads the frozen

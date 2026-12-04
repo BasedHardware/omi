@@ -139,12 +139,14 @@ func (s Compute) settleReclaimed(ctx context.Context, a queue.Admitting, lease E
 	if expired.CurrentToken <= 0 || expired.CurrentToken >= lease.Token || expired.Unit.Key != current.Unit.Key {
 		return queue.ErrState
 	}
-	expired.Now, expired.Token, expired.Action = current.Now, expired.CurrentToken, rules.ComputeExpire
+	// The history read observes expiry under the current queue row lock.
+	// An earlier claim read may precede that observation.
+	expired.Token, expired.Action = expired.CurrentToken, rules.ComputeExpire
 	decision, err := rules.DecideCompute(expired, uriDigest(current.Unit.Audio.URI))
 	if err != nil {
 		return err
 	}
-	outcome, err := computeOutcome(current, decision)
+	outcome, err := computeOutcome(expired, decision)
 	if err != nil {
 		return err
 	}

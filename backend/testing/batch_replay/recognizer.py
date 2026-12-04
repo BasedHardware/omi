@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 import re
 from threading import Lock
@@ -77,6 +78,10 @@ class TimelineRecognizer:
                     left, right = max(start, span['start'] + origin), min(end, span['end'] + origin)
                     if left < right:
                         output.append({**span, 'start': left - start, 'end': right - start})
+        # The worker VAD receipt and the planner use the same sample edges.
+        # Ties round away from zero, matching the Go replay's PCM receipts.
+        vad = [sample_span(span) for span in vad]
+        vad = [span for span in vad if span['start'] < span['end']]
         fault = self._take_fault(upload, start, end)
         if fault in {'empty_once', 'empty'}:
             words = []
@@ -91,3 +96,10 @@ class TimelineRecognizer:
                         self._fired.add(key)
                     return fault
         return None
+
+
+def sample_span(span):
+    return {
+        **span,
+        **{edge: math.floor(span[edge] * SAMPLE_RATE + 0.5) / SAMPLE_RATE for edge in ('start', 'end')},
+    }

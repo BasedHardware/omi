@@ -52,6 +52,8 @@ class Emitter:
                 key = row['key']
                 subject = key['subject']
                 scope = (key['owner'], subject['kind'], subject['id'])
+                if key['boundary'] in {'upload_complete', 'usage_commit'}:
+                    key['seq'] = 1 << 31
                 if 'seq' not in key:
                     self._sequence[scope] += 1
                     key['seq'] = self._sequence[scope]

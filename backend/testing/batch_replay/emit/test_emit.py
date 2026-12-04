@@ -144,3 +144,13 @@ def test_committed_intake_matches_golden():
     # The first fixture also exercises Unicode in optional side-local evidence.
     emitter.records[0]['evidence'] = fixture['record']['evidence']
     assert emitter.jsonl() == fixture['canonical'].encode() + b'\n'
+
+
+def test_allowance_expiry_emits_one_terminal_boundary():
+    before = {'state': 'allowance_held', 'owner_id': 'synthetic'}
+    after = {**before, 'state': 'dead', 'dead_letter_reason': 'input_expiring'}
+    records, covered = extract('jobs', 'synthetic-unit', before, after, 0)
+    assert covered
+    assert [(record['key']['boundary'], record['disposition']) for record in records] == [
+        ('expire', 'expired_unfunded')
+    ]

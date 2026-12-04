@@ -1,6 +1,7 @@
 package batchcompare
 
 import (
+	"cmp"
 	"encoding/json"
 	"math/big"
 	"slices"
@@ -45,6 +46,10 @@ func compareValue(diffs *[]fieldDifference, path string, python, goValue any) {
 }
 
 func compareArray(diffs *[]fieldDifference, path string, python, goValue []any) {
+	if path == "/edit/fields_set" {
+		compareFieldSet(diffs, path, python, goValue)
+		return
+	}
 	for i := range max(len(python), len(goValue)) {
 		child := path + "/" + strconv.Itoa(i)
 		switch {
@@ -56,6 +61,37 @@ func compareArray(diffs *[]fieldDifference, path string, python, goValue []any) 
 			compareValue(diffs, child, python[i], goValue[i])
 		}
 	}
+}
+
+// A patch's field names are unordered. Keep each missing field strict, but
+// report only the pointer to the set so a field name never leaks in a diff.
+func compareFieldSet(diffs *[]fieldDifference, path string, python, goValue []any) {
+	p := sortedFields(python)
+	g := sortedFields(goValue)
+	for i, j := 0, 0; i < len(p) || j < len(g); {
+		switch {
+		case i == len(p) || j < len(g) && cmp.Less(g[j], p[i]):
+			*diffs = append(*diffs, fieldDifference{path, "missing_in_python"})
+			j++
+		case j == len(g) || cmp.Less(p[i], g[j]):
+			*diffs = append(*diffs, fieldDifference{path, "missing_in_go"})
+			i++
+		default:
+			i++
+			j++
+		}
+	}
+}
+
+func sortedFields(values []any) []string {
+	fields := make([]string, len(values))
+	for i, value := range values {
+		if name, ok := value.(string); ok {
+			fields[i] = name
+		}
+	}
+	slices.Sort(fields)
+	return fields
 }
 
 func equalNumbers(a, b json.Number) bool {

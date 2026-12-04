@@ -27,7 +27,10 @@ join key. It also accepts Python/Python and Go/Go streams. Emitters set
 when sending checkpoint observations and supply a stable logical sequence
 for corresponding decisions. Paid requests compare as owner and
 checkpoint multisets keyed by operation, service, upload target, interval
-and audio seconds. Edits and segment arrays preserve order.
+and audio seconds. Ordered edit and segment arrays preserve order.
+Patch field names compare by membership, with each omitted field a strict
+difference. `TestConversationPatchMembershipKeepsMissingFieldsStrict`
+also verifies that adding a field does not shift unrelated differences.
 Clock witnesses use `instant.issued_at` with `expires_at` or `due_at`,
 and optional paired `started_at` and `finished_at` bounds. Missing
 absolute witnesses and relational clocks are reported as insufficient

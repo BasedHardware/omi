@@ -19,6 +19,7 @@ func TestSmokeReplayReachesCheckpoint(t *testing.T) {
 	}{
 		{"s01-three-units", 3, 3},
 		{"s02-repeat-upload", 1, 1},
+		{"s06-lost-provider-response", 1, 1},
 		{"s08-grant-releases-hold", 2, 2},
 		{"s09-unfunded-expiry", 0, 0},
 	}

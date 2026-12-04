@@ -279,3 +279,13 @@ func TestOwnerTokensFollowUnitCaptureOrder(t *testing.T) {
 		t.Fatalf("owner allowance issuance: %+v; %+v", normalized, findings)
 	}
 }
+
+func TestConversationPatchMembershipKeepsMissingFieldsStrict(t *testing.T) {
+	t.Parallel()
+	var got []fieldDifference
+	compareValue(&got, "/edit/fields_set", []any{"status", "transcript_segments"}, []any{"started_at", "transcript_segments", "status"})
+	want := []fieldDifference{{"/edit/fields_set", "missing_in_python"}}
+	if !slices.Equal(got, want) || StrictClass("projection_part", got[0].path) != "S-edit" {
+		t.Fatalf("patch differences = %v, want %v", got, want)
+	}
+}

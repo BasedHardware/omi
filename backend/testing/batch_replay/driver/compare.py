@@ -32,17 +32,17 @@ def normalized(records):
             namespace = tokens[scope]
             if name == 'lease':
                 scope = scope[:-1]
-                if boundary == 'lease':
+                if boundary == 'lease' and record['disposition'] in {'leased', 'claimed'}:
                     if value in namespace:
                         raise ValueError('invalid_token_binding')
                     latest_leases[scope] = value
-                    if instants:
-                        issued = datetime.fromisoformat(instants['issued_at'])
-                        expires = datetime.fromisoformat(instants['expires_at'])
-                        if seconds((expires - issued).total_seconds()) != record['duration']['lease_s']:
-                            raise ValueError('invalid_token_binding')
-                elif latest_leases.get(scope) != value:
+                elif latest_leases.get(scope) != value and record['disposition'] != 'refused_stale':
                     raise ValueError('invalid_token_binding')
+                if boundary == 'lease' and instants:
+                    issued = datetime.fromisoformat(instants['issued_at'])
+                    expires = datetime.fromisoformat(instants['expires_at'])
+                    if seconds((expires - issued).total_seconds()) != record['duration']['lease_s']:
+                        raise ValueError('invalid_token_binding')
             if name == 'job' and kind == 'upload' and boundary in {'intake', 'status_view'}:
                 upload = owner, subject
                 if boundary == 'intake' and record['disposition'] == 'accepted':

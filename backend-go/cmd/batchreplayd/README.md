@@ -36,3 +36,10 @@ the Go admission bridge, a real external queue claim, atomic compute settlement,
 ordered commit, the Firestore empty-part receipt and completed phone status.
 It uses local queue-transaction fixtures for the pending Platform APIs. It
 does not replace the protocol replay's broader kernel-vs-Python parity run.
+
+
+`TestSmokeReplayReachesCheckpoint` covers all three S01 assignments, S02's
+durable cache-hit preparation, S08 release, and S09 expiry. Scripted retry
+and lost-response steps only move the affected rows in the private replay
+database. The comparator still treats exact database-clock instants as
+insufficient evidence.

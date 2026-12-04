@@ -41,8 +41,8 @@ func (k *kernel) observe(ctx context.Context) error {
 		}
 		items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (replayLog, error) {
 			var l replayLog
-			err := row.Scan(&l.sid, &l.previous, &l.seq, &l.late, &l.capture, &l.result)
-			return l, err
+			scanErr := row.Scan(&l.sid, &l.previous, &l.seq, &l.late, &l.capture, &l.result)
+			return l, scanErr
 		})
 		if err != nil {
 			return err
@@ -77,7 +77,7 @@ func (k *kernel) observeProjection(ctx context.Context, uid string, l replayLog)
 func (k *kernel) readProjection(ctx context.Context, u batch.Upload, l replayLog) error {
 	var settled, held bool
 	var partIDs = []string{}
-	err := k.observeUpload(ctx, u, func(tx *docstore.Tx, row map[string]any) error {
+	err := k.observeUpload(ctx, u, func(_ *docstore.Tx, row map[string]any) error {
 		goRow := object(row, "batch_go")
 		settled, held, partIDs = false, false, []string{}
 		for _, key := range slices.Sorted(maps.Keys(object(goRow, "parts"))) {
@@ -164,43 +164,55 @@ func assignmentEdits(input batch.AssignmentInput, plan batch.AssignmentPlan, upl
 		if mutation.Row.Collection != "conversations" {
 			continue
 		}
-		fields := make(map[string]any, len(mutation.Fields)+1)
-		for name, raw := range mutation.Fields {
-			var val any
-			if err := json.Unmarshal(raw, &val); err != nil {
-				return nil, err
-			}
-			fields[name] = val
+		edit, err := assignmentEdit(input, mutation, uploadStart)
+		if err != nil {
+			return nil, err
 		}
-		names := slices.Sorted(maps.Keys(fields))
-		if _, ok := fields["started_at"]; !ok {
-			for _, row := range input.ReadSet.Documents {
-				if row.Row == mutation.Row && row.Fields["started_at"] != nil {
-					var started string
-					if err := json.Unmarshal(row.Fields["started_at"], &started); err != nil {
-						return nil, err
-					}
-					fields["started_at"] = started
-				}
-			}
-		}
-		var transcript string
-		if _, ok := fields["transcript_segments"]; ok {
-			var err error
-			transcript, err = transcriptDigest(input.Snapshot.Unit.Key.OwnerID, uploadStart, fields)
-			if err != nil {
-				return nil, err
-			}
-		}
-		status := []string{}
-		if v := stringField(fields, "status"); v != "" {
-			status = append(status, v)
-		}
-		edits = append(edits, batchcompare.Edit{Conversation: mutation.Row.ID, Op: "append_parts",
-			Units: []string{input.Snapshot.Unit.Key.SegmentID}, Parts: []string{input.Part.ID},
-			FieldsSet: names, StatusValues: status, Transcript: transcript, SpeechS: formatSeconds(input.Part.SpeechSeconds)})
+		edits = append(edits, edit)
 	}
 	return edits, nil
+}
+
+func assignmentEdit(input batch.AssignmentInput, mutation batch.ConversationMutation, uploadStart float64) (batchcompare.Edit, error) {
+	var edit batchcompare.Edit
+	fields := make(map[string]any, len(mutation.Fields)+1)
+	for name, raw := range mutation.Fields {
+		var val any
+		if err := json.Unmarshal(raw, &val); err != nil {
+			return edit, err
+		}
+		fields[name] = val
+	}
+	edit = batchcompare.Edit{Conversation: mutation.Row.ID, Op: "append_parts",
+		Units: []string{input.Snapshot.Unit.Key.SegmentID}, Parts: []string{input.Part.ID},
+		FieldsSet: slices.Sorted(maps.Keys(fields)), StatusValues: []string{}, SpeechS: formatSeconds(input.Part.SpeechSeconds)}
+	if v := stringField(fields, "status"); v != "" {
+		edit.StatusValues = append(edit.StatusValues, v)
+	}
+	if _, measured := fields["transcript_segments"]; measured {
+		if _, changed := fields["started_at"]; !changed {
+			if err := useWitnessStart(fields, mutation.Row, input.ReadSet.Documents); err != nil {
+				return edit, err
+			}
+		}
+		var err error
+		edit.Transcript, err = transcriptDigest(input.Snapshot.Unit.Key.OwnerID, uploadStart, fields)
+		return edit, err
+	}
+	return edit, nil
+}
+
+func useWitnessStart(fields map[string]any, row batch.ConversationRow, documents []batch.ConversationDocument) error {
+	for _, document := range documents {
+		if document.Row == row && document.Fields["started_at"] != nil {
+			var started string
+			if err := json.Unmarshal(document.Fields["started_at"], &started); err != nil {
+				return err
+			}
+			fields["started_at"] = started
+		}
+	}
+	return nil
 }
 
 func transcriptDigest(owner string, uploadStart float64, conv map[string]any) (string, error) {
@@ -209,15 +221,15 @@ func transcriptDigest(owner string, uploadStart float64, conv map[string]any) (s
 		return "", err
 	}
 	offset := float64(t.UnixNano())/1e9 - uploadStart
-	raw, _ := conv["transcript_segments"].([]any)
+	raw := replayValue[[]any](conv["transcript_segments"])
 	segments := make([]map[string]any, 0, len(raw))
 	for _, v := range raw {
-		seg, _ := v.(map[string]any)
+		seg := replayValue[map[string]any](v)
 		speaker := stringField(seg, "speaker")
 		if speaker == "" {
 			speaker = "SPEAKER_00"
 		}
-		user, _ := seg["is_user"].(bool)
+		user := replayValue[bool](seg["is_user"])
 		segments = append(segments, map[string]any{"text": stringField(seg, "text"), "speaker": speaker, "is_user": user,
 			"start": formatSeconds(number(seg["start"]) + offset), "end": formatSeconds(number(seg["end"]) + offset)})
 	}
@@ -277,13 +289,20 @@ func (k *kernel) checkpoint(ctx context.Context, index int) error {
 }
 
 func object(row map[string]any, key string) map[string]any {
-	v, _ := row[key].(map[string]any)
-	return v
+	return replayValue[map[string]any](row[key])
 }
 
 func stringField(row map[string]any, key string) string {
-	v, _ := row[key].(string)
-	return v
+	return replayValue[string](row[key])
+}
+
+func replayValue[T any](raw any) T {
+	value, ok := raw.(T)
+	if ok {
+		return value
+	}
+	var zero T
+	return zero
 }
 
 func number(v any) float64 {

@@ -15,6 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/batchcompare"
+	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -33,8 +34,8 @@ func (k *kernel) admit(ctx context.Context, ref string) error {
 		return nil
 	}
 	if !k.seeded[u.OwnerID] {
-		if err := k.seed(ctx, u); err != nil {
-			return err
+		if seedErr := k.seed(ctx, u); seedErr != nil {
+			return seedErr
 		}
 		k.seeded[u.OwnerID] = true
 	}
@@ -47,6 +48,11 @@ func (k *kernel) admit(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
+	k.emitAdmission(ref, u, out)
+	return nil
+}
+
+func (k *kernel) emitAdmission(ref string, u batch.Upload, out rules.AdmissionDecision) {
 	var shared, issued map[string]any
 	if out.Disposition == rules.Accepted || out.Disposition == rules.CacheHit {
 		k.uploads[ref] = u
@@ -73,7 +79,6 @@ func (k *kernel) admit(ctx context.Context, ref string) error {
 			}
 		}
 	}
-	return nil
 }
 
 func (k *kernel) seed(ctx context.Context, u batch.Upload) error {
@@ -143,19 +148,30 @@ func (k *kernel) CheckExternalResult(ctx context.Context, a queue.Admitting, aut
 }
 
 func (k *kernel) claim(ctx context.Context) (batch.ComputeLease, error) {
-	compute := k.compute(kernelQueueFixture{})
-	claims, err := compute.ClaimGPU(ctx, batch.PullRequest{Limit: 1, MaxItemSeconds: 7200})
-	if err != nil || len(claims) == 0 {
-		return batch.ComputeLease{}, err
+	compute := k.compute(kernelQueueFixture{retry: true})
+	for range 1024 {
+		claims, err := compute.ClaimGPU(ctx, batch.PullRequest{Limit: 1, MaxItemSeconds: 7200})
+		if err != nil || len(claims) == 0 {
+			return batch.ComputeLease{}, err
+		}
+		lease, err := compute.Delivered(ctx, claims[0])
+		if errors.Is(err, batch.ErrComputeReconciled) {
+			prior, ok := k.lost[claims[0].Subject]
+			if !ok {
+				return batch.ComputeLease{}, err
+			}
+			k.emitRetry(prior.lease, "lease_expired")
+			continue
+		}
+		if err != nil {
+			return batch.ComputeLease{}, err
+		}
+		k.Emit(lease.Unit.Key.OwnerID, "unit", lease.Unit.Key.SegmentID, "lease", "leased",
+			map[string]any{"attempt": lease.Lease.Attempt}, map[string]any{"lease": lease.Lease.Token})
+		k.TagLease(replayLease, lease.Lease.LeasedUntil)
+		return lease, nil
 	}
-	lease, err := compute.Delivered(ctx, claims[0])
-	if err != nil {
-		return lease, err
-	}
-	k.Emit(lease.Unit.Key.OwnerID, "unit", lease.Unit.Key.SegmentID, "lease", "leased",
-		map[string]any{"attempt": lease.Lease.Attempt}, map[string]any{"lease": lease.Lease.Token})
-	k.TagLease(replayLease, lease.Lease.LeasedUntil)
-	return lease, nil
+	return batch.ComputeLease{}, queue.ErrState
 }
 
 func (k *kernel) pauseClaim(ctx context.Context, worker string) error {
@@ -166,48 +182,67 @@ func (k *kernel) pauseClaim(ctx context.Context, worker string) error {
 	return err
 }
 
-func (k *kernel) recognize(ctx context.Context, lease batch.ComputeLease) (bool, error) {
-	result, err := k.Recognize(lease)
-	if err != nil {
-		return false, err
-	}
+func (k *kernel) recognize(ctx context.Context, lease batch.ComputeLease) error {
 	unit := lease.Unit
-	if result.Fault == "delay_once" || result.Fault == "lose_response_once" {
-		k.unsupported = append(k.unsupported, result.Fault)
+	sid := unit.Key.SegmentID
+	result, recovered := k.results[sid]
+	if recovered && (result.Fault == "delay_once" || result.Fault == "lose_response_once") {
+		delete(k.lost, sid)
+		result.Fault = ""
+	} else {
+		var err error
+		result, err = k.Recognize(lease)
+		if err != nil {
+			return err
+		}
+		recovered = false
 	}
-	failed := result.Fault == "fail_retryable_once" || result.Receipt.Outcome == rules.NoRecoverableSpeech
-	f := kernelQueueFixture{queue: k.queue, retry: failed}
-	if !failed {
+	compute := k.compute(kernelQueueFixture{})
+	grant, err := compute.Authorize(ctx, lease.Lease)
+	if err != nil || !grant.Allowed {
+		return errors.Join(err, queue.ErrState)
+	}
+	if !recovered && result.Receipt.VAD.SpeechSamples > 0 {
+		interval, seconds := k.Interval(sid)
+		k.Emit(unit.Key.OwnerID, "unit", sid, "recovery", "prepared",
+			map[string]any{"service": "parakeet", "intent_state": "prepared"}, map[string]any{"intent": lease.Operation})
+		k.TagOperation(batchcompare.External{Op: "gpu_admit", Service: "parakeet", Identity: lease.Operation,
+			AudioS: seconds, Interval: interval, Target: sid})
+	}
+	k.results[sid] = result
+	switch result.Fault {
+	case "delay_once":
+		k.delayed = &lease
+		return nil
+	case "lose_response_once":
+		k.lost[sid] = lostCompute{lease: lease, expiresAt: k.Elapsed() + replayLease}
+		return nil
+	}
+	return k.settleCompute(ctx, lease, result)
+}
+
+func (k *kernel) settleCompute(ctx context.Context, lease batch.ComputeLease, result batchstub.RecordedResult) error {
+	unit := lease.Unit
+	report := batch.Settlement{Lease: lease.Lease, Action: rules.ComputeComplete, Result: &result.Receipt}
+	f := kernelQueueFixture{queue: k.queue}
+	emptySpeech := result.Receipt.Outcome == rules.NoRecoverableSpeech
+	if result.Fault == "fail_retryable_once" || emptySpeech {
+		report.Action, report.Result = rules.ComputeFail, nil
+		report.Evidence.Quarantine = emptySpeech
+		report.Evidence.SpeechSeconds, report.Evidence.VAD = result.Receipt.SpeechSeconds, result.Receipt.VAD
+		f.terminal = emptySpeech || lease.Lease.Attempt >= 3
+		f.retry, f.waitScript = !f.terminal, !f.terminal
+	} else {
+		var err error
 		f.commit, err = batch.NewJob(batch.Job{Kind: batch.KindCommit, OwnerID: unit.Key.OwnerID, Epoch: unit.Key.Epoch,
 			SegmentID: unit.Key.SegmentID, UploadID: unit.UploadID, CommitReceipt: &result.Receipt})
 		if err != nil {
-			return false, err
+			return err
 		}
 	}
-	k.results[unit.Key.SegmentID] = result
-	compute := k.compute(f)
-	grant, err := compute.Authorize(ctx, lease.Lease)
-	if err != nil || !grant.Allowed {
-		return false, errors.Join(err, queue.ErrState)
-	}
-	report := batch.Settlement{Lease: lease.Lease, Action: rules.ComputeComplete, Result: &result.Receipt}
-	if failed {
-		report.Action, report.Result = rules.ComputeFail, nil
-		if lease.Lease.Attempt >= 3 {
-			f.retry, f.terminal = false, true
-			compute = k.compute(f)
-		}
-	}
-	if result.Receipt.VAD.SpeechSamples > 0 {
-		interval, seconds := k.Interval(unit.Key.SegmentID)
-		k.Emit(unit.Key.OwnerID, "unit", unit.Key.SegmentID, "recovery", "prepared",
-			map[string]any{"service": "parakeet", "intent_state": "prepared"}, map[string]any{"intent": lease.Operation})
-		k.TagOperation(batchcompare.External{Op: "gpu_admit", Service: "parakeet", Identity: lease.Operation,
-			AudioS: seconds, Interval: interval, Target: unit.Key.SegmentID})
-	}
-	receipt, err := compute.Settle(ctx, report)
+	receipt, err := k.compute(f).Settle(ctx, report)
 	if err != nil {
-		return false, err
+		return err
 	}
 	issued := map[string]any{"lease": lease.Lease.Token}
 	switch receipt.Disposition {
@@ -216,15 +251,15 @@ func (k *kernel) recognize(ctx context.Context, lease batch.ComputeLease) (bool,
 		k.Emit(unit.Key.OwnerID, "unit", unit.Key.SegmentID, "complete", "result_ready",
 			map[string]any{"outcome": string(result.Receipt.Outcome), "language_receipt_present": false}, issued)
 	case rules.ComputeRetry:
-		k.Emit(unit.Key.OwnerID, "unit", unit.Key.SegmentID, "retry", "retry_scheduled",
-			map[string]any{"cause": "worker_failed", "attempt": lease.Lease.Attempt, "held": false}, issued)
+		k.retryDue[lease.Lease.JobKey] = k.Elapsed() + rules.ComputeRetryDelay(lease.Lease.Attempt)
+		k.emitRetry(lease, "worker_failed")
 	case rules.ComputeQuarantine:
 		k.Emit(unit.Key.OwnerID, "unit", unit.Key.SegmentID, "quarantine", "held",
 			map[string]any{"cause": "worker_failed", "attempt": lease.Lease.Attempt, "held": true}, issued)
-	default:
-		return false, fmt.Errorf("unexpected compute disposition %s", receipt.Disposition)
+	case rules.ComputeReplay, rules.ComputeStale, rules.ComputeDeadLetter, rules.ComputeWait:
+		return fmt.Errorf("unexpected compute disposition %s", receipt.Disposition)
 	}
-	return receipt.Disposition == rules.ComputeRetry, nil
+	return nil
 }
 
 func (k *kernel) drain(ctx context.Context) error {
@@ -243,8 +278,15 @@ func (k *kernel) drain(ctx context.Context) error {
 		if lease.Lease.Token == 0 {
 			break
 		}
-		if _, err := k.recognize(ctx, lease); err != nil {
+		if err := k.recognize(ctx, lease); err != nil {
 			return fmt.Errorf("recorded compute: %w", err)
+		}
+	}
+	if k.delayed != nil {
+		lease := *k.delayed
+		k.delayed = nil
+		if err := k.recognize(ctx, lease); err != nil {
+			return fmt.Errorf("settle delayed compute: %w", err)
 		}
 	}
 	workers, err := k.workers(ctx)

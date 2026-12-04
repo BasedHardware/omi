@@ -17,7 +17,7 @@ from database import batch_pipeline_intake
 from database.batch_pipeline_allowance_hold import IntakeRefusal, OWNERS, release_fence
 from database.batch_pipeline_quarantine_recovery import expire_input_in_transaction
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, PRIVACY_COLLECTION, privacy_owner_key
-from testing.batch_replay.driver.scripted import ScriptActions, admission_duration
+from testing.batch_replay.driver.scripted import ScriptActions, admission_duration, work_receipt
 from testing.batch_replay.emit.canonical import canonical, seconds, transcript_digest
 from testing.batch_replay.emit.records import Emitter, compute_operation, decision
 from testing.batch_replay.emit.tap import StoreTap, mirror_refresh_tap
@@ -27,7 +27,7 @@ from testing.pipeline_sim.sim import DEFAULT_FLAGS
 from testing.pipeline_sim.store import CustomerData, SimStore
 from utils.batch_pipeline import input_retention, scheduler as scheduler_module
 from utils.batch_pipeline.allowance_hold import AllowanceHolds
-from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, WorkResult
+from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.projection import build_incoming
 from utils.batch_pipeline.projection_parts import split_result
@@ -226,8 +226,8 @@ class PythonReplay:
                     }
                 ],
             )
-        if not recovered and result.fault == 'fail_retryable_once':
-            worker.fail(sid, lease.token, self.clock.now)
+        if not recovered and (result.fault == 'fail_retryable_once' or (result.vad and not result.words)):
+            worker.fail(sid, lease.token, self.clock.now, quarantine=bool(result.vad and not result.words))
             return
         self.results[sid] = result
         if not recovered and result.fault == 'lose_response_once':
@@ -245,13 +245,9 @@ class PythonReplay:
                 tx.put('jobs', sid, job)
 
             self.tap.run(authorize)
-        work = self.work_receipt(sid, result)
+        work = work_receipt(sid, result)
         if not worker.complete(work, lease.token, self.clock.now):
             raise ValueError('simulator completion refused current lease')
-
-    @staticmethod
-    def work_receipt(sid, result):
-        return WorkResult(sid, f'sim://result/{sid}', 'success' if result.words else 'silence')
 
     def pump(self, name):
         worker = self.workers[(ord(name[-1]) - ord('a')) % len(self.workers)]
@@ -403,8 +399,6 @@ class PythonReplay:
                 if delayed is not None:
                     self.compute(*delayed)
                     continue
-                # A lost reply has a persisted receipt. Once the script has
-                # passed lease expiry, wait out the scheduler's retry delay.
                 retries = [
                     row['available_at'] - self.clock.now
                     for sid in sorted(self.lost_responses)

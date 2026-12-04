@@ -60,7 +60,7 @@ func (k *kernel) scriptedComplete(ctx context.Context, step batchstub.Step) erro
 		if step.Override != "" {
 			return queue.ErrState
 		}
-		if _, err := k.recognize(ctx, lease); err != nil {
+		if err := k.recognize(ctx, lease); err != nil {
 			return err
 		}
 		claim.reported = true

@@ -210,7 +210,7 @@ func testReclaimedLease(t *testing.T, attemptsCap int, want rules.ComputeDisposi
 	before := claimGPU(t, compute, memory.unit)
 	memory.expired = &rules.ComputeInput{
 		Unit: before.Unit, CurrentToken: before.Lease.Token, Attempt: before.Lease.Attempt,
-		LeaseUntil: time.Unix(10, 0), ExpiryMaxAttempts: attemptsCap,
+		Now: time.Unix(11, 0), LeaseUntil: time.Unix(11, 0), ExpiryMaxAttempts: attemptsCap,
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()

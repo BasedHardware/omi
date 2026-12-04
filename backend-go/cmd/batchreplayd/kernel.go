@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -28,6 +29,10 @@ import (
 const replayLease = 120 * time.Second
 
 type kernel struct {
+	lost     map[string]lostCompute
+	retryDue map[string]time.Duration
+	delayed  *batch.ComputeLease
+
 	batchstub.KernelCorpus
 	queue             *queue.Store
 	store             *batchstore.Store
@@ -77,6 +82,8 @@ func openKernel(ctx context.Context, url, emulator, seedEndpoint string) (*kerne
 	k.last, k.completed, k.fairUse = map[string]int64{}, map[string]string{}, map[string]int64{}
 	k.claims = map[string]batch.ComputeLease{}
 	k.scriptLeases = map[string]scriptedLease{}
+	k.lost = map[string]lostCompute{}
+	k.retryDue = map[string]time.Duration{}
 	k.edits = map[string][]batchcompare.Edit{}
 	if err := k.openStores(ctx, emulator, seedEndpoint); err != nil {
 		return nil, errors.Join(err, k.close())
@@ -120,7 +127,7 @@ func (k *kernel) close() error {
 	return err
 }
 
-func (k *kernel) Funding(ctx context.Context, a queue.Admitting, auth batch.Authority) (rules.AdmissionInput, error) {
+func (k *kernel) Funding(_ context.Context, a queue.Admitting, auth batch.Authority) (rules.AdmissionInput, error) {
 	return k.KernelCorpus.Funding(auth.Owner.ID), a.Err()
 }
 
@@ -157,7 +164,7 @@ func (k *kernel) Step(ctx context.Context, step batchstub.Step, index int) error
 	}
 	switch step.Do {
 	case "advance":
-		return nil
+		return k.advanceCompute(ctx)
 	case "upload":
 		return k.admit(ctx, step.Upload)
 	case "drain":
@@ -204,13 +211,13 @@ func (k *kernel) workers(ctx context.Context) (*queue.Workers, error) {
 		Docs: k.docs, Clock: clock.System{}, OwnersCollection: replayOwners, LedgerCollection: replayLedger, Index: replayIndex{},
 	}}
 	project, followup := follow.Wire(batch.ProjectWorker{Inputs: batchstore.ProjectionInputs{Store: k.store,
-		Results: batchconv.Results{Bytes: k, Policy: batch.ProjectionPolicy{AuthoritativeSpeakerLabels: true}, MaxVADSeconds: 300}},
+		Results: batchconv.Results{Bytes: k, Policy: replayProjectionPolicy(), MaxVADSeconds: 300}},
 		Writes: conv, AtomicAssign: k.recordAssignment(conv), Assign: batchconv.PlanAssignment,
 		Completion: batch.CompletionWorker{Ledger: k.ledger, Retention: k.store, Usage: k.ledger}})
 	return queue.Start(ctx, k.queue, map[string]queue.Handler{
 		string(batch.KindCommit):  batch.CommitHandler{Store: k.store, Clock: clock.System{}},
 		string(batch.KindProject): project, batch.FollowupKind: followup,
-	}, func(err error) {})
+	}, func(error) {})
 }
 
 // replayIndex acknowledges idempotent, derived index work locally. It avoids
@@ -229,4 +236,12 @@ func (replayIndex) ConvergeSearch(_ context.Context, g queue.Guarded, owner, _, 
 		return queue.ErrState
 	}
 	return g.Err()
+}
+
+// Match the reference simulator's default-on assignment policies.
+func replayProjectionPolicy() batch.ProjectionPolicy {
+	return batch.ProjectionPolicy{AuthoritativeSpeakerLabels: true, Fields: map[string]json.RawMessage{
+		"processing_hold": json.RawMessage("true"),
+		"recorded_time":   json.RawMessage("true"),
+	}}
 }

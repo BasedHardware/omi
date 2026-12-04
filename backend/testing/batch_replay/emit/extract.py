@@ -95,7 +95,8 @@ def _job(key, before, after, now):
             shared={'outcome': result.get('outcome'), 'language_receipt_present': bool(result.get('language_receipt'))},
             issued=_issued(lease=after.get('token'), result=result.get('result_uri')),
         )
-    if state in {'retry', 'quarantined', 'dead', 'dead_letter'} and previous != state:
+    allowance_expired = previous == 'allowance_held' and state == 'dead'
+    if state in {'retry', 'quarantined', 'dead', 'dead_letter'} and previous != state and not allowance_expired:
         boundary = {'quarantined': 'quarantine', 'dead': 'dead_letter'}.get(state, state)
         available = after.get('available_at')
         yield record(

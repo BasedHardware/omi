@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from testing.batch_replay.emit.canonical import instant, seconds
 from testing.batch_replay.emit.records import decision
+from utils.batch_pipeline.contracts import WorkResult
 from utils.batch_pipeline.intake import durable_status
 
 
@@ -67,7 +68,7 @@ class ScriptActions:
             self.reported.add(name)
             return
         item = lease.item
-        work = replay.work_receipt(item.segment_id, replay.results[item.segment_id])
+        work = work_receipt(item.segment_id, replay.results[item.segment_id])
         token = lease.token
         if override == 'uri':
             work = replace(work, result_uri=work.result_uri + '-mutated')
@@ -160,3 +161,7 @@ def case_limitation(case):
     if sum(step['do'] == 'lease' for step in case['script']) > 1:
         return 'replacement lease requires driving expiry on the Postgres queue clock'
     return None
+
+
+def work_receipt(sid, result):
+    return WorkResult(sid, f'sim://result/{sid}', 'success' if result.words else 'silence')

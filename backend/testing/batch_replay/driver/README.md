@@ -17,13 +17,17 @@
 - A/A uses the local equality check by default. Candidate runs require
   the shared Go comparator.
 
-The smoke comparison captures what both Python runs do with the pinned inputs.
-The simulator starts at the logical intake store, so S07 shows an admitted
-allowance hold. The case's proposed edge-level 503 needs an HTTP intake
-driver. S09 advances 46 days. The Python retained-input expiry transaction
-requires 59 days, so both sides still show an allowance hold at that
-checkpoint. S06 exercises a simulated provider receipt lookup after the real
-scheduler expires and reissues the lease.
+S07 emits the edge refusal for exhausted funding without a generation. S09
+uses a synthetic staging URI and advances 60 days to cross the 59-day expiry
+window. S06 exercises a simulated GPU receipt lookup after the scheduler
+expires and reissues the lease. The local GPU path records GPU admission.
+BYOK replay records the would-pay provider operation.
+
+The contract driver runs explicit lease, heartbeat, completion replay, and
+owner-scoped poll steps. The A/A clock shift changes the scheduler clock.
+Capture identities remain pinned to the fixture epoch. For unsupported cases,
+the runner reports the first missing hook or input contract.
+`test_contract_step_drives_reference_boundary` covers the added actions.
 
 Use `--aa --comparator /path/to/batchcompare` to run the shared comparator on
 each checkpoint. The temporary right-hand stream has a Go envelope for
