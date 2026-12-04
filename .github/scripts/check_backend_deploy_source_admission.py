@@ -40,7 +40,7 @@ AUTO_SOURCE_ADMISSION_CONDITION = "\n".join(
 MANUAL_DEPLOY_CONDITION = "\n".join(
     (
         "github.ref == 'refs/heads/main' &&",
-        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback')",
+        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')",
     )
 )
 MANUAL_TRAFFIC_REPAIR_CONDITION = "\n".join(
@@ -777,34 +777,39 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
 
 WORKERD_HELM_CONDITION = "\n".join((
     "github.ref == 'refs/heads/main' &&",
-    "(inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback') &&",
+    "(inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback' ||",
+    "inputs.mode == 'workerd-install-batchshadow' || inputs.mode == 'workerd-rollback-batchshadow') &&",
     "inputs.environment == 'prod' &&",
     "needs.firestore_readiness.outputs.break_glass == 'false'",
 ))
-# SCA-3883: the only route that installs the workerd chart. Each fragment is a refusal or an
+# SCA-3883: the only route that installs the workerd chart, and (SCA-6758) the batchshadowd chart
+# for release prod-omi-batchshadow. The mode is the release allowlist. Each fragment is a refusal or an
 # ordering the release go-ahead relies on.
 WORKERD_HELM_FRAGMENTS = (
     "needs: [validate-production-boundary, firestore_readiness]",
     MANUAL_BUILD_ONLY_ADMITTED_CHECKOUT,
     "environment: prod",
-    "RELEASE: prod-omi-workerd",
+    "RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}",
+    "CHART: ${{ endsWith(inputs.mode, '-batchshadow') && 'backend-go/deploy/batchshadowd' || 'backend-go/deploy/workerd' }}",
+    "ACTION: ${{ startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}",
     "REPOSITORY: gcr.io/based-hardware/workerd",
     "version: v4.2.4",
-    '--ref "$ADMITTED_SHA" --verify-image "$REPOSITORY" --check-worktree)"',
+    '--ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \\',
+    '--verify-image "$REPOSITORY" --check-worktree)"',
     'if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then',
     "Release identity differs from workerd_identity; refusing to install.",
     "--set migration.enabled=true",
     'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
-    "Workerd migration did not complete; the Deployment is unchanged.",
+    "$RELEASE migration did not complete; the Deployment is unchanged.",
     'kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m',
     "curl -fsS -m 5 http://127.0.0.1:18080/ready",
-    "if: failure() && inputs.mode == 'workerd-install' && steps.install.outcome != 'skipped'",
+    "if: failure() && env.ACTION == 'install' && steps.install.outcome != 'skipped'",
     'helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m',
     "refusing a rollback that would enable private intake.",
-    "refusing ${{ inputs.mode }} while private intake is live.",
+    "refusing $ACTION while private intake is live.",
     "not restoring it automatically.",
     'if [[ "$REVISION" == 0 ]]; then',
-    'if [[ "${{ inputs.mode }}" == workerd-install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
+    'if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
     '[[ "${ready%/*}" == "${ready#*/}" ]]',
     '--revision "$REVISION" --all -o json | jq -r \'.intake.enabled // false\')"',
 )
