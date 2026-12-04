@@ -38,7 +38,7 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	var sid string
 	err := tx.QueryRow(ctx, `UPDATE session_chunks SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		lease_until=NULL,settled_at=clock_timestamp()
-		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
 		RETURNING session_id`, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid).Scan(&sid)
 	if errors.Is(err, pgx.ErrNoRows) {

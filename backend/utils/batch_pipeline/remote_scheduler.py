@@ -23,6 +23,7 @@ from utils.batch_pipeline.artifacts import ArtifactStore
 from utils.batch_pipeline.compute_client import InvalidReceipt
 from utils.batch_pipeline.contracts import LeasedWork, PoolCapacity, WorkItem, WorkResult
 from utils.batch_pipeline.pump import Pump
+from utils.batch_pipeline.session_objects import is_session_item, persist_session_result
 
 logger = logging.getLogger(__name__)
 
@@ -469,9 +470,11 @@ class _GoResultStore(ArtifactStore):
 def _persist_for_both_engines(artifacts, persist_local, timings, item, payload):
     if not isinstance(item, RemoteWorkItem):
         return persist_local(item, payload)
-    store = _GoResultStore(artifacts, item)
     with leaf_timings.active(timings):
-        uri = store.persist_result(item, payload)
+        if is_session_item(artifacts, item):
+            uri = persist_session_result(artifacts, item, payload)
+        else:
+            uri = _GoResultStore(artifacts, item).persist_result(item, payload)
     return _ResultURI(uri, payload.get('speech_seconds'), payload.get('worker_vad_receipt'))
 
 
