@@ -69,12 +69,13 @@ func TestRetentionSeparatesArtifactCheckpointFromReceiptDeadline(t *testing.T) {
 	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
 	owner := Owner{ID: "fixture", Epoch: 1}
 	f := &retentionFixture{
-		eraseFixture: eraseFixture{now: now, deleteErr: errors.New("fixture storage failure")},
 		artifacts: []Artifact{{
 			Key:    UnitKey{OwnerID: owner.ID, Epoch: owner.Epoch},
 			Object: ObjectRef{Generation: 3}, CleanupAfter: now,
 		}},
 	}
+	f.now = now
+	f.deleteErr = errors.New("fixture storage failure")
 	retention := Retention{Inventory: f, Objects: f, Receipts: f, Clock: f}
 	guard := queue.GuardedForTest(t, owner.ID, "retention")
 	if _, err := retention.retainPage(t.Context(), guard, owner); !errors.Is(err, f.deleteErr) {
