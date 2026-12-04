@@ -1,0 +1,294 @@
+package batchconv
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/batch"
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+const sessionBinding = "sync_batch_session_id"
+
+type SessionWriter struct {
+	Docs  *docstore.Store
+	Codec crypt.Codec
+	Clock clock.Clock
+	Count func(path, operation string, n int)
+}
+
+var _ session.ConversationWriter = SessionWriter{}
+
+func (s SessionWriter) count(path, operation string, n int) {
+	if s.Count != nil {
+		s.Count(path, operation, n)
+	}
+}
+
+type sessionTransaction interface {
+	SessionTransaction(context.Context, docstore.Live, string, func(*docstore.Tx) error) error
+}
+
+func (s SessionWriter) tx(ctx context.Context, a queue.Admitting, path string, fn func(*docstore.Tx) error) error {
+	if tx, ok := any(s.Docs).(sessionTransaction); ok {
+		return tx.SessionTransaction(ctx, a, a.Tenant(), fn)
+	}
+	// The existing platform can run the same publication safely. Account for
+	// its additional deletion-marker read, including rejected attempts.
+	attempts := 0
+	err := s.Docs.Fenced(ctx, a, a.Tenant(), func(tx *docstore.Tx) error {
+		attempts++
+		s.count(path, "read", 1)
+		return fn(tx)
+	})
+	if attempts == 0 {
+		s.count(path, "read", 1)
+	}
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		return session.ErrDeleted
+	}
+	return err
+}
+
+func (s SessionWriter) read(tx *docstore.Tx, path string, ref docstore.Ref, dst *map[string]any) (bool, error) {
+	s.count(path, "read", 1)
+	return tx.Get(ref, dst)
+}
+
+func (s SessionWriter) scan(tx *docstore.Tx, path string, user docstore.Ref, query docstore.GroupScan) ([]docstore.ScanRow, error) {
+	rows, err := tx.ScanChildren(user, query)
+	s.count(path, "read", max(1, len(rows)))
+	return rows, err
+}
+
+func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row session.Session) (session.Conversation, error) {
+	if err := a.Err(); err != nil {
+		return session.Conversation{}, err
+	}
+	if a.Tenant() != row.UID {
+		return session.Conversation{}, docstore.ErrOwnerMismatch
+	}
+	user, err := docstore.Doc("users", row.UID)
+	if err != nil {
+		return session.Conversation{}, err
+	}
+	var target session.Conversation
+	const path = "initialize"
+	err = s.tx(ctx, a, path, func(tx *docstore.Tx) error {
+		overlap := docstore.GroupScan{Collection: "conversations", Limit: 1,
+			Filters: []docstore.Filter{
+				{Field: "recording", Operator: "==", Value: true},
+				{Field: "started_at", Operator: "<=", Value: partTime(row.CaptureEnd)},
+			},
+			Order:  []docstore.ScanOrder{{Field: "started_at", Descending: true}},
+			Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt", sessionBinding}}
+		matches, err := s.scan(tx, path, user, overlap)
+		if err != nil {
+			return err
+		}
+		if len(matches) == 1 && liveOverlap(matches[0].Fields, row) {
+			id := relativeConversation(matches[0].Path)
+			ref, err := docstore.Doc("users", row.UID, "conversations", id)
+			if err != nil {
+				return err
+			}
+			target = session.Conversation{ID: id, Live: true}
+			s.count(path, "write", 1)
+			return tx.Update(ref, map[string]any{sessionBinding: row.ID})
+		}
+		var policy map[string]any
+		found, err := s.read(tx, path, user, &policy)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return session.ErrDeleted
+		}
+		level := value[string](policy, "data_protection_level")
+		if level == "" {
+			level = "enhanced"
+		}
+		if (level != "standard" && level != "enhanced") || policy["migration_status"] != nil {
+			return ErrPrivacy
+		}
+		ref, err := docstore.Doc("users", row.UID, "conversations", row.ID)
+		if err != nil {
+			return err
+		}
+		target = session.Conversation{ID: row.ID}
+		fields := map[string]any{
+			"id": row.ID, "uid": row.UID, sessionBinding: row.ID, "status": "processing",
+			"source": "omi", "created_at": partTime(row.CaptureStart), "started_at": partTime(row.CaptureStart),
+			"finished_at": partTime(row.CaptureEnd), "data_protection_level": level,
+			"recording": false, "deleted": false, "discarded": false, "has_content": false,
+			"home_list_visible": true, "home_sort_at": partTime(row.CaptureStart),
+			"transcript_segments": []any{},
+		}
+		s.count(path, "write", 1)
+		return tx.Create(ref, fields)
+	})
+	return target, err
+}
+
+func liveOverlap(doc map[string]any, row session.Session) bool {
+	if truthy(doc["deleted"]) || truthy(doc["uses_custom_stt"]) || truthy(doc[sessionBinding]) {
+		return false
+	}
+	start, finish := value[time.Time](doc, "started_at"), value[time.Time](doc, "finished_at")
+	return !start.IsZero() && !start.After(partTime(row.CaptureEnd)) &&
+		(finish.IsZero() || !finish.Before(partTime(row.CaptureStart)))
+}
+
+func relativeConversation(path string) string {
+	_, id, _ := strings.Cut(path, "/conversations/")
+	return id
+}
+
+// Recover only rebinds a witnessed row after an ambiguous initialization. An
+// absent row may have been deleted after a successful create, so it is final.
+func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row session.Session) (session.Conversation, error) {
+	if err := a.Err(); err != nil {
+		return session.Conversation{}, err
+	}
+	if a.Tenant() != row.UID {
+		return session.Conversation{}, docstore.ErrOwnerMismatch
+	}
+	user, err := docstore.Doc("users", row.UID)
+	if err != nil {
+		return session.Conversation{}, err
+	}
+	var target session.Conversation
+	err = s.tx(ctx, a, "initialize_recover", func(tx *docstore.Tx) error {
+		query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted"},
+			Filters: []docstore.Filter{{Field: sessionBinding, Operator: "==", Value: row.ID}}}
+		rows, err := s.scan(tx, "initialize_recover", user, query)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || truthy(rows[0].Fields["deleted"]) {
+			return session.ErrDeleted
+		}
+		id := relativeConversation(rows[0].Path)
+		target = session.Conversation{ID: id, Live: id != row.ID}
+		return nil
+	})
+	return target, err
+}
+
+func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session.Session, chunks []session.Chunk) error {
+	if err := a.Err(); err != nil {
+		return err
+	}
+	if a.Tenant() != row.UID {
+		return docstore.ErrOwnerMismatch
+	}
+	ref, err := docstore.Doc("users", row.UID, "conversations", row.ConversationID)
+	if err != nil {
+		return err
+	}
+	spans, err := sessionSpans(row, chunks)
+	if err != nil {
+		return err
+	}
+	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
+		var stored map[string]any
+		found, err := s.read(tx, "flush", ref, &stored)
+		if err != nil {
+			return err
+		}
+		if !found || truthy(stored["deleted"]) {
+			return session.ErrDeleted
+		}
+		if value[string](stored, sessionBinding) != row.ID {
+			return session.ErrDeleted
+		}
+		if value[int64](stored, "sync_batch_session_revision") >= row.Revision {
+			return nil
+		}
+		fields, err := s.sessionFields(row, spans, stored)
+		if err != nil {
+			return err
+		}
+		s.count("flush", "write", 1)
+		return tx.Update(ref, fields)
+	})
+	if errors.Is(err, docstore.ErrMissing) {
+		return session.ErrDeleted
+	}
+	return err
+}
+
+func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any) (map[string]any, error) {
+	logical, err := decode(s.Codec, row.UID, stored)
+	if err != nil {
+		return nil, err
+	}
+	clockOrigin := partTime(row.CaptureStart)
+	finish := partTime(row.CaptureEnd)
+	if row.Live {
+		clockOrigin = value[time.Time](stored, "started_at")
+		if current := value[time.Time](stored, "finished_at"); current.After(finish) {
+			finish = current
+		}
+	}
+	segments := rules.RebuildSession(logical, clockOrigin, spans)
+	wireSegments := make([]any, len(segments))
+	for i, segment := range segments {
+		wireSegments[i] = segment
+	}
+	fields := map[string]any{
+		"transcript_segments": wireSegments, "started_at": clockOrigin, "finished_at": finish,
+		"has_content": len(segments) > 0, "sync_batch_session_revision": row.Revision,
+		"sync_content_revision": value[int64](stored, "sync_content_revision") + 1,
+		"data_protection_level": value[string](stored, "data_protection_level"),
+	}
+	r := Reader{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
+	remove, err := r.protect(fields, stored)
+	if err != nil {
+		return nil, err
+	}
+	for _, field := range remove {
+		fields[field] = nil
+	}
+	return fields, nil
+}
+
+func sessionSpans(row session.Session, chunks []session.Chunk) ([]rules.SessionSpan, error) {
+	spans := make([]rules.SessionSpan, 0, len(chunks))
+	for _, c := range chunks {
+		if c.UID != row.UID || c.SessionID != row.ID || c.State != session.Complete {
+			return nil, session.ErrInvalid
+		}
+		var meta session.Metadata
+		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
+			return nil, session.ErrInvalid
+		}
+		key := batch.UnitKey{OwnerID: c.UID, SegmentID: string(c.Key)}
+		snapshot := batch.ProjectionSnapshot{
+			Unit: batch.Unit{Key: key, Position: rules.Position{CaptureAt: c.CaptureStart}, DurationSeconds: c.CaptureEnd - c.CaptureStart,
+				TargetConversationID: row.ConversationID, UntrustedCapture: meta.UntrustedCapture},
+		}
+		snapshot.Input.Entry.Result.SpeechSeconds = &c.SpeechSeconds
+		media, err := decodeSpeech(c.Result, snapshot)
+		if err != nil {
+			return nil, err
+		}
+		incoming, err := rules.BuildAssignmentIncoming(rules.AssignmentBuildInput{
+			Media: media, UUIDv5URL: urlUUID, AuthoritativeLabels: true,
+			Binding: rules.ProjectionBinding{Source: meta.Source, ClientDeviceID: meta.ClientDeviceID, Language: meta.Language},
+		})
+		if err != nil {
+			return nil, err
+		}
+		spans = append(spans, rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Incoming: incoming})
+	}
+	return spans, nil
+}

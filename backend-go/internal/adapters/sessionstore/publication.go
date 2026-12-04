@@ -1,0 +1,149 @@
+package sessionstore
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
+)
+
+type PublicationTarget struct {
+	UID, ID string
+}
+
+func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
+	rows, err := s.pool.Query(ctx, `SELECT uid,session_id FROM sessions
+		WHERE deleted_at IS NULL AND (conversation_id IS NULL OR dirty_since IS NOT NULL AND
+		  (last_result_at <= $1::timestamptz-interval '10 seconds' OR dirty_since <= $1::timestamptz-interval '60 seconds'))
+		ORDER BY COALESCE(last_result_at,last_chunk_at),uid,session_id LIMIT $2`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[PublicationTarget])
+}
+
+type InitRecovery interface {
+	Recover(context.Context, queue.Admitting, session.Session) (session.Conversation, error)
+}
+
+const sessionColumns = `uid,session_id,COALESCE(conversation_id,''),live,capture_start_s,capture_end_s,last_chunk_at,
+dirty_since,last_result_at,revision,flushed,deleted_at,summary_at,initialize_started_at`
+
+func readSession(ctx context.Context, db database, uid, id string, lock bool) (session.Session, bool, error) {
+	var row session.Session
+	var dirty, latest, deleted, summary, init *time.Time
+	q := "SELECT " + sessionColumns + " FROM sessions WHERE uid=$1 AND session_id=$2"
+	if lock {
+		q += " FOR NO KEY UPDATE"
+	}
+	err := db.QueryRow(ctx, q, uid, id).Scan(&row.UID, &row.ID, &row.ConversationID, &row.Live,
+		&row.CaptureStart, &row.CaptureEnd, &row.LastChunkAt, &dirty, &latest, &row.Revision, &row.Flushed,
+		&deleted, &summary, &init)
+	row.DirtySince, row.LastResultAt, row.DeletedAt, row.SummaryAt = stamp(dirty), stamp(latest), stamp(deleted), stamp(summary)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = session.ErrAbsent
+	}
+	return row, init != nil, err
+}
+
+func stamp(value *time.Time) time.Time {
+	if value == nil {
+		return time.Time{}
+	}
+	return *value
+}
+
+// Publish must run inside the session's subject scope. It pins a SQL revision
+// while writing Firestore and acknowledges precisely that revision afterward.
+func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now time.Time, writer session.ConversationWriter) error {
+	if err := a.Err(); err != nil {
+		return err
+	}
+	row, attempted, err := readSession(ctx, s.pool, a.Tenant(), id, false)
+	if err != nil || !row.DeletedAt.IsZero() {
+		return err
+	}
+	if row.ConversationID == "" {
+		return s.initialize(ctx, a, row, attempted, writer)
+	}
+	if !rules.Flush(now, row.DirtySince, row.LastResultAt).Due {
+		return nil
+	}
+	return s.flush(ctx, a, id, now, writer)
+}
+
+func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
+	var target session.Conversation
+	var err error
+	if attempted {
+		recoverer, ok := writer.(InitRecovery)
+		if !ok {
+			return session.ErrInvalid
+		}
+		target, err = recoverer.Recover(ctx, a, row)
+	} else {
+		tag, markErr := s.pool.Exec(ctx, `UPDATE sessions SET initialize_started_at=clock_timestamp()
+			WHERE uid=$1 AND session_id=$2 AND initialize_started_at IS NULL AND deleted_at IS NULL`, a.Tenant(), row.ID)
+		if markErr != nil || tag.RowsAffected() != 1 {
+			return markErr
+		}
+		target, err = writer.Initialize(ctx, a, row)
+	}
+	if errors.Is(err, session.ErrDeleted) {
+		_, err = s.pool.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE uid=$1 AND session_id=$2", a.Tenant(), row.ID)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if target.ID == "" {
+		return session.ErrInvalid
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE sessions SET conversation_id=$3,live=$4
+		WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL`, a.Tenant(), row.ID, target.ID, target.Live)
+	return err
+}
+
+func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now time.Time, writer session.ConversationWriter) error {
+	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
+		if err != nil || !row.DeletedAt.IsZero() || !rules.Flush(now, row.DirtySince, row.LastResultAt).Due {
+			return err
+		}
+		results, err := tx.Query(ctx, `SELECT `+chunkColumns+` FROM session_chunks c
+			WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
+		if err != nil {
+			return err
+		}
+		var chunks []rules.Captured[session.Chunk]
+		for results.Next() {
+			var c session.Chunk
+			if err := results.Scan(chunkFields(&c)...); err != nil {
+				results.Close()
+				return err
+			}
+			chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
+		}
+		if err := results.Err(); err != nil {
+			return err
+		}
+		err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
+		if errors.Is(err, session.ErrDeleted) {
+			_, err = tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
+				WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
+			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
+		return err
+	})
+}

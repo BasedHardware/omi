@@ -1,0 +1,146 @@
+package batchconv
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+const testSessionOwner = "session-owner"
+
+func sessionResult(row session.Session, capture float64, text string) session.Chunk {
+	return session.Chunk{
+		UID: row.UID, Key: session.IdempotencyKey(text), SessionID: row.ID, State: session.Complete,
+		CaptureStart: capture, CaptureEnd: capture + 1, SpeechSeconds: .75,
+		Result: []byte(`{"audio_seconds":1,"speech_seconds":0.75,"words":[{"word":"` + text + `","timestamp":[0,0.75]}],
+			"diarization":{"turns":[{"start":0,"end":0.75,"speaker":"SPEAKER_00"}]}}`),
+	}
+}
+
+func testSessionWriter(t *testing.T, db docstoretest.Bench, ops map[string]int) SessionWriter {
+	t.Helper()
+	return SessionWriter{
+		Docs: db.Store, Codec: crypt.New("0123456789abcdef0123456789abcdef"),
+		Clock: clock.Fixed{T: time.Unix(200, 0)},
+		Count: func(path, op string, n int) { ops[path+"/"+op] += n },
+	}
+}
+
+func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	user := db.Raw.Collection("users").Doc(testSessionOwner)
+	if _, err := user.Set(ctx, map[string]any{"data_protection_level": "standard"}); err != nil {
+		t.Fatal(err)
+	}
+	ops := map[string]int{}
+	writer := testSessionWriter(t, db, ops)
+	a := queue.AdmittingForTest(t, testSessionOwner)
+	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 103, Revision: 2}
+	target, err := writer.Initialize(ctx, a, row)
+	if err != nil || target.ID != row.ID || target.Live {
+		t.Fatalf("initialize: %+v %v", target, err)
+	}
+	row.ConversationID = target.ID
+	ref := user.Collection("conversations").Doc(target.ID)
+	snap, err := ref.Get(ctx)
+	if err != nil || snap.Data()["status"] != "processing" {
+		t.Fatalf("placeholder: %v %v", snap, err)
+	}
+	chunks := []session.Chunk{sessionResult(row, 100, "early"), sessionResult(row, 102, "late")}
+	if err := writer.Flush(ctx, a, row, chunks); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = ref.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logical, err := decode(writer.Codec, row.UID, snap.Data())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, segment := range items(logical[transcriptField]) {
+		got = append(got, value[string](asMap(segment), "text"))
+	}
+	if !slices.Equal(got, []string{"early", "late"}) {
+		t.Fatalf("transcript order: %v", got)
+	}
+	initReads, flushReads := 2, 1
+	if _, budgeted := any(writer.Docs).(sessionTransaction); !budgeted {
+		initReads++
+		flushReads++
+	}
+	if ops["initialize/read"] != initReads || ops["initialize/write"] != 1 || ops["flush/read"] != flushReads || ops["flush/write"] != 1 {
+		t.Fatalf("operations: %v", ops)
+	}
+	t.Logf("first session publication operations %v", ops)
+	if _, err := ref.Delete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	row.Revision++
+	if err := writer.Flush(ctx, a, row, chunks); !errors.Is(err, session.ErrDeleted) {
+		t.Fatalf("flush after delete: %v", err)
+	}
+	if _, err := writer.Recover(ctx, a, row); !errors.Is(err, session.ErrDeleted) {
+		t.Fatalf("recover after delete: %v", err)
+	}
+	if db.Exists(t, "users/"+testSessionOwner+"/conversations/"+row.ID) || ops["flush/write"] != 1 {
+		t.Fatalf("deletion recreated the row or attempted a write: %v", ops)
+	}
+}
+
+func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	user := db.Raw.Collection("users").Doc(testSessionOwner)
+	if _, err := user.Set(ctx, map[string]any{"data_protection_level": "standard"}); err != nil {
+		t.Fatal(err)
+	}
+	live := user.Collection("conversations").Doc("live")
+	if _, err := live.Set(ctx, map[string]any{
+		"id": "live", "recording": true, "status": "processing", "data_protection_level": "standard",
+		"started_at": time.Unix(100, 0), "finished_at": time.Unix(103, 0),
+		"transcript_segments": []any{map[string]any{
+			"id": "edited", "text": "edited by owner", "start": 0.0, "end": 0.75,
+			"person_id": "named-speaker", "speaker_label_source": "manual", "speaker": "SPEAKER_01",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writer := testSessionWriter(t, db, nil)
+	writer.Count = nil
+	a := queue.AdmittingForTest(t, testSessionOwner)
+	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
+	target, err := writer.Initialize(ctx, a, row)
+	if err != nil || target.ID != "live" || !target.Live {
+		t.Fatalf("live initialize: %+v %v", target, err)
+	}
+	row.ConversationID, row.Live = target.ID, target.Live
+	if err := writer.Flush(ctx, a, row, []session.Chunk{sessionResult(row, 100, "machine")}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := live.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logical, err := decode(writer.Codec, row.UID, snap.Data())
+	if err != nil {
+		t.Fatal(err)
+	}
+	segments := items(logical[transcriptField])
+	if len(segments) != 1 {
+		t.Fatalf("transcript: %v", segments)
+	}
+	got := asMap(segments[0])
+	if got["id"] != "edited" || got["text"] != "edited by owner" || got["person_id"] != "named-speaker" {
+		t.Fatalf("live edit did not survive: %v", got)
+	}
+}
