@@ -56,7 +56,7 @@ func TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay(t *testing.T) {
 	if !slices.Equal(removed, []string{"owner/chunk", "owner/chunk"}) {
 		t.Fatalf("object prefixes: %v", removed)
 	}
-	if err := s.Admit(ctx, "owner", []Capture{{1, 2}}, 0, func() error {
+	if err := s.Admit(ctx, "owner", []Capture{{Start: 1, End: 2}}, 0, func() error {
 		t.Fatal("deleted capture restaged")
 		return nil
 	}); !errors.Is(err, queue.ErrErased) {

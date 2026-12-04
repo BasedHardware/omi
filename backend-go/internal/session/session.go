@@ -84,6 +84,7 @@ type Session struct {
 	Metadata            Metadata
 	Protection          string
 	FirstFlush          bool
+	Empty, DrainedEmpty bool
 	ConversationVersion time.Time
 }
 

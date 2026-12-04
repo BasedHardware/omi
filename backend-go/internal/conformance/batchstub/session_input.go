@@ -15,13 +15,36 @@ const SessionDigestSecret = "omi-batch-replay-v1-synthetic"
 // SessionInput is one upload or a prepared PCM chunk from that upload.
 // Captures identify the pinned unit intervals used by the reference.
 type SessionInput struct {
-	Ref, Owner, ContentDigest, Device string
-	PrivacyGeneration                 int64
-	Untrusted                         bool
-	Start, End                        float64
-	Captures                          []batchcompare.Capture
-	OwnKey, Exhausted                 bool
-	Valid                             bool
+	Ref, Owner, ContentDigest, Device, Target string
+	PrivacyGeneration                         int64
+	Untrusted                                 bool
+	Start, End                                float64
+	Captures                                  []batchcompare.Capture
+	OwnKey, Exhausted                         bool
+	Valid                                     bool
+}
+
+func (c KernelCorpus) SessionMaxAttempts() int {
+	flags, _ := c.view.caseData.flags()
+	return flags.Flags.MaxAttempts
+}
+
+// SessionTargets describes pre-existing targets needed by a scoped delete
+// script. Other upload conversation IDs label reference assignment fixtures.
+func (c KernelCorpus) SessionTargets() map[string]string {
+	owners := make(map[string]bool)
+	for _, step := range c.view.caseData.Script {
+		if step.Do == "privacy" && step.Op == "delete_conversation" {
+			owners[step.Owner] = true
+		}
+	}
+	targets := make(map[string]string)
+	for _, u := range c.view.caseData.Uploads {
+		if owners[u.Owner] && u.CaptureTrust != "untrusted" {
+			targets[u.Ref] = u.Conversation
+		}
+	}
+	return targets
 }
 
 func (c KernelCorpus) SessionInput(ref string) (SessionInput, error) {
@@ -40,7 +63,7 @@ func (c KernelCorpus) SessionInput(ref string) (SessionInput, error) {
 	start := c.view.caseData.Clock.Epoch.Add(offset)
 	funding := c.Funding(owner.ID)
 	input := SessionInput{
-		Ref: ref, Owner: owner.ID, ContentDigest: a.Digest, Device: u.Device,
+		Ref: ref, Owner: owner.ID, ContentDigest: a.Digest, Device: u.Device, Target: c.SessionTargets()[ref],
 		PrivacyGeneration: owner.Generation, Untrusted: u.CaptureTrust == "untrusted",
 		Start: float64(start.UnixMicro()) / 1e6, OwnKey: funding.OwnKey, Exhausted: funding.Exhausted,
 	}

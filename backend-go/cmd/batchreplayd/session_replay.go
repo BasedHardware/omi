@@ -8,7 +8,9 @@ import (
 	"errors"
 	"math"
 	"os"
+	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -20,6 +22,10 @@ type sessionReplay struct {
 	batchstub.KernelCorpus
 	base             *kernel
 	store            *sessionstore.Store
+	privacy          sessionprivacy.Store
+	attempts         int
+	lastElapsed      time.Duration
+	retries          map[session.IdempotencyKey]replayRetry
 	intake           session.Intake
 	objects          sessionObjects
 	uploads          map[string]sessionUpload
@@ -40,17 +46,34 @@ type sessionUpload struct {
 func openSessionReplay(ctx context.Context, k *kernel, name, sha string) (*sessionReplay, error) {
 	r := &sessionReplay{
 		KernelCorpus: k.KernelCorpus, base: k, name: name, sha: sha,
-		store: sessionstore.New(k.pool, k.queue), objects: make(sessionObjects),
+		store: sessionstore.New(k.pool, k.queue), privacy: sessionprivacy.New(k.pool), objects: make(sessionObjects),
+		retries: make(map[session.IdempotencyKey]replayRetry),
 		uploads: make(map[string]sessionUpload), chunks: make(map[session.IdempotencyKey]batchstub.SessionInput),
 		erased: make(map[string]bool),
 		claims: make(map[string]replayClaim), paused: make(map[string]bool), reported: make(map[string]bool),
 	}
+	r.attempts = r.SessionMaxAttempts()
+	if r.attempts <= 0 {
+		r.attempts = sessionstore.DefaultMaxAttempts
+	}
 	if err := r.store.Migrate(ctx); err != nil {
+		return nil, err
+	}
+	if err := r.privacy.Migrate(ctx); err != nil {
 		return nil, err
 	}
 	r.intake = session.Intake{Queue: k.queue, Store: r.store, Objects: r.objects}
 	for _, uid := range r.Owners() {
 		if err := r.seed(ctx, uid); err != nil {
+			return nil, err
+		}
+	}
+	for ref := range r.SessionTargets() {
+		in, err := r.SessionInput(ref)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.seedTarget(ctx, in); err != nil {
 			return nil, err
 		}
 	}
@@ -63,6 +86,12 @@ func (r *sessionReplay) seed(ctx context.Context, uid string) error {
 		return err
 	}
 	return r.base.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
+		fact := r.Funding(uid)
+		if fact.EntitlementGeneration > 0 {
+			if err := scope.ObserveEntitlement(ctx, queue.EntitlementSnapshot{Generation: fact.EntitlementGeneration, Exhausted: fact.Exhausted}); err != nil {
+				return err
+			}
+		}
 		return r.base.observer.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) error {
 			return tx.Set(ref, map[string]any{"data_protection_level": "standard", "private_cloud_sync_enabled": true})
 		})
@@ -77,7 +106,8 @@ func (r *sessionReplay) admit(ctx context.Context, ref string) error {
 	if _, found := r.uploads[ref]; !found {
 		r.uploads[ref] = sessionUpload{input: input}
 	}
-	if !input.Valid || input.OwnKey || input.Exhausted || r.erased[input.Owner] {
+	if !input.Valid || input.OwnKey || r.erased[input.Owner] ||
+		(input.Exhausted && r.Funding(input.Owner).EntitlementGeneration <= 0) {
 		return nil
 	}
 	if r.crash == "before_admission_commit" {
@@ -101,7 +131,7 @@ func (r *sessionReplay) admit(ctx context.Context, ref string) error {
 	}
 	metadata, err := json.Marshal(session.Metadata{
 		EngineEpoch: 1, PrivacyGeneration: input.PrivacyGeneration, Source: "omi",
-		ClientDeviceID: input.Device, Fresh: true, UntrustedCapture: input.Untrusted,
+		ClientDeviceID: input.Device, ConversationID: input.Target, Fresh: true, UntrustedCapture: input.Untrusted,
 	})
 	if err != nil {
 		return err
@@ -149,4 +179,17 @@ func (r *sessionReplay) preparedAudio(input batchstub.SessionInput, pcm []byte, 
 		inputs = append(inputs, chunk)
 	}
 	return audio, inputs, nil
+}
+
+func (r *sessionReplay) seedTarget(ctx context.Context, in batchstub.SessionInput) error {
+	ref, err := docstore.Doc("users", in.Owner, "conversations", in.Target)
+	if err != nil {
+		return err
+	}
+	return r.base.queue.Tenant(ctx, in.Owner, func(scope *queue.Scope) error {
+		return r.base.observer.Fenced(ctx, scope.Admitting(), in.Owner, func(tx *docstore.Tx) error {
+			return tx.Set(ref, map[string]any{"data_protection_level": "standard", "recording": true,
+				"started_at": time.UnixMicro(in.Captures[0].StartUS), "finished_at": time.UnixMicro(in.Captures[len(in.Captures)-1].EndUS)})
+		})
+	})
 }

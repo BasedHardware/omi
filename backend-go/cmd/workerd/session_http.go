@@ -124,6 +124,9 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 		input[i] = session.Audio{Bytes: c.Bytes, CaptureStart: c.Capture, Duration: duration,
 			Silent: silent, Route: c.Route, Metadata: meta}
 		spans[i] = sessionprivacy.Capture{Start: c.Capture, End: c.Capture + duration}
+		if !c.Meta.UntrustedCapture {
+			spans[i].Target = c.Meta.ConversationID
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()

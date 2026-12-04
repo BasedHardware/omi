@@ -3,6 +3,7 @@ package rules
 import (
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -10,6 +11,7 @@ import (
 // live text. An unfinished chunk contributes no replacement interval.
 type SessionSpan struct {
 	Start, End float64
+	Scope      string
 	Incoming   AssignmentRow
 }
 
@@ -37,7 +39,18 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 	}
 	for _, span := range spans {
 		interval := AssignmentReplacement{Start: span.Start, End: span.End}
-		retained, covered := assignCoveredRecord(segments, interval, newOrigin)
+		var retained, replaceable []AssignmentRow
+		scope := span.Scope
+		for _, segment := range segments {
+			source := assignText(segment, "speaker_id_scope")
+			if strings.HasPrefix(source, "final:batch:") && source != scope {
+				retained = append(retained, segment)
+			} else {
+				replaceable = append(replaceable, segment)
+			}
+		}
+		outside, covered := assignCoveredRecord(replaceable, interval, newOrigin)
+		retained = append(retained, outside...)
 		replacement := assignPlaceRecord(span.Incoming, segments, false, newOrigin, allocator)
 		if len(covered) != 0 && assignProtectedRecord(current, covered, receipt) {
 			replacement = assignRemapRecord(span.Incoming, covered, replacement, receipt, allocator)

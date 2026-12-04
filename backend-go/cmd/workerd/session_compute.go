@@ -18,14 +18,15 @@ import (
 )
 
 type sessionGPU struct {
-	queue   *queue.Store
-	store   *sessionstore.Store
-	objects batchobjects.SessionObjects
-	lease   time.Duration
+	queue       *queue.Store
+	store       *sessionstore.Store
+	objects     batchobjects.SessionObjects
+	lease       time.Duration
+	maxAttempts int
 }
 
 func (s sessionGPU) pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
-	packed, err := s.store.ClaimGPU(ctx, request.Limit, request.BackfillSlots, request.MaxItemSeconds+0.5/16000, s.lease)
+	packed, err := s.store.ClaimGPU(ctx, request.Limit, request.BackfillSlots, request.MaxItemSeconds+0.5/16000, s.lease, s.attemptCap())
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +45,7 @@ func (s sessionGPU) pull(ctx context.Context, request batch.PullRequest) ([]batc
 		if err != nil {
 			return nil, err
 		}
-		lease := batch.ExternalLease{Key: key, JobKey: job.Key, Token: held.Token, Attempt: 1, LeasedUntil: held.Until}
+		lease := batch.ExternalLease{Key: key, JobKey: job.Key, Token: held.Token, Attempt: held.Attempt, LeasedUntil: held.Until}
 		leases = append(leases, wireBatchLease(batch.ComputeLease{Lease: lease, Unit: sessionUnit(chunk, key, meta),
 			Operation: queue.OperationID(job.Key, "session-transcribe")}))
 	}
@@ -104,6 +105,20 @@ func (s sessionGPU) Settle(ctx context.Context, report batch.Settlement) (batch.
 	err := s.scoped(ctx, report.Lease, func(a queue.Admitting, key session.IdempotencyKey, token string) error {
 		if report.Action == rules.ComputeComplete {
 			return s.complete(ctx, a, key, token, report, &receipt)
+		}
+		if report.Action == rules.ComputeFail {
+			state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0)
+			if err != nil {
+				return err
+			}
+			receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
+			if state == session.Failed {
+				receipt.Disposition = rules.ComputeDeadLetter
+				if chunk, err := s.store.Lookup(ctx, a, key); err == nil {
+					_ = s.objects.Delete(ctx, a, key, chunk.Object)
+				}
+			}
+			return nil
 		}
 		changed, err := s.store.Release(ctx, a, key, token, report.RetryAfter)
 		if err != nil {
@@ -201,4 +216,11 @@ func speechResult(raw []byte, duration float64, speech bool) (session.Result, er
 		return session.Result{}, errors.New("session: empty result reported speech")
 	}
 	return result, nil
+}
+
+func (s sessionGPU) attemptCap() int {
+	if s.maxAttempts > 0 {
+		return s.maxAttempts
+	}
+	return sessionstore.DefaultMaxAttempts
 }

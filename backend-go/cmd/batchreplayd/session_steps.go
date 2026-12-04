@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
@@ -15,6 +14,12 @@ import (
 func (r *sessionReplay) step(ctx context.Context, step batchstub.Step) error {
 	if err := r.Advance(step); err != nil {
 		return err
+	}
+	if r.Elapsed() != r.lastElapsed {
+		if err := r.advanceRetries(ctx); err != nil {
+			return err
+		}
+		r.lastElapsed = r.Elapsed()
 	}
 	switch step.Do {
 	case "upload":
@@ -50,8 +55,11 @@ func (r *sessionReplay) step(ctx context.Context, step batchstub.Step) error {
 	case "privacy":
 		return r.privacyStep(ctx, step)
 	case "entitlement":
+		uid := r.Owners()[step.Owner]
 		r.ObserveFunding(step.Owner, step.Generation, step.Exhausted)
-		return nil
+		return r.base.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
+			return scope.ObserveEntitlement(ctx, queue.EntitlementSnapshot{Generation: step.Generation, Exhausted: step.Exhausted})
+		})
 	case "crash":
 		r.crash = step.At
 		return nil
@@ -104,24 +112,31 @@ func (r *sessionReplay) privacyStep(ctx context.Context, step batchstub.Step) er
 		return nil
 	case "delete_conversation":
 		upload := r.uploads[step.Upload]
-		chunks, err := r.settled(ctx)
+		ref, err := docstore.Doc("users", upload.input.Owner, "conversations", upload.input.Target)
 		if err != nil {
 			return err
 		}
-		for _, chunk := range chunks {
-			if slices.Contains(upload.keys, chunk.key) && chunk.conversation != "" {
-				ref, err := docstore.Doc("users", chunk.owner, "conversations", chunk.conversation)
-				if err != nil {
-					return err
-				}
-				return r.base.queue.Tenant(ctx, chunk.owner, func(scope *queue.Scope) error {
-					return r.base.observer.Fenced(ctx, scope.Admitting(), chunk.owner, func(tx *docstore.Tx) error {
-						return tx.Delete(ref)
-					})
-				})
+		err = r.base.queue.Tenant(ctx, upload.input.Owner, func(scope *queue.Scope) error {
+			return r.base.observer.Fenced(ctx, scope.Admitting(), upload.input.Owner, func(tx *docstore.Tx) error {
+				return tx.Delete(ref)
+			})
+		})
+		if err != nil {
+			return err
+		}
+		if err := r.privacy.EnqueueConversation(ctx, upload.input.Owner, upload.input.Target); err != nil {
+			return err
+		}
+		for range 2 {
+			_, err := r.privacy.Purge(ctx, func(_ context.Context, uid, key string) error {
+				delete(r.objects, "replay://"+uid+"/"+key)
+				return nil
+			}, nil)
+			if err != nil {
+				return err
 			}
 		}
-		return errors.New("missing replay conversation to delete")
+		return nil
 	default:
 		return fmt.Errorf("unsupported session replay privacy step: %s", step.Op)
 	}

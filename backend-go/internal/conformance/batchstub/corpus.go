@@ -19,6 +19,7 @@ type Case struct {
 	Clock   caseClock       `json:"clock"`
 	Policy  json.RawMessage `json:"policy"`
 	Owners  []owner         `json:"owners"`
+	Script  []Step          `json:"script"`
 	Uploads []upload        `json:"uploads"`
 	Audio   []audio         `json:"audio"`
 	Replay  recognizerSpec  `json:"recognizer"`
@@ -78,6 +79,7 @@ type policyFlags struct {
 	Flags struct {
 		MaxUnitSeconds int `json:"max_unit_seconds"`
 		LeaseSeconds   int `json:"lease_seconds"`
+		MaxAttempts    int `json:"max_attempts"`
 	} `json:"flags"`
 }
 

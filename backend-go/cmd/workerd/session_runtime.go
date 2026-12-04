@@ -113,7 +113,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	ops := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
 		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
 	registry.MustRegister(ops)
-	gpu := sessionGPU{queue: q, store: store, objects: objects, lease: cfg.policy.Lease}
+	gpu := sessionGPU{queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}

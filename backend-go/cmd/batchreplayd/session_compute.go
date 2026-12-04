@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -25,7 +26,7 @@ type replayCompletion struct {
 }
 
 func (r *sessionReplay) pull(ctx context.Context, limit int) ([]sessionstore.Lease, error) {
-	return r.store.ClaimGPU(ctx, limit, limit, 7200, replayLease)
+	return r.store.ClaimGPU(ctx, limit, limit, 7200, replayLease, r.attempts)
 }
 
 func (r *sessionReplay) startCompute(ctx context.Context, lease sessionstore.Lease) error {
@@ -51,6 +52,8 @@ func (r *sessionReplay) startCompute(ctx context.Context, lease sessionstore.Lea
 			return err
 		}
 		switch recorded.Fault {
+		case "fail_retryable_once":
+			return r.retryCompute(ctx, a, lease, false)
 		case "lose_response_once":
 			// A worker can redeliver the same result against its authorized
 			// token after a lost response. No second compute starts.
@@ -164,8 +167,7 @@ func (r *sessionReplay) reportClaim(ctx context.Context, step batchstub.Step) er
 			}
 			return err
 		}
-		_, err := r.store.Release(ctx, a, lease.Chunk.Key, token, 0)
-		return err
+		return r.retryCompute(ctx, a, lease, false)
 	})
 }
 
@@ -186,4 +188,37 @@ func (r *sessionReplay) expireClaims(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+type replayRetry struct {
+	uid string
+	due time.Duration
+}
+
+func (r *sessionReplay) retryCompute(ctx context.Context, a queue.Admitting, lease sessionstore.Lease, terminal bool) error {
+	state, err := r.store.FailGPU(ctx, a, lease.Chunk.Key, lease.Reservation(), r.attempts, terminal)
+	if err == nil && state == session.Pending {
+		r.retries[lease.Chunk.Key] = replayRetry{lease.Chunk.UID, r.Elapsed() + rules.ComputeRetryDelay(lease.Attempt)}
+	}
+	return err
+}
+
+func (r *sessionReplay) advanceRetries(ctx context.Context) error {
+	for key, retry := range r.retries {
+		if retry.due > r.Elapsed() {
+			continue
+		}
+		if _, err := r.base.pool.Exec(ctx, `/* replay-observe */ UPDATE session_chunks
+            SET ready_at=LEAST(ready_at,statement_timestamp())
+            WHERE uid=$1 AND chunk_key=$2 AND state='pending'`, retry.uid, key); err != nil {
+			return err
+		}
+		delete(r.retries, key)
+	}
+	// Shift fixture custody by the virtual elapsed time; this is only an
+	// observation hook. Production deadlines are measured on the SQL clock.
+	_, err := r.base.pool.Exec(ctx, `/* replay-observe */ UPDATE session_chunks
+        SET allowance_deadline=allowance_deadline - ($1::bigint * interval '1 microsecond')
+        WHERE state='pending' AND allowance_deadline IS NOT NULL`, (r.Elapsed() - r.lastElapsed).Microseconds())
+	return err
 }

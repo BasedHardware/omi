@@ -363,7 +363,38 @@ func sessionSpans(row session.Session, chunks []session.Chunk) ([]rules.SessionS
 		if err != nil {
 			return nil, err
 		}
-		spans = append(spans, rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Incoming: incoming})
+		spans = append(spans, rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Scope: "final:batch:" + string(c.Key), Incoming: incoming})
 	}
 	return spans, nil
+}
+
+// DiscardEmpty removes only this session's untouched generated placeholder.
+// A live row or a user edit survives an empty recognition result.
+func (s SessionWriter) DiscardEmpty(ctx context.Context, a queue.Admitting, row session.Session) error {
+	if err := a.Err(); err != nil {
+		return err
+	}
+	if a.Tenant() != row.UID {
+		return docstore.ErrOwnerMismatch
+	}
+	ref, err := docstore.Doc("users", row.UID, "conversations", row.ConversationID)
+	if err != nil {
+		return err
+	}
+	const path = "discard_empty"
+	return s.tx(ctx, a, path, func(tx *docstore.Tx) error {
+		var fields map[string]any
+		found, err := s.read(tx, path, ref, &fields)
+		if err != nil {
+			return err
+		}
+		if !found || truthy(fields["deleted"]) || fields[sessionBinding] != row.ID {
+			return session.ErrDeleted
+		}
+		s.count(path, "write", 1)
+		if row.Live || truthy(fields["has_content"]) || truthy(fields["has_transcript_corrections"]) || fields["status"] != "processing" {
+			return tx.Update(ref, map[string]any{sessionBinding: nil})
+		}
+		return tx.Delete(ref)
+	})
 }

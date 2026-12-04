@@ -28,12 +28,16 @@ func (s Store) EnqueueConversation(ctx context.Context, uid, conversation string
 // staging before the SQL chunk exists. It does not lock any other owner.
 const ownerLockKey = "hashtextextended($1, 118734921)"
 
-type Capture struct{ Start, End float64 }
+type Capture struct {
+	Start, End float64
+	Target     string
+}
 
 func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float64, upload func() error) error {
 	starts, ends := make([]float64, len(spans)), make([]float64, len(spans))
+	targets := make([]string, len(spans))
 	for i, span := range spans {
-		starts[i], ends[i] = span.Start, span.End
+		starts[i], ends[i], targets[i] = span.Start, span.End, span.Target
 	}
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+ownerLockKey+")", uid); err != nil {
@@ -42,9 +46,10 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 		var erased bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND deleting)
 			OR EXISTS (SELECT FROM session_privacy_purges p
-				CROSS JOIN unnest($2::double precision[], $3::double precision[]) AS span(start_s, end_s)
-				WHERE p.uid=$1 AND p.capture_start_s <= span.end_s+$4 AND p.capture_end_s >= span.start_s-$4)`,
-			uid, starts, ends, gap).Scan(&erased)
+				CROSS JOIN unnest($2::double precision[], $3::double precision[], $5::text[]) AS span(start_s, end_s, target)
+                WHERE p.uid=$1 AND ((span.target<>'' AND span.target=p.conversation_id)
+                    OR (span.target='' AND p.capture_start_s <= span.end_s+$4 AND p.capture_end_s >= span.start_s-$4)))`,
+			uid, starts, ends, gap, targets).Scan(&erased)
 		if err != nil {
 			return err
 		}
@@ -111,7 +116,7 @@ func (s Store) Purge(
 	return processed, errors.Join(err, cleanupErr)
 }
 
-const matchesPurge = "uid=$1 AND ($2='' OR conversation_id=$2 OR (conversation_id IS NULL AND session_id=$2))"
+const matchesPurge = "uid=$1 AND ($2='' OR conversation_id=$2 OR (conversation_id IS NULL AND (session_id=$2 OR target_conversation_id=$2)))"
 
 func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
 	if _, err := tx.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE deleted_at IS NULL AND "+matchesPurge, uid, conversation); err != nil {
