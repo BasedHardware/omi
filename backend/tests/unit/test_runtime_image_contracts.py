@@ -203,9 +203,10 @@ def test_x_connector_sync_import_smoke_supplies_its_required_nonproduction_confi
     }
 
 
-def test_x_connector_sync_dependency_probe_stays_within_reviewed_imports(contracts_module, tmp_path):
+def test_x_connector_sync_dependency_probe_stays_within_reviewed_imports(contracts_module, checkout_graph, tmp_path):
     contract = _contract(contracts_module, 'x-connector-sync-job')
-    modules = set(contracts_module.third_party_dependency_modules(contract))
+    _, dependency_trees = checkout_graph
+    modules = set(contracts_module.third_party_dependency_modules(contract, _trees=dependency_trees))
 
     retired = {
         'opuslib',
