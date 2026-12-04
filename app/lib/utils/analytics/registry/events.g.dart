@@ -3742,6 +3742,28 @@ final class LivePreviewNotes extends RegisteredEvent {
   Map<String, Object> get properties => {"engine": engine.wireName, "outcome": outcome.wireName, "latency_ms": latencyMs, "bullet_count": bulletCount};
 }
 
+enum WalReceiptRecoveryOutcome {
+  exactRetry("exact_retry"),
+  overlapOnly("overlap_only"),
+  lookup("lookup"),
+  hit("hit"),
+  miss("miss"),
+  error("error"),
+  fallback("fallback");
+  const WalReceiptRecoveryOutcome(this.wireName);
+  final String wireName;
+}
+
+final class WalReceiptRecovery extends RegisteredEvent {
+  const WalReceiptRecovery({required this.outcome, required this.bytesAvoided});
+  final WalReceiptRecoveryOutcome outcome;
+  final int bytesAvoided;
+  @override
+  String get wireName => "WAL Receipt Recovery";
+  @override
+  Map<String, Object> get properties => {"outcome": outcome.wireName, "bytes_avoided": bytesAvoided};
+}
+
 enum WalUploadRefusedReason {
   invalidCaptureTime("invalid_capture_time"),
   tooLarge("too_large"),
