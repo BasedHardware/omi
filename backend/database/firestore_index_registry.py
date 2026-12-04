@@ -1606,6 +1606,18 @@ SYNC_RECORDING_LINEAGE_QUERY = FirestoreQuerySpec(
     ),
 )
 
+# Donors still holding a pending live-bridge marker for a finished target
+# (database/sync_bridges.py pending_bridge_waiter_ids, SCA-6640). The single
+# equality rides the automatic single-field index on the nested marker field;
+# the registry entry keeps the serving shape auditable.
+SYNC_BRIDGE_PENDING_WAITERS_QUERY = FirestoreQuerySpec(
+    identifier='conversations_sync_bridge_pending_target',
+    collection_group='conversations',
+    query_scope='COLLECTION',
+    filters=(FirestoreQueryFilter('sync_bridge_pending.target_id', '==', 'target_id'),),
+    index_fields=(_asc('sync_bridge_pending.target_id'),),
+)
+
 SCREEN_ACTIVITY_KEYWORD_RANGE_QUERY = FirestoreQuerySpec(
     identifier='screen_activity_keyword_timestamp_range',
     collection_group='screen_activity',
@@ -2175,6 +2187,7 @@ QUERY_SPECS = (
     CONVERSATIONS_COUNT_CREATED_RANGE_QUERY,
     *MCP_CONVERSATION_CARD_QUERY_SPECS.values(),
     SYNC_RECORDING_LINEAGE_QUERY,
+    SYNC_BRIDGE_PENDING_WAITERS_QUERY,
     FINALIZATION_OLDEST_NONTERMINAL_QUERY,
     FINALIZATION_DEAD_LETTER_STOCK_QUERY,
     FINALIZATION_OLDEST_DEAD_LETTER_QUERY,

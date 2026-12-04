@@ -29,7 +29,7 @@ from tests.unit.test_sync_donor_tombstone_visibility import _install_listing, _r
 from utils.capture.shadow import SHADOW
 from utils.conversations.recorded_time import conversation_span, segment_span
 from utils.metrics import OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL
-from utils.sync import bridge, bridge_pending
+from utils.sync import bridge, bridge_pending, bridge_wake
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentConflictReason,
@@ -206,6 +206,153 @@ def test_default_home_http_list_hides_pending_row(monkeypatch, pending, indexed)
         response = client.get('/v1/conversations')
         assert response.status_code == 200
         assert [row['id'] for row in response.json()] == ['wal']
+
+
+def test_expired_pending_bridge_abandons_its_stuck_target(monkeypatch, pending):
+    # SCA-6640: a target still live past the hide window is a stuck session; the
+    # donor abandons the bridge and finalizes standalone.
+    from utils.enrichment import callback
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    store, row, _, _ = pending
+    deadline = row[bridge_pending.FIELD]['expires_at']
+    monkeypatch.setattr(bridge_pending, 'current_time', lambda: deadline + 1)
+
+    def abandon(uid, source_id, expected_target_id, **_kwargs):
+        marker = store.rows[('users', uid, 'conversations', source_id)].pop(bridge_pending.FIELD, None)
+        return isinstance(marker, dict) and marker.get('target_id') == expected_target_id
+
+    monkeypatch.setattr(bridge, 'abandon_sync_bridge_pending', abandon)
+    context = {}
+    token = PROCESS_CONTEXT.set(context)
+    try:
+        callback.enrich_conversation('u', 'wal', 'en')
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    donor = store.rows[('users', 'u', 'conversations', 'wal')]
+    assert bridge_pending.FIELD not in donor
+    # The donor's own custody (quiet hold, not the bridge's poll) owns the
+    # remaining wait before it finalizes standalone.
+    assert context.get('defer_reason') != 'pending_live_bridge'
+
+
+def test_expired_pending_bridge_keeps_a_processing_target(monkeypatch, pending):
+    # 'processing' means finalization owns the session and the finish wake is
+    # coming; it is never a stuck session, so the marker survives.
+    from utils.enrichment import callback
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    store, row, _, _ = pending
+    store.rows[('users', 'u', 'conversations', 'live')]['status'] = 'processing'
+    deadline = row[bridge_pending.FIELD]['expires_at']
+    monkeypatch.setattr(bridge_pending, 'current_time', lambda: deadline + 1)
+    monkeypatch.setattr(
+        bridge, 'abandon_sync_bridge_pending', MagicMock(side_effect=AssertionError('must not abandon'))
+    )
+    context = {}
+    token = PROCESS_CONTEXT.set(context)
+    try:
+        callback.enrich_conversation('u', 'wal', 'en')
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    assert context['defer_reason'] == 'pending_live_bridge'
+    assert bridge_pending.FIELD in store.rows[('users', 'u', 'conversations', 'wal')]
+
+
+def test_expired_pending_bridge_keeps_a_heartbeating_target(monkeypatch, pending):
+    # A target still writing (fresh finished_at) is an active capture past the
+    # hide window, not a dead session: the bridge keeps its bounded wait.
+    from utils.enrichment import callback
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    store, row, _, _ = pending
+    store.rows[('users', 'u', 'conversations', 'live')]['finished_at'] = datetime.now(timezone.utc)
+    deadline = row[bridge_pending.FIELD]['expires_at']
+    monkeypatch.setattr(bridge_pending, 'current_time', lambda: deadline + 1)
+    monkeypatch.setattr(
+        bridge, 'abandon_sync_bridge_pending', MagicMock(side_effect=AssertionError('must not abandon'))
+    )
+    context = {}
+    token = PROCESS_CONTEXT.set(context)
+    try:
+        callback.enrich_conversation('u', 'wal', 'en')
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    assert context['defer_reason'] == 'pending_live_bridge'
+    assert bridge_pending.FIELD in store.rows[('users', 'u', 'conversations', 'wal')]
+
+
+def test_unexpired_pending_bridge_keeps_polling_a_live_target(monkeypatch, pending):
+    from utils.enrichment import callback
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    store, row, _, _ = pending
+    monkeypatch.setattr(
+        bridge, 'abandon_sync_bridge_pending', MagicMock(side_effect=AssertionError('must not abandon'))
+    )
+    context = {}
+    token = PROCESS_CONTEXT.set(context)
+    try:
+        callback.enrich_conversation('u', 'wal', 'en')
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    assert context['defer_reason'] == 'pending_live_bridge'
+    assert context['defer_until'] <= row[bridge_pending.FIELD]['expires_at']
+    assert bridge_pending.FIELD in store.rows[('users', 'u', 'conversations', 'wal')]
+
+
+def test_pending_bridge_abandon_kill_switch_restores_the_wait(monkeypatch, pending):
+    from utils.enrichment import callback
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    store, row, _, _ = pending
+    deadline = row[bridge_pending.FIELD]['expires_at']
+    monkeypatch.setattr(bridge_pending, 'current_time', lambda: deadline + 1)
+    monkeypatch.setenv('SYNC_BRIDGE_ABANDON_STUCK_TARGET_ENABLED', 'false')
+    context = {}
+    token = PROCESS_CONTEXT.set(context)
+    try:
+        callback.enrich_conversation('u', 'wal', 'en')
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    assert context['defer_reason'] == 'pending_live_bridge'
+    assert bridge_pending.FIELD in store.rows[('users', 'u', 'conversations', 'wal')]
+
+
+def test_target_finish_wakes_pending_donors(monkeypatch):
+    from database import sync_bridges as sync_bridges_db
+    from utils.enrichment import outbox as enrichment_outbox
+
+    monkeypatch.setattr(
+        sync_bridges_db, 'pending_bridge_waiter_ids', lambda uid, target_id, **kw: ['donor-1', 'donor-2']
+    )
+    monkeypatch.setattr(enrichment_outbox, 'key', lambda uid, cid: f'{uid}:{cid}')
+    monkeypatch.setattr(
+        enrichment_outbox,
+        'mutate_row',
+        lambda doc_id, op, **kw: {'document_id': doc_id} if 'donor-1' in doc_id else None,
+    )
+    woken = []
+    monkeypatch.setattr(enrichment_outbox, 'wake_row', lambda row: woken.append(row['document_id']))
+    assert bridge_wake.wake_waiting_donors('u', 'live', now=100) == 1
+    assert woken == [enrichment_outbox.key('u', 'donor-1')]
+
+
+def test_waiter_wake_kill_switch_makes_no_reads(monkeypatch):
+    from database import sync_bridges as sync_bridges_db
+
+    monkeypatch.setenv('SYNC_BRIDGE_WAKE_ON_TARGET_FINISH_ENABLED', 'false')
+    monkeypatch.setattr(
+        sync_bridges_db, 'pending_bridge_waiter_ids', MagicMock(side_effect=AssertionError('must not read'))
+    )
+    assert bridge_wake.wake_waiting_donors('u', 'live') == 0
+
+
+def test_waiter_wake_never_raises(monkeypatch):
+    from database import sync_bridges as sync_bridges_db
+
+    monkeypatch.setattr(sync_bridges_db, 'pending_bridge_waiter_ids', MagicMock(side_effect=RuntimeError('store down')))
+    assert bridge_wake.wake_waiting_donors('u', 'live') == 0
 
 
 def test_pending_bridge_preserves_an_independently_enriched_donor(pending):
