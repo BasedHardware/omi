@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// Lease pairs a claimed chunk with its time-limited compute reservation.
 type Lease struct {
 	Chunk   session.Chunk
 	Token   int64
@@ -19,8 +20,10 @@ type Lease struct {
 	Until   time.Time
 }
 
+// Reservation returns the token used to authorize or settle the lease.
 func (l Lease) Reservation() string { return strconv.FormatInt(l.Token, 10) }
 
+// DefaultMaxAttempts bounds retries when no attempt cap is configured.
 const DefaultMaxAttempts = 3
 
 // Claim selects the oldest eligible session and claims a capture-ordered
@@ -29,6 +32,7 @@ func (s *Store) Claim(ctx context.Context, route session.Route, limit int, maxSe
 	return s.claim(ctx, route, limit, limit, maxSeconds, lease, DefaultMaxAttempts)
 }
 
+// ClaimGPU leases eligible GPU chunks for a compute worker.
 func (s *Store) ClaimGPU(ctx context.Context, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
 	return s.claim(ctx, session.GPU, limit, backfill, maxSeconds, lease, maxAttempts)
 }
@@ -83,6 +87,7 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
 	return out, rows.Err()
 }
 
+// Heartbeat extends a current compute lease.
 func (s *Store) Heartbeat(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, lease time.Duration) (time.Time, error) {
 	if err := a.Err(); err != nil {
 		return time.Time{}, err
@@ -148,8 +153,8 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
 // SettlementState separates a successful prior commit from a stale token before
 // adapters read an object that a prior completion may already have deleted.
 func (s *Store) SettlementState(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (settled bool, err error) {
-	if err := a.Err(); err != nil {
-		return false, err
+	if scopeErr := a.Err(); scopeErr != nil {
+		return false, scopeErr
 	}
 	err = s.pool.QueryRow(ctx, `SELECT settled_at IS NOT NULL FROM session_chunks
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND authorized_at IS NOT NULL`,

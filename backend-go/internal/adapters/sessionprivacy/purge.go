@@ -14,6 +14,7 @@ import (
 const enqueuePurge = `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ($1,$2)
 	ON CONFLICT (uid,conversation_id) DO NOTHING`
 
+// EnqueueConversation records a conversation for deferred purge.
 func (s Store) EnqueueConversation(ctx context.Context, uid, conversation string) error {
 	if !ValidID(uid) || !ValidID(conversation) {
 		return errors.New("invalid conversation purge identity")
@@ -28,11 +29,13 @@ func (s Store) EnqueueConversation(ctx context.Context, uid, conversation string
 // staging before the SQL chunk exists. It does not lock any other owner.
 const ownerLockKey = "hashtextextended($1, 118734921)"
 
+// Capture describes the capture interval and optional conversation target for admission.
 type Capture struct {
 	Start, End float64
 	Target     string
 }
 
+// Admit checks the owner and capture fences while serializing upload admission.
 func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float64, upload func() error) error {
 	starts, ends := make([]float64, len(spans)), make([]float64, len(spans))
 	targets := make([]string, len(spans))
@@ -83,9 +86,9 @@ func (s Store) Purge(
 		}
 		processed = true
 		if inferred && !fenced {
-			deleted, err := verifyDeleted(ctx, uid, conversation)
-			if err != nil {
-				cleanupErr = err
+			deleted, verifyErr := verifyDeleted(ctx, uid, conversation)
+			if verifyErr != nil {
+				cleanupErr = verifyErr
 				return retryPurge(ctx, tx, uid, conversation)
 			}
 			if !deleted {
@@ -93,27 +96,31 @@ func (s Store) Purge(
 				return err
 			}
 		}
-		var locked bool
-		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock("+ownerLockKey+")", uid).Scan(&locked); err != nil {
-			return err
-		}
-		if !locked {
-			return retryPurge(ctx, tx, uid, conversation)
-		}
-		if !fenced {
-			return fencePurge(ctx, tx, uid, conversation)
-		}
-		done, err := purgeObjects(ctx, tx, uid, conversation, remove)
-		if err != nil {
-			cleanupErr = err
-			return retryPurge(ctx, tx, uid, conversation)
-		}
-		if !done {
-			return nil
-		}
-		return finishPurge(ctx, tx, uid, conversation)
+		return runPurge(ctx, tx, uid, conversation, fenced, remove, &cleanupErr)
 	})
 	return processed, errors.Join(err, cleanupErr)
+}
+
+func runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced bool, remove func(context.Context, string, string) error, cleanupErr *error) error {
+	var locked bool
+	if queryErr := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock("+ownerLockKey+")", uid).Scan(&locked); queryErr != nil {
+		return queryErr
+	}
+	if !locked {
+		return retryPurge(ctx, tx, uid, conversation)
+	}
+	if !fenced {
+		return fencePurge(ctx, tx, uid, conversation)
+	}
+	done, err := purgeObjects(ctx, tx, uid, conversation, remove)
+	if err != nil {
+		*cleanupErr = err
+		return retryPurge(ctx, tx, uid, conversation)
+	}
+	if !done {
+		return nil
+	}
+	return finishPurge(ctx, tx, uid, conversation)
 }
 
 const matchesPurge = "uid=$1 AND ($2='' OR conversation_id=$2 OR (conversation_id IS NULL AND (session_id=$2 OR target_conversation_id=$2)))"
@@ -187,6 +194,7 @@ func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error
 	return err
 }
 
+// OldestPendingAge reports the age of the oldest unfinished purge.
 func (s Store) OldestPendingAge(ctx context.Context) (time.Duration, error) {
 	var seconds float64
 	err := s.pool.QueryRow(ctx, `SELECT COALESCE(GREATEST(0,EXTRACT(epoch FROM

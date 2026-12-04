@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
 )
 
+// SummaryOutbox enqueues a summary for a fully published conversation.
 type SummaryOutbox interface {
 	EnqueueSession(context.Context, queue.Admitting, session.Session, time.Time) error
 }
@@ -21,6 +22,7 @@ const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL 
  AND NOT EXISTS (SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
    AND c.state IN ('pending','reserved'))`
 
+// SummaryTargets lists sessions that are ready for summary dispatch.
 func (s *Store) SummaryTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
 	rows, err := s.pool.Query(ctx, `SELECT s.uid,s.session_id FROM sessions s WHERE `+summaryEligible+
 		` ORDER BY s.last_chunk_at,s.uid,s.session_id LIMIT $2`, now.Add(-rules.SummaryIdle), limit)
@@ -33,8 +35,8 @@ func (s *Store) SummaryTargets(ctx context.Context, now time.Time, limit int) ([
 // Summarize locks the session while it verifies its current idle window and
 // makes the idempotent outbox write. Concurrent intake must take the same row.
 func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now time.Time, outbox SummaryOutbox) (err error) {
-	if err := a.Err(); err != nil {
-		return err
+	if scopeErr := a.Err(); scopeErr != nil {
+		return scopeErr
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -53,10 +55,10 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now
 	}
 	err = outbox.EnqueueSession(ctx, a, row, now)
 	if errors.Is(err, session.ErrDeleted) {
-		_, err := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
+		_, writeErr := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
 			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
-		if err != nil {
-			return err
+		if writeErr != nil {
+			return writeErr
 		}
 		return tx.Commit(ctx)
 	}

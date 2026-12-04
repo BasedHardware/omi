@@ -7,10 +7,12 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
+// Clock provides the current time to the session family.
 type Clock interface {
 	Now() time.Time
 }
 
+// Store persists and retrieves session chunks for intake.
 type Store interface {
 	// Admit returns the immutable identity of the first committed receipt.
 	Admit(context.Context, queue.Admitting, Chunk) (Chunk, bool, error)
@@ -28,6 +30,7 @@ type ConversationWriter interface {
 	Flush(context.Context, queue.Admitting, Session, []Chunk) error
 }
 
+// ObjectStore stages and deletes audio for intake.
 type ObjectStore interface {
 	Stage(context.Context, queue.Admitting, IdempotencyKey, []byte) (ObjectRef, error)
 	Open(context.Context, queue.Admitting, IdempotencyKey, ObjectRef) ([]byte, error)

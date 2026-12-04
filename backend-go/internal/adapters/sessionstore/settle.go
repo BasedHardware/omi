@@ -58,10 +58,10 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	if result.Paid {
 		calls = 1
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO owner_usage(uid,speech_seconds,paid_calls) VALUES ($1,$2,$3)
+	if _, writeErr := tx.Exec(ctx, `INSERT INTO owner_usage(uid,speech_seconds,paid_calls) VALUES ($1,$2,$3)
 		ON CONFLICT(uid) DO UPDATE SET speech_seconds=owner_usage.speech_seconds+excluded.speech_seconds,
-		paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid, result.SpeechSeconds, calls); err != nil {
-		return false, err
+		paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid, result.SpeechSeconds, calls); writeErr != nil {
+		return false, writeErr
 	}
 	if result.Payload != nil && !result.Failed {
 		_, err = tx.Exec(ctx, `UPDATE sessions SET revision=revision+1,

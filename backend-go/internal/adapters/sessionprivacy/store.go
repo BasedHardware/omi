@@ -23,10 +23,13 @@ var refreshSchema string
 //go:embed migrations/004_purge.sql
 var purgeSchema string
 
+// Store maintains session privacy projections and purge requests in Postgres.
 type Store struct{ pool *pgxpool.Pool }
 
+// New constructs a privacy store using the supplied pool.
 func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
 
+// Migrate installs the session privacy schema.
 func (s Store) Migrate(ctx context.Context) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
@@ -37,11 +40,13 @@ func (s Store) Migrate(ctx context.Context) error {
 	})
 }
 
+// Ready checks that the session privacy schema is available.
 func (s Store) Ready(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `SELECT FROM session_owner_privacy,session_privacy_refresh,session_privacy_purges LIMIT 0`)
 	return err
 }
 
+// Notice carries a revision of an owner's privacy projection.
 type Notice struct {
 	UID        string
 	Revision   time.Time
@@ -51,6 +56,7 @@ type Notice struct {
 	Deleting   bool
 }
 
+// ValidID reports whether an identifier can be used in a privacy request.
 func ValidID(id string) bool {
 	return id != "" && id != "." && id != ".." && len(id) <= 256 &&
 		strings.TrimSpace(id) == id && !strings.ContainsAny(id, "/\x00\r\n")

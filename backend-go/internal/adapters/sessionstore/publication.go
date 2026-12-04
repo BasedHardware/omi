@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
 )
 
+// PublicationTarget identifies an owner and session due for publication.
 type PublicationTarget struct {
 	UID, ID string
 }
@@ -20,6 +21,7 @@ type PublicationTarget struct {
 const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
     AND c.state IN ('pending','reserved'))`
 
+// PublicationTargets lists sessions due for publication.
 func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
 	rows, err := s.pool.Query(ctx, `SELECT uid,session_id FROM sessions s
         WHERE deleted_at IS NULL AND empty_at IS NULL AND (
@@ -39,6 +41,7 @@ func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[PublicationTarget])
 }
 
+// InitRecovery recovers a conversation target from an earlier initialization attempt.
 type InitRecovery interface {
 	Recover(context.Context, queue.Admitting, session.Session) (session.Conversation, error)
 }
@@ -167,14 +170,14 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	var chunks []rules.Captured[session.Chunk]
 	for results.Next() {
 		var c session.Chunk
-		if err := results.Scan(chunkFields(&c)...); err != nil {
+		if queryErr := results.Scan(chunkFields(&c)...); queryErr != nil {
 			results.Close()
-			return err
+			return queryErr
 		}
 		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
 	}
-	if err := results.Err(); err != nil {
-		return err
+	if queryErr := results.Err(); queryErr != nil {
+		return queryErr
 	}
 	row.FirstFlush = first && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))

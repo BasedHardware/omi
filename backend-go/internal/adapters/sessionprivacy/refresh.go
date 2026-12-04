@@ -75,13 +75,20 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 	fields := row.Fields
 	deleting := fields["blocked"] == true || fields["go_deleting"] == true
 	refused := deleting || fields["purging"] == true || fields["go_user_refused"] == true || fields["go_deletion_refused"] == true
-	generation, _ := fields["generation"].(int64)
-	token, _ := fields["memo_token"].(string)
+	var generation int64
+	if stored, ok := fields["generation"].(int64); ok {
+		generation = stored
+	}
+	var token string
+	if stored, ok := fields["memo_token"].(string); ok {
+		token = stored
+	}
 	return s.Apply(ctx, Notice{
 		UID: uid, Revision: revision, Generation: generation, MemoToken: token, Refused: refused, Deleting: deleting,
 	})
 }
 
+// PublicationTarget identifies an owner and session eligible for publication.
 type PublicationTarget struct{ UID, ID string }
 
 // PublicationTargets skips refused owners before the limit is applied so

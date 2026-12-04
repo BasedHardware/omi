@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
+// Audio contains one captured chunk and the information needed to admit it.
 type Audio struct {
 	Bytes        []byte
 	CaptureStart float64
@@ -21,28 +22,33 @@ type Audio struct {
 	Metadata     json.RawMessage
 }
 
+// UploadStore atomically admits the chunks of an upload.
 type UploadStore interface {
 	Store
 	AdmitUpload(context.Context, queue.Admitting, string, []Chunk, UploadDetails) ([]Chunk, bool, error)
 }
 
+// Intake validates chunks, stages audio, and records admission.
 type Intake struct {
 	Queue   *queue.Store
 	Store   UploadStore
 	Objects ObjectStore
 }
 
+// UploadDetails holds upload metadata used for status polling.
 type UploadDetails struct {
 	Files int
 	Lane  string
 }
 
+// UploadReceipt identifies an admitted upload and reports whether it inserted a chunk.
 type UploadReceipt struct {
 	Handle   string
 	Chunks   []Chunk
 	Inserted bool
 }
 
+// Admit admits the supplied audio and returns its chunks.
 func (s Intake) Admit(ctx context.Context, uid string, in Audio) (Chunk, bool, error) {
 	receipt, err := s.AdmitUpload(ctx, uid, []Audio{in}, UploadDetails{Files: 1, Lane: "fresh"})
 	if err != nil {

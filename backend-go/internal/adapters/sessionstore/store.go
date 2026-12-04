@@ -20,6 +20,7 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
+// Store persists session and chunk state in Postgres.
 type Store struct {
 	pool  *pgxpool.Pool
 	queue *queue.Store
@@ -27,8 +28,10 @@ type Store struct {
 
 var _ session.Store = (*Store)(nil)
 
+// New constructs a session store using the supplied pool and queue.
 func New(pool *pgxpool.Pool, q *queue.Store) *Store { return &Store{pool: pool, queue: q} }
 
+// Migrate applies the session log migrations.
 func (s *Store) Migrate(ctx context.Context) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(6617271580795099304)"); err != nil {
@@ -45,6 +48,7 @@ type database interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+// Ready checks that the session log schema is current.
 func (s *Store) Ready(ctx context.Context) error { return s.checkSchema(ctx, s.pool, nil) }
 
 func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) error {
@@ -62,11 +66,11 @@ func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) erro
 		err = db.QueryRow(ctx, "SELECT checksum FROM schema_sessionstore WHERE name=$1", file.Name()).Scan(&got)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows) && apply != nil:
-			if _, err := apply.Exec(ctx, string(raw)); err != nil {
-				return fmt.Errorf("session migration %s: %w", file.Name(), err)
+			if _, writeErr := apply.Exec(ctx, string(raw)); writeErr != nil {
+				return fmt.Errorf("session migration %s: %w", file.Name(), writeErr)
 			}
-			if _, err := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); err != nil {
-				return err
+			if _, writeErr := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); writeErr != nil {
+				return writeErr
 			}
 		case err != nil:
 			return fmt.Errorf("session schema %s: %w", file.Name(), err)

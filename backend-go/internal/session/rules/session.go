@@ -8,8 +8,11 @@ import (
 )
 
 const (
+	// QuietPeriod is the debounce interval after the newest result.
 	QuietPeriod = 10 * time.Second
-	MaxDirty    = 60 * time.Second
+	// MaxDirty limits how long a session can remain dirty before a flush is due.
+	MaxDirty = 60 * time.Second
+	// SummaryIdle is the quiet interval before a session is eligible for summary.
 	SummaryIdle = 10 * time.Minute
 )
 
@@ -33,11 +36,13 @@ func SelectSession(start, end, gap float64, candidates []CaptureRange) string {
 	return best
 }
 
+// FlushDecision describes whether a dirty session is due for publication.
 type FlushDecision struct {
 	At  time.Time
 	Due bool
 }
 
+// Flush decides when a dirty session should publish.
 func Flush(now, dirtySince, lastResult time.Time) FlushDecision {
 	if dirtySince.IsZero() {
 		return FlushDecision{}
@@ -49,6 +54,7 @@ func Flush(now, dirtySince, lastResult time.Time) FlushDecision {
 	return FlushDecision{At: at, Due: !now.Before(at)}
 }
 
+// Captured pairs a value with its capture time and stable key.
 type Captured[T any] struct {
 	Key   string
 	Start float64

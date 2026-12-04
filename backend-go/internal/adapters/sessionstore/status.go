@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// UploadStatus describes the current processing state of an upload.
 type UploadStatus struct {
 	JobID      string        `json:"job_id"`
 	Status     string        `json:"status"`
@@ -21,6 +22,7 @@ type UploadStatus struct {
 	Result     *UploadResult `json:"result,omitempty"`
 }
 
+// UploadResult lists the conversations and failure counts for a finished upload.
 type UploadResult struct {
 	New     []string `json:"new_memories"`
 	Updated []string `json:"updated_memories"`
@@ -29,6 +31,7 @@ type UploadResult struct {
 	Errors  []string `json:"errors"`
 }
 
+// Status reads the state of all chunks associated with an admitted upload.
 func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (UploadStatus, error) {
 	if err := a.Err(); err != nil {
 		return UploadStatus{}, err
@@ -53,22 +56,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &cid, &creates, &status.Files, &status.Lane); err != nil {
 			return UploadStatus{}, err
 		}
-		status.Total++
-		switch {
-		case deleted || state == session.Failed:
-			status.Failed++
-			status.Processed++
-		case state == session.Silent || state == session.Complete && (!hasResult || !dirty && cid != ""):
-			status.Successful++
-			status.Processed++
-			if hasResult && creates {
-				result.New = append(result.New, cid)
-			} else if hasResult {
-				result.Updated = append(result.Updated, cid)
-			}
-		case state == session.Reserved || state == session.Complete:
-			status.Status = "processing"
-		}
+		status.addChunk(result, state, deleted, dirty, hasResult, cid, creates)
 	}
 	if err := rows.Err(); err != nil {
 		return UploadStatus{}, err
@@ -95,4 +83,23 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		status.Status = "processing"
 	}
 	return status, nil
+}
+
+func (status *UploadStatus) addChunk(result *UploadResult, state session.State, deleted, dirty, hasResult bool, cid string, creates bool) {
+	status.Total++
+	switch {
+	case deleted || state == session.Failed:
+		status.Failed++
+		status.Processed++
+	case state == session.Silent || state == session.Complete && (!hasResult || !dirty && cid != ""):
+		status.Successful++
+		status.Processed++
+		if hasResult && creates {
+			result.New = append(result.New, cid)
+		} else if hasResult {
+			result.Updated = append(result.Updated, cid)
+		}
+	case state == session.Reserved || state == session.Complete:
+		status.Status = "processing"
+	}
 }

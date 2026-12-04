@@ -24,6 +24,7 @@ func chunkFields(c *session.Chunk) []any {
 		&c.State, &c.Route, &c.Object.URI, &c.Object.Generation, &c.Metadata, &c.Result, &c.SpeechSeconds, &c.Paid}
 }
 
+// ValidKey reports whether a chunk key has the expected digest format.
 func ValidKey(key session.IdempotencyKey) bool {
 	if len(key) != 64 {
 		return false
@@ -41,6 +42,7 @@ func lookup(ctx context.Context, db database, uid string, key session.Idempotenc
 	return c, err
 }
 
+// Lookup loads a chunk by key within the admitted owner's scope.
 func (s *Store) Lookup(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (session.Chunk, error) {
 	if err := a.Err(); err != nil {
 		return session.Chunk{}, err
@@ -64,6 +66,7 @@ func validChunk(a queue.Admitting, c session.Chunk) bool {
 	return false
 }
 
+// Admit admits a single chunk with default upload details.
 func (s *Store) Admit(ctx context.Context, a queue.Admitting, c session.Chunk) (session.Chunk, bool, error) {
 	rows, inserted, err := s.AdmitUpload(ctx, a, c.Key.UploadID(), []session.Chunk{c}, session.UploadDetails{Files: 1, Lane: "fresh"})
 	if err != nil {
@@ -72,6 +75,7 @@ func (s *Store) Admit(ctx context.Context, a queue.Admitting, c session.Chunk) (
 	return rows[0], inserted, nil
 }
 
+// AdmitUpload records the upload and its chunks in one owner-scoped transaction.
 func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) ([]session.Chunk, bool, error) {
 	if err := a.Err(); err != nil {
 		return nil, false, err
@@ -89,24 +93,8 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	var inserted bool
 	uid := a.Tenant()
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		// The transaction also holds the erasure barrier on its own connection.
-		// Losing the outer scope's connection cannot resurrect an erased owner.
-		var held bool
-		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,447119))",
-			uid).Scan(&held); err != nil {
-			return err
-		}
-		if !held {
-			return queue.ErrState
-		}
-		if err := s.queue.EnqueueBatchTx(ctx, tx, uid, nil); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "SELECT uid FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE", uid); err != nil {
-			return err
+		if lockErr := s.lockAdmission(ctx, tx, uid); lockErr != nil {
+			return lockErr
 		}
 		for _, c := range chunks {
 			row, fresh, err := admitChunk(ctx, tx, handle, c, details)
@@ -121,14 +109,37 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	return out, inserted && err == nil, err
 }
 
+func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error {
+	// The transaction also holds the erasure barrier on its own connection.
+	// Losing the outer scope's connection cannot resurrect an erased owner.
+	var held bool
+	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,447119))",
+		uid).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return queue.ErrState
+	}
+	if err := s.queue.EnqueueBatchTx(ctx, tx, uid, nil); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "SELECT uid FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE", uid); err != nil {
+		return err
+	}
+	return nil
+}
+
 func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
 	out, err := lookup(ctx, tx, c.UID, c.Key)
 	switch {
 	case err == nil:
-		_, err := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
+		_, writeErr := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
  upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
 			WHERE uid=$1 AND chunk_key=$2 AND NOT upload_ids @> ARRAY[$3::text]`, c.UID, c.Key, handle, details.Files, details.Lane)
-		return out, false, err
+		return out, false, writeErr
 	case !errors.Is(err, session.ErrAbsent):
 		return session.Chunk{}, false, err
 	}
@@ -137,8 +148,8 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 	}
 	c.SessionID = ""
 	if c.State == session.Pending {
-		if err := bindSession(ctx, tx, &c); err != nil {
-			return session.Chunk{}, false, err
+		if bindErr := bindSession(ctx, tx, &c); bindErr != nil {
+			return session.Chunk{}, false, bindErr
 		}
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c

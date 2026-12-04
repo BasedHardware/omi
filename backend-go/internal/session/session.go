@@ -11,6 +11,7 @@ import (
 	"time"
 )
 
+// IdempotencyKey identifies an owner's chunk by capture time and content.
 type IdempotencyKey string
 
 // Key hashes a length-prefixed authenticated UID, binary64 capture start and
@@ -24,26 +25,38 @@ func Key(uid string, captureStart float64, content [sha256.Size]byte) Idempotenc
 	return IdempotencyKey(hex.EncodeToString(h.Sum(nil)))
 }
 
+// UploadID derives the public upload handle for the chunk key.
 func (k IdempotencyKey) UploadID() string { return "bp_go_" + string(k) }
 
+// State tracks a chunk from admission to settlement.
 type State string
 
 const (
-	Silent   State = "silent"
-	Pending  State = "pending"
+	// Silent marks a chunk admitted without speech.
+	Silent State = "silent"
+	// Pending marks a chunk awaiting compute.
+	Pending State = "pending"
+	// Reserved marks a chunk with an outstanding compute reservation.
 	Reserved State = "reserved"
+	// Complete marks a chunk with a successful settlement.
 	Complete State = "complete"
-	Failed   State = "failed"
+	// Failed marks a chunk with a terminal failure.
+	Failed State = "failed"
 )
 
+// Route identifies the compute provider for a chunk.
 type Route string
 
 const (
-	GPU      Route = "gpu"
+	// GPU routes a chunk to the GPU worker pool.
+	GPU Route = "gpu"
+	// Modulate routes a chunk to the reserved Modulate adapter.
 	Modulate Route = "modulate"
-	Soniox   Route = "soniox"
+	// Soniox routes a chunk to the reserved Soniox adapter.
+	Soniox Route = "soniox"
 )
 
+// ObjectRef identifies a version of a staged object.
 type ObjectRef struct {
 	URI        string
 	Generation int64
@@ -67,6 +80,7 @@ type Chunk struct {
 	Paid          bool
 }
 
+// Session tracks the publication state of a group of captured chunks.
 type Session struct {
 	UID                 string
 	ID                  string
@@ -95,6 +109,7 @@ type OwnerUsage struct {
 	PaidCalls     int64
 }
 
+// Conversation identifies the document selected for a session.
 type Conversation struct {
 	ID         string
 	Live       bool
@@ -102,6 +117,7 @@ type Conversation struct {
 	Version    time.Time
 }
 
+// Result carries settled recognition output and usage evidence.
 type Result struct {
 	Payload       json.RawMessage
 	SpeechSeconds float64
@@ -110,12 +126,17 @@ type Result struct {
 }
 
 var (
+	// ErrInvalid indicates invalid session input.
 	ErrInvalid = errors.New("session: invalid input")
-	ErrAbsent  = errors.New("session: row absent")
-	ErrLease   = errors.New("session: reservation absent or superseded")
+	// ErrAbsent indicates that the requested session or chunk is missing.
+	ErrAbsent = errors.New("session: row absent")
+	// ErrLease indicates a missing or superseded compute reservation.
+	ErrLease = errors.New("session: reservation absent or superseded")
+	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
 )
 
+// CaptureGap bounds the gap between chunks in one session.
 const CaptureGap = 2 * time.Minute
 
 // Metadata carries edge facts needed by compute and conversation publication.
@@ -140,6 +161,7 @@ type SpeechSpan struct {
 	End   float64 `json:"end"`
 }
 
+// SpeechLength validates speech spans and returns their total duration.
 func SpeechLength(spans []SpeechSpan, duration float64) (float64, error) {
 	var seconds, previous float64
 	for _, span := range spans {
