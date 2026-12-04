@@ -1,0 +1,4 @@
+{
+  "change": "Home now tells you when recordings aren't uploading or audio is stuck on your Omi, with one tap to fix it.",
+  "platforms": ["ios", "android"]
+}
