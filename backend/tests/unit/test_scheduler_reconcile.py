@@ -120,6 +120,7 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
         "finops-unit-cost-daily",
         "frame-request-retention-hourly",
         "messaging-maintenance-hourly",
+        "new-owner-offer-last-call-hourly",
         "notifications-job-scheduler-trigger",
         "omi-admin-stats-precompute",
         "omi-admin-wall-warm",

@@ -18,13 +18,28 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          LIVE_PRIVACY_LEASE:
+            value: shadow
+            category: ops_kill
+          LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
+          LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
+            category: ops_kill
+          DELETION_MARKER_FOUND_CACHE:
+            value: 'false'
             category: ops_kill
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'true'
             category: ops_kill
           BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST:
+            value: 'true'
+            category: ops_kill
+          BATCH_READY_COUNT_CAP_ENABLED:
             value: 'true'
             category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
@@ -480,10 +495,25 @@ environments:
           PUSHER_STORAGE_PCM_BUDGET_MB:
             value: '512'
             category: ops_kill
+          LIVE_PRIVACY_LEASE:
+            value: shadow
+            category: ops_kill
+          LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
+          LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
+          DELETION_MARKER_FOUND_CACHE:
+            value: 'false'
+            category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
           BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST:
+            value: 'true'
+            category: ops_kill
+          BATCH_READY_COUNT_CAP_ENABLED:
             value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -851,6 +881,9 @@ environments:
     region: us-central1
     desktop_backend:
       env:
+        DELETION_MARKER_FOUND_CACHE:
+          value: 'false'
+          category: ops_kill
         STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
         STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
@@ -993,13 +1026,26 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BPP_CERT_MODE: {value: shadow, category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1406,13 +1452,26 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BPP_CERT_MODE: {value: shadow, category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1808,13 +1867,26 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BPP_CERT_MODE: {value: shadow, category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2200,13 +2272,26 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BPP_CERT_MODE: {value: shadow, category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2557,6 +2642,9 @@ environments:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
             FSR_LEADER_LEASE_TTL_SECONDS: {value: '0', category: rollout}
@@ -2631,6 +2719,9 @@ environments:
           env:
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
             FSR_LEADER_LEASE_TTL_SECONDS: {value: '0', category: rollout}
@@ -2688,6 +2779,9 @@ environments:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
             FSR_LEADER_LEASE_TTL_SECONDS: {value: '0', category: rollout}
@@ -2749,6 +2843,9 @@ environments:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
             FSR_LEADER_LEASE_TTL_SECONDS: {value: '0', category: rollout}
@@ -2838,13 +2935,28 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          LIVE_PRIVACY_LEASE:
+            value: shadow
+            category: ops_kill
+          LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
+          LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
+            category: ops_kill
+          DELETION_MARKER_FOUND_CACHE:
+            value: 'false'
             category: ops_kill
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'false'
             category: ops_kill
           BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST:
+            value: 'true'
+            category: ops_kill
+          BATCH_READY_COUNT_CAP_ENABLED:
             value: 'true'
             category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
@@ -3424,10 +3536,25 @@ environments:
           PUSHER_STORAGE_PCM_BUDGET_MB:
             value: '0'
             category: ops_kill
+          LIVE_PRIVACY_LEASE:
+            value: shadow
+            category: ops_kill
+          LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
+          LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
+          DELETION_MARKER_FOUND_CACHE:
+            value: 'false'
+            category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
           BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST:
+            value: 'true'
+            category: ops_kill
+          BATCH_READY_COUNT_CAP_ENABLED:
             value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -3790,6 +3917,9 @@ environments:
     region: us-central1
     desktop_backend:
       env:
+        DELETION_MARKER_FOUND_CACHE:
+          value: 'false'
+          category: ops_kill
         STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
         STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
@@ -4000,13 +4130,26 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BPP_CERT_MODE: {value: shadow, category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4132,7 +4275,7 @@ environments:
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
-            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
+            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
               category: rollout}
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
@@ -4570,6 +4713,9 @@ environments:
               value: price_1TuIa81F8wnoWYvw0iX0j5M8
             STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID:
               value: price_1TuIap1F8wnoWYvwHWq0EvNU
+            NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
+            NEW_OWNER_OFFER_COUPON_ID:
+              value: omi-new-owner-first-year-199
             PREPAID_CODE_REDEEM: {value: cohort, category: rollout}
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             MCP_OAUTH_CLAUDE_CLIENT_ID:
@@ -4640,13 +4786,26 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BPP_CERT_MODE: {value: shadow, category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5269,13 +5428,26 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BPP_CERT_MODE: {value: shadow, category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5541,6 +5713,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            CONVERSATIONS_V3_FAST_FINISH:
+              value: 'on'
+              category: ops_kill
             OBJECT_LAKE_WRITE_PERCENT: {value: '0', category: rollout}
             OBJECT_LAKE_WRITE_ENABLED: {value: 'false', category: rollout}
             OBJECT_LAKE_READ_ENABLED: {value: 'true', category: rollout}
@@ -5877,13 +6052,26 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BPP_CERT_MODE: {value: shadow, category: rollout}
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5988,7 +6176,7 @@ environments:
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
-            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
+            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
               category: rollout}
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
@@ -6431,13 +6619,25 @@ environments:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
-            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+            PUSHER_CREATOR_FILTER_FIRST:
+              value: 'true'
+              category: ops_kill
+            BATCH_READY_COUNT_CAP_ENABLED:
+              value: 'true'
+              category: ops_kill
+            CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6542,7 +6742,7 @@ environments:
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
-            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
+            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
               category: rollout}
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
@@ -6955,6 +7155,7 @@ environments:
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
           - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
+          - BPP_CERT_MODE
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       jobs:
         notifications-job:
@@ -6989,6 +7190,9 @@ environments:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
             FSR_LEADER_LEASE_TTL_SECONDS: {value: '0', category: rollout}
@@ -7075,6 +7279,9 @@ environments:
           env:
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
             FSR_LEADER_LEASE_TTL_SECONDS: {value: '0', category: rollout}
@@ -7139,6 +7346,9 @@ environments:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
             FSR_LEADER_LEASE_TTL_SECONDS: {value: '0', category: rollout}
@@ -7205,6 +7415,9 @@ environments:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
+            DELETION_MARKER_FOUND_CACHE:
+              value: 'false'
+              category: ops_kill
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
             FSR_LEADER_LEASE_TTL_SECONDS: {value: '0', category: rollout}

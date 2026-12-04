@@ -12,7 +12,14 @@ void _startForegroundCallback() {
   FlutterForegroundTask.setTaskHandler(_ForegroundFirstTaskHandler());
 }
 
+@pragma('vm:entry-point')
+void _startMicrophoneForegroundCallback() {
+  FlutterForegroundTask.setTaskHandler(_ForegroundFirstTaskHandler(location: false));
+}
+
 class _ForegroundFirstTaskHandler extends TaskHandler {
+  _ForegroundFirstTaskHandler({this.location = true});
+  final bool location;
   DateTime? _locationUpdatedAt;
   final _locationCadence = BackgroundLocationCadence();
 
@@ -30,6 +37,7 @@ class _ForegroundFirstTaskHandler extends TaskHandler {
   }
 
   Future _locationInBackground() async {
+    if (!location) return;
     // Periodic refresh from FOREGROUND_SERVICE_LOCATION. while-in-use is
     // enough; do not request ACCESS_BACKGROUND_LOCATION (Play Store
     // prominent-disclosure). This isolate has no Activity, so it never prompts.
@@ -180,9 +188,22 @@ class ForegroundUtil {
     }
   }
 
-  static Future<ServiceRequestResult> startForegroundTask() async {
+  static Future<void> startMicrophoneTask() async {
+    if (!Platform.isAndroid) return;
+    // A pre-existing OS service can survive the engine that started it.
+    if (await FlutterForegroundTask.isRunningService) {
+      final stopped = await FlutterForegroundTask.stopService();
+      if (stopped is ServiceRequestFailure) throw StateError(stopped.error.toString());
+    }
+    await initializeForegroundService();
+    final result = await startForegroundTask(microphone: true);
+    if (result is ServiceRequestFailure) throw StateError(result.error.toString());
+  }
+
+  static Future<ServiceRequestResult> startForegroundTask({bool microphone = false}) async {
     if (_isStarting) {
       Logger.debug('ForegroundTask already starting, skipping');
+      if (microphone) throw StateError('Foreground service start already pending');
       return const ServiceRequestSuccess();
     }
 
@@ -195,6 +216,7 @@ class ForegroundUtil {
       // ForegroundServiceDidNotStartInTimeException. An already-running
       // service has already promoted; leave it alone.
       if (await FlutterForegroundTask.isRunningService) {
+        if (microphone) throw StateError('A competing foreground service acquired capture');
         Logger.debug('ForegroundTask already running');
         return const ServiceRequestSuccess();
       }
@@ -203,10 +225,10 @@ class ForegroundUtil {
         // timeout fallback; omitting serviceTypes makes the plugin pass
         // FOREGROUND_SERVICE_TYPE_MANIFEST and adopt both, which imposes
         // the 3-minute shortService limit on this task.
-        serviceTypes: const [ForegroundServiceTypes.location],
-        notificationTitle: 'Your Omi Device is connected.',
+        serviceTypes: [microphone ? ForegroundServiceTypes.microphone : ForegroundServiceTypes.location],
+        notificationTitle: microphone ? 'Recording with your phone' : 'Your Omi Device is connected.',
         notificationText: 'Transcription service is running in the background.',
-        callback: _startForegroundCallback,
+        callback: microphone ? _startMicrophoneForegroundCallback : _startForegroundCallback,
       );
       Logger.debug('ForegroundTask started successfully');
       return result;

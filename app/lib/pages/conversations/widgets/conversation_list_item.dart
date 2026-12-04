@@ -122,6 +122,7 @@ class ConversationListItem extends StatefulWidget {
   /// Closed episode projection, drawn by the same conversation row widget.
   final Episode? homeEpisode;
   final bool openEpisodeFromSearch;
+  final bool fromHomeLiveSlot;
 
   /// A filtered server page already proves canonical membership.
   final bool? hasLinkedTasks;
@@ -137,6 +138,7 @@ class ConversationListItem extends StatefulWidget {
     this.embedded = false,
     this.homeEpisode,
     this.openEpisodeFromSearch = true,
+    this.fromHomeLiveSlot = false,
     this.hasLinkedTasks,
   });
 
@@ -149,6 +151,30 @@ class _ConversationListItemState extends State<ConversationListItem> {
   bool isNew = false;
   bool _reprocessing = false;
   bool _hasLinkedTasks = false;
+  ({String id, DateTime end, int ageMs})? _cachedPassage;
+
+  void _observeCachedPassage() {
+    if (!widget.fromHomeLiveSlot) return;
+    final c = widget.conversation;
+    final start = c.startedAt;
+    final end = c.finishedAt;
+    final last = c.transcriptSegments.lastOrNull;
+    if (c.isLocked ||
+        start == null ||
+        end == null ||
+        last == null ||
+        last.id.isEmpty ||
+        !last.end.isFinite ||
+        last.end <= last.start ||
+        last.text.trim().isEmpty ||
+        (last.end - end.difference(start).inMicroseconds / Duration.microsecondsPerSecond).abs() > 0.05) {
+      _cachedPassage = null;
+      return;
+    }
+    if (_cachedPassage?.id == last.id && _cachedPassage?.end == end) return;
+    final age = clock.now().difference(end).inMilliseconds;
+    _cachedPassage = age < 0 ? null : (id: last.id, end: end, ageMs: age);
+  }
 
   int _visualSignature(ServerConversation conversation) => Object.hashAll([
         conversation.structured.title,
@@ -178,6 +204,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
   @override
   void initState() {
     super.initState();
+    _observeCachedPassage();
     _offerAtCapIfLocked();
     TranscriptionPendingConversations.ids.addListener(_onPendingChanged);
   }
@@ -193,6 +220,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
   @override
   void didUpdateWidget(covariant ConversationListItem oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _observeCachedPassage();
     if (!oldWidget.conversation.isLocked) _offerAtCapIfLocked();
   }
 
@@ -272,6 +300,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
     // after its first frame. Notifying that provider before pushing the
     // route delayed visible navigation and rebuilt listeners behind it.
     final startingTitle = widget.conversation.structured.title;
+    // Freeze the target at the tap. Later polls can advance the live row while detail loads.
+    final homeSpeechEnd = widget.fromHomeLiveSlot ? widget.conversation.finishedAt : null;
 
     final searchQuery = provider.previousQuery;
     final hoursSinceConversation = DateTime.now().difference(widget.conversation.createdAt).inHours;
@@ -311,6 +341,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
       context,
       ConversationDetailPage(
         conversation: widget.conversation,
+        homeSpeechEnd: homeSpeechEnd,
+        cachedHomePassage: _cachedPassage,
         isFromOnboarding: widget.isFromOnboarding,
         // Search matches explicitly open Transcript. Other rows
         // let detail choose Transcript for retained fragments that

@@ -437,6 +437,42 @@ def test_durable_sweep_recovers_lost_after_merge_callback(lane):
     assert lane.projector.sweep() == {'completed': 0, 'waiting': 0, 'blocked': 0, 'error': 0}
 
 
+@pytest.mark.asyncio
+async def test_cold_outbox_recovers_a_new_commit_after_its_receiver_disappears(lane, monkeypatch):
+    from database import batch_pipeline_projection_outbox as outbox
+    from utils.batch_pipeline.projection_outbox import ProjectionOutbox
+    from utils.batch_pipeline.scheduler import WorkResult
+
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'true')
+    batch = lane.seed()
+    sid = batch.ids[0]
+    assert lane.queue.complete(
+        WorkResult(sid, f'gs://synthetic/results/{sid}#1', 'success'), batch.leases[sid].token, 1
+    )
+    entry = lane.merge.commit_next(lane.uid, lane.clock())
+    key = outbox.Obligation(sid, entry['log_sequence'])
+    # Stale terminal markers from older writers share the index with newly committed recordings.
+    old = {'projection_state': 'completed', 'log_sequence': 1}
+    for i in range(20):
+        lane.projector.store.ref('results', f'old-{i:02}').set({**old, **outbox.arm(old, 1.0)})
+
+    # A new reader has no in-memory hint. Exercise discovery, token-fenced delivery and duplicate delivery.
+    replacement = ProjectionOutbox(lane.store, lane.projector, clock=lane.clock)
+    for _ in range(4):
+        page = replacement.scan(4)
+        for due in page:
+            await replacement.deliver(due.key)
+        if key in [due.key for due in page]:
+            break
+
+    assert batch.ledger.get().to_dict()['status'] == 'completed'
+    await replacement.deliver(key)
+    assert len(active_rows(lane)) == 1
+    assert active_rows(lane)[0]['sync_content_revision'] == 1
+    assert len(lane.tasks) == 1
+    assert replacement.has_coverage() is False
+
+
 def test_oldest_discovery_resumes_after_reseed_and_cursor_doc_deletion(lane, monkeypatch):
     from utils.batch_pipeline import projection_discovery
 
@@ -581,6 +617,39 @@ def test_receipt_ttl_and_body_cleanup_are_armed_only_after_completion(lane):
     row = ref.get().to_dict()
     assert row['projection_state'] == 'completed'
     assert row['expires_at'].timestamp() == lane.clock() + 45 * 86400
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'unclaimed', 'claimed'])
+def test_fast_completion_retires_only_unclaimed_durable_delivery(lane, monkeypatch, mode):
+    from database import batch_pipeline_projection_outbox as outbox
+
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'false' if mode == 'legacy' else 'true')
+    batch = lane.seed()
+    entry = lane.finish(batch)
+    sid = batch.ids[0]
+    key = outbox.Obligation(sid, entry['log_sequence'])
+    token = outbox.claim(lane.store, key, lane.clock) if mode == 'claimed' else None
+    if mode == 'claimed':
+        assert token is not None
+    if mode == 'unclaimed':
+        assert [item.key for item in lane.store.projection_outbox_page(lane.clock(), 10)] == [key]
+
+    lane.projector.project(sid)
+    ref = lane.projector.store.ref('results', sid)
+    row = ref.get().to_dict()
+    assert row['projection_state'] == 'completed'
+    assert batch.ledger.get().to_dict()['status'] == 'completed'
+    if mode == 'legacy':
+        assert outbox.KIND_FIELD not in row and outbox.REASON_FIELD not in row
+    elif mode == 'claimed':
+        assert outbox.holds_claim(row, key, token, lane.clock())
+        assert outbox.settle(lane.store, key, token, lane.clock, 'stale') == 'completed'
+    else:
+        assert row[outbox.REASON_FIELD] == 'completed'
+        assert not lane.store.projection_outbox_page(lane.clock(), 10)
+        version = ref.get().update_time
+        assert outbox.claim(lane.store, key, lane.clock) is None
+        assert ref.get().update_time == version  # A stale hint cannot cause an extra cleanup write.
 
 
 def test_hourly_usage_and_fair_use_are_once_only_with_completion_replay(lane):

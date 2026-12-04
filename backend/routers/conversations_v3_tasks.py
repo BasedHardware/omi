@@ -12,6 +12,7 @@ from utils.conversations.v3 import (
     Conflict,
     backfill,
     bind_request_log_trace,
+    card_trace,
     handoff,
     memory,
     metrics,
@@ -20,7 +21,10 @@ from utils.conversations.v3 import (
 )
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
-from utils.llm.gateway_error_contract import retryable_provider_failure_http_exception
+from utils.llm.gateway_error_contract import (
+    is_retryable_processing_http_exception,
+    retryable_provider_failure_http_exception,
+)
 from config.conversations_v3 import backfill_enabled, settle_older_enabled
 
 router = APIRouter()
@@ -39,6 +43,7 @@ class ReconcileRequest(BaseModel):
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
     lane: Literal['user'] | None = None
     finish_landed_at: AwareDatetime | None = None
+    card_wake_ms: tuple[int, int] | None = None
 
     @field_validator('trigger', mode='wrap')
     @classmethod
@@ -71,14 +76,17 @@ async def _builder_task(body: ReconcileRequest):
     else:
         outcome = await service.reconcile(body.uid)
     if outcome in ('busy', 'deferred'):
-        raise HTTPException(503, 'Owner busy; retry')
+        # Contract (d): a task target answers an expected retry with 409, never 503.
+        return retry_response(RetryReason.LOCKED)
     return {'outcome': outcome}
 
 
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
     try:
-        with bind_request_log_trace(dict(request.headers.raw)):
+        with bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
+            body.uid, request.headers, _retry, body.card_wake_ms
+        ):
             if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':
                 return await _builder_task(body)
             with pass_budget.limit():
@@ -89,10 +97,11 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('budget_yield').inc())
         return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
-        # The composition boundary may already have answered a provider fault
-        # with the typed retryable contract (and recorded its metric). Re-raise
-        # that answer unchanged instead of remapping its chained cause.
+        # Keep the shared boundary's metric, but adapt its mobile 503 contract
+        # to the task-target 409 contract; Cloud Tasks ignores Retry-After.
         if isinstance(error, HTTPException):
+            if is_retryable_processing_http_exception(error):
+                return retry_response(RetryReason.DEPENDENCY_WARMING)
             raise
         if os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off':
             retry_class = exhausted_transaction_retry_class(error)
@@ -106,14 +115,12 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
             if retry_class is not None:
                 metrics.RACES.labels(retry_class).inc()
                 return retry_response(reason)
-        # A gateway-first call (the v3 outline) can raise a provider 5xx. Answer
-        # the existing retryable contract so Cloud Tasks retries the task instead
-        # of the failure surfacing as an unhandled 500; anything else keeps its
-        # loud 500.
+        # Classify and record provider faults with the shared adapter, then use
+        # the contract-(d) response shape for this Cloud Tasks target.
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_reconcile')
         if retryable is None:
             raise
-        raise retryable from error
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
 
 
 class MemoryRequest(BaseModel):
@@ -166,17 +173,18 @@ async def run_backfill(body: BackfillRequest, _retry: int = Depends(verify_cloud
     try:
         return await backfill.run_step(body.uid, body.run_id, body.partition, body.phase)
     except backfill.BackfillRetry:
-        raise HTTPException(503, 'Owner busy; retry')
+        return retry_response(RetryReason.LOCKED)
     except Exception as error:
-        # The derive pass runs the same gateway-first outline call; a provider
-        # 5xx answers the retryable contract instead of an unhandled 500. An
-        # already-typed answer from the composition boundary is re-raised as is.
+        # An already-typed provider 503 has been counted at the composition
+        # boundary; translate it without recording the same failure twice.
         if isinstance(error, HTTPException):
+            if is_retryable_processing_http_exception(error):
+                return retry_response(RetryReason.DEPENDENCY_WARMING)
             raise
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_backfill')
         if retryable is None:
             raise
-        raise retryable from error
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
 
 
 @router.post('/v1/conversations-v3/legacy-users', include_in_schema=False)

@@ -1793,7 +1793,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Rise of the durable dead-letter stock, as an hourly rate (bars wider than an hour on long ranges are averaged to per hour). Only increases are drawn: a replay out of dead letter is not subtracted here, while the tile reports the net change, so the bars can sum above the tile. Steady arrivals and a one-off burst look different here.",
+      "description": "Rise of the durable dead-letter stock, as an hourly rate (bars wider than an hour on long ranges are averaged to per hour). Both this trend and the Dead letters tile show decreases as zero. Replays can still offset arrivals within a window, and the bars and tile use different windows. Steady arrivals and a one-off burst look different here.",
       "fieldConfig": {
         "defaults": {
           "custom": {
