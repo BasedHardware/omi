@@ -604,6 +604,33 @@ void main() {
     }
   }
 
+  for (final scenario in ['backup reference', 'mismatched journal', 'linked audio']) {
+    test('deleted batch cleanup retains uncertain audio: $scenario', () async {
+      final sync = await ledger(realCensus: true);
+      final file = name(now, 'omimobilebatchphonemic1234567890abcdef1234567890abcdef');
+      final target = await audio('other-owner.bin');
+      final path = '${dir.path}/$file';
+      if (scenario == 'linked audio') {
+        await Link(path).create(target.path);
+      } else {
+        await audio(file);
+      }
+      await json(
+          '$file.batch-journal',
+          row(scenario == 'mismatched journal' ? 'other-owner.bin' : file)
+            ..['device'] = 'omimobilebatchphonemic1234567890abcdef1234567890abcdef');
+      if (scenario == 'backup reference') {
+        await json('wals_backup.json', {
+          'wals': [row(file, 'owner-b')]
+        });
+      }
+      await sync.purgeAccountWals('owner-a');
+      expect(await File(path).exists(), isTrue);
+      expect(await File('$path.batch-journal').exists(), isTrue);
+      expect(await target.exists(), isTrue);
+    });
+  }
+
   for (final coldStart in [false, true]) {
     test('account purge removes its exact pending audio (cold start $coldStart)', () async {
       final existing = coldStart ? null : await ledger(realCensus: true);
