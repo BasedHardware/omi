@@ -16,10 +16,13 @@ import (
 )
 
 var (
-	ErrObjectRef   = errors.New("batch objects: invalid reference")
+	// ErrObjectRef indicates an invalid or out-of-scope object reference.
+	ErrObjectRef = errors.New("batch objects: invalid reference")
+	// ErrStorageCall indicates a failed staging storage operation.
 	ErrStorageCall = errors.New("batch objects: storage call failed")
 )
 
+// Store holds the staging bucket client and namespace.
 type Store struct {
 	Objects   *gcs.ObjectsService
 	Bucket    string

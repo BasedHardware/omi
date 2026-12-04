@@ -18,6 +18,7 @@ import (
 
 const sessionBinding = "sync_batch_session_id"
 
+// SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
 	Docs  *docstore.Store
 	Codec crypt.Codec
@@ -78,6 +79,7 @@ func (s SessionWriter) scan(tx *docstore.Tx, path string, user docstore.Ref, que
 	return rows, err
 }
 
+// Initialize binds a live conversation or creates a processing placeholder.
 func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row session.Session) (session.Conversation, error) {
 	if err := a.Err(); err != nil {
 		return session.Conversation{}, err
@@ -92,64 +94,68 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 	var target session.Conversation
 	const path = "initialize"
 	version, err := s.txVersion(ctx, a, path, func(tx *docstore.Tx) error {
-		live, fields, err := s.findSessionLive(tx, user, row)
-		if err != nil {
-			return err
+		live, fields, lookupErr := s.findSessionLive(tx, user, row)
+		if lookupErr != nil {
+			return lookupErr
 		}
 		if live != "" {
-			ref, err := docstore.Doc("users", row.UID, "conversations", live)
-			if err != nil {
-				return err
+			ref, refErr := docstore.Doc("users", row.UID, "conversations", live)
+			if refErr != nil {
+				return refErr
 			}
 			target = session.Conversation{ID: live, Live: true, Protection: value[string](fields, "data_protection_level")}
 			s.count(path, "write", 1)
 			return tx.Update(ref, map[string]any{sessionBinding: row.ID})
 		}
-		var policy map[string]any
-		found, err := s.read(tx, path, user, &policy)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return session.ErrDeleted
-		}
-		level := value[string](policy, "data_protection_level")
-		if level == "" {
-			level = "enhanced"
-		}
-		cloudSync, configured := policy["private_cloud_sync_enabled"]
-		if (level != "standard" && level != "enhanced") || policy["migration_status"] != nil ||
-			(configured && cloudSync != true) {
-			return ErrPrivacy
-		}
-		ref, err := docstore.Doc("users", row.UID, "conversations", row.ID)
-		if err != nil {
-			return err
-		}
-		target = session.Conversation{ID: row.ID, Protection: level}
-		fields = map[string]any{
-			"structured":     rules.SessionPlaceholderStructured(partTime(row.CaptureStart)),
-			"summary_due_at": nil, "summary_first_pending_at": nil,
-			"id": row.ID, "uid": row.UID, sessionBinding: row.ID, "status": "processing",
-			"source": row.Metadata.Source, "created_at": partTime(row.CaptureStart), "started_at": partTime(row.CaptureStart),
-			"finished_at": partTime(row.CaptureEnd), "data_protection_level": level,
-			"recording": false, "deleted": false, "discarded": false, "has_content": false,
-			"home_list_visible": true, "home_sort_at": partTime(row.CaptureStart),
-			"transcript_segments": []any{}, "is_locked": row.Metadata.Locked,
-			"client_device_id": row.Metadata.ClientDeviceID, "language": row.Metadata.Language,
-		}
-		if row.Metadata.Source == "" {
-			fields["source"] = "omi"
-		}
-		reader := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
-		if _, err := reader.protect(fields, nil); err != nil {
-			return err
-		}
-		s.count(path, "write", 1)
-		return tx.Create(ref, fields)
+		return s.createSessionPlaceholder(tx, path, user, row, &target)
 	})
 	target.Version = version
 	return target, err
+}
+
+func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, user docstore.Ref, row session.Session, target *session.Conversation) error {
+	var policy map[string]any
+	found, lookupErr := s.read(tx, path, user, &policy)
+	if lookupErr != nil {
+		return lookupErr
+	}
+	if !found {
+		return session.ErrDeleted
+	}
+	level := value[string](policy, "data_protection_level")
+	if level == "" {
+		level = "enhanced"
+	}
+	cloudSync, configured := policy["private_cloud_sync_enabled"]
+	if (level != "standard" && level != "enhanced") || policy["migration_status"] != nil ||
+		(configured && cloudSync != true) {
+		return ErrPrivacy
+	}
+	ref, refErr := docstore.Doc("users", row.UID, "conversations", row.ID)
+	if refErr != nil {
+		return refErr
+	}
+	*target = session.Conversation{ID: row.ID, Protection: level}
+	fields := map[string]any{
+		"structured":     rules.SessionPlaceholderStructured(partTime(row.CaptureStart)),
+		"summary_due_at": nil, "summary_first_pending_at": nil,
+		"id": row.ID, "uid": row.UID, sessionBinding: row.ID, "status": "processing",
+		"source": row.Metadata.Source, "created_at": partTime(row.CaptureStart), "started_at": partTime(row.CaptureStart),
+		"finished_at": partTime(row.CaptureEnd), "data_protection_level": level,
+		"recording": false, "deleted": false, "discarded": false, "has_content": false,
+		"home_list_visible": true, "home_sort_at": partTime(row.CaptureStart),
+		"transcript_segments": []any{}, "is_locked": row.Metadata.Locked,
+		"client_device_id": row.Metadata.ClientDeviceID, "language": row.Metadata.Language,
+	}
+	if row.Metadata.Source == "" {
+		fields["source"] = "omi"
+	}
+	reader := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
+	if _, err := reader.protect(fields, nil); err != nil {
+		return err
+	}
+	s.count(path, "write", 1)
+	return tx.Create(ref, fields)
 }
 
 func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row session.Session) (string, map[string]any, error) {
@@ -224,9 +230,9 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 	err = s.tx(ctx, a, "initialize_recover", func(tx *docstore.Tx) error {
 		query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", "data_protection_level"},
 			Filters: []docstore.Filter{{Field: sessionBinding, Operator: "==", Value: row.ID}}}
-		rows, err := s.scan(tx, "initialize_recover", user, query)
-		if err != nil {
-			return err
+		rows, queryErr := s.scan(tx, "initialize_recover", user, query)
+		if queryErr != nil {
+			return queryErr
 		}
 		if len(rows) != 1 || truthy(rows[0].Fields["deleted"]) {
 			return session.ErrDeleted
@@ -238,6 +244,7 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 	return target, err
 }
 
+// Flush publishes a session revision while the selected conversation still exists.
 func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session.Session, chunks []session.Chunk) error {
 	if err := a.Err(); err != nil {
 		return err
@@ -253,31 +260,14 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if err != nil {
 		return err
 	}
-	if update, ok := any(s.Docs).(sessionUpdater); ok && row.FirstFlush && !row.Live && row.Protection != "" && !row.ConversationVersion.IsZero() {
-		// The processing placeholder has an empty transcript. Publish the first
-		// revision without loading it. SQL marks the attempt before calling us
-		// so retries read current fields and recover any intervening edits.
-		fields, err := s.sessionFields(row, spans, map[string]any{
-			"data_protection_level": row.Protection, "started_at": partTime(row.CaptureStart),
-		})
-		if err != nil {
-			return err
-		}
-		s.count("flush", "write", 1)
-		err = update.SessionUpdateExisting(ctx, a, row.UID, row.ConversationID, row.ConversationVersion, fields)
-		if errors.Is(err, docstore.ErrMissing) {
-			return session.ErrDeleted
-		}
-		var failure *docstore.CallError
-		if !errors.As(err, &failure) || failure.Code != "FailedPrecondition" {
-			return err
-		}
+	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans); handled {
+		return updateErr
 	}
 	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
 		var stored map[string]any
-		found, err := s.read(tx, "flush", ref, &stored)
-		if err != nil {
-			return err
+		found, readErr := s.read(tx, "flush", ref, &stored)
+		if readErr != nil {
+			return readErr
 		}
 		if !found || truthy(stored["deleted"]) {
 			return session.ErrDeleted
@@ -288,9 +278,9 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 		if value[int64](stored, "sync_batch_session_revision") >= row.Revision {
 			return nil
 		}
-		fields, err := s.sessionFields(row, spans, stored)
-		if err != nil {
-			return err
+		fields, readErr := s.sessionFields(row, spans, stored)
+		if readErr != nil {
+			return readErr
 		}
 		s.count("flush", "write", 1)
 		return tx.Update(ref, fields)
@@ -299,6 +289,32 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 		return session.ErrDeleted
 	}
 	return err
+}
+
+func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan) (bool, error) {
+	update, ok := any(s.Docs).(sessionUpdater)
+	if !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() {
+		return false, nil
+	}
+	// The processing placeholder has an empty transcript. Publish the first
+	// revision without loading it. SQL marks the attempt before calling us
+	// so retries read current fields and recover any intervening edits.
+	fields, encodeErr := s.sessionFields(row, spans, map[string]any{
+		"data_protection_level": row.Protection, "started_at": partTime(row.CaptureStart),
+	})
+	if encodeErr != nil {
+		return true, encodeErr
+	}
+	s.count("flush", "write", 1)
+	writeErr := update.SessionUpdateExisting(ctx, a, row.UID, row.ConversationID, row.ConversationVersion, fields)
+	if errors.Is(writeErr, docstore.ErrMissing) {
+		return true, session.ErrDeleted
+	}
+	var failure *docstore.CallError
+	if !errors.As(writeErr, &failure) || failure.Code != "FailedPrecondition" {
+		return true, writeErr
+	}
+	return false, nil
 }
 
 func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any) (map[string]any, error) {

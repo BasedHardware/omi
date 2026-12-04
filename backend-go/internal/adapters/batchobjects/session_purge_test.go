@@ -26,10 +26,12 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			if deleted.Load() {
-				_, _ = w.Write([]byte(`{}`))
-			} else {
-				_, _ = fmt.Fprintf(w, `{"items":[{"name":%q,"generation":"42"}]}`, prefix+"audio")
+			body := `{}`
+			if !deleted.Load() {
+				body = fmt.Sprintf(`{"items":[{"name":%q,"generation":"42"}]}`, prefix+"audio")
+			}
+			if _, err := w.Write([]byte(body)); err != nil {
+				t.Error(err)
 			}
 		case http.MethodDelete:
 			if !strings.HasSuffix(r.URL.Path, "/o/"+prefix+"audio") ||
@@ -49,7 +51,7 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	staging := SessionObjects{Store: Store{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}}
+	staging := SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
 	if err := staging.RemoveStaged(t.Context(), "owner", key); err != nil || !deleted.Load() {
 		t.Fatalf("object was not deleted: %v", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 )
 
+// ErrConfiguration indicates that the adapter lacks a usable dispatch configuration.
 var ErrConfiguration = errors.New("session summary: missing configuration")
 
 type document = map[string]any

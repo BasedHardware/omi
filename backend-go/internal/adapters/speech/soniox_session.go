@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"strconv"
@@ -15,20 +16,25 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 const sonioxOrigin = "https://api.soniox.com/v1"
 
+// ReservedSoniox submits and polls Soniox work backed by a compute reservation.
 type ReservedSoniox struct {
 	origin string
 	key    string
 	http   *http.Client
+	clock  clock.Clock
+	logger *slog.Logger
 }
 
-func NewReservedSoniox(key string) *ReservedSoniox {
-	return &ReservedSoniox{origin: sonioxOrigin, key: key, http: &http.Client{
+// NewReservedSoniox constructs a Soniox client for reserved calls.
+func NewReservedSoniox(key string, clk clock.Clock, logger *slog.Logger) *ReservedSoniox {
+	return &ReservedSoniox{origin: sonioxOrigin, key: key, clock: clk, logger: logger, http: &http.Client{
 		Timeout:       20 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -40,47 +46,49 @@ type sonioxState struct {
 }
 
 type sonioxReply struct {
-	Text   *string `json:"text"`
-	Tokens []struct {
-		Text       string          `json:"text"`
-		Start      *float64        `json:"start_ms"`
-		End        *float64        `json:"end_ms"`
-		Speaker    json.RawMessage `json:"speaker"`
-		Language   string          `json:"language"`
-		Final      *bool           `json:"is_final"`
-		Translated string          `json:"translation_status"`
-	} `json:"tokens"`
+	Text   *string       `json:"text"`
+	Tokens []sonioxToken `json:"tokens"`
+}
+
+type sonioxToken struct {
+	Text       string          `json:"text"`
+	Start      *float64        `json:"start_ms"`
+	End        *float64        `json:"end_ms"`
+	Speaker    json.RawMessage `json:"speaker"`
+	Language   string          `json:"language"`
+	Final      *bool           `json:"is_final"`
+	Translated string          `json:"translation_status"`
 }
 
 // SendReserved reuses Python's async Soniox file/transcription protocol. The
 // paid create is issued once, after the caller consumed the SQL grant.
 func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in Request) (Transcript, error) {
 	if err := a.Err(); err != nil {
-		return Transcript{}, unbilledSend{err}
+		return Transcript{}, unbilledSendError{err}
 	}
 	if !validKey(s.key) || in.UseOwnerKey || len(in.Audio) == 0 || len(in.Audio) > maxAudioBytes {
-		return Transcript{}, unbilledSend{failure(CauseInput)}
+		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}
 	call, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	var framing bytes.Buffer
 	form := multipart.NewWriter(&framing)
 	if _, err := form.CreateFormFile("file", "capture.wav"); err != nil {
-		return Transcript{}, unbilledSend{failure(CauseInput)}
+		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}
 	prefix := framing.Len()
 	if err := form.Close(); err != nil {
-		return Transcript{}, unbilledSend{failure(CauseInput)}
+		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}
 	body := io.MultiReader(bytes.NewReader(framing.Bytes()[:prefix]), bytes.NewReader(in.Audio),
 		bytes.NewReader(framing.Bytes()[prefix:]))
 	var file, transcription sonioxState
 	if err := s.call(call, http.MethodPost, "/files", form.FormDataContentType(), body, &file); err != nil {
-		return Transcript{}, unbilledSend{err}
+		return Transcript{}, unbilledSendError{err}
 	}
 	fileID, err := uuid.Parse(file.ID)
 	if err != nil {
-		return Transcript{}, unbilledSend{failure(CauseInvalidReply)}
+		return Transcript{}, unbilledSendError{failure(CauseInvalidReply)}
 	}
 	defer s.remove(ctx, "/files/"+fileID.String())
 	payload, err := json.Marshal(map[string]any{
@@ -88,11 +96,11 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 		"enable_language_identification": true,
 	})
 	if err != nil {
-		return Transcript{}, unbilledSend{failure(CauseInput)}
+		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}
 	// No transport retry around this paid POST, even if its reply is lost.
-	if err := s.call(call, http.MethodPost, "/transcriptions", "application/json", bytes.NewReader(payload), &transcription); err != nil {
-		return Transcript{}, err
+	if sendErr := s.call(call, http.MethodPost, "/transcriptions", "application/json", bytes.NewReader(payload), &transcription); sendErr != nil {
+		return Transcript{}, sendErr
 	}
 	id, err := uuid.Parse(transcription.ID)
 	if err != nil {
@@ -104,12 +112,10 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 		if transcription.Status != "queued" && transcription.Status != "processing" {
 			return Transcript{}, failure(CauseInvalidReply)
 		}
-		timer := time.NewTimer(2 * time.Second)
 		select {
 		case <-call.Done():
-			timer.Stop()
 			return Transcript{}, failure(CauseUnresolved)
-		case <-timer.C:
+		case <-s.clock.After(2 * time.Second):
 		}
 		if err := s.call(call, http.MethodGet, path, "", nil, &transcription); err != nil {
 			return Transcript{}, err
@@ -146,7 +152,7 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 		err := failure(rejection(resp.StatusCode, raw, false))
 		if path == "/transcriptions" && method == http.MethodPost &&
 			(resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests) {
-			err = unbilledSend{err}
+			err = unbilledSendError{err}
 		}
 		return err
 	}
@@ -159,7 +165,9 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 func (s *ReservedSoniox) remove(ctx context.Context, path string) {
 	cleanup, cancel := pg.Cleanup(ctx, 5*time.Second)
 	defer cancel()
-	_ = s.call(cleanup, http.MethodDelete, path, "", nil, nil)
+	if err := s.call(cleanup, http.MethodDelete, path, "", nil, nil); err != nil && s.logger != nil {
+		s.logger.Warn("could not remove Soniox staging data")
+	}
 }
 
 func sonioxTranscript(raw sonioxReply, language string) (Transcript, error) {
@@ -177,16 +185,11 @@ func sonioxTranscript(raw sonioxReply, language string) (Transcript, error) {
 			boundary = true
 			continue
 		}
-		if token.Start == nil || token.End == nil || *token.Start < 0 || *token.Start < previous || *token.End < *token.Start {
-			return Transcript{}, failure(CauseInvalidReply)
+		line, err := token.utterance(text, previous)
+		if err != nil {
+			return Transcript{}, err
 		}
 		previous = *token.Start
-		speaker, err := strconv.Atoi(strings.Trim(string(token.Speaker), `"`))
-		if err != nil && len(token.Speaker) > 0 && string(token.Speaker) != "null" || speaker < 0 || speaker > 9999 {
-			return Transcript{}, failure(CauseInvalidReply)
-		}
-		line := Utterance{Text: text, Start: *token.Start / 1000, End: *token.End / 1000,
-			Speaker: fmt.Sprintf("SPEAKER_%02d", max(speaker-1, 0)), SpeakerFallback: speaker == 0}
 		if token.Language != "" {
 			out.Language = token.Language
 		}
@@ -204,4 +207,16 @@ func sonioxTranscript(raw sonioxReply, language string) (Transcript, error) {
 		return Transcript{}, failure(CauseInvalidReply)
 	}
 	return out, nil
+}
+
+func (token sonioxToken) utterance(text string, previous float64) (Utterance, error) {
+	if token.Start == nil || token.End == nil || *token.Start < 0 || *token.Start < previous || *token.End < *token.Start {
+		return Utterance{}, failure(CauseInvalidReply)
+	}
+	speaker, err := strconv.Atoi(strings.Trim(string(token.Speaker), `"`))
+	if err != nil && len(token.Speaker) > 0 && string(token.Speaker) != "null" || speaker < 0 || speaker > 9999 {
+		return Utterance{}, failure(CauseInvalidReply)
+	}
+	return Utterance{Text: text, Start: *token.Start / 1000, End: *token.End / 1000,
+		Speaker: fmt.Sprintf("SPEAKER_%02d", max(speaker-1, 0)), SpeakerFallback: speaker == 0}, nil
 }

@@ -9,8 +9,10 @@ import (
 )
 
 var (
+	// ErrPrivacy indicates that the owner's protection level prevents publication.
 	ErrPrivacy = errors.New("batchconv: privacy authority refused assignment")
-	ErrPlan    = errors.New("batchconv: invalid speech result")
+	// ErrPlan indicates an invalid speech result for publication.
+	ErrPlan = errors.New("batchconv: invalid speech result")
 )
 
 type encoder struct {

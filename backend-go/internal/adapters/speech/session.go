@@ -25,18 +25,18 @@ func NewReservedModulate(key string) *Modulate {
 // operation store. The caller must already have consumed its SQL grant.
 func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Request) (Transcript, error) {
 	if err := a.Err(); err != nil {
-		return Transcript{}, unbilledSend{err}
+		return Transcript{}, unbilledSendError{err}
 	}
 	key, err := m.credential(in)
 	if err != nil {
-		return Transcript{}, unbilledSend{err}
+		return Transcript{}, unbilledSendError{err}
 	}
 	if !validKey(m.key) || in.UseOwnerKey || len(in.Audio) == 0 || len(in.Audio) > maxAudioBytes {
-		return Transcript{}, unbilledSend{failure(CauseInput)}
+		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}
 	req, err := newUpload(ctx, m.endpoint, key, in)
 	if err != nil {
-		return Transcript{}, unbilledSend{failure(CauseInput)}
+		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}
 	resp, err := m.http.Do(req)
 	if err != nil {
@@ -49,18 +49,18 @@ func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Reque
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		err := failure(rejection(resp.StatusCode, body, false))
 		if resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests {
-			err = unbilledSend{err}
+			err = unbilledSendError{err}
 		}
 		return Transcript{}, err
 	}
 	return parseReply(body, in.Language)
 }
 
-type unbilledSend struct{ error }
+type unbilledSendError struct{ error }
 
 // ReservedSendMayBePaid distinguishes an explicit no-charge refusal from a
 // call whose incomplete response cannot rule out spend.
 func ReservedSendMayBePaid(err error) bool {
-	var unpaid unbilledSend
+	var unpaid unbilledSendError
 	return !errors.As(err, &unpaid)
 }

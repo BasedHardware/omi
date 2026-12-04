@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"math"
 
+	"github.com/google/uuid"
+
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
-	"github.com/google/uuid"
 )
 
 type speechPayload struct {

@@ -25,6 +25,7 @@ func (s SessionOutbox) count(operation string) {
 	}
 }
 
+// EnqueueSession records a summary obligation and wakes the dispatcher when configured.
 func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, row session.Session, now time.Time) error {
 	if err := a.Err(); err != nil {
 		return err
@@ -51,39 +52,20 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		s.count("read") // Fenced deletion marker.
 		var current, old document
 		s.count("read")
-		found, err := tx.Get(conversation, &current)
-		if err != nil {
-			return err
+		found, readErr := tx.Get(conversation, &current)
+		if readErr != nil {
+			return readErr
 		}
 		if !found || current["deleted"] == true {
 			return session.ErrDeleted
 		}
 		s.count("read")
-		if _, err := tx.Get(ref, &old); err != nil {
-			return err
+		if _, outboxErr := tx.Get(ref, &old); outboxErr != nil {
+			return outboxErr
 		}
-		var patch document
-		if old["go_session_summary"] == row.ID {
-			patch = old
-		} else {
-			language := field[string](current, "language")
-			if language == "" {
-				language = "multi"
-			}
-			patch, _, err = s.Policy.updateOutbox(old, row.UID, language, cid, rowID, token, epochSeconds(now))
-			if err != nil {
-				return err
-			}
-			if outboxParked(patch) || patch["dormant"] == true {
-				return nil
-			}
-			// The SQL gate has already waited the entire quiet interval.
-			patch["due_at"], patch["task_due_at"] = epochSeconds(now), epochSeconds(now)
-			patch["go_session_summary"], patch["task_token"] = row.ID, token
-			s.count("write")
-			if err := tx.Set(ref, patch); err != nil {
-				return err
-			}
+		patch, patchErr := s.sessionSummaryPatch(tx, ref, current, old, row, rowID, token, now)
+		if patchErr != nil {
+			return patchErr
 		}
 		if dispatch := dispatchOf(patch); dispatch.valid() && patch["dormant"] != true && patch["task_token"] == token {
 			due := time.Unix(int64(math.Ceil(number(patch["due_at"]))), 0).UTC()
@@ -102,4 +84,29 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	}
 	payload := taskPayload{Kind: "sync_reprocess", Key: task.RowID, Token: task.Token}
 	return s.Tasks.send(ctx, a, task.Dispatch, task.Name, task.DueAt, payload)
+}
+
+func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, current, old document, row session.Session, rowID, token string, now time.Time) (document, error) {
+	if old["go_session_summary"] == row.ID {
+		return old, nil
+	}
+	language := field[string](current, "language")
+	if language == "" {
+		language = "multi"
+	}
+	patch, _, policyErr := s.Policy.updateOutbox(old, row.UID, language, row.ConversationID, rowID, token, epochSeconds(now))
+	if policyErr != nil {
+		return nil, policyErr
+	}
+	if outboxParked(patch) || patch["dormant"] == true {
+		return document{}, nil
+	}
+	// The SQL gate has already waited the entire quiet interval.
+	patch["due_at"], patch["task_due_at"] = epochSeconds(now), epochSeconds(now)
+	patch["go_session_summary"], patch["task_token"] = row.ID, token
+	s.count("write")
+	if err := tx.Set(ref, patch); err != nil {
+		return nil, err
+	}
+	return patch, nil
 }

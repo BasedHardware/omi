@@ -18,6 +18,7 @@ import (
 
 const maxSessionObject = 256 << 20
 
+// SessionObjects stages and retrieves session audio and compute results.
 type SessionObjects struct {
 	Store
 	Codec crypt.Codec
@@ -33,6 +34,7 @@ func (s SessionObjects) sessionOwnerRoot(uid string) string {
 	return "batch-pipeline/" + s.Namespace + "/session-staging/owners/" + hashID(uid) + "/"
 }
 
+// Stage stores audio under its owner and chunk key.
 func (s SessionObjects) Stage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte) (session.ObjectRef, error) {
 	if err := a.Err(); err != nil {
 		return session.ObjectRef{}, err
@@ -62,10 +64,12 @@ func validSessionKey(key session.IdempotencyKey) bool {
 	return len(key) == 64 && strings.Trim(string(key), "0123456789abcdef") == ""
 }
 
+// Open reads the staged audio for a chunk.
 func (s SessionObjects) Open(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ref session.ObjectRef) ([]byte, error) {
 	return s.readSessionObject(ctx, a, key, ref, false)
 }
 
+// OpenResult reads the result object for a chunk.
 func (s SessionObjects) OpenResult(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ref session.ObjectRef) ([]byte, error) {
 	return s.readSessionObject(ctx, a, key, ref, true)
 }
@@ -116,10 +120,12 @@ func (s SessionObjects) readSessionObject(ctx context.Context, a queue.Admitting
 	return data, nil
 }
 
+// Delete removes the staged audio for a chunk.
 func (s SessionObjects) Delete(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ref session.ObjectRef) error {
 	return s.deleteSessionObject(ctx, a, key, ref, false)
 }
 
+// DeleteResult removes the result object for a chunk.
 func (s SessionObjects) DeleteResult(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ref session.ObjectRef) error {
 	return s.deleteSessionObject(ctx, a, key, ref, true)
 }

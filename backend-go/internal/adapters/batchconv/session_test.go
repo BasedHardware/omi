@@ -44,28 +44,28 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	writer := testSessionWriter(t, db, ops)
 	a := queue.AdmittingForTest(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
-	target, err := writer.Initialize(ctx, a, row)
-	if err != nil || target.ID != row.ID || target.Live {
-		t.Fatalf("initialize: %+v %v", target, err)
+	target, setupErr := writer.Initialize(ctx, a, row)
+	if setupErr != nil || target.ID != row.ID || target.Live {
+		t.Fatalf("initialize: %+v %v", target, setupErr)
 	}
 	row.ConversationID, row.Protection, row.ConversationVersion = target.ID, target.Protection, target.Version
 	row.FirstFlush = true
 	ref := user.Collection("conversations").Doc(target.ID)
-	snap, err := ref.Get(ctx)
-	if err != nil || snap.Data()["status"] != "processing" || snap.Data()["structured"] == nil || snap.Data()["home_display"] == nil {
-		t.Fatalf("placeholder: %v %v", snap, err)
+	snap, setupErr := ref.Get(ctx)
+	if setupErr != nil || snap.Data()["status"] != "processing" || snap.Data()["structured"] == nil || snap.Data()["home_display"] == nil {
+		t.Fatalf("placeholder: %v %v", snap, setupErr)
 	}
 	chunks := []session.Chunk{sessionResult(row, 100, "speech")}
 	if err := writer.Flush(ctx, a, row, chunks); err != nil {
 		t.Fatal(err)
 	}
-	snap, err = ref.Get(ctx)
-	if err != nil {
-		t.Fatal(err)
+	snap, setupErr = ref.Get(ctx)
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
-	logical, err := decode(writer.Codec, row.UID, snap.Data())
-	if err != nil {
-		t.Fatal(err)
+	logical, setupErr := decode(writer.Codec, row.UID, snap.Data())
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	var got []string
 	for _, segment := range asSegments(logical[transcriptField]) {
@@ -121,21 +121,21 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	writer := testSessionWriter(t, db, ops)
 	a := queue.AdmittingForTest(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
-	target, err := writer.Initialize(ctx, a, row)
-	if err != nil || target.ID != "live" || !target.Live {
-		t.Fatalf("live initialize: %+v %v", target, err)
+	target, setupErr := writer.Initialize(ctx, a, row)
+	if setupErr != nil || target.ID != "live" || !target.Live {
+		t.Fatalf("live initialize: %+v %v", target, setupErr)
 	}
 	row.ConversationID, row.Live = target.ID, target.Live
 	if err := writer.Flush(ctx, a, row, []session.Chunk{sessionResult(row, 100, "machine")}); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := live.Get(ctx)
-	if err != nil {
-		t.Fatal(err)
+	snap, setupErr := live.Get(ctx)
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
-	logical, err := decode(writer.Codec, row.UID, snap.Data())
-	if err != nil {
-		t.Fatal(err)
+	logical, setupErr := decode(writer.Codec, row.UID, snap.Data())
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	segments := asSegments(logical[transcriptField])
 	if len(segments) != 1 {
@@ -157,6 +157,8 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 }
 
 func asSegments(raw any) []any {
-	items, _ := raw.([]any)
-	return items
+	if items, ok := raw.([]any); ok {
+		return items
+	}
+	return nil
 }

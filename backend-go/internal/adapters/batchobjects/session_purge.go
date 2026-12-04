@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"google.golang.org/api/googleapi"
+	gcs "google.golang.org/api/storage/v1"
 )
 
 // RemoveStaged addresses only the session staging subtree. A chunk key comes from the
@@ -40,16 +41,8 @@ func (s SessionObjects) deletePage(ctx context.Context, prefix string) (bool, er
 			return false, errors.New("list session staging versions")
 		}
 		for _, object := range page.Items {
-			if object == nil || object.Generation <= 0 || !strings.HasPrefix(object.Name, prefix) {
-				return false, errors.New("invalid session staging listing")
-			}
-			err := s.Objects.Delete(s.Bucket, object.Name).Generation(object.Generation).
-				IfGenerationMatch(object.Generation).Context(ctx).Do()
-			if response, ok := errors.AsType[*googleapi.Error](err); ok && response.Code == http.StatusNotFound {
-				continue
-			}
-			if err != nil {
-				return false, errors.New("delete session staging version")
+			if err := s.deleteVersion(ctx, prefix, object); err != nil {
+				return false, err
 			}
 		}
 		if len(page.Items) != 0 {
@@ -64,4 +57,19 @@ func (s SessionObjects) deletePage(ctx context.Context, prefix string) (bool, er
 		}
 		token = page.NextPageToken
 	}
+}
+
+func (s SessionObjects) deleteVersion(ctx context.Context, prefix string, object *gcs.Object) error {
+	if object == nil || object.Generation <= 0 || !strings.HasPrefix(object.Name, prefix) {
+		return errors.New("invalid session staging listing")
+	}
+	err := s.Objects.Delete(s.Bucket, object.Name).Generation(object.Generation).
+		IfGenerationMatch(object.Generation).Context(ctx).Do()
+	if response, ok := errors.AsType[*googleapi.Error](err); ok && response.Code == http.StatusNotFound {
+		return nil
+	}
+	if err != nil {
+		return errors.New("delete session staging version")
+	}
+	return nil
 }
