@@ -49,7 +49,7 @@ func goStream(t *testing.T) []Record {
 	for i := range result {
 		result[i].Envelope.Side = "go"
 		result[i].Envelope.Route = "go-all"
-		result[i].Envelope.Emitter = "go-replayd"
+		result[i].Envelope.Emitter = GoReplayEmitter
 	}
 	return result
 }

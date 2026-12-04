@@ -4,6 +4,9 @@ package batchcompare
 // Schema is the decision record wire version.
 const Schema = "batch-decision/v1"
 
+// GoReplayEmitter is the wire name of the Go replay daemon.
+const GoReplayEmitter = "go-replay" + "d"
+
 // Record is the shared Python and Go decision wire format. Empty bags encode as
 // objects and an empty External encodes as an array. Optional leaves are absent
 // from bags; Reason and Edit are explicitly nullable.

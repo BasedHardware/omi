@@ -48,8 +48,10 @@ func boundary(name string) boundarySpec {
 	case "status_view":
 		return boundarySpec{"upload", "accepted pending processing held failed completed erased unavailable not_found retry_503 observed",
 			"job", "poll_after_s", "status:s poll_class:s"}
-	case "privacy_refusal", "purge":
-		return boundarySpec{"owner unit", "refused purged erased observed", "", "", "generation:n scope:s"}
+	case "privacy_refusal":
+		return boundarySpec{"owner unit", "refused observed", "", "", "generation:n scope:s"}
+	case "purge":
+		return boundarySpec{"owner unit", "purged erased observed", "outbox", "", "generation:n scope:s part_ids:a"}
 	case "retention_delete":
 		return boundarySpec{"unit", "deleted skipped refused observed", "", "after_s", "object_class:s generation_relation:s"}
 	case "allowance_hold", "allowance_release", "expire":
@@ -111,7 +113,7 @@ func validEnvelope(envelope Envelope) bool {
 			return false
 		}
 	case "go":
-		if !oneOf("go-batchunit go-batch go-replayd", envelope.Emitter) || !oneOf("go-all go-sched-py-workers", envelope.Route) {
+		if !oneOf("go-batchunit go-batch "+GoReplayEmitter, envelope.Emitter) || !oneOf("go-all go-sched-py-workers", envelope.Route) {
 			return false
 		}
 	default:
@@ -123,8 +125,22 @@ func validEnvelope(envelope Envelope) bool {
 // Decode validates one complete record and preserves arbitrary-size integer
 // leaves for comparison. JSON object keys are case-sensitive and unique.
 func Decode(raw []byte) (Record, error) {
-	record, _, err := decodeRecord(raw)
-	return record, err
+	node, err := parseJSON(raw)
+	if err != nil {
+		return Record{}, ErrInvalidRecord
+	}
+	object, ok := node.(map[string]any)
+	if !ok || !validShape(object) {
+		return Record{}, ErrInvalidRecord
+	}
+	var record Record
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&record); err != nil || !validRecord(record, object) {
+		return Record{}, ErrInvalidRecord
+	}
+	return record, nil
 }
 
 func recordJSON(record Record) ([]byte, error) {
@@ -132,29 +148,10 @@ func recordJSON(record Record) ([]byte, error) {
 	if err != nil {
 		return nil, ErrInvalidRecord
 	}
-	if _, _, err := decodeRecord(data); err != nil {
+	if _, err := Decode(data); err != nil {
 		return nil, err
 	}
 	return data, nil
-}
-
-func decodeRecord(raw []byte) (Record, map[string]any, error) {
-	node, err := parseJSON(raw)
-	if err != nil {
-		return Record{}, nil, ErrInvalidRecord
-	}
-	object, ok := node.(map[string]any)
-	if !ok || !validShape(object) {
-		return Record{}, nil, ErrInvalidRecord
-	}
-	var record Record
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&record); err != nil || !validRecord(record, object) {
-		return Record{}, nil, ErrInvalidRecord
-	}
-	return record, object, nil
 }
 
 func shape(node any, fields string) bool {
@@ -181,7 +178,7 @@ func validShape(object map[string]any) bool {
 	if !ok || !shape(key["subject"], "kind id") {
 		return false
 	}
-	if object["edit"] != nil && !shape(object["edit"], "conversation op units parts fields_set status_values transcript speech_s") {
+	if object["edit"] != nil && !validEditShape(object["edit"]) {
 		return false
 	}
 	external, ok := object["external"].([]any)
@@ -189,8 +186,30 @@ func validShape(object map[string]any) bool {
 		return false
 	}
 	return slices.IndexFunc(external, func(value any) bool {
-		return !shape(value, "op service identity audio_s interval target")
+		return !validExternalShape(value)
 	}) < 0
+}
+
+func validEditShape(node any) bool {
+	if !shape(node, "conversation op units parts fields_set status_values transcript speech_s") {
+		return false
+	}
+	object, ok := node.(map[string]any)
+	return ok && validLeaf("a", object["units"]) && validLeaf("a", object["parts"]) &&
+		validLeaf("a", object["fields_set"]) && validLeaf("a", object["status_values"]) && isString(object["transcript"])
+}
+
+func isString(value any) bool {
+	_, ok := value.(string)
+	return ok
+}
+
+func validExternalShape(node any) bool {
+	if !shape(node, "op service identity audio_s interval target") {
+		return false
+	}
+	object, ok := node.(map[string]any)
+	return ok && isString(object["target"]) && (object["interval"] == nil || validLeaf("a", object["interval"]))
 }
 
 func validRecord(record Record, object map[string]any) bool {
@@ -240,7 +259,7 @@ func validateStrings(node any, allowed string, valid func(string) bool) bool {
 }
 
 func sharedType(spec boundarySpec, key string) string {
-	for _, field := range strings.Fields(spec.shared + " measured_s:d checkpoint:s") {
+	for field := range strings.FieldsSeq(spec.shared + " measured_s:d checkpoint:s") {
 		if name, kind, _ := strings.Cut(field, ":"); key == name {
 			return kind
 		}
