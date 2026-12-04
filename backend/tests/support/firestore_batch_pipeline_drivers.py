@@ -113,6 +113,13 @@ def entries():
             patchers=(_projection_debt_on,),
         ),
         DriverEntry(
+            'utils.record_projection_rebuild.run_sweep',
+            neutrals={
+                'budget': (SimpleNamespace(timeout=lambda: 10), 'RPC deadline only'),
+                'report': ({}, 'aggregate output accumulator only'),
+            },
+        ),
+        DriverEntry(
             'database.record_seal_worker.pending_page',
             domains={'namespace': namespaces, 'after': [None, (datetime(2026, 10, 1, tzinfo=timezone.utc), 'pending')]},
             neutrals={
