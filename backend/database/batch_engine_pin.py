@@ -60,20 +60,13 @@ class GoCohortRefused(RuntimeError):
 
 
 def require_go_cohort(uid: str, user: Mapping) -> None:
-    """Check serving entry points using the same gates as their Python producers."""
+    """Check owner settings that still require Python admission."""
     from config.batch_pipeline import live_record_enabled_for
-    from config import batch_pipeline_coalescing, batch_pipeline_source_reuse
 
     if not user:
         raise GoCohortRefused('owner settings unavailable')
     if live_record_enabled_for(uid):
         raise GoCohortRefused('native record enabled')
-    # Both switches apply fleet-wide. A later request can supply the device,
-    # conversation and session needed to use either producer.
-    if batch_pipeline_coalescing.enabled():
-        raise GoCohortRefused('upload coalescing enabled')
-    if batch_pipeline_source_reuse.enabled():
-        raise GoCohortRefused('batch source reuse enabled')
     byok = user.get('byok', {})
     if not isinstance(byok, Mapping) or byok.get('active', False) is not False:
         raise GoCohortRefused('BYOK active or unknown')

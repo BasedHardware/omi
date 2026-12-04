@@ -5,9 +5,11 @@ import pytest
 from database.batch_engine_pin import (
     EnginePin,
     GoAdmissionRequired,
+    GoCohortRefused,
     InvalidEnginePin,
     pin_fields,
     read_pin,
+    require_go_cohort,
     require_python_admission,
 )
 
@@ -50,3 +52,30 @@ def test_corrupt_pin_fails_closed_and_survives_protection_cleanup(pin):
     with pytest.raises(InvalidEnginePin):
         require_python_admission(row)
     assert pin_fields(row) == pin
+
+
+@pytest.mark.parametrize('source_switch', [None, 'true'])
+def test_coalescing_and_source_reuse_allow_go_cohort(monkeypatch, source_switch):
+    monkeypatch.setattr('config.batch_pipeline.live_record_enabled_for', lambda _uid: False)
+    monkeypatch.setenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'true')
+    if source_switch is None:
+        monkeypatch.delenv('BATCH_SOURCE_REUSE_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_SOURCE_REUSE_ENABLED', source_switch)
+
+    require_go_cohort('owner', {'byok': {'active': False}})
+
+
+@pytest.mark.parametrize(
+    'native_record,byok,reason',
+    [
+        (True, {'active': False}, 'native record enabled'),
+        (False, {'active': True}, 'BYOK active or unknown'),
+        (False, {'active': None}, 'BYOK active or unknown'),
+        (False, None, 'BYOK active or unknown'),
+    ],
+)
+def test_native_record_and_byok_still_require_python(monkeypatch, native_record, byok, reason):
+    monkeypatch.setattr('config.batch_pipeline.live_record_enabled_for', lambda _uid: native_record)
+    with pytest.raises(GoCohortRefused, match=reason):
+        require_go_cohort('owner', {'byok': byok})
