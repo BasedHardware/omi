@@ -128,6 +128,11 @@ func (sc *Scope) Enqueue(ctx context.Context, n NewJob) (Job, bool, error) {
 		return Job{}, false, err
 	}
 	if sc.store.kinds.kinds[n.Kind].paidProcessing && !n.FundingExempt {
+		// A held paid admission can refuse metadata before reaching the insert
+		// trigger. Give a tombstone that already exists precedence.
+		if err := sc.checkErasedKey(ctx, n.Key); err != nil {
+			return Job{}, false, err
+		}
 		return sc.enqueuePaid(ctx, n)
 	}
 	job, inserted, err := sc.store.insert(ctx, sc.conn, n, fundingWait{})
@@ -157,7 +162,7 @@ func (s *Store) insert(ctx context.Context, db jobReader, n NewJob, wait funding
 		return existing, false, getErr
 	}
 	if err != nil {
-		return Job{}, false, err
+		return Job{}, false, jobAdmissionError(err)
 	}
 	return j, true, nil
 }
