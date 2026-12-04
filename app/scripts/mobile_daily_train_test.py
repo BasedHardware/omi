@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -1653,7 +1654,7 @@ class AndroidTests(unittest.TestCase):
             ), patch.object(train, "ensure_release_notes", return_value=release), patch.object(
                 promote, "require_notes", return_value="Faster sync"
             ), patch.dict(train.os.environ, {"TRAIN_PIN_ANDROID": "1.0.554/1340"}):
-                summary = train.run_android(dry_run=False, release_date="2026-10-06")
+                summary = train.run_android(dry_run=False, release_date="2026-10-06", scoped_daily=True)
         self.assertEqual(summary, f"android=staged 1.0.554 (1340) @{train.STAGED_ROLLOUT_FRACTION:.0%}")
         client.edits().commit.assert_called_once()
 
@@ -1680,6 +1681,25 @@ class AndroidTests(unittest.TestCase):
         ), patch.dict(train.os.environ, {"TRAIN_PIN_ANDROID": "1.0.553/1320"}):
             with self.assertRaisesRegex(train.TrainError, "TRAIN_PIN_ANDROID"):
                 train.run_android(dry_run=False, release_date="2026-10-06")
+        client.edits().tracks().update.assert_not_called()
+        client.edits().commit.assert_not_called()
+
+    def test_scoped_android_drift_parks_before_hopping_a_staged_rollout(self):
+        client = Mock()
+        staged = {
+            "name": "1.0.553 (gate 2026-10-06-1015)",
+            "versionCodes": ["1320"],
+            "status": "inProgress",
+            "userFraction": 0.05,
+            "releaseNotes": [{"language": "en-US", "text": "Shipped text"}],
+        }
+        production = {"track": "production", "releases": self.production["releases"] + [staged]}
+        tracks = {"internal": self.internal, "alpha": self.alpha, "production": production}
+        with patch.object(promote, "play_edit", return_value=(client, "edit")), patch.object(
+            promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+        ), patch.dict(train.os.environ, {"TRAIN_PIN_ANDROID": "1.0.554/1339"}):
+            with self.assertRaisesRegex(train.TrainError, "does not match 1.0.554/1340"):
+                train.run_android(dry_run=False, release_date="2026-10-06", scoped_daily=True)
         client.edits().tracks().update.assert_not_called()
         client.edits().commit.assert_not_called()
 
@@ -1782,7 +1802,7 @@ class PinTests(unittest.TestCase):
         ), patch.object(promote, "require_notes", return_value="- New thing"), patch.object(
             train, "ensure_release_notes"
         ):
-            summary = train.run_ios(dry_run=False, release_date="2026-10-06", asc=asc)
+            summary = train.run_ios(dry_run=False, release_date="2026-10-06", scoped_daily=True, asc=asc)
         self.assertTrue(summary.startswith("ios=submit"))
 
     def test_a_drifted_ios_pin_fails_closed_before_any_mutation(self):
@@ -1796,6 +1816,48 @@ class PinTests(unittest.TestCase):
                 train.run_ios(dry_run=False, release_date="2026-10-06", asc=asc)
         run.assert_not_called()
         self.assertEqual(asc.mutations(), [])
+
+    def test_scoped_ios_drift_parks_before_completing_the_live_rollout(self):
+        with patch.dict(train.os.environ, CREDENTIALS | {"TRAIN_PIN_IOS": "1.0.554/1333"}), patch.object(
+            train, "ios_phased_release_should_complete", return_value=(True, "ready")
+        ), patch.object(train, "_complete_phased_release") as complete:
+            with self.assertRaisesRegex(train.TrainError, "does not match 1.0.554/1334"):
+                train.run_ios(dry_run=False, release_date="2026-10-06", scoped_daily=True, asc=FakeASC(live_responses()))
+        complete.assert_not_called()
+
+    def test_scoped_ios_parks_an_older_approved_build_outside_the_pin(self):
+        pending = version("pending", "1.0.554", train.PENDING_STATE)
+        asc = FakeASC(live_responses(states={train.PENDING_STATE: [pending]}, builds={"1.0.555": [build("b1340", "1340")]}))
+        with patch.dict(train.os.environ, CREDENTIALS | {"TRAIN_PIN_IOS": "1.0.555/1340"}), patch.object(
+            train, "ios_phased_release_should_complete", return_value=(True, "ready")
+        ), patch.object(train, "_complete_phased_release") as complete, patch.object(
+            train, "_attach_phased_release"
+        ) as attach, patch.object(train, "_release_approved_version") as release:
+            summary = train.run_ios(dry_run=False, release_date="2026-10-06", scoped_daily=True, asc=asc)
+        self.assertIn("ios=hold", summary)
+        complete.assert_not_called()
+        attach.assert_not_called()
+        release.assert_not_called()
+
+    def test_scoped_missing_or_no_candidate_pin_stops_before_either_store(self):
+        for raw in ("", "none", "skip"):
+            with self.subTest(pin=raw), patch.dict(
+                train.os.environ, CREDENTIALS | {"TRAIN_PIN_IOS": raw, "TRAIN_PIN_ANDROID": raw}
+            ), patch.object(train, "fetch_ios_state") as asc, patch.object(promote, "play_edit") as play:
+                for run in (train.run_ios, train.run_android):
+                    with self.assertRaises(train.TrainError):
+                        run(dry_run=False, release_date="2026-10-06", scoped_daily=True)
+                asc.assert_not_called()
+                play.assert_not_called()
+
+    def test_skip_defense_fails_closed_even_with_legacy_scope(self):
+        with patch.dict(train.os.environ, CREDENTIALS | {"TRAIN_PIN_IOS": "skip", "TRAIN_PIN_ANDROID": "skip"}), patch.object(
+            train, "fetch_ios_state"
+        ) as asc, patch.object(promote, "play_edit") as play, redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(train.main(["--platform", "both", "--date", "2026-10-06"]), 1)
+        self.assertIn("ios=FAILED android=FAILED", stdout.getvalue())
+        asc.assert_not_called()
+        play.assert_not_called()
 
 
 class MainTests(unittest.TestCase):
@@ -1816,6 +1878,49 @@ class MainTests(unittest.TestCase):
                 self.assertEqual(train.main(["--platform", "ios", "--date", "2026-10-06"]), 0)
         ios.assert_called_once()
         android.assert_not_called()
+
+    def test_scoped_selection_never_invokes_excluded_platform(self):
+        for selected in ("ios", "android"):
+            with self.subTest(selected=selected), patch.object(train, "run_ios", return_value="ios=submit") as ios, patch.object(
+                train, "run_android", return_value="android=staged"
+            ) as android, redirect_stdout(io.StringIO()):
+                with patch.dict(os.environ, {"TRAIN_PLATFORM": selected, "TRAIN_ADVANCE_ROLLOUTS": "false"}):
+                    self.assertEqual(train.main(["--platform", "both", "--date", "2026-10-06"]), 0)
+                for platform, runner in (("ios", ios), ("android", android)):
+                    if platform == selected:
+                        runner.assert_called_once_with(dry_run=False, release_date="2026-10-06", advance_only=False, scoped_daily=True)
+                    else:
+                        runner.assert_not_called()
+
+    def test_a_scoped_drift_does_not_stop_the_other_admitted_platform(self):
+        for failed in ("ios", "android"):
+            with self.subTest(failed=failed), patch.object(train, "run_ios", return_value="ios=submit") as ios, patch.object(
+                train, "run_android", return_value="android=staged"
+            ) as android, redirect_stdout(io.StringIO()) as stdout:
+                runner = ios if failed == "ios" else android
+                runner.side_effect = train.TrainError("audit pin drift")
+                with patch.dict(os.environ, {"TRAIN_PLATFORM": "both", "TRAIN_ADVANCE_ROLLOUTS": "false"}):
+                    self.assertEqual(train.main(["--platform", "both", "--date", "2026-10-06"]), 1)
+                ios.assert_called_once()
+                android.assert_called_once()
+                self.assertIn(f"{failed}=FAILED", stdout.getvalue())
+
+    def test_invalid_or_conflicting_scope_never_calls_either_runner(self):
+        for scope in ("invalid", "android", "both"):
+            with self.subTest(scope=scope), patch.dict(os.environ, {"TRAIN_PLATFORM": scope}), patch.object(
+                train, "run_ios"
+            ) as ios, patch.object(train, "run_android") as android, self.assertRaises(SystemExit):
+                train.main(["--platform", "ios"])
+            ios.assert_not_called()
+            android.assert_not_called()
+
+    def test_watch_scope_uses_only_the_selected_runner_without_a_candidate_pin(self):
+        with patch.dict(os.environ, {"TRAIN_PLATFORM": "android", "TRAIN_ADVANCE_ROLLOUTS": "true"}), patch.object(
+            train, "run_ios"
+        ) as ios, patch.object(train, "run_android", return_value="android=advance") as android:
+            self.assertEqual(train.main(["--platform", "both", "--date", "2026-10-06"]), 0)
+        ios.assert_not_called()
+        android.assert_called_once_with(dry_run=False, release_date="2026-10-06", advance_only=True, scoped_daily=False)
 
 
 class CaptureHealthWiringTests(unittest.TestCase):

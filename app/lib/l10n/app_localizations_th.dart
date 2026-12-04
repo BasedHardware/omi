@@ -16565,4 +16565,44 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'ไม่มีงานใหม่ในสรุปนี้';
+
+  @override
+  String get newOwnerOfferTitle => 'ก่อนจะไป';
+
+  @override
+  String get newOwnerOfferSubtitle => 'รับ Omi Pro ปีแรกในราคาพิเศษสำหรับเจ้าของใหม่ ครั้งเดียวเท่านั้น';
+
+  @override
+  String get newOwnerOfferPeriod => 'สำหรับปีแรก';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'จากนั้น $regular/ปี ยกเลิกได้ทุกเมื่อ';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ข้อเสนอสิ้นสุด $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'รับข้อเสนอ';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'เรียกเก็บ $price วันนี้ ต่ออายุที่ $regular/ปี เว้นแต่คุณยกเลิกที่ การตั้งค่า > แผนและการใช้งาน';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro ปีแรกในราคา $price ถึง $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'วันสุดท้ายของราคาเจ้าของใหม่';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'ราคา $price สำหรับ Pro ปีแรกสิ้นสุด $date';
+  }
 }

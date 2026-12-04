@@ -16724,4 +16724,45 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Nicio sarcină nouă în acest rezumat.';
+
+  @override
+  String get newOwnerOfferTitle => 'Înainte să pleci';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Ia primul an de Omi Pro la un preț exclusiv pentru proprietarii noi, o singură dată.';
+
+  @override
+  String get newOwnerOfferPeriod => 'pentru primul an';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Apoi $regular/an. Anulează oricând.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Oferta se încheie pe $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Profită de ofertă';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Astăzi se încasează $price. Se reînnoiește la $regular/an, dacă nu anulezi din Setări > Plan și utilizare.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Primul an de Pro la $price până pe $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Ultima zi pentru prețul de proprietar nou';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Oferta de $price pentru primul an de Pro se încheie pe $date';
+  }
 }

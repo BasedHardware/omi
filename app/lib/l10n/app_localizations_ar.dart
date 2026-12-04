@@ -16545,4 +16545,44 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'لا توجد مهام جديدة في هذا الملخص.';
+
+  @override
+  String get newOwnerOfferTitle => 'قبل أن تغادر';
+
+  @override
+  String get newOwnerOfferSubtitle => 'احصل على سنتك الأولى من Omi Pro بسعر خاص للمالكين الجدد، لمرة واحدة فقط.';
+
+  @override
+  String get newOwnerOfferPeriod => 'للسنة الأولى';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'ثم $regular/سنة. يمكنك الإلغاء في أي وقت.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ينتهي العرض في $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'احصل على العرض';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'يُخصم $price اليوم. يتجدد الاشتراك بسعر $regular/سنة ما لم تلغِه من الإعدادات، ثم الخطة والاستخدام.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'السنة الأولى من Pro بسعر $price حتى $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'آخر يوم لسعر المالكين الجدد';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'عرض السنة الأولى من Pro بسعر $price ينتهي في $date';
+  }
 }

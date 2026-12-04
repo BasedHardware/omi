@@ -5100,5 +5100,15 @@
     "recapScreenTimeTitle": "Képernyőidő",
     "recapScreenTimeExplainer": "Az Omi for Macből. Az 5 percnél hosszabb szünetek nem számítanak bele.",
     "recapNoMemories": "Nincsenek új emlékek ebben az összefoglalóban.",
-    "recapNoTasks": "Nincsenek új feladatok ebben az összefoglalóban."
+    "recapNoTasks": "Nincsenek új feladatok ebben az összefoglalóban.",
+    "newOwnerOfferTitle": "Mielőtt elmész",
+    "newOwnerOfferSubtitle": "Szerezd meg az Omi Pro első évét egyszeri, új tulajdonosoknak szóló áron.",
+    "newOwnerOfferPeriod": "az első évre",
+    "newOwnerOfferThen": "Utána {regular}/év. Bármikor lemondható.",
+    "newOwnerOfferEnds": "Az ajánlat vége: {date}",
+    "newOwnerOfferCta": "Kérem az ajánlatot",
+    "newOwnerOfferFinePrint": "Ma {price} kerül terhelésre. Megújul {regular}/év áron, hacsak nem mondod le: Beállítások > Előfizetés és használat.",
+    "newOwnerOfferRowMinutesMeta": "A Pro első éve {price} áron, eddig: {date}",
+    "newOwnerOfferLastDayTitle": "Utolsó nap az új tulajdonosi áron",
+    "newOwnerOfferLastDayMeta": "A Pro első éve {price} áron, az ajánlat vége: {date}"
 }

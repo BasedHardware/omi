@@ -16646,4 +16646,44 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Žádné nové úkoly v tomto souhrnu.';
+
+  @override
+  String get newOwnerOfferTitle => 'Než odejdete';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Získejte první rok Omi Pro za jednorázovou cenu pro nové majitele.';
+
+  @override
+  String get newOwnerOfferPeriod => 'za první rok';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Poté $regular/rok. Zrušte kdykoli.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Nabídka končí $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Využít nabídku';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Dnes bude strženo $price. Předplatné se obnoví za $regular/rok, pokud ho nezrušíte v „Nastavení > Plán a využití“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'První rok Pro za $price do $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Poslední den ceny pro nové majitele';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Cena $price za první rok Pro končí $date';
+  }
 }
