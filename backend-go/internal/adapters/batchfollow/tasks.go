@@ -12,6 +12,7 @@ import (
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/googleapi"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -45,7 +46,7 @@ func (n NamedTasks) WakeV3(ctx context.Context, g queue.Guarded, owner, wakeName
 	return n.send(ctx, g, n.V3, wakeName, time.Time{}, taskPayload{Owner: owner})
 }
 
-func (n NamedTasks) send(ctx context.Context, g queue.Guarded, d Dispatch, name string, due time.Time, payload taskPayload) error {
+func (n NamedTasks) send(ctx context.Context, g docstore.Live, d Dispatch, name string, due time.Time, payload taskPayload) error {
 	if err := g.Err(); err != nil {
 		return err
 	}

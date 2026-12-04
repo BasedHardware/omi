@@ -11,10 +11,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
@@ -29,6 +31,7 @@ type sessionRuntime struct {
 	handler http.Handler
 	store   *sessionstore.Store
 	writer  batchconv.SessionWriter
+	outbox  batchfollow.SessionOutbox
 	gpu     sessionGPU
 	vendors map[session.Route]sessionVendor
 	close   func()
@@ -105,7 +108,24 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	mux.Handle("POST "+sessionAdmissionPath, edge.auth(edge.admit))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
 	mux.Handle(batchComputePath, compute.routes())
-	return &sessionRuntime{handler: mux, store: store, writer: writer, gpu: gpu, vendors: vendors, close: closeRuntime}, nil
+	outbox := batchfollow.SessionOutbox{Docs: docs, Count: writer.Count}
+	queueName, _ := lookup("GO_BATCH_SESSION_SUMMARY_QUEUE")
+	handler, _ := lookup("GO_BATCH_SESSION_SUMMARY_HANDLER")
+	invoker, _ := lookup("GO_BATCH_SESSION_SUMMARY_INVOKER")
+	if queueName != "" || handler != "" || invoker != "" {
+		if !strings.HasPrefix(queueName, "projects/") || !strings.HasPrefix(handler, "https://") || invoker == "" {
+			closeRuntime()
+			return nil, errors.New("invalid session summary dispatch configuration")
+		}
+		client, err := cloudtasks.NewService(ctx)
+		if err != nil {
+			closeRuntime()
+			return nil, errors.New("could not open session summary task adapter")
+		}
+		outbox.Policy.Default = batchfollow.Dispatch{Queue: queueName, Handler: handler, Audience: handler, InvokerSA: invoker}
+		outbox.Tasks = &batchfollow.NamedTasks{Client: client}
+	}
+	return &sessionRuntime{handler: mux, store: store, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
 }
 
 func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
@@ -122,6 +142,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 			})
 		})
 	}
+	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
 	s.tick(ctx, logger, "publish", time.Second, s.publish)
 	group.Wait()
 }
@@ -154,6 +175,26 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 			return scope.Subject(work, "session.publish", target.ID, func() error {
 				return s.store.Publish(work, scope.Admitting(), target.ID, now, s.writer)
 			})
+		})
+		cancel()
+		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {
+			passErr = errors.Join(passErr, err)
+		}
+	}
+	return passErr
+}
+
+func (s *sessionRuntime) summarize(ctx context.Context) error {
+	now := time.Now()
+	targets, err := s.store.SummaryTargets(ctx, now, 32)
+	if err != nil {
+		return err
+	}
+	var passErr error
+	for _, target := range targets {
+		work, cancel := context.WithTimeout(ctx, 4*time.Second)
+		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
+			return s.store.Summarize(work, scope.Admitting(), target.ID, now, s.outbox)
 		})
 		cancel()
 		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {

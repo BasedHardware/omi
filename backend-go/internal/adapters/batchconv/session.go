@@ -34,10 +34,19 @@ func (s SessionWriter) count(path, operation string, n int) {
 }
 
 type sessionTransaction interface {
-	SessionTransaction(context.Context, docstore.Live, string, func(*docstore.Tx) error) error
+	SessionTransaction(context.Context, docstore.Live, string, func(*docstore.Tx) error) (time.Time, error)
+}
+
+type sessionUpdater interface {
+	SessionUpdateExisting(context.Context, docstore.Live, string, string, time.Time, map[string]any) error
 }
 
 func (s SessionWriter) tx(ctx context.Context, a queue.Admitting, path string, fn func(*docstore.Tx) error) error {
+	_, err := s.txVersion(ctx, a, path, fn)
+	return err
+}
+
+func (s SessionWriter) txVersion(ctx context.Context, a queue.Admitting, path string, fn func(*docstore.Tx) error) (time.Time, error) {
 	if tx, ok := any(s.Docs).(sessionTransaction); ok {
 		return tx.SessionTransaction(ctx, a, a.Tenant(), fn)
 	}
@@ -53,9 +62,9 @@ func (s SessionWriter) tx(ctx context.Context, a queue.Admitting, path string, f
 		s.count(path, "read", 1)
 	}
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
-		return session.ErrDeleted
+		return time.Time{}, session.ErrDeleted
 	}
-	return err
+	return time.Time{}, err
 }
 
 func (s SessionWriter) read(tx *docstore.Tx, path string, ref docstore.Ref, dst *map[string]any) (bool, error) {
@@ -82,25 +91,17 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 	}
 	var target session.Conversation
 	const path = "initialize"
-	err = s.tx(ctx, a, path, func(tx *docstore.Tx) error {
-		overlap := docstore.GroupScan{Collection: "conversations", Limit: 1,
-			Filters: []docstore.Filter{
-				{Field: "recording", Operator: "==", Value: true},
-				{Field: "started_at", Operator: "<=", Value: partTime(row.CaptureEnd)},
-			},
-			Order:  []docstore.ScanOrder{{Field: "started_at", Descending: true}},
-			Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt", sessionBinding}}
-		matches, err := s.scan(tx, path, user, overlap)
+	version, err := s.txVersion(ctx, a, path, func(tx *docstore.Tx) error {
+		live, fields, err := s.findSessionLive(tx, user, row)
 		if err != nil {
 			return err
 		}
-		if len(matches) == 1 && liveOverlap(matches[0].Fields, row) {
-			id := relativeConversation(matches[0].Path)
-			ref, err := docstore.Doc("users", row.UID, "conversations", id)
+		if live != "" {
+			ref, err := docstore.Doc("users", row.UID, "conversations", live)
 			if err != nil {
 				return err
 			}
-			target = session.Conversation{ID: id, Live: true}
+			target = session.Conversation{ID: live, Live: true, Protection: value[string](fields, "data_protection_level")}
 			s.count(path, "write", 1)
 			return tx.Update(ref, map[string]any{sessionBinding: row.ID})
 		}
@@ -123,19 +124,65 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		if err != nil {
 			return err
 		}
-		target = session.Conversation{ID: row.ID}
+		target = session.Conversation{ID: row.ID, Protection: level}
 		fields := map[string]any{
 			"id": row.ID, "uid": row.UID, sessionBinding: row.ID, "status": "processing",
-			"source": "omi", "created_at": partTime(row.CaptureStart), "started_at": partTime(row.CaptureStart),
+			"source": row.Metadata.Source, "created_at": partTime(row.CaptureStart), "started_at": partTime(row.CaptureStart),
 			"finished_at": partTime(row.CaptureEnd), "data_protection_level": level,
 			"recording": false, "deleted": false, "discarded": false, "has_content": false,
 			"home_list_visible": true, "home_sort_at": partTime(row.CaptureStart),
-			"transcript_segments": []any{},
+			"transcript_segments": []any{}, "is_locked": row.Metadata.Locked,
+			"client_device_id": row.Metadata.ClientDeviceID, "language": row.Metadata.Language,
+		}
+		if row.Metadata.Source == "" {
+			fields["source"] = "omi"
 		}
 		s.count(path, "write", 1)
 		return tx.Create(ref, fields)
 	})
+	target.Version = version
 	return target, err
+}
+
+func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row session.Session) (string, map[string]any, error) {
+	const path = "initialize"
+	if row.Metadata.UntrustedCapture {
+		return "", nil, nil
+	}
+	if id := row.Metadata.ConversationID; id != "" {
+		ref, err := docstore.Doc("users", row.UID, "conversations", id)
+		if err != nil {
+			return "", nil, err
+		}
+		var current map[string]any
+		found, err := s.read(tx, path, ref, &current)
+		if err != nil {
+			return "", nil, err
+		}
+		if !found || truthy(current["deleted"]) {
+			return "", nil, session.ErrDeleted
+		}
+		if liveOverlap(current, row) {
+			return id, current, nil
+		}
+		return "", nil, nil
+	}
+	overlap := docstore.GroupScan{Collection: "conversations", Limit: 1,
+		Filters: []docstore.Filter{
+			{Field: "recording", Operator: "==", Value: true},
+			{Field: "started_at", Operator: "<=", Value: partTime(row.CaptureEnd)},
+		},
+		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
+		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
+			"data_protection_level", sessionBinding}}
+	if row.Metadata.ClientDeviceID != "" {
+		overlap.Filters = append(overlap.Filters, docstore.Filter{Field: "client_device_id", Operator: "==", Value: row.Metadata.ClientDeviceID})
+	}
+	matches, err := s.scan(tx, path, user, overlap)
+	if err != nil || len(matches) != 1 || !liveOverlap(matches[0].Fields, row) {
+		return "", nil, err
+	}
+	return relativeConversation(matches[0].Path), matches[0].Fields, nil
 }
 
 func liveOverlap(doc map[string]any, row session.Session) bool {
@@ -167,7 +214,7 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 	}
 	var target session.Conversation
 	err = s.tx(ctx, a, "initialize_recover", func(tx *docstore.Tx) error {
-		query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted"},
+		query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", "data_protection_level"},
 			Filters: []docstore.Filter{{Field: sessionBinding, Operator: "==", Value: row.ID}}}
 		rows, err := s.scan(tx, "initialize_recover", user, query)
 		if err != nil {
@@ -177,7 +224,7 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 			return session.ErrDeleted
 		}
 		id := relativeConversation(rows[0].Path)
-		target = session.Conversation{ID: id, Live: id != row.ID}
+		target = session.Conversation{ID: id, Live: id != row.ID, Protection: value[string](rows[0].Fields, "data_protection_level")}
 		return nil
 	})
 	return target, err
@@ -197,6 +244,26 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	spans, err := sessionSpans(row, chunks)
 	if err != nil {
 		return err
+	}
+	if update, ok := any(s.Docs).(sessionUpdater); ok && row.FirstFlush && !row.Live && row.Protection != "" && !row.ConversationVersion.IsZero() {
+		// The processing placeholder has an empty transcript. Publish the first
+		// revision without loading it. SQL marks the attempt before calling us
+		// so retries read current fields and recover any intervening edits.
+		fields, err := s.sessionFields(row, spans, map[string]any{
+			"data_protection_level": row.Protection, "started_at": partTime(row.CaptureStart),
+		})
+		if err != nil {
+			return err
+		}
+		s.count("flush", "write", 1)
+		err = update.SessionUpdateExisting(ctx, a, row.UID, row.ConversationID, row.ConversationVersion, fields)
+		if errors.Is(err, docstore.ErrMissing) {
+			return session.ErrDeleted
+		}
+		var failure *docstore.CallError
+		if !errors.As(err, &failure) || failure.Code != "FailedPrecondition" {
+			return err
+		}
 	}
 	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
 		var stored map[string]any

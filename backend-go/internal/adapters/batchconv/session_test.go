@@ -48,7 +48,8 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	if err != nil || target.ID != row.ID || target.Live {
 		t.Fatalf("initialize: %+v %v", target, err)
 	}
-	row.ConversationID = target.ID
+	row.ConversationID, row.Protection, row.ConversationVersion = target.ID, target.Protection, target.Version
+	row.FirstFlush = true
 	ref := user.Collection("conversations").Doc(target.ID)
 	snap, err := ref.Get(ctx)
 	if err != nil || snap.Data()["status"] != "processing" {
@@ -73,10 +74,10 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	if !slices.Equal(got, []string{"early", "late"}) {
 		t.Fatalf("transcript order: %v", got)
 	}
-	initReads, flushReads := 2, 1
+	initReads, flushReads := 2, 0
 	if _, budgeted := any(writer.Docs).(sessionTransaction); !budgeted {
 		initReads++
-		flushReads++
+		flushReads = 2
 	}
 	if ops["initialize/read"] != initReads || ops["initialize/write"] != 1 || ops["flush/read"] != flushReads || ops["flush/write"] != 1 {
 		t.Fatalf("operations: %v", ops)
@@ -86,6 +87,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	row.Revision++
+	row.FirstFlush = false
 	if err := writer.Flush(ctx, a, row, chunks); !errors.Is(err, session.ErrDeleted) {
 		t.Fatalf("flush after delete: %v", err)
 	}
