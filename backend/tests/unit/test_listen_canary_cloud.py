@@ -4,12 +4,90 @@ import json
 from unittest import TestCase
 from unittest.mock import patch
 
-from scripts.listen_canary_cloud import Cloud, JOURNAL, RELEASES, main, recover
+from scripts.listen_canary_cloud import Cloud, JOURNAL, MAP, RELEASES, ROOT, ZONES, main, prepare_slot_b, recover
 from scripts.listen_canary_routes import INCUMBENT, SECOND_SLOT, plan
 from tests.unit.test_listen_canary_routes import snapshot
 
 
 class TestListenCanaryCloud(TestCase):
+    def test_absent_slot_b_backend_is_created_and_protected_while_dark(self):
+        source_groups = [
+            {
+                'group': f'{ROOT}/zones/{zone}/networkEndpointGroups/prod-backend-listen-neg',
+                'balancingMode': 'IN_FLIGHT',
+            }
+            for zone in ZONES
+        ]
+        source = {
+            'loadBalancingScheme': 'EXTERNAL_MANAGED',
+            'sessionAffinity': 'NONE',
+            'healthChecks': [f'{ROOT}/global/healthChecks/prod-backend-listen-healthcheck'],
+            'securityPolicy': f'{ROOT}/global/securityPolicies/prod-omi-backend-listen-cloud-armor-policy',
+            'backends': source_groups,
+        }
+        slot_b = {}
+        writes = []
+
+        def compute(url, *, method='GET', payload=None):
+            if method == 'POST':
+                writes.append(url)
+                if url == ROOT + '/global/backendServices':
+                    slot_b.update(payload)
+                elif url == SECOND_SLOT + '/setSecurityPolicy':
+                    slot_b.update(payload)
+                else:
+                    self.fail(f'unexpected mutation {url}')
+                return {'name': 'operation-test'}
+            if url == MAP:
+                return snapshot()
+            if url == INCUMBENT:
+                return source
+            if url == SECOND_SLOT:
+                return slot_b
+            raise AssertionError(url)
+
+        def optional(url):
+            if url == SECOND_SLOT:
+                return slot_b or None
+            return {'size': 2, 'networkEndpointType': 'GCE_VM_IP_PORT'}
+
+        with (
+            patch('scripts.listen_canary_cloud.compute', side_effect=compute),
+            patch('scripts.listen_canary_cloud.compute_if_present', side_effect=optional) as reads,
+            patch('scripts.listen_canary_cloud.wait_global'),
+        ):
+            prepare_slot_b()
+            self.assertEqual(writes, [ROOT + '/global/backendServices', SECOND_SLOT + '/setSecurityPolicy'])
+            self.assertEqual(len(slot_b['backends']), len(ZONES))
+            self.assertEqual(slot_b['securityPolicy'], source['securityPolicy'])
+            slot_b['backends'] = [{'group': source_groups[0]['group']}]
+            with self.assertRaisesRegex(RuntimeError, 'unexpected attachments'):
+                prepare_slot_b()
+            writes.clear()
+            reads.side_effect = lambda url: None
+            with (
+                patch('scripts.listen_canary_cloud.monotonic', side_effect=[0, 181]),
+                self.assertRaisesRegex(RuntimeError, 'missing or empty zonal NEG'),
+            ):
+                prepare_slot_b()
+            self.assertEqual(writes, [])
+
+    def test_denied_readback_refuses_preparation_without_moving_the_route(self):
+        cloud = Cloud('gcr.io/based-hardware/backend@sha256:' + 'b' * 64, '42', 'test-token', [])
+        cloud.journal = {'candidate': SECOND_SLOT, 'ready': 4}
+        with (
+            patch.object(cloud, 'deployment', return_value={'spec': {'replicas': 4}}),
+            patch.object(cloud, 'shift') as shift,
+            patch('scripts.listen_canary_cloud.kube'),
+            patch('scripts.listen_canary_cloud.prepare_slot_b') as prepare,
+            patch('scripts.listen_canary_cloud.readback', return_value=False) as readback,
+            self.assertRaisesRegex(RuntimeError, 'IAM readback refused'),
+        ):
+            cloud.prepare(10)
+        prepare.assert_called_once_with()
+        readback.assert_called_once_with(include_slot_b=True)
+        shift.assert_not_called()
+
     def test_rollback_uses_the_journal_and_never_mutates_incumbent_release(self):
         incumbent_digest = 'sha256:' + 'a' * 64
         candidate_digest = 'sha256:' + 'b' * 64

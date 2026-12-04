@@ -11,12 +11,13 @@ import re
 import subprocess
 from time import monotonic, sleep
 from urllib.parse import urlencode
+from urllib.error import HTTPError
 from urllib.request import Request
 
 from scripts.finops.auth_http import open_authenticated
 from scripts.listen_canary_admission import Admission
 from scripts.listen_canary_guard import Arm, Evidence, Population, SocketCloses, Window
-from scripts.listen_canary_permissions import ZONES
+from scripts.listen_canary_permissions import NEG_NAMES, ROOT, ZONES, readback
 from scripts.listen_canary_rollout import RolloutError, active_backend, run
 from scripts.listen_canary_routes import INCUMBENT, PROJECT, SECOND_SLOT, SHARES, URL_MAP, plan
 
@@ -35,6 +36,23 @@ FRESH = 'omi_listen_rollout_accounting_refreshed_at_seconds'
 ERRORS = 'omi_listen_rollout_accounting_errors_total'
 SETTLED_SECONDS = 150
 MAX_SOCKETS_PER_POD = 35
+SLOT_B_OWNER = 'Managed by the protected weighted Listen workflow'
+BACKEND_SETTINGS = (
+    'protocol',
+    'port',
+    'portName',
+    'loadBalancingScheme',
+    'timeoutSec',
+    'sessionAffinity',
+    'connectionDraining',
+    'enableCDN',
+    'iap',
+    'ipAddressSelectionPolicy',
+    'localityLbPolicy',
+    'logConfig',
+    'affinityCookieTtlSec',
+    'healthChecks',
+)
 
 
 def command(*argv, input_text=None, timeout=35):
@@ -59,6 +77,87 @@ def request(url, token, *, method='GET', payload=None):
 def compute(url, **kwargs):
     token = command('gcloud', 'auth', 'print-access-token', '--quiet').strip()
     return request(url, token, **kwargs)
+
+
+def compute_if_present(url):
+    try:
+        return compute(url)
+    except HTTPError as error:
+        if error.code != 404:
+            raise
+        return None
+
+
+def wait_global(operation):
+    operation_id = operation['name']
+    if not re.fullmatch(r'[a-z0-9-]+', operation_id) or operation.get('error'):
+        raise RolloutError('Compute operation failed or did not identify itself')
+    command('gcloud', 'compute', 'operations', 'wait', operation_id, '--global', f'--project={PROJECT}', timeout=90)
+
+
+def prepare_slot_b():
+    # The route must still be entirely on A before changing the dark backend.
+    if active_backend(compute(MAP)) != INCUMBENT:
+        raise RolloutError('slot B provisioning requires slot A to be serving')
+    reference = compute(INCUMBENT)
+    expected_policy = f'{ROOT}/global/securityPolicies/prod-omi-backend-listen-cloud-armor-policy'
+    expected_check = f'{ROOT}/global/healthChecks/prod-backend-listen-healthcheck'
+    if (
+        reference.get('securityPolicy') != expected_policy
+        or reference.get('edgeSecurityPolicy')
+        or reference.get('healthChecks') != [expected_check]
+        or reference.get('sessionAffinity') != 'NONE'
+        or reference.get('loadBalancingScheme') != 'EXTERNAL_MANAGED'
+        or reference.get('iap', {}).get('enabled', False)
+        or reference.get('enableCDN')
+    ):
+        raise RolloutError('slot A backend differs from the reviewed provisioning settings')
+    groups = {zone: f'{ROOT}/zones/{zone}/networkEndpointGroups/{NEG_NAMES[1]}' for zone in ZONES}
+    source_groups = {f'{ROOT}/zones/{zone}/networkEndpointGroups/{NEG_NAMES[0]}' for zone in ZONES}
+    source = {row['group']: {k: v for k, v in row.items() if k != 'group'} for row in reference['backends']}
+    if set(source) != source_groups or len(reference['backends']) != len(source):
+        raise RolloutError('slot A attachments differ from the reviewed NEG inventory')
+    settings_by_zone = list(source.values())
+    if any(row != settings_by_zone[0] for row in settings_by_zone):
+        raise RolloutError('slot A does not use one reviewed attachment policy')
+    desired_groups = [dict(settings_by_zone[0], group=group) for group in groups.values()]
+    existing = compute_if_present(SECOND_SLOT)
+    if existing is not None:
+        if sorted(existing.get('backends', []), key=lambda row: row['group']) != sorted(
+            desired_groups, key=lambda row: row['group']
+        ):
+            raise RolloutError('existing slot B backend has unexpected attachments')
+    deadline = monotonic() + 180
+    while True:
+        negs = [compute_if_present(group) for group in groups.values()]
+        if all(neg and neg.get('size', 0) > 0 and neg.get('networkEndpointType') == 'GCE_VM_IP_PORT' for neg in negs):
+            break
+        if monotonic() >= deadline:
+            raise RolloutError('slot B has a missing or empty zonal NEG')
+        sleep(min(10, max(0, deadline - monotonic())))
+    settings = {field: reference[field] for field in BACKEND_SETTINGS if field in reference}
+    if existing is None:
+        payload = dict(settings, name=SECOND_SLOT.rsplit('/', 1)[1], description=SLOT_B_OWNER, backends=desired_groups)
+        wait_global(compute(f'{ROOT}/global/backendServices', method='POST', payload=payload))
+        existing = compute(SECOND_SLOT)
+    if (
+        any(existing.get(key) != val for key, val in settings.items())
+        or sorted(existing.get('backends', []), key=lambda row: row['group'])
+        != sorted(desired_groups, key=lambda row: row['group'])
+        or existing.get('edgeSecurityPolicy')
+    ):
+        raise RolloutError('slot B backend settings differ from slot A')
+    if (
+        not existing.get('securityPolicy')
+        and existing.get('description') == SLOT_B_OWNER
+        and not existing.get('usedBy')
+    ):
+        wait_global(
+            compute(f'{SECOND_SLOT}/setSecurityPolicy', method='POST', payload={'securityPolicy': expected_policy})
+        )
+        existing = compute(SECOND_SLOT)
+    if existing.get('securityPolicy') != expected_policy:
+        raise RolloutError('slot B is missing the reviewed Cloud Armor policy')
 
 
 def traffic_share(snapshot, incumbent):
@@ -177,7 +276,13 @@ class Cloud:
             )
         if self.deployment(candidate)['spec']['replicas'] < target:
             kube('scale', f'deployment/{RELEASES[candidate]}', f'--replicas={target}')
+        if share == SHARES[1] and candidate == SECOND_SLOT:
+            # Zonal endpoints can register before the NEG readiness gate is satisfied.
+            prepare_slot_b()
         kube('rollout', 'status', f'deployment/{RELEASES[candidate]}', '--timeout=300s', timeout=320)
+        if share == SHARES[1]:
+            if not readback(include_slot_b=True):
+                raise RolloutError('weighted Listen IAM readback refused')
 
     def _metric(self, query, at):
         params = urlencode({'query': query, 'time': at.timestamp()})
@@ -239,10 +344,7 @@ class Cloud:
     def shift(self, previous, following):
         patch = plan(compute(MAP), self.journal['incumbent'], previous, following)
         operation = compute(MAP, method='PATCH', payload=patch)
-        operation_id = operation['name']
-        if not re.fullmatch(r'[a-z0-9-]+', operation_id):
-            raise RolloutError('unrecognized URL-map operation')
-        command('gcloud', 'compute', 'operations', 'wait', operation_id, '--global', f'--project={PROJECT}', timeout=90)
+        wait_global(operation)
         self.verify_route(following)
 
     @staticmethod
@@ -402,17 +504,6 @@ class Cloud:
         kube('delete', 'configmap', JOURNAL)
 
 
-def helm_slot_argv(argv, release):
-    if argv[:6] != ['helm', '-n', NAMESPACE, 'upgrade', '--install', RELEASES[INCUMBENT]]:
-        raise RolloutError('unexpected Listen Helm command')
-    if release == RELEASES[SECOND_SLOT]:
-        overlay = Path(__file__).resolve().parents[1] / 'deploy' / 'listen-canary-slot-b.values.yaml'
-        return [*argv[:5], release, *argv[6:], '-f', str(overlay), '--set', 'autoscaling.enabled=true']
-    if release != RELEASES[INCUMBENT]:
-        raise RolloutError('unexpected Listen release')
-    return argv
-
-
 def recover(entry, metrics_token):
     journal = json.loads(entry['data']['dispatch'])
     backend = journal['candidate']
@@ -430,10 +521,11 @@ def recover(entry, metrics_token):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('select', 'argv', 'run', 'recover'))
-    parser.add_argument('--mode', choices=('deploy', 'rollback', 'weighted'), default='deploy')
+    parser.add_argument('operation', choices=('select', 'run', 'recover'))
+    parser.add_argument(
+        '--mode', choices=('deploy', 'rollback', 'weighted', 'image-only', 'private-env-migrate'), default='deploy'
+    )
     parser.add_argument('--argv-file', type=Path)
-    parser.add_argument('--release')
     args = parser.parse_args()
 
     if args.operation == 'select':
@@ -441,10 +533,6 @@ def main():
         if journal.strip():
             raise RolloutError('unfinished weighted Listen rollout requires recovery')
         print(select_release(args.mode, os.environ.get('LISTEN_CANARY_ENABLED'), compute(MAP)))
-    elif args.operation == 'argv':
-        argv = args.argv_file.read_text().splitlines()
-        bound = helm_slot_argv(argv, args.release)
-        args.argv_file.write_text('\n'.join(bound) + '\n')
     elif args.operation == 'recover':
         entry = json.loads(kube('get', 'configmap', JOURNAL, '-o', 'json'))
         recover(entry, os.environ.get('MONITOR_GRAFANA_VIEWER_TOKEN'))

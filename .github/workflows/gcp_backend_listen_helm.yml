@@ -396,7 +396,7 @@ jobs:
         run: |
           set -euo pipefail
           # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
-          reviewed_listen_scripts=624d778fa07058fce68daa5f56d116615ff6a4bc
+          reviewed_listen_scripts=9af77221fe1848fe71c835638fe0209d9fc55b6a
           listen_scripts='.github/scripts/listen_helm_env_overrides.py .github/scripts/listen_overlay_evidence.py .github/scripts/listen_runtime.py .github/scripts/listen_runtime_manifest.json'
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
           test "$(git ls-tree HEAD -- $listen_scripts | git hash-object --stdin)" = "$reviewed_listen_scripts"
@@ -452,13 +452,8 @@ jobs:
           project_id: ${{ vars.GCP_PROJECT_ID }}
           use_auth_provider: ${{ inputs.mode == 'weighted' }}
 
-      - name: Check weighted Listen route permissions
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'weighted' }}
-        working-directory: backend
-        run: python3 -m scripts.listen_canary_permissions
-
       - name: Resolve the production Listen slot
-        if: ${{ inputs.mode != 'evidence' && inputs.environment == 'prod' && (inputs.mode == 'deploy' || inputs.mode == 'rollback' || inputs.mode == 'weighted') }}
+        if: ${{ inputs.mode != 'evidence' && inputs.environment == 'prod' }}
         env:
           DEPLOY_MODE: ${{ inputs.mode }}
           LISTEN_CANARY_ENABLED: ${{ vars.LISTEN_CANARY_ENABLED }}
@@ -468,6 +463,11 @@ jobs:
           set -euo pipefail
           if release="$(python3 -m scripts.listen_canary_cloud select --mode "$DEPLOY_MODE")"; then
             echo "LISTEN_RELEASE=$release" >> "$GITHUB_ENV"
+            if [[ "$DEPLOY_MODE" == weighted ]]; then
+              python3 -m pip install -q pyyaml
+              active="$(python3 -m scripts.listen_canary_cloud select --mode deploy)"
+              echo "LISTEN_ACTIVE_RELEASE=$active" >> "$GITHUB_ENV"
+            fi
           elif [[ "$DEPLOY_MODE" == rollback ]]; then
             python3 -m scripts.listen_canary_cloud recover
             echo "LISTEN_WEIGHTED_RECOVERED=true" >> "$GITHUB_ENV"
@@ -734,7 +734,7 @@ jobs:
           python3 .github/scripts/listen_private_env.py migrate \
             --values-file ./backend/charts/backend-listen/${{ vars.ENV }}_omi_backend_listen_values.yaml \
             --project "${{ vars.GCP_PROJECT_ID }}" --namespace ${{ vars.ENV }}-omi-backend \
-            --deployment ${{ vars.ENV }}-omi-backend-listen
+            --deployment "$LISTEN_RELEASE"
 
       - name: Apply the listen private-env ExternalSecret (no roll)
         if: ${{ inputs.mode != 'evidence' && inputs.mode == 'private-env-migrate' }}
@@ -761,7 +761,7 @@ jobs:
           python3 .github/scripts/listen_private_env.py sync --values-file "$VALUES_FILE" \
             --namespace ${{ vars.ENV }}-omi-backend --external-secret ${{ vars.ENV }}-omi-backend-listen-private-env
           python3 .github/scripts/listen_private_env.py guard --values-file "$VALUES_FILE" \
-            --namespace ${{ vars.ENV }}-omi-backend --deployment ${{ vars.ENV }}-omi-backend-listen \
+            --namespace ${{ vars.ENV }}-omi-backend --deployment "$LISTEN_RELEASE" \
             --external-secret ${{ vars.ENV }}-omi-backend-listen-private-env
 
       - name: Carry forward config this workflow does not own
@@ -886,12 +886,9 @@ jobs:
           fi
           python3 .github/scripts/listen_overlay_evidence.py argv \
             --overrides-file "$LISTEN_HELM_ENV_OVERRIDES_ARGV" --output "$ARGV_FILE" \
+            --release "${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}" \
             --image-reference "$BACKEND_LISTEN_IMAGE_REFERENCE" --environment "${{ vars.ENV }}" \
             --project "${{ vars.GCP_PROJECT_ID }}" --runtime-project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"
-          if [[ "${LISTEN_RELEASE:-}" == prod-omi-backend-listen-slot-b ]]; then
-            (cd backend && python3 -m scripts.listen_canary_cloud argv \
-              --argv-file "$ARGV_FILE" --release "$LISTEN_RELEASE")
-          fi
           mapfile -t DEPLOY_ARGV < "$ARGV_FILE"
           DRY_RUN=("${DEPLOY_ARGV[@]}" --dry-run=client)
           "${DRY_RUN[@]}"
@@ -917,12 +914,12 @@ jobs:
       # (the first roll after the privateEnv retirement), the values are
       # identical. Prints names and same/changed only.
       - name: Prove private listen env is unchanged
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted') }}
         run: |
           set -euo pipefail
           python3 .github/scripts/listen_private_env.py guard \
             --values-file ./backend/charts/backend-listen/${{ vars.ENV }}_omi_backend_listen_values.yaml \
-            --namespace ${{ vars.ENV }}-omi-backend --deployment "${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}" \
+            --namespace ${{ vars.ENV }}-omi-backend --deployment "${LISTEN_ACTIVE_RELEASE:-${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}}" \
             --external-secret ${{ vars.ENV }}-omi-backend-listen-private-env
 
       - name: Run the protected weighted Listen rollout
@@ -936,10 +933,10 @@ jobs:
           set -euo pipefail
           ARGV_FILE="$RUNNER_TEMP/listen-weighted.argv"
           python3 .github/scripts/listen_overlay_evidence.py argv --root "$GITHUB_WORKSPACE" --output "$ARGV_FILE" \
+            --release "$LISTEN_RELEASE" \
             --image-reference "$LISTEN_WEIGHTED_IMAGE" --environment prod \
             --project "${{ vars.GCP_PROJECT_ID }}" --runtime-project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"
           cd backend
-          python3 -m scripts.listen_canary_cloud argv --argv-file "$ARGV_FILE" --release "$LISTEN_RELEASE"
           python3 -m scripts.listen_canary_cloud run --argv-file "$ARGV_FILE"
 
       - name: Upgrade backend-listen Helm chart
@@ -1149,6 +1146,9 @@ jobs:
           fi
           if ! kubectl -n prod-omi-monitoring rollout status deploy/neg-coverage-exporter --timeout=300s; then
             report_exporter_failure "rollout verification"
+          fi
+          if ! kubectl -n prod-omi-monitoring rollout status deploy/neg-coverage-exporter-slot-b --timeout=300s; then
+            report_exporter_failure "slot B rollout verification"
           fi
           {
             echo "### NEG coverage exporter deployment succeeded"

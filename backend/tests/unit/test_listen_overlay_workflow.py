@@ -26,7 +26,6 @@ EXPECTED = [
     'Google Auth',
     'Set up gcloud',
     'Get GKE credentials',
-    'Check weighted Listen route permissions',
     'Resolve the production Listen slot',
     'Authenticate digest inspection for the protected Listen route',
     'Produce private-overlay effect receipt without mutation',

@@ -62,7 +62,13 @@ the snapshot fingerprint and preserves unrelated path matchers.
 
 The protected Listen workflow's `canary-permissions` mode runs only
 the readback job, with the pinned main SHA and existing prod WIF identity.
-It checks the named map, both backend services and both zonal NEG sets.
+The standalone readback checks the named map, slot A's backend and zonal
+NEGs, and whether the job identity can create a backend in the project.
+The first weighted stage brings up slot B with zero route weight and waits
+for its standalone zonal NEGs. If its backend is absent, the job creates it
+with the slot A settings, attaches the four slot B NEGs, and applies and
+verifies the existing Listen Cloud Armor policy. Only then does the job
+read back both slots' permissions and ask Release for its first decision.
 Its receipt distinguishes a missing resource from an omitted permission
 and refuses all unresolved results. The release owner can dispatch it
 after workflow review and merge by setting `environment=prod` and
@@ -80,9 +86,15 @@ The `weighted` dispatch requires the protected production environment,
 an immutable image, the admitted main workflow SHA and
 `LISTEN_CANARY_ENABLED=true`. The flag defaults off. Conventional deploy
 and rollback use the live single-backend route to select the active release.
+Private-env migration uses the serving release. Evidence and image-only
+operations independently verify the settled route before using an exact
+release name. Existing proofs without a slot identify slot A.
 A rollback dispatch with an unfinished journal restores the recorded
 incumbent, including during the 100% watch before commit. After commit it
 verifies the promoted route and resumes draining the old incumbent.
+Monitoring uses per-slot HPA and NEG coverage. The NEG exporter service
+account needs `compute.urlMaps.get` for the named route so its alerts cover
+only backends receiving traffic.
 
 Release dispatches weighted mode with `omi-deploy-prod listen-canary SHA`.
 The Release host retains the backend-listen change lease through the run
