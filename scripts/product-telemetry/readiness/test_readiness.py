@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from build import HERE, saved_views
+from batch_quantile_view import daily_stage_medians
 from snapshot import Snapshot, report
 
 
@@ -85,8 +86,14 @@ class ReadinessTest(unittest.TestCase):
             self.assertEqual(week["stage_timings"]["interval_recognized"]["p99"], 495)
             self.assertEqual(week["checkpoints"]["total_seconds"], 6 * 300)
             self.assertEqual(week["checkpoints"]["both5"], 1)
+            daily = data["periods"]["2025-01-02"]
+            self.assertEqual(daily["interval_medians_by_audio"]["fresh"]["recognized"], 495)
+            self.assertIsNone(daily["interval_medians_by_audio"]["old"]["recognized"])
+            sql = daily_stage_medians(data, json.loads(series.read_text()))
+            self.assertIn("'old', NULL", sql)
+            self.assertIn("'fresh', 5", sql)
             self.assertEqual(
-                len(saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)), 6
+                len(saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)), 7
             )
 
 

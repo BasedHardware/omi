@@ -1,6 +1,6 @@
 # Churn factors dashboard
 
-The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness and User Behavior sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read six saved views generated from the same read-only Firestore snapshot.
+The dashboard manifest, HogQL queries and visual settings define the Churn, conversation readiness and User Behavior sections. The churn charts read the connected Stripe subscription table. The diagnostic charts read mobile PostHog events directly. The readiness charts read seven saved views generated from the same read-only Firestore snapshot.
 
 ## Refresh the readiness views
 
@@ -16,7 +16,7 @@ python3 build.py views "$OUT/series.json" "$OUT/checkpoints.json" "$OUT/latency.
 
 To reproduce a particular read, add `--snapshot YYYY-MM-DDTHH:MM:00Z` to the first command within Firestore's supported read-time window. Every collector uses that read time. The cutoff is the last whole hour at least 20 minutes before the snapshot. Daily bins use New York time. The trailing-week distribution pools observations across the window.
 
-Each line emitted by `build.py` contains a PostHog connector tool name and its input. For a refresh, look up the six views by name and use `view-update` with the existing ID, current `edited_history_id` and rendered query. Create only missing views. Update the cutoff in the selector text after all six views are current. The collector writes anonymous aggregates. Keep these files and cohort memberships outside Git.
+Each line emitted by `build.py` contains a PostHog connector tool name and its input. For a refresh, look up the seven views by name and use `view-update` with the existing ID, current `edited_history_id` and rendered query. Create only missing views. Update the cutoff in the selector text after all seven views are current. The collector writes anonymous aggregates. Keep these files and cohort memberships outside Git.
 
 ## Rebuild the panel
 
@@ -30,12 +30,20 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
      --series "$OUT/series.json" > "$OUT/tiles.jsonl"
    ```
 
-   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links.
+   Set `--host` for a different PostHog region. Apply the emitted calls when building a new dashboard. For an existing dashboard, match insight titles and text headings first. Update matching definitions in place to preserve their links. When upgrading a dashboard with a single **Conversation readiness within 5 minutes** tile, update that insight in place with the Fresh audio definition and create the Old audio insight if missing. Apply the new layout to place them side by side.
 4. Fetch the dashboard with `dashboard-get`. Save the dashboard object containing its ID and tiles to `$OUT/dashboard.json`. Run `python3 build.py layout "$OUT/dashboard.json"` and apply the emitted `dashboard-update` after all insights have tiles. Text tiles receive their layout at creation. Run each section's insights to verify data access.
+
+## Change the audio group on one tile
+
+On **Time in each batch stage · median**, open **⋯ → Set override → Properties**. Choose the event property `age_bucket` and the **equals** operator. Enter `Fresh audio` or `Old audio` exactly, confirm the value with **Add**, then select **Submit**. To return to All audio, remove this property and submit. PostHog saves this override for viewers of this tile. The dashboard toolbar controls the whole dashboard.
+
+For this SQL insight, `age_bucket` binds to the conversation audio class from Firestore. Type the label in the value field because PostHog suggests values seen on events. The chart defaults to All audio and pools the underlying intervals when both classes are selected. An unrecognized value alone returns no rows. Each daily point is the median of observed, chronologically ordered timestamp pairs for that stage. The All median uses all qualifying pairs before splitting. Preserve the tile override when updating the saved insight.
 
 ## Reading the charts
 
+- The Fresh audio and Old audio comparisons count eligible conversations once each. Fresh means every required piece arrived less than 600 seconds after capture ended. Old means at least one required piece arrived 600 seconds or more after capture ended. Late duplicate uploads do not change the class after speech coverage is complete. Conversations without matched batch audio only contribute to All audio. Each comparison uses its own eligible conversation count for all three lines, including Record created.
+
 - All three readiness clocks start at the last recorded speech. Record creation uses Firestore document creation time. Its historical five-minute rate takes the median account rate among accounts with at least five qualifying records. Its duration lines pool individual records from those accounts. A record already created when speech ends contributes zero seconds.
-- Transcript readiness requires persisted speech coverage for an automatically ended v3 conversation eventually visible on Home. Unmatched conversations use their speech-landed timestamp. Combined readiness takes the later of transcript readiness and document creation. The selector applies to seven speed charts. The three-way comparison, stage funnel and percentile lines have fixed definitions.
+- Transcript readiness requires persisted speech coverage for an automatically ended v3 conversation eventually visible on Home. Unmatched conversations use their speech-landed timestamp. Combined readiness takes the later of transcript readiness and document creation. The selector applies to seven speed charts. The two audio comparisons, stage funnel and percentile lines have fixed definitions.
 - The time budget stacks only ordered, fully traced conversations, capped at five minutes. The percentile charts use uncapped elapsed times and valid adjacent intervals, with separate sample sizes for conversations and deduplicated audio units. Missing completion timestamps reduce coverage. Recent observations have less follow-up.
 - Diagnostic opens count every mobile `Diagnostics Opened` event. The churn-analysis ratio divides distinct openers by distinct `Conversation List Item Clicked` users in the same calendar period, counting each group independently. The OS filter includes iOS, iPadOS and Android. Weeks start on Monday. The selected date range can cut off the first or last period.
