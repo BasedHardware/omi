@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from batch_quantile_view import make_view
+from batch_quantile_view import daily_stage_medians, make_view
 from checkpoint_view import checkpoint_view
 from dashboard_latency_views import make_views
 from dashboard_views import causes, periods
@@ -52,6 +52,7 @@ def saved_views(series, checkpoints, latency):
         "conversation_readiness_latency": daily["latency"],
         "conversation_readiness_daily_stages": daily["stages"],
         "conversation_batch_checkpoint_times": make_view(latency, series),
+        "conversation_batch_stage_medians_by_audio": daily_stage_medians(latency, series),
     }
 
 
