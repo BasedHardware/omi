@@ -30,6 +30,12 @@ pytestmark = pytest.mark.integration
 PRIVACY_CALLER = 'database.batch_pipeline_privacy:read'
 
 
+@pytest.fixture(autouse=True)
+def _legacy_intake_silence_drop_off(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 @pytest.fixture
 def sync_http(tmp_path, monkeypatch):
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
