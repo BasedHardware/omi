@@ -106,13 +106,13 @@ type CompletionSibling struct {
 // SettlementInput extends the shared completion contract with readiness and
 // custody evidence. Supply snapshots from the current ledger/authority transaction.
 type SettlementInput struct {
-	Upload       Upload
-	Siblings     []CompletionSibling
-	Existing     *ContentResult
-	RecordOrigin bool
-	NativeRecord bool
-	Ledger       LedgerStatus
-	PriorCharge  float64
+	Upload        Upload
+	Siblings      []CompletionSibling
+	Existing      *ContentResult
+	RecordOrigin  bool
+	NativeRecord  bool
+	PartialLedger bool
+	PriorCharge   float64
 }
 
 // SettlementDecision contains committable ledger fields and subsequent obligations.
@@ -137,7 +137,7 @@ func SettleSiblings(in SettlementInput) SettlementDecision {
 	}
 	out := SettlementDecision{
 		UsagePeriod: in.Upload.UsagePeriod,
-		ZeroSpeech:  !in.NativeRecord && !in.RecordOrigin && in.Ledger != LedgerPartial && in.PriorCharge == 0,
+		ZeroSpeech:  !in.NativeRecord && !in.RecordOrigin && !in.PartialLedger && in.PriorCharge == 0,
 	}
 	result := ContentResult{Errors: []string{}, NewMemories: []string{}, UpdatedMemories: []string{}}
 	var receipts []CompletionPart
@@ -223,7 +223,7 @@ func finishSettlement(in SettlementInput, out SettlementDecision, result Content
 	out.Partial = result.HeldSegments > 0
 	switch {
 	case out.Partial:
-		if in.Ledger == LedgerCompleted {
+		if in.Existing != nil && !in.PartialLedger {
 			return SettlementDecision{}
 		}
 		result.Outcome = ContentPartial
@@ -244,7 +244,7 @@ func finishSettlement(in SettlementInput, out SettlementDecision, result Content
 	} else if !out.Partial && deleted && len(result.NewMemories)+len(result.UpdatedMemories) == 0 {
 		result.Reason = ReasonConversationDeleted
 	}
-	if in.Ledger == LedgerCompleted {
+	if in.Existing != nil && !in.PartialLedger {
 		if !validCompleted(in.Existing) {
 			return SettlementDecision{}
 		}

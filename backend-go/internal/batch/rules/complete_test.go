@@ -109,7 +109,7 @@ func TestSettleCompletedReplayRepairsDeletedOutputs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := SettleSiblings(SettlementInput{
-				Upload: completionUpload("a"), Ledger: LedgerCompleted, Existing: previous,
+				Upload: completionUpload("a"), Existing: previous,
 				Siblings: []CompletionSibling{{
 					Sibling:         Sibling{SegmentID: "a", Projected: ProjectionProjected},
 					BindingVerified: true, Ready: true, SpeechSeconds: &speech, Receipts: []CompletionPart{tt.receipt},
@@ -142,7 +142,7 @@ func TestSettleSiblingsZeroSpeechShortcut(t *testing.T) {
 	}{
 		{name: "ordinary silence", sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}, want: true},
 		{name: "missing strict evidence", sibling: CompletionSibling{Receipts: []CompletionPart{{}}}},
-		{name: "partial ledger", in: SettlementInput{Ledger: LedgerPartial}, sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}},
+		{name: "partial ledger", in: SettlementInput{PartialLedger: true}, sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}},
 		{name: "previously charged", in: SettlementInput{PriorCharge: 5}, sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}},
 		{name: "record-origin", in: SettlementInput{RecordOrigin: true}, sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}},
 		{name: "native record", in: SettlementInput{NativeRecord: true}, sibling: CompletionSibling{StrictSilence: true, Receipts: []CompletionPart{{}}}},
