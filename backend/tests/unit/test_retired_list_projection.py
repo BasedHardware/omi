@@ -2,11 +2,13 @@
 
 import copy
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import Request, Response
 
 from database import batch_pipeline_purge, user_data_deletion
+from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION
 from routers import conversations as conversation_routes
 
 
@@ -26,9 +28,13 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
         rows.get(name, {}).pop(key, None)
 
     def collection(name):
-        return SimpleNamespace(document=lambda key: SimpleNamespace(delete=lambda: delete(name, key)))
+        return SimpleNamespace(
+            document=lambda key: SimpleNamespace(delete=lambda: delete(name, key)),
+            list_documents=lambda: (SimpleNamespace(id=key) for key in rows.get(name, ())),
+        )
 
     root = SimpleNamespace(
+        id='owner',
         get=lambda: SimpleNamespace(exists=False),
         collection=collection,
         collections=lambda: [SimpleNamespace(id=name) for name in rows],
@@ -36,17 +42,25 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
     client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda key: root))
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
     monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    outbox = MagicMock()
+
+    def data_plane_collection(name):
+        if name == ENRICHMENT_OUTBOX_COLLECTION:
+            return outbox
+        return SimpleNamespace(
+            document=lambda key: SimpleNamespace(
+                collections=lambda: [],
+                delete=lambda: None,
+                collection=lambda _: SimpleNamespace(list_documents=lambda: []),
+            )
+        )
+
     monkeypatch.setattr(
         user_data_deletion,
         'get_data_plane_firestore_client',
         lambda: SimpleNamespace(
-            collection=lambda name: SimpleNamespace(
-                document=lambda key: SimpleNamespace(
-                    collections=lambda: [],
-                    delete=lambda: None,
-                    collection=lambda _: SimpleNamespace(list_documents=lambda: []),
-                )
-            )
+            collection=data_plane_collection,
+            get_all=lambda refs, *, field_paths: iter(()),
         ),
     )
 
