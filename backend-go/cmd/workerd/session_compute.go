@@ -25,7 +25,7 @@ type sessionGPU struct {
 }
 
 func (s sessionGPU) pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
-	packed, err := s.store.Claim(ctx, session.GPU, request.Limit, request.MaxItemSeconds+0.5/16000, s.lease)
+	packed, err := s.store.ClaimGPU(ctx, request.Limit, request.BackfillSlots, request.MaxItemSeconds+0.5/16000, s.lease)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func sessionUnit(c session.Chunk, key batch.UnitKey, m session.Metadata) batch.U
 		DurationSeconds: c.CaptureEnd - c.CaptureStart, Kind: rules.CaptureSpan, Priority: priority,
 		FreshCapture: m.Fresh, Audio: batch.ObjectRef(c.Object), CustodyDeadline: c.ReceivedAt.Add(24 * time.Hour),
 		PrivacyGeneration: m.PrivacyGeneration, RequiresAdmission: true, Route: rules.Parakeet, Funding: rules.Platform,
-		Recognizer: "nvidia/parakeet-tdt-0.6b-v3", Language: m.Language, UntrustedCapture: m.UntrustedCapture,
+		TargetConversationID: c.SessionID, Recognizer: "nvidia/parakeet-tdt-0.6b-v3", Language: m.Language, UntrustedCapture: m.UntrustedCapture,
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -19,12 +20,13 @@ import (
 var migrations embed.FS
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	queue *queue.Store
 }
 
 var _ session.Store = (*Store)(nil)
 
-func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+func New(pool *pgxpool.Pool, q *queue.Store) *Store { return &Store{pool: pool, queue: q} }
 
 func (s *Store) Migrate(ctx context.Context) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {

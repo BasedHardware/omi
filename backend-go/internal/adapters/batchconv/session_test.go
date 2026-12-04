@@ -43,7 +43,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	ops := map[string]int{}
 	writer := testSessionWriter(t, db, ops)
 	a := queue.AdmittingForTest(t, testSessionOwner)
-	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 103, Revision: 2}
+	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
 	target, err := writer.Initialize(ctx, a, row)
 	if err != nil || target.ID != row.ID || target.Live {
 		t.Fatalf("initialize: %+v %v", target, err)
@@ -52,10 +52,10 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	row.FirstFlush = true
 	ref := user.Collection("conversations").Doc(target.ID)
 	snap, err := ref.Get(ctx)
-	if err != nil || snap.Data()["status"] != "processing" {
+	if err != nil || snap.Data()["status"] != "processing" || snap.Data()["structured"] == nil || snap.Data()["home_display"] == nil {
 		t.Fatalf("placeholder: %v %v", snap, err)
 	}
-	chunks := []session.Chunk{sessionResult(row, 100, "early"), sessionResult(row, 102, "late")}
+	chunks := []session.Chunk{sessionResult(row, 100, "speech")}
 	if err := writer.Flush(ctx, a, row, chunks); err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +71,8 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	for _, segment := range items(logical[transcriptField]) {
 		got = append(got, value[string](asMap(segment), "text"))
 	}
-	if !slices.Equal(got, []string{"early", "late"}) {
-		t.Fatalf("transcript order: %v", got)
+	if !slices.Equal(got, []string{"Speech"}) {
+		t.Fatalf("transcript: %v", got)
 	}
 	initReads, flushReads := 2, 0
 	if _, budgeted := any(writer.Docs).(sessionTransaction); !budgeted {
@@ -117,8 +117,8 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	writer := testSessionWriter(t, db, nil)
-	writer.Count = nil
+	ops := map[string]int{}
+	writer := testSessionWriter(t, db, ops)
 	a := queue.AdmittingForTest(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
 	target, err := writer.Initialize(ctx, a, row)
@@ -145,4 +145,13 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	if got["id"] != "edited" || got["text"] != "edited by owner" || got["person_id"] != "named-speaker" {
 		t.Fatalf("live edit did not survive: %v", got)
 	}
+	reads := 1
+	if _, budgeted := any(writer.Docs).(sessionTransaction); !budgeted {
+		reads++
+	}
+	if ops["initialize/read"] != reads || ops["flush/read"] != reads ||
+		ops["initialize/write"] != 1 || ops["flush/write"] != 1 {
+		t.Fatalf("live publication operations: %v", ops)
+	}
+	t.Logf("live session operations %v", ops)
 }

@@ -21,7 +21,7 @@ func testStore(t *testing.T) (*Store, *queue.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	s := New(pool)
+	s := New(pool, h.Store)
 	if err := s.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}

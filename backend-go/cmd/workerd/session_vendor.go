@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -70,12 +72,22 @@ func vendorResult(transcript speech.Transcript, duration float64, provider strin
 	words := make([]vendorWord, 0, len(transcript.Utterances))
 	spans := make([]vendorSpan, 0, len(transcript.Utterances))
 	var speechSeconds float64
-	for _, line := range transcript.Utterances {
+	turns := make([]vendorSpan, 0, len(transcript.Utterances))
+	lines := slices.Clone(transcript.Utterances)
+	slices.SortStableFunc(lines, func(a, b speech.Utterance) int { return cmp.Compare(a.Start, b.Start) })
+	for _, line := range lines {
 		start, end := min(line.Start, duration), min(line.End, duration)
 		if !(start >= 0 && end > start) {
 			continue
 		}
 		words = append(words, vendorWord{line.Text, line.Speaker, [2]float64{start, end}})
+		turnStart := start
+		if len(turns) > 0 {
+			turnStart = max(turnStart, turns[len(turns)-1].End)
+		}
+		if end > turnStart && !line.SpeakerFallback {
+			turns = append(turns, vendorSpan{turnStart, end, line.Speaker})
+		}
 		if len(spans) > 0 && start <= spans[len(spans)-1].End {
 			last := &spans[len(spans)-1]
 			speechSeconds += max(0, end-last.End)
@@ -92,6 +104,7 @@ func vendorResult(transcript speech.Transcript, duration float64, provider strin
 	raw, err := json.Marshal(map[string]any{
 		"audio_seconds": duration, "speech_seconds": speechSeconds, "words_provider": provider + "_batch",
 		"language": transcript.Language, "words": words, "speech_spans": spans,
+		"diarization": map[string]any{"turns": turns},
 	})
 	out.Payload = raw
 	return out, err

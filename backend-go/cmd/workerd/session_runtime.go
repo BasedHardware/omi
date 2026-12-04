@@ -46,7 +46,7 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 		return err
 	}
 	defer pool.Close()
-	if err := sessionstore.New(pool).Migrate(ctx); err != nil {
+	if err := sessionstore.New(pool, nil).Migrate(ctx); err != nil {
 		return err
 	}
 	return sessionprivacy.New(pool).Migrate(ctx)
@@ -70,7 +70,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	if err != nil {
 		return nil, errors.New("could not open session Postgres pool")
 	}
-	store := sessionstore.New(pool)
+	store := sessionstore.New(pool, q)
 	// Admission holds a per-owner privacy transaction while intake uses the
 	// session pool, so the two cannot exhaust each other's connections.
 	privacyPool, err := pgxpool.New(startup, cfg.databaseURL)
@@ -120,6 +120,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	vendors := map[session.Route]sessionVendor{}
 	if vendorKey, _ := lookup("MODULATE_API_KEY"); vendorKey != "" {
 		vendors[session.Modulate] = speech.NewReservedModulate(vendorKey)
+	}
+	if vendorKey, _ := lookup("SONIOX_API_KEY"); vendorKey != "" {
+		vendors[session.Soniox] = speech.NewReservedSoniox(vendorKey)
 	}
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors, admitUpload: privacy.Admit,
 		intake: session.Intake{Queue: q, Store: store, Objects: objects}}
