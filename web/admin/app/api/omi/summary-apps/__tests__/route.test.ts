@@ -54,6 +54,8 @@ describe.each([
     {},
     { appId: null },
     { appId: "" },
+    { appId: "." },
+    { appId: ".." },
     { appId: 123 },
     { appId: true },
     { appId: ["my-app"] },

@@ -106,7 +106,12 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const appId = body?.appId;
 
-    if (typeof appId !== "string" || appId.length === 0) {
+    if (
+      typeof appId !== "string" ||
+      appId.length === 0 ||
+      appId === "." ||
+      appId === ".."
+    ) {
       return authResult.json({ error: "App ID is required" }, { status: 400 });
     }
 
@@ -147,7 +152,12 @@ export async function DELETE(request: NextRequest) {
     const body = await request.json();
     const appId = body?.appId;
 
-    if (typeof appId !== "string" || appId.length === 0) {
+    if (
+      typeof appId !== "string" ||
+      appId.length === 0 ||
+      appId === "." ||
+      appId === ".."
+    ) {
       return authResult.json({ error: "App ID is required" }, { status: 400 });
     }
 
