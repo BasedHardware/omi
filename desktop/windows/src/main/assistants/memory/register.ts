@@ -4,16 +4,12 @@
 // migration to run — Mac's memory prompt has no version constant.
 import { ipcMain } from 'electron'
 import { is } from '@electron-toolkit/utils'
-import { getAssistantCoordinator, registerAssistant } from '../core/coordinator'
+import { registerAssistant } from '../core/coordinator'
 import { latestRewindFrame } from '../../ipc/db'
 import { getAppSettings } from '../../appSettings'
 import { getMemoryAssistant } from './memoryAssistant'
 
 let registered = false
-
-export function isMemoryAnalysisRunning(): boolean {
-  return getAssistantCoordinator().isAnalyzing('memory')
-}
 
 export function registerMemoryAssistant(): void {
   if (registered) return

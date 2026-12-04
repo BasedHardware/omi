@@ -173,16 +173,6 @@ export class AssistantCoordinator {
     return this.timer !== null
   }
 
-  /** Whether any assistant is still processing a frame. Startup uses this to
-   *  avoid opening another background inference lane while one remains active. */
-  hasAnalysisInFlight(): boolean {
-    return this.analyzing.size > 0
-  }
-
-  isAnalyzing(identifier: string): boolean {
-    return this.analyzing.has(identifier)
-  }
-
   /** Start (or restart, e.g. on a power-source change) the loop. A no-op while
    *  the master toggle is off — off means the timer never runs, so no frame is
    *  ever read. */
@@ -401,11 +391,6 @@ let settingsHooked = false
 export function getAssistantCoordinator(): AssistantCoordinator {
   if (!singleton) singleton = new AssistantCoordinator()
   return singleton
-}
-
-/** Startup-only check for inference already in progress. */
-export function hasAssistantAnalysisInFlight(): boolean {
-  return singleton?.hasAnalysisInFlight() ?? false
 }
 
 /** Register an assistant and bring the loop up if the master toggle allows it.
