@@ -27,12 +27,13 @@ const (
 )
 
 type audioMemory struct {
-	mu        sync.Mutex
-	stageHook func() error
-	ranges    []AudioRange
-	copies    []batch.ObjectRef
-	manifests []string
-	missing   string
+	mu           sync.Mutex
+	stageHook    func() error
+	manifestHook func() error
+	ranges       []AudioRange
+	copies       []batch.ObjectRef
+	manifests    []string
+	missing      string
 }
 
 func (a *audioMemory) Stage(_ context.Context, g queue.Guarded, plan AudioPlan) ([]batch.ObjectRef, error) {
@@ -68,6 +69,11 @@ func (a *audioMemory) Manifest(_ context.Context, g queue.Guarded, target string
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.manifests = append(a.manifests, target)
+	if a.manifestHook != nil {
+		if err := a.manifestHook(); err != nil {
+			return nil, err
+		}
+	}
 	return []document{{"id": "file", "conversation_id": target}}, g.Err()
 }
 
@@ -305,6 +311,20 @@ func TestSourceDeletedDuringCopySuppressesPublication(t *testing.T) {
 	}
 	r.run(t, r.adapter)
 	assertSuppressed(t, r)
+}
+
+func TestSourceDeletedAtManifestWriteSuppressesPublication(t *testing.T) {
+	t.Parallel()
+	r := fixture(t)
+	r.audio.manifestHook = func() error {
+		_, err := r.Raw.Doc(conversationPath(sourceCID)).Delete(t.Context())
+		return err
+	}
+	r.run(t, r.adapter)
+	if !r.source.suppressed.Load() || r.read(t, conversationPath(primary))["audio_files"] != nil ||
+		r.Exists(t, outboxCollection+"/"+digest(owner+"\x00"+primary)) {
+		t.Fatal("source removal during manifest listing did not fence publication")
+	}
 }
 
 func TestStagedGenerationRemovedBeforePublicationSuppressesPublication(t *testing.T) {
