@@ -48,11 +48,31 @@ func (s Admission) Admit(ctx context.Context, request Upload) (rules.AdmissionDe
 	err = s.Queue.Tenant(ctx, upload.OwnerID, func(sc *queue.Scope) error {
 		return sc.Subject(ctx, admissionSubject, upload.ContentID, func() error {
 			var admitErr error
-			decision, admitErr = s.admitScoped(ctx, sc, upload, digest)
+			decision, admitErr = s.admitDecoded(ctx, sc, upload, digest)
 			return admitErr
 		})
 	})
 	return decision, err
+}
+
+func (s Admission) admitDecoded(ctx context.Context, sc *queue.Scope, upload Upload, digest string) (rules.AdmissionDecision, error) {
+	a := sc.Admitting()
+	held, found, err := s.observeHold(ctx, a, uploadAuthority(upload))
+	if err != nil {
+		return rules.AdmissionDecision{Disposition: rules.Retry503}, err
+	}
+	if !found {
+		return s.admitScoped(ctx, sc, upload, digest)
+	}
+	if s.IngressLedger == nil {
+		return rules.AdmissionDecision{Disposition: rules.Retry503}, ErrAdmissionReceipt
+	}
+	public, bound, err := s.IngressLedger.ObserveIngress(ctx, a, held.Authority)
+	if err != nil {
+		return rules.AdmissionDecision{Disposition: rules.Retry503}, err
+	}
+	result, err := s.replayHold(ctx, a, held, public, bound)
+	return result.AdmissionDecision, err
 }
 
 var errAdmissionEnvelope = errors.New("batch: invalid admission envelope")
@@ -95,12 +115,20 @@ func (s Admission) admitScopedWith(ctx context.Context, sc *queue.Scope, upload 
 	if decision.Disposition != rules.Accepted && decision.Disposition != rules.CacheHit {
 		return decision, nil
 	}
+	if drain == nil && decision.Disposition == rules.CacheHit {
+		if _, ok := s.Prepare.(IngressPreparationReader); ok {
+			public := AdmissionReceipt{Authority: authority, Digest: decision.Digest}
+			public.Authority.UploadID = decision.UploadID
+			ingress, _, resumeErr := s.resumeIngress(ctx, a, authority, public, true)
+			return ingress.AdmissionDecision, resumeErr
+		}
+	}
 	now, err := s.Clock.AdmissionNow(ctx, a)
 	if err != nil {
 		return retry, fmt.Errorf("read admission time: %w", err)
 	}
-	if err := observeAdmissionEntitlement(ctx, sc, facts, now); err != nil {
-		return retry, err
+	if entitlementErr := observeAdmissionEntitlement(ctx, sc, facts, now); entitlementErr != nil {
+		return retry, entitlementErr
 	}
 	prepared, err := s.prepareAdmission(ctx, a, upload, decision, drain)
 	if err != nil {
@@ -130,14 +158,25 @@ func observeAdmissionEntitlement(ctx context.Context, sc *queue.Scope, facts rul
 }
 
 func (s Admission) bind(ctx context.Context, a queue.Admitting, authority Authority, preparation rules.AdmissionDecision, now time.Time, conversion *AdmissionReceipt) (rules.AdmissionDecision, error) {
+	return s.bindPrepared(ctx, a, authority, preparation, now, conversion, nil)
+}
+
+func (s Admission) bindPrepared(ctx context.Context, a queue.Admitting, authority Authority, preparation rules.AdmissionDecision, now time.Time, conversion *AdmissionReceipt, sources []Authority) (rules.AdmissionDecision, error) {
 	retry := rules.AdmissionDecision{Disposition: rules.Retry503, UploadID: preparation.UploadID}
 	authority.UploadID = preparation.UploadID
 	next := AdmissionReceipt{Authority: authority, Digest: preparation.Digest, Accepted: now}
 	var receipt AdmissionReceipt
 	var err error
-	if conversion != nil {
+	switch {
+	case conversion != nil:
 		receipt, err = s.IngressLedger.ConvertAdmission(ctx, a, *conversion, next)
-	} else {
+	case len(sources) != 0:
+		ledger, ok := s.Ledger.(SourceAdmissionBinder)
+		if !ok {
+			return retry, ErrSourceAliasChanged
+		}
+		receipt, err = ledger.BindSourceAdmission(ctx, a, next, sources)
+	default:
 		receipt, err = s.Ledger.BindAdmission(ctx, a, next)
 	}
 	if err != nil {

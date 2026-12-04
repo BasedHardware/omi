@@ -47,7 +47,7 @@ type CoalescingIngress interface {
 
 // AdmitIngress resolves ownership under both fences before packing or decoding.
 func (s Admission) AdmitIngress(ctx context.Context, in AdmissionIngress) (IngressDecision, error) {
-	result := IngressDecision{AdmissionDecision: rules.AdmissionDecision{Disposition: rules.Retry503}}
+	result := ingressHandle(rules.Retry503, "")
 	if !eraseID(in.Owner.ID) || !eraseID(in.ContentID) || !eraseID(in.UploadID) || in.Owner.Epoch <= 0 ||
 		in.PrivacyGeneration < 0 || !rules.ValidSourceDependencies(in.ConversationIDs) {
 		result.Disposition = rules.Refused422
@@ -68,7 +68,7 @@ func (s Admission) AdmitIngress(ctx context.Context, in AdmissionIngress) (Ingre
 
 func (s Admission) admitIngressScoped(ctx context.Context, sc *queue.Scope, in AdmissionIngress) (IngressDecision, error) {
 	a := sc.Admitting()
-	retry := IngressDecision{AdmissionDecision: rules.AdmissionDecision{Disposition: rules.Retry503}}
+	retry := ingressHandle(rules.Retry503, "")
 	public, found, err := s.IngressLedger.ObserveIngress(ctx, a, in.Authority)
 	if err != nil {
 		return retry, err
@@ -78,15 +78,16 @@ func (s Admission) admitIngressScoped(ctx context.Context, sc *queue.Scope, in A
 		return retry, err
 	}
 	if in.Drain == nil {
-		switch {
-		case heldFound:
+		if heldFound {
 			return s.replayHold(ctx, a, held, public, found)
-		case found:
-			return ingressHandle(rules.CacheHit, public.Authority.UploadID), nil
 		}
-		result, offered, err := s.offerIngress(ctx, a, in)
-		if offered || err != nil {
-			return result, err
+		result, resumed, resumeErr := s.resumeIngress(ctx, a, in.Authority, public, found)
+		if resumed || resumeErr != nil {
+			return result, resumeErr
+		}
+		result, offered, offerErr := s.offerIngress(ctx, a, in)
+		if offered || offerErr != nil {
+			return result, offerErr
 		}
 	}
 	if in.Producer == nil {
@@ -103,13 +104,16 @@ func (s Admission) admitIngressScoped(ctx context.Context, sc *queue.Scope, in A
 		return retry, ErrAdmissionReceipt
 	}
 	if in.Drain == nil {
-		probe, _ := in.Producer.(AdmissionLanguageProbe)
-		decision, err := s.admitSourceUpload(ctx, sc, decodedUpload, probe)
-		return IngressDecision{AdmissionDecision: decision}, err
+		var probe AdmissionLanguageProbe
+		if configured, ok := in.Producer.(AdmissionLanguageProbe); ok {
+			probe = configured
+		}
+		decision, admitErr := s.admitSourceUpload(ctx, sc, decodedUpload, probe)
+		return IngressDecision{AdmissionDecision: decision}, admitErr
 	}
 	upload, digest, err := admissionEnvelope(upload)
 	if err != nil {
-		return IngressDecision{AdmissionDecision: rules.AdmissionDecision{Disposition: rules.Refused422}}, err
+		return ingressHandle(rules.Refused422, ""), err
 	}
 	var conversion *AdmissionReceipt
 	if in.Drain != nil && in.Drain.Mode == rules.CoalesceIndividual && heldFound {
@@ -127,7 +131,8 @@ func (s Admission) observeHold(ctx context.Context, a queue.Admitting, authority
 }
 
 func ingressHandle(disposition rules.AdmissionDisposition, handle string) IngressDecision {
-	return IngressDecision{AdmissionDecision: rules.AdmissionDecision{Disposition: disposition, UploadID: handle}}
+	decision := rules.AdmissionDecision{Disposition: disposition, UploadID: handle}
+	return IngressDecision{AdmissionDecision: decision}
 }
 
 func (s Admission) replayHold(ctx context.Context, a queue.Admitting, held, public AdmissionReceipt, found bool) (IngressDecision, error) {
@@ -184,23 +189,32 @@ func (s Admission) offerIngress(ctx context.Context, a queue.Admitting, in Admis
 		retry.RetryAfter = time.Second
 		return retry, true, nil
 	case rules.CoalesceCreate, rules.CoalesceJoin, rules.CoalesceExisting:
-		held, found, err := s.observeHold(ctx, a, in.Authority)
-		if err != nil {
-			return retry, true, err
-		}
-		if !found {
-			if decision.Action == rules.CoalesceExisting && decision.JobID != "" {
-				return ingressHandle(rules.CacheHit, decision.JobID), true, nil
-			}
-			return retry, true, ErrCoalescingCustody
-		}
-		result, err := s.replayHold(ctx, a, held, AdmissionReceipt{}, false)
-		if err == nil && decision.Action != rules.CoalesceExisting {
-			result.Disposition = rules.Accepted
-		}
-		return result, true, err
+		resolved, err := s.resolveCoalescingOffer(ctx, a, in.Authority, decision.Action)
+		return resolved, true, err
 	}
 	return retry, true, fmt.Errorf("unexpected coalescing action: %w", ErrCoalescingCustody)
+}
+
+func (s Admission) resolveCoalescingOffer(ctx context.Context, a queue.Admitting, auth Authority, action rules.CoalesceAction) (IngressDecision, error) {
+	retry := ingressHandle(rules.Retry503, "")
+	held, found, err := s.observeHold(ctx, a, auth)
+	if err != nil {
+		return retry, err
+	}
+	if found {
+		result, err := s.replayHold(ctx, a, held, AdmissionReceipt{}, false)
+		if err == nil && action != rules.CoalesceExisting {
+			result.Disposition = rules.Accepted
+		}
+		return result, err
+	}
+	if action == rules.CoalesceExisting {
+		result, resumed, err := s.resumeIngress(ctx, a, auth, AdmissionReceipt{}, false)
+		if resumed || err != nil {
+			return result, err
+		}
+	}
+	return retry, ErrCoalescingCustody
 }
 
 // DrainPreparer applies the live group and held-receipt fences in the preparation transaction.

@@ -60,27 +60,7 @@ func (s Admission) admitSourceUpload(ctx context.Context, sc *queue.Scope, decod
 	if len(keys) == 0 {
 		return s.admitScoped(ctx, sc, upload, digest)
 	}
-	store, ok := s.Prepare.(SourcePreparer)
-	funding, canFund := s.IngressLedger.(IngressFunding)
-	if !ok || !canFund {
-		return retry, ErrSourceAliasChanged
-	}
-	authority := uploadAuthority(upload)
-	facts := rules.AdmissionInput{Upload: upload}
-	if len(aliases) < len(upload.Units) {
-		facts, err = funding.FundIngress(ctx, a, authority)
-		if err != nil {
-			return retry, err
-		}
-		facts.Upload = upload
-		facts.AlreadyPaid = matchingPaidReceipts(upload, facts.AlreadyPaid)
-		if err := observeAdmissionEntitlement(ctx, sc, facts, now); err != nil {
-			return retry, err
-		}
-	}
-	prepared, err := store.PrepareSourceUpload(ctx, a, SourcePreparation{
-		Facts: facts, Digest: digest, Keys: keys, Aliases: aliases, Recovery: admissionRecoveryJob(upload),
-	})
+	prepared, err := s.prepareSourceAdmission(ctx, sc, upload, digest, keys, aliases, now)
 	if err != nil {
 		return retry, err
 	}
@@ -95,17 +75,66 @@ func (s Admission) admitSourceUpload(ctx context.Context, sc *queue.Scope, decod
 	for i, item := range prepared.Units {
 		upload.Units[i] = item.Unit
 	}
-	return s.bind(ctx, a, uploadAuthority(upload), prepared, now, nil)
+	proofs := make([]Authority, 0, len(aliases))
+	for _, unit := range upload.Units {
+		if alias, ok := aliases[unit.Key.SegmentID]; ok {
+			proofs = append(proofs, alias.CanonicalAuthority)
+		}
+	}
+	return s.bindPrepared(ctx, a, uploadAuthority(upload), prepared, now, nil, proofs)
+}
+
+func (s Admission) prepareSourceAdmission(ctx context.Context, sc *queue.Scope, upload Upload, digest string,
+	keys map[string]string, aliases map[string]SourceAliasProposal, now time.Time,
+) (rules.AdmissionDecision, error) {
+	a := sc.Admitting()
+	store, ok := s.Prepare.(SourcePreparer)
+	funding, canFund := s.IngressLedger.(IngressFunding)
+	if !ok || !canFund {
+		return rules.AdmissionDecision{}, ErrSourceAliasChanged
+	}
+	authority := uploadAuthority(upload)
+	facts := rules.AdmissionInput{Upload: upload}
+	var err error
+	if len(aliases) < len(upload.Units) {
+		facts, err = funding.FundIngress(ctx, a, authority)
+		if err != nil {
+			return rules.AdmissionDecision{}, err
+		}
+		facts.Upload = upload
+		facts.AlreadyPaid = matchingPaidReceipts(upload, facts.AlreadyPaid)
+		if entitlementErr := observeAdmissionEntitlement(ctx, sc, facts, now); entitlementErr != nil {
+			return rules.AdmissionDecision{}, entitlementErr
+		}
+	}
+	if live, ok := s.IngressLedger.(SourceAuthority); ok {
+		for _, alias := range aliases {
+			if checkErr := live.CheckSourceCanonical(ctx, a, alias.CanonicalAuthority); checkErr != nil {
+				return rules.AdmissionDecision{}, checkErr
+			}
+		}
+	}
+	return store.PrepareSourceUpload(ctx, a, SourcePreparation{
+		Facts: facts, Digest: digest, Keys: keys, Aliases: aliases, Recovery: admissionRecoveryJob(upload),
+	})
 }
 
 func (s Admission) stageSourceUnits(ctx context.Context, a queue.Admitting, upload Upload, keys map[string]string, probe AdmissionLanguageProbe, now time.Time) (map[string]SourceAliasProposal, error) {
 	if len(keys) != 0 && (s.SourceLookup == nil || s.SourceObjects == nil) {
 		return nil, ErrSourceAliasChanged
 	}
+	lookup := s.SourceLookup
+	if len(keys) != 0 {
+		live, ok := s.IngressLedger.(SourceAuthority)
+		if !ok {
+			return nil, ErrSourceAliasChanged
+		}
+		lookup = checkedSourceLookup{store: lookup, authority: live, now: now}
+	}
 	aliases := make(map[string]SourceAliasProposal)
 	for i, unit := range upload.Units {
 		key := keys[unit.Key.SegmentID]
-		proposal, hit, err := StageSourceAlias(ctx, a, s.SourceLookup, s.SourceObjects, rules.SourceIdentity{Unit: unit, Key: key}, now, key != "")
+		proposal, hit, err := StageSourceAlias(ctx, a, lookup, s.SourceObjects, rules.SourceIdentity{Unit: unit, Key: key}, now, key != "")
 		if err != nil {
 			return nil, err
 		}
@@ -124,4 +153,19 @@ func (s Admission) stageSourceUnits(ctx context.Context, a queue.Admitting, uplo
 		}
 	}
 	return aliases, nil
+}
+
+type checkedSourceLookup struct {
+	store     SourceLookup
+	authority SourceAuthority
+	now       time.Time
+}
+
+func (l checkedSourceLookup) LookupSource(ctx context.Context, a queue.Admitting, source rules.SourceIdentity) (rules.SourceCanonical, error) {
+	canonical, err := l.store.LookupSource(ctx, a, source)
+	if err != nil || !rules.ExactSource(true, source, canonical, l.now, "") {
+		return canonical, err
+	}
+	err = l.authority.CheckSourceCanonical(ctx, a, canonicalSourceAuthority(source.Unit, canonical))
+	return canonical, err
 }
