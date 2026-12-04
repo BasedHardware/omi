@@ -95,7 +95,8 @@ def main():
     from .candidate import run_candidate
     from ..emit.canonical import canonical
     from .compare import aa_differences
-    from .python_side import PythonReplay, driveable
+    from .python_side import PythonReplay
+    from .scripted import case_limitation
 
     logging.disable(logging.CRITICAL)
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
@@ -103,9 +104,9 @@ def main():
     expected_errors = (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError, HTTPException)
     for case in cases_for(args.tier):
         name = case['name']
-        if not driveable(case):
+        if limitation := case_limitation(case):
             insufficient += 1
-            print(f'{name}: insufficient_evidence (simulator does not implement this case)', flush=True)
+            print(f'{name}: insufficient_evidence ({limitation})', flush=True)
             continue
         phase = 'Python'
         try:

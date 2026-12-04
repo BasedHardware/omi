@@ -11,9 +11,11 @@ Run from `backend-go` with JDK 21 and `TEST_FIRESTORE_REQUIRED=1`. Set `REPLAY_R
 | INT3 baseline | S | 10 | 2 | 37 | 42 | 12 | 327 | 12 | 106 | 536 | 0 |
 | Emitter alignment | S | 11 | 1 | 49 | 28 | 14 | 162 | 1 | 63 | 317 | 0 |
 | Port gaps | S | 12 | 0 | 17 | 13 | 6 | 514 | 1 | 26 | 577 | 0 |
+| Contract coverage | S | 12 | 0 | 17 | 13 | 6 | 514 | 1 | 26 | 577 | 0 |
 | INT3 baseline | C | 13 | 39 | 57 | 68 | 24 | 571 | 20 | 165 | 905 | 0 |
 | Emitter alignment | C | 13 | 39 | 74 | 44 | 22 | 228 | 1 | 96 | 465 | 0 |
 | Port gaps | C | 17 | 35 | 18 | 16 | 6 | 1256 | 1 | 35 | 1332 | 0 |
+| Contract coverage | C | 23 | 29 | 34 | 16 | 6 | 1345 | 1 | 37 | 1439 | 0 |
 
 The baseline is from `a1f18673443`. Emitter alignment ran from the PARITY worktree based on `2146a3a30cf`, which already includes INT2's cache-hit preparation reload. s02-repeat-upload is now comparable. Counts include only comparator differences. The comparator additionally reported 11 S and 18 C relational-clock findings for lease instants.
 
@@ -22,6 +24,8 @@ Go now records logical conversation patches from each newly committed assignment
 S01 parked after its first assignment because the next planner read decoded the transcript but left compressed `user_corrections` in the logical row. Writing that row back then tried to encode a string as a correction array. The adapter now decodes that protected field before planning. S01 projects all three units. The same fix enables c-b09-tenant-fairness, c-b17-bounded-head-wait, c-b17-strict-late-capture and c-b20-complete-all-siblings. The higher edit count includes the newly compared writes, plus index shifts in `fields_set` when the two patches differ.
 
 The batch store now releases eligible allowance-held units into the queue in capture order and marks elapsed custody without dispatch. Release checks the current queue entitlement generation under lock. Replay drives the adapter directly. The serving entitlement reconciler still needs to call it. Both expiry fixtures now cross the current 59-day staged-input terminal window at day 60. Python uses an offline staging URI so it can exercise the existing expiry predicate. S02, S08 and S09 have checkpoint regressions alongside S01 in `TestSmokeReplayReachesCheckpoint`.
+
+The contract script now drives explicit claims, renewal within a live lease, matching and altered completion replays, durable Python status polls, and invalid-duration admission with a separate untrusted-target upload. Six additional C cases compare. The heartbeat case exercises renew and complete on both sides. It does not qualify exact database-clock instants. The foreign poll exposes Python 403 versus Go's owner-scoped not-found view. Go's synthetic owner purge erases queue rows and tracks erasure in memory, so it cannot qualify Firestore purge behavior.
 
 ## Historical INT3 measurement
 

@@ -48,6 +48,7 @@ type kernel struct {
 	erased            map[string]bool
 	paused            map[string]bool
 	claims            map[string]batch.ComputeLease
+	scriptLeases      map[string]scriptedLease
 	unsupported       []string
 	fairUse           map[string]int64
 	fairMu            sync.Mutex
@@ -75,6 +76,7 @@ func openKernel(ctx context.Context, url, emulator, seedEndpoint string) (*kerne
 	k.seeded, k.erased, k.paused = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	k.last, k.completed, k.fairUse = map[string]int64{}, map[string]string{}, map[string]int64{}
 	k.claims = map[string]batch.ComputeLease{}
+	k.scriptLeases = map[string]scriptedLease{}
 	k.edits = map[string][]batchcompare.Edit{}
 	if err := k.openStores(ctx, emulator, seedEndpoint); err != nil {
 		return nil, errors.Join(err, k.close())
@@ -183,6 +185,14 @@ func (k *kernel) Step(ctx context.Context, step batchstub.Step, index int) error
 		return k.observeEntitlement(ctx, step)
 	case "checkpoint":
 		return k.checkpoint(ctx, index)
+	case "lease":
+		return k.scriptedLease(ctx, step.Who)
+	case "heartbeat":
+		return k.scriptedHeartbeat(ctx, step.Who)
+	case "complete":
+		return k.scriptedComplete(ctx, step)
+	case "poll":
+		return k.scriptedPoll(ctx, step, index)
 	default:
 		return fmt.Errorf("unsupported replay step: %s", step.Do)
 	}

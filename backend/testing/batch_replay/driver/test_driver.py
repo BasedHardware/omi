@@ -90,3 +90,28 @@ def test_replay_distinguishes_local_gpu_admissions_from_paid_stt():
     assert compute_operation('parakeet', True) is None
     assert compute_operation('byok', False) == 'stt_submit'
     assert compute_operation('byok', True) == 'stt_recover'
+
+
+@pytest.mark.parametrize(
+    'suffix,boundary,expected',
+    [
+        ('b11-same-completion-replayed', 'complete', 'replay_same'),
+        ('b11-changed-completion-refused', 'complete', 'refused_stale'),
+        ('b10-heartbeat-before-expiry', 'lease', 'renewed'),
+        ('b22-poll-through-publication', 'status_view', 'completed'),
+        ('b22-foreign-and-deleted-poll', 'status_view', 'unavailable'),
+        ('b04-invalid-duration-and-untrusted-target', 'intake', 'refused_422'),
+    ],
+)
+def test_contract_step_drives_reference_boundary(suffix, boundary, expected):
+    import testing.pipeline_sim  # Initializes synthetic provider defaults.
+
+    from testing.batch_replay.driver.python_side import PythonReplay
+    from testing.batch_replay.driver.scripted import case_limitation
+
+    case = next(case for case in cases_for('C') if case['name'] == f'c-{suffix}')
+    assert case_limitation(case) is None
+    replay = PythonReplay(case, '0' * 40, 11, 0, 1).run()
+    assert any(
+        record['key']['boundary'] == boundary and record['disposition'] == expected for record in replay.emitter.records
+    )

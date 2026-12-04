@@ -43,13 +43,15 @@ type funding struct {
 }
 
 type upload struct {
-	Ref          string   `json:"ref"`
-	Owner        string   `json:"owner"`
-	Capture      string   `json:"capture_at"`
-	Conversation string   `json:"conversation"`
-	Device       string   `json:"device"`
-	Mode         string   `json:"mode"`
-	Audio        []string `json:"audio"`
+	Ref              string          `json:"ref"`
+	Owner            string          `json:"owner"`
+	Capture          string          `json:"capture_at"`
+	Conversation     string          `json:"conversation"`
+	Device           string          `json:"device"`
+	Mode             string          `json:"mode"`
+	Audio            []string        `json:"audio"`
+	DurationOverride json.RawMessage `json:"duration_override"`
+	CaptureTrust     string          `json:"capture_time_trust"`
 }
 
 type audio struct {
@@ -69,6 +71,7 @@ type Step struct {
 	Op         string `json:"op"`
 	Generation int64  `json:"generation"`
 	Exhausted  bool   `json:"exhausted"`
+	Override   string `json:"override"`
 }
 
 type policyFlags struct {

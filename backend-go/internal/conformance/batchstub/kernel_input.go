@@ -70,6 +70,11 @@ func (c KernelCorpus) Upload(ref string, deadline time.Time) (batch.Upload, erro
 	if err != nil {
 		return batch.Upload{}, err
 	}
+	if u.DurationOverride != nil {
+		if err := json.Unmarshal(u.DurationOverride, &a.Seconds); err != nil {
+			a.Seconds = 0
+		}
+	}
 	pieces, err := split(c.view.caseData.Clock.Epoch.Add(offset), u, o.ID, a, content, c.view.maxSeconds)
 	if err != nil {
 		// Let the real admission handler reject the invalid envelope.
@@ -86,7 +91,7 @@ func (c KernelCorpus) Upload(ref string, deadline time.Time) (batch.Upload, erro
 			DurationSeconds: p.end() - p.start(), Route: rules.Parakeet, Funding: rules.Platform,
 			FreshCapture: true, Audio: batch.ObjectRef{URI: archive.URI + "/" + p.id, Generation: 1},
 			CustodyDeadline: deadline, PrivacyGeneration: o.Generation, RequiresAdmission: true,
-			TargetConversationID: u.Conversation}
+			TargetConversationID: u.Conversation, UntrustedCapture: u.CaptureTrust == "untrusted"}
 		upload.Units = append(upload.Units, unit)
 	}
 	return upload, nil

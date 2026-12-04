@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 import hashlib
+import math
 import random
 import re
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from database import batch_pipeline_intake
 from database.batch_pipeline_allowance_hold import IntakeRefusal, OWNERS, release_fence
 from database.batch_pipeline_quarantine_recovery import expire_input_in_transaction
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, PRIVACY_COLLECTION, privacy_owner_key
+from testing.batch_replay.driver.scripted import ScriptActions, admission_duration
 from testing.batch_replay.emit.canonical import canonical, seconds, transcript_digest
 from testing.batch_replay.emit.records import Emitter, compute_operation, decision
 from testing.batch_replay.emit.tap import StoreTap, mirror_refresh_tap
@@ -45,20 +47,6 @@ def relative(value):
     return float(value[:-1])
 
 
-def driveable(case):
-    actions = {'upload', 'drain', 'pump', 'pause', 'resume', 'privacy', 'entitlement', 'checkpoint', 'advance'}
-    return (
-        case['clock']['mode'] == 'virtual'
-        and all(upload['mode'] == 'sync_v2' and len(upload['audio']) == 1 for upload in case['uploads'])
-        and all(
-            step['do'] in actions
-            and (step['do'] != 'pause' or step['at'] == 'before_provider_submit')
-            and (step['do'] != 'privacy' or step['op'] == 'purge')
-            for step in case['script']
-        )
-    )
-
-
 class PythonReplay:
     def __init__(self, case, sha, seed, offset, workers):
         self.case = case
@@ -84,6 +72,7 @@ class PythonReplay:
         self.inflight = {}
         self.lost_responses = set()
         self.checkpoints = []
+        self.actions = ScriptActions(self)
         self.holds = AllowanceHolds(self.tap, self.entitlement)
         for owner in self.owners.values():
             uid = owner['id']
@@ -124,13 +113,15 @@ class PythonReplay:
         cap = self.case['policy']['flags']['max_unit_seconds']
         if type(cap) is not int or cap <= 0:
             raise ValueError('invalid replay unit size')
-        count = int((audio['seconds'] + cap - 1) // cap)
+        duration = admission_duration(upload, audio)
+        count = math.ceil(duration / cap) if duration else 0
         if not 1 <= count <= 128:
-            raise ValueError('invalid number of replay units')
+            self.publish('intake', 'upload', content, uid, 'refused_422')
+            return
         items = []
         for index in range(count):
             start = index * cap
-            end = min(start + cap, audio['seconds'])
+            end = min(start + cap, duration)
             sid = digest(f'{content}:{index}'.encode())
             item = WorkItem(
                 sid,
@@ -141,6 +132,7 @@ class PythonReplay:
                 Priority.FRESH,
                 conversation_id=conversation,
                 privacy_generation=generation,
+                capture_time_trust=upload.get('capture_time_trust'),
                 requires_compute_admission=not own_key,
             )
             self.units[sid] = (ref, start, end, audio)
@@ -172,6 +164,7 @@ class PythonReplay:
                     'content_id': content,
                     'segment_ids': list(binding.segment_ids),
                     'lane': 'fresh',
+                    'total_files': 1,
                 },
                 intake_refusal=hold,
             )
@@ -252,9 +245,13 @@ class PythonReplay:
                 tx.put('jobs', sid, job)
 
             self.tap.run(authorize)
-        work = WorkResult(sid, f'sim://result/{sid}', 'success' if result.words else 'silence')
+        work = self.work_receipt(sid, result)
         if not worker.complete(work, lease.token, self.clock.now):
             raise ValueError('simulator completion refused current lease')
+
+    @staticmethod
+    def work_receipt(sid, result):
+        return WorkResult(sid, f'sim://result/{sid}', 'success' if result.words else 'silence')
 
     def pump(self, name):
         worker = self.workers[(ord(name[-1]) - ord('a')) % len(self.workers)]
@@ -302,7 +299,9 @@ class PythonReplay:
                 )
                 client = self.customer.client
                 user = client.collection('users').document(binding.owner_id)
-                target = user.collection('conversations').document(binding.target_conversation_id)
+                target = user.collection('conversations').document(
+                    part.conversation_id or binding.target_conversation_id
+                )
                 transaction = client.transaction()
                 assigned, _, _ = assign_in_transaction(
                     transaction,
@@ -371,7 +370,16 @@ class PythonReplay:
             return
         key = f'{binding.owner_id}/{binding.content_id}'
         charged = sum(row['projection']['speech_seconds'] for row in siblings)
-        self.store.mutate('content', key, lambda row: row.update(status='completed', usage_committed_seconds=charged))
+        result_view = {'total_segments': len(siblings), 'failed_segments': 0, 'errors': []}
+        self.store.mutate(
+            'content',
+            key,
+            lambda row: row.update(
+                status='completed',
+                usage_committed_seconds=charged,
+                result=result_view,
+            ),
+        )
         self.tap.refresh(self.tap.namespace, [('content', key)])
 
     def drain(self):
@@ -468,7 +476,7 @@ class PythonReplay:
         elif action == 'checkpoint':
             self.checkpoint(index)
         elif action != 'advance':
-            raise ValueError('unsupported replay script action')
+            self.actions.run(step, index)
 
     def run(self):
         if self.case['clock']['mode'] != 'virtual':
