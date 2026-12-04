@@ -24,17 +24,20 @@ type CoalescingPolicy struct {
 
 // CoalescingMember is an original upload's independently pollable receipt.
 // Raw pins the encrypted pack of original .bin files and frozen arguments
-// (backend/utils/batch_pipeline/upload_coalescing.py:195-229).
+// (backend/utils/batch_pipeline/upload_coalescing.py:195-229). FrozenPolicy
+// contains the edge-resolved BatchUnitPolicy.to_dict snapshot (that file's
+// lines 226,336-340), separate from the original decoder arguments.
 type CoalescingMember struct {
 	Authority
-	Raw         ObjectRef
-	SourceID    string
-	Packing     rules.CoalescePacking
-	Lane        rules.Lane
-	Priority    rules.Priority
-	Language    string
-	PolicyID    string
-	Entitlement string
+	Raw          ObjectRef
+	SourceID     string
+	Packing      rules.CoalescePacking
+	Lane         rules.Lane
+	Priority     rules.Priority
+	Language     string
+	PolicyID     string
+	FrozenPolicy json.RawMessage
+	Entitlement  string
 }
 
 // CoalescingOffer contains only trusted preparatory metadata. CompatibilityKey
@@ -89,7 +92,8 @@ func OfferCoalescing(ctx context.Context, a queue.Admitting, store CoalescingAdm
 		return rules.CoalesceDecision{}, err
 	}
 	if a.Tenant() != member.Owner.ID || member.Owner.Epoch <= 0 || member.UploadID == "" || member.Raw.URI == "" ||
-		member.Raw.Generation <= 0 || !isBatchDigest(offer.CompatibilityKey) || !isBatchDigest(member.ContentID) {
+		member.Raw.Generation <= 0 || !isBatchDigest(offer.CompatibilityKey) || !isBatchDigest(member.ContentID) ||
+		!isBatchDigest(member.PolicyID) || !json.Valid(member.FrozenPolicy) {
 		return rules.CoalesceDecision{}, ErrCoalescingCustody
 	}
 	groupID, err := coalescingDigest(offer.CompatibilityKey, member.ContentID)
