@@ -113,34 +113,10 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
-	input := make([]session.Audio, len(wire.Chunks))
-	spans := make([]sessionprivacy.Capture, len(wire.Chunks))
-	for i, c := range wire.Chunks {
-		duration, silent, err := inspectSessionWAV(c.Bytes)
-		if err != nil || c.Meta.EngineEpoch <= 0 || c.Meta.PrivacyGeneration < 0 ||
-			(c.Route != session.GPU && s.vendor[c.Route] == nil) {
-			batchComputeError(w, http.StatusUnprocessableEntity)
-			return
-		}
-		if c.Route != session.GPU {
-			measured, vadErr := session.SpeechLength(c.Meta.VendorSpans, duration)
-			if vadErr != nil || !c.Meta.VendorSkip && measured <= 0 {
-				batchComputeError(w, http.StatusUnprocessableEntity)
-				return
-			}
-			silent = c.Meta.VendorSkip
-		}
-		meta, err := json.Marshal(c.Meta)
-		if err != nil {
-			batchComputeError(w, http.StatusUnprocessableEntity)
-			return
-		}
-		input[i] = session.Audio{Bytes: c.Bytes, CaptureStart: c.Capture, Duration: duration,
-			Silent: silent, Route: c.Route, Metadata: meta}
-		spans[i] = sessionprivacy.Capture{Start: c.Capture, End: c.Capture + duration}
-		if !c.Meta.UntrustedCapture {
-			spans[i].Target = c.Meta.ConversationID
-		}
+	input, spans, validationErr := s.admissionChunks(wire.Chunks)
+	if validationErr != nil {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
@@ -165,6 +141,36 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 		}
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
 	}
+}
+
+func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire) ([]session.Audio, []sessionprivacy.Capture, error) {
+	input := make([]session.Audio, len(chunks))
+	spans := make([]sessionprivacy.Capture, len(chunks))
+	for i, c := range chunks {
+		duration, silent, err := inspectSessionWAV(c.Bytes)
+		if err != nil || c.Meta.EngineEpoch <= 0 || c.Meta.PrivacyGeneration < 0 ||
+			(c.Route != session.GPU && s.vendor[c.Route] == nil) {
+			return nil, nil, session.ErrInvalid
+		}
+		if c.Route != session.GPU {
+			measured, vadErr := session.SpeechLength(c.Meta.VendorSpans, duration)
+			if vadErr != nil || !c.Meta.VendorSkip && measured <= 0 {
+				return nil, nil, session.ErrInvalid
+			}
+			silent = c.Meta.VendorSkip
+		}
+		meta, err := json.Marshal(c.Meta)
+		if err != nil {
+			return nil, nil, session.ErrInvalid
+		}
+		input[i] = session.Audio{Bytes: c.Bytes, CaptureStart: c.Capture, Duration: duration,
+			Silent: silent, Route: c.Route, Metadata: meta}
+		spans[i] = sessionprivacy.Capture{Start: c.Capture, End: c.Capture + duration}
+		if !c.Meta.UntrustedCapture {
+			spans[i].Target = c.Meta.ConversationID
+		}
+	}
+	return input, spans, nil
 }
 
 // inspectSessionWAV accepts the mono PCM16 format emitted by the sync decoder.
@@ -203,8 +209,10 @@ func inspectSessionWAV(raw []byte) (duration float64, silent bool, err error) {
 	}
 	duration = float64(len(data)) / 32000
 	for i := 0; i < len(data); i += 2 {
-		sample := int16(binary.LittleEndian.Uint16(data[i : i+2]))
-		if sample < -32 || sample > 32 {
+		// PCM16 stores negative values in two's complement. The unsigned
+		// interval between +32 and -32 contains every sample above the floor.
+		sample := binary.LittleEndian.Uint16(data[i : i+2])
+		if sample > 32 && sample < 1<<16-32 {
 			return duration, false, nil
 		}
 	}
@@ -218,10 +226,11 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 		batchComputeError(w, http.StatusNotFound)
 		return
 	}
+	ctx := r.Context()
 	var status sessionstore.UploadStatus
-	err := s.queue.Tenant(r.Context(), uid, func(sc *queue.Scope) error {
+	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
-		status, err = s.store.Status(r.Context(), sc.Admitting(), handle)
+		status, err = s.store.Status(ctx, sc.Admitting(), handle)
 		return err
 	})
 	switch {

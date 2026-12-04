@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
@@ -17,15 +19,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	ctx := t.Context()
 	h := queuetest.Open(t, queuetest.Policy())
-	pool, err := pgxpool.New(ctx, h.URL)
-	if err != nil {
-		t.Fatal(err)
+	pool, setupErr := pgxpool.New(ctx, h.URL)
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	t.Cleanup(pool.Close)
 	q := h.Store
@@ -65,9 +66,9 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		return s.Publish(ctx, a, chunks[0].SessionID, now, writer)
 	})
 	sid := chunks[0].SessionID
-	leases, err := s.Claim(ctx, session.GPU, 2, 2, time.Minute)
-	if err != nil || len(leases) != 2 || leases[0].Chunk.CaptureStart != 100 {
-		t.Fatalf("lease order: %+v %v", leases, err)
+	leases, setupErr := s.Claim(ctx, session.GPU, 2, 2, time.Minute)
+	if setupErr != nil || len(leases) != 2 || leases[0].Chunk.CaptureStart != 100 {
+		t.Fatalf("lease order: %+v %v", leases, setupErr)
 	}
 	scope(func(a queue.Admitting) error {
 		finish := func(held sessionstore.Lease, text string) error {
@@ -110,26 +111,26 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		return s.Publish(ctx, a, sid, now.Add(time.Minute), writer)
 	})
 	doc := owner.Collection("conversations").Doc(sid)
-	snapshot, err := doc.Get(ctx)
-	if err != nil {
-		t.Fatal(err)
+	snapshot, setupErr := doc.Get(ctx)
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	stored := snapshot.Data()
-	raw, err := json.Marshal(map[string]any{"base64": stored["transcript_segments"]})
-	if err != nil {
-		t.Fatal(err)
+	raw, setupErr := json.Marshal(map[string]any{"base64": stored["transcript_segments"]})
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
-	segments, err := codec.Decode(uid, crypt.Transcript{Segments: raw, Compressed: true})
-	if err != nil {
-		t.Fatal(err)
+	segments, setupErr := codec.Decode(uid, crypt.Transcript{Segments: raw, Compressed: true})
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	var transcript []struct {
 		Text  string  `json:"text"`
 		Start float64 `json:"start"`
 	}
-	encoded, err := json.Marshal(segments)
-	if err != nil {
-		t.Fatal(err)
+	encoded, setupErr := json.Marshal(segments)
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	if err := json.Unmarshal(encoded, &transcript); err != nil {
 		t.Fatal(err)
@@ -163,13 +164,13 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		row := chunks[0]
 		row.CaptureStart, row.CaptureEnd = 103, 104
 		row.Key = session.Key(uid, 103, sha256.Sum256([]byte("three")))
-		var err error
-		if row, _, err = s.Admit(ctx, a, row); err != nil {
-			return err
+		var setupErr error
+		if row, _, setupErr = s.Admit(ctx, a, row); setupErr != nil {
+			return setupErr
 		}
-		claims, err := s.Claim(ctx, session.GPU, 2, 2, time.Minute)
-		if err != nil || len(claims) != 1 {
-			t.Fatalf("late lease: %+v %v", claims, err)
+		claims, setupErr := s.Claim(ctx, session.GPU, 2, 2, time.Minute)
+		if setupErr != nil || len(claims) != 1 {
+			t.Fatalf("late lease: %+v %v", claims, setupErr)
 		}
 		if granted, err := s.Authorize(ctx, a, row.Key, claims[0].Reservation()); err != nil || !granted {
 			t.Fatalf("late grant: %v %v", granted, err)
@@ -183,9 +184,9 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		}
 		row.CaptureStart, row.CaptureEnd = 104, 105
 		row.Key = session.Key(uid, 104, sha256.Sum256([]byte("four")))
-		_, _, err = s.Admit(ctx, a, row)
-		if !errors.Is(err, session.ErrDeleted) {
-			t.Fatalf("late upload recreated deleted session: %v", err)
+		_, _, setupErr = s.Admit(ctx, a, row)
+		if !errors.Is(setupErr, session.ErrDeleted) {
+			t.Fatalf("late upload recreated deleted session: %v", setupErr)
 		}
 		return nil
 	})

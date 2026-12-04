@@ -54,15 +54,23 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if migrate {
 		defer store.Close()
 		defer endStartup()
-		if migrationErr := store.Migrate(startup); migrationErr != nil {
-			reportQueueError(logger, "migrate", migrationErr)
-			return errors.New("could not migrate PostgreSQL queue")
-		}
-		if migrationErr := migrateSession(startup, cfg.databaseURL); migrationErr != nil {
-			return errors.New("could not migrate PostgreSQL session log")
-		}
-		return nil
+		return migrateWorkerd(startup, store, cfg.databaseURL, logger)
 	}
+	return serveWorkerd(ctx, startup, endStartup, cfg, store, registry, logger)
+}
+
+func migrateWorkerd(ctx context.Context, store *queue.Store, databaseURL string, logger *slog.Logger) error {
+	if err := store.Migrate(ctx); err != nil {
+		reportQueueError(logger, "migrate", err)
+		return errors.New("could not migrate PostgreSQL queue")
+	}
+	if err := migrateSession(ctx, databaseURL); err != nil {
+		return errors.New("could not migrate PostgreSQL session log")
+	}
+	return nil
+}
+
+func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, cfg config, store *queue.Store, registry *prometheus.Registry, logger *slog.Logger) error {
 	if readyErr := store.Ready(startup); readyErr != nil {
 		reportQueueError(logger, "ready", readyErr)
 		endStartup()
@@ -81,13 +89,14 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		}
 	}()
 	handlers := workerdHandlers(maintenance.family)
-	sessionLog, err := openSessionRuntime(ctx, startup, cfg, store, registry, os.LookupEnv)
-	if err != nil {
-		endStartup()
-		store.Close()
-		return err
-	}
-	if sessionLog != nil {
+	var sessionLog *sessionRuntime
+	if key := os.Getenv("GO_BATCH_SESSION_EDGE_KEY"); key != "" {
+		sessionLog, err = openSessionRuntime(ctx, startup, cfg, store, registry, os.LookupEnv, key, logger)
+		if err != nil {
+			endStartup()
+			store.Close()
+			return err
+		}
 		defer sessionLog.close()
 		cfg.sessionHandler = sessionLog.handler
 	}

@@ -52,11 +52,7 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 	return sessionprivacy.New(pool).Migrate(ctx)
 }
 
-func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, lookup lookupEnv) (*sessionRuntime, error) {
-	key, _ := lookup("GO_BATCH_SESSION_EDGE_KEY")
-	if key == "" {
-		return nil, nil
-	}
+func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, lookup lookupEnv, key string, logger *slog.Logger) (*sessionRuntime, error) {
 	bucket, _ := lookup("GO_BATCH_SESSION_BUCKET")
 	namespace, _ := lookup("GO_BATCH_SESSION_NAMESPACE")
 	audience, _ := lookup("GO_BATCH_COMPUTE_AUDIENCE")
@@ -66,37 +62,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		!strings.HasPrefix(namespace, "batch_pipeline_") || audience == "" || subject == "" {
 		return nil, errors.New("invalid session log edge, staging or compute configuration")
 	}
-	pool, err := pgxpool.New(startup, cfg.databaseURL)
+	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, logger)
 	if err != nil {
-		return nil, errors.New("could not open session Postgres pool")
-	}
-	store := sessionstore.New(pool, q)
-	// Admission holds a per-owner privacy transaction while intake uses the
-	// session pool, so the two cannot exhaust each other's connections.
-	privacyPool, err := pgxpool.New(startup, cfg.databaseURL)
-	if err != nil {
-		pool.Close()
-		return nil, errors.New("could not open session privacy Postgres pool")
-	}
-	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase})
-	if err != nil {
-		pool.Close()
-		privacyPool.Close()
-		return nil, errors.New("could not open session document adapter")
-	}
-	closeRuntime := func() {
-		pool.Close()
-		privacyPool.Close()
-		_ = docs.Close()
-	}
-	if err := store.Ready(startup); err != nil {
-		closeRuntime()
-		return nil, errors.New("session log schema is unavailable")
-	}
-	privacy := sessionprivacy.New(privacyPool)
-	if err := privacy.Ready(startup); err != nil {
-		closeRuntime()
-		return nil, errors.New("session privacy schema is unavailable")
+		return nil, err
 	}
 	storage, err := gcs.NewService(ctx)
 	if err != nil {
@@ -109,21 +77,15 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, errors.New("could not open session compute authentication")
 	}
 	codec := crypt.New(cfg.encryptionSecret)
-	objects := batchobjects.SessionObjects{Store: batchobjects.Store{Objects: storage.Objects, Bucket: bucket, Namespace: namespace}, Codec: codec}
+	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: bucket, Namespace: namespace, Codec: codec}
 	ops := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
 		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
 	registry.MustRegister(ops)
-	gpu := sessionGPU{queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
+	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
-	vendors := map[session.Route]sessionVendor{}
-	if vendorKey, _ := lookup("MODULATE_API_KEY"); vendorKey != "" {
-		vendors[session.Modulate] = speech.NewReservedModulate(vendorKey)
-	}
-	if vendorKey, _ := lookup("SONIOX_API_KEY"); vendorKey != "" {
-		vendors[session.Soniox] = speech.NewReservedSoniox(vendorKey)
-	}
+	vendors := sessionVendors(lookup, logger)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors, admitUpload: privacy.Admit,
 		intake: session.Intake{Queue: q, Store: store, Objects: objects}}
 	compute := batchComputeEndpoint{compute: gpu, pullChunks: gpu.pull,
@@ -143,24 +105,80 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		}),
 	}
 	registry.MustRegister(purger.age)
-	outbox := batchfollow.SessionOutbox{Docs: docs, Count: writer.Count}
+	outbox, err := openSessionOutbox(ctx, lookup, writer)
+	if err != nil {
+		closeRuntime()
+		return nil, err
+	}
+	return &sessionRuntime{handler: mux, store: store, privacy: privacy, purger: purger, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+}
+
+func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
+	pool, err := pgxpool.New(startup, cfg.databaseURL)
+	if err != nil {
+		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
+	}
+	store := sessionstore.New(pool, q)
+	// Admission holds a per-owner privacy transaction while intake uses the
+	// session pool, so the two cannot exhaust each other's connections.
+	privacyPool, err := pgxpool.New(startup, cfg.databaseURL)
+	if err != nil {
+		pool.Close()
+		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session privacy Postgres pool")
+	}
+	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase})
+	if err != nil {
+		pool.Close()
+		privacyPool.Close()
+		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session document adapter")
+	}
+	closeRuntime := func() {
+		pool.Close()
+		privacyPool.Close()
+		if closeErr := docs.Close(); closeErr != nil {
+			logger.Warn("could not close session document adapter")
+		}
+	}
+	if readyErr := store.Ready(startup); readyErr != nil {
+		closeRuntime()
+		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session log schema is unavailable")
+	}
+	privacy := sessionprivacy.New(privacyPool)
+	if readyErr := privacy.Ready(startup); readyErr != nil {
+		closeRuntime()
+		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
+	}
+	return store, privacy, docs, closeRuntime, nil
+}
+
+func sessionVendors(lookup lookupEnv, logger *slog.Logger) map[session.Route]sessionVendor {
+	vendors := make(map[session.Route]sessionVendor)
+	if vendorKey, _ := lookup("MODULATE_API_KEY"); vendorKey != "" {
+		vendors[session.Modulate] = speech.NewReservedModulate(vendorKey)
+	}
+	if vendorKey, _ := lookup("SONIOX_API_KEY"); vendorKey != "" {
+		vendors[session.Soniox] = speech.NewReservedSoniox(vendorKey, clock.System{}, logger)
+	}
+	return vendors
+}
+
+func openSessionOutbox(ctx context.Context, lookup lookupEnv, writer batchconv.SessionWriter) (batchfollow.SessionOutbox, error) {
+	outbox := batchfollow.SessionOutbox{Docs: writer.Docs, Count: writer.Count}
 	queueName, _ := lookup("GO_BATCH_SESSION_SUMMARY_QUEUE")
 	handler, _ := lookup("GO_BATCH_SESSION_SUMMARY_HANDLER")
 	invoker, _ := lookup("GO_BATCH_SESSION_SUMMARY_INVOKER")
 	if queueName != "" || handler != "" || invoker != "" {
 		if !strings.HasPrefix(queueName, "projects/") || !strings.HasPrefix(handler, "https://") || invoker == "" {
-			closeRuntime()
-			return nil, errors.New("invalid session summary dispatch configuration")
+			return outbox, errors.New("invalid session summary dispatch configuration")
 		}
 		client, err := cloudtasks.NewService(ctx)
 		if err != nil {
-			closeRuntime()
-			return nil, errors.New("could not open session summary task adapter")
+			return outbox, errors.New("could not open session summary task adapter")
 		}
 		outbox.Policy.Default = batchfollow.Dispatch{Queue: queueName, Handler: handler, Audience: handler, InvokerSA: invoker}
 		outbox.Tasks = &batchfollow.NamedTasks{Client: client}
 	}
-	return &sessionRuntime{handler: mux, store: store, privacy: privacy, purger: purger, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+	return outbox, nil
 }
 
 func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {

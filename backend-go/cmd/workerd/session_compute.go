@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 )
 
 type sessionGPU struct {
+	logger      *slog.Logger
 	queue       *queue.Store
 	store       *sessionstore.Store
 	objects     batchobjects.SessionObjects
@@ -106,46 +109,66 @@ func (s sessionGPU) Settle(ctx context.Context, report batch.Settlement) (batch.
 			return s.complete(ctx, a, key, token, report, &receipt)
 		}
 		if report.Action == rules.ComputeFail {
-			state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0)
-			if err != nil {
-				return err
-			}
-			receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
-			if state == session.Failed {
-				receipt.Disposition = rules.ComputeDeadLetter
-				if chunk, err := s.store.Lookup(ctx, a, key); err == nil {
-					_ = s.objects.Delete(ctx, a, key, chunk.Object)
-				}
-			}
-			return nil
+			return s.fail(ctx, a, key, token, report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0, &receipt)
 		}
-		changed, err := s.store.Release(ctx, a, key, token, report.RetryAfter)
-		if err != nil {
-			return err
-		}
-		if changed {
-			receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
-			if report.Action == rules.ComputeDefer {
-				receipt.Disposition = rules.ComputeWait
-			}
-			return nil
-		}
-		if report.Action == rules.ComputeDefer {
-			return session.ErrLease
-		}
-		changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true})
-		if err == nil && changed {
-			receipt.Changed, receipt.Disposition = true, rules.ComputeDeadLetter
-			chunk, lookupErr := s.store.Lookup(ctx, a, key)
-			if lookupErr == nil {
-				_ = s.objects.Delete(ctx, a, key, chunk.Object)
-			}
-		} else if err == nil {
-			err = session.ErrLease
-		}
-		return err
+		return s.release(ctx, a, key, token, report, &receipt)
 	})
 	return receipt, err
+}
+
+func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, quarantine bool, receipt *batch.SettlementReceipt) error {
+	state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), quarantine)
+	if err != nil {
+		return err
+	}
+	receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
+	if state == session.Failed {
+		s.deadLetter(ctx, a, key, receipt)
+	}
+	return nil
+}
+
+func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, report batch.Settlement, receipt *batch.SettlementReceipt) error {
+	changed, err := s.store.Release(ctx, a, key, token, report.RetryAfter)
+	if err != nil {
+		return err
+	}
+	if changed {
+		receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
+		if report.Action == rules.ComputeDefer {
+			receipt.Disposition = rules.ComputeWait
+		}
+		return nil
+	}
+	if report.Action == rules.ComputeDefer {
+		return session.ErrLease
+	}
+	changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true})
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return session.ErrLease
+	}
+	receipt.Changed = true
+	s.deadLetter(ctx, a, key, receipt)
+	return nil
+}
+
+func (s sessionGPU) deadLetter(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, receipt *batch.SettlementReceipt) {
+	receipt.Disposition = rules.ComputeDeadLetter
+	chunk, err := s.store.Lookup(ctx, a, key)
+	if err == nil {
+		err = s.objects.Delete(ctx, a, key, chunk.Object)
+	}
+	s.reportCleanup(err)
+}
+
+func (s sessionGPU) reportCleanup(err error) {
+	// Cleanup follows durable settlement. The staging lifecycle covers leaks.
+	if err != nil && s.logger != nil {
+		s.logger.Warn("could not remove settled session objects")
+	}
 }
 
 func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, report batch.Settlement, receipt *batch.SettlementReceipt) error {
@@ -189,8 +212,7 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if receipt.Changed {
 		receipt.Disposition = rules.ComputeReady
 	}
-	_ = s.objects.Delete(ctx, a, key, chunk.Object)
-	_ = s.objects.DeleteResult(ctx, a, key, ref)
+	s.reportCleanup(errors.Join(s.objects.Delete(ctx, a, key, chunk.Object), s.objects.DeleteResult(ctx, a, key, ref)))
 	return nil
 }
 

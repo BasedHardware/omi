@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -96,12 +97,12 @@ func TestSessionSettlesPositiveVADWithoutRecoverableWords(t *testing.T) {
 		t.Fatalf("empty recognition settlement: %+v, %v", result, err)
 	}
 	receipt.Outcome = rules.Silence
-	if _, err := speechResult(raw, 2, &receipt); err != session.ErrInvalid {
+	if _, err := speechResult(raw, 2, &receipt); !errors.Is(err, session.ErrInvalid) {
 		t.Fatalf("positive VAD accepted as silence: %v", err)
 	}
 	receipt.Outcome = rules.NoRecoverableSpeech
 	*receipt.SpeechSeconds = 1
-	if _, err := speechResult(raw, 2, &receipt); err != session.ErrInvalid {
+	if _, err := speechResult(raw, 2, &receipt); !errors.Is(err, session.ErrInvalid) {
 		t.Fatalf("mismatched worker speech accepted: %v", err)
 	}
 }

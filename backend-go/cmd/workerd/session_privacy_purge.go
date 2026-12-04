@@ -48,9 +48,9 @@ func (p sessionPurger) verifyDeleted(ctx context.Context, uid, conversation stri
 			var data struct {
 				Deleted bool `firestore:"deleted"`
 			}
-			exists, err := tx.Get(ref, &data)
-			deleted = err == nil && (!exists || data.Deleted)
-			return err
+			exists, readErr := tx.Get(ref, &data)
+			deleted = readErr == nil && (!exists || data.Deleted)
+			return readErr
 		})
 	})
 	return deleted, err
