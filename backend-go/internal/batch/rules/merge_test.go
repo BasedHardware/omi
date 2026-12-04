@@ -89,6 +89,35 @@ func TestMergeFreshFirstAndRecovery(t *testing.T) {
 	}
 }
 
+func TestMergeFreshGateUsesFirstReadyFreshClock(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0).UTC()
+	old := mergeRow("catchup", 1, ResultReady, false, now)
+	old.BacklogHeld = true
+	head := mergeRow("first_fresh", 2, Pending, true, time.Time{})
+	fresh := mergeRow("first_ready", 3, ResultReady, true, now)
+	waiter := mergeRow("longest_ready", 4, ResultReady, true, now.Add(-time.Minute))
+	in := MergeInput{Now: now, Pending: []MergeCandidate{old, head, fresh, waiter},
+		Policy: MergePolicy{HeadWait: time.Minute, FreshFirst: true}}
+	checkMergeOrder(t, NextCommits(in), nil, now.Add(time.Minute))
+	in.Pending[2].ReadyAt = time.Time{}
+	checkMergeOrder(t, NextCommits(in), []string{"first_ready", "longest_ready"}, time.Time{})
+}
+
+func TestMergeElapsedWaitReopensFreshGateBehindHeldBacklog(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0).UTC()
+	head := mergeRow("fresh_head", 1, Pending, true, time.Time{})
+	backlog := mergeRow("backlog", 2, ResultReady, false, now.Add(-time.Minute))
+	backlog.BacklogHeld = true
+	fresh := mergeRow("fresh", 3, ResultReady, true, now)
+	in := MergeInput{Now: now, Pending: []MergeCandidate{head, backlog, fresh},
+		Policy: MergePolicy{HeadWait: time.Minute, FreshFirst: true}}
+	checkMergeOrder(t, NextCommits(in), nil, now.Add(time.Minute))
+	in.Now = now.Add(time.Minute)
+	checkMergeOrder(t, NextCommits(in), []string{"fresh"}, time.Time{})
+}
+
 func TestMergeGoneHeadRequiresEveryEarlierRow(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1700000000, 0).UTC()

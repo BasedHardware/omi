@@ -69,7 +69,7 @@ func nextCommit(rows []MergeCandidate, head Head, now time.Time, policy MergePol
 	// backend/utils/batch_pipeline/merge.py:768-804,1008-1039,1155-1179:
 	// probe fresh work behind a backlog hold or a depth-controlled catch-up head.
 	var freshWake time.Time
-	if policy.FreshFirst && (first.BacklogHeld || depthEnabled && !first.Unit.FreshCapture) {
+	if policy.FreshFirst && freshProbeAllowed(first, depthEnabled, overDepth) {
 		pick, wake := nextFresh(rows, now, policy)
 		if pick >= 0 {
 			return pick, time.Time{}
@@ -98,6 +98,13 @@ func nextCommit(rows []MergeCandidate, head Head, now time.Time, policy MergePol
 	return pick, earlierTime(freshWake, ownerWake)
 }
 
+// backend/utils/batch_pipeline/merge.py:1008-1025: a malformed ready
+// receipt alone does not open the fresh gate.
+func freshProbeAllowed(head MergeCandidate, depthEnabled, overDepth bool) bool {
+	return head.BacklogHeld ||
+		(depthEnabled && !head.Unit.FreshCapture && (head.State != ResultReady || overDepth))
+}
+
 func canCommit(row MergeCandidate, overDepth, recovery bool) bool {
 	// backend/utils/batch_pipeline/merge.py:856-877,883-935.
 	return row.State == ResultReady && row.Result != nil && !row.BacklogHeld &&
@@ -107,31 +114,51 @@ func canCommit(row MergeCandidate, overDepth, recovery bool) bool {
 // backend/utils/batch_pipeline/merge.py:139-171,705-730,790-802: the first
 // fresh capture wins, or the first ready fresh capture after the fresh wait.
 func nextFresh(rows []MergeCandidate, now time.Time, policy MergePolicy) (int, time.Time) {
-	first, ready, earlier := -1, -1, 0
-	var since time.Time
+	ready, earlier := -1, 0
 	for i, row := range rows {
 		if !row.Unit.FreshCapture {
 			continue
 		}
-		if first < 0 {
-			first = i
-		}
 		if row.State == ResultReady {
-			if ready < 0 {
-				ready = i
-			}
-			since = earlierTime(since, row.ReadyAt)
-		} else if ready < 0 {
-			earlier++
+			ready = i
+			break
 		}
+		earlier++
 	}
 	if ready < 0 || !canCommit(rows[ready], false, false) {
 		return -1, time.Time{}
 	}
-	if ready == first {
+	if earlier == 0 {
 		return ready, time.Time{}
 	}
+	since := rows[ready].ReadyAt
+	// The transactional gate uses the first ready fresh capture's clock.
+	// Only an absent stamp falls back to the longest wait on a fresh page.
+	if since.IsZero() {
+		if earlier >= 32 {
+			return -1, time.Time{}
+		}
+		since = freshPageReadySince(rows[ready:], 32-earlier)
+	}
 	return afterWait(rows, ready, earlier, since, now, policy, true)
+}
+
+// backend/utils/batch_pipeline/merge.py:42,139-169,710-714,1121-1123.
+func freshPageReadySince(rows []MergeCandidate, remaining int) time.Time {
+	var since time.Time
+	for _, row := range rows {
+		if !row.Unit.FreshCapture {
+			continue
+		}
+		if row.State == ResultReady {
+			since = earlierTime(since, row.ReadyAt)
+		}
+		remaining--
+		if remaining == 0 {
+			break
+		}
+	}
+	return since
 }
 
 // backend/utils/batch_pipeline/merge.py:805-855,1211-1259: the owner-wide
