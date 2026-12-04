@@ -31,17 +31,13 @@ loop):
 
 - the reference reads, started ahead and handed to the unchanged `read_unit_references` in unit order (its new
   optional `load` argument is the only change in `final_pass_batch.py`);
-- each unit's result and audio reads, started up to that many units ahead of the unchanged
-  `decode_unit_evidence`, which still decodes one unit after another on the caller's thread;
 - each unit's first fence check and its voice-vector requests;
 - the closing fence checks.
 
 Everything whose outcome depends on unit order stays on the caller's thread, in unit order:
 
-- **Read allowance.** A concurrent read spends a private allowance no larger than what the shared one had
-  left, and records the level each object and byte claim reached. When the decoder asks for that read, its
-  spend is charged to the shared allowance in the serial order, so the byte or object ceiling refuses the same
-  read it refuses serially.
+- **Read allowance.** The decoder reads results and audio in unit order and reserves their sizes against a
+  single 128 MiB allowance before download. Voice requests for earlier units can overlap those reads.
 - **Attempt allowance.** A unit's requests start ahead only while the units still waiting cannot use the
   allowance up even if every one of their labels asks. Otherwise those units are settled first and the
   allowance is cut on the exact count, as the serial loop cuts it. The cut falls on the same label and no
@@ -67,10 +63,10 @@ writes.
 
 ## Load on the voice-vector service
 
-The number of requests per conversation is unchanged (one per unit label without a cached vector). What
+On a successful pass the number of requests is unchanged (one per unit label without a cached vector). What
 changes is how many are in flight for one conversation: up to the units-at-once setting (default 4) instead of
-one. A pass takes correspondingly less time, so the service's average load is the same and its short-term
-peak per summarising conversation is up to four times higher. The client has no shared connection pool or
+one. A failed pass can start later units' requests before the first failure returns. With an injected failure
+on the first embedding, the default setting started four requests versus one serially in all six paired replays. The client has no shared connection pool or
 limit for these requests (`utils/stt/speaker_embedding.py` `extract_embedding_from_bytes`, one connection per
 request, 10 s timeout, unchanged). Watch the diarizer's request latency and error rate on the first cohort and
 lower the setting if they move.

@@ -540,10 +540,15 @@ async def test_off_the_route_refuses_as_before(off, redis, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_old_generation_cannot_publish_stale_text(on, redis, monkeypatch):
+@pytest.mark.parametrize('transient', [False, True])
+async def test_unverified_generation_cannot_publish_stale_text(on, redis, monkeypatch, transient):
+    from google.api_core.exceptions import ServiceUnavailable
+
     redis.rpush(summary_feed.key('u', 'w'), 'g:old', 's:obsolete', 'e:stored')
 
     def lost(*args):
+        if transient:
+            raise ServiceUnavailable('simulated outage')
         raise summary.Conflict('lease_lost')
 
     monkeypatch.setattr(summary.leases, 'require_current', lost)

@@ -814,7 +814,7 @@ def observe_back_to_transcribing(prior):
 def observe_end_to_title(row, prior, path, now=None):
     """A user-ended conversation got its first title: seconds since the End, once per conversation."""
     title = (row.get('structured') or {}).get('title')
-    if not title or ((prior or {}).get('structured') or {}).get('title'):
+    if not valid_title(title) or valid_title(((prior or {}).get('structured') or {}).get('title')):
         return
     end, ended_at = _end_clock(row)
     if end == 'manual' and isinstance(ended_at, datetime):

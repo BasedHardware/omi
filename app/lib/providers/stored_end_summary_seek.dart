@@ -20,6 +20,7 @@ import 'package:omi/backend/schema/conversation_v3.dart';
 class StoredEndSummarySeek {
   StoredEndSummarySeek({
     required this.found,
+    this.onExpired,
     this.readAfter = const [Duration(milliseconds: 1500), Duration(milliseconds: 2500)],
     this.giveUpAfter = const Duration(minutes: 2),
   });
@@ -27,11 +28,13 @@ class StoredEndSummarySeek {
   /// Delays between the End's answer and each re-read: 1.5 s after the answer, then 2.5 s later.
   final List<Duration> readAfter;
   final Duration giveUpAfter;
+  final void Function()? onExpired;
   final void Function(String conversationId) found;
 
   DateTime? _cut;
   DateTime? _until;
   Timer? _timer;
+  Timer? _expiry;
   Iterable<ServerConversation> Function()? _rows;
   Future<void> Function()? _readRecent;
   int _step = 0;
@@ -64,6 +67,7 @@ class StoredEndSummarySeek {
     _readRecent = readRecent;
     _step = 0;
     reads = 0;
+    _expiry = Timer(giveUpAfter, _expire);
     if (!check()) _arm();
   }
 
@@ -89,7 +93,7 @@ class StoredEndSummarySeek {
     final cut = _cut;
     if (cut == null) return true;
     if (!clock.now().isBefore(_until!)) {
-      cancel();
+      _expire();
       return true;
     }
     for (final row in _rows!()) {
@@ -102,7 +106,14 @@ class StoredEndSummarySeek {
     return false;
   }
 
+  void _expire() {
+    cancel();
+    onExpired?.call();
+  }
+
   void cancel() {
+    _expiry?.cancel();
+    _expiry = null;
     _run++;
     _timer?.cancel();
     _timer = null;

@@ -6,14 +6,12 @@ a fence check, one voice-vector request per label, and at the end one more fence
 that time is waiting on Firestore, storage and the voice-vector service, so it grows with the number of units.
 
 ``load`` here returns the same ``BatchEvidence`` for the same inputs. Only the waits leave the caller's
-thread, a bounded number at a time (``units_at_once``): the reference reads, the result and audio reads, each
+thread, a bounded number at a time (``units_at_once``): the reference reads, each
 unit's fence check and voice-vector requests, and the closing fence checks. Everything whose outcome depends
 on unit order stays on the caller's thread and runs in unit order, as the serial code does:
 
-- decoding (``final_pass_batch.decode_unit_evidence`` is called once, unchanged, and is handed reads that
-  were started ahead of it);
-- the shared read allowance: each concurrent read spends a private allowance and its spend is charged to the
-  shared one when the decoder asks for that read, so a ceiling refuses the same read it would serially;
+- the unchanged decoder reads results and audio in unit order against one shared byte and object budget,
+  reserving each artifact before it is downloaded while earlier units' voice requests can run;
 - the attempt allowance: a unit's requests start ahead only while earlier units cannot use up the
   allowance; otherwise the earlier units are settled first and the allowance is cut exactly as serially;
 - cache hits and writes, counters, fresh-seconds accounting, reasons, and which error ends the pass (the
@@ -82,7 +80,7 @@ def _start(call: Callable[[], Any]) -> Future:
 def _take(future: Future, deadline: float, late: Exception) -> tuple[Any, Exception | None]:
     """A started call's outcome; ``late`` when it has not come back by the deadline plus the straggler wait."""
     try:
-        return future.result(timeout=max(0.0, deadline - time.monotonic()) + STRAGGLER_SECONDS)
+        return future.result(timeout=max(0.0, deadline + STRAGGLER_SECONDS - time.monotonic()))
     except TimeoutError:
         future.cancel()
         return None, late
@@ -96,11 +94,13 @@ def _in_order(calls, limit: int, deadline: float) -> list[tuple[Any, Exception |
     try:
         while started < len(calls) or running:
             while started < len(calls) and len(running) < limit:
+                if time.monotonic() >= deadline:
+                    raise ArtifactReadLimit('artifact read deadline')
                 running[_start(calls[started])] = started
                 started += 1
             done, _ = wait(
                 running,
-                timeout=max(0.0, deadline - time.monotonic()) + STRAGGLER_SECONDS,
+                timeout=max(0.0, deadline + STRAGGLER_SECONDS - time.monotonic()),
                 return_when=FIRST_COMPLETED,
             )
             if not done:
@@ -113,125 +113,25 @@ def _in_order(calls, limit: int, deadline: float) -> list[tuple[Any, Exception |
     return outcomes
 
 
-@dataclass
-class _OwnAllowance(ArtifactReadBudget):
-    """One concurrent read's private allowance, never larger than what the shared one had left.
-
-    It keeps the level each object and byte claim reached, so ``_charge`` can refuse on the shared
-    allowance exactly where a serial read would have been refused.
-    """
-
-    claims: list = field(default_factory=list)
-
-    def begin(self):
-        self.claims.append(('objects', self.objects))
-        super().begin()
-
-    def reserve(self, size):
-        self.claims.append(('bytes', self.downloaded_bytes + size))
-        super().reserve(size)
-
-
-def _own(shared: ArtifactReadBudget) -> _OwnAllowance:
-    return _OwnAllowance(
-        shared.deadline,
-        max(0, shared.max_bytes - shared.downloaded_bytes),
-        max(0, shared.max_objects - shared.objects),
-    )
-
-
-def _charge(shared: ArtifactReadBudget, own: _OwnAllowance) -> None:
-    """Charge one read's spend to the shared allowance, on the caller's thread and in the serial order."""
-    for kind, level in own.claims:
-        if kind == 'objects' and shared.objects + level >= shared.max_objects:
-            raise ArtifactReadLimit('artifact object limit')
-        if kind == 'bytes' and shared.downloaded_bytes + level > shared.max_bytes:
-            raise ArtifactReadLimit('artifact byte limit')
-    shared.objects += own.objects
-    shared.downloaded_bytes += own.downloaded_bytes
-    shared.received_bytes += own.received_bytes
-
-
-def _settled(shared: ArtifactReadBudget, own: _OwnAllowance, value, error):
-    _charge(shared, own)
-    if error is not None:
-        raise error
-    return value
-
-
-def _references_at_once(store, uid, conversation, units, shared, limit, deadline):
-    """``load_reference`` for ``read_unit_references``: every unit's read started ahead, answered in its order."""
+def _references_at_once(store, uid, conversation, units, limit, deadline):
+    """Read only Firestore reference metadata here. Artifact bodies use the decoder's single budget."""
     sources = batch.receipt_sources(conversation)
-    allowances = [_own(shared) for _ in units]
+    metadata_budget = ArtifactReadBudget(deadline, 0, 0)
 
-    def read(unit, own):
-        return lambda: batch.load_reference(store, uid, unit, conversation.id, read_budget=own, source_ids=sources)
+    def read(unit):
+        return lambda: batch.load_reference(
+            store, uid, unit, conversation.id, read_budget=metadata_budget, source_ids=sources
+        )
 
-    outcomes = dict(zip(units, zip(allowances, _in_order(list(map(read, units, allowances)), limit, deadline))))
+    outcomes = dict(zip(units, _in_order(list(map(read, units)), limit, deadline)))
 
     def load(_store, _uid, unit, _conversation_id, *, read_budget, source_ids=()):
-        own, (value, error) = outcomes[unit]
-        return _settled(read_budget, own, value, error)
+        value, error = outcomes[unit]
+        if error is not None:
+            raise error
+        return value
 
     return load
-
-
-class _ReadsAhead:
-    """``artifacts`` for the decoder: a unit's result and audio are read up to ``ahead`` units before it asks."""
-
-    def __init__(self, artifacts, references, shared, ahead, deadline):
-        self.artifacts, self.references, self.shared, self.ahead, self.deadline = (
-            artifacts,
-            references,
-            shared,
-            ahead,
-            deadline,
-        )
-        self.order = list(references)
-        self.position = {unit: index for index, unit in enumerate(self.order)}
-        self.started = 0
-        self.reads: dict[str, Future] = {}
-        self.taken: dict[str, dict] = {}
-
-    def _read(self, unit, result_allowance):
-        item, uri = self.references[unit][0], self.references[unit][1]
-
-        def read():
-            payload, failed = _outcome(lambda: self.artifacts.load_result(item, uri, read_budget=result_allowance))
-            unit_reads: dict[str, Any] = {'result': (result_allowance, payload, failed)}
-            if failed is None:
-                # The decoder asks for the audio only after the result: a refused result reads no audio.
-                audio_allowance = _own(result_allowance)
-                unit_reads['audio'] = (
-                    audio_allowance,
-                    *_outcome(lambda: self.artifacts.fetch_audio(item, read_budget=audio_allowance)),
-                )
-            return unit_reads
-
-        return read
-
-    def _unit(self, unit):
-        if unit not in self.taken:
-            while self.started < min(len(self.order), self.position[unit] + self.ahead):
-                ahead = self.order[self.started]
-                self.reads[ahead] = _start(self._read(ahead, _own(self.shared)))
-                self.started += 1
-            reads, error = _take(self.reads.pop(unit), self.deadline, ArtifactReadLimit('artifact read deadline'))
-            if error is not None:
-                raise error
-            self.taken[unit] = reads
-        return self.taken[unit]
-
-    def load_result(self, item, uri, *, read_budget):
-        return _settled(read_budget, *self._unit(item.segment_id)['result'])
-
-    def fetch_audio(self, item, *, read_budget):
-        # The last read of a unit: its prefetched bytes are released here.
-        return _settled(read_budget, *self.taken.pop(item.segment_id)['audio'])
-
-    def close(self):
-        for future in self.reads.values():
-            future.cancel()
 
 
 @dataclass
@@ -324,7 +224,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         budget,
         diagnostics,
         failure,
-        load=_references_at_once(store, uid, conversation, units, budget, at_once, deadline),
+        load=_references_at_once(store, uid, conversation, units, at_once, deadline),
     )
     if any(not reference[2].private_cloud_sync_enabled for reference in references.values()):
         reason('private_cloud_disabled')
@@ -335,7 +235,6 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
     original_turns = {}
     used_windows = []
     segments = {s.id: s for s in conversation.transcript_segments}
-    reads = _ReadsAhead(artifacts, references, budget, at_once, deadline)
     waiting: deque[_Unit] = deque()
 
     def settle(unit: _Unit):
@@ -484,7 +383,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         conversation,
         references,
         store,
-        reads,
+        artifacts,
         budget,
         deadline,
         diagnostics,
@@ -518,7 +417,6 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
             reason('read_budget')
     finally:
         stream.close()
-        reads.close()
         for unit in waiting:
             unit.voices.cancel()
 

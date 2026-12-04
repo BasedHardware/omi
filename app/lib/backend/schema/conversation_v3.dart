@@ -74,6 +74,7 @@ class ConversationV3Fields {
     this.recordingPieces = const [],
     this.recordingIds = const [],
     this.summaryCoversThrough,
+    this.userOverview,
     this.liveSummary,
     this.recording = false,
     this.completedDerived = false,
@@ -95,6 +96,9 @@ class ConversationV3Fields {
 
   /// Last speech the stored summary covers; null when no summary is stored.
   final DateTime? summaryCoversThrough;
+
+  /// The owner's saved edit also identifies overview-only notes during a rewrite.
+  final String? userOverview;
 
   /// The owner-scoped live preview from detail. It does not enter the cached or final summary.
   final ({Structured structured, DateTime coversThrough})? liveSummary;
@@ -146,6 +150,7 @@ class ConversationV3Fields {
       recordingIds: recordingIds is List
           ? recordingIds.whereType<String>().where((id) => id.isNotEmpty && !id.contains('/')).toList(growable: false)
           : const [],
+      userOverview: json['user_overview'] is String ? json['user_overview'] as String : null,
       summaryCoversThrough: covers is String ? DateTime.tryParse(covers) : null,
       liveSummary: _readLiveSummary(json['live_summary']),
       recording: json['recording'] == true,
@@ -176,6 +181,7 @@ class ConversationV3Fields {
         'title_locked': titleLocked,
         'recording_pieces': recordingPieces.map((p) => p.toJson()).toList(),
         if (recordingIds.isNotEmpty) 'v3_recording_ids': recordingIds,
+        if (userOverview != null) 'user_overview': userOverview,
         if (summaryCoversThrough != null) 'summary_covers_through': summaryCoversThrough!.toUtc().toIso8601String(),
         if (recording) 'recording': true,
         if (completedDerived) 'v3_derived': true,

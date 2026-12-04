@@ -27,7 +27,7 @@ if [[ -z "${FIRESTORE_EMULATOR_HOST:-}" ]]; then
   exit 2
 fi
 
-if [[ "$FIRESTORE_EMULATOR_HOST" != 127.0.0.1:* && "$FIRESTORE_EMULATOR_HOST" != localhost:* ]]; then
+if [[ ! "$FIRESTORE_EMULATOR_HOST" =~ ^(127\.0\.0\.1|localhost|\[::1\]):[0-9]+$ ]]; then
   echo "A loopback Firestore emulator is required for these proofs" >&2
   exit 2
 fi

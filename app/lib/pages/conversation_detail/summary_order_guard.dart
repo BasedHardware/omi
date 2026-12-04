@@ -30,12 +30,14 @@ abstract final class SummaryOrderGuard {
   }
 
   /// The summary already stored on a conversation whose summary is being written (a rewrite after late
-  /// speech, or text stored before the row reads done): its body, else null. Only sections with a body
-  /// count. The outline's one-line overview and its bodiless headings are not a summary, so a first
-  /// summary keeps its skeleton.
+  /// speech, or text stored before the row reads done): its body, else null. Summary coverage, an owner's edit, or
+  /// a section with text distinguishes saved notes from the outline shown before the first summary.
   static String? storedSummary(ServerConversation conversation) {
     if (!ReliabilityExperiments.enabled(experiment)) return null;
-    if (ConversationSummarySelection.renderSections(conversation.structured.sections).isEmpty) return null;
+    final storedOverview =
+        conversation.v3?.summaryCoversThrough != null || (conversation.v3?.userOverview?.trim().isNotEmpty ?? false);
+    if (!storedOverview && ConversationSummarySelection.renderSections(conversation.structured.sections).isEmpty)
+      return null;
     final body = ConversationSummarySelection.firstParty(conversation).content.trim();
     return body.isEmpty ? null : body;
   }

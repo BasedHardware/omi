@@ -386,20 +386,19 @@ class ConversationsV3Provider extends ChangeNotifier {
     if (showRow != null) _summaryShowRow = showRow;
     _checkStoredEnds();
     if (_storedEndSeeks.containsKey(endStoredAt)) return true;
-    final seek = StoredEndSummarySeek(found: (id) {
-      _storedEndSeeks.remove(endStoredAt);
-      awaitSummaryAfterEnd(id);
-    });
+    final seek = StoredEndSummarySeek(
+        onExpired: () => _storedEndSeeks.remove(endStoredAt),
+        found: (id) {
+          _storedEndSeeks.remove(endStoredAt);
+          awaitSummaryAfterEnd(id);
+        });
     _storedEndSeeks[endStoredAt] = seek;
     seek.start(endStoredAt, rows: rows, readRecent: readRecent);
     return true;
   }
 
   @visibleForTesting
-  bool get seekingStoredEnd {
-    _checkStoredEnds();
-    return _storedEndSeeks.isNotEmpty;
-  }
+  bool get seekingStoredEnd => _storedEndSeeks.isNotEmpty;
 
   void _checkStoredEnds() {
     for (final entry in _storedEndSeeks.entries.toList()) {

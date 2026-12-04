@@ -437,7 +437,10 @@ def test_the_byte_ceiling_refuses_the_same_read(stand, monkeypatch, whole_units,
     world = stand(World(TWELVE))
     unit_bytes = 1024 + len(world.audio['unit-00'])
     _ceiling(monkeypatch, max_bytes=whole_units * unit_bytes + extra)
-    one, _, _ = both(world, monkeypatch)
+    one, _, calls = both(world, monkeypatch)
+    assert [c for c in sorted(world.calls) if c[0] in ('audio', 'result')] == [
+        c for c in sorted(calls) if c[0] in ('audio', 'result')
+    ]
     assert 'raised' not in one
     assert sorted(one['vectors']) == sorted(world.segments(whole_units)) and len(one['cache']) == world.labels(
         whole_units
@@ -581,6 +584,17 @@ def test_units_at_once_is_bounded(monkeypatch):
         assert parallel.units_at_once() == expected
 
 
+def test_one_absolute_cutoff_for_outstanding_work(monkeypatch):
+    monkeypatch.setattr(parallel, 'time', SimpleNamespace(monotonic=lambda: 113.0))
+    timeouts = []
+    future = SimpleNamespace(result=lambda timeout: timeouts.append(timeout))
+    parallel._take(future, 100.0, TimeoutError())
+    parallel._take(future, 95.0, TimeoutError())
+    assert timeouts == [2.0, 0.0]
+    with pytest.raises(ArtifactReadLimit):
+        parallel._in_order([lambda: pytest.fail('admitted after deadline')], 1, 100.0)
+
+
 def test_only_the_waits_leave_the_callers_thread(stand, monkeypatch):
     """Reasons and every change to the cache and the evidence happen on the caller's thread, in unit order."""
     world = stand(World(SIX))
@@ -608,6 +622,7 @@ def test_only_the_waits_leave_the_callers_thread(stand, monkeypatch):
         reason=lambda reason: reasons.append((reason, threading.current_thread().name)),
     )
     assert {name for _, name in reasons} == {caller} and ('no_job', caller) in reasons
+    assert where.pop('audio') == where.pop('result') == {caller}
     assert all(caller not in names for names in where.values())
     assert all(name.startswith('storage') for names in where.values() for name in names)
 

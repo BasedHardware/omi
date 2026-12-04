@@ -20,8 +20,8 @@ the app's section rendering already existed; the builder simply never fed them.
   callback, which is all `models.notes_client` needs to make the call a streaming one and report each finished
   section (`SectionEvents`, the callback the foreground stream uses). Each section is appended to a Redis list for
   that conversation, the feed (`utils/conversations/v3/summary_feed.py`): `g:<pass>` when the pass begins (before
-  it claims the row), `s:<markdown>` per section, `e:stored` after the stored write of the summary and the early
-  done write, or `e:failed` when the pass ends without storing. The list lives ten minutes; a channel carries a
+  it claims the row), `s:<markdown>` per section, `e:stored` after the stored write of the summary and any early
+  done write enabled by `fast_end_feedback`, or `e:failed` when the pass ends without storing. The list lives ten minutes; a channel carries a
   wake per entry. A row under a native manual binding gets a feed without sections, as the foreground stream
   withholds them too. Every other summary keeps the whole model call.
 - **Stream route.** When `summary.prepare` meets another writer, `summary.follow_writer` answers in place of the
@@ -71,7 +71,7 @@ lease state and saves one cheap delivery, so it was left out.
 - `omi_conversations_v3_summary_step_seconds{end,step}` (`utils/conversations/v3/summary_timing.py`): one
   summary pass by step, `pass_timing` one level down. Steps: `begin`, `tail`, `context`, `speaker_evidence`
   (per-unit audio reads and voice-vector requests), `speaker_final_pass` (the whole-conversation speaker pass,
-  when the account has one), `people`, `notes`, `persist`, `shown`, `folder`, `apps`, `effects`, `settle`; sums `total`, `to_text` (start to the
+  when the account has one), `people`, `notes`, `persist`, `shown`, `folder`, `apps`, `effects`, `settle`, `tail_work`; sums `total`, `to_text` (start to the
   stored text) and `after_text` (the stored text to the end of the pass, the time the pass still holds the
   summary lease). A pass of ten seconds or more writes one `event=v3_summary_timing` line.
 - `omi_conversations_v3_summary_early_show_total{outcome}`: whether a stored summary was shown as done before

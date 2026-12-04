@@ -122,7 +122,7 @@ def route(monkeypatch, lookups):
 
     calls = []
     state = {'cut': 'cut-1', 'finalized': recording(ConversationStatus.in_progress)}
-    monkeypatch.setattr(conversations.v3_manual_cuts, 'record_end', lambda uid, ended_at=None: state['cut'])
+    monkeypatch.setattr(conversations.v3_manual_cuts, 'record_end', lambda uid, ended_at=None, now=None: state['cut'])
     monkeypatch.setattr(conversations.v3_manual_cuts, 'wake', lambda uid, cut_id: calls.append(('wake', cut_id)))
     monkeypatch.setattr(conversations, 'retrieve_in_progress_conversation', lambda uid: {'id': 'socket-recording'})
     monkeypatch.setattr(conversations, 'is_listen_finalization_dispatch_enabled', lambda: True)
@@ -141,11 +141,14 @@ def test_route_answers_with_the_ended_conversation_when_the_cut_is_stored(route)
     assert route.calls == [('wake', 'cut-1')], 'the builder is still woken once for the cut'
 
 
-def test_route_marks_the_end_pending_when_nothing_has_landed(route):
+@pytest.mark.parametrize('offset', [0, -7200, 60])
+def test_route_marks_the_end_pending_when_nothing_has_landed(route, offset):
     out = response()
-    answer = route.conversations.process_in_progress_conversation(request=None, uid='u', response=out)
+    answer = route.conversations.process_in_progress_conversation(
+        request=None, uid='u', response=out, arrived_at=AT, ended_at=str(AT.timestamp() + offset)
+    )
     assert answer is route.state['finalized']
-    assert out.headers == {end_answer.ACCEPTED_HEADER: 'pending'}
+    assert out.headers == {end_answer.ACCEPTED_HEADER: 'pending', end_answer.CUT_AT_HEADER: AT.isoformat()}
 
 
 def test_route_keeps_the_baseline_answer_when_no_cut_was_stored(route):

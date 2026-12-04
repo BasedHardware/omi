@@ -14,7 +14,12 @@ import 'package:omi/pages/conversation_detail/summary_order_guard.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
-ServerConversation row(String tile, {String id = 'c', bool summary = false, String overview = 'One line.'}) =>
+ServerConversation row(String tile,
+        {String id = 'c',
+        bool summary = false,
+        String overview = 'One line.',
+        bool covered = false,
+        bool edited = false}) =>
     ServerConversation.fromJson({
       'id': id,
       'created_at': '2026-12-02T18:55:16.758804Z',
@@ -24,6 +29,8 @@ ServerConversation row(String tile, {String id = 'c', bool summary = false, Stri
       'status': tile == 'done' ? 'completed' : 'processing',
       'kind': 'conversation',
       'tile_state': tile,
+      if (covered) 'summary_covers_through': '2026-12-02T18:58:13Z',
+      if (edited) 'user_overview': overview,
       'structured': {
         'title': 'Recording test',
         'overview': overview,
@@ -68,6 +75,8 @@ void main() {
     test('only a section with a body is a stored summary; the outline line is not', () {
       ReliabilityExperiments.overrideForTesting({'summary_as_written'});
       expect(SummaryOrderGuard.storedSummary(row('writing')), isNull, reason: 'outline: a line and bare headings');
+      expect(SummaryOrderGuard.storedSummary(row('writing', covered: true)), 'One line.');
+      expect(SummaryOrderGuard.storedSummary(row('writing', edited: true)), 'One line.');
       expect(SummaryOrderGuard.storedSummary(row('writing', summary: true)), 'One line.',
           reason: 'the body the stored page shows for the same row');
       expect(SummaryOrderGuard.storedSummary(row('writing', summary: true, overview: '')),

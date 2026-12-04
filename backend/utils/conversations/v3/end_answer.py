@@ -27,6 +27,7 @@ from utils.conversations.v3 import live
 # ``conversation``: the body is the conversation this End closed. ``pending``: the End is stored and its
 # conversation does not exist yet. Absent: the baseline answer, whatever it says.
 ACCEPTED_HEADER = 'X-Omi-End-Accepted'
+CUT_AT_HEADER = 'X-Omi-End-Cut-At'
 
 
 def _status(conversation) -> str | None:
@@ -56,7 +57,9 @@ def ended_conversation(uid: str, live_conversation_id: str | None, *, now: datet
     return CreateConversationResponse(conversation=conversation, messages=[])
 
 
-def answer(uid: str, cut_id, baseline, live_conversation_id: str | None = None, *, response=None, now=None):
+def answer(
+    uid: str, cut_id, baseline, live_conversation_id: str | None = None, *, response=None, now=None, cut_at=None
+):
     """The End answer for a stored cut. ``baseline`` is what the request would have answered without it.
 
     Never raises: any fault while looking up the open conversation returns the baseline answer.
@@ -68,5 +71,7 @@ def answer(uid: str, cut_id, baseline, live_conversation_id: str | None = None, 
     except Exception:
         return baseline
     if response is not None:
+        if ended is None and cut_at is not None:
+            response.headers[CUT_AT_HEADER] = cut_at.isoformat()
         response.headers[ACCEPTED_HEADER] = 'conversation' if ended is not None else 'pending'
     return ended if ended is not None else baseline

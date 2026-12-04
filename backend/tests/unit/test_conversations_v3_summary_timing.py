@@ -171,15 +171,14 @@ def _titles(path):
 def test_end_to_title_is_observed_once_for_a_conversation_its_user_ended():
     ended = {'v3_derived': True, 'manual_end': True, 'v3_manual_cut_at': AT, 'finished_at': AT - timedelta(minutes=1)}
     titled = {**ended, 'structured': {'title': 'A title'}}
-    before = _titles('outline')
-    metrics.observe_end_to_title(titled, None, 'outline', now=AT + timedelta(seconds=3))
-    metrics.observe_end_to_title(titled, {**ended, 'structured': {}}, 'outline', now=AT + timedelta(seconds=3))
-    assert _titles('outline') == before + 2
-    # Already titled, untitled, or not ended by its user: nothing.
+    before = {path: _titles(path) for path in ('outline', 'summary')}
+    placeholder = {**ended, 'structured': {'title': 'processing'}}
+    metrics.observe_end_to_title(placeholder, None, 'outline', now=AT + timedelta(seconds=1))
+    metrics.observe_end_to_title(titled, placeholder, 'summary', now=AT + timedelta(seconds=3))
     metrics.observe_end_to_title(titled, titled, 'outline', now=AT + timedelta(seconds=9))
-    metrics.observe_end_to_title({**ended, 'structured': {}}, None, 'outline')
-    metrics.observe_end_to_title({**titled, 'manual_end': False}, None, 'outline')
-    assert _titles('outline') == before + 2
+    metrics.observe_end_to_title({**titled, 'manual_end': False}, None, 'summary')
+    assert _titles('outline') == before['outline']
+    assert _titles('summary') == before['summary'] + 1
 
 
 def test_an_ended_conversation_put_back_to_transcribing_is_counted_by_what_it_showed():

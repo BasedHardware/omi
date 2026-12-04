@@ -86,6 +86,7 @@ class World:
         self.commits = []  # (uid, seconds, ids of the rows committed as ended by their user)
         self.summaries = []  # (uid, lane) of every summary stage start
         self.second_call = {}  # uid -> set once the background pass began its second model call
+        self.awaiting_marker = {}
         self.lock = threading.Lock()
 
     def model(self, uid, messages):
@@ -95,6 +96,8 @@ class World:
             mine = sum(1 for seen, _, _ in self.calls if seen == uid)
         if mine == 2:
             self.second_call[uid].set()
+            if uid in self.awaiting_marker:
+                assert self.awaiting_marker[uid].wait(30), 'End did not install its waiting marker'
         time.sleep(MODEL_SECONDS)
         return answer(messages, by=whole_prompt)
 
@@ -108,7 +111,7 @@ class World:
 @pytest.fixture
 def world(monkeypatch):
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
-    if not host.startswith(('127.0.0.1:', 'localhost:')):
+    if not host.startswith(('127.0.0.1:', 'localhost:', '[::1]:')):
         pytest.skip('requires a loopback Firestore emulator')
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
@@ -129,6 +132,15 @@ def world(monkeypatch):
     # The rule is per account: the experiment is on for one of the two accounts this process serves.
     monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: name == EXPERIMENT and uid == on)
 
+    real_announce = end_priority.announce
+
+    def announce(uid, waiter):
+        installed = real_announce(uid, waiter)
+        if installed and uid in world.awaiting_marker:
+            world.awaiting_marker[uid].set()
+        return installed
+
+    monkeypatch.setattr(end_priority, 'announce', announce)
     real_reconcile, real_commit = service.reconcile, service._commit  # pyright: ignore[reportPrivateUsage]
 
     async def reconcile(uid, **kwargs):
@@ -207,6 +219,8 @@ async def story(world, arm, *, end_first=False):
     waits = {outcome: (wait_count(outcome), waited(outcome)) for outcome in ('free', 'busy', 'got', 'gave_up')}
     background = None
     if not end_first:
+        if end_priority.enabled(uid):
+            world.awaiting_marker[uid] = threading.Event()
         background = asyncio.create_task(deliver(route.ReconcileRequest(uid=uid)))
         assert await asyncio.to_thread(world.second_call[uid].wait, 30)
 

@@ -314,13 +314,13 @@ EXPERIMENTS = {
     ),
     PARALLEL_SPEAKER_EVIDENCE_FLAG_KEY: (
         'The speaker evidence step that runs before a batch conversation\'s summary (voices joined across the '
-        'conversation\'s batch units and named) runs its per-unit waits side by side: the reference, result and '
-        'audio reads, the fence checks and the voice-vector requests, at most '
+        'conversation\'s batch units and named) runs its per-unit waits side by side: the reference reads, '
+        'the fence checks and the voice-vector requests, at most '
         'CONVERSATION_SPEAKER_EVIDENCE_UNITS_AT_ONCE units at a time (default 4, at most 8) on the storage pool. '
-        'It returns the same evidence for the same inputs: decoding, the read and attempt allowances, cache hits '
+        'Result and audio downloads reserve one shared budget before transfer. Decoding, attempt allowances, cache hits '
         'and writes, reasons and which error ends the pass all stay on the caller\'s thread in unit order '
         '(utils/conversations/batch_identity_parallel.py). The voice-vector service gets the same requests per '
-        'conversation, up to that many in flight for one conversation instead of one. Off, one unit at a time.'
+        'successful conversation, up to that many in flight. A failed pass can start extra requests. Off, one unit at a time.'
     ),
     SUMMARY_AS_WRITTEN_FLAG_KEY: (
         'The summary of a conversation its user ended reaches an open conversation page while the builder task '

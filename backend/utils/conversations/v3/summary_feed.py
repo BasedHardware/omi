@@ -26,6 +26,7 @@ import logging
 import time
 from contextlib import contextmanager
 
+from google.api_core.exceptions import GoogleAPICallError, RetryError
 from fastapi import HTTPException
 
 from config import reliability_experiments
@@ -187,7 +188,13 @@ async def following(uid: str, row, read, frames, *, current_generation=None):
 
     if entries and current_generation is not None:
         generation = next((entry[2:] for entry in reversed(entries) if entry.startswith('g:')), None)
-        if generation is None or not await current_generation(generation):
+        try:
+            valid = generation is not None and await current_generation(generation)
+        except (GoogleAPICallError, RetryError) as error:
+            logger.warning('event=v3_summary_follow outcome=lease_read_error exception_type=%s', type(error).__name__)
+            metrics.safe_metric(lambda: metrics.SUMMARY_FOLLOWS.labels('lease_read_error').inc())
+            return None
+        if not valid:
             metrics.safe_metric(lambda: metrics.SUMMARY_FOLLOWS.labels('stale_feed').inc())
             return None
 

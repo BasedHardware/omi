@@ -37,8 +37,8 @@ would still write the same state. The rule changes who gets the lock next
 - **Nothing paid for is lost.** Each outline is stored with the lock document as soon as the model answers
   it (`store.save_outline`), before the next stretch, so the next pass finds it by fingerprint. A test
   asserts that no stretch is put to the model twice.
-- **A bound on stepping aside.** At most 4 passes of one account step aside in any minute (a Redis count
-  with that minute's expiry). Past it a background pass runs to its commit and an End waits for it as for
+- **A bound on stepping aside.** The first yield opens a 60-second window for that account. Up to four passes
+  may yield in the window. Later yields do not extend its expiry. Past it a background pass runs to its commit and an End waits for it as for
   any other pass. Background work therefore cannot be starved by repeated Ends; and since an End's pass
   plans the whole account, the work a background pass left is normally done by the pass it made room for.
 - **Redis is best effort.** A fault reads as "nobody is waiting" for a background pass, which then stops
